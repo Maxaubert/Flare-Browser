@@ -33,8 +33,10 @@ export global SettingsKeys {
     out property <string> glass-strength: "liquid glass strength refraction amount bend warp lens slider";
     out property <string> material: "window material solid mica glass tint backdrop wallpaper windows 11";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill flat row";
+    out property <string> hide-fwd: "hide forward button back arrow next navigation layout when it cannot go";
     out property <string> motion: "motion drift static still reduce animation moving";
     out property <string> tab-slide: "tab switch effect slide fade animation another tab page";
+    out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong";
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake";
     out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
@@ -68,6 +70,8 @@ export global SettingsSections {
     // Whether a drawn background drifts, and how many tiles.
     out property <[string]> newtab-motion-labels: ["Drift", "Static"];
     out property <[string]> newtab-count-labels: ["4", "8", "12"];
+    // How strongly the tab rows are coloured, in `tab_colour::Intensity::index` order.
+    out property <[string]> tab-colour-labels: ["Subtle", "Normal", "Strong"];
     // The theme choice (look plan P2), in `fb_theme::look::Appearance::index` order.
     out property <[string]> sun-places: ["Oslo", "Bergen", "Tromso", "Stockholm", "Copenhagen", "Helsinki", "London", "Berlin", "New York", "Los Angeles", "Tokyo", "Sydney"];
     out property <[string]> appearance-labels: ["Dark", "OLED", "Light", "Cream", "Noctua", "Liquid glass", "System"];
@@ -465,7 +469,7 @@ component DropdownRow inherits Rectangle {
 }
 
 // A tiny drawing of how the window is arranged (the three looks), in the page's own colours.
-component MiniWindow inherits Rectangle {
+export component MiniWindow inherits Rectangle {
     in property <int> look;
     height: 58px;
     border-radius: 6px;
@@ -720,9 +724,16 @@ export component SettingsPage inherits Rectangle {
     // "Switch with the sun" (under the theme row).
     in property <bool> sun-theme;
     callback sun-theme-toggled();
+    in property <bool> hide-forward;
+    callback hide-forward-toggled();
     // "Tab switch effect" (look 9.14C).
     in property <bool> tab-slide: true;
     callback tab-slide-toggled();
+    // "Coloured tabs" (look T1) and how strongly.
+    in property <bool> tab-colours: true;
+    in property <int> tab-colours-strength: 1;
+    callback tab-colours-toggled();
+    callback tab-colours-strength-picked(int);
     in property <int> sun-place;
     in property <string> sun-custom;
     callback sun-place-picked(int);
@@ -780,8 +791,8 @@ export component SettingsPage inherits Rectangle {
     property <bool> glass-on: Theme.glass-mode > 0;
     property <bool> g-glass: root.glass-on && (root.shows(0, SettingsKeys.glass-style) || root.shows(0, SettingsKeys.glass-strength));
     property <bool> g-colours: root.shows(0, SettingsKeys.accent) || root.shows(0, SettingsKeys.tint) || root.shows(0, SettingsKeys.material);
-    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.motion);
-    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-sleep);
+    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd) || root.shows(0, SettingsKeys.motion);
+    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep);
     property <bool> g-newtab: root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic) || root.shows(3, SettingsKeys.nt-count) || root.shows(3, SettingsKeys.nt-hidden);
     property <bool> g-bars: root.shows(4, SettingsKeys.bg-search) || root.shows(4, SettingsKeys.bg-quick);
     property <bool> g-ai: root.shows(7, SettingsKeys.ai-actions) || root.shows(7, SettingsKeys.ai-glow);
@@ -986,8 +997,16 @@ export component SettingsPage inherits Rectangle {
                     note: root.window-look-note;
                     picked(i) => { root.window-look-picked(i); }
                 }
-                if root.shows(0, SettingsKeys.motion): Row {
+                if root.shows(0, SettingsKeys.hide-fwd): SwitchRow {
                     divider: root.shows(0, SettingsKeys.window-look);
+                    tinted: root.query != "";
+                    title: "Hide Forward when it cannot go";
+                    line: "Off: Forward is always next to Back, dimmed until the page can go forward. On: it shows only when it can.";
+                    checked: root.hide-forward;
+                    toggled => { root.hide-forward-toggled(); }
+                }
+                if root.shows(0, SettingsKeys.motion): Row {
+                    divider: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd);
                     tinted: root.query != "";
                     enabled: root.newtab-art;
                     title: "Motion";
@@ -1101,8 +1120,30 @@ export component SettingsPage inherits Rectangle {
                     checked: root.tab-slide;
                     toggled => { root.tab-slide-toggled(); }
                 }
-                if root.shows(2, SettingsKeys.tab-sleep): StackRow {
+                if root.shows(2, SettingsKeys.tab-colours): SwitchRow {
                     divider: root.shows(2, SettingsKeys.tab-slide);
+                    tinted: root.query != "";
+                    title: "Coloured tabs";
+                    line: root.tab-colours
+                        ? "Each tab row takes a wash of its site's colour, from the site's icon. Needs the Inset or Quiet Pro window."
+                        : "Tab rows are plain.";
+                    checked: root.tab-colours;
+                    toggled => { root.tab-colours-toggled(); }
+                }
+                if root.shows(2, SettingsKeys.tab-colours) && root.tab-colours: Row {
+                    divider: true;
+                    tinted: root.query != "";
+                    title: "Colour strength";
+                    line: "How much of the colour shows. The text always stays easy to read.";
+                    Segmented {
+                        width: 220px;
+                        labels: SettingsSections.tab-colour-labels;
+                        chosen: root.tab-colours-strength;
+                        picked(i) => { root.tab-colours-strength-picked(i); }
+                    }
+                }
+                if root.shows(2, SettingsKeys.tab-sleep): StackRow {
+                    divider: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours);
                     tinted: root.query != "";
                     title: "Tab sleeping";
                     line: "Tabs you have not used for a while sleep to save memory and wake when you pick them. The times and the pinned tabs' rule are in settings.json, under sleep.";

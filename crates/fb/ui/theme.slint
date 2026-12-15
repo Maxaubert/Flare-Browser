@@ -113,7 +113,9 @@ export global Theme {
 export global Motion {
     // Windows' "Animation effects" are off (set by the window at start, PR 13): every motion is 0 ms.
     in-out property <bool> reduce;
-    pure public function d(t: duration) -> duration { return root.reduce ? 0ms : min(t, 150ms); }
+    // Only the pictures' tests set `slow` (above 1), to take frames of a motion in a slow debug build.
+    in property <float> slow: 1.0;
+    pure public function d(t: duration) -> duration { return root.reduce ? 0ms : min(t, 150ms) * root.slow; }
 }
 
 // Device-pixel helpers. A global cannot use phx, so the window sets Px.scale from `1px / 1phx`.

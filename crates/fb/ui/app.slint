@@ -358,6 +358,17 @@ export component AppWindow inherits Window {
     // The first-run setup page (look H4), and its callbacks: Start browsing and Skip both end it.
     in property <bool> setup-open;
     in-out property <int> setup-step: 0;
+    // The setup's drawn ground (`setup_glue.rs`) and whether its first frame is there.
+    in property <image> setup-art;
+    in property <bool> setup-has-art;
+    // The light round the chosen theme tile's border: degrees, and whether it travels (`setup_glue.rs`).
+    in property <float> setup-glow;
+    in property <bool> setup-glow-live;
+    // Where the setup's Next and Skip buttons are (window coordinates), for the tests' clicks.
+    out property <length> setup-next-x: setup.next-cx;
+    out property <length> setup-next-y: setup.next-cy;
+    out property <length> setup-skip-x: setup.skip-cx;
+    out property <length> setup-skip-y: setup.skip-cy;
     callback setup-finish();
     callback setup-skip();
     // Settings > Look > Run setup again.
@@ -414,8 +425,15 @@ export component AppWindow inherits Window {
     callback appearance-picked(int);
     in property <bool> sun-theme;
     callback sun-theme-toggled();
+    // Look > Window: hide Forward while it cannot go (off: Forward is always there, dimmed).
+    in property <bool> hide-forward;
+    callback hide-forward-toggled();
     in property <bool> tab-slide: true;
     callback tab-slide-toggled();
+    in property <bool> tab-colours: true;
+    in property <int> tab-colours-strength: 1;
+    callback tab-colours-toggled();
+    callback tab-colours-strength-picked(int);
     in property <int> sun-place;
     in property <string> sun-custom;
     callback sun-place-picked(int);
@@ -1108,21 +1126,6 @@ export component AppWindow inherits Window {
                             close => { root.extensions-close(); }
                             tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                         }
-                        setup := SetupPage {
-                            x: 0px;
-                            y: 0px;
-                            width: parent.width;
-                            height: parent.height;
-                            visible: root.setup-open;
-                            appearance: root.appearance;
-                            window-look: root.window-look;
-                            window-look-note: root.window-look-note;
-                            step <=> root.setup-step;
-                            appearance-picked(i) => { root.appearance-picked(i); }
-                            window-look-picked(i) => { root.window-look-picked(i); }
-                            finish => { root.setup-finish(); }
-                            skip => { root.setup-skip(); }
-                        }
                         settings := SettingsPage {
                             x: root.section-x;
                             y: root.section-y;
@@ -1167,8 +1170,14 @@ export component AppWindow inherits Window {
                             run-setup => { root.run-setup(); }
                             sun-theme: root.sun-theme;
                             sun-theme-toggled => { root.sun-theme-toggled(); }
+                            hide-forward: root.hide-forward;
+                            hide-forward-toggled => { root.hide-forward-toggled(); }
                             tab-slide: root.tab-slide;
                             tab-slide-toggled => { root.tab-slide-toggled(); }
+                            tab-colours: root.tab-colours;
+                            tab-colours-strength: root.tab-colours-strength;
+                            tab-colours-toggled => { root.tab-colours-toggled(); }
+                            tab-colours-strength-picked(i) => { root.tab-colours-strength-picked(i); }
                             sun-place: root.sun-place;
                             sun-custom: root.sun-custom;
                             sun-place-picked(i) => { root.sun-place-picked(i); }
@@ -1333,6 +1342,7 @@ export component AppWindow inherits Window {
                 can-forward: root.can-forward;
                 loading: root.loading;
                 fwd-fits: parent.fwd-fits;
+                hide-fwd: root.hide-forward;
                 back => { root.back(); }
                 forward => { root.forward(); }
                 reload => { root.reload(); }
@@ -1537,6 +1547,30 @@ export component AppWindow inherits Window {
         area-w: page.width;
         area-h: page.height;
         dismissed => { root.ext-bubble-dismissed(); }
+    }
+
+    // The first-run setup: the whole window (look M3), over the sidebar and the top row.
+    setup := SetupPage {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        visible: root.setup-open;
+        appearance: root.appearance;
+        window-look: root.window-look;
+        window-look-note: root.window-look-note;
+        art: root.setup-art;
+        has-art: root.setup-has-art;
+        glow: root.setup-glow;
+        glow-live: root.setup-glow-live;
+        step <=> root.setup-step;
+        appearance-picked(i) => { root.appearance-picked(i); }
+        window-look-picked(i) => { root.window-look-picked(i); }
+        finish => { root.setup-finish(); }
+        skip => { root.setup-skip(); }
+        minimize => { root.minimize-clicked(); }
+        maximize => { root.maximize-clicked(); }
+        close => { root.close-clicked(); }
     }
 
     tip := Tip {

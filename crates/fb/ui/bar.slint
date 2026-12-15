@@ -177,20 +177,23 @@ export component WebButton inherits Rectangle {
     }
 }
 
-// Back, Forward and Reload at the window's far left (pick 17E). Forward is there only while the page can go forward
-// (and the row has the room: `fwd-fits`), Back is dimmed when it cannot go, and Reload is Stop while a page loads.
+// Back, Forward and Reload at the window's far left (pick 17E). Forward is always there (dimmed, no hover, no click
+// while the page cannot go forward) while the row has the room (`fwd-fits`); the setting `hide-fwd` hides it while it
+// cannot go. Back is dimmed when it cannot go, and Reload is Stop while a page loads.
 export component NavButtons inherits Rectangle {
     in property <bool> can-back;
     in property <bool> can-forward;
     in property <bool> loading;
     // The row is wide enough for Forward (a narrow row drops it first, then the tools).
     in property <bool> fwd-fits: true;
+    // Settings > Look > Window "Hide Forward when it cannot go" (off by default).
+    in property <bool> hide-fwd: false;
     callback back();
     callback forward();
     callback reload();
     callback stop();
     callback tip(string, length, length, length, length);
-    out property <bool> fwd-shown: root.can-forward && root.fwd-fits;
+    out property <bool> fwd-shown: root.fwd-fits && (root.can-forward || !root.hide-fwd);
     // The widest the group gets (all three), and what it takes now.
     out property <length> full-w: Px.snap(26px) * 3 + Px.snap(2px) * 2;
     width: Px.snap(26px) * (root.fwd-shown ? 3 : 2) + Px.snap(2px) * (root.fwd-shown ? 2 : 1);
@@ -214,6 +217,7 @@ export component NavButtons inherits Rectangle {
         weight: 1.8;
         pose: 2;
         label: "Forward";
+        live: root.can-forward;
         activated => { root.forward(); }
         hovered(on) => { root.tip(on ? "Forward (Alt+Right)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }

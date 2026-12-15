@@ -252,6 +252,7 @@ fn aurora(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
     })
 }
 
+/// The colour `c` with its hue turned by `deg` degrees (a rotation in RGB, the usual matrix).
 /// Stars that stream out from the middle, the nearer ones brighter and longer.
 fn stars(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
     let mut img = flat(

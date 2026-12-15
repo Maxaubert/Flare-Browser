@@ -24,14 +24,18 @@ const ASKS_MAX: usize = 4;
 /// The longer side of a mid-size picture (the tab switch's slide, 9.14C): big enough to lie under the page for a
 /// moment, small enough to keep a few (1280 x 800 is 4 MB).
 pub const MID_MAX: u32 = 1280;
-/// The most mid-size pictures kept (the tabs seen last).
-pub const MID_KEEP: usize = 3;
-/// The oldest a mid-size picture may be and still be shown: a little over [`REFRESH`].
-pub const MID_AGE: Duration = Duration::from_secs(10);
+/// The most mid-size pictures kept (the tabs seen last): 5 x 4 MB at most, in memory only.
+pub const MID_KEEP: usize = 5;
+/// The oldest a mid-size picture may be and still be shown. A page that nobody uses does not change under its
+/// address, and the picture lies under a 150 ms slide, so a picture of the same page is good for minutes (it was
+/// 10 s: a tab left more than 10 s after its last picture, or never refreshed, slid with nothing).
+pub const MID_AGE: Duration = Duration::from_secs(300);
 
 /// How often the front tab's picture is taken again while it stays in front, so a good one is kept for the moment it
 /// is left (a picture taken just before a view hides may come out blank).
-pub const REFRESH: std::time::Duration = std::time::Duration::from_secs(8);
+pub const REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long after a page's load ends (or a scroll was read) the front tab's picture is taken, so the page has painted.
+pub const SETTLE: std::time::Duration = std::time::Duration::from_millis(350);
 
 /// Whether a picture shows nothing: every pixel the same colour (give or take 2 per channel), or no pixels at all.
 /// Such a still is never shown (the switcher falls back to the tab's icon and title).
@@ -62,6 +66,8 @@ pub struct Thumbs {
     next: u64,
     gen_counter: u64,
     last_refresh: Option<std::time::Instant>,
+    /// A picture of the front tab is wanted from this time on, whatever the interval (a load just ended).
+    poked: Option<Instant>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
 }
@@ -83,6 +89,7 @@ impl Thumbs {
             next: THUMB_IDS,
             gen_counter: 0,
             last_refresh: None,
+            poked: None,
             tx,
             rx,
         }
@@ -122,13 +129,25 @@ impl Thumbs {
             .map(|(_, _, img)| img)
     }
 
-    /// True (once per [`REFRESH`]) when the front tab's picture is due again.
+    /// Wants a picture of the front tab [`SETTLE`] after `now` (a load ended): it comes with the next tick that is
+    /// late enough, even inside the [`REFRESH`] interval.
+    pub fn poke(&mut self, now: Instant) {
+        self.poked = Some(now + SETTLE);
+    }
+
+    /// True (once per [`REFRESH`], or once after a [`poke`](Self::poke) has settled) when the front tab's picture is
+    /// due again.
     pub fn refresh_due(&mut self, now: std::time::Instant) -> bool {
-        if self
-            .last_refresh
-            .is_some_and(|t| now.saturating_duration_since(t) < REFRESH)
+        let poked = self.poked.is_some_and(|t| now >= t);
+        if !poked
+            && self
+                .last_refresh
+                .is_some_and(|t| now.saturating_duration_since(t) < REFRESH)
         {
             return false;
+        }
+        if poked {
+            self.poked = None;
         }
         self.last_refresh = Some(now);
         true
@@ -307,8 +326,10 @@ mod tests {
     #[test]
     fn a_mid_size_picture_is_kept_for_its_tag_and_a_short_while() {
         let mut t = Thumbs::new();
-        let all = ids(&["a", "b", "c", "d"]);
-        for tab in ["a", "b", "c", "d"] {
+        let names: Vec<String> = (0..=MID_KEEP).map(|n| format!("m{n}")).collect();
+        let all = names.clone();
+        let last = names[MID_KEEP].clone();
+        for tab in names.iter().map(String::as_str) {
             let token = t.ask(tab).unwrap();
             t.tag(token, format!("{tab}#1"));
             t.arrived(token, Some(png(2000, 1000)));
@@ -320,19 +341,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let now = Instant::now();
-        // Only the three taken last stay; the picture is cut to MID_MAX on its longer side.
-        assert!(t.mid("a", "a#1", now).is_none());
-        let img = t.mid("d", "d#1", now).expect("kept");
+        // Only the MID_KEEP taken last stay; the picture is cut to MID_MAX on its longer side.
+        assert!(t.mid("m0", "m0#1", now).is_none());
+        let img = t.mid(&last, &format!("{last}#1"), now).expect("kept");
         assert_eq!((img.width, img.height), (MID_MAX, MID_MAX / 2));
         // Another navigation, or too long ago: not shown.
-        assert!(t.mid("d", "d#2", now).is_none());
+        assert!(t.mid(&last, &format!("{last}#2"), now).is_none());
         assert!(
-            t.mid("d", "d#1", now + MID_AGE + Duration::from_secs(1))
-                .is_none()
+            t.mid(
+                &last,
+                &format!("{last}#1"),
+                now + MID_AGE + Duration::from_secs(1)
+            )
+            .is_none()
         );
         // A tab that closed loses it.
-        t.drain(&ids(&["a", "b", "c"]), &ids(&["a", "b", "c"]));
-        assert!(t.mid("d", "d#1", now).is_none());
+        let rest = names[..MID_KEEP].to_vec();
+        t.drain(&rest, &rest);
+        assert!(t.mid(&last, &format!("{last}#1"), now).is_none());
     }
 
     #[test]
@@ -353,6 +379,19 @@ mod tests {
         assert!(t.refresh_due(now));
         assert!(!t.refresh_due(now + Duration::from_secs(1)));
         assert!(t.refresh_due(now + REFRESH));
+    }
+
+    #[test]
+    fn a_load_end_asks_for_a_picture_inside_the_interval_once_it_has_settled() {
+        let mut t = Thumbs::new();
+        let now = Instant::now();
+        assert!(t.refresh_due(now));
+        t.poke(now + Duration::from_millis(100));
+        // Too early (the page is still painting), then due, then back to the interval.
+        assert!(!t.refresh_due(now + Duration::from_millis(200)));
+        assert!(t.refresh_due(now + Duration::from_millis(100) + SETTLE));
+        assert!(!t.refresh_due(now + Duration::from_millis(600)));
+        const { assert!(REFRESH.as_secs() == 2) };
     }
 
     #[test]

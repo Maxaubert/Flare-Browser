@@ -16,6 +16,7 @@
 
 mod act_job;
 mod act_web;
+mod ambient;
 mod args;
 mod backdrop_glue;
 mod backdrop_prefs;
@@ -67,6 +68,7 @@ mod quick_stamps;
 mod quick_tone;
 mod quick_window;
 mod sun;
+mod tab_colour;
 mod tab_motion;
 mod tab_slide;
 // The version resource text is built by `build.rs`; its tests run here.
@@ -630,6 +632,14 @@ struct Ctl {
     /// nothing is kept on disk), and its count of changes (a change only when a site's icon is new or another).
     site_icons: site_icons::SiteIcons<MarkIcons>,
     site_icons_gen: u64,
+    /// Coloured tabs (look T1): the two choices, each site's colour (also in `tab-colours.json`), the colours the
+    /// theme's text reads on, and the icon bytes' hash each host's colour was last made from this session.
+    tint_prefs: tab_colour::Prefs,
+    tint_cache: tab_colour::Cache,
+    tint_ground: tab_colour::Ground,
+    tint_seen: HashMap<String, u64>,
+    tint_file: std::path::PathBuf,
+    tint_cache_file: std::path::PathBuf,
     /// The pages' lists, each kept as one model, so a row's own state (a hover, a press, a bar's or a switch's
     /// motion) lives through an update: changed rows are set in place ([`set_rows`]).
     download_model: Rc<slint::VecModel<DownloadItem>>,
@@ -647,6 +657,7 @@ struct Ctl {
     chrome: glass_chrome_glue::ChromeUi,
     /// The new tab page: its background, tiles and picture (`newtab_glue`).
     newtab: newtab_glue::NewTabUi,
+    setup_art: setup_glue::SetupArt,
     /// The theme choice and Windows' mode (`theme_glue`).
     theme: theme_glue::ThemeUi,
     /// The window's arrangement (`window_look`).
@@ -1884,6 +1895,8 @@ impl Ctl {
         });
         app.set_window_title(v.window_title.as_str().into());
         app.set_tab_slide(self.tab_effect);
+        app.set_tab_colours(self.tint_prefs.on);
+        app.set_tab_colours_strength(self.tint_prefs.intensity.index());
         app.set_menu_open(v.menu.is_some());
         if let Some(i) = v.menu {
             app.set_menu_pinned(v.rows.get(i).is_some_and(|r| r.pinned));
@@ -2016,6 +2029,7 @@ impl Ctl {
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
         app.set_setup_open(v.setup_open);
+        self.show_setup_art(&app, v.setup_open);
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
@@ -2070,12 +2084,37 @@ impl Ctl {
             self.tab_slide_last = format!("skip: {why}");
             return;
         }
-        let (Some(dir), Some((w, h, px))) = (dir, pic) else {
+        let Some(dir) = dir else {
             return;
         };
-        let Some(still) = still_cover::StillPixels::from_rgba(w, h, px) else {
-            self.tab_slide_last = "skip: no-picture".into();
-            return;
+        // The real picture of the page left when there is a good one, else the stand-in: ground and the left tab's
+        // own colour. Either way the switch moves.
+        let key_of = |id: &str| {
+            v.rows
+                .iter()
+                .find(|row| row.id == id)
+                .map(|row| tab_slide::colour_key(&row.url, &row.title))
+                .unwrap_or_default()
+        };
+        let ground = theme_glue::page_look(&self.theme.look()).background;
+        let (still, kind) = match (tab_slide::cover_kind(&guards), pic) {
+            (tab_slide::CoverKind::Picture, Some((w, h, px))) => {
+                match still_cover::StillPixels::from_rgba(w, h, px) {
+                    Some(s) => (s, "picture"),
+                    None => (
+                        tab_slide::sweep_pixels(
+                            page_look::accent_colour(&key_of(from)),
+                            ground,
+                            dir,
+                        ),
+                        "sweep",
+                    ),
+                }
+            }
+            _ => (
+                tab_slide::sweep_pixels(page_look::accent_colour(&key_of(from)), ground, dir),
+                "sweep",
+            ),
         };
         match tab_slide::Running::start(
             self.hwnd,
@@ -2083,11 +2122,12 @@ impl Ctl {
             (from, to),
             dir,
             &still,
+            page_look::accent_colour(&key_of(to)),
             self.slide_now(),
         ) {
             Ok(run) => {
                 self.tab_slide = Some(run);
-                self.tab_slide_last = "running".into();
+                self.tab_slide_last = format!("running: {kind}");
                 self.start_tab_slide_timer();
             }
             Err(why) => self.tab_slide_last = format!("skip: {why}"),
@@ -2492,6 +2532,62 @@ impl Ctl {
         }
     }
 
+    /// A page's icon was decoded: its site's colour is read from the pixels (once per change of the icon's bytes this
+    /// session) and kept for the host, and the file is written when the cache changed.
+    fn note_tab_colour(&mut self, icon_url: &str, bytes: &[u8]) {
+        let host = page_look::host_of(icon_url);
+        if host.is_empty() {
+            return;
+        }
+        let hash = site_icons::bytes_hash(bytes);
+        if self.tint_seen.get(&host) == Some(&hash) {
+            return;
+        }
+        let Some(img) = png_image::decode_png(bytes, png_image::ICON_MAX_PIXELS) else {
+            return;
+        };
+        let base = match tab_colour::dominant(&img) {
+            tab_colour::Found::Colour(c) => tab_colour::Base::Colour(c),
+            tab_colour::Found::Neutral => tab_colour::Base::Neutral,
+            tab_colour::Found::Nothing => return,
+        };
+        self.tint_seen.insert(host.clone(), hash);
+        self.tint_cache.put(&host, base);
+        if self.tint_cache.take_dirty() {
+            let (file, text) = (self.tint_cache_file.clone(), self.tint_cache.encode());
+            settings_writer::later(
+                "the tab colours",
+                move || fb_win::atomic::write_atomic(&file, &text).map_err(|e| e.to_string()),
+                |_, _| {},
+            );
+        }
+    }
+
+    /// The settings page's "Coloured tabs" switch: flipped, in force at once and saved.
+    pub(crate) fn toggle_tab_colours(&mut self) {
+        self.tint_prefs.on = !self.tint_prefs.on;
+        self.save_tab_colours();
+    }
+
+    /// The settings page's "Colour strength" choice.
+    pub(crate) fn pick_tab_colour_strength(&mut self, i: i32) {
+        let Some(k) = tab_colour::Intensity::from_index(i) else {
+            return;
+        };
+        self.tint_prefs.intensity = k;
+        self.save_tab_colours();
+    }
+
+    fn save_tab_colours(&mut self) {
+        let (file, value) = (self.tint_file.clone(), self.tint_prefs.to_value());
+        settings_writer::later(
+            "the coloured tabs",
+            move || settings_file::update(&file, tab_colour::SETTINGS_KEY, value),
+            |_, _| {},
+        );
+        self.sync();
+    }
+
     /// One sidebar row as Slint draws it, its icon decoded once per change.
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = if r.has_favicon {
@@ -2510,6 +2606,7 @@ impl Ctl {
                     let page = self.shell.page_of(&r.id);
                     let bytes = page.and_then(|p| p.favicon.as_deref());
                     let img = bytes.and_then(|b| icon_image(b, px));
+
                     // The icon is its site's: the site of the address it was seen on (the tab may be on another
                     // by now), kept small. The same icon again changes nothing, so the rows are not rebuilt.
                     let host = page
@@ -2525,6 +2622,12 @@ impl Ctl {
                             })
                     {
                         self.site_icons_gen += 1;
+                    }
+                    if let Some(b) = bytes
+                        && let Some(url) = page.map(|p| p.favicon_url.clone())
+                    {
+                        let b = b.to_vec();
+                        self.note_tab_colour(&url, &b);
                     }
                     self.icons
                         .insert(r.id.clone(), (r.favicon_gen, px, img.clone()));
@@ -2542,6 +2645,29 @@ impl Ctl {
             host.as_str()
         };
         let (tr, tg, tb) = page_look::mark_colour(key);
+        let coloured = self.tint_prefs.on
+            && self
+                .app
+                .upgrade()
+                .is_some_and(|app| app.get_window_look() != 0);
+        let (front, wash, wash_hover) = if coloured {
+            let base = if r.app_page.is_some() {
+                tab_colour::Base::Neutral
+            } else {
+                self.tint_cache
+                    .get(&host)
+                    .unwrap_or_else(|| tab_colour::hashed(key))
+            };
+            let w = tab_colour::wash(base, &self.tint_ground, self.tint_prefs.intensity);
+            let c = |p: [u8; 4]| slint::Color::from_argb_u8(p[3], p[0], p[1], p[2]);
+            (c(w.front), c(w.rest), c(w.hover))
+        } else {
+            (
+                slint::Color::from_rgb_u8(tr, tg, tb),
+                slint::Color::default(),
+                slint::Color::default(),
+            )
+        };
         let detail = if r.app_page.is_some() {
             String::new()
         } else {
@@ -2559,7 +2685,10 @@ impl Ctl {
             d
         };
         TabRow {
-            tint: slint::Color::from_rgb_u8(tr, tg, tb),
+            tint: front,
+            coloured,
+            wash,
+            wash_hover,
             detail: detail.into(),
             id: r.id.as_str().into(),
             title: r.title.as_str().into(),
@@ -4853,7 +4982,10 @@ fn wire_settings(app: &AppWindow) {
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
     app.on_sun_theme_toggled(|| with_ctl(|c| c.toggle_sun_theme()));
+    app.on_hide_forward_toggled(|| with_ctl(|c| c.toggle_hide_forward()));
     app.on_tab_slide_toggled(|| with_ctl(|c| c.toggle_tab_effect()));
+    app.on_tab_colours_toggled(|| with_ctl(|c| c.toggle_tab_colours()));
+    app.on_tab_colours_strength_picked(|i| with_ctl(move |c| c.pick_tab_colour_strength(i)));
     app.on_sun_place_picked(|i| with_ctl(move |c| c.set_sun_place(i)));
     // The title bar's cog (PR 28): the settings tab opens on the section it had, or comes to the front (2026-12-12).
     app.on_foot_history(|| {
@@ -5228,6 +5360,10 @@ fn start(
     let mut shell = Shell::new(Box::new(host), downloads_folder).with_sleep(sleep);
     // The theme the profile chose, told to the engine before its first view.
     let theme_ui = theme_glue::ThemeUi::new(profile);
+    let tint_ground = {
+        let l = theme_ui.look();
+        tab_colour::Ground::of(&l.palette, l.dark)
+    };
     shell.set_page_look(theme_glue::page_look(&theme_ui.look()));
     if args.probe_flags_ignored() {
         log::warn!(
@@ -5347,6 +5483,14 @@ fn start(
         icons: HashMap::new(),
         site_icons: site_icons::SiteIcons::new(site_icons::MAX),
         site_icons_gen: 0,
+        tint_prefs: tab_colour::Prefs::from_value(
+            &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_colour::SETTINGS_KEY),
+        ),
+        tint_cache: tab_colour::Cache::read(&profile.join(tab_colour::FILE)),
+        tint_ground,
+        tint_seen: HashMap::new(),
+        tint_file: profile.join(names::SETTINGS_FILE),
+        tint_cache_file: profile.join(tab_colour::FILE),
         download_model,
         ext_model,
         ext_button_model,
@@ -5401,6 +5545,7 @@ fn start(
         },
         chrome: glass_chrome_glue::ChromeUi::new(e2e),
         newtab: newtab_glue::NewTabUi::new(profile, e2e),
+        setup_art: setup_glue::SetupArt::new(e2e),
         theme: theme_ui,
         window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),
