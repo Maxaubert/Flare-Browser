@@ -15,6 +15,10 @@ pub const SUGGESTIONS_MAX: usize = 8;
 pub const RECENT_ASK: usize = SUGGESTIONS_MAX * 2 + 2;
 /// With an empty field and bookmarks to offer, the recent pages leave at least this many rows to the bookmarks.
 pub const RECENT_BOOKMARKS_MIN: usize = 2;
+/// How many most-visited addresses the new tab asks the store for: more than it shows, as one site's pages count once.
+pub const TILES_ASK: usize = 60;
+/// How many tiles the new tab shows at most (look pick 10.3E).
+pub const TILES_MAX: usize = 8;
 /// How many rows the history page shows at most.
 pub const HISTORY_ROWS: usize = 300;
 /// The title a new folder gets.
@@ -211,6 +215,18 @@ pub struct Library {
     /// Counts the changes to what the window shows of the records (the bookmarks, the suggestions, the
     /// history page), so the glue copies them only when they changed.
     generation: u64,
+    /// The new tab's tiles: the question asked, and the store's answer (the most visited first).
+    tiles_token: Option<u64>,
+    tiles: Vec<HistoryEntry>,
+}
+
+/// One tile of the new tab: a site, shown once, by its most visited address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub url: String,
+    pub title: String,
+    /// The site's host without a leading `www.`.
+    pub host: String,
 }
 
 impl Library {
@@ -225,6 +241,36 @@ impl Library {
         let token = self.next_token;
         self.ops.push(StoreOp::Read { token, read });
         token
+    }
+
+    /// The new tab shows: asks the store for the most visited addresses (the answer replaces the tiles).
+    pub fn ask_tiles(&mut self) {
+        let token = self.ask(Read::Visited { limit: TILES_ASK });
+        self.tiles_token = Some(token);
+    }
+
+    /// The new tab's tiles: the most visited addresses, one per site (the host), at most [`TILES_MAX`]. An address
+    /// that is not an `http` or `https` page is left out (the file is not trusted).
+    pub fn tiles(&self) -> Vec<Tile> {
+        let mut out: Vec<Tile> = Vec::new();
+        for e in &self.tiles {
+            if out.len() == TILES_MAX {
+                break;
+            }
+            if !crate::shell::recordable(&e.url) {
+                continue;
+            }
+            let host = crate::page_look::host_of(&e.url);
+            if host.is_empty() || out.iter().any(|t| t.host == host) {
+                continue;
+            }
+            out.push(Tile {
+                url: e.url.clone(),
+                title: e.title.clone(),
+                host,
+            });
+        }
+        out
     }
 
     fn write(&mut self, w: Vec<Write>) {
@@ -332,6 +378,14 @@ impl Library {
                 if self.bookmarks_token == Some(token) {
                     self.bookmarks_token = None;
                 }
+                if self.tiles_token == Some(token) {
+                    self.tiles_token = None;
+                }
+                true
+            }
+            Answer::Visited(rows) if self.tiles_token == Some(token) => {
+                self.tiles_token = None;
+                self.tiles = rows;
                 true
             }
             Answer::Bookmarks(list) if self.bookmarks_token == Some(token) => {
@@ -963,6 +1017,43 @@ mod tests {
             Some(StoreOp::Read { token, read }) => (token, read),
             other => panic!("{other:?}"),
         }
+    }
+
+    fn visited(url: &str, visits: u32) -> HistoryEntry {
+        HistoryEntry {
+            url: url.into(),
+            title: String::new(),
+            visits,
+            last_visit: 1,
+        }
+    }
+
+    #[test]
+    fn the_tiles_are_the_most_visited_sites_one_each_and_only_web_pages() {
+        let mut l = loaded();
+        l.ask_tiles();
+        let (token, read) = last_read(&mut l);
+        assert!(matches!(read, Read::Visited { limit } if limit == TILES_ASK));
+        // An answer to another question is not taken for them.
+        assert!(!l.on_answer(
+            token + 1,
+            Answer::Visited(vec![visited("https://x.example/", 1)])
+        ));
+        assert!(l.tiles().is_empty());
+        let mut rows = vec![
+            visited("https://a.example/one", 9),
+            visited("javascript:alert(1)", 8),
+            visited("https://www.a.example/two", 7),
+            visited("file:///C:/secret.txt", 6),
+        ];
+        rows.extend((0..12).map(|i| visited(&format!("https://s{i}.example/"), 5)));
+        assert!(l.on_answer(token, Answer::Visited(rows)));
+        let t = l.tiles();
+        assert_eq!(t.len(), TILES_MAX);
+        assert_eq!(t[0].url, "https://a.example/one");
+        assert_eq!(t[0].host, "a.example");
+        assert_eq!(t[1].host, "s0.example");
+        assert!(t.iter().all(|t| t.url.starts_with("https://")));
     }
 
     fn suggestion(url: &str) -> Suggestion {

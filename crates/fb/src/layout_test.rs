@@ -312,3 +312,61 @@ fn the_permission_drawer_and_chip_draw() {
     app.set_perm_stop(true);
     save_png("permission-drawer", &app);
 }
+
+/// Look picks 10.3E and 10.7A: the new tab page draws its four backgrounds and the tiles in the page area.
+#[test]
+fn the_new_tab_page_draws_each_background_and_its_tiles() {
+    let tile = |host: &str, letter: &str, r: u8| crate::NewTile {
+        url: format!("https://{host}/").into(),
+        label: host.into(),
+        host: host.into(),
+        has_icon: false,
+        icon: Default::default(),
+        letter: letter.into(),
+        tint: slint::Color::from_rgb_u8(r, 90, 140),
+    };
+    let tiles: Vec<crate::NewTile> = [
+        ("example.test", "E", 40),
+        ("news.test", "N", 120),
+        ("docs.test", "D", 80),
+        ("maps.test", "M", 160),
+        ("mail.test", "M", 100),
+        ("video.test", "V", 60),
+    ]
+    .into_iter()
+    .map(|(h, l, r)| tile(h, l, r))
+    .collect();
+    // A stand-in picture: a diagonal ramp.
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(320, 200);
+    for (i, p) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i % 320) as u8, (i / 320) as u8);
+        *p = slint::Rgba8Pixel {
+            r: x,
+            g: y,
+            b: 200,
+            a: 255,
+        };
+    }
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for look in 0..4 {
+        let app = window(0, 900, 560, false, 2, false);
+        app.set_newtab_open(true);
+        app.set_newtab_background(look);
+        app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles.clone())));
+        app.set_newtab_picture(slint::Image::from_rgba8(buf.clone()));
+        app.set_newtab_has_picture(true);
+        save_png(&format!("newtab-{look}"), &app);
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        seen.push(shot.as_bytes().to_vec());
+    }
+    // Each background looks its own.
+    for a in 0..4 {
+        for b in (a + 1)..4 {
+            assert_ne!(seen[a], seen[b], "backgrounds {a} and {b} look alike");
+        }
+    }
+    // No tiles: the line says so, and the page still draws.
+    let app = window(0, 900, 560, false, 2, false);
+    app.set_newtab_open(true);
+    save_png("newtab-empty", &app);
+}

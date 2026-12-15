@@ -34,6 +34,9 @@ mod helper_cli;
 mod helper_host;
 mod library;
 mod look;
+mod newtab_glue;
+mod newtab_picture;
+mod newtab_prefs;
 mod omni_window;
 mod page_look;
 mod permissions;
@@ -606,6 +609,8 @@ struct Ctl {
     still: (u64, Option<still_cover::Picture>),
     /// The bars' backgrounds and the blurred still (`backdrop_glue`).
     backdrop: backdrop_glue::BackdropUi,
+    /// The new tab page: its background, tiles and picture (`newtab_glue`).
+    newtab: newtab_glue::NewTabUi,
     /// The theme choice and Windows' mode (`theme_glue`).
     theme: theme_glue::ThemeUi,
     /// The window's arrangement (`window_look`).
@@ -1938,6 +1943,7 @@ impl Ctl {
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
+        self.show_newtab(&app, &v);
         self.show_appearance(&app);
         self.show_window_look(&app);
         app.set_helper_actions(self.helper.actions());
@@ -2438,6 +2444,14 @@ impl Ctl {
             "search": app.get_search_backdrop(),
             "quick": app.get_quick_backdrop(),
             "note": app.get_backdrop_note().to_string(),
+        });
+        state["newtab"] = serde_json::json!({
+            "open": app.get_newtab_open(),
+            "background": app.get_newtab_background(),
+            "tiles": app.get_newtab_tiles().row_count(),
+            "has_picture": app.get_newtab_has_picture(),
+            "dialog_requests": self.newtab.dialog_requests,
+            "note": self.newtab.note.clone().unwrap_or_default(),
         });
         let look = self.theme.look();
         state["settings"]["appearance"] = serde_json::json!({
@@ -4515,6 +4529,12 @@ fn wire_settings(app: &AppWindow) {
     app.on_window_look_picked(|i| with_ctl(move |c| c.set_window_look(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
+    app.on_newtab_background_picked(|i| with_ctl(move |c| c.set_newtab_background(i)));
+    app.on_newtab_choose(|| with_ctl(|c| c.newtab_choose()));
+    app.on_newtab_open_tile(|u| {
+        let url = u.to_string();
+        with_ctl(move |c| c.newtab_open_tile(&url));
+    });
     app.on_command_edited(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.set_term_custom(&t))
@@ -4946,6 +4966,7 @@ fn start(
             b.glass = theme_ui.look().glass;
             b
         },
+        newtab: newtab_glue::NewTabUi::new(profile, e2e),
         theme: theme_ui,
         window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),

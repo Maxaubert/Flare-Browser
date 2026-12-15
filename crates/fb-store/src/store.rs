@@ -179,6 +179,9 @@ impl Store {
             Read::History { text, limit } => {
                 history::search(&self.conn, text, *limit).map(Answer::History)
             }
+            Read::Visited { limit } => {
+                history::most_visited(&self.conn, *limit).map(Answer::Visited)
+            }
             Read::Suggest { text, now, limit } => {
                 rank::suggest(&self.conn, text, *now, *limit).map(Answer::Suggest)
             }

@@ -27,6 +27,8 @@ export global SettingsKeys {
     out property <string> ai-glow: "show when ai works in a page glow pointer";
     out property <string> bg-search: "search bar background centered address ctrl+l dim blur";
     out property <string> bg-quick: "quick message bar background dim blur";
+    out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme tiles";
+    out property <string> nt-pic: "new tab picture wallpaper choose file image photo";
 }
 
 // The sections, in the list's order: 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking.
@@ -37,6 +39,8 @@ export global SettingsSections {
     out property <[string]> start-labels: ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
     // What the centered bars draw over the page behind them, in `backdrop_prefs::Backdrop::index` order.
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
+    // The new tab's background, in `newtab_prefs::Background::index` order.
+    out property <[string]> newtab-labels: ["Plain", "Soft", "Picture", "Theme"];
     // The theme choice (look plan P2), in `fb_theme::look::Appearance::index` order.
     out property <[string]> appearance-labels: ["Light", "Dark", "System", "Liquid glass"];
     // The window's arrangement (look plan P4), in `fb_theme::look::WindowLook::index` order.
@@ -398,6 +402,14 @@ export component SettingsPage inherits Rectangle {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
+    // The new tab's background (look picks 10.3E, 10.7A): the choice, the picture row's line (an error in red), and
+    // the button that opens the file dialog.
+    in property <int> newtab-background;
+    in property <string> newtab-line;
+    in property <bool> newtab-line-error;
+    in property <bool> newtab-busy;
+    callback newtab-background-picked(int);
+    callback newtab-choose();
     // The Toolbar section (PR 30): every tool with its box, and a box flipped (its row).
     in property <[ToolbarItem]> toolbar-items;
     callback toolbar-toggled(int);
@@ -415,7 +427,8 @@ export component SettingsPage inherits Rectangle {
         return root.query == "" || SettingsFind.hit(keys[0], root.query) || SettingsFind.hit(keys[1], root.query);
     }
     property <bool> any-match: root.shows-row(SettingsKeys.theme) || root.shows-row(SettingsKeys.window-look) || root.shows-row(SettingsKeys.ai-actions)
-        || root.shows-row(SettingsKeys.ai-glow) || root.shows-row(SettingsKeys.bg-search) || root.shows-row(SettingsKeys.bg-quick);
+        || root.shows-row(SettingsKeys.ai-glow) || root.shows-row(SettingsKeys.bg-search) || root.shows-row(SettingsKeys.bg-quick)
+        || root.shows-row(SettingsKeys.nt-bg) || root.shows-row(SettingsKeys.nt-pic);
     // Change (true: wait for keys) or Cancel (false).
     callback key-record(bool);
     callback key-reset();
@@ -601,6 +614,42 @@ export component SettingsPage inherits Rectangle {
                                 line: "Behind the quick message bar (" + root.quick-key + ").";
                                 chosen: root.quick-backdrop;
                                 picked(i) => { root.quick-backdrop-picked(i); }
+                            }
+                        }
+                    }
+                }
+                if root.shows-group([SettingsKeys.nt-bg, SettingsKeys.nt-pic]): Accordion {
+                    title: "New tab";
+                    forced: root.query != "";
+                    Rectangle {
+                        background: Ink.surface;
+                        border-radius: 10px;
+                        border-width: Px.hair();
+                        border-color: Theme.divider;
+                        VerticalLayout {
+                            if root.shows-row(SettingsKeys.nt-bg): ChoiceRow {
+                                labels: SettingsSections.newtab-labels;
+                                tinted: root.query != "";
+                                title: "Background";
+                                line: root.newtab-background == 0 ? "One flat colour, the page's own."
+                                    : root.newtab-background == 1 ? "A soft glow in the accent colour."
+                                    : root.newtab-background == 2 ? "Your own picture, under a dark layer so the tiles stay easy to read."
+                                    : "The window's colour. It changes with Light and Dark.";
+                                chosen: root.newtab-background;
+                                picked(i) => { root.newtab-background-picked(i); }
+                            }
+                            if root.shows-row(SettingsKeys.nt-pic): StackRow {
+                                divider: root.shows-row(SettingsKeys.nt-bg);
+                                title: "Picture";
+                                line: root.newtab-line;
+                                line-error: root.newtab-line-error;
+                                HorizontalLayout {
+                                    alignment: start;
+                                    TextButton {
+                                        label: root.newtab-busy ? "Working..." : "Choose picture...";
+                                        clicked => { root.newtab-choose(); }
+                                    }
+                                }
                             }
                         }
                     }

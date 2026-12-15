@@ -1,0 +1,122 @@
+// The new tab page (look picks 10.3E, 10.7A, `docs/look-spec-and-plan.md`): a background behind the tiles of the
+// most visited sites. It fills the page area while the tab in front is a blank one (its view hidden: the shell's
+// `newtab`). Every colour is a `Theme` token, so Light, Dark and Glass all work. Motion is the tile's lift only,
+// 120 ms through `Motion.d`; no blur, no shadow, no scale.
+import { Theme, Px, Motion } from "theme.slint";
+import { SiteMark } from "page.slint";
+
+export struct NewTile {
+    url: string,
+    // The line under the mark: the page's title, else its host.
+    label: string,
+    host: string,
+    has-icon: bool,
+    icon: image,
+    letter: string,
+    tint: color,
+}
+
+export component NewTabPage inherits Rectangle {
+    // 0 Plain, 1 Soft (accent glow), 2 Picture, 3 Theme (the window's colour): `newtab_prefs::Background::index`.
+    in property <int> look;
+    // The picture, cut to the page area's size by the window (nearest-pixel scaling would be coarse).
+    in property <bool> has-picture;
+    in property <image> picture;
+    in property <[NewTile]> tiles;
+    callback open(string);
+    // The card: 104 x 84, 16 px apart, at most four in a row; it lifts 3 px under the pointer (pick 10.3E).
+    out property <length> card-w: 104px;
+    out property <length> card-h: 84px;
+    out property <length> gap: 16px;
+    out property <length> lift: 3px;
+    property <int> cols: max(1, min(4, min(root.tiles.length, Math.floor((root.width - 32px) / (root.card-w + root.gap)))));
+    property <int> rows: Math.ceil(root.tiles.length / root.cols);
+    property <length> grid-w: root.cols * root.card-w + (root.cols - 1) * root.gap;
+    property <length> grid-h: root.rows * (root.card-h + root.lift) + (root.rows - 1) * root.gap;
+    property <length> grid-x: Px.snap((root.width - root.grid-w) / 2);
+    property <length> grid-y: Px.snap(max(24px, (root.height - root.grid-h) / 2 - 24px));
+    clip: true;
+    background: root.look == 3 ? Theme.side : Theme.ground;
+    // Soft: two quiet glows from opposite corners, in the accent colour (it follows the accent).
+    if root.look == 1: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(150deg, Theme.accent.with-alpha(0.22) 0%, Theme.accent.with-alpha(0) 60%);
+    }
+    if root.look == 1: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(330deg, Theme.accent-hi.with-alpha(0.12) 0%, Theme.accent-hi.with-alpha(0) 50%);
+    }
+    // Picture: the cut picture, and a dark layer over it so the tiles read on any picture.
+    if root.look == 2 && root.has-picture: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.picture;
+        image-fit: fill;
+    }
+    if root.look == 2 && root.has-picture: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.scrim;
+    }
+    if root.tiles.length == 0: Text {
+        x: 0px;
+        y: root.height / 2 - 40px;
+        width: root.width;
+        text: "Sites you visit often show up here.";
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        color: root.look == 2 && root.has-picture ? Theme.text : Theme.dim;
+        horizontal-alignment: center;
+    }
+    for tile[i] in root.tiles: Rectangle {
+        // The box stays where it is, so the pointer does not flicker at the card's edge while it lifts.
+        x: root.grid-x + Math.mod(i, root.cols) * (root.card-w + root.gap);
+        y: root.grid-y + Math.floor(i / root.cols) * (root.card-h + root.lift + root.gap);
+        width: root.card-w;
+        height: root.card-h + root.lift;
+        accessible-role: button;
+        accessible-label: tile.label;
+        accessible-action-default => { root.open(tile.url); }
+        card := Rectangle {
+            y: ta.has-hover ? 0px : root.lift;
+            width: parent.width;
+            height: root.card-h;
+            border-radius: 12px;
+            background: ta.has-hover ? Theme.card-raised : Theme.card-ground;
+            border-width: Px.hair();
+            border-color: Theme.divider;
+            animate y { duration: Motion.d(120ms); easing: ease-out; }
+            animate background { duration: Motion.d(120ms); easing: ease-out; }
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 14px;
+                spacing: 8px;
+                Rectangle {
+                    height: 24px;
+                    SiteMark {
+                        x: (parent.width - self.width) / 2;
+                        has-icon: tile.has-icon;
+                        icon: tile.icon;
+                        letter: tile.letter;
+                        tint: tile.tint;
+                        size: 20px;
+                    }
+                }
+                Text {
+                    text: tile.label;
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open(tile.url); }
+        }
+    }
+}

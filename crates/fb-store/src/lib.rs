@@ -80,6 +80,8 @@ pub enum Read {
     /// The history page: the addresses whose title or address hold every word of `text` (all when it is
     /// empty), the newest visit first, at most `limit`.
     History { text: String, limit: usize },
+    /// The new tab's tiles: the addresses visited most, the most visited first (a tie: the newest), at most `limit`.
+    Visited { limit: usize },
     /// The address bar: history and bookmarks that match `text`, ranked by visits and age at `now`.
     Suggest {
         text: String,
@@ -97,6 +99,8 @@ pub enum Read {
 pub enum Answer {
     Bookmarks(Vec<Bookmark>),
     History(Vec<HistoryEntry>),
+    /// The answer to [`Read::Visited`].
+    Visited(Vec<HistoryEntry>),
     Suggest(Vec<Suggestion>),
     Downloads(Vec<DownloadRow>),
     Permissions(Vec<PermissionRow>),

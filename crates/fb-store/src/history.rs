@@ -220,6 +220,24 @@ pub(crate) fn search(
     rows.collect()
 }
 
+/// The addresses visited most, the most visited first, at most `limit` (the new tab's tiles).
+pub(crate) fn most_visited(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<HistoryEntry>> {
+    let sql = format!(
+        "SELECT substr(url, 1, {URL_MAX}), substr(title, 1, {TITLE_MAX}), visit_count, last_visit
+         FROM urls ORDER BY visit_count DESC, last_visit DESC, last_seq DESC LIMIT {limit}"
+    );
+    let mut st = conn.prepare(&sql)?;
+    let rows = st.query_map([], |r| {
+        Ok(HistoryEntry {
+            url: r.get(0)?,
+            title: r.get(1)?,
+            visits: u32::try_from(r.get::<_, i64>(2)?.max(0)).unwrap_or(u32::MAX),
+            last_visit: r.get(3)?,
+        })
+    })?;
+    rows.collect()
+}
+
 /// Deletes one address and its visits.
 pub(crate) fn delete_url(conn: &Connection, url: &str) -> rusqlite::Result<()> {
     atomic(conn, |tx| {
@@ -314,6 +332,18 @@ mod tests {
             );
         }
         assert!(search(&c, "\u{e5}konomi", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_most_visited_come_first_and_the_newest_wins_a_tie() {
+        let c = db();
+        record_visit(&c, "https://a.example/", "A", 100).unwrap();
+        record_visit(&c, "https://b.example/", "B", 200).unwrap();
+        record_visit(&c, "https://c.example/", "C", 300).unwrap();
+        record_visit(&c, "https://a.example/", "A", 400).unwrap();
+        let rows = most_visited(&c, 2).unwrap();
+        let urls: Vec<_> = rows.iter().map(|r| r.url.as_str()).collect();
+        assert_eq!(urls, ["https://a.example/", "https://c.example/"]);
     }
 
     #[test]

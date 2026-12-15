@@ -1855,15 +1855,36 @@ impl Shell {
             && !self.opening_by_page
             && !self.page_opened.contains(id);
         if blocks {
-            self.newtab_hidden = Some(id.to_string());
+            self.set_newtab_hidden(id);
         }
         blocks
+    }
+
+    /// The new tab page is up for `id`: the tiles are asked for again (a fresh list each time it shows).
+    fn set_newtab_hidden(&mut self, id: &str) {
+        if self.newtab_hidden.as_deref() != Some(id) {
+            self.lib.ask_tiles();
+            self.newtab_hidden = Some(id.to_string());
+        }
+    }
+
+    /// A click on a tile of the new tab page: the tab in front goes to the site's address (from the records: a web
+    /// page only).
+    pub fn open_tile(&mut self, url: &str) -> Vec<UiAct> {
+        let (Some(url), Some(id)) = (from_records(url), self.active().map(str::to_string)) else {
+            return Vec::new();
+        };
+        if !self.newtab_covers(&id) {
+            return Vec::new();
+        }
+        self.go_to(&id, &url);
+        vec![UiAct::FocusPage]
     }
 
     /// A show of the view of `id` is turned into a hide while the new tab page covers it (the page is Slint's).
     fn newtab_gate(&mut self, id: &str, on: bool) -> bool {
         if on && self.newtab_covers(id) {
-            self.newtab_hidden = Some(id.to_string());
+            self.set_newtab_hidden(id);
             return false;
         }
         on
@@ -1884,7 +1905,7 @@ impl Shell {
                         self.web.set_visible(&a, false);
                         self.log_shown(&a, false);
                     }
-                    self.newtab_hidden = Some(a);
+                    self.set_newtab_hidden(&a);
                     return true;
                 }
             }
@@ -6704,6 +6725,35 @@ mod tests {
         s.reveal();
         assert!(visible(&fake, "t1"));
         assert!(!visible(&fake, &blank));
+    }
+
+    #[test]
+    fn the_new_tab_page_asks_for_its_tiles_and_a_tile_opens_a_web_page_only() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.take_store_ops();
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        s.tick(Instant::now());
+        let (token, read) = last_read(&mut s);
+        assert!(matches!(read, Read::Visited { .. }));
+        s.on_store(
+            token,
+            fb_store::Answer::Visited(vec![fb_store::HistoryEntry {
+                url: "https://a.example/".into(),
+                title: "A".into(),
+                visits: 3,
+                last_visit: 1,
+            }]),
+        );
+        assert_eq!(s.library().tiles().len(), 1);
+        // Only a web page opens from a tile.
+        assert!(s.open_tile("javascript:alert(1)").is_empty());
+        assert!(s.view().newtab);
+        assert_eq!(s.open_tile("https://a.example/"), [UiAct::FocusPage]);
+        assert!(!s.view().newtab);
+        assert_eq!(s.page().url, "https://a.example/");
     }
 
     #[test]

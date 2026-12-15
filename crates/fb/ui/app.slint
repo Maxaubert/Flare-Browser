@@ -18,6 +18,7 @@ import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { FaceLook } from "faces.slint";
 import { PermissionDrawer } from "permission.slint";
+import { NewTabPage, NewTile } from "newtab.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
@@ -218,6 +219,18 @@ export component AppWindow inherits Window {
     // The quick message bar (Ctrl+Space) is drawn in a window of its own (`QuickWindow`, `quick_window.rs`).
     // The history page.
     in property <bool> history-open;
+    // The new tab page (look picks 10.3E, 10.7A): drawn in the page area while a blank tab is in front.
+    in property <bool> newtab-open;
+    in property <int> newtab-background;
+    in property <bool> newtab-has-picture;
+    in property <image> newtab-picture;
+    in property <[NewTile]> newtab-tiles;
+    in property <string> newtab-line;
+    in property <bool> newtab-line-error;
+    in property <bool> newtab-busy;
+    callback newtab-open-tile(string);
+    callback newtab-background-picked(int);
+    callback newtab-choose();
     in property <[HistRow]> history-rows;
     in property <bool> history-loaded;
     // The store could not answer ("": it did): the history page's search and the bookmarks say so (audit 2026-12-07,
@@ -885,6 +898,16 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;
                         }
+                        newtab := NewTabPage {
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.newtab-open;
+                            look: root.newtab-background;
+                            has-picture: root.newtab-has-picture;
+                            picture: root.newtab-picture;
+                            tiles: root.newtab-tiles;
+                            open(u) => { root.newtab-open-tile(u); }
+                        }
                         history := HistoryPage {
                             width: parent.width;
                             height: parent.height;
@@ -1020,6 +1043,12 @@ export component AppWindow inherits Window {
                             backdrop-note: root.backdrop-note;
                             search-backdrop-picked(i) => { root.search-backdrop-picked(i); }
                             quick-backdrop-picked(i) => { root.quick-backdrop-picked(i); }
+                            newtab-background: root.newtab-background;
+                            newtab-line: root.newtab-line;
+                            newtab-line-error: root.newtab-line-error;
+                            newtab-busy: root.newtab-busy;
+                            newtab-background-picked(i) => { root.newtab-background-picked(i); }
+                            newtab-choose => { root.newtab-choose(); }
                             helper-actions: root.helper-actions;
                             helper-actions-toggled => { root.helper-actions-toggled(); }
                             helper-glow: root.helper-glow;
