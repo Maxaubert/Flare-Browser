@@ -249,3 +249,66 @@ fn the_foot_dock_magnifies_under_the_pointer() {
     slint::platform::update_timers_and_animations();
     save_png("foot-dock-hover", &app);
 }
+
+/// Pick 16A: the permission drawer opens at the sidebar's edge and pushes the page over by its width, in every look
+/// and at the sizes that still have room for a page; shut, it takes no room.
+#[test]
+fn the_permission_drawer_pushes_the_page_over() {
+    for look in 0..3 {
+        for collapsed in [false, true] {
+            let app = window(look, 1100, 700, collapsed, 0, true);
+            // The animation is a width: with motion off it lands at once.
+            app.global::<crate::Motion>().set_reduce(true);
+            let before = app.get_layout_facts();
+            app.set_perm_site("meet.example".into());
+            app.set_perm_letter("M".into());
+            app.set_perm_text("wants to use your camera.".into());
+            app.set_perm_open(true);
+            let open = app.get_layout_facts();
+            let name = format!("look {look}, collapsed {collapsed}");
+            assert!(
+                (open.page_x - before.page_x - 208.0).abs() <= SLACK,
+                "{name}: the page moved from {} to {}",
+                before.page_x,
+                open.page_x
+            );
+            assert!(
+                (before.page_w - open.page_w - 208.0).abs() <= SLACK,
+                "{name}: the page narrowed from {} to {}",
+                before.page_w,
+                open.page_w
+            );
+            check_page(&app, &name, 1100.0, 700.0);
+            app.set_perm_open(false);
+            let shut = app.get_layout_facts();
+            assert!((shut.page_x - before.page_x).abs() <= SLACK, "{name}: shut");
+        }
+    }
+}
+
+/// The chip at the sidebar's foot shows its text and keeps the foot's buttons in the window.
+#[test]
+fn the_permission_chip_fits_the_sidebar_foot() {
+    let app = window(1, 1100, 500, false, 0, true);
+    app.set_perm_chip("Camera on".into());
+    app.set_perm_stop(true);
+    app.set_perm_tone(0);
+    let f = app.get_layout_facts();
+    check_sidebar(&app, "with the chip", 500.0);
+    assert!(f.page_w > 100.0);
+}
+
+/// The drawer and the chip draw (a picture under `FB_LOOK_SHOT_DIR` when it is set).
+#[test]
+fn the_permission_drawer_and_chip_draw() {
+    let app = window(1, 900, 560, false, 0, true);
+    app.global::<crate::Motion>().set_reduce(true);
+    app.set_perm_site("meet.example".into());
+    app.set_perm_letter("M".into());
+    app.set_perm_text("wants to use your camera.".into());
+    app.set_perm_more(1);
+    app.set_perm_open(true);
+    app.set_perm_chip("Camera on".into());
+    app.set_perm_stop(true);
+    save_png("permission-drawer", &app);
+}

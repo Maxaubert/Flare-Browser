@@ -17,6 +17,7 @@ import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settin
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { FaceLook } from "faces.slint";
+import { PermissionDrawer } from "permission.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
@@ -240,6 +241,17 @@ export component AppWindow inherits Window {
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
     in property <bool> dl-done;
+    // Site permissions (16A): the drawer at the sidebar's edge, and the chip at its foot.
+    in property <bool> perm-open;
+    in property <string> perm-site;
+    in property <string> perm-letter;
+    in property <string> perm-text;
+    in property <int> perm-more;
+    in property <string> perm-chip;
+    in property <int> perm-tone;
+    in property <bool> perm-stop;
+    callback perm-choose(int);
+    callback perm-stop-clicked();
     // The ad blocker: the shield button's count and the shield page (PR 7).
     in property <bool> shield-open;
     in property <int> shield-count;
@@ -800,12 +812,26 @@ export component AppWindow inherits Window {
                     dl-done: root.dl-done;
                     history => { root.foot-history(); }
                     downloads => { root.foot-downloads(); }
+                    perm-chip: root.perm-chip;
+                    perm-tone: root.perm-tone;
+                    perm-stop: root.perm-stop;
+                    perm-stop-clicked => { root.perm-stop-clicked(); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     bookmarks: root.bookmarks;
                     store-error: root.store-error;
                     bookmark-clicked(i) => { root.bookmark-clicked(i); }
                     bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
                     bookmark-folder => { root.bookmark-folder(); }
+                }
+                // The permission question (16A): it opens at the sidebar's edge and pushes the page over.
+                PermissionDrawer {
+                    open: root.perm-open;
+                    site: root.perm-site;
+                    letter: root.perm-letter;
+                    text: root.perm-text;
+                    more: root.perm-more;
+                    top-pad: root.row-across ? 14px : 40px;
+                    choose(i) => { root.perm-choose(i); }
                 }
                 VerticalLayout {
                     // The row sits above (placed by hand): this keeps its room in the column.

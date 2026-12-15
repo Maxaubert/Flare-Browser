@@ -241,7 +241,7 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   dialogs, the find bar, the centered bar (Ctrl+L) and the quick message bar (Ctrl+Space) stay overlays.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
-- Permissions (camera, location, notifications) follow `walls.rs`: deny by default, ask in the UI.
+- Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.
 
 ## 8. Downloads and find
 

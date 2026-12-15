@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::schema::{SchemaError, migrate};
-use crate::{Answer, Read, Write, bookmarks, downloads, history, rank};
+use crate::{Answer, Read, Write, bookmarks, downloads, history, permissions, rank};
 
 /// The most bookmarks read at the start.
 pub const BOOKMARKS_MAX: usize = 100_000;
@@ -165,6 +165,10 @@ impl Store {
             Write::RemoveBookmark(id) => bookmarks::remove(&self.conn, *id),
             Write::PutDownload(d) => downloads::put(&self.conn, d),
             Write::RemoveDownload(id) => downloads::remove(&self.conn, *id),
+            Write::PutPermission(p) => permissions::put(&self.conn, p),
+            Write::RemovePermission { origin, kind } => {
+                permissions::remove(&self.conn, origin, kind)
+            }
         }
     }
 
@@ -179,6 +183,7 @@ impl Store {
                 rank::suggest(&self.conn, text, *now, *limit).map(Answer::Suggest)
             }
             Read::Downloads { limit } => downloads::load(&self.conn, *limit).map(Answer::Downloads),
+            Read::Permissions => permissions::load(&self.conn).map(Answer::Permissions),
         };
         result.unwrap_or_else(|e| Answer::Failed(e.to_string()))
     }

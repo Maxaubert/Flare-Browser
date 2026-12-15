@@ -7,6 +7,7 @@ import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
 import { SiteMark } from "page.slint";
+import { PermissionChip } from "permission.slint";
 
 export struct TabRow {
     id: string,
@@ -625,6 +626,11 @@ export component Sidebar inherits Rectangle {
     in property <bool> dl-done;
     callback history();
     callback downloads();
+    // The permission chip above the foot (16A): what the page in front was allowed or denied ("": none).
+    in property <string> perm-chip;
+    in property <int> perm-tone;
+    in property <bool> perm-stop;
+    callback perm-stop-clicked();
     // The icon bar of the new look (expanded); collapsed, the same four are a column of icons.
     property <bool> dock-mode: root.tinted && !root.collapsed;
     out property <length> cog-x: root.dock-mode ? dock.box-x : settings-row.box-x;
@@ -845,6 +851,14 @@ export component Sidebar inherits Rectangle {
         foot := VerticalLayout {
             padding-top: 2px;
             padding-bottom: 4px;
+            PermissionChip {
+                text: root.perm-chip;
+                tone: root.perm-tone;
+                stop: root.perm-stop;
+                collapsed: root.collapsed;
+                stop-clicked => { root.perm-stop-clicked(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
             settings-row := FootRow {
                 shown: !root.dock-mode;
                 collapsed: root.collapsed;

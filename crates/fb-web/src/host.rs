@@ -13,7 +13,7 @@
 //!
 //! There is one environment and one profile for the whole app (spec section 4.2), made when the first view
 //! opens and dropped with the last. The profile is the folder the caller gives (`<profile>\WebView2`), never
-//! the user's own Edge profile. Permissions are denied ([`crate::walls`]). A page's request for a window of
+//! the user's own Edge profile. Permissions are denied unless the window says yes to a camera, microphone, location or clipboard question about the page's own http(s) origin ([`crate::walls::askable`], `WebEvent::Permission`). A page's request for a window of
 //! its own after the person's click opens as a new tab ([`WebEvent::NewTab`]); a request no click started opens
 //! nothing ([`popup_plan`]). A page's icon is read when it changes ([`WebEvent::Favicon`]). A navigation of the main frame
 //! to anything but http, https, `about:blank` or the page's own `blob:` is cancelled; a link to an app
@@ -219,6 +219,15 @@ struct Download {
 }
 
 type Downloads = Rc<RefCell<HashMap<u64, Download>>>;
+
+/// A permission request the browser is holding until the window answers.
+struct Permission {
+    slot: Slot,
+    args: ICoreWebView2PermissionRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+
+type Permissions = Rc<RefCell<HashMap<u64, Permission>>>;
 /// The downloads under way (the window said yes), by id, until they end.
 type Running = Rc<RefCell<HashMap<u64, ICoreWebView2DownloadOperation>>>;
 
@@ -366,6 +375,9 @@ pub struct WebHost {
     filter: Rc<RefCell<Option<KeyFilter>>>,
     downloads: Downloads,
     download_seq: Rc<Cell<u64>>,
+    /// Permission requests waiting for the window, by id (the ids count on in `download_seq`'s own way).
+    permissions: Permissions,
+    permission_seq: Rc<Cell<u64>>,
     running: Running,
     /// Each page's find, once it was first asked for (its two change handlers are set then).
     finds: HashMap<Slot, PageFind>,
@@ -661,6 +673,8 @@ impl WebHost {
             filter: Rc::new(RefCell::new(None)),
             downloads: Rc::new(RefCell::new(HashMap::new())),
             download_seq: Rc::new(Cell::new(0)),
+            permissions: Rc::default(),
+            permission_seq: Rc::new(Cell::new(0)),
             running: Rc::default(),
             finds: HashMap::new(),
             extensions: Rc::default(),
@@ -684,6 +698,37 @@ impl WebHost {
             .collect();
         for id in ids {
             self.finish_download(id, None);
+        }
+    }
+
+    /// Denies the permission requests still waiting for the window (all of them, or the slot's).
+    fn cancel_permissions(&self, slot: Option<&Slot>) {
+        let ids: Vec<u64> = self
+            .permissions
+            .borrow()
+            .iter()
+            .filter(|(_, p)| slot.is_none_or(|s| p.slot == *s))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.finish_permission(id, false);
+        }
+    }
+
+    /// Answers a held permission request: allowed (this once: the engine saves nothing) or denied.
+    fn finish_permission(&self, id: u64, allow: bool) {
+        let Some(p) = self.permissions.borrow_mut().remove(&id) else {
+            return;
+        };
+        let state = if allow {
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+        } else {
+            COREWEBVIEW2_PERMISSION_STATE_DENY
+        };
+        // SAFETY: the event argument and its deferral are live COM objects kept since the callback.
+        unsafe {
+            let _ = p.args.SetState(state);
+            let _ = p.deferral.Complete();
         }
     }
 
@@ -1274,7 +1319,7 @@ impl WebHost {
         take_new_windows(&webview, ViewSink::new(&self.sink, slot), app_links.clone());
         read_favicons(&webview, ViewSink::new(&self.sink, slot));
         ask_external_uris(&webview, app_links);
-        deny_permissions(&webview, ViewSink::new(&self.sink, slot));
+        self.hold_permissions(&webview, slot);
         log_cert_errors(&webview, ViewSink::new(&self.sink, slot));
         hear_process_failed(
             &webview,
@@ -1502,6 +1547,81 @@ impl WebHost {
         Ok(())
     }
 
+    /// A permission request is denied and noted (the permission's word and the asking site), unless it is one the
+    /// window may be asked about ([`walls::askable`]: camera, microphone, location, clipboard read, from the page's
+    /// own http(s) origin, in a page view): the browser holds that one until `answer_permission`. The engine is
+    /// told not to save the answer in its profile, so the window's own saved answers are the only memory.
+    fn hold_permissions(&self, webview: &ICoreWebView2, slot: &Slot) {
+        let sink = ViewSink::new(&self.sink, slot);
+        let (held, seq, held_slot) = (
+            Rc::clone(&self.permissions),
+            Rc::clone(&self.permission_seq),
+            slot.clone(),
+        );
+        let h = PermissionRequestedEventHandler::create(Box::new(move |w, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND(-1);
+            // SAFETY: `args` and `w` are the live arguments of this callback.
+            let (uri, from, user) = unsafe {
+                let _ = args.PermissionKind(&mut kind);
+                let from = w.map(|w| get_string(|p| w.Source(p))).unwrap_or_default();
+                (
+                    get_string(|p| args.Uri(p)),
+                    from,
+                    get_bool(|b| args.IsUserInitiated(b)),
+                )
+            };
+            let ask = held_slot
+                .is_page()
+                .then(|| walls::askable(kind.0, &uri, &from))
+                .flatten();
+            let deferral = ask.as_ref().and_then(|_| {
+                // Not asked about when the answer cannot be kept out of the profile (an old Runtime) or the
+                // browser cannot wait for the window.
+                // SAFETY: as above.
+                unsafe {
+                    let a3 = args
+                        .cast::<ICoreWebView2PermissionRequestedEventArgs3>()
+                        .ok()?;
+                    a3.SetSavesInProfile(false).ok()?;
+                    args.GetDeferral().ok()
+                }
+            });
+            match (ask, deferral) {
+                (Some((kind, origin)), Some(deferral)) => {
+                    seq.set(seq.get() + 1);
+                    let id = seq.get();
+                    held.borrow_mut().insert(
+                        id,
+                        Permission {
+                            slot: held_slot.clone(),
+                            args: args.clone(),
+                            deferral,
+                        },
+                    );
+                    sink.send(|tab| WebEvent::Permission {
+                        tab,
+                        id,
+                        kind,
+                        origin,
+                    });
+                }
+                _ => {
+                    // SAFETY: as above.
+                    let _ = unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) };
+                    let note = WebNote::new(NoteKind::Permission, &uri, &from)
+                        .detail(permission_word(kind.0))
+                        .user(user);
+                    sink.send(|tab| WebEvent::Note { tab, note });
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
+        let _ = unsafe { webview.add_PermissionRequested(&h, &mut token) };
+    }
+
     fn live(&self, slot: &Slot) -> Option<&Live> {
         self.state.views.get(slot).and_then(|v| v.live.as_ref())
     }
@@ -1724,6 +1844,7 @@ impl WebHost {
     /// Closes the slot's view and frees its controller; the browser environment stays.
     fn drop_view(&mut self, slot: &Slot) {
         self.cancel_downloads(Some(slot));
+        self.cancel_permissions(Some(slot));
         self.finds.remove(slot);
         if let Some(View { live: Some(l), .. }) = self.state.views.remove(slot) {
             l.shut();
@@ -2184,40 +2305,6 @@ fn read_favicons(webview: &ICoreWebView2, events: ViewSink) {
 /// The largest page icon taken in (a page icon is a few kilobytes; a huge one is dropped).
 const FAVICON_MAX: usize = 512 * 1024;
 
-/// Every permission is denied ([`walls::permission_allowed`]: camera, microphone, location, notifications,
-/// clipboard ...), and the denial is noted for the diagnostics log: the permission's word and the asking site.
-fn deny_permissions(webview: &ICoreWebView2, sink: ViewSink) {
-    let h = PermissionRequestedEventHandler::create(Box::new(move |w, args| {
-        if let Some(args) = args {
-            let mut kind = COREWEBVIEW2_PERMISSION_KIND(-1);
-            // SAFETY: `args` and `w` are the live arguments of this callback.
-            let (uri, from, user) = unsafe {
-                let _ = args.PermissionKind(&mut kind);
-                let state = if walls::permission_allowed(kind.0) {
-                    COREWEBVIEW2_PERMISSION_STATE_ALLOW
-                } else {
-                    COREWEBVIEW2_PERMISSION_STATE_DENY
-                };
-                let _ = args.SetState(state);
-                let from = w.map(|w| get_string(|p| w.Source(p))).unwrap_or_default();
-                (
-                    get_string(|p| args.Uri(p)),
-                    from,
-                    get_bool(|b| args.IsUserInitiated(b)),
-                )
-            };
-            let note = WebNote::new(NoteKind::Permission, &uri, &from)
-                .detail(permission_word(kind.0))
-                .user(user);
-            sink.send(|tab| WebEvent::Note { tab, note });
-        }
-        Ok(())
-    }));
-    let mut token = 0i64;
-    // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
-    let _ = unsafe { webview.add_PermissionRequested(&h, &mut token) };
-}
-
 /// A server certificate error is noted for the diagnostics log: the error's name and the site only. The handler
 /// reads `ErrorStatus` and `RequestUri` and never calls `SetAction`, so the browser does what it always did (its
 /// own error page). An older Runtime without `ICoreWebView2_14` notes nothing.
@@ -2339,6 +2426,7 @@ impl Drop for WebHost {
     fn drop(&mut self) {
         // A download still waiting for a yes is never saved by the host going away, and one under way ends.
         self.cancel_downloads(None);
+        self.cancel_permissions(None);
         self.cancel_running();
     }
 }
@@ -2514,6 +2602,7 @@ impl WebBackend for WebHost {
 
     fn close_all(&mut self) {
         self.cancel_downloads(None);
+        self.cancel_permissions(None);
         self.cancel_running();
         self.finds.clear();
         for (_, view) in self.state.views.drain() {
@@ -2523,6 +2612,10 @@ impl WebBackend for WebHost {
         }
         self.inbox.borrow_mut().clear();
         self.state.env = None;
+    }
+
+    fn answer_permission(&mut self, id: u64, allow: bool) {
+        self.finish_permission(id, allow);
     }
 
     fn answer_download(&mut self, id: u64, save_to: Option<PathBuf>) {
