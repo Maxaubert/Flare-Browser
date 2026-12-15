@@ -23,6 +23,7 @@ mod card_body;
 mod card_glue;
 mod crash;
 mod crash_glue;
+mod crash_window;
 mod dock;
 mod downloads;
 mod downloads_popup;
@@ -336,6 +337,7 @@ fn window_attributes(
         || quick_window::take_quick_next()
         || omni_window::take_omni_next()
         || downloads_popup::take_next()
+        || crash_window::take_next()
         || switcher_glue::take_next()
     {
         attributes
@@ -638,6 +640,8 @@ struct Ctl {
     owin: omni_window::OmniWin,
     /// The downloads popup (`downloads_popup.rs`).
     dpop: downloads_popup::DlPop,
+    /// The restore card's window (`crash_window.rs`).
+    cwin: crash_window::CrashWin,
     /// The Ctrl+Tab switcher (`switcher_glue.rs`).
     sw: switcher_glue::Switcher,
     /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
@@ -2459,7 +2463,8 @@ impl Ctl {
             "quick": app.get_quick_backdrop(),
             "note": app.get_backdrop_note().to_string(),
         });
-        state["crash"] = serde_json::json!({ "open": app.get_crash_open() });
+        state["crash"] =
+            serde_json::json!({ "open": app.get_crash_open(), "window": self.crash_win_json() });
         state["newtab"] = serde_json::json!({
             "open": app.get_newtab_open(),
             "background": app.get_newtab_background(),
@@ -4567,8 +4572,6 @@ fn wire_settings(app: &AppWindow) {
         let text = a.to_string();
         with_ctl(move |c| c.newtab_add_tile(&text));
     });
-    app.on_crash_restore(|| with_ctl(|c| c.crash_restore()));
-    app.on_crash_fresh(|| with_ctl(|c| c.crash_fresh()));
     app.on_newtab_open_tile(|u| {
         let url = u.to_string();
         with_ctl(move |c| c.newtab_open_tile(&url));
@@ -4981,6 +4984,7 @@ fn start(
         glow_frames: 0,
         owin: omni_window::OmniWin::new(),
         dpop: downloads_popup::DlPop::new(),
+        cwin: crash_window::CrashWin::new(),
         sw: switcher_glue::Switcher::new(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
@@ -5187,6 +5191,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.quick_win_tick();
                 c.omni_window_tick();
                 c.dl_popup_tick();
+                c.crash_win_tick();
                 c.switcher_tick();
                 c.quick_dot_tick();
                 c.stamp_bar();

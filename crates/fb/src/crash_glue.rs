@@ -64,12 +64,8 @@ impl Ctl {
             // The person went somewhere else: that is Start fresh.
             self.crash_fresh();
         }
-        match &self.crash {
-            Some(ask) => {
-                app.set_crash_line(crash::count_line(ask.count).into());
-                app.set_crash_open(true);
-            }
-            None => app.set_crash_open(false),
-        }
+        app.set_crash_open(self.crash.is_some());
+        // The card is a window of its own (`crash_window`): it fades in while owed and out when answered.
+        self.crash_win_want(self.crash.is_some());
     }
 }

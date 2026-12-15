@@ -1,6 +1,7 @@
-// The restore card after a crash (look pick window.p, 15.8E): "closed unexpectedly", how many tabs were open, and
-// two answers. It sits in the middle of the page area over the new tab page (the start waits on one blank tab).
-// Every colour is a `Theme` token, so Light, Dark and Glass all work. No motion, no blur, no shadow.
+// The restore card after a crash (look pick window.p, 15.8E): "closed unexpectedly", how many tabs were open, a row
+// of colour dots (one per saved tab) and two answers. It is a window of its own (`crash_window.rs`), made and shown as
+// the centered bar's and the downloads popup's are: its Slint snapshot on a layered window over the page area, faded
+// in by the app within 120 ms. Every colour is a `Theme` token, so Light, Dark and Glass all work. No blur, no shadow.
 import { Theme, Px, Motion } from "theme.slint";
 
 component CardButton inherits Rectangle {
@@ -29,59 +30,89 @@ component CardButton inherits Rectangle {
     }
 }
 
-export component CrashCard inherits Rectangle {
+export struct CrashDot {
+    colour: color,
+}
+
+export component CrashWindow inherits Window {
+    title: "Flare Browser restore";
+    no-frame: true;
+    // Transparent: the app takes the window's snapshot (rounded corners and all) and puts it on a layered window.
+    background: transparent;
+    default-font-family: Theme.font-ui;
     in property <string> line;
+    in property <[CrashDot]> dots;
+    // The tabs past the dots shown ("+4"), or empty.
+    in property <string> more;
     callback restore;
     callback fresh;
-    out property <length> card-w: 320px;
-    out property <length> card-h: 142px;
-    // The page area's size, given by the window: the card sits in its middle.
-    in property <length> area-w;
-    in property <length> area-h;
-    x: Px.snap((root.area-w - root.width) / 2);
-    y: Px.snap(max(16px, (root.area-h - root.height) / 2));
-    width: min(root.card-w, root.area-w - 32px);
-    height: root.card-h;
-    border-radius: 12px;
-    background: Theme.card-raised;
-    border-width: Px.hair();
-    border-color: Theme.divider;
-    accessible-role: groupbox;
-    accessible-label: "Flare Browser closed unexpectedly";
-    // Keeps a click on the card from reaching the page under it.
-    TouchArea { }
-    VerticalLayout {
-        padding: 16px;
-        spacing: 6px;
-        Text {
-            text: "Flare Browser closed unexpectedly";
-            font-family: Theme.font-ui;
-            font-size: 14px;
-            font-weight: 600;
-            color: Theme.text;
-            overflow: elide;
-        }
-        Text {
-            text: root.line;
-            font-family: Theme.font-ui;
-            font-size: 12px;
-            color: Theme.dim;
-            overflow: elide;
-        }
-        Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            CardButton {
-                width: 96px;
-                primary: true;
-                label: "Restore";
-                clicked => { root.restore(); }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        border-radius: 12px;
+        background: Theme.card-raised;
+        border-width: Px.hair();
+        border-color: Theme.divider;
+        accessible-role: groupbox;
+        accessible-label: "Flare Browser closed unexpectedly";
+        // Keeps a click on the card from reaching the page under it.
+        TouchArea { }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 6px;
+            Text {
+                text: "Flare Browser closed unexpectedly";
+                font-family: Theme.font-ui;
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
             }
-            CardButton {
-                width: 104px;
-                label: "Start fresh";
-                clicked => { root.fresh(); }
+            Text {
+                text: root.line;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                overflow: elide;
+            }
+            // One dot per saved tab, in the colour of its site (the same colour as its letter mark).
+            HorizontalLayout {
+                height: 14px;
+                spacing: 5px;
+                alignment: start;
+                for d in root.dots: Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    y: 1px;
+                    border-radius: 6px;
+                    background: d.colour;
+                }
+                if root.more != "": Text {
+                    text: root.more;
+                    font-family: Theme.font-ui;
+                    font-size: 11px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                CardButton {
+                    width: 96px;
+                    primary: true;
+                    label: "Restore";
+                    clicked => { root.restore(); }
+                }
+                CardButton {
+                    width: 104px;
+                    label: "Start fresh";
+                    clicked => { root.fresh(); }
+                }
             }
         }
     }
