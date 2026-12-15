@@ -19,6 +19,7 @@ import { TermPanel } from "term.slint";
 import { FaceLook } from "faces.slint";
 import { PermissionDrawer } from "permission.slint";
 import { NewTabPage, NewTile } from "newtab.slint";
+import { CrashCard } from "crash_card.slint";
 
 export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
@@ -220,6 +221,11 @@ export component AppWindow inherits Window {
     // The history page.
     in property <bool> history-open;
     // The new tab page (look picks 10.3E, 10.7A): drawn in the page area while a blank tab is in front.
+    // The restore card after a bad end (`crash_glue`): drawn over the new tab page.
+    in property <bool> crash-open;
+    in property <string> crash-line;
+    callback crash-restore();
+    callback crash-fresh();
     in property <bool> newtab-open;
     in property <int> newtab-background;
     in property <bool> newtab-has-picture;
@@ -907,6 +913,13 @@ export component AppWindow inherits Window {
                             picture: root.newtab-picture;
                             tiles: root.newtab-tiles;
                             open(u) => { root.newtab-open-tile(u); }
+                        }
+                        if root.crash-open && root.newtab-open: CrashCard {
+                            area-w: parent.width;
+                            area-h: parent.height;
+                            line: root.crash-line;
+                            restore => { root.crash-restore(); }
+                            fresh => { root.crash-fresh(); }
                         }
                         history := HistoryPage {
                             width: parent.width;
