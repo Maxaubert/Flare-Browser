@@ -32,6 +32,7 @@ pub enum Kind {
     Dots,
 }
 
+#[cfg(test)]
 impl Kind {
     pub const ALL: [Kind; 4] = [Kind::Aurora, Kind::Stars, Kind::Waves, Kind::Dots];
 }
@@ -82,7 +83,7 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 
 /// The mockup's hash (a sine, no state): the same number for the same two inputs.
 fn hsh(x: f32, y: f32) -> f32 {
-    let n = (x * 127.1 + y * 311.7).sin() * 43758.5453;
+    let n = (x * 127.1 + y * 311.7).sin() * 43_758.547;
     n - n.floor()
 }
 
@@ -102,7 +103,9 @@ fn vn(x: f32, y: f32) -> f32 {
 }
 
 fn fbm(x: f32, y: f32) -> f32 {
-    vn(x, y) * 0.5 + vn(x * 2.03 + 5.2, y * 2.03 + 1.3) * 0.25 + vn(x * 4.1 + 9.7, y * 4.1 + 3.1) * 0.125
+    vn(x, y) * 0.5
+        + vn(x * 2.03 + 5.2, y * 2.03 + 1.3) * 0.25
+        + vn(x * 4.1 + 9.7, y * 4.1 + 3.1) * 0.125
 }
 
 /// The aurora's band colours (the mockup's).
@@ -192,9 +195,9 @@ fn put(img: &mut Rgba, x: i32, y: i32, c: [f32; 3], a: f32) {
     }
     let i = (y as usize * img.width as usize + x as usize) * 4;
     let a = a.min(1.0);
-    for k in 0..3 {
+    for (k, v) in c.iter().enumerate() {
         let old = f32::from(img.pixels[i + k]);
-        img.pixels[i + k] = byte(old + (c[k] - old) * a);
+        img.pixels[i + k] = byte(old + (v - old) * a);
     }
 }
 
@@ -214,7 +217,14 @@ fn line(img: &mut Rgba, p0: (f32, f32), p1: (f32, f32), t: i32, c: [f32; 3], a: 
     let n = dx.abs().max(dy.abs()).ceil().clamp(1.0, 20_000.0) as i32;
     for i in 0..=n {
         let f = i as f32 / n as f32;
-        mark(img, (p0.0 + dx * f).round() as i32, (p0.1 + dy * f).round() as i32, t, c, a);
+        mark(
+            img,
+            (p0.0 + dx * f).round() as i32,
+            (p0.1 + dy * f).round() as i32,
+            t,
+            c,
+            a,
+        );
     }
 }
 
@@ -244,7 +254,15 @@ fn aurora(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
 
 /// Stars that stream out from the middle, the nearer ones brighter and longer.
 fn stars(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
-    let mut img = flat(w, h, if pal.dark() { scale(pal.deep(), 0.6) } else { pal.deep() });
+    let mut img = flat(
+        w,
+        h,
+        if pal.dark() {
+            scale(pal.deep(), 0.6)
+        } else {
+            pal.deep()
+        },
+    );
     let n = ((u64::from(w) * u64::from(h) / 4500).clamp(120, 450)) as u32;
     let k = w as f32 * 0.3;
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
@@ -254,7 +272,11 @@ fn stars(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
     let speed = 0.02;
     for i in 0..n {
         let fi = i as f32;
-        let (sx, sy, sz) = (hsh(fi, 1.0) * 2.0 - 1.0, hsh(fi, 2.0) * 2.0 - 1.0, hsh(fi, 3.0) * 0.9 + 0.1);
+        let (sx, sy, sz) = (
+            hsh(fi, 1.0) * 2.0 - 1.0,
+            hsh(fi, 2.0) * 2.0 - 1.0,
+            hsh(fi, 3.0) * 0.9 + 0.1,
+        );
         let z = (sz - step as f32 * speed).rem_euclid(1.0).max(0.03);
         let z0 = (z + speed).min(1.0);
         let a = (1.2 - z).clamp(0.0, 1.0);
@@ -288,9 +310,18 @@ fn waves(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
         while x <= w as f32 + 6.0 {
             let xs = x / sc;
             let y = y0
-                + amp * (xs * 0.012 + tt * (0.7 + fi * 0.08) + fi * 0.6).sin() * (xs * 0.004 - tt * 0.3 + 1.0).sin();
+                + amp
+                    * (xs * 0.012 + tt * (0.7 + fi * 0.08) + fi * 0.6).sin()
+                    * (xs * 0.004 - tt * 0.3 + 1.0).sin();
             if let Some(p) = prev {
-                line(&mut img, p, (x, y), if i < 4 { t } else { 1 }, col, 0.75 - f * 0.4);
+                line(
+                    &mut img,
+                    p,
+                    (x, y),
+                    if i < 4 { t } else { 1 },
+                    col,
+                    0.75 - f * 0.4,
+                );
             }
             prev = Some((x, y));
             x += 4.0;
@@ -304,13 +335,22 @@ fn dots(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
     let mut img = flat(w, h, pal.deep());
     let sc = (h as f32 / 700.0).clamp(1.0, 2.5);
     let t = step as f32 * 250.0;
-    let (px, py) = (w as f32 * 0.5 + (t * 0.0005).sin() * w as f32 * 0.25, h as f32 * 0.45);
+    let (px, py) = (
+        w as f32 * 0.5 + (t * 0.0005).sin() * w as f32 * 0.25,
+        h as f32 * 0.45,
+    );
     let (acc, ink) = (to_f(pal.accent), to_f(pal.ink));
     // The light: the accent, strongest at its middle, nothing 220 sc pixels out.
     let r = 220.0 * sc;
     let ga = if pal.dark() { 0.16 } else { 0.14 };
-    let (x0, x1) = (((px - r).floor() as i32).max(0), ((px + r).ceil() as i32).min(w as i32));
-    let (y0, y1) = (((py - r).floor() as i32).max(0), ((py + r).ceil() as i32).min(h as i32));
+    let (x0, x1) = (
+        ((px - r).floor() as i32).max(0),
+        ((px + r).ceil() as i32).min(w as i32),
+    );
+    let (y0, y1) = (
+        ((py - r).floor() as i32).max(0),
+        ((py + r).ceil() as i32).min(h as i32),
+    );
     for y in y0..y1 {
         for x in x0..x1 {
             let (dx, dy) = (x as f32 - px, y as f32 - py);
@@ -411,10 +451,16 @@ mod tests {
             let first = &d.pixels[..4];
             assert!(d.pixels.chunks(4).any(|p| p != first), "{kind:?} is flat");
             let mean = |i: &Rgba| {
-                i.pixels.chunks(4).map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2])).sum::<u64>()
+                i.pixels
+                    .chunks(4)
+                    .map(|p| u64::from(p[0]) + u64::from(p[1]) + u64::from(p[2]))
+                    .sum::<u64>()
                     / (i.pixels.len() as u64 / 4)
             };
-            assert!(mean(&l) > mean(&d), "{kind:?}: light is not lighter than dark");
+            assert!(
+                mean(&l) > mean(&d),
+                "{kind:?}: light is not lighter than dark"
+            );
         }
     }
 
@@ -422,7 +468,11 @@ mod tests {
     fn the_aurora_has_colour_in_a_dark_page() {
         let f = render(Kind::Aurora, 400, 240, STILL_STEP, &DARK).unwrap();
         // Some pixel is clearly green or blue over the grey page.
-        assert!(f.pixels.chunks(4).any(|p| i32::from(p[1]) - i32::from(p[0]) > 40));
+        assert!(
+            f.pixels
+                .chunks(4)
+                .any(|p| i32::from(p[1]) - i32::from(p[0]) > 40)
+        );
     }
 
     #[test]

@@ -397,7 +397,11 @@ fn tile_origin(app: &crate::AppWindow, i: usize, n: usize) -> (f32, f32) {
     let (px, py) = (app.get_page_x() as f32 / s, app.get_page_y() as f32 / s);
     let (w, h) = (app.get_page_w() as f32 / s, app.get_page_h() as f32 / s);
     let max_cols = if n > 8 { 6 } else { 4 };
-    let cols = ((w - 32.0) / 120.0).floor().min(n as f32).min(max_cols as f32).max(1.0) as usize;
+    let cols = ((w - 32.0) / 120.0)
+        .floor()
+        .min(n as f32)
+        .min(max_cols as f32)
+        .max(1.0) as usize;
     let rows = n.div_ceil(cols);
     let grid_w = cols as f32 * 104.0 + (cols as f32 - 1.0) * 16.0;
     let grid_h = rows as f32 * 87.0 + (rows as f32 - 1.0) * 16.0;
@@ -419,7 +423,11 @@ fn the_tiles_hide_open_and_add() {
     let app = window(0, 900, 560, false, 0, false);
     app.global::<crate::Motion>().set_reduce(true);
     let tile = |host: &str, kind: i32| crate::NewTile {
-        url: if kind == 2 { "".into() } else { format!("https://{host}/").into() },
+        url: if kind == 2 {
+            "".into()
+        } else {
+            format!("https://{host}/").into()
+        },
         label: host.into(),
         host: host.into(),
         has_icon: false,
@@ -464,10 +472,24 @@ fn the_tiles_hide_open_and_add() {
         ]
     );
     // The x is drawn only while the pointer is on the tile.
-    w.dispatch_event(WindowEvent::PointerMoved { position: at(5.0, 5.0) });
-    let away = app.window().take_snapshot().expect("a snapshot").as_bytes().to_vec();
-    w.dispatch_event(WindowEvent::PointerMoved { position: at(x0 + 40.0, y0 + 50.0) });
-    let over = app.window().take_snapshot().expect("a snapshot").as_bytes().to_vec();
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(5.0, 5.0),
+    });
+    let away = app
+        .window()
+        .take_snapshot()
+        .expect("a snapshot")
+        .as_bytes()
+        .to_vec();
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0 + 40.0, y0 + 50.0),
+    });
+    let over = app
+        .window()
+        .take_snapshot()
+        .expect("a snapshot")
+        .as_bytes()
+        .to_vec();
     assert_ne!(away, over, "the x (and the lift) show under the pointer");
     save_png("newtab-tile-hover", &app);
     // The plus tile: a click opens its field (the property is the window's), Enter sends what was typed.
@@ -480,13 +502,24 @@ fn the_tiles_hide_open_and_add() {
         w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
         w.dispatch_event(WindowEvent::KeyReleased { text });
     }
-    w.dispatch_event(WindowEvent::KeyPressed { text: Key::Return.into() });
-    w.dispatch_event(WindowEvent::KeyReleased { text: Key::Return.into() });
-    assert_eq!(log.borrow().last().map(String::as_str), Some("add example.org"));
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Return.into(),
+    });
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Return.into(),
+    });
+    assert_eq!(
+        log.borrow().last().map(String::as_str),
+        Some("add example.org")
+    );
     save_png("newtab-adding", &app);
     // Escape closes the field.
-    w.dispatch_event(WindowEvent::KeyPressed { text: Key::Escape.into() });
-    w.dispatch_event(WindowEvent::KeyReleased { text: Key::Escape.into() });
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Escape.into(),
+    });
     assert!(!app.get_newtab_adding(), "Escape closed the field");
 }
 
@@ -498,14 +531,24 @@ fn the_settings_draw_with_the_wallpaper_picker() {
     app.set_settings_open(true);
     let one = |c: u8| crate::NewThumb {
         has: true,
-        img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(8 + c as u32, 6)),
+        img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
+            8 + c as u32,
+            6,
+        )),
     };
     let none = crate::NewThumb {
         has: false,
         img: Default::default(),
     };
     app.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(vec![
-        none.clone(), none.clone(), none.clone(), none, one(1), one(2), one(3), one(4),
+        none.clone(),
+        none.clone(),
+        none.clone(),
+        none,
+        one(1),
+        one(2),
+        one(3),
+        one(4),
     ])));
     app.set_newtab_preview(one(5));
     app.set_newtab_art(true);

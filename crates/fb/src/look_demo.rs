@@ -97,11 +97,11 @@ mod tests {
                         let f = crate::newtab_art::render(k, w, h, 16, &pal).expect("a frame");
                         crate::NewThumb {
                             has: true,
-                            img: slint::Image::from_rgba8(
-                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                                    &f.pixels, f.width, f.height,
-                                ),
-                            ),
+                            img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+                                slint::Rgba8Pixel,
+                            >::clone_from_slice(
+                                &f.pixels, f.width, f.height
+                            )),
                         }
                     }
                     None => crate::NewThumb {

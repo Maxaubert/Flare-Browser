@@ -36,10 +36,12 @@ pub(crate) fn active(s: &Value) -> String {
 }
 
 /// Every tab's view is visible exactly when its tab is in front (and nothing covers the page). The front
-/// tab's view must exist; a hidden tab whose view is not made yet counts as not checked.
+/// tab's view must exist; a hidden tab whose view is not made yet counts as not checked. A blank tab in front
+/// shows the new tab page (look pick 10.3E): its view stays hidden, so no view is visible then.
 pub(crate) fn views_follow_front(s: &Value) -> bool {
     let front = active(s);
-    let live = s["overlay"]["phase"] == "live";
+    let newtab = s["newtab"]["open"] == true;
+    let live = s["overlay"]["phase"] == "live" && !newtab;
     let all = tabs(s);
     let front_made = all
         .iter()

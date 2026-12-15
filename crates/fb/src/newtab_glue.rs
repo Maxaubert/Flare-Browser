@@ -137,7 +137,10 @@ impl NewTabUi {
     /// The drawn background stays still: chosen so, or Windows' animation effects are off.
     pub fn art_state(&self) -> (Option<&'static str>, bool) {
         (
-            self.prefs.background.art().map(|_| self.prefs.background.word()),
+            self.prefs
+                .background
+                .art()
+                .map(|_| self.prefs.background.word()),
             self.prefs.still,
         )
     }
@@ -169,9 +172,7 @@ fn pick_and_keep(
     pick: impl FnOnce() -> Option<PathBuf>,
     profile: &std::path::Path,
 ) -> Option<Result<Rgba, String>> {
-    let run = std::panic::AssertUnwindSafe(|| {
-        pick().map(|path| keep_and_load(&path, profile))
-    });
+    let run = std::panic::AssertUnwindSafe(|| pick().map(|path| keep_and_load(&path, profile)));
     std::panic::catch_unwind(run)
         .unwrap_or_else(|_| Some(Err("The picture could not be read.".to_string())))
 }
@@ -453,7 +454,8 @@ impl Ctl {
     fn show_newtab_art(&mut self, app: &AppWindow, on: bool) {
         let kind = self.newtab.prefs.background.art();
         let reduce = app.global::<Motion>().get_reduce();
-        let animating = on && kind.is_some() && !self.newtab.prefs.still && !reduce && !self.newtab.e2e;
+        let animating =
+            on && kind.is_some() && !self.newtab.prefs.still && !reduce && !self.newtab.e2e;
         if animating {
             if !self.newtab.art.timer.running() {
                 self.newtab.art.timer.start(
@@ -481,7 +483,8 @@ impl Ctl {
             let started = std::thread::Builder::new()
                 .name("fb-newtab-art".into())
                 .spawn(move || {
-                    let buf = newtab_art::render(key.0, key.1, key.2, key.4, &key.3).map(|f| pix(&f));
+                    let buf =
+                        newtab_art::render(key.0, key.1, key.2, key.4, &key.3).map(|f| pix(&f));
                     let _ = slint::invoke_from_event_loop(move || {
                         with_ctl(move |c| c.newtab_art_made(key, buf));
                     });

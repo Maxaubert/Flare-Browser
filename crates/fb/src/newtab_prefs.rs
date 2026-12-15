@@ -162,18 +162,12 @@ impl NewTabPrefs {
             }
         }
         let mut added: Vec<String> = Vec::new();
-        for u in v["added"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-        {
+        for u in v["added"].as_array().map(Vec::as_slice).unwrap_or_default() {
             if added.len() == ADDED_MAX {
                 break;
             }
             // Only an address the address field would take, in its parsed form.
-            if let Some(u) = u
-                .as_str()
-                .and_then(|u| fb_web::url::normalize_url(u).ok())
+            if let Some(u) = u.as_str().and_then(|u| fb_web::url::normalize_url(u).ok())
                 && !added.contains(&u)
             {
                 added.push(u);
@@ -287,7 +281,10 @@ mod tests {
         assert_eq!(Background::Soft.index(), 1);
         assert_eq!(Background::Picture.index(), 2);
         assert_eq!(Background::Theme.index(), 3);
-        assert_eq!(Background::Aurora.art(), Some(crate::newtab_art::Kind::Aurora));
+        assert_eq!(
+            Background::Aurora.art(),
+            Some(crate::newtab_art::Kind::Aurora)
+        );
         assert_eq!(Background::Picture.art(), None);
         assert_eq!(Background::from_index(8), None);
         assert_eq!(Background::from_index(-1), None);
@@ -321,7 +318,10 @@ mod tests {
             p.hide(&format!("h{i}.example"));
         }
         assert_eq!(p.hidden.len(), HIDDEN_MAX);
-        assert!(!p.hidden.contains(&"site.example".to_string()), "the oldest went");
+        assert!(
+            !p.hidden.contains(&"site.example".to_string()),
+            "the oldest went"
+        );
         let url = p.add("example.org/news").unwrap();
         assert_eq!(url, "https://example.org/news");
         assert!(p.add("example.org/news").is_err());
