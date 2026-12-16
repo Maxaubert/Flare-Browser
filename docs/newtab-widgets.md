@@ -236,3 +236,10 @@ needs the person's cookies). Precise location (a chosen place, or the opt-in app
 eval bridge. A widget store. Widget network from inside the frame. From the research list, not built in N3: Wikipedia on this
 day, air quality and pollen, MET weather warnings, stocks (no stable free source), Keepa charts, earthquakes, tides and
 marine, now playing, link tiles for CamelCamelCamel and FINN (the Quick links widget can hold them).
+
+## Custom widgets with `feeds` or `price_watch` (changed in PR 110)
+
+Only the shipped News feeds and Price watch widgets read any public https address. The app checks a record that says
+it is shipped against the shipped manifest for its id (id, permissions, hosts); if it differs, it counts as custom.
+A custom widget that asks for `feeds` or `price_watch` reaches its approved hosts only. With no approved host list it
+reads nothing, and the widget gets the answer "This widget needs a host list to fetch." (it was silent before).

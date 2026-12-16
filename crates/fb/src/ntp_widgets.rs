@@ -394,10 +394,41 @@ pub struct Record {
 /// public address; a custom widget (or any other record that claims to be shipped) reaches its approved hosts only.
 pub const SHIPPED_READERS: [&str; 2] = ["rss", PRICE_WIDGET];
 
+/// The manifest facts of a shipped reader (id, permissions, hosts), as `bw_web.js` and `bw_shop.js` ship them.
+/// A record that says `custom: false` is trusted as that widget only if its own manifest says the same.
+const SHIPPED_FACTS: [(&str, &[&str], &[&str]); 2] = [
+    ("rss", &["feeds", "open_url", "storage"], &[]),
+    (PRICE_WIDGET, &["price_watch", "storage", "open_url"], &[]),
+];
+
 impl Record {
     /// May this widget's `feeds` or `price_watch` reads go to any public host? Only a shipped reader may.
     pub fn reads_any_public(&self) -> bool {
-        !self.custom && SHIPPED_READERS.contains(&self.id.as_str())
+        !self.custom && SHIPPED_READERS.contains(&self.id.as_str()) && self.matches_shipped()
+    }
+
+    /// Does the manifest equal the shipped one for this id (same permissions and hosts, in any order)?
+    fn matches_shipped(&self) -> bool {
+        let same = |key: &str, want: &[&str]| {
+            let mut have: Vec<String> = self
+                .manifest
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            have.sort();
+            have.dedup();
+            let mut want: Vec<String> = want.iter().map(|s| (*s).to_string()).collect();
+            want.sort();
+            have == want
+        };
+        SHIPPED_FACTS.iter().any(|(id, perms, hosts)| {
+            *id == self.id && same("permissions", perms) && same("hosts", hosts)
+        })
     }
 
     /// The hosts a `feeds` or `price_watch` read may reach: `None` for any public host (a shipped reader), else the
@@ -697,6 +728,12 @@ mod tests {
         let mk = |custom: bool, id: &str| {
             let mut m = manifest();
             m["id"] = json!(id);
+            if !custom && SHIPPED_READERS.contains(&id) {
+                // the real shipped manifest of that widget
+                let (_, perms, hosts) = SHIPPED_FACTS.iter().find(|f| f.0 == id).unwrap();
+                m["permissions"] = json!(perms);
+                m["hosts"] = json!(hosts);
+            }
             clean_record(&json!({
                 "custom": custom, "manifest": m,
                 "approved": { "hosts": ["api.example.com"], "perms": ["host_fetch"] }
@@ -710,6 +747,27 @@ mod tests {
         assert_eq!(mk(true, "rss").read_reach(), host_list);
         assert_eq!(mk(true, PRICE_WIDGET).read_reach(), host_list);
         assert_eq!(mk(false, "evil-widget").read_reach(), host_list);
+        // a record that says shipped, with the id of one, but a manifest that is not the shipped one
+        let forged = |perms: Value, hosts: Value| {
+            let mut m = manifest();
+            m["id"] = json!("rss");
+            m["permissions"] = perms;
+            m["hosts"] = hosts;
+            clean_record(&json!({
+                "custom": false, "manifest": m,
+                "approved": { "hosts": ["api.example.com"], "perms": ["feeds", "host_fetch"] }
+            }))
+            .unwrap()
+        };
+        let r = forged(json!(["feeds", "host_fetch"]), json!(["api.example.com"]));
+        assert_eq!(r.read_reach(), host_list);
+        let r = forged(
+            json!(["feeds", "open_url", "storage", "location"]),
+            json!([]),
+        );
+        assert!(r.read_reach().is_some());
+        let r = forged(json!(["storage", "feeds", "open_url"]), json!([]));
+        assert_eq!(r.read_reach(), None);
     }
 
     #[test]

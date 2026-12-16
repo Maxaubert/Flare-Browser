@@ -922,6 +922,9 @@ impl Ctl {
         };
         // Only the shipped Price Watch reads any public shop; a custom widget reaches its approved hosts only.
         let reach = rec.read_reach();
+        if reach.as_ref().is_some_and(Vec::is_empty) {
+            return self.ntp_refuse(tab, id, "This widget needs a host list to fetch.");
+        }
         let target = match ntp_fetch::check_url_in(url, ntp_fetch::scope_of(&reach)) {
             Ok(t) => t,
             Err(r) => return self.ntp_refuse(tab, id, &r.words()),
@@ -999,6 +1002,9 @@ impl Ctl {
         };
         // Only the shipped news widget reads any public feed; a custom widget reaches its approved hosts only.
         let reach = rec.read_reach();
+        if reach.as_ref().is_some_and(Vec::is_empty) {
+            return self.ntp_refuse(tab, id, "This widget needs a host list to fetch.");
+        }
         let target = match ntp_fetch::check_url_in(url, ntp_fetch::scope_of(&reach)) {
             Ok(t) => t.url,
             Err(r) => return self.ntp_refuse(tab, id, &r.words()),

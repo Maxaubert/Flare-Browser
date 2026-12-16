@@ -1243,6 +1243,9 @@ impl Shell {
             if t.awake {
                 self.keep_awake.insert(id.clone());
             }
+            // A saved icon is taken back only with its own http(s) address on the tab's own site; else it and
+            // its colour are dropped (the page loads its own icon when it wakes).
+            let icon_ok = t.icon.is_some() && saved_icon_ok(&t.icon_url, &t.url);
             self.pages.insert(
                 id.clone(),
                 PageState {
@@ -1251,17 +1254,14 @@ impl Shell {
                     // Its first load comes back to a page already in the history: not a visit.
                     visited: t.url.clone(),
                     // The saved icon shows at once (its colour is read from it, as for a live page).
-                    favicon_gen: u64::from(t.icon.is_some()),
-                    favicon: t.icon.clone(),
-                    // The icon's own address (a file from before it was saved has none: the tab's stands in).
-                    favicon_url: if t.icon.is_none() {
-                        String::new()
-                    } else if t.icon_url.is_empty() {
-                        t.url.clone()
-                    } else {
+                    favicon_gen: u64::from(icon_ok),
+                    favicon: t.icon.clone().filter(|_| icon_ok),
+                    favicon_url: if icon_ok {
                         t.icon_url.clone()
+                    } else {
+                        String::new()
                     },
-                    tint: t.tint,
+                    tint: t.tint.filter(|_| icon_ok || t.icon.is_none()),
                     ..PageState::default()
                 },
             );
@@ -5914,7 +5914,17 @@ pub fn savable(url: &str) -> Option<String> {
 /// page's).
 /// Does an icon read at `icon_url` belong to the site a tab is saved at? Same host name, else it is dropped.
 fn icon_site_matches(icon_url: &str, tab_url: &str) -> bool {
-    !icon_url.is_empty() && fb_web::url::host_label(icon_url) == fb_web::url::host_label(tab_url)
+    let site = |u: &str| {
+        let h = fb_web::url::host_label(u).to_ascii_lowercase();
+        h.strip_prefix("www.").map(str::to_string).unwrap_or(h)
+    };
+    !icon_url.is_empty() && site(icon_url) == site(tab_url)
+}
+
+/// May a saved icon be taken back for a tab at `tab_url`? Its address is http(s), and on the tab's own site.
+fn saved_icon_ok(icon_url: &str, tab_url: &str) -> bool {
+    (icon_url.starts_with("https://") || icon_url.starts_with("http://"))
+        && icon_site_matches(icon_url, tab_url)
 }
 
 fn saved_title(p: &PageState) -> String {
@@ -7947,13 +7957,29 @@ mod tests {
             r.page_of(&id).unwrap().favicon_url,
             "https://b.example/page"
         );
-        // A file from before the field: the tab's own address stands in.
-        let mut old = saved;
-        old.tabs[1].icon_url = String::new();
-        let (mut r, _, _) = shell();
-        r.restore(&old, None, rect(800));
-        let id = r.tabs().tabs()[1].id.clone();
-        assert_eq!(r.page_of(&id).unwrap().favicon_url, "https://b.example/");
+        // A file from before the field, or an address on another site or not http(s): icon and colour dropped.
+        let tint = Some(SavedTint::Neutral);
+        for bad in ["", "https://evil.example/fav.png", "file:///c:/x.png"] {
+            let mut old = saved.clone();
+            old.tabs[1].icon_url = bad.into();
+            old.tabs[1].tint = tint;
+            let (mut r, _, _) = shell();
+            r.restore(&old, None, rect(800));
+            let id = r.tabs().tabs()[1].id.clone();
+            let p = r.page_of(&id).unwrap();
+            assert_eq!((p.favicon.is_none(), p.tint), (true, None), "{bad}");
+            assert_eq!(p.favicon_url, "", "{bad}");
+        }
+        // www. on either side is the same site
+        assert!(icon_site_matches(
+            "https://www.a.com/i.png",
+            "https://a.com/"
+        ));
+        assert!(icon_site_matches(
+            "https://a.com/i.png",
+            "https://www.a.com/x"
+        ));
+        assert!(!icon_site_matches("https://b.com/i.png", "https://a.com/"));
     }
 
     #[test]

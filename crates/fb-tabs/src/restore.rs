@@ -137,27 +137,40 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
             url: saved_url(Some(v))?,
             ..SavedTab::default()
         }),
-        Value::Object(o) => Some(SavedTab {
-            url: saved_url(o.get("url"))?,
-            title: o
-                .get("title")
-                .and_then(Value::as_str)
-                .map(clean_title)
-                .unwrap_or_default(),
-            pinned: o.get("pinned").and_then(Value::as_bool) == Some(true),
-            awake: o.get("awake").and_then(Value::as_bool) == Some(true),
-            icon: o
-                .get("icon")
-                .and_then(Value::as_str)
-                .filter(|t| t.len() <= ICON_MAX * 4 / 3 + 8)
-                .and_then(|t| base64::engine::general_purpose::STANDARD.decode(t).ok())
-                .filter(|b| !b.is_empty() && b.len() <= ICON_MAX && b.starts_with(&PNG_MAGIC)),
-            icon_url: saved_url(o.get("icon_url")).unwrap_or_default(),
-            tint: o
-                .get("tint")
-                .and_then(Value::as_str)
-                .and_then(SavedTint::from_word),
-        }),
+        Value::Object(o) => {
+            let mut tab = SavedTab {
+                url: saved_url(o.get("url"))?,
+                title: o
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(clean_title)
+                    .unwrap_or_default(),
+                pinned: o.get("pinned").and_then(Value::as_bool) == Some(true),
+                awake: o.get("awake").and_then(Value::as_bool) == Some(true),
+                icon: o
+                    .get("icon")
+                    .and_then(Value::as_str)
+                    .filter(|t| t.len() <= ICON_MAX * 4 / 3 + 8)
+                    .and_then(|t| base64::engine::general_purpose::STANDARD.decode(t).ok())
+                    .filter(|b| !b.is_empty() && b.len() <= ICON_MAX && b.starts_with(&PNG_MAGIC)),
+                icon_url: saved_url(o.get("icon_url")).unwrap_or_default(),
+                tint: o
+                    .get("tint")
+                    .and_then(Value::as_str)
+                    .and_then(SavedTint::from_word),
+            };
+            // An icon and its colour (when a file has an icon) are kept only with their own http(s) address (a file from before the
+            // address was saved may have misfiled them under another site). The shell checks the site.
+            let web = tab.icon_url.starts_with("https://") || tab.icon_url.starts_with("http://");
+            if !web {
+                tab.icon_url = String::new();
+                if o.contains_key("icon") {
+                    tab.icon = None;
+                    tab.tint = None;
+                }
+            }
+            Some(tab)
+        }
         _ => None,
     }
 }
@@ -374,7 +387,10 @@ mod tests {
     fn an_open_tab_keeps_its_icon_and_colour_and_a_closed_one_does_not() {
         let mut s = sample();
         s.tabs[1].icon = Some(png(300));
+        s.tabs[1].icon_url = "https://b.example/fav.png".into();
         s.tabs[1].tint = Some(SavedTint::Colour(0xe5, 0x39, 0x35));
+        s.tabs[0].icon = Some(png(20));
+        s.tabs[0].icon_url = "https://a.example/fav.png".into();
         s.tabs[0].tint = Some(SavedTint::Neutral);
         s.closed[0].tab.icon = Some(png(40));
         s.closed[0].tab.tint = Some(SavedTint::Neutral);
@@ -393,11 +409,15 @@ mod tests {
         assert_eq!(back.tabs[1].icon_url, "https://cdn.example/fav.png");
         assert_eq!(back.tabs[1].icon, Some(png(300)));
         // a file from before the field: the icon loads, the address is empty
-        let old =
-            r#"{"version":1,"tabs":[{"url":"https://a.example/","icon":"iVBORw0KGgoAAAA="}]}"#;
+        let old = r#"{"version":1,"tabs":[{"url":"https://a.example/","icon":"iVBORw0KGgoAAAA=","tint":"neutral"}]}"#;
         let back = parse_session(old).unwrap().session;
-        assert!(back.tabs[0].icon.is_some());
+        assert_eq!(back.tabs[0].icon, None);
+        assert_eq!(back.tabs[0].tint, None);
         assert_eq!(back.tabs[0].icon_url, "");
+        // an icon address that is not http(s) is no address either
+        let odd = r#"{"version":1,"tabs":[{"url":"https://a.example/","icon":"iVBORw0KGgoAAAA=","icon_url":"file:///c:/x.png","tint":"neutral"}]}"#;
+        let back = parse_session(odd).unwrap().session;
+        assert_eq!((back.tabs[0].icon.clone(), back.tabs[0].tint), (None, None));
     }
 
     #[test]
