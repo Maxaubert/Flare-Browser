@@ -73,7 +73,41 @@ pub(crate) fn resize(run: &mut Run, lw: f64, lh: f64) -> Result<Value, String> {
     run.wait_for(&format!("the window at {lw} x {lh}"), WAIT, |s| {
         let got = |i: usize| s["ui"]["window"][i].as_i64().unwrap_or(-100);
         (got(0) - w).abs() <= 2 && (got(1) - h).abs() <= 2
-    })
+    })?;
+    at_rest(run)
+}
+
+/// The address pill eases to its place (150 ms), and the parked window draws only when asked: shots are taken until
+/// the field's box is the same in two of them 200 ms apart.
+fn at_rest(run: &mut Run) -> Result<Value, String> {
+    let path = run
+        .profile
+        .as_ref()
+        .ok_or("no profile")?
+        .path()
+        .join("at-rest.png")
+        .to_string_lossy()
+        .to_string();
+    let field = |s: &Value| (f(&lay(s)["field_x"]), f(&lay(s)["field_w"]));
+    let t0 = Instant::now();
+    let mut s = run.cmd(json!({"do": "snapshot", "path": path}))?;
+    loop {
+        std::thread::sleep(Duration::from_millis(200));
+        let next = run.cmd(json!({"do": "snapshot", "path": path}))?;
+        if field(&next) == field(&s) {
+            return Ok(next);
+        }
+        check(
+            t0.elapsed() < WAIT,
+            &format!(
+                "the address field came to rest (at {:?} then {:?})",
+                field(&s),
+                field(&next)
+            ),
+            &next,
+        )?;
+        s = next;
+    }
 }
 
 /// The top row: the tools between the sidebar and the window buttons (or in the sidebar's top), the field left of them.
@@ -450,12 +484,12 @@ fn check_omni(run: &mut Run, dir: &Path, name: &str, lh: f64) -> Result<(), Stri
         &s,
     )?;
     let (top, view_h) = (f(&l["omni_view_top"]), f(&l["omni_view_h"]));
-    let row_top = f(&s["omni"]["rows_y"]) + 44.0 * last as f64;
+    let row_top = f(&s["omni"]["rows_y"]) + 34.0 * last as f64;
     check(
-        row_top >= top - SLACK && row_top + 44.0 <= top + view_h + SLACK,
+        row_top >= top - SLACK && row_top + 34.0 <= top + view_h + SLACK,
         &format!(
             "{name}: the selected row {last} ({row_top} to {}) is in the list's shown part ({top} to {})",
-            row_top + 44.0,
+            row_top + 34.0,
             top + view_h
         ),
         &s,

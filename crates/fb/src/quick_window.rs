@@ -853,9 +853,13 @@ impl Ctl {
             return false;
         };
         let scale = app.window().scale_factor().max(0.1);
+        // The page area this size is for. Only here: a present (a redraw) can see a new page area before the bar
+        // was sized for it, and marking it seen there left the old width, since the tick then saw no change.
+        let seen = self.page_on_screen(&app);
         let p = crate::page_rect(&app);
         let page_w = p.w as f32 / scale;
         if page_w < MIN_PAGE_W {
+            self.qwin.page_seen = Some(seen);
             return false;
         }
         // An open menu is no taller than the screen above the page's foot (set before its height is read).
@@ -869,6 +873,7 @@ impl Ctl {
             w.get_side(),
             w.get_tallest() + w.get_extra_h(),
         );
+        self.qwin.page_seen = Some(seen);
         if size != self.qwin.size {
             self.qwin.size = size;
             w.window()
@@ -929,7 +934,6 @@ impl Ctl {
         let hash = picture_hash(&px);
         let page = self.page_on_screen(&app);
         let at = place(page, pw, ph);
-        self.qwin.page_seen = Some(page);
         // Only the pill takes the pointer, and nothing once the bar goes.
         let goes = matches!(
             self.qwin.motion,

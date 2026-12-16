@@ -98,11 +98,9 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     let y = row_y + 13.0;
-    // The buttons left of the field (back, forward, reload) and the tools at the row's right end.
-    let regions = [
-        ((field_x - 120.0).max(2.0), field_x - 2.0),
-        (row_x + 1.0, right - 1.0),
-    ];
+    // Everything left of the field (back, forward, reload at the window's far left, look pick 17E, and the sidebar's
+    // button beside them) and the tools at the row's right end.
+    let regions = [(2.0, field_x - 2.0), (row_x + 1.0, right - 1.0)];
     let mut seen: Vec<String> = Vec::new();
     let mut over_page: Vec<String> = Vec::new();
     // The reload button, for the other ways a tooltip ends: left of the field, it keeps its place when the window's

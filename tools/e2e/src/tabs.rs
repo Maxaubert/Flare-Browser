@@ -407,11 +407,15 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
     })?;
     let area = s["ui"]["page_rect"].clone();
     let band = s["ui"]["edges"]["band"].as_i64().unwrap_or(0);
+    // The page is a card 6 logical px in from the right and bottom edges (look pick 15.5E): the view ends at the
+    // card's edge, or at the resize band where that is wider.
+    let card = (6.0 * s["ui"]["scale"].as_f64().unwrap_or(1.0)).round() as i64;
+    let gap = band.max(card);
     check(
         band > 0
-            && area[0].as_i64().unwrap_or(0) + area[2].as_i64().unwrap_or(0) == 940 - band
-            && area[1].as_i64().unwrap_or(0) + area[3].as_i64().unwrap_or(0) == 640 - band,
-        "the page's view reaches the window's resize band at the right and bottom edges",
+            && area[0].as_i64().unwrap_or(0) + area[2].as_i64().unwrap_or(0) == 940 - gap
+            && area[1].as_i64().unwrap_or(0) + area[3].as_i64().unwrap_or(0) == 640 - gap,
+        "the page's view reaches the card's edge at the right and bottom, clear of the resize band",
         &s,
     )?;
     check_band_clear(&s)?;
