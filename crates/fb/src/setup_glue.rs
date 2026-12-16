@@ -293,9 +293,17 @@ impl Ctl {
     /// setup tab closes.
     pub(crate) fn setup_end(&mut self) {
         let file = self.theme.settings_file().to_path_buf();
+        // With no theme picked, the one Windows gave at the start stays the profile's own.
+        let theme = self.theme.appearance;
         settings_writer::later(
             "the setup flag",
-            move || crate::settings_file::update(&file, DONE_KEY, json!(true)),
+            move || {
+                let saved = crate::settings_file::read(&file).get(crate::theme_glue::SETTINGS_KEY);
+                if saved.is_null() {
+                    crate::theme_glue::save(&file, theme)?;
+                }
+                crate::settings_file::update(&file, DONE_KEY, json!(true))
+            },
             |c, e| {
                 c.theme.note = Some(format!("Not saved: {e}"));
                 c.sync();

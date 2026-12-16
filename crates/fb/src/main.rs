@@ -77,6 +77,8 @@ mod tab_colour;
 mod tab_motion;
 mod tab_slide;
 // The version resource text is built by `build.rs`; its tests run here.
+#[cfg(test)]
+mod chip_test;
 mod click_guard;
 #[cfg(test)]
 mod layout_test;
@@ -2068,24 +2070,16 @@ impl Ctl {
 
     // ---- the tab switch's slide (look G2, 9.14C) ----
 
-    /// The front tab changed from `from` to `to` with both pages live: the old tab's picture is laid over the page
-    /// area when every guard in [`tab_slide::skip`] says it may, else the switch stays instant.
+    /// The front tab changed from `from` to `to` between two web pages: their two pictures are laid over the page
+    /// area and move, when every guard in [`tab_slide::skip`] says they may, else the switch stays instant.
     fn try_tab_slide(&mut self, app: &AppWindow, v: &ShellView, from: &str, to: &str) {
         let r = page_rect(app);
         let idx = |id: &str| v.rows.iter().position(|row| row.id == id);
         let dir = tab_slide::direction(idx(from), idx(to));
-        let pic = self
-            .shell
-            .mid_picture(from, Instant::now())
-            .map(|m| (m.width, m.height, m.pixels.clone()));
         let guards = tab_slide::Guards {
             enabled: self.tab_effect,
             e2e: self.e2e,
             reduced: app.global::<Motion>().get_reduce(),
-            picture: pic.is_some(),
-            shape_ok: pic
-                .as_ref()
-                .is_some_and(|p| tab_slide::shape_fits((p.0, p.1), (r.w, r.h))),
             placed: dir.is_some(),
             busy: self.cover.is_some()
                 || self.tab_slide.is_some()
@@ -2103,47 +2097,44 @@ impl Ctl {
         let Some(dir) = dir else {
             return;
         };
-        // The real picture of the page left when there is a good one, else the stand-in: ground and the left tab's
-        // own colour. Either way the switch moves.
-        let key_of = |id: &str| {
-            v.rows
+        // A page's real picture when there is a good one, else the stand-in: ground and the tab's own colour.
+        let ground = theme_glue::page_look(&self.theme.look()).background;
+        let now = Instant::now();
+        let picture = |id: &str| {
+            let pic = self.shell.slide_picture(id, now);
+            let kind = tab_slide::cover_kind(pic.map(|m| (m.width, m.height)), (r.w, r.h));
+            let real = pic
+                .filter(|_| kind == tab_slide::CoverKind::Picture)
+                .and_then(|m| {
+                    still_cover::StillPixels::from_rgba(m.width, m.height, m.pixels.clone())
+                });
+            if let Some(s) = real {
+                return (s, tab_slide::CoverKind::Picture);
+            }
+            let key = v
+                .rows
                 .iter()
                 .find(|row| row.id == id)
                 .map(|row| tab_slide::colour_key(&row.url, &row.title))
-                .unwrap_or_default()
+                .unwrap_or_default();
+            let colour = page_look::accent_colour(&key);
+            (
+                tab_slide::sweep_pixels(colour, ground, dir),
+                tab_slide::CoverKind::Sweep,
+            )
         };
-        let ground = theme_glue::page_look(&self.theme.look()).background;
-        let (still, kind) = match (tab_slide::cover_kind(&guards), pic) {
-            (tab_slide::CoverKind::Picture, Some((w, h, px))) => {
-                match still_cover::StillPixels::from_rgba(w, h, px) {
-                    Some(s) => (s, "picture"),
-                    None => (
-                        tab_slide::sweep_pixels(
-                            page_look::accent_colour(&key_of(from)),
-                            ground,
-                            dir,
-                        ),
-                        "sweep",
-                    ),
-                }
-            }
-            _ => (
-                tab_slide::sweep_pixels(page_look::accent_colour(&key_of(from)), ground, dir),
-                "sweep",
-            ),
-        };
+        let (old, new) = (picture(from), picture(to));
         match tab_slide::Running::start(
             self.hwnd,
             (r.x, r.y, r.w, r.h),
-            (from, to),
+            to,
             dir,
-            &still,
-            page_look::accent_colour(&key_of(to)),
-            self.slide_now(),
+            (&old.0, &new.0),
+            ground,
         ) {
             Ok(run) => {
                 self.tab_slide = Some(run);
-                self.tab_slide_last = format!("running: {kind}");
+                self.tab_slide_last = format!("running: {}, {}", old.1.word(), new.1.word());
                 self.start_tab_slide_timer();
             }
             Err(why) => self.tab_slide_last = format!("skip: {why}"),
@@ -2152,8 +2143,7 @@ impl Ctl {
 
     /// Ends the slide under way (its window goes) and notes why.
     fn end_tab_slide(&mut self, why: &str) {
-        if let Some(run) = self.tab_slide.take() {
-            run.close();
+        if self.tab_slide.take().is_some() {
             self.tab_slide_last = format!("ended: {why}");
         }
         self.tab_slide_timer.stop();
@@ -2181,7 +2171,7 @@ impl Ctl {
         match why {
             None => self.tab_slide = Some(run),
             Some(why) => {
-                run.close();
+                drop(run);
                 self.tab_slide_last = format!("ended: {why}");
                 self.tab_slide_timer.stop();
             }
@@ -5693,6 +5683,7 @@ fn start(
     quick_key_glue::install(hwnd);
     // Its updates go through the controller, so the thread starts once the controller is there.
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
+    ctl.borrow_mut().save_mapped_theme();
     ctl.borrow_mut().sync();
     ctl.borrow().sync_custom_page(true);
 

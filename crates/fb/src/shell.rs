@@ -1541,8 +1541,13 @@ impl Shell {
         }
     }
 
+    /// [`Shell::mid_picture`] for the tab switch's slide: up to [`crate::thumbs::SLIDE_AGE`] old.
+    pub fn slide_picture(&self, id: &str, now: Instant) -> Option<&crate::png_image::Rgba> {
+        self.thumbs.slide(id, &self.thumb_tag(id), now)
+    }
+
     /// The switch to the front tab that may be shown as a slide, once (look 9.14C): the tab left and the tab now in
-    /// front. Only a switch between two live pages with views, the new one loaded and not loading.
+    /// front. Only a switch between two web pages with views (the new one may have just woken).
     pub fn take_switch(&mut self) -> Option<(String, String)> {
         self.switch.take()
     }
@@ -1996,8 +2001,11 @@ impl Shell {
                     });
                 } else {
                     self.set_shown(&now, true);
-                    self.note_switch(before, &now);
+                    self.note_switch(before, &now, false);
                 }
+            } else if !over_page {
+                // A sleeping or restored tab: its view was just made. The slide holds its picture until it shows.
+                self.note_switch(before, &now, true);
             }
         }
         // The find bar stays open and searches the new front page (a woken one once its page has loaded).
@@ -2008,9 +2016,9 @@ impl Shell {
         }
     }
 
-    /// A switch from `before` to `now` whose new view was just shown: noted for the window's slide when both pages
-    /// are live web pages with views, the new one up (not failed), and no Ctrl walk is under way.
-    fn note_switch(&mut self, before: Option<&str>, now: &str) {
+    /// A switch from `before` to `now` whose new view was just shown (or made, `woke`): noted for the window's slide
+    /// when both are web pages with views, the new one not failed, and no Ctrl walk is under way.
+    fn note_switch(&mut self, before: Option<&str>, now: &str, woke: bool) {
         self.switch = None;
         let Some(b) = before else {
             return;
@@ -2020,7 +2028,7 @@ impl Shell {
         let quiet = self
             .pages
             .get(now)
-            .is_some_and(|p| p.ready && p.failed.is_none());
+            .is_some_and(|p| (p.ready || woke) && p.failed.is_none());
         if quiet
             && b != now
             && self.has_view(b)
@@ -6877,6 +6885,18 @@ mod tests {
         s.pick("t1");
         drain(&mut s, &seen);
         assert!(s.take_switch().is_none());
+    }
+
+    #[test]
+    fn a_switch_into_a_sleeping_tab_is_noted_too() {
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        // As a restored tab is: no view until first picked.
+        s.asleep.insert("t1".to_string());
+        s.pages.get_mut("t1").expect("page").ready = false;
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some(("t3".to_string(), "t1".to_string())));
     }
 
     #[test]

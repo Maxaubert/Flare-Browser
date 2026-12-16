@@ -885,12 +885,12 @@ fn h2_theme_pictures() {
     };
     for a in themes {
         for (w, h) in [(1280u32, 800u32), (900, 600)] {
-            show(a.word(), &a.resolve(true), w, h);
+            show(a.word(), &a.resolve(), w, h);
         }
     }
     // An accent and a tint on top of a theme.
     let with = |a: Appearance, c: Custom| {
-        let mut l = a.resolve(true);
+        let mut l = a.resolve();
         l.palette = custom::apply(l.palette, l.dark, &c);
         l
     };
@@ -940,7 +940,7 @@ fn h2_theme_pictures() {
         1280,
         800,
     );
-    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }
 
 /// Round H2: the settings page with the theme tiles and the pickers, in dark and light, at 900x600 and 760x640.
@@ -1520,7 +1520,7 @@ fn h5_every_theme_pictures() {
         if fast && !matches!(a, Appearance::Dark | Appearance::Light) {
             continue;
         }
-        let l = a.resolve(true);
+        let l = a.resolve();
         crate::look::apply_theme(&l.palette, l.dark, false);
         // The window with tabs and the new tab page.
         for (w, h) in [(1280u32, 800u32), (900, 600)] {
@@ -1699,7 +1699,7 @@ fn h5_every_theme_pictures() {
         q.show().expect("shown");
         assert!(save_win(&format!("h5-{tone}-quick"), q.window()) > 100);
     }
-    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }
 
 /// Round H6: Back, Forward and Reload (and Stop) at rest, under the pointer and pressed, cropped and scaled up 6 times,
@@ -1966,7 +1966,7 @@ fn m1_glide_pictures() {
         ("light", Appearance::Light),
         ("glass", Appearance::Glass),
     ] {
-        let l = a.resolve(a != Appearance::Light);
+        let l = a.resolve();
         crate::look::apply_theme(&l.palette, l.dark, false);
         let app = window(1, 1280, 800, false, 2, true);
         crate::look::join(&app, &app);
@@ -2034,13 +2034,9 @@ fn m1_glide_pictures() {
 
         // The front-tab marker: row 1 to row 4 (a click, a key or Ctrl+Tab all change the model's front row).
         let frames = m1_frames(&|| w.set_rows(m1_rows(4, 2, &[])), &|_| {}, &app);
-        let before = {
-            let mut c = frames[0].clone();
-            c.0 = c.0.clone();
-            c
-        };
-        let _ = before;
         m1_sheet(&format!("m1-marker-glide-{tone}"), &frames);
+        // The travel takes 450 ms (9.14D).
+        std::thread::sleep(std::time::Duration::from_millis(400));
         settle();
         let (mt, mb) = m1_band(&m1_crop(&app)).unwrap();
         assert!(
@@ -2147,7 +2143,7 @@ fn m1_glide_pictures() {
         }
         m1_sheet(&format!("m1-marker-insert-{tone}"), &shifted);
     }
-    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }
 
 // ---- Round T1: coloured tabs ----

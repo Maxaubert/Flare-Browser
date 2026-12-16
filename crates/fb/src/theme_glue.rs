@@ -1,11 +1,11 @@
 //! The theme choice (look plan P2, picks 1.1A, 1.1D, 1.2C, 1.3B; H2 added OLED, Cream, Noctua and the pickers):
-//! Dark, OLED, Light, Cream, Noctua, Liquid glass or System, and on top of it the person's accent colour, background
+//! Dark, OLED, Light, Cream, Noctua or Liquid glass, and on top of it the person's accent colour, background
 //! tint and window material (`fb_theme::custom`).
 //!
-//! Kept in `settings.json` under `appearance` as a word (`"light"`, `"dark"`, `"system"`, `"glass"`, `"oled"`,
-//! `"cream"`, `"noctua"`); a missing or broken value is Dark. The pickers keep `accent` (`"#rrggbb"`), `tint`
-//! (a word), `tint_strength` (0 to 1) and `material` (`"solid"`, `"mica"`, `"glass"`). System follows Windows' app mode: read at the start (`fb_win::system_theme`), then each
-//! `ThemeChanged` event of the main window. Every change goes through `look::apply_theme` (all windows and the DWM
+//! Kept in `settings.json` under `appearance` as a word (`"light"`, `"dark"`, `"glass"`, `"oled"`, `"cream"`,
+//! `"noctua"`). With none, or the old `"system"`, the start is Light or Dark as Windows' apps are; a broken value is
+//! Dark. The pickers keep `accent` (`"#rrggbb"`), `tint`
+//! (a word), `tint_strength` (0 to 1) and `material` (`"solid"`, `"mica"`, `"glass"`). Every change goes through `look::apply_theme` (all windows and the DWM
 //! frames) and `WebBackend::set_page_look` (the scheme pages are told and the engine's background colour).
 //! Liquid glass (P7) is the dark side with `Palette::glass()`, and its bars take the blurred still (`backdrop_glue`).
 
@@ -59,8 +59,12 @@ pub fn custom_from(saved: &crate::settings_file::Settings) -> Custom {
 /// where the window draws see-through pixels; the software renderer here draws every pixel opaque.
 pub const MICA_NOTE: &str = "Mica is asked of Windows, but this window draws every pixel itself, so it looks Solid for now.";
 
-/// The value `settings.json`'s key holds; anything missing or broken is the default (Dark).
-pub fn from_json(v: &Value) -> Appearance {
+/// The value `settings.json`'s key holds. Nothing saved, or the old "system", is Light or Dark as Windows' apps are
+/// (`windows_dark`); anything broken is the default (Dark).
+pub fn from_json(v: &Value, windows_dark: Option<bool>) -> Appearance {
+    if v.is_null() || v.as_str() == Some("system") {
+        return Appearance::for_windows(windows_dark);
+    }
     v.as_str()
         .and_then(Appearance::from_word)
         .unwrap_or_default()
@@ -71,8 +75,11 @@ pub fn to_json(a: Appearance) -> Value {
 }
 
 /// The choice as `settings.json` at `file` holds it.
-pub fn read(file: &Path) -> Appearance {
-    from_json(&crate::settings_file::read(file).get(SETTINGS_KEY))
+pub fn read(file: &Path, windows_dark: Option<bool>) -> Appearance {
+    from_json(
+        &crate::settings_file::read(file).get(SETTINGS_KEY),
+        windows_dark,
+    )
 }
 
 /// Writes it to `settings.json` at `file`, every other key kept.
@@ -98,7 +105,10 @@ pub struct ThemeUi {
     pub appearance: Appearance,
     /// Windows' app mode is dark (read at the start, kept up to date by `ThemeChanged`).
     pub system_dark: bool,
-    /// "Switch with the sun": in System, light by day and dark by night at `place`, not Windows' mode.
+    /// The theme above came from Windows and should be saved: an old "system", or none in a profile past its setup.
+    pub unsaved: bool,
+    /// "Switch with the sun": was part of the System theme. Its rows are hidden (`SettingsSections.sun-offered`) and
+    /// it changes nothing until Max says where it belongs.
     pub sun: bool,
     pub place: crate::sun::Place,
     /// The place choice: a city's index in `sun::CITIES`, or `sun::CUSTOM`.
@@ -136,18 +146,29 @@ fn initial_place(saved: &serde_json::Value, zone: Option<String>) -> (crate::sun
 
 impl ThemeUi {
     pub fn new(profile: &Path) -> Self {
+        Self::new_with(profile, fb_win::system_theme::apps_use_dark())
+    }
+
+    /// [`new`](Self::new) with Windows' app mode given.
+    pub fn new_with(profile: &Path, windows_dark: Option<bool>) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
         let saved = crate::settings_file::read(&settings_file);
         let (place, place_pick) =
             initial_place(&saved.get(SUN_PLACE_KEY), fb_win::time_zone::name());
         let custom = custom_from(&saved);
+        let word = saved.get(SETTINGS_KEY);
+        let done = saved
+            .get(crate::setup_glue::DONE_KEY)
+            .as_bool()
+            .unwrap_or(false);
         Self {
-            appearance: read(&settings_file),
+            appearance: read(&settings_file, windows_dark),
+            unsaved: word.as_str() == Some("system") || (word.is_null() && done),
             accent_text: custom.accent.map(custom::to_hex).unwrap_or_default(),
             accent_note: String::new(),
             custom,
             save_timer: slint::Timer::default(),
-            system_dark: fb_win::system_theme::apps_use_dark().unwrap_or(true),
+            system_dark: windows_dark.unwrap_or(true),
             sun: saved.get(SUN_KEY).as_bool().unwrap_or(false),
             place,
             place_pick,
@@ -157,7 +178,8 @@ impl ThemeUi {
         }
     }
 
-    /// The side System follows: Windows' app mode, or the sun when the switch is on.
+    /// The side the sun switch would give: Windows' app mode, or the sun when the switch is on.
+    #[allow(dead_code)] // parked with "Switch with the sun"
     pub fn follows_dark(&self) -> bool {
         if self.sun {
             self.sun_dark
@@ -168,7 +190,7 @@ impl ThemeUi {
 
     /// The palette and side the choice comes to now.
     pub fn look(&self) -> Look {
-        let mut l = self.appearance.resolve(self.follows_dark());
+        let mut l = self.appearance.resolve();
         l.palette = custom::apply(l.palette, l.dark, &self.custom);
         l
     }
@@ -318,16 +340,12 @@ impl Ctl {
         self.sync();
     }
 
-    /// Windows' app mode changed (`ThemeChanged`): a window in System follows it.
+    /// Windows' app mode changed (`ThemeChanged`): noted only, no theme follows it.
     pub(crate) fn system_theme_changed(&mut self, dark: bool) {
         if self.theme.system_dark == dark {
             return;
         }
         self.theme.system_dark = dark;
-        if self.theme.appearance == Appearance::System && !self.theme.sun {
-            self.apply_look(true);
-            self.sync();
-        }
     }
 
     /// The settings page's "Switch with the sun" switch: flipped, in force at once and saved.
@@ -336,9 +354,6 @@ impl Ctl {
         self.theme.note = None;
         self.theme.sun = on;
         self.theme.sun_dark = crate::sun::is_dark(crate::sun::now_unix(), self.theme.place);
-        if self.theme.appearance == Appearance::System {
-            self.apply_look(true);
-        }
         let file = self.theme.settings_file.clone();
         settings_writer::later(
             "the sun switch",
@@ -369,9 +384,6 @@ impl Ctl {
         };
         self.theme.place_pick = i;
         self.theme.sun_dark = crate::sun::is_dark(crate::sun::now_unix(), self.theme.place);
-        if self.theme.sun && self.theme.appearance == Appearance::System {
-            self.apply_look(true);
-        }
         let file = self.theme.settings_file.clone();
         settings_writer::later(
             "the sun place",
@@ -384,7 +396,7 @@ impl Ctl {
         self.sync();
     }
 
-    /// Each minute: the sun may have set or risen. Only a window in System with the switch on cares.
+    /// Each minute, with the switch on: whether the sun has set or risen (parked: nothing is drawn from it).
     pub(crate) fn sun_tick(&mut self) {
         if !self.theme.sun {
             return;
@@ -394,10 +406,22 @@ impl Ctl {
             return;
         }
         self.theme.sun_dark = dark;
-        if self.theme.appearance == Appearance::System {
-            self.apply_look(true);
-            self.sync();
+    }
+
+    /// The theme Windows gave at the start is made the profile's own ([`ThemeUi::unsaved`]).
+    pub(crate) fn save_mapped_theme(&mut self) {
+        if !std::mem::take(&mut self.theme.unsaved) {
+            return;
         }
+        let (file, a) = (self.theme.settings_file.clone(), self.theme.appearance);
+        settings_writer::later(
+            "the theme",
+            move || save(&file, a),
+            |c, e| {
+                c.theme.note = Some(format!("Not saved: {e}"));
+                c.sync();
+            },
+        );
     }
 
     /// Puts the look the choice comes to on every window, every frame and the engine. `fade`: cross-fade (a change
@@ -447,7 +471,7 @@ pub fn show_pickers(g: &crate::Appear<'_>, t: &ThemeUi) {
         let list: Vec<crate::ThemeSwatch> = Appearance::ALL
             .iter()
             .map(|a| {
-                let p = a.resolve(t.system_dark).palette;
+                let p = a.resolve().palette;
                 crate::ThemeSwatch {
                     label: a.label().into(),
                     ground: colour(p.ground),
@@ -522,7 +546,6 @@ fn theme_line(a: Appearance) -> &'static str {
         Appearance::Glass => {
             "Dark with see-through tints and bright edges. Floating bars show the page blurred. No live blur."
         }
-        Appearance::System => "Follows Windows: light or dark, as its app mode is.",
     }
 }
 
@@ -534,25 +557,25 @@ mod tests {
     fn the_choice_round_trips_through_settings_json() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
-        assert_eq!(read(&file), Appearance::Dark);
+        assert_eq!(read(&file, Some(true)), Appearance::Dark);
+        assert_eq!(read(&file, Some(false)), Appearance::Light);
         crate::settings_file::update(&file, "other", json!(1)).unwrap();
         for a in Appearance::ALL {
             save(&file, a).unwrap();
-            assert_eq!(read(&file), a);
+            assert_eq!(read(&file, Some(false)), a);
         }
         // Every other key stays.
         assert_eq!(crate::settings_file::read(&file).get("other"), json!(1));
     }
 
     #[test]
-    fn the_sun_switch_and_place_are_read_and_system_follows_the_sun() {
+    fn the_sun_switch_and_place_are_still_read() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(fb_win::names::SETTINGS_FILE);
         crate::settings_file::update(&file, SUN_KEY, json!(true)).unwrap();
         crate::settings_file::update(&file, SUN_PLACE_KEY, json!({"lat": 1000, "lon": 5})).unwrap();
-        let mut t = ThemeUi::new(dir.path());
+        let t = ThemeUi::new_with(dir.path(), Some(true));
         assert!(t.sun);
-        // A place out of range is Norway.
         // A bad saved place is "nothing saved": the default, or the time zone's city (see `initial_place`).
         assert!(
             t.place.lat.abs() <= 90.0
@@ -562,34 +585,50 @@ mod tests {
                         lon: 5.0
                     }
         );
-        t.appearance = Appearance::System;
-        t.system_dark = true;
-        t.sun_dark = false;
-        assert!(!t.look().dark);
-        t.sun_dark = true;
-        t.system_dark = false;
-        assert!(t.look().dark);
-        t.sun = false;
-        assert!(!t.look().dark);
     }
 
     #[test]
-    fn a_broken_value_is_dark() {
-        assert_eq!(from_json(&json!("pink")), Appearance::Dark);
-        assert_eq!(from_json(&json!(3)), Appearance::Dark);
-        assert_eq!(from_json(&Value::Null), Appearance::Dark);
-        assert_eq!(from_json(&json!("glass")), Appearance::Glass);
+    fn no_theme_or_the_old_system_starts_as_windows_is_and_a_broken_value_is_dark() {
+        for (dark, want) in [
+            (Some(false), Appearance::Light),
+            (Some(true), Appearance::Dark),
+            (None, Appearance::Dark),
+        ] {
+            assert_eq!(from_json(&Value::Null, dark), want);
+            assert_eq!(from_json(&json!("system"), dark), want);
+            assert_eq!(from_json(&json!("pink"), dark), Appearance::Dark);
+            assert_eq!(from_json(&json!(3), dark), Appearance::Dark);
+            assert_eq!(from_json(&json!("glass"), dark), Appearance::Glass);
+        }
+        // Through the profile: "system" is mapped and saved; a fresh one is left for the setup to save.
+        for dark in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join(fb_win::names::SETTINGS_FILE);
+            let fresh = ThemeUi::new_with(dir.path(), Some(dark));
+            assert_eq!(fresh.look().dark, dark);
+            assert!(!fresh.unsaved, "the setup must still open");
+            crate::settings_file::update(&file, SETTINGS_KEY, json!("system")).unwrap();
+            let t = ThemeUi::new_with(dir.path(), Some(dark));
+            assert_eq!(t.appearance, Appearance::for_windows(Some(dark)));
+            assert!(t.unsaved);
+            crate::settings_file::update(&file, SETTINGS_KEY, json!("cream")).unwrap();
+            assert!(!ThemeUi::new_with(dir.path(), Some(dark)).unsaved);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(fb_win::names::SETTINGS_FILE);
+        crate::settings_file::update(&file, crate::setup_glue::DONE_KEY, json!(true)).unwrap();
+        assert!(ThemeUi::new_with(dir.path(), Some(false)).unsaved);
     }
 
     #[test]
     fn the_engine_is_told_the_scheme_and_the_ground() {
-        let dark = page_look(&Appearance::Dark.resolve(false));
+        let dark = page_look(&Appearance::Dark.resolve());
         assert_eq!(dark.scheme, ColorScheme::Dark);
         assert_eq!(dark.background, [0x17, 0x17, 0x17]);
-        let light = page_look(&Appearance::System.resolve(false));
+        let light = page_look(&Appearance::Light.resolve());
         assert_eq!(light.scheme, ColorScheme::Light);
         assert_eq!(light.background, [0xf4, 0xf5, 0xf6]);
-        let glass = page_look(&Appearance::Glass.resolve(false));
+        let glass = page_look(&Appearance::Glass.resolve());
         assert_eq!(glass.scheme, ColorScheme::Dark);
         // The engine's ground is opaque, glass or not.
         assert_eq!(glass.background, [0x16, 0x18, 0x1f]);
@@ -626,13 +665,12 @@ mod tests {
         for (w, a) in [
             ("dark", Appearance::Dark),
             ("light", Appearance::Light),
-            ("system", Appearance::System),
             ("glass", Appearance::Glass),
             ("oled", Appearance::Oled),
             ("cream", Appearance::Cream),
             ("noctua", Appearance::Noctua),
         ] {
-            assert_eq!(from_json(&json!(w)), a, "{w}");
+            assert_eq!(from_json(&json!(w), Some(true)), a, "{w}");
         }
     }
 
@@ -641,8 +679,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(fb_win::names::SETTINGS_FILE);
         // Nothing saved: no change to the theme.
-        let t = ThemeUi::new(dir.path());
-        assert_eq!(t.look().palette, Appearance::Dark.resolve(true).palette);
+        let t = ThemeUi::new_with(dir.path(), Some(true));
+        assert_eq!(t.look().palette, Appearance::Dark.resolve().palette);
         crate::settings_file::update(&file, ACCENT_KEY, json!("#3d8bfd")).unwrap();
         crate::settings_file::update(&file, TINT_KEY, json!("green")).unwrap();
         crate::settings_file::update(&file, TINT_STRENGTH_KEY, json!(2.0)).unwrap();

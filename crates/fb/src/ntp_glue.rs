@@ -165,13 +165,6 @@ impl Ctl {
             Appearance::Cream => "cream",
             Appearance::Noctua => "noctua",
             Appearance::Glass => "liquid",
-            Appearance::System => {
-                if look.dark {
-                    "dark"
-                } else {
-                    "light"
-                }
-            }
         };
         json!({
             "name": name,

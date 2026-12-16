@@ -24,11 +24,13 @@ const ASKS_MAX: usize = 4;
 /// The longer side of a mid-size picture (the tab switch's slide, 9.14C): big enough to lie under the page for a
 /// moment, small enough to keep a few (1280 x 800 is 4 MB).
 pub const MID_MAX: u32 = 1280;
-/// The most mid-size pictures kept (the tabs seen last): 5 x 4 MB at most, in memory only.
-pub const MID_KEEP: usize = 5;
+/// The most mid-size pictures kept (the tabs seen last): 8 x 4 MB at most, in memory only.
+pub const MID_KEEP: usize = 8;
+/// The oldest a mid-size picture may be for the tab switch's slide. It moves for a fifth of a second and fades into
+/// the live page, so an older picture of the same page is still far better than a plain colour.
+pub const SLIDE_AGE: Duration = Duration::from_secs(30 * 60);
 /// The oldest a mid-size picture may be and still be shown. A page that nobody uses does not change under its
-/// address, and the picture lies under a 150 ms slide, so a picture of the same page is good for minutes (it was
-/// 10 s: a tab left more than 10 s after its last picture, or never refreshed, slid with nothing).
+/// address, so a picture of the same page is good for minutes (this is the glass surfaces' limit).
 pub const MID_AGE: Duration = Duration::from_secs(300);
 
 /// How often the front tab's picture is taken again while it stays in front, so a good one is kept for the moment it
@@ -143,6 +145,14 @@ impl Thumbs {
         self.mids
             .get(tab)
             .filter(|(at, t, _)| t == tag && now.saturating_duration_since(*at) <= MID_AGE)
+            .map(|(_, _, img)| img)
+    }
+
+    /// [`mid`](Self::mid) for the tab switch's slide: up to [`SLIDE_AGE`] old.
+    pub fn slide(&self, tab: &str, tag: &str, now: Instant) -> Option<&Rgba> {
+        self.mids
+            .get(tab)
+            .filter(|(at, t, _)| t == tag && now.saturating_duration_since(*at) <= SLIDE_AGE)
             .map(|(_, _, img)| img)
     }
 
@@ -397,6 +407,14 @@ mod tests {
             )
             .is_none()
         );
+        // The slide takes an older one, up to its own limit, for the same page only.
+        let tag = format!("{last}#1");
+        assert!(t.slide(&last, &tag, now + MID_AGE * 2).is_some());
+        assert!(
+            t.slide(&last, &tag, now + SLIDE_AGE + Duration::from_secs(1))
+                .is_none()
+        );
+        assert!(t.slide(&last, &format!("{last}#2"), now).is_none());
         // A tab that closed loses it.
         let rest = names[..MID_KEEP].to_vec();
         t.drain(&rest, &rest);

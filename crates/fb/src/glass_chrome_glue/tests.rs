@@ -77,7 +77,7 @@ fn apply_glass(
 }
 
 fn glass_window(w: u32, h: u32) -> crate::AppWindow {
-    let l = Appearance::Glass.resolve(true);
+    let l = Appearance::Glass.resolve();
     crate::look::apply_theme(&l.palette, l.dark, false);
     let app = crate::layout_test::window(1, w, h, false, 2, true);
     crate::look::join(&app, &app);
@@ -133,7 +133,7 @@ fn k3_window_pictures() {
     let app = glass_window(1280, 800);
     set_mode(&app, 1);
     save_shot("window-1280x800-flat", &app);
-    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }
 
 /// Idle repaints are zero in the glass theme, and a hover repaints only a small rectangle.
@@ -147,7 +147,7 @@ fn idle_repaints_are_zero_and_a_hover_repaints_a_small_rect() {
     let wall = wallpaper(2, 1920, 1080);
     match std::env::var("FB_K3_MODE").as_deref() {
         Ok("dark") => {
-            let l = Appearance::Dark.resolve(true);
+            let l = Appearance::Dark.resolve();
             crate::look::apply_theme(&l.palette, l.dark, false);
         }
         Ok("flat") => set_mode(&app, 1),
@@ -243,7 +243,7 @@ fn idle_repaints_are_zero_and_a_hover_repaints_a_small_rect() {
         std::env::var("FB_K3_MODE").unwrap_or_else(|_| "glass".into()),
         first.elapsed().as_secs_f64() * 1000.0 / 3.0
     );
-    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }
 
 /// The held controls (a toggle, a slider, a segmented control) with the real glass lens, and without it (the old ring).
@@ -251,7 +251,7 @@ fn idle_repaints_are_zero_and_a_hover_repaints_a_small_rect() {
 #[test]
 fn k3_held_controls() {
     let _ = slint::platform::set_platform(Box::new(crate::layout_test::Headless));
-    let l = Appearance::Glass.resolve(true);
+    let l = Appearance::Glass.resolve();
     crate::look::apply_theme(&l.palette, l.dark, false);
     let demo = crate::ControlsDemo::new().expect("demo window");
     demo.window().set_size(slint::PhysicalSize::new(520, 260));
@@ -297,7 +297,7 @@ fn k3_held_controls() {
             "{what}: the glass lens differs from the ring"
         );
     }
-    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }
 
 /// Look K4: the window in each glass style and at three strengths, over the colourful wallpaper. `FB_K3_SHOTS`.
@@ -326,7 +326,7 @@ fn k4_style_and_strength_pictures() {
         }
     }
     glass_style::set(GlassPrefs::default());
-    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }
 
 /// Look K4: Settings > Look shows the Glass rows only under the glass theme, and the history page shows the bookmarks
@@ -376,5 +376,5 @@ fn k4_glass_settings_and_bookmarks_pictures() {
     small.set_history_open(true);
     save_shot("k4-history-bookmarks-900", &small);
     glass_style::set(GlassPrefs::default());
-    crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }

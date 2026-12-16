@@ -209,14 +209,13 @@ impl Default for Palette {
 }
 
 /// The person's choice in Settings (look plan P2, pick 1.2C; H2 added OLED, Cream and Noctua): the theme, saved as a
-/// word in `settings.json`. The old words (`light`, `dark`, `system`, `glass`) keep their meaning.
+/// word in `settings.json`. The old words (`light`, `dark`, `glass`) keep their meaning; the old "System" theme is gone
+/// (Max, 2026-12-16): `system`, like no word at all, starts as Light or Dark as Windows is ([`Appearance::for_windows`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Appearance {
     Light,
     #[default]
     Dark,
-    /// Follows Windows' "app mode".
-    System,
     /// The liquid glass look (page 18): the dark side with the glass palette. Never the default.
     Glass,
     /// Pure black ground and sidebar, very dark greys (dark side).
@@ -227,7 +226,7 @@ pub enum Appearance {
     Noctua,
 }
 
-/// What an [`Appearance`] comes to once Windows' mode is known.
+/// What an [`Appearance`] comes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Look {
     pub palette: Palette,
@@ -238,22 +237,20 @@ pub struct Look {
 }
 
 impl Appearance {
-    /// In the order of the Settings picker (Dark first, the default; System last).
-    pub const ALL: [Appearance; 7] = [
+    /// In the order of the Settings picker (Dark first, the default).
+    pub const ALL: [Appearance; 6] = [
         Appearance::Dark,
         Appearance::Oled,
         Appearance::Light,
         Appearance::Cream,
         Appearance::Noctua,
         Appearance::Glass,
-        Appearance::System,
     ];
 
     pub fn word(self) -> &'static str {
         match self {
             Appearance::Light => "light",
             Appearance::Dark => "dark",
-            Appearance::System => "system",
             Appearance::Glass => "glass",
             Appearance::Oled => "oled",
             Appearance::Cream => "cream",
@@ -266,7 +263,6 @@ impl Appearance {
         match self {
             Appearance::Light => "Light",
             Appearance::Dark => "Dark",
-            Appearance::System => "System",
             Appearance::Glass => "Liquid glass",
             Appearance::Oled => "OLED",
             Appearance::Cream => "Cream",
@@ -289,12 +285,21 @@ impl Appearance {
             .and_then(|i| Self::ALL.get(i).copied())
     }
 
-    /// The palette and side to draw, given whether Windows is in dark mode.
-    pub fn resolve(self, system_dark: bool) -> Look {
+    /// The theme a profile with none of its own starts in: Light or Dark, as Windows' app mode is (Dark when
+    /// Windows does not say).
+    pub fn for_windows(dark: Option<bool>) -> Appearance {
+        if dark == Some(false) {
+            Appearance::Light
+        } else {
+            Appearance::Dark
+        }
+    }
+
+    /// The palette and side to draw.
+    pub fn resolve(self) -> Look {
         let dark = match self {
             Appearance::Light | Appearance::Cream => false,
             Appearance::Dark | Appearance::Glass | Appearance::Oled | Appearance::Noctua => true,
-            Appearance::System => system_dark,
         };
         Look {
             palette: match self {
@@ -442,17 +447,17 @@ mod tests {
 
     #[test]
     fn resolve_follows_the_choice_and_windows() {
-        assert!(!Appearance::Light.resolve(true).dark);
-        assert!(Appearance::Dark.resolve(false).dark);
-        assert!(Appearance::System.resolve(true).dark);
-        assert!(!Appearance::System.resolve(false).dark);
-        assert_eq!(Appearance::System.resolve(false).palette, Palette::light());
-        // Glass: its own palette on the dark side, whatever Windows says.
-        let g = Appearance::Glass.resolve(false);
+        assert!(!Appearance::Light.resolve().dark);
+        assert!(Appearance::Dark.resolve().dark);
+        assert_eq!(Appearance::for_windows(Some(false)), Appearance::Light);
+        assert_eq!(Appearance::for_windows(Some(true)), Appearance::Dark);
+        assert_eq!(Appearance::for_windows(None), Appearance::Dark);
+        assert_eq!(Appearance::from_word("system"), None);
+        let g = Appearance::Glass.resolve();
         assert!(g.glass && g.dark);
         assert_eq!(g.palette, Palette::glass());
-        assert_eq!(Appearance::Glass.resolve(true).palette, Palette::glass());
-        assert!(!Appearance::Dark.resolve(true).glass);
+        assert_eq!(Appearance::Glass.resolve().palette, Palette::glass());
+        assert!(!Appearance::Dark.resolve().glass);
     }
 
     #[test]

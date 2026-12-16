@@ -5,8 +5,8 @@ Date: 2026-12-16 (visual round 4, last sweep W4). Branch `look/z-integrated`. Pi
 
 ## What the look contains
 
-- **Themes** (one picker, Settings, Look, and the setup's step 2): Dark, OLED, Light, Cream, Noctua, Liquid glass, System.
-  System follows Windows' app mode, or sunrise and sunset ("Switch with the sun").
+- **Themes** (one picker, Settings, Look, and the setup's step 2): Dark, OLED, Light, Cream, Noctua, Liquid glass.
+  No "System" theme: a new profile starts Light or Dark as Windows' apps are (see Round T9 below).
 - **Accent colour** (ten swatches or an own `#rrggbb`) and **background tint** with a strength slider, on top of any theme.
 - **Liquid glass**: a real lens over a picture of the desktop wallpaper (the window's ground). The sidebar, the top
   row, the nav group and the address pill bend the picture at their rim, split colour at the edge (dispersion) and
@@ -19,7 +19,8 @@ Date: 2026-12-16 (visual round 4, last sweep W4). Branch `look/z-integrated`. Pi
 - **Sidebar**: tabs only, the New tab row under the last tab, and the foot icon bar (Settings, History, Downloads).
   A hover chip and a front-tab chip glide between rows. Tabs are tinted from their favicon (memory only: the cache is
   never written to disk). The collapse button turns the sidebar into an icon rail.
-- **Tab switch**: a short slide on a click (setting `tab_switch_effect`), and the Ctrl+Tab picture switcher.
+- **Tab switch** (9.14C plus 9.14D): the page rises into place (setting `tab_switch_effect`), the sidebar's front
+  tab shape travels to the new row, and the Ctrl+Tab picture switcher.
 - **Pages as tabs**: Settings (sections Look, Layout, Tabs, New tab, Search and Downloads, Privacy and Shield,
   Extensions, Terminal and AI, Keyboard, Advanced, with a search field), History and Downloads.
 - **Downloads**: a card under the toolbar button (also a toast when a download starts or ends), Ctrl+J for the list.
@@ -42,7 +43,7 @@ All of them are saved at once in `<profile>\settings.json`.
 | Setting | Key | Where in Settings |
 |---|---|---|
 | Theme | `appearance` (`dark`, `oled`, `light`, `cream`, `noctua`, `glass`, `system`) | Look, Theme |
-| Switch with the sun, place | `sun_theme`, `sun_place` | Look |
+| Switch with the sun, place | `sun_theme`, `sun_place` | hidden, see Round T9 |
 | Accent, tint, tint strength | `accent`, `tint`, `tint_strength` | Look, Colours |
 | Window material | `material` | Look / Layout |
 | Glass style and strength | `glass` | Look, Liquid glass (only while Liquid glass is chosen) |
@@ -194,3 +195,24 @@ Faults found and fixed in this round:
 
 Not done: see the list in Known limits, and the display scales above.
 
+## Round T9 (2026-12-16): the tab switch and the theme list
+
+Max's picks from the look mockups, page 9 (`2026-12-14-look-9-tabs.html`, "Switching tabs"): **9.14 is now 9.14C for
+the page plus 9.14D for the sidebar**. Both have their own times. `Motion.d` keeps its 150 ms cap for everything else.
+Reduced motion turns both off. Checked with headless frame tests only (`tab_slide.rs`, `chip_test.rs`), not on screen.
+
+- **Page (9.14C), 220 ms, `cubic-bezier(.16,1,.3,1)`.** The new page's still rises from 40 % in the direction of tab
+  order and fades in. The old one moves 25 % and fades out. An opaque ground hides the live view meanwhile. In the
+  last 30 % of the time the new still fades into the live page. The accent line of the first version is gone.
+- **Stand-in** (ground with a wash of the tab's colour) is used when there is no still: a restored tab not yet seen
+  in this run, a tab outside the 8 last pictured, a still older than 30 minutes, a page that navigated in the
+  background, or a page area of another shape (window resized, sidebar toggled).
+- **Still instant:** a Ctrl+Tab walk, to or from Settings, History, Downloads or the new tab page, a failed page,
+  closing the front tab, and while an overlay, the sidebar's slide or the address bar is up.
+- **Sidebar (9.14D), 450 ms, same curve.** One 30 px shape travels to the new row, also in the rail and after the
+  last tab closed. A tab opened or closed above the front one moves the shape with its row at once.
+- **System theme removed** from Settings and the setup. No saved theme, or a saved `system`, becomes Light or Dark
+  from Windows at load. The setup saves it at its end.
+- **Open for Max:** "Switch with the sun" was part of System. Its two rows are hidden (`SettingsSections.sun-offered`)
+  and the switch changes nothing now; the code and the saved keys are kept. A profile that used it now gets Windows'
+  mode. Give it a new home or remove it.

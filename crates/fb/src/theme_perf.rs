@@ -33,17 +33,17 @@ mod tests {
         let app = crate::AppWindow::new().expect("the window");
         app.window().set_size(slint::PhysicalSize::new(1280, 800));
         app.show().expect("shown");
-        crate::look::start(&app, &Appearance::Dark.resolve(true));
+        crate::look::start(&app, &Appearance::Dark.resolve());
         let frame = frame_ms(&app);
         // Setting every token on the window, no repaint.
-        let light = Appearance::Light.resolve(false);
+        let light = Appearance::Light.resolve();
         let t = Instant::now();
         for _ in 0..50 {
             crate::look::set_all(&app, &light.palette);
-            crate::look::set_all(&app, &Appearance::Dark.resolve(true).palette);
+            crate::look::set_all(&app, &Appearance::Dark.resolve().palette);
         }
         let set_ms = t.elapsed().as_secs_f64() * 1000.0 / 100.0;
-        crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+        crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 
         let n0 = crate::look::pushes();
         let t0 = Instant::now();
@@ -71,7 +71,7 @@ mod tests {
 
         // The fade with no painting in the way (a fast machine): how many palettes the timer pushes, and whether
         // it stops by itself (no timer left running when the change is done).
-        crate::look::apply_theme(&Appearance::Dark.resolve(true).palette, true, false);
+        crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
         let n1 = crate::look::pushes();
         let t1 = Instant::now();
         crate::look::apply_theme(&light.palette, false, true);
@@ -89,7 +89,7 @@ mod tests {
 
         // Each theme: the cost of one full frame (glass's translucent layers are the likely dear one).
         for a in Appearance::ALL {
-            crate::look::apply_theme(&a.resolve(true).palette, a.resolve(true).dark, false);
+            crate::look::apply_theme(&a.resolve().palette, a.resolve().dark, false);
             println!(
                 "THEME-COST frame in {:<7} {:.1} ms",
                 a.word(),
