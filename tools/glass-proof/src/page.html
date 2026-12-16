@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>glass proof page</title>
+<style>
+  html, body { margin: 0; background: #101218; color: #fff; font: 600 30px/1.45 "Segoe UI", sans-serif; }
+  body { height: 3000px; }
+  #grid { position: fixed; inset: 0;
+    background-image: linear-gradient(rgba(255,255,255,.55) 2px, transparent 2px),
+                      linear-gradient(90deg, rgba(255,255,255,.55) 2px, transparent 2px);
+    background-size: 40px 40px; }
+  .blob { position: fixed; width: 360px; height: 360px; border-radius: 50%; will-change: transform; }
+  #text { position: fixed; left: 0; top: 0; white-space: nowrap; will-change: transform; }
+  #text div { text-shadow: 0 2px 6px #000; }
+  #text div:nth-child(3n) { color: #ffd23f; }
+  #text div:nth-child(3n+1) { color: #5ef2ff; }
+  /* The lag strip: its colour is the number of the page's own frame. */
+  #strip { position: fixed; left: 560px; top: 560px; width: 160px; height: 60px; background: #000; }
+  #btn { position: fixed; left: 900px; top: 640px; width: 220px; height: 70px; font: 600 24px "Segoe UI"; }
+  #panelbtn { position: fixed; left: 40px; top: 300px; width: 160px; height: 60px; font: 600 20px "Segoe UI"; }
+  #info { position: fixed; right: 20px; top: 110px; background: #000c; padding: 6px 14px; font: 600 22px Consolas; }
+</style>
+<div id="grid"></div>
+<div class="blob" style="background:radial-gradient(circle,#ff2d78 0 60%,transparent 70%)"></div>
+<div class="blob" style="background:radial-gradient(circle,#1fd67a 0 60%,transparent 70%)"></div>
+<div class="blob" style="background:radial-gradient(circle,#3d6bff 0 60%,transparent 70%)"></div>
+<div id="text"></div>
+<div id="strip"></div>
+<button id="btn">page button: 0</button>
+<button id="panelbtn">under glass: 0</button>
+<div id="info"></div>
+<script>
+  const words = 'LIQUID GLASS over a LIVE web page 0123456789 the text bends at the rim and splits into colour ';
+  const text = document.getElementById('text');
+  for (let i = 0; i < 40; i++) {
+    const d = document.createElement('div');
+    d.textContent = words.slice(i % 9) + words + words;
+    text.appendChild(d);
+  }
+  const blobs = [...document.querySelectorAll('.blob')];
+  const strip = document.getElementById('strip'), info = document.getElementById('info');
+  window.seen = { clicks: 0, under: 0, wheels: 0, moves: 0, keys: 0, frames: 0 };
+  document.getElementById('btn').onclick = e => e.target.textContent = 'page button: ' + ++seen.clicks;
+  document.getElementById('panelbtn').onclick = e => e.target.textContent = 'under glass: ' + ++seen.under;
+  addEventListener('wheel', () => seen.wheels++);
+  addEventListener('mousemove', () => seen.moves++);
+  addEventListener('keydown', () => seen.keys++);
+  function frame(t) {
+    const n = seen.frames++;
+    const s = t / 1000;
+    text.style.transform = `translate(${-((s * 90) % 600)}px, ${-((s * 55) % 870)}px)`;
+    blobs.forEach((b, i) => {
+      const x = 420 + 430 * Math.sin(s * (0.5 + i * 0.17) + i * 2.1);
+      const y = 220 + 260 * Math.cos(s * (0.7 - i * 0.11) + i);
+      b.style.transform = `translate(${x}px, ${y}px)`;
+    });
+    strip.style.background = `rgb(${n % 256}, ${(n >> 8) % 256}, 200)`;
+    info.textContent = `page frame ${n}  t=${s.toFixed(2)}s`;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+</script>

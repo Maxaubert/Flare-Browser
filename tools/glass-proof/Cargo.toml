@@ -1,0 +1,47 @@
+[package]
+name = "glass-proof"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+# Its own workspace: this spike is not part of the browser's build, gates or notices.
+[workspace]
+
+[dependencies]
+png = "=0.17.16"
+webview2-com = "=0.39.1"
+windows-core = "=0.62.2"
+windows-numerics = "=0.3.1"
+windows = { version = "=0.62.2", default-features = false, features = [
+    "std",
+    "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
+    "System",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Not "release": the person's running browser lives in target/release.
+[profile.proof]
+inherits = "release"
+debug-assertions = false
