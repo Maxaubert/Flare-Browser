@@ -220,9 +220,26 @@ fn a_click_on_a_hovered_row_has_no_motion() {
         s.run(32);
     }
     s.run(600);
+    // The hover chip is there before the switch (the same column as the front chip, on row 5).
+    let hovered = s.crop();
+    s.app
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+    s.run(600);
+    assert!(hovered != s.crop(), "the pointer drew a hover chip");
+    s.app
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(101.0, y),
+        });
+    s.run(600);
     s.switch(5);
     let (tops, shots) = s.film(&TIMES);
     jumps("914d-click-hovered", &tops, &shots, top0, 5);
+    // A key switch away, the pointer still on row 5: no chip fades in there.
+    s.switch(1);
+    let (tops, shots) = s.film(&TIMES);
+    jumps("914d-away-from-hovered", &tops, &shots, top0, 1);
 }
 
 #[test]

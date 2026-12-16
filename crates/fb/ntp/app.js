@@ -247,10 +247,14 @@
   }
   function renderTiles() {
     if (drag && drag.started) { drag.stale = true; return; } /* never under the hand: it is drawn after the drop */
-    tilesEl.textContent = '';
-    S.tiles.forEach(function (t, i) { tilesEl.appendChild(tileEl(t, i)); });
-    if (S.canAdd) tilesEl.appendChild(addTileEl());
     $('tilesNote').textContent = S.note || '';
+    /* The app sends the tiles back after a drop: the same row is left alone, so the drop's motion is not cut short. */
+    var drawn = Array.prototype.map.call(tilesEl.children, function (c) { return c.classList.contains('add') ? '+' : c.dataset.sig; });
+    var want = S.tiles.map(function (t) { return JSON.stringify(t); }).concat(S.canAdd ? ['+'] : []);
+    if (!tilesEl.querySelector('input') && drawn.join('\n') === want.join('\n')) return;
+    tilesEl.textContent = '';
+    S.tiles.forEach(function (t, i) { var b = tileEl(t, i); b.dataset.sig = want[i]; tilesEl.appendChild(b); });
+    if (S.canAdd) tilesEl.appendChild(addTileEl());
   }
   function removeTile(b) {
     var url = b.dataset.url, kind = Number(b.dataset.kind);

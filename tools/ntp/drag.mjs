@@ -42,12 +42,15 @@ const RECORD = `(() => {
   const grid = document.getElementById('grid');
   const key = (e) => e.dataset.id || e.className;
   document.querySelectorAll('iframe').forEach((f) => f.addEventListener('load', () => R.loads++));
+  R.slots = []; R.rebuilt = 0;
+  new MutationObserver((ms) => R.rebuilt += ms.filter((m) => m.removedNodes.length > 1).length).observe(document.getElementById('tiles'), { childList: true });
   new MutationObserver((ms) => ms.forEach((m) => {
+    if (m.type === 'attributes' && m.target.classList.contains('ghost')) { const g = m.target.style.transform + ' ' + m.target.style.width + ' ' + m.target.style.height; if (R.slots[R.slots.length - 1] !== g) R.slots.push(g); return; }
     if (m.type === 'childList') { [...m.addedNodes, ...m.removedNodes].forEach((n) => { if (n.nodeType === 1 && (n.tagName === 'IFRAME' || n.classList.contains('gi') || n.querySelector('iframe'))) R.moved++; }); return; }
     const e = m.target; if (!e.classList.contains('gi')) return;
     const list = R.targets[key(e)] = R.targets[key(e)] || [];
     const t = e.style.transform; if (list[list.length - 1] !== t) list.push(t);
-  })).observe(grid, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+  })).observe(grid.parentNode, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
   addEventListener('pointermove', (e) => { R.p = [e.clientX, e.clientY]; }, true);
   const tick = () => {
     if (!R.on) return;
@@ -88,7 +91,7 @@ async function drag(name, held, mode, from, path_) {
     at = to;
   }
   await sleep(500);
-  const during = await ev('({ frames: __rec.frames.length, targets: __rec.targets, loads: __rec.loads, moved: __rec.moved })');
+  const during = await ev('({ frames: __rec.frames.length, targets: __rec.targets, loads: __rec.loads, moved: __rec.moved, slots: __rec.slots.slice() })');
   await mouse('mouseReleased', at[0], at[1], { clickCount: 1 });
   await sleep(1000);
   const rec = await ev('(__rec.on = false, __rec)');
@@ -99,7 +102,7 @@ async function drag(name, held, mode, from, path_) {
 /* A card that is not held must go one way to its place and stay: count turns in its path (over 2 px) and places it
  * is sent back to. The held card must stay with the pointer (move) or keep its top left corner (size). */
 function report(name, held, mode, from, rec, during) {
-  const out = { name, frames: rec.frames.length, others: 0, turns: 0, sentBack: 0, placeChanges: 0, held: 0, loads: during.loads, domMoves: during.moved };
+  const out = { name, frames: rec.frames.length, others: 0, turns: 0, sentBack: 0, placeChanges: 0, slotBacks: 0, rebuilt: rec.rebuilt, held: 0, loads: during.loads, domMoves: during.moved };
   const down = rec.frames.slice(0, during.frames);
   const ids = Object.keys(rec.frames[0].cards);
   for (const cid of ids) {
@@ -129,6 +132,11 @@ function report(name, held, mode, from, rec, during) {
     const seq = list.filter((v, i) => i === 0 || v !== list[i - 1]);
     out.placeChanges += Math.max(0, seq.length - 1);
     for (let i = 2; i < seq.length; i++) if (seq.slice(0, i - 1).includes(seq[i])) out.sentBack++;
+  }
+  /* The slot of a trembling hand never goes back to where it was (a sweep over and back may). */
+  if (name === 'jitter' || name === 'resize' || name === 'tiles') {
+    const s = during.slots;
+    for (let i = 2; i < s.length; i++) if (s.slice(0, i - 1).includes(s[i])) out.slotBacks++;
   }
   const start = rec.frames[0].cards[held];
   const grab = [from[0] - start[0], from[1] - start[1]];
@@ -197,7 +205,7 @@ try {
   await sleep(800);
   try { fs.rmSync(udd, { recursive: true, force: true }); } catch {}
 }
-const bad = results.filter((r) => r.others || r.turns || r.sentBack || r.held > 2 || r.loads || r.domMoves || !r.changed);
+const bad = results.filter((r) => r.others || r.turns || r.sentBack || r.held > 2 || r.loads || r.rebuilt || (r.name !== 'resize' && r.slotBacks) || r.domMoves || !r.changed);
 if (bad.length || logs.length || results.length < 5) { console.log('FAIL: ' + bad.map((r) => r.name).join(', ')); process.exit(1); }
 console.log('ok');
 process.exit(0);

@@ -179,6 +179,8 @@
         if (m.k === 'layout') { layout = G.cleanLayout(m.v); lsSet('stub-layout', layout); }
         if (m.k === 'tile_op' && m.v.op === 'reorder') { var a = tiles.splice(m.v.from, 1)[0]; tiles.splice(m.v.to, 0, a); }
         reply({ id: m.id, ok: true });
+        /* as the app: the tiles come back after a change */
+        if (m.k === 'tile_op') reply({ push: 'tiles', tiles: tiles, hidden: 0, canAdd: true, note: '' });
       } else if (m.t === 'pick_file') reply({ id: m.id, ok: !!q.get('pick'), media: q.get('pick') || '', cancelled: !q.get('pick') });
       else reply({ id: m.id, ok: true });
     }

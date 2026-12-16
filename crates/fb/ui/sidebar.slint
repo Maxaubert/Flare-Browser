@@ -873,7 +873,8 @@ export component Sidebar inherits Rectangle {
                     // row itself keeps its resting wash: its fill used to jump ahead of the chip).
                     background: root.hov-down ? Theme.wash-2e
                         : root.tinted && root.hov-ok && root.rows[root.hov-i].coloured ? root.rows[root.hov-i].wash-hover : Theme.wash-12;
-                    opacity: root.hov-on && !root.carrying && !root.hov-front ? 1.0 : 0.0;
+                    // Under the front row too (it is not drawn there, see `visible`): leaving that row never fades it in.
+                    opacity: root.hov-on && !root.carrying ? 1.0 : 0.0;
                     animate opacity { duration: Motion.d(90ms); easing: ease-out; }
                     animate x { duration: Motion.d(60ms); easing: ease-out; }
                     animate background { duration: Motion.d(90ms); easing: ease-out; }
