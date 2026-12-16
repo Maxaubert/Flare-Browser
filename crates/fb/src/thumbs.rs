@@ -34,6 +34,12 @@ pub const MID_AGE: Duration = Duration::from_secs(300);
 /// How often the front tab's picture is taken again while it stays in front, so a good one is kept for the moment it
 /// is left (a picture taken just before a view hides may come out blank).
 pub const REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
+/// The refresh gap grows with what a still costs: it is `COST_FACTOR` times the time the last one took to arrive, at
+/// most [`REFRESH_MAX`]. A page with a moving, grainy picture (a wallpaper) takes the engine most of a second to
+/// encode as a full-size PNG; taken every 2 s that kept the engine's browser process at 45 percent of a core (found on
+/// screen, look W2). A page that answers in a few milliseconds keeps the plain [`REFRESH`].
+pub const COST_FACTOR: u32 = 12;
+pub const REFRESH_MAX: std::time::Duration = std::time::Duration::from_secs(20);
 /// How long after a page's load ends (or a scroll was read) the front tab's picture is taken, so the page has painted.
 pub const SETTLE: std::time::Duration = std::time::Duration::from_millis(350);
 
@@ -66,6 +72,10 @@ pub struct Thumbs {
     next: u64,
     gen_counter: u64,
     last_refresh: Option<std::time::Instant>,
+    /// When each ask in `asked` was made (to time the engine's answer).
+    asked_at: BTreeMap<u64, Instant>,
+    /// The gap between two refreshes of the front tab's picture now (see [`COST_FACTOR`]).
+    gap: std::time::Duration,
     /// A picture of the front tab is wanted from this time on, whatever the interval (a load just ended).
     poked: Option<Instant>,
     tx: Sender<Done>,
@@ -89,6 +99,8 @@ impl Thumbs {
             next: THUMB_IDS,
             gen_counter: 0,
             last_refresh: None,
+            asked_at: BTreeMap::new(),
+            gap: REFRESH,
             poked: None,
             tx,
             rx,
@@ -110,6 +122,7 @@ impl Thumbs {
             self.next = THUMB_IDS + 1;
         }
         self.asked.insert(self.next, tab.to_string());
+        self.asked_at.insert(self.next, Instant::now());
         Some(self.next)
     }
 
@@ -142,7 +155,7 @@ impl Thumbs {
         if !poked
             && self
                 .last_refresh
-                .is_some_and(|t| now.saturating_duration_since(t) < REFRESH)
+                .is_some_and(|t| now.saturating_duration_since(t) < self.gap)
         {
             return false;
         }
@@ -155,9 +168,18 @@ impl Thumbs {
 
     /// The engine's answer: decoded and shrunk off this thread.
     pub fn arrived(&mut self, token: u64, png: Option<Vec<u8>>) {
+        self.arrived_at(token, png, Instant::now());
+    }
+
+    /// [`arrived`](Self::arrived) with the time of the answer given: it sets the refresh gap from what this still cost.
+    fn arrived_at(&mut self, token: u64, png: Option<Vec<u8>>, now: Instant) {
         let Some(tab) = self.asked.remove(&token) else {
             return;
         };
+        if let Some(at) = self.asked_at.remove(&token) {
+            let cost = now.saturating_duration_since(at);
+            self.gap = (cost * COST_FACTOR).clamp(REFRESH, REFRESH_MAX);
+        }
         let tag = self.tags.remove(&token).unwrap_or_default();
         let Some(png) = png else {
             return;
@@ -196,6 +218,7 @@ impl Thumbs {
         self.kept.retain(|t, _| ids.contains(t));
         self.asked.retain(|_, t| ids.contains(t));
         self.tags.retain(|k, _| self.asked.contains_key(k));
+        self.asked_at.retain(|k, _| self.asked.contains_key(k));
         self.mids.retain(|t, _| ids.contains(t));
         while self.mids.len() > MID_KEEP {
             let oldest = self
@@ -379,6 +402,27 @@ mod tests {
         assert!(t.refresh_due(now));
         assert!(!t.refresh_due(now + Duration::from_secs(1)));
         assert!(t.refresh_due(now + REFRESH));
+    }
+
+    #[test]
+    fn a_costly_still_slows_the_refresh_and_a_cheap_one_brings_it_back() {
+        let mut t = Thumbs::new();
+        let now = Instant::now();
+        assert!(t.refresh_due(now));
+        let token = t.ask("a").unwrap();
+        t.arrived_at(token, None, Instant::now() + Duration::from_millis(900));
+        // 900 ms of cost: 10.8 s between pictures.
+        assert!(!t.refresh_due(now + Duration::from_secs(10)));
+        assert!(t.refresh_due(now + Duration::from_secs(11)));
+        // A still that takes 10 s is not asked for more than every 20 s.
+        let token = t.ask("a").unwrap();
+        t.arrived_at(token, None, Instant::now() + Duration::from_secs(10));
+        assert!(!t.refresh_due(now + Duration::from_secs(30)));
+        assert!(t.refresh_due(now + Duration::from_secs(32)));
+        // A quick one: back to the plain gap.
+        let token = t.ask("a").unwrap();
+        t.arrived_at(token, None, Instant::now() + Duration::from_millis(20));
+        assert!(t.refresh_due(now + Duration::from_secs(35)));
     }
 
     #[test]
