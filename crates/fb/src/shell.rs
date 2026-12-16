@@ -2096,7 +2096,9 @@ impl Shell {
                 if ok {
                     self.ntp_loaded.insert(tab.clone(), Instant::now());
                 } else if !self.ntp_failed {
-                    log::warn!("the new tab page did not load: the Slint page is used");
+                    log::warn!(
+                        "the new tab page did not load ({status}, {url}): the Slint page is used"
+                    );
                     self.ntp_failed = true;
                 }
                 WebEvent::Loaded {

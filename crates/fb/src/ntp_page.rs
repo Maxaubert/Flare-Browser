@@ -1,5 +1,5 @@
 //! The new tab as a web page (look N1). Its files are in the exe (`crates/fb/ntp/`), written to `<profile>\ntp\` and
-//! served to a tab's view at `https://newtab.fbapp.invalid/` by the engine's virtual host (`WebBackend::map_site`,
+//! served to a tab's view at `https://newtab.fbapp.invalid/index.html` by the engine's virtual host (`WebBackend::map_site`,
 //! no network, other origins denied, Range answered by the engine so a video seeks).
 //!
 //! Its one way to the app is the page bridge ([`fb_web::backend::PageBridger`]): a script in an isolated world of
@@ -19,7 +19,10 @@ use crate::ntp_widgets::{self, Record};
 
 /// The virtual host the page is served at, and its address.
 pub const HOST: &str = "newtab.fbapp.invalid";
-pub const URL: &str = "https://newtab.fbapp.invalid/";
+pub const ORIGIN: &str = "https://newtab.fbapp.invalid";
+/// The engine's virtual host serves files only: the bare root `/` is a 404 (found on screen, look W2), so the page is
+/// named by its file.
+pub const URL: &str = "https://newtab.fbapp.invalid/index.html";
 /// The profile's folder of the page's files (rewritten at each start) and, inside it, the imported media.
 pub const DIR: &str = "ntp";
 pub const MEDIA_DIR: &str = "media";
@@ -106,7 +109,7 @@ impl PageBridger for NtpBridge {
         if !is_page(url) {
             return None;
         }
-        let origin = serde_json::to_string(URL.trim_end_matches('/')).ok()?;
+        let origin = serde_json::to_string(ORIGIN).ok()?;
         Some(
             RELAY
                 .replace("__ORIGIN__", &origin)
@@ -808,10 +811,18 @@ mod tests {
         let s = b.script(URL).expect("the page");
         assert!(s.contains(r#"location.origin !== "https://newtab.fbapp.invalid""#));
         assert!(s.contains("window.top !== window"));
-        assert!(b.script("https://newtab.fbapp.invalid/?perf=1").is_some());
-        assert!(b.script("https://newtab.fbapp.invalid/#x").is_some());
+        assert!(
+            b.script("https://newtab.fbapp.invalid/index.html?perf=1")
+                .is_some()
+        );
+        assert!(
+            b.script("https://newtab.fbapp.invalid/index.html#x")
+                .is_some()
+        );
         for other in [
             "https://newtab.fbapp.invalid/other",
+            "https://newtab.fbapp.invalid/",
+            "https://newtab.fbapp.invalid/index.html/x",
             "https://newtab.fbapp.invalid.evil.example/",
             "https://evil.example/https://newtab.fbapp.invalid/",
             "http://newtab.fbapp.invalid/",
