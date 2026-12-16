@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>glass demo page</title>
+<style>
+  body { margin: 0; font: 15px/1.6 "Segoe UI", sans-serif; background: #ffffff; color: #1a1c22; }
+  main { max-width: 640px; margin: 0 auto; padding: 40px 32px 600px; }
+  h1 { font-size: 30px; margin: 0 0 8px; }
+  button { font: inherit; padding: 8px 18px; border-radius: 18px; border: 0; background: #2f6bff; color: #fff; }
+  kbd { border: 1px solid #c8ccd4; border-radius: 4px; padding: 0 6px; }
+</style>
+<main>
+  <h1>A live page, opaque</h1>
+  <p>The sidebar and the top bar are glass. You see the desktop through them. This page is not under the glass.</p>
+  <p><kbd>1</kbd> clear <kbd>2</kbd> medium <kbd>3</kbd> frosted, <kbd>+</kbd> <kbd>-</kbd> bend, <kbd>Esc</kbd> quits.
+     Drag an empty part of the glass to move. Drag the edge to resize.</p>
+  <p><button id="b">Clicked 0 times</button></p>
+  <p>Scroll to see that the page is live.</p>
+  <div id="more"></div>
+</main>
+<script>
+  window.seen = { clicks: 0 };
+  b.onclick = () => { b.textContent = 'Clicked ' + (++seen.clicks) + ' times'; };
+  for (let i = 1; i <= 30; i++) more.insertAdjacentHTML('beforeend', '<p>Line ' + i + ' of the page.</p>');
+  // The page has the keyboard after a click in it: hand the demo's keys back to the app.
+  addEventListener('keydown', e => {
+    if (['Escape', '1', '2', '3', '+', '-'].includes(e.key)) chrome.webview.postMessage(e.key);
+  });
+</script>

@@ -1,0 +1,136 @@
+// The demo browser's chrome over desktop glass: top bar, sidebar with tabs and buttons. The window is transparent,
+// the shader draws the glass under all of it. Ink is white here; the shader turns it dark over light backgrounds.
+// The layout numbers are the same as in src/bin/desk-glass/main.rs (`layout`).
+import { Glyphs } from "../../../crates/fb/ui/glyphs.slint";
+
+component Glyph inherits Path {
+    in property <string> d;
+    commands: d;
+    width: 16px;
+    height: 16px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: #ffffff;
+    stroke-width: 1.6px;
+    fill: transparent;
+}
+
+component IconButton inherits Rectangle {
+    in property <string> d;
+    callback clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: area.has-hover ? #ffffff38 : #ffffff00;
+    Glyph { d: root.d; x: 8px; y: 8px; }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <image> icon;
+    in property <bool> selected;
+    callback clicked;
+    height: 36px;
+    border-radius: 18px;
+    background: area.has-hover && !selected ? #ffffff26 : #ffffff00;
+    Image { source: root.icon; x: 12px; y: 10px; width: 16px; height: 16px; }
+    Text {
+        x: 38px;
+        width: parent.width - 50px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.title;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: root.selected ? 600 : 500;
+        overflow: elide;
+    }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component DeskChrome inherits Window {
+    in property <[image]> icons;
+    in-out property <int> front;
+    in-out property <int> clicks;
+    in property <string> status;
+    out property <bool> typing: input.has-focus;
+    callback select(int);
+    callback drag;
+    callback minimise;
+    callback quit;
+    background: transparent;
+    no-frame: true;
+    default-font-family: "Segoe UI Variable Text";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+
+    // The shadow's room around the slab, the sidebar's width, the top bar's height.
+    property <length> m: 36px;
+    property <length> side: 236px;
+
+    // Empty chrome drags the window.
+    TouchArea {
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) { root.drag(); }
+        }
+    }
+
+    Text { x: root.m + 20px; y: root.m + 20px; text: "Flare glass demo"; color: #ffffff; font-size: 13px; font-weight: 700; }
+
+    for title[i] in ["Liquid glass, live", "Inbox (3)", "Slint documentation", "Composition hosting", "Wallpapers"]: Row {
+        x: root.m + 10px;
+        y: root.m + 60px + i * 42px;
+        width: root.side - 20px;
+        title: title;
+        icon: root.icons[i];
+        selected: root.front == i;
+        clicked => { root.front = i; root.clicks += 1; root.select(i); }
+    }
+    Rectangle {
+        x: root.m + 10px;
+        y: root.m + 270px;
+        width: root.side - 20px;
+        height: 36px;
+        border-radius: 18px;
+        background: newarea.has-hover ? #ffffff26 : #ffffff00;
+        Glyph { d: Glyphs.plus-sidebar; x: 12px; y: 10px; }
+        Text { x: 38px; height: parent.height; vertical-alignment: center; text: "New tab"; color: #ffffff; font-size: 13px; }
+        newarea := TouchArea { clicked => { root.clicks += 1; } }
+    }
+
+    Text { x: root.m + 20px; y: root.height - root.m - 80px; text: root.status; color: #ffffff; font-size: 11px; font-weight: 600; }
+    // The bottom capsule of the sidebar.
+    IconButton { x: root.m + 20px; y: root.height - root.m - 48px; d: Glyphs.star; clicked => { root.clicks += 1; } }
+    IconButton { x: root.m + 60px; y: root.height - root.m - 48px; d: Glyphs.download; clicked => { root.clicks += 1; } }
+    IconButton { x: root.m + 100px; y: root.height - root.m - 48px; d: Glyphs.clock; clicked => { root.clicks += 1; } }
+    IconButton { x: root.m + 140px; y: root.height - root.m - 48px; d: Glyphs.cog; clicked => { root.clicks += 1; } }
+
+    // Back, forward, reload.
+    IconButton { x: root.m + root.side + 6px; y: root.m + 12px; d: Glyphs.chevron-left; clicked => { root.clicks += 1; } }
+    IconButton { x: root.m + root.side + 40px; y: root.m + 12px; d: Glyphs.chevron-right; clicked => { root.clicks += 1; } }
+    IconButton { x: root.m + root.side + 74px; y: root.m + 12px; d: Glyphs.reload; clicked => { root.clicks += 1; } }
+
+    // The address field.
+    Rectangle {
+        x: root.m + root.side + 122px;
+        y: root.m + 10px;
+        width: root.width - 2 * root.m - root.side - 122px - 96px;
+        height: 36px;
+        Glyph { d: Glyphs.badge-lock; x: 14px; y: 10px; }
+        input := TextInput {
+            x: 40px;
+            width: parent.width - 56px;
+            height: parent.height;
+            vertical-alignment: center;
+            single-line: true;
+            text: "example.org/liquid-glass";
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 500;
+        }
+    }
+
+    IconButton { x: root.width - root.m - 80px; y: root.m + 12px; d: Glyphs.chevron-down; clicked => { root.minimise(); } }
+    IconButton { x: root.width - root.m - 44px; y: root.m + 12px; d: Glyphs.close; clicked => { root.quit(); } }
+}

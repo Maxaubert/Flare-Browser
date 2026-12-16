@@ -1,3 +1,3 @@
 fn main() {
-    slint_build::compile("ui/chrome.slint").expect("ui");
+    slint_build::compile("ui/all.slint").expect("ui");
 }

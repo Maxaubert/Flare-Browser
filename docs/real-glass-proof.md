@@ -5,7 +5,7 @@ Date: 2026-12-16. Spike in `tools/glass-proof` (branch `spike/real-glass`, not f
 **Result: it works.** A live WebView2 page (scrolling text, grid, moving colours) is refracted under glass shapes
 by a GPU pixel shader, with edge bend, colour dispersion, frost, a lit rim and a drop shadow. Nothing is a still
 or a painted picture. It ran only in an offscreen, never-activated window; **nobody has seen it on a monitor yet**,
-and the glass over the desktop behind the window is **not built**.
+and the glass over the desktop behind the window is built as a demo (below), also not yet seen on a monitor.
 
 **Step 1 gate (the app's Slint chrome above the glass): go**, with a small patch to Slint's winit backend. See
 [Step 1](#step-1-slint-chrome-above-the-glass). The page's keyboard, IME and accessibility are still not verified.
@@ -112,15 +112,82 @@ context menus on screen. They need real focus or a visible window.
 | In the page: CSS `backdrop-filter` with an SVG `feDisplacementMap` (Chromium) | Real bend of the live page with **no lag** | The glass must be injected into every site: the page can see, restyle or remove it, a site's CSP or its own stacking can break it, engine pages and error pages get nothing, and the browser's chrome would live in web content. Not tried here |
 | WebGL over the page from inside it | - | A page cannot read its own pixels |
 
-## Desktop windows behind the glass
+## The desktop behind the glass (demo)
 
-Not built and not verified.
-- Blur only: the host backdrop brush (above). It cannot refract.
-- Refraction: the shader needs the pixels behind the window. The known way is to capture the whole monitor and set
-  our window to `WDA_EXCLUDEFROMCAPTURE` so it does not see itself. Costs: **the browser then vanishes from every
-  screenshot, recording and screen share**, a capture runs all the time over everything on screen (a privacy
-  step), Windows draws a capture border unless the app gets borderless access, and monitor and window moves need
-  handling. It was not tried because it cannot be done without a window on screen.
+`src/bin/desk-glass` is a browser-shaped window: the sidebar and top bar are clear glass over **the live desktop
+behind the window**, the page (WebView2, composition hosting) is opaque in a hole of the glass, and the chrome is the
+Slint route of step 1. Max chose this after he saw the browser's picture glass ("you cannot see anything through it").
+
+**Not yet seen on a monitor.** Every run behind this section was offscreen. The person runs the demo.
+
+```
+C:\Users\Admin\Documents\Claude\Github\Flare-Browser\target\proof\desk-glass.exe --show
+```
+
+| Key or action | What it does |
+|---|---|
+| `1` `2` `3` | Clear, medium, frosted |
+| `+` `-` | Bend strength, 0 to 250 % |
+| `Esc`, or the X | Quit |
+| Drag empty glass; drag the edge | Move; resize |
+
+![clear](real-glass/desk-clear.png)
+
+| Medium | Frosted |
+|---|---|
+| ![medium](real-glass/desk-medium.png) | ![frosted](real-glass/desk-frosted.png) |
+
+These three are **not screenshots**. The "desktop" in them is made up (`backdrop.rs`), and the proof blends the page,
+the shader's output and that picture as DWM would.
+
+### How
+
+1. `GraphicsCaptureItem` for the window's monitor, with no border and no pointer
+   (`IsBorderRequired(false)`, `IsCursorCaptureEnabled(false)`).
+2. `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` keeps our window out of that picture. If it fails, the desktop
+   is not shown. At the start a magenta square is drawn and the first captured frame is checked for it; the console
+   says `exclusion self-check passed` or `FAILED` (then a made-up desktop is shown).
+3. The box under the window is copied out. An occlusion query counts the pixels that differ from the last box:
+   none, and nothing is redrawn or presented. This also ends a feedback loop, should the exclusion ever fail.
+4. Three blur levels, then the shader (`desk.hlsl`): lens at the rims, dispersion, tint that follows how light the
+   surroundings are, a thin highlight from the top left, soft shadow. White text turns dark over light surroundings.
+5. A move only changes the box's place, so the held frame is drawn again at once.
+
+### Checked offscreen
+
+| Check | Result |
+|---|---|
+| Scales 1, 1.25, 1.5, 1.75, 2, 2.25 (`SLINT_SCALE_FACTOR`), and a size change at each | Layout holds; 1, 1.5 and 2.25 looked at |
+| Monitor capture of the real 3840x2160 desktop | Frames arrive; border reported off. The pictures stay private |
+| Affinity | Set, and read back as `0x11` |
+| Self-check code path (`--mode selfcheck`) | Runs. It cannot fail offscreen, so it proves nothing about exclusion |
+| Click on a tab row, click on the page's button, keys `3 + +`, resize hit zones | As expected |
+
+### Cost (RTX 5090, 3840x2160, window 1280x820 at scale 1, PC in use)
+
+| Phase | Redraws/s | App CPU (% of a core) | Our GPU engines | DWM GPU | GPU per redraw |
+|---|---|---|---|---|---|
+| Nothing changes (made-up desktop) | 0 | 0.0 | 0.1 % | 5.6 % | - |
+| Window moving (made-up desktop) | 82 | 33 | 1.3 % | 6.4 % | 0.05 ms |
+| Real desktop, window still | 45 (86 captured) | 4.2 | 1.2 % | 8.9 % | 0.05 ms |
+| Real desktop, window moving | 89 | 34 | 1.3 % | 8.8 % | 0.04 ms |
+
+- Idle is free only while the screen is still. Anything that changes on the monitor makes a captured frame, which is
+  copied (whole monitor) and compared. A change under the window is redrawn.
+- The engine's processes are in the GPU column, not in the CPU column. DWM's figure is the whole PC's.
+- About 90 redraws a second is the same `Present` wait as in the first proof. It is on the UI thread here.
+
+### Limits
+
+- **Not verified:** that the window is really left out of the capture, that no border shows, how the glass keeps up
+  while dragged or resized, pacing on screen, HDR, more than one monitor, DPI change, minimise, the page's keyboard.
+- **The window is not in screenshots, recordings or screen shares** (that is what the exclusion means).
+- The app reads the whole monitor all the time it runs.
+- With HDR on, the capture is converted to 8 bits, so bright parts may look different behind the glass.
+- The glass shows the desktop one captured frame or more late.
+- A window that spans two monitors shows grey glass for the part off its monitor.
+- Offscreen modes: `--mode shots|input|live|perf|selfcheck --out <scratch folder> [--scale 1.5]`. `live`, `perf` and
+  `selfcheck` read the real desktop: their folder is private.
 
 ## Step 1: Slint chrome above the glass
 
@@ -268,7 +335,7 @@ Risks:
 
 - Zero lag: the capture route draws after the page. Only filters inside the compositor or the page have none, and
   neither offers our shader on the browser side.
-- Refracting the desktop while the browser stays visible to screen sharing and screenshots.
+- Refracting the desktop while the browser stays visible to screen sharing and screenshots (the demo gives it up).
 - Protected (DRM) video under the glass: expected to capture as black. Not tested.
 
 ## Verified and not verified (first proof; step 1 has its own lists above)
@@ -277,7 +344,7 @@ Verified by running it here: composition hosting, visual capture of a live page 
 in it, the shader, the composed result, mouse, wheel and click forwarding, the numbers above, that the window never took the foreground.
 
 Not verified: how it looks and paces on a monitor, HDR, mixed DPI, minimised or covered windows, device loss,
-keyboard and the list under "Input", the desktop behind, protected video, other GPUs.
+keyboard and the list under "Input", protected video, other GPUs.
 
 ## Run it
 
@@ -287,6 +354,7 @@ Offscreen; it never shows a window. Use throwaway folders.
 cd tools/glass-proof
 bash vendor.sh   # makes vendor/: the registry's winit backend plus chrome-sink.patch
 cargo build --profile proof
+desk-glass --show   # the demo: the only command here that shows a window
 chrome-proof --mode run|cost --out <folder> --user-data-dir <folder> [--scale 1.5]
 glass-proof --mode shots|lag|perf|input --out <folder> --user-data-dir <folder>
             [--glass off] [--capture-interval default] [--seconds 10] [--page <our own .html>]
