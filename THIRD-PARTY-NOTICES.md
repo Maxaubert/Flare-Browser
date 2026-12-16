@@ -26,6 +26,10 @@ the quick message bar sends to; no endorsement is implied.
 
 ## Slint 1.18.1 (crates `slint`, `i-slint-*`)
 
+- **Modified:** `i-slint-backend-winit` 1.18.1 is built from a patched copy (2026-12-16), so that one window's frames can
+  be handed to the app in place of being presented. The patch is in the repo's `vendor/` folder; `tools/fetch-slint.ps1`
+  downloads the published crate and applies it, with the upstream licence notices kept. The other Slint crates are used
+  unmodified.
 - Made by SixtyFPS GmbH and the Slint contributors (https://slint.dev, https://github.com/slint-ui/slint).
 - Slint is offered under GPL-3.0-only, the Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0, or the
   Slint Software License 3.0. Flare Browser uses it under the **Royalty-free License 2.0** (`deny.toml` allows only

@@ -39,6 +39,7 @@ Needs Windows 10 or 11 with the WebView2 Runtime (part of Windows 11) and Rust (
 
 ```sh
 pwsh -NoProfile -File tools/fetch-conpty.ps1   # the terminal's ConPTY, hash-checked
+pwsh -NoProfile -File tools/fetch-slint.ps1    # Slint's winit backend with our patch, hash-checked; before any cargo command
 cargo build --release -p fb          # target/release/FlareBrowser.exe
 FlareBrowser.exe [--user-data-dir <dir>] [url]
 ```

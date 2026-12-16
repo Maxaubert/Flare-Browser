@@ -16,6 +16,8 @@ members = [
     "tools/e2e",
     "tools/ram",
 ]
+# Third-party code with our patch, made by tools/fetch-slint.ps1 (vendor/README.md): not a member.
+exclude = ["vendor/run-tools-fetch-slint.ps1"]
 
 [workspace.package]
 version = "0.2.0"
@@ -37,6 +39,8 @@ undocumented_unsafe_blocks = "warn"
 # renderer comes with the terminal (PR 8) if it is needed.
 slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-software", "unstable-winit-030", "accessibility"] }
 slint-build = "=1.18.1"
+# Slint's backend, patched (below). Named only for the test of the patch; the app gets it through `slint`.
+i-slint-backend-winit = { version = "=1.18.1", default-features = false, features = ["renderer-software"] }
 log = "=0.4.35"
 env_logger = "=0.11.12"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Devices_Display", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_System_StationsAndDesktops", "Wdk_System_Threading", "Win32_System_Power"] }
@@ -87,6 +91,11 @@ cosmic-text = { version = "=0.19.0", default-features = false, features = ["std"
 # The fallback worker's cmap reader: the skrifa Slint already builds (finding 38 of the 2026-12-07 audit).
 skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
 unicode-width = "=0.2.3"
+
+# The winit backend with the chrome sink. Run `pwsh -NoProfile -File tools/fetch-slint.ps1` before any cargo command:
+# it makes this folder (vendor/README.md). Redo the patch at every Slint update.
+[patch.crates-io]
+i-slint-backend-winit = { path = "vendor/run-tools-fetch-slint.ps1/i-slint-backend-winit" }
 
 # The bundled SQLite C code is built optimised in the dev profile too, so the unit tests (nextest uses the dev
 # profile, in CI as well) time the history search as it runs in the app.

@@ -3,3 +3,4 @@
 .playwright-mcp/
 /crates/fb-term/bundled/
 tools/ntp/media/
+/vendor/run-tools-fetch-slint.ps1/

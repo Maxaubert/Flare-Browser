@@ -37,6 +37,7 @@ windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+i-slint-backend-winit.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

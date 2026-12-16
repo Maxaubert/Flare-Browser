@@ -79,6 +79,8 @@ mod tab_slide;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod chip_test;
+#[cfg(test)]
+mod chrome_sink_test;
 mod click_guard;
 #[cfg(test)]
 mod foot_dock_test;

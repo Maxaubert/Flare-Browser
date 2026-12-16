@@ -178,6 +178,12 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   merge that touches the engine, tabs or terminal: `fb-ram --exe target/release/FlareBrowser.exe --runs 3 --out <tmp>`,
   then copy the table into `docs/ram.md`. CI runs `--quick` only. Results: [docs/ram.md](docs/ram.md).
 
+- Slint backend patch: `pwsh -NoProfile -File tools/fetch-slint.ps1` before the first cargo command (CI does it too)
+  and again when the patch changes. It downloads `i-slint-backend-winit`, checks its SHA-256 and applies
+  `vendor/i-slint-backend-winit.patch` (the chrome sink, `set_chrome_sink`, unused until real glass PR 2) into
+  `vendor/run-tools-fetch-slint.ps1/` (gitignored). Never commit Slint's source. Redo at every Slint bump:
+  `vendor/README.md`.
+
 ## Build rules (from docs/plan.md, every PR)
 1. Own target folder: `export CARGO_TARGET_DIR=<repo>/target` (`<repo>` is the main checkout's absolute
    path, not a worktree's: one shared target) in every shell before cargo (the session may point it at Flare's). Never pass `--target-dir`.

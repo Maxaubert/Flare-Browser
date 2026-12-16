@@ -1,0 +1,107 @@
+--- a/lib.rs
++++ b/lib.rs
+@@ -46,0 +47,4 @@
++// Modified for Flare Browser, 2026-12-16: the chrome sink (see vendor/README.md).
++#[cfg(feature = "renderer-software")]
++pub use renderer::sw::{set_chrome_sink, ChromeBuffer, ChromeFrame};
++
+--- a/renderer/sw.rs
++++ b/renderer/sw.rs
+@@ -19,0 +20,82 @@
++// Modified for Flare Browser, 2026-12-16: the chrome sink (see vendor/README.md).
++
++/// One frame handed to a window's sink.
++pub struct ChromeFrame<'a> {
++    /// The window's whole picture, `width` pixels a row.
++    pub pixels: &'a [PremultipliedRgbaColor],
++    /// Width in physical pixels.
++    pub width: u32,
++    /// Height in physical pixels.
++    pub height: u32,
++    /// The box around what was drawn anew: x, y, width, height.
++    pub dirty: (u32, u32, u32, u32),
++}
++
++/// The buffer a window with a sink is drawn into, kept between frames so that only the dirty part is drawn.
++#[derive(Default)]
++pub struct ChromeBuffer {
++    pixels: Vec<PremultipliedRgbaColor>,
++    width: u32,
++    height: u32,
++}
++
++impl ChromeBuffer {
++    /// Draws what changed since the last call. `None` when nothing did.
++    pub fn draw(
++        &mut self,
++        renderer: &SoftwareRenderer,
++        width: u32,
++        height: u32,
++    ) -> Option<ChromeFrame<'_>> {
++        let fresh = (self.width, self.height) != (width, height);
++        if fresh {
++            self.pixels = vec![Default::default(); width as usize * height as usize];
++            (self.width, self.height) = (width, height);
++        }
++        renderer.set_repaint_buffer_type(if fresh {
++            RepaintBufferType::NewBuffer
++        } else {
++            RepaintBufferType::ReusedBuffer
++        });
++        let region = renderer.render(&mut self.pixels, width as usize);
++        let (pos, size) = (region.bounding_box_origin(), region.bounding_box_size());
++        let (x, y) = ((pos.x.max(0) as u32).min(width), (pos.y.max(0) as u32).min(height));
++        let dirty = (x, y, size.width.min(width - x), size.height.min(height - y));
++        (dirty.2 > 0 && dirty.3 > 0).then(|| ChromeFrame {
++            pixels: &self.pixels,
++            width,
++            height,
++            dirty,
++        })
++    }
++}
++
++struct Chrome {
++    sink: Box<dyn Fn(ChromeFrame<'_>)>,
++    buffer: RefCell<ChromeBuffer>,
++}
++
++/// From now on this window's frames are drawn into a buffer of ours and handed to `sink`, not presented with
++/// softbuffer. Other windows, and everything else of the backend, are as before. There is no way back for the
++/// window. Calling it again replaces the sink, and the new one gets a whole frame at the next redraw.
++/// `false` when the window is not drawn by this backend's software renderer.
++pub fn set_chrome_sink(
++    window: &i_slint_core::api::Window,
++    sink: impl Fn(ChromeFrame<'_>) + 'static,
++) -> bool {
++    let adapter = i_slint_core::window::WindowInner::from_pub(window).window_adapter();
++    let Some(renderer) = adapter
++        .internal(i_slint_core::InternalToken)
++        .and_then(|a| {
++            (a as &dyn std::any::Any)
++                .downcast_ref::<crate::winitwindowadapter::WinitWindowAdapter>()
++        })
++        .and_then(|a| (a.renderer() as &dyn std::any::Any).downcast_ref::<WinitSoftwareRenderer>())
++    else {
++        return false;
++    };
++    *renderer.chrome.borrow_mut() =
++        Some(Rc::new(Chrome { sink: Box::new(sink), buffer: Default::default() }));
++    true
++}
++
+@@ -21,0 +104 @@
++    chrome: RefCell<Option<Rc<Chrome>>>,
+@@ -78,0 +162 @@
++            chrome: RefCell::new(None),
+@@ -93,0 +178,10 @@
++
++        // Cloned out, so the sink may call `set_chrome_sink`.
++        let chrome = self.chrome.borrow().clone();
++        if let Some(chrome) = chrome {
++            let mut buffer = chrome.buffer.borrow_mut();
++            if let Some(frame) = buffer.draw(&self.renderer, NonZeroU32::get(width), NonZeroU32::get(height)) {
++                (chrome.sink)(frame);
++            }
++            return Ok(DrawOutcome::Success);
++        }
