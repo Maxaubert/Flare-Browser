@@ -917,15 +917,12 @@ impl Ctl {
         selector: Option<String>,
         force: bool,
     ) {
-        if !self
-            .ntp
-            .widgets
-            .get(wid)
-            .is_some_and(|r| r.can("price_watch"))
-        {
+        let Some(rec) = self.ntp.widgets.get(wid).filter(|r| r.can("price_watch")) else {
             return self.ntp_refuse(tab, id, "That widget may not read prices.");
-        }
-        let target = match ntp_fetch::check_url_in(url, ntp_fetch::Scope::AnyPublic) {
+        };
+        // Only the shipped Price Watch reads any public shop; a custom widget reaches its approved hosts only.
+        let reach = rec.read_reach();
+        let target = match ntp_fetch::check_url_in(url, ntp_fetch::scope_of(&reach)) {
             Ok(t) => t,
             Err(r) => return self.ntp_refuse(tab, id, &r.words()),
         };
@@ -967,7 +964,16 @@ impl Ctl {
             tab,
             id,
             wid,
-            move || price_work(id, &page, &host_of_target(&page), selector.as_deref(), warn),
+            move || {
+                price_work(
+                    id,
+                    &page,
+                    &host_of_target(&page),
+                    selector.as_deref(),
+                    warn,
+                    &reach,
+                )
+            },
             move |c, v| {
                 let t = now_secs();
                 if v.get("blocked").and_then(Value::as_bool) == Some(true) {
@@ -988,10 +994,12 @@ impl Ctl {
 
     /// The news feed widget: one feed address the person chose.
     fn ntp_feed_read(&mut self, tab: &str, id: u64, wid: &str, url: &str) {
-        if !self.ntp.widgets.get(wid).is_some_and(|r| r.can("feeds")) {
+        let Some(rec) = self.ntp.widgets.get(wid).filter(|r| r.can("feeds")) else {
             return self.ntp_refuse(tab, id, "That widget may not read feeds.");
-        }
-        let target = match ntp_fetch::check_url_in(url, ntp_fetch::Scope::AnyPublic) {
+        };
+        // Only the shipped news widget reads any public feed; a custom widget reaches its approved hosts only.
+        let reach = rec.read_reach();
+        let target = match ntp_fetch::check_url_in(url, ntp_fetch::scope_of(&reach)) {
             Ok(t) => t.url,
             Err(r) => return self.ntp_refuse(tab, id, &r.words()),
         };
@@ -1000,7 +1008,7 @@ impl Ctl {
                 accept: Some("application/rss+xml, application/atom+xml, application/xml, text/xml, */*;q=0.5"),
                 ..ntp_fetch::Ask::default()
             };
-            match ntp_fetch::fetch_raw(&target, ntp_fetch::Scope::AnyPublic, &ask) {
+            match ntp_fetch::fetch_raw(&target, ntp_fetch::scope_of(&reach), &ask) {
                 Err(e) => ntp_page::answer(id, false, json!({ "note": e.words() })),
                 Ok(r) if !(200..300).contains(&r.status) => ntp_page::answer(
                     id,
@@ -1301,8 +1309,15 @@ fn host_of_target(url: &str) -> String {
 }
 
 /// The page read for Price Watch (on a thread): `robots.txt` first, then the page, then the price in it.
-fn price_work(id: u64, page: &str, host: &str, selector: Option<&str>, warn: &str) -> Value {
-    use ntp_fetch::{Ask, Scope, fetch_raw};
+fn price_work(
+    id: u64,
+    page: &str,
+    host: &str,
+    selector: Option<&str>,
+    warn: &str,
+    reach: &Option<Vec<String>>,
+) -> Value {
+    use ntp_fetch::{Ask, fetch_raw, scope_of};
     let fail = |note: &str| ntp_page::answer(id, false, json!({ "note": note }));
     let path = url::Url::parse(page).ok().map_or_else(String::new, |u| {
         let mut p = u.path().to_string();
@@ -1318,7 +1333,7 @@ fn price_work(id: u64, page: &str, host: &str, selector: Option<&str>, warn: &st
         cap: Some(300_000),
         ..Ask::default()
     };
-    match fetch_raw(&robots_url, Scope::AnyPublic, &robots_ask) {
+    match fetch_raw(&robots_url, scope_of(reach), &robots_ask) {
         Ok(r) if (200..300).contains(&r.status) => {
             let text = String::from_utf8_lossy(&r.body);
             if !ntp_read::robots_allows(&text, "FlareBrowser", &path) {
@@ -1342,7 +1357,7 @@ fn price_work(id: u64, page: &str, host: &str, selector: Option<&str>, warn: &st
         accept: Some("text/html, application/xhtml+xml"),
         ..Ask::default()
     };
-    let r = match fetch_raw(page, Scope::AnyPublic, &ask) {
+    let r = match fetch_raw(page, scope_of(reach), &ask) {
         Ok(r) => r,
         Err(ntp_fetch::Refused::TooBig) => {
             return fail("That page is too big to read (over 1 MB).");

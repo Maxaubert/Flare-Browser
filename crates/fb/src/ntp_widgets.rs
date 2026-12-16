@@ -390,7 +390,26 @@ pub struct Record {
     pub perms: Vec<String>,
 }
 
+/// The shipped widgets that read addresses the person typed (the news feeds, Price Watch). Only these may reach any
+/// public address; a custom widget (or any other record that claims to be shipped) reaches its approved hosts only.
+pub const SHIPPED_READERS: [&str; 2] = ["rss", PRICE_WIDGET];
+
 impl Record {
+    /// May this widget's `feeds` or `price_watch` reads go to any public host? Only a shipped reader may.
+    pub fn reads_any_public(&self) -> bool {
+        !self.custom && SHIPPED_READERS.contains(&self.id.as_str())
+    }
+
+    /// The hosts a `feeds` or `price_watch` read may reach: `None` for any public host (a shipped reader), else the
+    /// hosts the person approved for this widget.
+    pub fn read_reach(&self) -> Option<Vec<String>> {
+        if self.reads_any_public() {
+            None
+        } else {
+            Some(self.hosts.clone())
+        }
+    }
+
     pub fn can(&self, perm: &str) -> bool {
         self.perms.iter().any(|p| p == perm)
     }
@@ -671,6 +690,26 @@ mod tests {
 
     fn item(id: &str, kind: &str, x: u64, y: u64, w: u64, h: u64) -> Value {
         json!({ "id": id, "kind": kind, "x": x, "y": y, "w": w, "h": h, "wid": "weather", "opts": {} })
+    }
+
+    #[test]
+    fn only_a_shipped_reader_reaches_any_public_host() {
+        let mk = |custom: bool, id: &str| {
+            let mut m = manifest();
+            m["id"] = json!(id);
+            clean_record(&json!({
+                "custom": custom, "manifest": m,
+                "approved": { "hosts": ["api.example.com"], "perms": ["host_fetch"] }
+            }))
+            .unwrap()
+        };
+        assert_eq!(mk(false, "rss").read_reach(), None);
+        assert_eq!(mk(false, PRICE_WIDGET).read_reach(), None);
+        // custom, or a shipped flag on a name that is not a shipped reader: the approved hosts only
+        let host_list = Some(vec!["api.example.com".to_string()]);
+        assert_eq!(mk(true, "rss").read_reach(), host_list);
+        assert_eq!(mk(true, PRICE_WIDGET).read_reach(), host_list);
+        assert_eq!(mk(false, "evil-widget").read_reach(), host_list);
     }
 
     #[test]

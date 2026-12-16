@@ -1253,10 +1253,13 @@ impl Shell {
                     // The saved icon shows at once (its colour is read from it, as for a live page).
                     favicon_gen: u64::from(t.icon.is_some()),
                     favicon: t.icon.clone(),
-                    favicon_url: if t.icon.is_some() {
+                    // The icon's own address (a file from before it was saved has none: the tab's stands in).
+                    favicon_url: if t.icon.is_none() {
+                        String::new()
+                    } else if t.icon_url.is_empty() {
                         t.url.clone()
                     } else {
-                        String::new()
+                        t.icon_url.clone()
                     },
                     tint: t.tint,
                     ..PageState::default()
@@ -2940,15 +2943,29 @@ impl Shell {
                 } else {
                     url
                 };
+                // Kept with the tab so a sleeping one comes back with its icon and colour, but only when the
+                // icon was read on the site the tab is saved at (a late icon of the site it came from stays out).
+                let icon_ok = p.favicon.is_some() && icon_site_matches(&p.favicon_url, &url);
                 Some(SavedTab {
+                    awake: self.keep_awake.contains(&t.id),
+                    icon: p
+                        .favicon
+                        .as_ref()
+                        .filter(|b| icon_ok && b.len() <= ICON_MAX)
+                        .cloned(),
+                    icon_url: if icon_ok {
+                        p.favicon_url.clone()
+                    } else {
+                        String::new()
+                    },
+                    tint: if p.favicon.is_some() && !icon_ok {
+                        None
+                    } else {
+                        p.tint
+                    },
                     url,
                     title: saved_title(p),
                     pinned: t.pinned,
-                    awake: self.keep_awake.contains(&t.id),
-                    // Kept with the tab so a sleeping one comes back with its icon and colour (never for the
-                    // address the tab shows now being another site's: the icon is its own site's).
-                    icon: p.favicon.as_ref().filter(|b| b.len() <= ICON_MAX).cloned(),
-                    tint: p.tint,
                 })
             })
             .collect();
@@ -5895,6 +5912,11 @@ pub fn savable(url: &str) -> Option<String> {
 
 /// The title a tab is saved with: none for a page that failed (its title is then the error, not the
 /// page's).
+/// Does an icon read at `icon_url` belong to the site a tab is saved at? Same host name, else it is dropped.
+fn icon_site_matches(icon_url: &str, tab_url: &str) -> bool {
+    !icon_url.is_empty() && fb_web::url::host_label(icon_url) == fb_web::url::host_label(tab_url)
+}
+
 fn saved_title(p: &PageState) -> String {
     if p.failed.is_some() {
         String::new()
@@ -7890,6 +7912,48 @@ mod tests {
             png: Some(vec![1, 2, 3]),
         });
         assert_eq!(s.page_of("t2").unwrap().favicon_gen, before + 1);
+    }
+
+    #[test]
+    fn a_saved_icon_is_kept_only_for_its_own_site_and_keeps_its_address() {
+        let (mut s, _, _) = three();
+        // The tab moved to site B; the icon read on site A arrives late.
+        s.on_event(WebEvent::Url {
+            tab: "t2".into(),
+            url: "https://b.example/".into(),
+        });
+        s.on_event(WebEvent::Favicon {
+            tab: "t2".into(),
+            url: "https://a.example/".into(),
+            png: Some(vec![1, 2, 3]),
+        });
+        let t = s.session().tabs[1].clone();
+        assert_eq!(t.url, "https://b.example/");
+        assert_eq!((t.icon, t.icon_url.as_str()), (None, ""));
+        assert_eq!(t.tint, None);
+        // An icon read on the tab's own site is saved with its own address, and restored with it.
+        s.on_event(WebEvent::Favicon {
+            tab: "t2".into(),
+            url: "https://b.example/page".into(),
+            png: Some(vec![1, 2, 3]),
+        });
+        let saved = s.session();
+        assert_eq!(saved.tabs[1].icon, Some(vec![1, 2, 3]));
+        assert_eq!(saved.tabs[1].icon_url, "https://b.example/page");
+        let (mut r, _, _) = shell();
+        r.restore(&saved, None, rect(800));
+        let id = r.tabs().tabs()[1].id.clone();
+        assert_eq!(
+            r.page_of(&id).unwrap().favicon_url,
+            "https://b.example/page"
+        );
+        // A file from before the field: the tab's own address stands in.
+        let mut old = saved;
+        old.tabs[1].icon_url = String::new();
+        let (mut r, _, _) = shell();
+        r.restore(&old, None, rect(800));
+        let id = r.tabs().tabs()[1].id.clone();
+        assert_eq!(r.page_of(&id).unwrap().favicon_url, "https://b.example/");
     }
 
     #[test]

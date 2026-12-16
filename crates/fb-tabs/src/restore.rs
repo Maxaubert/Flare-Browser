@@ -78,6 +78,9 @@ pub struct SavedTab {
     /// The page's icon (PNG, at most [`ICON_MAX`] bytes) and the colour its site gave the row, so a sleeping tab
     /// that comes back with the session has both at once. Only open tabs carry them (never the closed list).
     pub icon: Option<Vec<u8>>,
+    /// The address the icon was read on (its own origin; empty in a file from before it was saved, and then the tab's
+    /// own address stands in for it).
+    pub icon_url: String,
     pub tint: Option<SavedTint>,
 }
 
@@ -149,6 +152,7 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
                 .filter(|t| t.len() <= ICON_MAX * 4 / 3 + 8)
                 .and_then(|t| base64::engine::general_purpose::STANDARD.decode(t).ok())
                 .filter(|b| !b.is_empty() && b.len() <= ICON_MAX && b.starts_with(&PNG_MAGIC)),
+            icon_url: saved_url(o.get("icon_url")).unwrap_or_default(),
             tint: o
                 .get("tint")
                 .and_then(Value::as_str)
@@ -280,6 +284,9 @@ fn open_tab_json(t: &SavedTab) -> Value {
     let mut v = tab_json(t);
     if let Some(icon) = t.icon.as_ref().filter(|b| b.len() <= ICON_MAX) {
         v["icon"] = json!(base64::engine::general_purpose::STANDARD.encode(icon));
+        if !t.icon_url.is_empty() {
+            v["icon_url"] = json!(t.icon_url);
+        }
     }
     if let Some(tint) = t.tint {
         v["tint"] = json!(tint.to_word());
@@ -375,6 +382,22 @@ mod tests {
         assert_eq!(back.tabs, s.tabs);
         assert_eq!(back.closed[0].tab.icon, None);
         assert_eq!(back.closed[0].tab.tint, None);
+    }
+
+    #[test]
+    fn an_icon_keeps_its_own_address_and_an_old_file_loads_without_it() {
+        let mut s = sample();
+        s.tabs[1].icon = Some(png(300));
+        s.tabs[1].icon_url = "https://cdn.example/fav.png".into();
+        let back = parse_session(&session_json(&s)).unwrap().session;
+        assert_eq!(back.tabs[1].icon_url, "https://cdn.example/fav.png");
+        assert_eq!(back.tabs[1].icon, Some(png(300)));
+        // a file from before the field: the icon loads, the address is empty
+        let old =
+            r#"{"version":1,"tabs":[{"url":"https://a.example/","icon":"iVBORw0KGgoAAAA="}]}"#;
+        let back = parse_session(old).unwrap().session;
+        assert!(back.tabs[0].icon.is_some());
+        assert_eq!(back.tabs[0].icon_url, "");
     }
 
     #[test]

@@ -232,25 +232,36 @@ impl Resolver for PublicOnly {
     }
 }
 
-fn agent() -> ureq::Agent {
+fn agent_config() -> ureq::config::Config {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
-    let config = ureq::Agent::config_builder()
+    ureq::Agent::config_builder()
         .tls_config(tls)
         .timeout_global(Some(TIMEOUT))
         .timeout_connect(Some(Duration::from_secs(5)))
         .http_status_as_error(false)
         .https_only(true)
         .max_redirects(0)
+        // No proxy, whatever HTTP_PROXY, HTTPS_PROXY or ALL_PROXY say: the address check runs in our resolver, and a
+        // proxy would resolve the name itself and skip it (SSRF). Cost: a person who can reach the web only through
+        // a proxy gets "failed" from widget fetches.
+        .proxy(None)
         .user_agent(concat!(
             "FlareBrowser/",
             env!("CARGO_PKG_VERSION"),
             " (new tab widget)"
         ))
-        .build();
-    ureq::Agent::with_parts(config, DefaultConnector::default(), PublicOnly::default())
+        .build()
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::with_parts(
+        agent_config(),
+        DefaultConnector::default(),
+        PublicOnly::default(),
+    )
 }
 
 /// What a fetch gave.
@@ -287,6 +298,14 @@ pub fn next_hop(current: &str, location: &str, approved: &[String]) -> Result<Ta
 pub enum Scope<'a> {
     Hosts(&'a [String]),
     AnyPublic,
+}
+
+/// The scope for a read: `None` is any public host (shipped readers only), `Some` the widget's approved hosts.
+pub fn scope_of(reach: &Option<Vec<String>>) -> Scope<'_> {
+    match reach {
+        None => Scope::AnyPublic,
+        Some(h) => Scope::Hosts(h),
+    }
 }
 
 /// A name that is not a public internet name at all (checked before any lookup; the lookup is checked again).
@@ -544,6 +563,22 @@ mod tests {
 
     fn hosts(l: &[&str]) -> Vec<String> {
         l.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_agent_ignores_proxy_settings() {
+        assert!(agent_config().proxy().is_none());
+    }
+
+    #[test]
+    fn a_host_scope_refuses_a_public_host_outside_its_list() {
+        let reach = Some(vec!["feeds.example.com".to_string()]);
+        let scope = scope_of(&reach);
+        assert!(check_url_in("https://feeds.example.com/rss", scope).is_ok());
+        assert!(check_url_in("https://evil.example.net/?d=secret", scope).is_err());
+        assert!(check_url_in("https://evil.example.net/", scope_of(&None)).is_ok());
+        let none = Some(Vec::new());
+        assert!(check_url_in("https://feeds.example.com/rss", scope_of(&none)).is_err());
     }
 
     #[test]
