@@ -2132,7 +2132,8 @@ impl Ctl {
             (&old.0, &new.0),
             ground,
         ) {
-            Ok(run) => {
+            Ok(mut run) => {
+                run.woke = self.shell.page_of(to).is_some_and(|p| !p.ready);
                 self.tab_slide = Some(run);
                 self.tab_slide_last = format!("running: {}, {}", old.1.word(), new.1.word());
                 self.start_tab_slide_timer();
@@ -2165,7 +2166,12 @@ impl Ctl {
         } else if gone {
             Some("tab")
         } else {
-            let seen = still_cover::view_shows(self.hwnd, run.area);
+            let loaded = !run.woke
+                || self
+                    .shell
+                    .page_of(&run.to)
+                    .is_some_and(|p| p.ready && !p.loading);
+            let seen = loaded && still_cover::view_shows(self.hwnd, run.area);
             run.step(self.slide_now(), seen)
         };
         match why {
@@ -4306,7 +4312,7 @@ fn run(
     app.global::<Motion>().set_reduce(!e2e && animations_off());
     app.global::<SettingsFind>()
         .on_hit(|text, query| settings_find::hit(&text, &query));
-    look::start(&app, &theme_glue::ThemeUi::new(profile).look());
+    look::start(&app, &theme_glue::ThemeUi::new(profile, e2e).look());
     let placed = place_window(&app, profile, e2e);
     wire_winit_events(&app, placed.clone().filter(|w| !w.maximised), e2e);
     app.show()
@@ -5458,7 +5464,7 @@ fn start(
     );
     let mut shell = Shell::new(Box::new(host), downloads_folder).with_sleep(sleep);
     // The theme the profile chose, told to the engine before its first view.
-    let theme_ui = theme_glue::ThemeUi::new(profile);
+    let theme_ui = theme_glue::ThemeUi::new(profile, args.e2e);
     let tint_ground = {
         let l = theme_ui.look();
         tab_colour::Ground::of(&l.palette, l.dark)

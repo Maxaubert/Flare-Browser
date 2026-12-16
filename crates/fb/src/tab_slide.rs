@@ -9,8 +9,8 @@
 //! never leaves the page area ([`crop`]), so nothing is painted over the bars. From [`REVEAL_AT`] of the time (the
 //! curve has the new picture within a few pixels of its place by then) the ground and the old picture are gone and
 //! the new picture, at rest, fades out over the live page, so a soft or slightly old picture turns into the page
-//! with no jump. A view that does not show yet (a tab that was asleep) keeps the new picture up until it does, at
-//! most [`SEE_MAX_MS`].
+//! with no jump. A page not there yet (a tab that was asleep: its view shows and its load has ended) keeps the new
+//! picture up until it is, at most [`SEE_MAX_MS`]; then it fades all the same.
 //!
 //! A picture is a mid-size still (`thumbs.rs`, the same address and navigation, not older than
 //! [`crate::thumbs::SLIDE_AGE`]). With none (a restored tab, one not seen lately, a page area of another shape)
@@ -38,7 +38,7 @@ pub const SETTINGS_KEY: &str = "tab_switch_effect";
 pub const SLIDE_MS: f64 = 220.0;
 /// From this part of the time on only the new picture is left, fading out over the live page.
 pub const REVEAL_AT: f64 = 0.7;
-/// The longest wait (ms, from the first step) for the new page's view to show before the picture goes anyway.
+/// The longest wait (ms, from the first step) for the new page to show before the picture fades anyway.
 pub const SEE_MAX_MS: f64 = 600.0;
 /// How far the old picture goes, as a part of the page area's height (the mockup's 25 %).
 pub const SHIFT: f64 = 0.25;
@@ -245,7 +245,7 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    /// One tick at `now_ms`. `view_seen`: a page's view shows over the page area (the new one is up).
+    /// One tick at `now_ms`. `view_seen`: the new page is up (its view shows; a woken one has loaded too).
     pub fn step(&mut self, now_ms: f64, view_seen: bool) -> Step {
         let t = now_ms - *self.start.get_or_insert(now_ms);
         if let Some(from) = self.reveal_from {
@@ -256,14 +256,9 @@ impl Timeline {
                 Step::Reveal { alpha: 1.0 - f }
             };
         }
-        if t >= SLIDE_MS * REVEAL_AT {
-            if view_seen {
-                self.reveal_from = Some(now_ms);
-                return Step::Reveal { alpha: 1.0 };
-            }
-            if t >= SEE_MAX_MS {
-                return Step::Done("no-view");
-            }
+        if t >= SLIDE_MS * REVEAL_AT && (view_seen || t >= SEE_MAX_MS) {
+            self.reveal_from = Some(now_ms);
+            return Step::Reveal { alpha: 1.0 };
         }
         Step::Move {
             e: ease_out(t / SLIDE_MS),
@@ -476,6 +471,8 @@ pub struct Running {
     pub area: (i32, i32, i32, i32),
     /// The tab now in front: another one ends the slide.
     pub to: String,
+    /// Its view had to be made (a sleeping tab): the reveal waits for its load too.
+    pub woke: bool,
     dir: i32,
     timeline: Timeline,
 }
@@ -522,6 +519,7 @@ impl Running {
             at,
             area,
             to: to.to_string(),
+            woke: false,
             dir,
             timeline: Timeline::default(),
         })
@@ -704,7 +702,9 @@ mod tests {
         assert_eq!(t.step(416.0, true), Step::Reveal { alpha: 1.0 });
         let mut t = Timeline::default();
         t.step(0.0, false);
-        assert_eq!(t.step(SEE_MAX_MS, false), Step::Done("no-view"));
+        // Never seen: it fades at the cap, it does not cut.
+        assert_eq!(t.step(SEE_MAX_MS, false), Step::Reveal { alpha: 1.0 });
+        assert_eq!(t.step(SEE_MAX_MS + SLIDE_MS, false), Step::Done("done"));
     }
 
     #[test]

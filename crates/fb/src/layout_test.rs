@@ -954,7 +954,7 @@ fn h2_settings_pictures() {
         ("light", Appearance::Light, false),
         ("cream", Appearance::Cream, false),
     ] {
-        let mut t = crate::theme_glue::ThemeUi::new(dir.path());
+        let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
         t.appearance = a;
         t.custom.accent = Some([0x3d, 0x8b, 0xfd]);
         t.custom.tint = fb_theme::custom::Tint::Cool;
@@ -1099,7 +1099,7 @@ fn h3_settings_pictures() {
         ("dark", Appearance::Dark, true),
         ("light", Appearance::Light, false),
     ] {
-        let mut t = crate::theme_glue::ThemeUi::new(dir.path());
+        let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
         t.appearance = a;
         let l = t.look();
         crate::look::apply_theme(&l.palette, dark, false);
@@ -1157,7 +1157,7 @@ fn h3_settings_pictures() {
 fn the_settings_list_names_its_sections_and_the_boxes_follow_them() {
     use crate::settings_nav as nav;
     let dir = tempfile::tempdir().unwrap();
-    let t = crate::theme_glue::ThemeUi::new(dir.path());
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
     let app = h3_settings_window(&t, 1280, 800, nav::TERMINAL);
     assert_eq!(app.get_settings_current(), nav::TERMINAL);
     assert!(app.get_settings_any());
@@ -1180,7 +1180,7 @@ fn the_settings_list_names_its_sections_and_the_boxes_follow_them() {
 #[test]
 fn every_settings_section_lays_out_inside_its_page() {
     let dir = tempfile::tempdir().unwrap();
-    let t = crate::theme_glue::ThemeUi::new(dir.path());
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
     for (w, h) in [(1280u32, 800u32), (900, 600), (560, 560)] {
         for section in 0..crate::settings_nav::SECTIONS.len() as i32 {
             if crate::settings_nav::is_page(section) {
@@ -1231,7 +1231,7 @@ fn m3_window(
     dir: &std::path::Path,
 ) -> crate::AppWindow {
     use slint::ComponentHandle;
-    let mut t = crate::theme_glue::ThemeUi::new(dir);
+    let mut t = crate::theme_glue::ThemeUi::new_with(dir, Some(true));
     t.appearance = a;
     let l = t.look();
     crate::look::apply_theme(&l.palette, l.dark, false);
@@ -1562,7 +1562,7 @@ fn h5_every_theme_pictures() {
         app.set_tip_shown(true);
         save_png(&format!("h5-{tone}-menu-tooltip"), &app);
         // Settings, Look and the other sections.
-        let mut t = crate::theme_glue::ThemeUi::new(dir.path());
+        let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
         t.appearance = a;
         for (w, h) in [(1280u32, 800u32), (900, 600)] {
             let app = h3_settings_window(&t, w, h, 0);

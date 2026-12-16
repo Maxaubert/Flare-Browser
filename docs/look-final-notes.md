@@ -203,7 +203,7 @@ Reduced motion turns both off. Checked with headless frame tests only (`tab_slid
 
 - **Page (9.14C), 220 ms, `cubic-bezier(.16,1,.3,1)`.** The new page's still rises from 40 % in the direction of tab
   order and fades in. The old one moves 25 % and fades out. An opaque ground hides the live view meanwhile. In the
-  last 30 % of the time the new still fades into the live page. The accent line of the first version is gone.
+  last 30 % of the time the new still fades into the live page (a woken tab: once it has loaded, at most 600 ms). The accent line of the first version is gone.
 - **Stand-in** (ground with a wash of the tab's colour) is used when there is no still: a restored tab not yet seen
   in this run, a tab outside the 8 last pictured, a still older than 30 minutes, a page that navigated in the
   background, or a page area of another shape (window resized, sidebar toggled).

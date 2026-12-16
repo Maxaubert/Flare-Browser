@@ -3,8 +3,8 @@
 //! tint and window material (`fb_theme::custom`).
 //!
 //! Kept in `settings.json` under `appearance` as a word (`"light"`, `"dark"`, `"glass"`, `"oled"`, `"cream"`,
-//! `"noctua"`). With none, or the old `"system"`, the start is Light or Dark as Windows' apps are; a broken value is
-//! Dark. The pickers keep `accent` (`"#rrggbb"`), `tint`
+//! `"noctua"`). The old `"system"`, and a new profile (one the setup still opens for) with none, start Light or Dark
+//! as Windows' apps are; anything else is Dark. The pickers keep `accent` (`"#rrggbb"`), `tint`
 //! (a word), `tint_strength` (0 to 1) and `material` (`"solid"`, `"mica"`, `"glass"`). Every change goes through `look::apply_theme` (all windows and the DWM
 //! frames) and `WebBackend::set_page_look` (the scheme pages are told and the engine's background colour).
 //! Liquid glass (P7) is the dark side with `Palette::glass()`, and its bars take the blurred still (`backdrop_glue`).
@@ -59,10 +59,10 @@ pub fn custom_from(saved: &crate::settings_file::Settings) -> Custom {
 /// where the window draws see-through pixels; the software renderer here draws every pixel opaque.
 pub const MICA_NOTE: &str = "Mica is asked of Windows, but this window draws every pixel itself, so it looks Solid for now.";
 
-/// The value `settings.json`'s key holds. Nothing saved, or the old "system", is Light or Dark as Windows' apps are
-/// (`windows_dark`); anything broken is the default (Dark).
-pub fn from_json(v: &Value, windows_dark: Option<bool>) -> Appearance {
-    if v.is_null() || v.as_str() == Some("system") {
+/// The value `settings.json`'s key holds. The old "system", and nothing saved in a new profile (`fresh`), is Light or
+/// Dark as Windows' apps are (`windows_dark`); anything else missing or broken is the default (Dark).
+pub fn from_json(v: &Value, fresh: bool, windows_dark: Option<bool>) -> Appearance {
+    if v.as_str() == Some("system") || (fresh && v.is_null()) {
         return Appearance::for_windows(windows_dark);
     }
     v.as_str()
@@ -76,10 +76,9 @@ pub fn to_json(a: Appearance) -> Value {
 
 /// The choice as `settings.json` at `file` holds it.
 pub fn read(file: &Path, windows_dark: Option<bool>) -> Appearance {
-    from_json(
-        &crate::settings_file::read(file).get(SETTINGS_KEY),
-        windows_dark,
-    )
+    let saved = crate::settings_file::read(file);
+    let fresh = crate::setup_glue::needed(&saved, false);
+    from_json(&saved.get(SETTINGS_KEY), fresh, windows_dark)
 }
 
 /// Writes it to `settings.json` at `file`, every other key kept.
@@ -105,7 +104,7 @@ pub struct ThemeUi {
     pub appearance: Appearance,
     /// Windows' app mode is dark (read at the start, kept up to date by `ThemeChanged`).
     pub system_dark: bool,
-    /// The theme above came from Windows and should be saved: an old "system", or none in a profile past its setup.
+    /// The theme above stands for an old "system" and should be saved.
     pub unsaved: bool,
     /// "Switch with the sun": was part of the System theme. Its rows are hidden (`SettingsSections.sun-offered`) and
     /// it changes nothing until Max says where it belongs.
@@ -145,8 +144,14 @@ fn initial_place(saved: &serde_json::Value, zone: Option<String>) -> (crate::sun
 }
 
 impl ThemeUi {
-    pub fn new(profile: &Path) -> Self {
-        Self::new_with(profile, fb_win::system_theme::apps_use_dark())
+    /// Under `--e2e` Windows' app mode is not asked (the runs do not depend on the machine's).
+    pub fn new(profile: &Path, e2e: bool) -> Self {
+        let windows_dark = if e2e {
+            None
+        } else {
+            fb_win::system_theme::apps_use_dark()
+        };
+        Self::new_with(profile, windows_dark)
     }
 
     /// [`new`](Self::new) with Windows' app mode given.
@@ -156,14 +161,9 @@ impl ThemeUi {
         let (place, place_pick) =
             initial_place(&saved.get(SUN_PLACE_KEY), fb_win::time_zone::name());
         let custom = custom_from(&saved);
-        let word = saved.get(SETTINGS_KEY);
-        let done = saved
-            .get(crate::setup_glue::DONE_KEY)
-            .as_bool()
-            .unwrap_or(false);
         Self {
             appearance: read(&settings_file, windows_dark),
-            unsaved: word.as_str() == Some("system") || (word.is_null() && done),
+            unsaved: saved.get(SETTINGS_KEY).as_str() == Some("system"),
             accent_text: custom.accent.map(custom::to_hex).unwrap_or_default(),
             accent_note: String::new(),
             custom,
@@ -588,36 +588,38 @@ mod tests {
     }
 
     #[test]
-    fn no_theme_or_the_old_system_starts_as_windows_is_and_a_broken_value_is_dark() {
+    fn a_new_profile_and_the_old_system_start_as_windows_is_and_the_rest_is_dark() {
         for (dark, want) in [
             (Some(false), Appearance::Light),
             (Some(true), Appearance::Dark),
             (None, Appearance::Dark),
         ] {
-            assert_eq!(from_json(&Value::Null, dark), want);
-            assert_eq!(from_json(&json!("system"), dark), want);
-            assert_eq!(from_json(&json!("pink"), dark), Appearance::Dark);
-            assert_eq!(from_json(&json!(3), dark), Appearance::Dark);
-            assert_eq!(from_json(&json!("glass"), dark), Appearance::Glass);
+            assert_eq!(from_json(&Value::Null, true, dark), want);
+            for fresh in [false, true] {
+                assert_eq!(from_json(&json!("system"), fresh, dark), want);
+                assert_eq!(from_json(&json!("pink"), fresh, dark), Appearance::Dark);
+                assert_eq!(from_json(&json!(3), fresh, dark), Appearance::Dark);
+                assert_eq!(from_json(&json!("glass"), fresh, dark), Appearance::Glass);
+            }
+            // A profile with no theme that has been used before keeps the Dark it had.
+            assert_eq!(from_json(&Value::Null, false, dark), Appearance::Dark);
         }
-        // Through the profile: "system" is mapped and saved; a fresh one is left for the setup to save.
+        // Through the profile, with both of Windows' modes.
         for dark in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let file = dir.path().join(fb_win::names::SETTINGS_FILE);
             let fresh = ThemeUi::new_with(dir.path(), Some(dark));
             assert_eq!(fresh.look().dark, dark);
             assert!(!fresh.unsaved, "the setup must still open");
+            crate::settings_file::update(&file, crate::setup_glue::DONE_KEY, json!(true)).unwrap();
+            let used = ThemeUi::new_with(dir.path(), Some(dark));
+            assert_eq!(used.appearance, Appearance::Dark);
+            assert!(!used.unsaved);
             crate::settings_file::update(&file, SETTINGS_KEY, json!("system")).unwrap();
             let t = ThemeUi::new_with(dir.path(), Some(dark));
             assert_eq!(t.appearance, Appearance::for_windows(Some(dark)));
             assert!(t.unsaved);
-            crate::settings_file::update(&file, SETTINGS_KEY, json!("cream")).unwrap();
-            assert!(!ThemeUi::new_with(dir.path(), Some(dark)).unsaved);
         }
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join(fb_win::names::SETTINGS_FILE);
-        crate::settings_file::update(&file, crate::setup_glue::DONE_KEY, json!(true)).unwrap();
-        assert!(ThemeUi::new_with(dir.path(), Some(false)).unsaved);
     }
 
     #[test]
@@ -670,7 +672,7 @@ mod tests {
             ("cream", Appearance::Cream),
             ("noctua", Appearance::Noctua),
         ] {
-            assert_eq!(from_json(&json!(w), Some(true)), a, "{w}");
+            assert_eq!(from_json(&json!(w), false, Some(true)), a, "{w}");
         }
     }
 
@@ -685,7 +687,7 @@ mod tests {
         crate::settings_file::update(&file, TINT_KEY, json!("green")).unwrap();
         crate::settings_file::update(&file, TINT_STRENGTH_KEY, json!(2.0)).unwrap();
         crate::settings_file::update(&file, MATERIAL_KEY, json!("glass")).unwrap();
-        let mut t = ThemeUi::new(dir.path());
+        let mut t = ThemeUi::new_with(dir.path(), Some(true));
         t.appearance = Appearance::Oled;
         t.system_dark = true;
         assert_eq!(t.custom.accent, Some([0x3d, 0x8b, 0xfd]));
@@ -701,7 +703,7 @@ mod tests {
         // A broken value is "no choice".
         crate::settings_file::update(&file, ACCENT_KEY, json!("orange")).unwrap();
         crate::settings_file::update(&file, TINT_KEY, json!(7)).unwrap();
-        let t = ThemeUi::new(dir.path());
+        let t = ThemeUi::new_with(dir.path(), Some(true));
         assert_eq!(t.custom.accent, None);
         assert_eq!(t.custom.tint, Tint::None);
     }

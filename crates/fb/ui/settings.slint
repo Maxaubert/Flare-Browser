@@ -1141,7 +1141,7 @@ export component SettingsPage inherits Rectangle {
                     tinted: root.query != "";
                     title: "Tab switch effect";
                     line: root.tab-slide
-                        ? "The page you leave slides away and fades when you switch tab. Only when its picture is fresh; otherwise the switch is instant."
+                        ? "The new page rises into place and the one you leave fades out when you switch tab."
                         : "Switching tab changes the page at once.";
                     checked: root.tab-slide;
                     toggled => { root.tab-slide-toggled(); }
