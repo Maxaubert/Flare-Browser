@@ -289,20 +289,9 @@ component ThemeCard inherits Rectangle {
     in property <color> accent;
     in property <bool> on;
     in property <length> shot-h: 110px;
-    // The light that travels round the chosen tile's border (look T2): its place in degrees, and whether it moves. When
-    // it does not (animation off, battery saver, minimised) the border is the plain accent line.
-    in property <float> glow: 0;
-    in property <bool> glow-live: false;
     callback clicked();
-    // How bright the light is at `a` degrees: a head at the glow angle with a tail of 70 degrees either side.
-    pure function heat(a: float) -> float {
-        // The distance round the circle, 0..180.
-        return max(0.0, 1.0 - min(abs(a - root.glow), 360.0 - abs(a - root.glow)) / 70.0);
-    }
-    // The turning light round the chosen card was a conic gradient, which the software renderer draws as a plain
-    // rectangle (square corners round a rounded card): the chosen card keeps its 2 px accent border instead.
-    property <bool> ringed: false;
-    property <color> dim: Theme.accent.with-alpha(0.55);
+    // The chosen card keeps a 2 px accent border (a turning light round it would be a conic gradient, which the software
+    // renderer draws as a plain rectangle).
     accessible-role: button;
     accessible-label: root.on ? root.label + ", chosen" : root.label;
     accessible-action-default => { root.clicked(); }
@@ -310,8 +299,8 @@ component ThemeCard inherits Rectangle {
         y: ta.has-hover && !root.on ? -3px : 0px;
         animate y { duration: Motion.d(90ms); easing: ease-out; }
         border-radius: 14px;
-        background: root.ringed ? transparent : root.on ? Theme.accent.with-alpha(0.10) : Theme.surface;
-        border-width: root.ringed ? 0px : root.on ? 2px : Px.hair();
+        background: root.on ? Theme.accent.with-alpha(0.10) : Theme.surface;
+        border-width: root.on ? 2px : Px.hair();
         border-color: root.on ? Theme.accent : ta.has-hover ? Theme.text.with-alpha(0.35) : Theme.divider;
         animate background { duration: Motion.d(90ms); easing: ease-out; }
         animate border-color { duration: Motion.d(90ms); easing: ease-out; }
@@ -563,9 +552,6 @@ export component SetupPage inherits Rectangle {
     // The drawn ground (`setup_glue.rs`), when its first frame is made.
     in property <image> art;
     in property <bool> has-art;
-    // The light on the chosen theme tile (`setup_glue.rs`): degrees, and whether it travels.
-    in property <float> glow: 0;
-    in property <bool> glow-live: false;
     in-out property <int> step: 0;
     callback appearance-picked(int);
     callback window-look-picked(int);
@@ -915,8 +901,6 @@ export component SetupPage inherits Rectangle {
                 accent: t.accent;
                 shot-h: root.shot-h;
                 on: root.appearance == i;
-                glow: root.glow;
-                glow-live: root.glow-live;
                 clicked => { root.appearance-picked(i); }
             }
         }

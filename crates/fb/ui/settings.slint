@@ -248,7 +248,8 @@ component RowHead inherits VerticalLayout {
         font-size: 13px;
         font-weight: 600;
         color: root.enabled ? Theme.text : Theme.dim;
-        overflow: elide;
+        // A long title wraps (a narrow window with a wide control beside it cut "Search bar backgr...").
+        wrap: word-wrap;
     }
     if root.line != "": Text {
         text: root.line;
@@ -389,7 +390,6 @@ component DropdownRow inherits Rectangle {
     in property <int> chosen;
     in-out property <bool> open;
     callback picked(int);
-    property <int> n: root.options.length + (root.extra != "" ? 1 : 0);
     property <string> now: root.chosen < root.options.length ? root.options[root.chosen] : root.extra;
     VerticalLayout {
         Row {
@@ -448,21 +448,32 @@ component DropdownRow inherits Rectangle {
                 VerticalLayout {
                 padding: 6px;
                 spacing: 4px;
-                for r in ceil(root.n / 3): HorizontalLayout {
+                for r in ceil(root.options.length / 3): HorizontalLayout {
                     spacing: 4px;
                     for c in 3: Rectangle {
                         property <int> k: r * 3 + c;
                         height: 30px;
-                        if self.k < root.n: Choice {
+                        if self.k < root.options.length: Choice {
                             width: parent.width;
                             height: parent.height;
-                            label: parent.k < root.options.length ? root.options[parent.k] : root.extra;
+                            label: root.options[parent.k];
                             on: root.chosen == parent.k;
                             clicked => {
                                 root.picked(parent.k);
                                 root.open = false;
                             }
                         }
+                    }
+                }
+                // The place typed into settings.json has a row of its own, as wide as the list (look W3: a third of the
+                // list cut "Custom (59.91, 10.75)" in a narrow window).
+                if root.extra != "": Choice {
+                    height: 30px;
+                    label: root.extra;
+                    on: root.chosen == root.options.length;
+                    clicked => {
+                        root.picked(root.options.length);
+                        root.open = false;
                     }
                 }
                 }

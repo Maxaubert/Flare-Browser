@@ -18,6 +18,7 @@
 //! whose top level is not shaped right is broken ([`parse_session`] says why); the store then keeps it aside.
 //! Whether an address may be opened at all is the app's rule (the engine's), checked when it restores.
 
+use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 use crate::sidebar::SidebarMode;
@@ -32,6 +33,38 @@ pub const MAX_CLOSED: usize = 25;
 pub const URL_MAX: usize = 2048;
 /// The longest title kept, in characters.
 pub const TITLE_MAX: usize = 512;
+/// The largest page icon (PNG bytes) kept with a saved tab. A larger one is not saved (the tab's colour still is).
+pub const ICON_MAX: usize = 12 * 1024;
+
+/// The colour a tab's row takes from its site, as the last run knew it (look round W3). It lives inside the tab's
+/// entry in `session.json`, so it goes with the session data and nowhere else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedTint {
+    Colour(u8, u8, u8),
+    /// An icon of greys, black or white: the row takes the theme's own ink.
+    Neutral,
+}
+
+impl SavedTint {
+    fn to_word(self) -> String {
+        match self {
+            Self::Colour(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            Self::Neutral => "neutral".to_string(),
+        }
+    }
+
+    fn from_word(w: &str) -> Option<Self> {
+        if w == "neutral" {
+            return Some(Self::Neutral);
+        }
+        let h = w.strip_prefix('#')?;
+        if h.len() != 6 || !h.is_ascii() {
+            return None;
+        }
+        let n = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+        Some(Self::Colour(n(0)?, n(2)?, n(4)?))
+    }
+}
 
 /// One saved tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -42,6 +75,10 @@ pub struct SavedTab {
     /// The person said "keep awake" for it: it never sleeps (spec section 10.1). Written only when set, so a file
     /// without it is still version 1.
     pub awake: bool,
+    /// The page's icon (PNG, at most [`ICON_MAX`] bytes) and the colour its site gave the row, so a sleeping tab
+    /// that comes back with the session has both at once. Only open tabs carry them (never the closed list).
+    pub icon: Option<Vec<u8>>,
+    pub tint: Option<SavedTint>,
 }
 
 /// A closed tab: what it was and where it stood when it closed.
@@ -88,6 +125,8 @@ pub fn clean_title(t: &str) -> String {
         .collect()
 }
 
+const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
 /// One tab entry: a plain address (version 0) or an object with `url`, `title` and `pinned`.
 fn parse_tab(v: &Value) -> Option<SavedTab> {
     match v {
@@ -104,13 +143,28 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
                 .unwrap_or_default(),
             pinned: o.get("pinned").and_then(Value::as_bool) == Some(true),
             awake: o.get("awake").and_then(Value::as_bool) == Some(true),
+            icon: o
+                .get("icon")
+                .and_then(Value::as_str)
+                .filter(|t| t.len() <= ICON_MAX * 4 / 3 + 8)
+                .and_then(|t| base64::engine::general_purpose::STANDARD.decode(t).ok())
+                .filter(|b| !b.is_empty() && b.len() <= ICON_MAX && b.starts_with(&PNG_MAGIC)),
+            tint: o
+                .get("tint")
+                .and_then(Value::as_str)
+                .and_then(SavedTint::from_word),
         }),
         _ => None,
     }
 }
 
 fn parse_closed(v: &Value) -> Option<ClosedTab> {
-    let tab = parse_tab(v)?;
+    // The closed list never keeps an icon or a colour (they belong to open tabs only).
+    let tab = SavedTab {
+        icon: None,
+        tint: None,
+        ..parse_tab(v)?
+    };
     let index = v
         .get("index")
         .and_then(Value::as_u64)
@@ -221,6 +275,18 @@ fn tab_json(t: &SavedTab) -> Value {
     v
 }
 
+/// An open tab's entry: the same, with its icon and colour when it has them.
+fn open_tab_json(t: &SavedTab) -> Value {
+    let mut v = tab_json(t);
+    if let Some(icon) = t.icon.as_ref().filter(|b| b.len() <= ICON_MAX) {
+        v["icon"] = json!(base64::engine::general_purpose::STANDARD.encode(icon));
+    }
+    if let Some(tint) = t.tint {
+        v["tint"] = json!(tint.to_word());
+    }
+    v
+}
+
 /// The text of `session.json` for `s` (always the newest layout).
 pub fn session_json(s: &Session) -> String {
     let closed: Vec<Value> = s
@@ -234,7 +300,7 @@ pub fn session_json(s: &Session) -> String {
         .collect();
     json!({
         "version": SESSION_VERSION,
-        "tabs": s.tabs.iter().map(tab_json).collect::<Vec<_>>(),
+        "tabs": s.tabs.iter().map(open_tab_json).collect::<Vec<_>>(),
         "active": s.active,
         "sidebar": s.sidebar.word(),
         "closed": closed,
@@ -259,7 +325,7 @@ mod tests {
             url: url.into(),
             title: title.into(),
             pinned,
-            awake: false,
+            ..SavedTab::default()
         }
     }
 
@@ -289,6 +355,44 @@ mod tests {
         // The empty session too.
         let empty = Session::default();
         assert_eq!(parse_session(&session_json(&empty)).unwrap().session, empty);
+    }
+
+    fn png(n: usize) -> Vec<u8> {
+        let mut b = PNG_MAGIC.to_vec();
+        b.resize(n, 7);
+        b
+    }
+
+    #[test]
+    fn an_open_tab_keeps_its_icon_and_colour_and_a_closed_one_does_not() {
+        let mut s = sample();
+        s.tabs[1].icon = Some(png(300));
+        s.tabs[1].tint = Some(SavedTint::Colour(0xe5, 0x39, 0x35));
+        s.tabs[0].tint = Some(SavedTint::Neutral);
+        s.closed[0].tab.icon = Some(png(40));
+        s.closed[0].tab.tint = Some(SavedTint::Neutral);
+        let back = parse_session(&session_json(&s)).unwrap().session;
+        assert_eq!(back.tabs, s.tabs);
+        assert_eq!(back.closed[0].tab.icon, None);
+        assert_eq!(back.closed[0].tab.tint, None);
+    }
+
+    #[test]
+    fn an_icon_over_the_cap_or_not_a_png_is_not_kept() {
+        let mut s = sample();
+        s.tabs[1].icon = Some(png(ICON_MAX + 1));
+        s.tabs[1].tint = Some(SavedTint::Neutral);
+        let text = session_json(&s);
+        assert!(!text.contains("\"icon\""));
+        let back = parse_session(&text).unwrap().session;
+        assert_eq!(back.tabs[1].icon, None);
+        assert_eq!(back.tabs[1].tint, Some(SavedTint::Neutral));
+        // A hand-made file: bad base64, not a PNG, a bad colour word.
+        let raw = r##"{"version":1,"tabs":[{"url":"https://a/","icon":"!!","tint":"#12"},
+            {"url":"https://b/","icon":"AAAA","tint":"#zzzzzz"}]}"##;
+        let t = parse_session(raw).unwrap().session.tabs;
+        assert_eq!((t[0].icon.clone(), t[0].tint), (None, None));
+        assert_eq!((t[1].icon.clone(), t[1].tint), (None, None));
     }
 
     #[test]

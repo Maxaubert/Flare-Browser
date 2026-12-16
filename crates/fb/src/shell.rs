@@ -63,7 +63,9 @@ use std::time::{Duration, Instant};
 use fb_tabs::app_tabs::AppTabs;
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::TabModel;
-use fb_tabs::restore::{ClosedTab, SavedTab, Session, URL_MAX, clean_title, push_closed};
+use fb_tabs::restore::{
+    ClosedTab, ICON_MAX, SavedTab, SavedTint, Session, URL_MAX, clean_title, push_closed,
+};
 use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
 use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
@@ -232,6 +234,8 @@ pub struct PageState {
     pub favicon_url: String,
     /// Counts the icon's changes, so the window decodes each icon once.
     pub favicon_gen: u64,
+    /// The colour the site gave the tab's row, as the window last worked it out (saved in the tab's session entry).
+    pub tint: Option<SavedTint>,
     /// Pop-ups the page opened as tabs.
     pub opened: u32,
     /// The address the engine last said it shows (`url` runs ahead of it while a typed address loads).
@@ -1246,6 +1250,15 @@ impl Shell {
                     title: t.title.clone(),
                     // Its first load comes back to a page already in the history: not a visit.
                     visited: t.url.clone(),
+                    // The saved icon shows at once (its colour is read from it, as for a live page).
+                    favicon_gen: u64::from(t.icon.is_some()),
+                    favicon: t.icon.clone(),
+                    favicon_url: if t.icon.is_some() {
+                        t.url.clone()
+                    } else {
+                        String::new()
+                    },
+                    tint: t.tint,
                     ..PageState::default()
                 },
             );
@@ -1365,6 +1378,18 @@ impl Shell {
         self.tabs.active()
     }
 
+    /// Notes the colour the site gave tab `id`'s row, so the session keeps it with the tab's entry. Returns true when
+    /// the saved session changed.
+    pub fn set_tint(&mut self, id: &str, tint: SavedTint) -> bool {
+        match self.pages.get_mut(id) {
+            Some(p) if p.tint != Some(tint) => {
+                p.tint = Some(tint);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The page of the tab `id`.
     pub fn page_of(&self, id: &str) -> Option<&PageState> {
         self.pages.get(id)
@@ -1384,6 +1409,7 @@ impl Shell {
             favicon: None,
             favicon_url: String::new(),
             favicon_gen: 0,
+            tint: None,
             opened: 0,
             committed: String::new(),
             nav: 0,
@@ -1815,6 +1841,7 @@ impl Shell {
                             title: saved_title(&page),
                             pinned,
                             awake: self.keep_awake.contains(id),
+                            ..SavedTab::default()
                         },
                         index,
                     },
@@ -2900,7 +2927,7 @@ impl Shell {
                         url: page.saved_url().to_string(),
                         title: page.title().to_string(),
                         pinned: t.pinned,
-                        awake: false,
+                        ..SavedTab::default()
                     });
                 }
                 let p = self.pages.get(&t.id)?;
@@ -2918,6 +2945,10 @@ impl Shell {
                     title: saved_title(p),
                     pinned: t.pinned,
                     awake: self.keep_awake.contains(&t.id),
+                    // Kept with the tab so a sleeping one comes back with its icon and colour (never for the
+                    // address the tab shows now being another site's: the icon is its own site's).
+                    icon: p.favicon.as_ref().filter(|b| b.len() <= ICON_MAX).cloned(),
+                    tint: p.tint,
                 })
             })
             .collect();
@@ -9327,6 +9358,7 @@ mod tests {
                     title: format!("Title {i}"),
                     pinned: false,
                     awake: false,
+                    ..SavedTab::default()
                 })
                 .collect(),
             active,

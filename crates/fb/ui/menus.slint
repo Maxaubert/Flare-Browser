@@ -101,7 +101,7 @@ export component TabMenu inherits Rectangle {
             }
             MenuItem {
                 label: root.keep-awake ? "Allow sleep" : "Keep awake";
-                icon: Glyphs.moon;
+                icon: root.keep-awake ? Glyphs.moon : Glyphs.sun;
                 picked => { root.picked(5); }
             }
             Rectangle {

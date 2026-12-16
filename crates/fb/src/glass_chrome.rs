@@ -111,6 +111,17 @@ pub fn params(kind: Kind, radius: f32, scale: f32) -> LensParams {
                 alpha: 0.38,
                 rgb: [0.0, 0.0, 0.0],
             });
+            if kind == Kind::Side {
+                // The sidebar holds the tab list: it is kept calm (look W3). A wallpaper's bright ribbon or a vivid
+                // fold under it (the desktop picture's own shapes, not a drawing fault) is blurred wider, less
+                // saturated and dimmed, and bent less at the rim, so no hard bright shape is cut at its edge.
+                p.blur = 5.0;
+                p.saturation = 1.08;
+                p.relief = 16.0;
+                p.max_shift = 20.0;
+                p.dispersion = 0.10;
+                p.tint = [0.06, 0.07, 0.10, 0.38];
+            }
         }
         Kind::Nav | Kind::Pill => {
             p.profile = glass_lens::Profile::Circle;

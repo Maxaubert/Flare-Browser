@@ -2398,7 +2398,6 @@ fn t2_ambient_pictures() {
         app.set_setup_step(1);
         let mut near = Vec::new();
         let mut far = Vec::new();
-        let mut rings = Vec::new();
         for i in 0..6u32 {
             for (list, t) in [
                 (&mut near, 4000 + u64::from(i) * 33),
@@ -2423,22 +2422,13 @@ fn t2_ambient_pictures() {
                 >::clone_from_slice(
                     &px, 1280, 800
                 )));
-                app.set_setup_glow_live(true);
-                app.set_setup_glow((t % 3600) as f32 * 360.0 / 3600.0);
                 let _ = step;
                 slint::platform::update_timers_and_animations();
                 list.push(t2_crop(&app, 0, 0, 1280, 800, true));
             }
-            // The tile ring at 60 degree steps, 6 places.
-            app.set_setup_glow_live(true);
-            app.set_setup_glow(i as f32 * 60.0 + 20.0);
-            slint::platform::update_timers_and_animations();
-            // The chosen tile is the one for this theme; crop the tile row.
-            rings.push(t2_crop(&app, 70, 222, 200, 210, false));
         }
         m1_sheet(&format!("t2-ground-33ms-{tone}"), &near);
         m1_sheet(&format!("t2-ground-1500ms-{tone}"), &far);
-        m1_sheet(&format!("t2-tile-ring-{tone}"), &rings);
         // 30 fps frames differ a little; frames a second and a half apart differ more.
         let d = |x: &(Vec<u8>, usize, usize), y: &(Vec<u8>, usize, usize)| {
             x.0.iter()
@@ -2453,7 +2443,6 @@ fn t2_ambient_pictures() {
         // The magnetic Next: far left of the button and far right of it.
         app.set_setup_step(0);
         app.global::<crate::Motion>().set_reduce(false);
-        app.set_setup_glow_live(false);
         settle();
         let (nx, ny) = (app.get_setup_next_x(), app.get_setup_next_y());
         let mut leans = Vec::new();

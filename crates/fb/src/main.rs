@@ -134,7 +134,7 @@ use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 
 use fb_tabs::keymap::{self, Key};
-use fb_tabs::restore::Session;
+use fb_tabs::restore::{SavedTint, Session};
 use fb_tabs::sidebar::{ROW_PITCH, SidebarMode};
 use fb_tabs::tabs_store::{SAVE_DELAY, SessionStore};
 use fb_web::{DownloadControl, Nav};
@@ -2596,6 +2596,32 @@ impl Ctl {
         self.sync();
     }
 
+    /// The row's site colour and the session: a colour the last run saved with a sleeping tab is used until the
+    /// icon says its own, and the colour known now goes back to the tab's session entry (look round W3).
+    fn keep_tint(&mut self, r: &RowView, host: &str) {
+        if r.app_page.is_some() || host.is_empty() {
+            return;
+        }
+        if self.tint_cache.get(host).is_none()
+            && let Some(saved) = self.shell.page_of(&r.id).and_then(|p| p.tint)
+        {
+            self.tint_cache.put(
+                host,
+                match saved {
+                    SavedTint::Colour(r, g, b) => tab_colour::Base::Colour((r, g, b)),
+                    SavedTint::Neutral => tab_colour::Base::Neutral,
+                },
+            );
+        }
+        if let Some(base) = self.tint_cache.get(host) {
+            let tint = match base {
+                tab_colour::Base::Colour((r, g, b)) => SavedTint::Colour(r, g, b),
+                tab_colour::Base::Neutral => SavedTint::Neutral,
+            };
+            self.shell.set_tint(&r.id, tint);
+        }
+    }
+
     /// One sidebar row as Slint draws it, its icon decoded once per change.
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = if r.has_favicon {
@@ -2658,6 +2684,7 @@ impl Ctl {
             host.as_str()
         };
         let (tr, tg, tb) = page_look::mark_colour(key);
+        self.keep_tint(r, &host);
         let coloured = self.tint_prefs.on
             && self
                 .app

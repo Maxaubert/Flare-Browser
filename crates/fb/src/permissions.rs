@@ -133,6 +133,17 @@ fn names(kinds: &[PermissionKind]) -> String {
     }
 }
 
+/// The chip's words while the device is open: short, so the line and Stop fit the narrowest sidebar ("Camera and mic";
+/// one device keeps "Camera in use").
+fn in_use_text(busy: &[PermissionKind]) -> String {
+    let all = names(busy);
+    if all.contains(" and ") {
+        all.replace("microphone", "mic").replace(", ", " and ")
+    } else {
+        format!("{all} in use")
+    }
+}
+
 impl Permissions {
     /// Asks the store for the saved answers.
     pub fn new() -> Self {
@@ -325,7 +336,7 @@ impl Permissions {
             .collect();
         if !busy.is_empty() {
             return Some(ChipView {
-                text: format!("{} in use", names(&busy)),
+                text: in_use_text(&busy),
                 tone: 0,
                 stop: true,
                 in_use: true,
@@ -551,6 +562,11 @@ mod tests {
             (c.text.as_str(), c.tone, c.in_use),
             ("Camera in use", 0, true)
         );
+        // Both open: the words are short so the line and Stop fit the narrowest sidebar.
+        assert!(p.set_open_now(true, true));
+        let c = p.chip("t1").unwrap();
+        assert_eq!((c.text.as_str(), c.tone), ("Camera and mic", 0));
+        assert!(p.set_open_now(true, false));
         // The device is open but this tab holds no grant for it: nothing is claimed.
         assert!(p.set_open_now(false, false));
         assert!(p.chip("t2").is_none());

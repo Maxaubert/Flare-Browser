@@ -388,8 +388,10 @@ fn k3_chrome_warp_on_a_sharp_grid() {
             .unwrap()
     };
     let cols: Vec<u32> = (120..700).step_by(40).map(col_at).collect();
+    // (The sidebar's calmer, wider blur of look W3 smears a line over several columns, so the brightest one may tie
+    // and move by one column: the line is still straight.)
     assert!(
-        cols.iter().all(|&c| c == mid),
+        cols.iter().all(|&c| c.abs_diff(mid) <= 1),
         "mid {mid}, columns {cols:?}"
     );
 }

@@ -57,8 +57,6 @@ const ART_MAX_W: u32 = 1600;
 /// How often the gate is looked at while the setup shows (ms): a minimised window, battery saver or an animation
 /// setting that changed. It repaints nothing.
 const WATCH_MS: u64 = 400;
-/// One turn of the light round the chosen theme tile's border (ms).
-const GLOW_TURN_MS: u64 = 3600;
 
 /// What the drawing thread is asked for.
 struct Req {
@@ -159,7 +157,6 @@ impl Ctl {
             self.setup_art.timer.stop();
             self.setup_art.watch.stop();
             self.setup_art.started = None;
-            app.set_setup_glow_live(false);
             return;
         }
         let gate = self.setup_gate(app, on);
@@ -182,7 +179,6 @@ impl Ctl {
         } else {
             self.setup_art.timer.stop();
             self.setup_art.started = None;
-            app.set_setup_glow_live(false);
             if gate.hidden {
                 return;
             }
@@ -259,7 +255,6 @@ impl Ctl {
         app.set_setup_has_art(true);
         self.setup_art.shown += 1;
         if req.still {
-            app.set_setup_glow_live(false);
             // The size or colours may have moved on while it was made.
             let on = app.get_setup_open();
             self.show_setup_art(&app, on);
@@ -269,8 +264,6 @@ impl Ctl {
                 .pacer
                 .note(req.sent.elapsed().as_secs_f32() * 1000.0);
             self.set_art_timer(gap);
-            app.set_setup_glow_live(true);
-            app.set_setup_glow((req.t_ms % GLOW_TURN_MS) as f32 * 360.0 / GLOW_TURN_MS as f32);
         }
     }
 
@@ -364,6 +357,48 @@ mod tests {
         crate::settings_file::update(&f, crate::theme_glue::ACCENT_KEY, serde_json::Value::Null)
             .unwrap();
         assert!(needed(&crate::settings_file::read(&f), false));
+    }
+
+    /// Look round W3: a profile whose `settings.json` was written by hand (glass and done, in any of the encodings
+    /// an editor or PowerShell makes, with CRLF line ends) never shows the setup, and its theme is read.
+    #[test]
+    fn a_hand_written_file_with_glass_and_done_skips_the_setup_in_every_encoding() {
+        let text = "{\r\n  \"setup_done\": true,\r\n  \"appearance\": \"glass\"\r\n}\r\n";
+        let utf16 = |le: bool| {
+            let mut b = if le {
+                vec![0xFF, 0xFE]
+            } else {
+                vec![0xFE, 0xFF]
+            };
+            for u in text.encode_utf16() {
+                b.extend(if le { u.to_le_bytes() } else { u.to_be_bytes() });
+            }
+            b
+        };
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend(text.as_bytes());
+        for (name, bytes) in [
+            ("plain", text.as_bytes().to_vec()),
+            ("utf-8 with a mark", bom),
+            ("utf-16 le", utf16(true)),
+            ("utf-16 be", utf16(false)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let f = file(&dir);
+            std::fs::write(&f, bytes).unwrap();
+            let saved = crate::settings_file::read(&f);
+            assert!(!needed(&saved, false), "{name}: the setup must not open");
+            assert_eq!(
+                crate::theme_glue::ThemeUi::new(dir.path()).appearance,
+                fb_theme::look::Appearance::Glass,
+                "{name}: the saved theme is used"
+            );
+        }
+        // Only the flag, no look: still done. Only a look, no flag: done too (the look was chosen).
+        let dir = tempfile::tempdir().unwrap();
+        let f = file(&dir);
+        std::fs::write(&f, r#"{"appearance":"glass"}"#).unwrap();
+        assert!(!needed(&crate::settings_file::read(&f), false));
     }
 
     #[test]

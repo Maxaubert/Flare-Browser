@@ -369,8 +369,6 @@ export component AppWindow inherits Window {
     in property <image> setup-art;
     in property <bool> setup-has-art;
     // The light round the chosen theme tile's border: degrees, and whether it travels (`setup_glue.rs`).
-    in property <float> setup-glow;
-    in property <bool> setup-glow-live;
     // Where the setup's Next and Skip buttons are (window coordinates), for the tests' clicks.
     out property <length> setup-next-x: setup.next-cx;
     out property <length> setup-next-y: setup.next-cy;
@@ -972,6 +970,7 @@ export component AppWindow inherits Window {
                 }
                 // The permission question (16A): it opens at the sidebar's edge and pushes the page over.
                 PermissionDrawer {
+                    card: root.card;
                     open: root.perm-open;
                     site: root.perm-site;
                     letter: root.perm-letter;
@@ -1578,8 +1577,6 @@ export component AppWindow inherits Window {
         window-look-note: root.window-look-note;
         art: root.setup-art;
         has-art: root.setup-has-art;
-        glow: root.setup-glow;
-        glow-live: root.setup-glow-live;
         step <=> root.setup-step;
         appearance-picked(i) => { root.appearance-picked(i); }
         window-look-picked(i) => { root.window-look-picked(i); }

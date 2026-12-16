@@ -176,9 +176,10 @@ pub const fn glass_overrides(d: Palette) -> Palette {
         side_flat: rgba(0x232733fa),
         text: rgba(0xece9dfff),
         text_soft: rgba(0xcbc8bdff),
-        icon: rgba(0xa39f95ff),
-        dim: rgba(0xa39f95ff),
-        dim2: rgba(0x85827aff),
+        // The fainter inks are lifted (look W3): over a bright or vivid wallpaper the old greys read at about 3 to 1.
+        icon: rgba(0xd2cec3ff),
+        dim: rgba(0xc4c0b4ff),
+        dim2: rgba(0x9f9c92ff),
         hover: rgba(0xffffff17),
         hover_hi: rgba(0xffffff2b),
         divider: rgba(0xffffff29),
