@@ -1,0 +1,93 @@
+--- a/lib.rs	2026-12-16 10:39:15.820550700 +0100
++++ b/lib.rs	2026-12-16 10:39:15.962924100 +0100
+@@ -112,6 +112,9 @@
+     pub(crate) mod vello;
+ }
+ 
++#[cfg(feature = "renderer-software")]
++pub use renderer::sw::{force_full_chrome, set_chrome_sink, ChromeFrame};
++
+ #[cfg(enable_accesskit)]
+ mod accesskit;
+ #[cfg(muda)]
+--- a/renderer/sw.rs	2026-12-16 10:39:15.787919100 +0100
++++ b/renderer/sw.rs	2026-12-16 10:39:15.962924100 +0100
+@@ -17,8 +17,39 @@
+ 
+ use super::WinitCompatibleRenderer;
+ 
++/// One chrome frame handed to the sink: the window's whole premultiplied buffer and what was drawn anew.
++pub struct ChromeFrame<'a> {
++    pub pixels: &'a [PremultipliedRgbaColor],
++    pub width: u32,
++    pub height: u32,
++    /// The box around the dirty region: x, y, width, height.
++    pub dirty: (u32, u32, u32, u32),
++    /// The whole buffer was drawn (a new size, or asked for).
++    pub full: bool,
++    pub render_us: f64,
++}
++
++type ChromeSink = Rc<dyn Fn(&i_slint_core::api::Window, ChromeFrame<'_>)>;
++
++thread_local! {
++    static SINK: RefCell<Option<ChromeSink>> = const { RefCell::new(None) };
++    static FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++/// From now on the software renderer draws into a buffer of ours and hands it to `sink` instead of presenting it
++/// with softbuffer. Everything else of the backend (events, IME, accessibility) is as it was.
++pub fn set_chrome_sink(sink: impl Fn(&i_slint_core::api::Window, ChromeFrame<'_>) + 'static) {
++    SINK.with(|s| *s.borrow_mut() = Some(Rc::new(sink)));
++}
++
++/// The next frame draws the whole buffer.
++pub fn force_full_chrome() {
++    FULL.with(|f| f.set(true));
++}
++
+ pub struct WinitSoftwareRenderer {
+     renderer: SoftwareRenderer,
++    chrome: RefCell<(Vec<PremultipliedRgbaColor>, u32, u32)>,
+     _context: RefCell<Option<softbuffer::Context<Arc<winit::window::Window>>>>,
+     surface: RefCell<
+         Option<softbuffer::Surface<Arc<winit::window::Window>, Arc<winit::window::Window>>>,
+@@ -76,6 +107,7 @@
+     ) -> Result<Box<dyn WinitCompatibleRenderer>, PlatformError> {
+         Ok(Box::new(Self {
+             renderer: SoftwareRenderer::new(),
++            chrome: RefCell::new((Vec::new(), 0, 0)),
+             _context: RefCell::new(None),
+             surface: RefCell::new(None),
+         }))
+@@ -92,6 +124,30 @@
+             return Ok(DrawOutcome::Success);
+         };
+ 
++        if let Some(sink) = SINK.with(|s| s.borrow().clone()) {
++            let (w, h) = (NonZeroU32::get(width), NonZeroU32::get(height));
++            let mut chrome = self.chrome.borrow_mut();
++            let full = FULL.with(|f| f.replace(false)) || chrome.1 != w || chrome.2 != h;
++            if full {
++                *chrome = (vec![PremultipliedRgbaColor::default(); w as usize * h as usize], w, h);
++            }
++            self.renderer.set_repaint_buffer_type(if full {
++                RepaintBufferType::NewBuffer
++            } else {
++                RepaintBufferType::ReusedBuffer
++            });
++            let start = std::time::Instant::now();
++            let region = self.renderer.render(chrome.0.as_mut_slice(), w as usize);
++            let render_us = start.elapsed().as_secs_f64() * 1e6;
++            let (pos, size) = (region.bounding_box_origin(), region.bounding_box_size());
++            let (x, y) = (pos.x.max(0) as u32, pos.y.max(0) as u32);
++            let dirty = (x, y, size.width.min(w - x.min(w)), size.height.min(h - y.min(h)));
++            if dirty.2 > 0 && dirty.3 > 0 {
++                sink(window, ChromeFrame { pixels: &chrome.0, width: w, height: h, dirty, full, render_us });
++            }
++            return Ok(DrawOutcome::Success);
++        }
++
+         let mut borrowed_surface = self.surface.borrow_mut();
+         let Some(surface) = borrowed_surface.as_mut() else {
+             // Nothing to render

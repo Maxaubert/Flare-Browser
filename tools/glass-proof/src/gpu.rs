@@ -50,6 +50,12 @@ pub struct Gpu {
     half: Target,
     blur_a: Target,
     blur_b: Target,
+    ps_chrome: ID3D11PixelShader,
+    /// The app's own chrome: premultiplied RGBA, drawn 1:1 above the glass.
+    chrome: ID3D11Texture2D,
+    chrome_srv: ID3D11ShaderResourceView,
+    /// Off until the first chrome frame is uploaded.
+    has_chrome: bool,
     timers: Vec<[ID3D11Query; 3]>,
     next_timer: usize,
     /// GPU time of each finished pass, in ms.
@@ -231,6 +237,10 @@ impl Gpu {
         let ps_code = compile(s!("ps"), s!("ps_5_0"))?;
         let vsf_code = compile(s!("vsFull"), s!("vs_5_0"))?;
         let psb_code = compile(s!("psBlur"), s!("ps_5_0"))?;
+        let psc_code = compile(s!("psChrome"), s!("ps_5_0"))?;
+        let mut ps_chrome = None;
+        let chrome = chrome_texture(&device, w, h, false)?;
+        let mut chrome_srv = None;
         let (mut vs, mut ps, mut vs_full, mut ps_blur) = (None, None, None, None);
         let (mut cbuf, mut sampler, mut blend) = (None, None, None);
         // SAFETY: byte code from the compiler, complete descriptions.
@@ -239,6 +249,8 @@ impl Gpu {
             device.CreatePixelShader(&ps_code, None, Some(&mut ps))?;
             device.CreateVertexShader(&vsf_code, None, Some(&mut vs_full))?;
             device.CreatePixelShader(&psb_code, None, Some(&mut ps_blur))?;
+            device.CreatePixelShader(&psc_code, None, Some(&mut ps_chrome))?;
+            device.CreateShaderResourceView(&chrome, None, Some(&mut chrome_srv))?;
             device.CreateBuffer(
                 &D3D11_BUFFER_DESC {
                     ByteWidth: size_of::<Shape>() as u32,
@@ -300,6 +312,10 @@ impl Gpu {
             half: target(&device, w / 2, h / 2)?,
             blur_a: target(&device, w / 2, h / 2)?,
             blur_b: target(&device, w / 2, h / 2)?,
+            ps_chrome: ps_chrome.expect("ps"),
+            chrome,
+            chrome_srv: chrome_srv.expect("srv"),
+            has_chrome: false,
             device,
             context,
             swapchain,
@@ -371,20 +387,49 @@ impl Gpu {
         }
     }
 
-    /// One frame: copy the captured page, make the frost, draw the shapes, present.
-    pub fn render(&mut self, page: &ID3D11Texture2D, shapes: &[Shape]) -> Result<()> {
+    /// Puts chrome pixels (premultiplied RGBA, the whole window's buffer) into the texture: all of it, or one box.
+    pub fn upload_chrome(&mut self, px: &[u8], dirty: Option<(u32, u32, u32, u32)>) {
         let (w, h) = self.size;
-        let slot = self.next_timer % self.timers.len();
-        if self.next_timer >= self.timers.len() {
-            self.collect(slot);
+        assert_eq!(px.len(), (w * h * 4) as usize);
+        let (x, y, bw, bh) = dirty.unwrap_or((0, 0, w, h));
+        let (bw, bh) = (bw.min(w.saturating_sub(x)), bh.min(h.saturating_sub(y)));
+        if bw == 0 || bh == 0 {
+            return;
         }
-        self.next_timer += 1;
+        let region = D3D11_BOX {
+            left: x,
+            top: y,
+            front: 0,
+            right: x + bw,
+            bottom: y + bh,
+            back: 1,
+        };
+        let from = ((y * w + x) * 4) as usize;
+        // SAFETY: the box is inside the texture and the source holds every row of it at a pitch of `w * 4`.
+        unsafe {
+            self.context.UpdateSubresource(
+                &self.chrome,
+                0,
+                Some(&region),
+                px[from..].as_ptr().cast(),
+                w * 4,
+                0,
+            );
+        }
+        self.has_chrome = true;
+    }
+
+    /// The last page frame taken.
+    pub fn page_texture(&self) -> &ID3D11Texture2D {
+        &self.sharp.tex
+    }
+
+    /// Takes a new page frame: copy it and make the frost.
+    pub fn set_page(&mut self, page: &ID3D11Texture2D) -> Result<()> {
+        let (w, h) = self.size;
         let c = self.context.clone();
         // SAFETY: all resources are ours and live; sizes match the textures they were made for.
         unsafe {
-            c.Begin(&self.timers[slot][0]);
-            c.End(&self.timers[slot][1]);
-
             c.CopyResource(&self.sharp.tex, page);
 
             c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -409,14 +454,47 @@ impl Gpu {
                 c.PSSetShaderResources(0, Some(&[Some(from.srv.clone())]));
                 c.Draw(3, 0);
             }
+        }
+        Ok(())
+    }
+
+    /// Draws the glass shapes and the chrome above them, and presents. The page is the last one taken.
+    pub fn compose(&mut self, shapes: &[Shape]) -> Result<()> {
+        let slot = self.next_timer % self.timers.len();
+        if self.next_timer >= self.timers.len() {
+            self.collect(slot);
+        }
+        self.next_timer += 1;
+        let c = self.context.clone();
+        // SAFETY: all resources are ours and live; sizes match the textures they were made for.
+        unsafe {
+            c.Begin(&self.timers[slot][0]);
+            c.End(&self.timers[slot][1]);
 
             let back: ID3D11Texture2D = self.swapchain.GetBuffer(0)?;
             let mut rtv = None;
             self.device
                 .CreateRenderTargetView(&back, None, Some(&mut rtv))?;
-            let rtv = rtv.expect("back buffer view");
-            self.pass(&rtv, w, h);
-            c.ClearRenderTargetView(&rtv, &[0.0; 4]);
+            self.draw(&rtv.expect("back buffer view"), shapes);
+
+            c.End(&self.timers[slot][2]);
+            c.End(&self.timers[slot][0]);
+            self.swapchain.Present(0, DXGI_PRESENT(0)).ok()?;
+        }
+        Ok(())
+    }
+
+    /// The glass shapes and the chrome above them into `rtv` (the window's size).
+    fn draw(&self, rtv: &ID3D11RenderTargetView, shapes: &[Shape]) {
+        let (w, h) = self.size;
+        let c = self.context.clone();
+        // SAFETY: all resources are ours and live; sizes match the textures they were made for.
+        unsafe {
+            self.pass(rtv, w, h);
+            c.ClearRenderTargetView(rtv, &[0.0; 4]);
+            c.VSSetConstantBuffers(0, Some(&[Some(self.cbuf.clone())]));
+            c.PSSetConstantBuffers(0, Some(&[Some(self.cbuf.clone())]));
+            c.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             c.PSSetShaderResources(
                 0,
                 Some(&[Some(self.sharp.srv.clone()), Some(self.blur_b.srv.clone())]),
@@ -432,12 +510,86 @@ impl Gpu {
                 self.set_shape(&s);
                 c.Draw(4, 0);
             }
+            if self.has_chrome {
+                c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                c.VSSetShader(&self.vs_full, None);
+                c.PSSetShader(&self.ps_chrome, None);
+                c.PSSetShaderResources(2, Some(&[Some(self.chrome_srv.clone())]));
+                c.Draw(3, 0);
+            }
             c.OMSetRenderTargets(None, None);
+        }
+    }
 
-            c.End(&self.timers[slot][2]);
-            c.End(&self.timers[slot][0]);
-            self.swapchain.Present(0, DXGI_PRESENT(0)).ok()?;
+    /// What `compose` presents, drawn into a texture of our own and read back (premultiplied RGBA).
+    pub fn overlay(&self, shapes: &[Shape]) -> Result<Vec<u8>> {
+        let (w, h) = self.size;
+        let to = target(&self.device, w, h)?;
+        self.draw(&to.rtv, shapes);
+        Ok(read_back(&self.device, &self.context, &to.tex)?.2)
+    }
+
+    /// One frame of the first proof: a new page frame, then the glass.
+    pub fn render(&mut self, page: &ID3D11Texture2D, shapes: &[Shape]) -> Result<()> {
+        self.set_page(page)?;
+        self.compose(shapes)
+    }
+
+    /// Waits until the GPU has done everything asked of it so far.
+    pub fn finish(&self) -> Result<()> {
+        let mut query = None;
+        // SAFETY: an event query of our own; `GetData` writes one BOOL.
+        unsafe {
+            self.device.CreateQuery(
+                &D3D11_QUERY_DESC {
+                    Query: D3D11_QUERY_EVENT,
+                    MiscFlags: 0,
+                },
+                Some(&mut query),
+            )?;
+            let query = query.expect("query");
+            self.context.End(&query);
+            let mut done = 0i32;
+            while done == 0 {
+                self.context
+                    .GetData(&query, Some((&raw mut done).cast()), 4, 0)?;
+            }
         }
         Ok(())
     }
+}
+
+pub fn chrome_texture(
+    device: &ID3D11Device,
+    w: u32,
+    h: u32,
+    dynamic: bool,
+) -> Result<ID3D11Texture2D> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: if dynamic {
+            D3D11_USAGE_DYNAMIC
+        } else {
+            D3D11_USAGE_DEFAULT
+        },
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        CPUAccessFlags: if dynamic {
+            D3D11_CPU_ACCESS_WRITE.0 as u32
+        } else {
+            0
+        },
+        MiscFlags: 0,
+    };
+    let mut tex = None;
+    // SAFETY: a plain texture with no initial data.
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut tex))? };
+    Ok(tex.expect("texture"))
 }

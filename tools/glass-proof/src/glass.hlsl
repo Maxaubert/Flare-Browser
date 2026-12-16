@@ -120,3 +120,11 @@ float4 psBlur(B i) : SV_Target {
     }
     return float4(sum / total, 1);
 }
+
+// --- the app's own chrome: premultiplied pixels, one to one, never filtered ---
+
+Texture2D chromeTex : register(t2);
+
+float4 psChrome(B i) : SV_Target {
+    return chromeTex.Load(int3(i.pos.xy, 0));
+}
