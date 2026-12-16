@@ -497,7 +497,9 @@ impl Gpu {
             c.End(&self.changed);
             // `GetData` answers success with the value untouched while the GPU is not done.
             let mut samples = u64::MAX;
-            while samples == u64::MAX {
+            // Bounded: a stalled GPU must not spin the UI thread for good. Past the limit we just redraw.
+            let asked = std::time::Instant::now();
+            while samples == u64::MAX && asked.elapsed() < std::time::Duration::from_millis(100) {
                 c.GetData(&self.changed, Some((&raw mut samples).cast()), 8, 0)?;
                 std::thread::yield_now();
             }
