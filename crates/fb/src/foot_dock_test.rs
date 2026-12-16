@@ -101,11 +101,16 @@ impl Dock {
     }
 
     fn crop(&self) -> Vec<u8> {
+        self.corner(CROP)
+    }
+
+    /// The window's lower left corner, `(w, h)` device pixels.
+    fn corner(&self, (w, h): (usize, usize)) -> Vec<u8> {
         let px = self.shot();
         let mut out = Vec::new();
-        for y in self.h as usize - CROP.1..self.h as usize {
+        for y in self.h as usize - h..self.h as usize {
             let o = y * self.w as usize * 4;
-            out.extend_from_slice(&px[o..o + CROP.0 * 4]);
+            out.extend_from_slice(&px[o..o + w * 4]);
         }
         out
     }
@@ -113,16 +118,20 @@ impl Dock {
 
 /// The pictures side by side, each pixel doubled.
 fn save(name: &str, shots: &[Vec<u8>]) {
+    save_sized(name, shots, CROP);
+}
+
+fn save_sized(name: &str, shots: &[Vec<u8>], size: (usize, usize)) {
     let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") else {
         return;
     };
     let gap = 6;
-    let (w, h) = (shots.len() * (CROP.0 + gap) + gap, CROP.1 + 2 * gap);
+    let (w, h) = (shots.len() * (size.0 + gap) + gap, size.1 + 2 * gap);
     let mut out = [0x80u8, 0x80, 0x80, 255].repeat(w * h);
     for (n, s) in shots.iter().enumerate() {
-        for y in 0..CROP.1 {
-            let d = ((y + gap) * w + n * (CROP.0 + gap) + gap) * 4;
-            out[d..d + CROP.0 * 4].copy_from_slice(&s[y * CROP.0 * 4..(y + 1) * CROP.0 * 4]);
+        for y in 0..size.1 {
+            let d = ((y + gap) * w + n * (size.0 + gap) + gap) * 4;
+            out[d..d + size.0 * 4].copy_from_slice(&s[y * size.0 * 4..(y + 1) * size.0 * 4]);
         }
     }
     let mut big = Vec::with_capacity(out.len() * 4);
@@ -380,4 +389,66 @@ fn the_dock_fits_the_smallest_window() {
             &[d.crop()],
         );
     }
+}
+
+/// The dock's tooltip goes through the window's placing rule: above the row, beside the rail.
+#[test]
+fn a_tooltip_sits_above_the_row_and_beside_the_rail() {
+    for (collapsed, side, want) in [
+        (false, 224.0, crate::tip_look::Edge::Bottom),
+        (true, 48.0, crate::tip_look::Edge::Left),
+    ] {
+        let d = Dock::new(collapsed, (900, 560));
+        let boxes = Rc::new(RefCell::new(Vec::new()));
+        let b = boxes.clone();
+        d.app.on_tip(move |s, x, y, w, h| {
+            if !s.is_empty() {
+                b.borrow_mut().push((x, y, w, h));
+            }
+        });
+        // Across the dock a few pixels at a time, so a button is met grown from its neighbour.
+        let rest = d.buttons();
+        for i in 0..24 {
+            let t = i as f32 / 23.0;
+            let (a, z) = (centre(rest[0]), centre(rest[5]));
+            d.move_to(a.0 + (z.0 - a.0) * t, a.1 + (z.1 - a.1) * t);
+            d.run(48);
+        }
+        let boxes = boxes.borrow();
+        assert!(boxes.len() >= 6, "{boxes:?}");
+        for &b in boxes.iter() {
+            let (_, _, edge) = crate::tip_place(b, (150.0, 24.0), (900.0, 560.0), (side, 36.0));
+            assert_eq!(edge, want, "{b:?}");
+        }
+    }
+}
+
+/// The dock at this PC's 225 percent scale (pictures for the eyes: icons, rings and hairlines).
+#[test]
+fn the_dock_draws_at_225_percent() {
+    let d = Dock::new(false, (2025, 1260));
+    d.app
+        .window()
+        .dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.25 });
+    // The same device pixels at the new scale: 900 x 560 logical.
+    d.app.window().set_size(slint::PhysicalSize::new(d.w, d.h));
+    d.app.set_dl_active(1);
+    d.app.set_dl_fraction(0.4);
+    d.run(400);
+    inside(
+        &Dock {
+            w: 900,
+            h: 560,
+            app: d.app.clone_strong(),
+        },
+        224.0,
+        "225",
+    );
+    let size = (540, 160);
+    let mut shots = vec![d.corner(size)];
+    let (x, y) = centre(d.buttons()[2]);
+    d.move_to(x, y);
+    d.run(300);
+    shots.push(d.corner(size));
+    save_sized("916d-225", &shots, size);
 }
