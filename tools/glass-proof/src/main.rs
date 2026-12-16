@@ -113,7 +113,12 @@ struct Capture {
 }
 
 impl Capture {
-    fn new(device: &IDirect3DDevice, visual: &Visual, signal: HANDLE) -> Result<Self> {
+    fn new(
+        device: &IDirect3DDevice,
+        visual: &Visual,
+        signal: HANDLE,
+        unlocked: bool,
+    ) -> Result<Self> {
         let item = GraphicsCaptureItem::CreateFromVisual(visual)?;
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             device,
@@ -128,7 +133,7 @@ impl Capture {
         }))?;
         let session = pool.CreateCaptureSession(&item)?;
         // Windows 11 hands out about 50 to 60 frames a second unless asked for more.
-        if !DEFAULT_INTERVAL.load(Ordering::Relaxed) {
+        if unlocked {
             session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 10_000 })?;
         }
         session.StartCapture()?;
@@ -503,6 +508,8 @@ struct Args {
     glass: bool,
     seconds: u64,
     browser_args: String,
+    /// Another test page than the built-in one (a file of our own).
+    page: Option<PathBuf>,
 }
 
 fn args() -> Result<Args> {
@@ -513,6 +520,7 @@ fn args() -> Result<Args> {
         glass: true,
         seconds: 10,
         browser_args: String::new(),
+        page: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -524,6 +532,7 @@ fn args() -> Result<Args> {
             "--glass" => a.glass = value != "off",
             "--seconds" => a.seconds = value.parse().map_err(|_| fail("bad --seconds"))?,
             "--browser-args" => a.browser_args = value,
+            "--page" => a.page = Some(value.into()),
             "--capture-interval" => DEFAULT_INTERVAL.store(value == "default", Ordering::Relaxed),
             _ => return Err(fail("unknown flag")),
         }
@@ -606,7 +615,7 @@ impl App {
     ) -> Result<()> {
         // SAFETY: a new auto-reset event.
         let signal = unsafe { CreateEventW(None, false, false, None)? };
-        let capture = Capture::new(&self.winrt, visual, signal)?;
+        let capture = Capture::new(&self.winrt, visual, signal, true)?;
         let end = Instant::now() + gap * count as u32 + Duration::from_secs(5);
         let mut next = Instant::now() + Duration::from_millis(100);
         let mut got = 0;
@@ -712,14 +721,23 @@ fn run() -> Result<()> {
 
     let web = start_web(hwnd, &web_visual, &a.data, &a.browser_args)?;
     CONTROLLER.store(web.composition.as_raw() as isize, Ordering::Relaxed);
-    web.load(PAGE)?;
+    let page_html = match &a.page {
+        Some(file) => std::fs::read_to_string(file).map_err(|e| fail(&e.to_string()))?,
+        None => PAGE.to_string(),
+    };
+    web.load(&page_html)?;
 
     // SAFETY: wraps our D3D11 device for the capture API.
     let winrt: IDirect3DDevice = unsafe {
         CreateDirect3D11DeviceFromDXGIDevice(&gpu.device.cast::<IDXGIDevice>()?)?.cast()?
     };
     let visual: Visual = web_visual.cast()?;
-    let page = Capture::new(&winrt, &visual, signal)?;
+    let page = Capture::new(
+        &winrt,
+        &visual,
+        signal,
+        !DEFAULT_INTERVAL.load(Ordering::Relaxed),
+    )?;
     println!("adapter: {}", gpu.adapter);
     println!(
         "capture supported: {}",
@@ -809,6 +827,11 @@ fn lag(app: &mut App, a: &Args) -> Result<()> {
     app.clear_stats();
     app.run_for(Duration::from_secs(2))?;
     println!("page frames the glass is behind: {}", stats(&behind));
+    let mut histogram = std::collections::BTreeMap::new();
+    for d in &behind {
+        *histogram.entry(*d as i64).or_insert(0) += 1;
+    }
+    println!("histogram (frames behind: samples): {histogram:?}");
     let zero = behind.iter().filter(|&&d| d == 0.0).count();
     println!(
         "samples with no lag: {zero} of {} ({span} frames drawn)",

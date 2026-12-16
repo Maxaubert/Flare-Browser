@@ -14,6 +14,7 @@ and the glass over the desktop behind the window is **not built**.
 | `real-glass/glass.png` | The composed window: page plus glass |
 | `real-glass/page-only.png` | The same page without glass (taken a few frames later) |
 | `real-glass/rim-crops.png` | 3x crops: sidebar corner, bottom capsule, round lens |
+| `real-glass/video.png` | A playing muted `<video>` with the round lens over it |
 | `real-glass/live.gif` | 36 frames, one each 80 ms: the page moves, the glass follows |
 | `real-glass/contact-sheet.png` | 9 of those frames |
 
@@ -31,7 +32,8 @@ root
 
 1. `CreateCoreWebView2CompositionController` puts the page into `web`.
 2. `GraphicsCaptureItem::CreateFromVisual(web)` gives every new page frame as a D3D11 texture. Only `web` is
-   captured, so the glass never sees itself. No capture border appeared in the frames (visual capture).
+   captured, so the glass never sees itself. Whether Windows draws a capture border for a visual capture on screen is
+   not verified (nothing was on screen).
 3. The shader (`src/glass.hlsl`) makes a half-size Gaussian blur, then draws one quad per shape: rounded-rectangle
    distance field, convex bezel, Snell's law (index 1.5), three samples for dispersion, frost thinner at the rim,
    rim light, shadow. Outside the shapes the swapchain is clear, so the page itself shows, untouched and sharp.
@@ -51,19 +53,27 @@ The PC was in normal use (the CPU figures move by tens of percent between runs: 
 | CPU in draw and present, median | 11.0 ms (mostly waiting in `Present`) | 0.13 ms | - |
 | CPU, host process (% of one core) | 34 | 1 to 6 | 2 |
 | CPU, host and engine (% of one core) | 48 to 70 | 18 to 41 | 19 to 39 |
-| Glass behind the page (page frames, median) | 2 (about 14 ms) | 1 (about 7 ms) | - |
+| Glass behind the page (page frames): median, and spread of 80 samples | 2 (about 14 ms); 1: 38, 2: 23, 3: 19 | 2 (about 14 ms); 1: 28, 2: 31, 3: 21 | - |
 
 - "Capture default" is the API as it comes: it delivered 48 per second here. `MinUpdateInterval` (1 ms) unlocks it.
   The no-glass column captured the page too (to count frames) but drew nothing.
-- With the capture unlocked, `Present` blocks for 11 ms, so the glass gets 90 frames a second while the page makes
-  144. A third buffer and a frame-latency waitable object did not change it. **Cause not found.** It may be how
-  DXGI paces a window that is on no monitor. It must be measured on screen before any decision, and the real
-  build should draw on its own thread.
-- **The glass is always late.** It shows a page frame 1 to 2 frames older than the sharp page around it. During a
+- With the capture unlocked, `Present` blocks for 11 ms, so the glass gets exactly 90.0 frames a second while the
+  page makes 144. A third buffer and a frame-latency waitable object did not change it. A fixed 90 Hz pace with a
+  144 Hz display points at the offscreen parking or the display setup (this PC also has virtual displays), not at
+  the capture route. **Not verified.** It must be measured on screen before any decision, and the real build
+  should draw on its own thread.
+- **The glass is always late.** It shows a page frame 1 to 3 frames (7 to 21 ms) older than the sharp page around
+  it, with either capture pacing. During a
   fast scroll the content under glass trails by that much. This comes from the route itself (capture, then draw).
   The `lag` mode measures it: the page paints its frame number as a colour, a probe shape copies half of that
   strip through the capture and the shader, and both halves are read from the composed result.
 - GPU cost of DWM and of the capture copy itself is not in the shader figure and was not isolated.
+
+## Video
+
+A muted, looping, autoplaying H.264 `<video>` (a generated test clip, inlined into the page with `--page`) played in
+the composition-hosted page. It was captured, and the lens bent it like the rest of the page (`real-glass/video.png`).
+Protected (DRM) video, hardware overlays on a visible monitor and HDR video were not tested.
 
 ## Input in composition hosting
 
@@ -93,7 +103,7 @@ context menus on screen. They need real focus or a visible window.
 | Route | What it does | Why not |
 |---|---|---|
 | Today: CPU lens on a still picture | Bends a frozen picture | The page does not move under it |
-| `Compositor.CreateBackdropBrush` / `CreateHostBackdropBrush` with effects | Live blur, saturation, tint; no lag | The app cannot read the pixels, and `DisplacementMapEffect` is `[NoComposition]`: no bend, no dispersion |
+| `Compositor.CreateBackdropBrush` / `CreateHostBackdropBrush` with effects | Live blur, saturation, tint; no lag (from the docs, not tried) | The app cannot read the pixels, and `DisplacementMapEffect` is `[NoComposition]`: no bend, no dispersion |
 | DirectComposition effects (`IDCompositionDevice3`) | Blur, colour matrix, blend, shadow and so on | Its effect list has no displacement and no custom shader |
 | DWM backdrops (Mica, Acrylic: `DWM_SYSTEMBACKDROP_TYPE`) | Fixed system materials behind the window | No shape, no shader, not over the page |
 | In the page: CSS `backdrop-filter` with an SVG `feDisplacementMap` (Chromium) | Real bend of the live page with **no lag** | The glass must be injected into every site: the page can see, restyle or remove it, a site's CSP or its own stacking can break it, engine pages and error pages get nothing, and the browser's chrome would live in web content. Not tried here |
@@ -148,8 +158,8 @@ Risks:
 
 ## Verified and not verified
 
-Verified by running it here: composition hosting, visual capture of a live page while offscreen, the shader, the
-composed result, mouse, wheel and click forwarding, the numbers above, that the window never took the foreground.
+Verified by running it here: composition hosting, visual capture of a live page while offscreen, plain H.264 video
+in it, the shader, the composed result, mouse, wheel and click forwarding, the numbers above, that the window never took the foreground.
 
 Not verified: how it looks and paces on a monitor, HDR, mixed DPI, minimised or covered windows, device loss,
 keyboard and the list under "Input", the desktop behind, protected video, other GPUs.
@@ -162,7 +172,7 @@ Offscreen; it never shows a window. Use throwaway folders.
 cd tools/glass-proof
 cargo build --profile proof
 glass-proof --mode shots|lag|perf|input --out <folder> --user-data-dir <folder>
-            [--glass off] [--capture-interval default] [--seconds 10]
+            [--glass off] [--capture-interval default] [--seconds 10] [--page <our own .html>]
 ```
 
 The exe lands in `<CARGO_TARGET_DIR or tools/glass-proof/target>/proof/`.
