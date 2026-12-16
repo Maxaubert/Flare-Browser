@@ -2473,3 +2473,53 @@ fn t2_ambient_pictures() {
         app.window().dispatch_event(WindowEvent::PointerExited);
     }
 }
+
+/// The narrowest page (240 px beside a docked terminal): an extension's row keeps its switch inside the column. The
+/// switch is 56 px (pick 3.1B), so the row drops its icon there.
+#[test]
+fn the_extensions_switch_stays_on_the_narrowest_page() {
+    use slint::Model;
+    let app = window(1, 900, 640, false, 0, true);
+    let perms: Vec<String> = (1..=40)
+        .map(|i| format!("https://site-{i}.example.com/*"))
+        .collect();
+    app.set_ext_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::ExtRowItem {
+            name: "fb-e2e extension with a long name".into(),
+            version: "1.0.0".into(),
+            enabled: true,
+            pinned: true,
+            has_action: true,
+            has_options: true,
+            permissions: format!("Can use: storage, {}", perms.join(", ")).into(),
+            source: "From a folder, not signed".into(),
+            has_icon: false,
+            icon: Default::default(),
+        },
+    ])));
+    assert_eq!(app.get_ext_rows().row_count(), 1);
+    app.set_term_docked(true);
+    app.set_page_box_w(240.0);
+    app.set_page_box_h(600.0);
+    app.set_extensions_open(true);
+    for _ in 0..3 {
+        settle();
+        let _ = app.window().take_snapshot().expect("a snapshot");
+    }
+    let f = app.get_layout_facts();
+    // The column is the page less 12 px each side; the row's own padding is 10 px.
+    let end = f.page_x + f.page_w - 12.0;
+    assert!(
+        f.ext_switch_right > 0.0 && f.ext_switch_right <= end + SLACK,
+        "the switch ends at {}, past the column's end {end} (page {} + {})",
+        f.ext_switch_right,
+        f.page_x,
+        f.page_w
+    );
+    assert!(
+        f.ext_info_right < f.ext_switch_right - 56.0 + SLACK,
+        "the text ({}) ends before the switch ({})",
+        f.ext_info_right,
+        f.ext_switch_right
+    );
+}

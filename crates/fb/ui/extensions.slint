@@ -96,6 +96,8 @@ export component ExtensionsPage inherits Rectangle {
     // under the other, so its switch stays on the page.
     property <bool> narrow: body.width < 360px;
     property <bool> rows-narrow: body.width < 440px;
+    // The narrowest column (240 px beside a docked terminal): the row drops its icon, or the 56 px switch hangs off it.
+    property <bool> rows-tiny: body.width < 260px;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
     // The first extension's text and buttons' right end and its switch's right end (window coordinates), set by its
@@ -214,9 +216,9 @@ export component ExtensionsPage inherits Rectangle {
                         animate background { duration: Motion.d(90ms); }
                         rta := TouchArea { }
                         if i > 0: Rectangle {
-                            x: 64px;
+                            x: root.rows-tiny ? 12px : 64px;
                             y: 0px;
-                            width: parent.width - 64px;
+                            width: parent.width - self.x;
                             height: Px.hair();
                             background: Ink.line;
                         }
@@ -224,7 +226,7 @@ export component ExtensionsPage inherits Rectangle {
                             padding: root.rows-narrow ? 10px : 14px;
                             padding-left: root.rows-narrow ? 12px : 16px;
                             spacing: root.rows-narrow ? 10px : 14px;
-                            VerticalLayout {
+                            if !root.rows-tiny: VerticalLayout {
                                 alignment: start;
                                 ExtIcon {
                                     has-icon: row.has-icon;
