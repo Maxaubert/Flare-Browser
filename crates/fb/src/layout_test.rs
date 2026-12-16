@@ -4,8 +4,22 @@
 
 use slint::ComponentHandle;
 
+thread_local! {
+    /// A held animation clock, so a test can take frames at exact times however slow the machine renders them.
+    static HELD: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+}
+
+fn real_time() -> std::time::Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
 pub(crate) struct Headless;
 impl slint::platform::Platform for Headless {
+    fn duration_since_start(&self) -> std::time::Duration {
+        HELD.get().unwrap_or_else(real_time)
+    }
+
     fn create_window_adapter(
         &self,
     ) -> Result<std::rc::Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
@@ -1874,18 +1888,23 @@ fn m1_frames(
     each: &dyn Fn(usize),
     app: &crate::AppWindow,
 ) -> Vec<(Vec<u8>, usize, usize)> {
-    let start = std::time::Instant::now();
+    let start = real_time();
+    HELD.set(Some(start));
+    slint::platform::update_timers_and_animations();
     go();
     let mut out = Vec::new();
     for (k, ms) in [0u64, 40, 80, 120, 150].into_iter().enumerate() {
-        let due = std::time::Duration::from_millis(ms);
-        if let Some(wait) = due.checked_sub(start.elapsed()) {
-            std::thread::sleep(wait);
-        }
+        HELD.set(Some(start + std::time::Duration::from_millis(ms)));
         slint::platform::update_timers_and_animations();
         each(k);
         out.push(m1_crop(app));
     }
+    // The clock never runs backwards when it is let go.
+    let end = start + std::time::Duration::from_millis(150);
+    if let Some(wait) = end.checked_sub(real_time()) {
+        std::thread::sleep(wait);
+    }
+    HELD.set(None);
     out
 }
 
