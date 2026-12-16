@@ -600,7 +600,8 @@ export component AppWindow inherits Window {
         term-chips-right: term.chips-right,
         term-close-x: term.close-x,
         term-folded: term.chips-folded,
-        bar-reload: bar.reload-shown,
+        // Across the window the nav holds Reload, which never folds (17E).
+        bar-reload: root.row-across || bar.reload-shown,
         find-close-right: find-row.close-right,
         find-bar-right: find-row.bar-right,
         history-scrolled: history.scrolled,

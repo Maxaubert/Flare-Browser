@@ -61,6 +61,15 @@ fn saved(run: &crate::Run) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// Waits for the saved pins to be `want`: the app writes them on its settings thread, after the state shows them.
+fn check_saved(run: &crate::Run, want: &Value, what: &str, s: &Value) -> Result<(), String> {
+    let t0 = std::time::Instant::now();
+    while saved(run) != *want && t0.elapsed() < WAIT {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    check(saved(run) == *want, &format!("{what} ({})", saved(run)), s)
+}
+
 /// `toolbar-pins`.
 pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx)?;
@@ -98,9 +107,10 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
         &format!("the cog stays, the tools' left end moves right by one button ({moved})"),
         &s,
     )?;
-    check(
-        saved(&run) == json!({"downloads": true, "terminal": false}),
-        &format!("the pins are saved ({})", saved(&run)),
+    check_saved(
+        &run,
+        &json!({"downloads": true, "terminal": false}),
+        "the pins are saved",
         &s,
     )?;
     // The terminal's key still opens the panel.
@@ -156,9 +166,10 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("Terminal pinned back from the section", WAIT, |s| {
         pins(s)["pins"]["terminal"] == true && f(&pins(s)["terminal"][2]) > 0.0
     })?;
-    check(
-        saved(&run) == json!({"downloads": true, "terminal": true}),
-        &format!("pinned back is saved ({})", saved(&run)),
+    check_saved(
+        &run,
+        &json!({"downloads": true, "terminal": true}),
+        "pinned back is saved",
         &s,
     )?;
     // The cog's box (row 2) is locked: a click changes nothing.
