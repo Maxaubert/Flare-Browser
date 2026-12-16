@@ -137,6 +137,8 @@ pub struct DlPop {
     button: (i32, i32, i32, i32),
     was_down: bool,
     was_esc: bool,
+    /// The front tab when the list opened: another front tab closes it.
+    front: Option<String>,
     pub steps: u64,
     pub opened: u64,
     /// The glass under the card (Liquid glass only, `glass_glue.rs`).
@@ -165,6 +167,7 @@ impl DlPop {
             button: (0, 0, 0, 0),
             was_down: false,
             was_esc: false,
+            front: None,
             steps: 0,
             opened: 0,
             glass: crate::glass_glue::Surface::new(),
@@ -282,6 +285,11 @@ impl Ctl {
         }
         if self.dpop.mode == Mode::Open && !self.e2e {
             self.dl_popup_watch_outside();
+            // Another front tab (a click in the sidebar, a key) is a click elsewhere too.
+            if self.dpop.front.as_deref() != self.shell.active() {
+                self.dl_popup_out();
+                return;
+            }
         }
         if self.dpop.motion == Motion::Still {
             self.place_dl_popup();
@@ -307,6 +315,16 @@ impl Ctl {
             return;
         }
         if !pressed {
+            return;
+        }
+        self.dl_popup_press_outside();
+    }
+
+    /// A press of a mouse button now: it closes the list unless it is on the card or on the button (the button's own
+    /// click opens and closes it). Also called for a press the main window itself gets (its sidebar and rows), which
+    /// does not depend on polling the mouse.
+    pub(crate) fn dl_popup_press_outside(&mut self) {
+        if self.dpop.mode != Mode::Open || self.e2e {
             return;
         }
         let Some(h) = self.dpop.hwnd else {
@@ -418,6 +436,7 @@ impl Ctl {
             self.dpop.mode = Mode::Open;
             self.dpop.deadline = None;
             self.dpop.was_down = true;
+            self.dpop.front = self.shell.active().map(str::to_owned);
             self.sync_dl_popup_rows();
             self.place_dl_popup();
             self.present_dl_popup();
@@ -456,6 +475,7 @@ impl Ctl {
         self.dpop.opened += 1;
         self.dpop.was_down = true;
         self.dpop.was_esc = true;
+        self.dpop.front = self.shell.active().map(str::to_owned);
         self.dpop.motion = Motion::Still;
         self.dpop.t = if moves { 0.0 } else { 1.0 };
         self.dpop.size = (0.0, 0.0);

@@ -105,7 +105,8 @@ html.editing .tile.dragging { cursor: grabbing; z-index: 5; transform: scale(1.0
 .chip svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .chip:hover { transform: translateY(-1px); background: var(--card-hi); }
 .chip:active { transform: scale(.96); }
-html.editing .chip.edit { background: var(--t-accent); color: var(--t-on-accent); border-color: transparent; }
+/* While editing, the toolbar's Done does its job; the chip steps aside (the toolbar is wide and met it in a 1280 px window). */
+html.editing .chip.edit { opacity: 0; pointer-events: none; transition: opacity .2s; }
 
 /* ---- the edit panel ---- */
 #panel { position: fixed; z-index: 6; top: 12px; right: 12px; bottom: 12px; width: min(388px, calc(100vw - 24px)); border-radius: 22px; display: flex; flex-direction: column; overflow: hidden; --blur: 40px;
@@ -235,6 +236,9 @@ html.panel #etools { left: calc(50% - 200px); }
 #etools .tb.ico { padding: 0; width: 36px; justify-content: center; }
 #etools .sep { width: 1px; height: 20px; background: var(--t-line); margin: 0 4px; flex: none; }
 @media (max-width: 880px) { #etools .tb span { display: none; } #etools .tb { padding: 0; width: 36px; justify-content: center; } }
+/* With the panel open the room left is the page minus 404 px: below 1500 px the toolbar goes to icons, so it neither runs under the panel nor off the left edge (seen at 1280 px). */
+@media (max-width: 1500px) { html.panel #etools .tb span { display: none; } html.panel #etools .tb { padding: 0; width: 36px; justify-content: center; } }
+#etools .tb[data-sure="1"] { width: auto; padding: 0 13px; } #etools .tb[data-sure="1"] span { display: inline; }
 
 /* ---- a small popover (presets, widget options) ---- */
 #pop { position: fixed; z-index: 9; min-width: 240px; max-width: 320px; border-radius: 18px; padding: 8px; --blur: 40px; background: color-mix(in srgb, var(--t-side) 78%, transparent); color: var(--t-text); transform-origin: var(--ox, 50%) 0; animation: popIn .5s var(--spring) both; max-height: min(70vh, 560px); overflow: auto; scrollbar-width: thin; }

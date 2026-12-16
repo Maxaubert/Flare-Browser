@@ -4514,6 +4514,14 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
             }
             WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } => {
                 reapply.user_acted();
+                if let WindowEvent::MouseInput {
+                    state: slint::winit_030::winit::event::ElementState::Pressed,
+                    ..
+                } = ev
+                {
+                    // A press on the window's own parts (sidebar, rows) closes the downloads list.
+                    with_ctl(Ctl::dl_popup_press_outside);
+                }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                 // An owned pop-up does not move with its owner: the still's cover (PR 15) and the tooltip's window

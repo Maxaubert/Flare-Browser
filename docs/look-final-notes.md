@@ -1,6 +1,6 @@
 # The look: final notes
 
-Date: 2026-12-16 (visual round 4). Branch `look/z-integrated`. Picks and plan: `docs/look-spec-and-plan.md`
+Date: 2026-12-16 (visual round 4, last sweep W4). Branch `look/z-integrated`. Picks and plan: `docs/look-spec-and-plan.md`
 (on the `look` worktree), glass details: `docs/glass-mica-spike.md`, window layout: `docs/window-look.md`.
 
 ## What the look contains
@@ -24,6 +24,14 @@ Date: 2026-12-16 (visual round 4). Branch `look/z-integrated`. Picks and plan: `
   Extensions, Terminal and AI, Keyboard, Advanced, with a search field), History and Downloads.
 - **Downloads**: a card under the toolbar button (also a toast when a download starts or ends), Ctrl+J for the list.
 - **Permission drawer** from the sidebar edge, **Ctrl+L bar** (overlay window), context menus, tooltips.
+- **New tab studio**: the new tab page is a web page (`crates/fb/ntp/`) with an edit mode. Customize turns on a 12 column
+  grid; the clock, the search bar, the site tiles and widgets are cards you drag and resize. The toolbar has Add widget (a
+  gallery of ready widgets: Clock, Weather, Location, Search, Most visited, Quick links, Notes, To-do, Calendar, Focus timer,
+  Bookmarks, Downloads and more), Layouts (Minimal, Dashboard, Focus, Zen), Undo, Redo, Reset, Import, Export and Appearance
+  (wallpaper: still, drawn, premium, your own picture or video up to 200 MB; dim, blur, hold still; place; how many sites;
+  clock, date, greeting). Widgets run in a sealed frame with a permission and host list in their manifest. How to write one,
+  the bridge, the fetch rules and the attack tests: [newtab-widgets.md](newtab-widgets.md). The layout is `new_tab.json` in the
+  profile. A coloured tab's colour is never written to a file that outlives the session (it lives in `session.json` only).
 - **Setup** at the first start: full screen, five steps (Welcome, Theme, Accent, Layout and window material, Done), a
   slow animated ground at 40 fps. It can be run again from Settings, Look.
 
@@ -57,9 +65,18 @@ monitor's work area and centres it.
   still lists it as "experimental"; see `docs/glass-mica-spike.md`.
 - Bright wallpaper under glass is darkened to a fixed luma on the chrome (by design, for contrast). The page-area popup
   (downloads card) is a smoky tint; its fainter text ("No downloads yet") is lower in contrast than the rest.
-- The new tab page is still the Slint one; another workflow is rebuilding it as a web page.
+- The context menus, tooltips and the quick bar keep a plain tint (no lens): see W3 item 15.
+- Windows behind the browser are not shown through the glass. The glass bends a picture of the desktop wallpaper, not
+  the other windows (the software renderer has no way to sample them).
+- A page with no background of its own (a plain hand-written HTML file) draws on the engine's dark default ground, so its
+  black text is hard to read. Chrome would draw such a page on white. Not changed in this round (an engine setting).
+- The downloads card closes on a click elsewhere by polling the mouse (`GetAsyncKeyState`). Synthetic input from the
+  test helper (`mouse_event`, `keybd_event`) was not seen by that poll in this session, so the poll could not be proven
+  with a real click here. The card also closes now on a press in the window's own parts, on a changed front tab, on a
+  move of the window and on its own button.
 - Display scaling of 125 and 150 percent was not tested: changing Windows' display scale is not safe to automate on this
-  PC. The window was checked at 225 percent only. Layout uses logical pixels and `GetDpiForSystem`, and the e2e
+  PC. Earlier rounds checked 225 percent; round W4 ran at 100 percent (the screen was at 100 percent that night, so a 1280 x 800
+  window is 1280 x 800 pixels). Layout uses logical pixels and `GetDpiForSystem`, and the e2e
   `layout-small` scenario covers narrow windows.
 - A page that animates (for example the GitHub home page) keeps its own WebView2 renderer busy. The browser process
   itself idles at 0 to 1 percent of one core in every theme.
@@ -131,3 +148,49 @@ Each line: the fault before, what was done, and how it looks now. Pictures were 
     opaque fill, which cannot sit on a translucent lens; the quick bar's window is drawn by its own pipeline (glow, ring,
     send motion, menus that change its size), so a lens per size would show flat first and again at each size. Menus are
     Slint overlays in the main window, which has no picture to sample. None of these is cheap. They keep their tint.
+
+## Round W4 (2026-12-16): the last sweep
+
+One tour on a fresh throwaway profile, release build, windowed. Pictures in `docs/screenshots/look/final/`:
+
+| # | Picture |
+|---|---|
+| 01 | Setup, step 2: the seven looks, Liquid glass among them |
+| 02 | Liquid glass main window on a real site (GitHub) |
+| 03 | New tab: video wallpaper, clock, search, four sites, widgets below |
+| 04 | New tab studio: edit grid and the Appearance panel (toolbar as icons) |
+| 05 | New tab studio: the Add widget gallery |
+| 06 | Settings, Look, with Liquid glass chosen |
+| 07 | The downloads card under its button (glass lens) |
+| 08 | The permission drawer in glass (calm veil in the gap round the card) |
+| 09 | Ctrl+L, the centered address bar over the page |
+| 10 | The collapsed icon rail |
+| 11 | All seven themes (Dark, OLED, Light, Cream, Noctua, Liquid glass, System), Settings, Look |
+| 12 | The Ctrl+Tab picture switcher |
+
+What was done on screen: setup (Liquid glass), six sites in tabs (example.com, Wikipedia, GitHub, Hacker News, BBC, MDN),
+close a tab, drag a tab to the top (neighbours fade), switch tabs (the slide), Ctrl+L, Ctrl+T, a video wallpaper (picked
+through the file dialog) and three widgets (Clock, Notes, To-do), Settings, a download (toast, then the card), the
+permission drawer (microphone, camera, location), collapse and expand, resize (900 x 600, 1500 x 950), maximise and restore,
+move, restart (twice), and all seven themes live.
+
+Restart: the theme (Liquid glass), the window's size and place, every tab with its icon and colour wash, the new tab's video
+wallpaper, widgets and site count all came back. Restored tabs sleep until picked.
+
+Idle CPU of `FlareBrowser.exe` itself over 10 s, mouse outside, front tab a still page, a New tab with a video wallpaper and
+widgets open as a background tab: Liquid glass 0.5 %, Dark 0.8 % of one core. The whole process tree (the engine's 17
+processes included) was 1.4 % and 1.7 %. With the new tab in front and its video playing the tree was 30 % (the video decode),
+the browser process 0.3 %.
+
+Faults found and fixed in this round:
+
+1. **Permission drawer, glass: a thin vivid streak** of the wallpaper picture in the gap between the drawer card and the page.
+   The drawer now lays a dark veil under its card over Liquid glass (`permission.slint`).
+2. **New tab studio at 1280 px: the toolbar ran under the Appearance panel** and off the left edge, and sat on the Customize
+   chip. The toolbar goes to icons below 1500 px while the panel is open (a "Sure?" confirm still shows its word), and the
+   Customize chip steps aside while editing (`ntp.css`).
+3. **Downloads card did not close on a press in the sidebar or on another front tab** (the mouse poll could not be proven
+   here, see Known limits). It now also closes on both (`downloads_popup.rs`, `main.rs`).
+
+Not done: see the list in Known limits, and the display scales above.
+
