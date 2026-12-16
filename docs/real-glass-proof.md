@@ -130,8 +130,11 @@ with input going to the right layer? Proof: `tools/glass-proof/src/bin/chrome-pr
 
 ![chrome over glass](real-glass/chrome-hover.png)
 
+![4K, the compositor's own picture](real-glass/chrome-4k-crop.png)
+
 | File (all at scale 1.5) | What it is | Made by |
 |---|---|---|
+| `real-glass/chrome-4k-crop.png` | Top left of a 3840x2160 window: chrome, glass and live page | the compositor's capture |
 | `real-glass/chrome-hover.png` | Chrome over glass over the live page, a tab row hovered | blended by the proof |
 | `real-glass/chrome-crop-sidebar.png` | 3x crop: text, icons, rounded fills, glass rim | blended by the proof |
 | `real-glass/chrome-crop-address.png` | 4x crop: typed text, caret, focus ring | blended by the proof |
@@ -139,7 +142,8 @@ with input going to the right layer? Proof: `tools/glass-proof/src/bin/chrome-pr
 
 "Blended by the proof" means: the page frame plus our premultiplied swapchain picture, added as DWM adds them. The
 proof does that when the capture of the composed result gives no frame, which happened for most pictures (see
-"Limits"). Where the compositor's capture did work on the flat page, the two agree exactly.
+"Limits"). The two were compared only with the glass off (flat page: no difference). The first full run at scale 1
+got all six of its pictures from the compositor's capture, and they were looked at (not committed).
 
 ### Route
 
@@ -155,9 +159,17 @@ The browser keeps Slint's winit backend. Only the presentation changes.
 
 The patch is needed. Slint's public API cannot hand out the buffer: the renderer trait is private and there is no
 platform hook for it. The public `take_snapshot()` works, but redraws the whole window and costs 18 to 21 ms at 4K
-for every change. An own `slint::platform::Platform` would avoid the patch, but loses winit's keyboard, IME,
+for every change (see "The other route"). An own `slint::platform::Platform` would avoid the patch, but loses winit's keyboard, IME,
 clipboard, accessibility and window handling. Slint's Royalty-free licence 2.0 allows modification (in the crate's
 `LICENSES` folder, "modify").
+
+### The other route: a layered window above
+
+The chrome could instead be a layered owned window above the glass, as `omni_window` and `quick_window` do today:
+`take_snapshot()`, premultiply, `UpdateLayeredWindow`. It needs no patch. It was not built here. Against it: 18 to
+21 ms of redraw per change at 4K (measured above) plus the hand-over of the whole picture, a second window whose
+moves and sizes can trail the main one, and chrome that is not in the same frame as the glass under it. It is the
+fallback if a patched Slint crate is not wanted.
 
 ### Checked (all by running it, offscreen)
 
@@ -188,6 +200,10 @@ clipboard, accessibility and window handling. Slint's Royalty-free licence 2.0 a
 The chrome is cheap to draw and to upload: upload only the dirty box, with `UpdateSubresource`. The 11 ms in
 `Present` is the same wait as above. It was on the UI thread here, so the real build must compose on its own thread.
 
+The compose figure is the draw pass alone: the copy of the page and the blur are outside the timer here, so it is
+not comparable with the 0.033 ms of the first table. The chrome measured is sparse (one sidebar, one bar). Full-window
+Slint pages (settings, history) and the terminal were not measured.
+
 ### Limits of this proof
 
 - **Page keyboard not verified.** It needs real focus, which the never-activated window does not have. IME, touch,
@@ -195,11 +211,16 @@ The chrome is cheap to draw and to upload: upload only the dirty box, with `Upda
 - The keys to Slint were messages posted to our window, not typed.
 - **Windows sends no paint message to a window that is off every screen.** The proof sends `WM_PAINT` itself. On
   screen this is not needed (from how winit asks for a redraw; not verified). The e2e must do the same.
-- **The capture of the composed result is unreliable offscreen.** Often a session gives no frame at all. The page's
-  capture (the one the glass uses) never failed. The e2e cannot rely on capturing the composed window.
+- **The capture of the composed result often gave no frame here, unexplained.** The page's capture (the one the
+  glass uses) never failed, and the first proof captured its composed window without trouble. What differs here is
+  not isolated (the winit window, the 11 ms `Present` on the UI thread). Sort this out before the e2e depends on it.
 - One run of about a dozen ended when `ExecuteScript` on the page answered `0x8007139F` (wrong state). Not explained.
-- Without `WS_EX_NOACTIVATE` one run's offscreen window became the foreground window. With the styles the app's
-  `--e2e` window gets, no later run did; the proof now ends itself if it ever happens.
+- **In one run the offscreen window became the foreground window** (scale 1.5, the clicks and keys run). The cause
+  was not found. The window then lacked the app's `--e2e` styles; they were added and about six later runs did not
+  repeat it, which does not prove they fixed it (`WS_EX_NOACTIVATE` does not stop a program's own foreground call).
+  winit can force a window to the front (`focus_window`); no caller of it was found on this path, and WebView2's
+  focus on a click was not checked. The proof now ends itself if it happens. Settle this before click tests of the
+  composed window run on the person's desktop.
 - The sink in the patch is for every Slint window. The app needs it per window (below).
 - Not built: resize (swapchain, capture pool), device loss, DPI change.
 
@@ -215,7 +236,7 @@ The chrome is cheap to draw and to upload: upload only the dirty box, with `Upda
 | Own windows: `omni_window`, `quick_window`, `downloads_popup`, `tip_window`, `glow_window`, `quick_dot`, the card | Layered top-level windows owned by the main one | Keep working, above the composed window (not tried). Their Slint windows, and the detached terminal, must keep the softbuffer present: the sink is per window |
 | `still_blur.rs`, `backdrop_glue.rs` | Blur of the still under the centered bars | Still a picture at first; later the GPU's blur |
 | Extension popup, `popup_frame.rs` | A raised child window, cut corners, shadow in a layered window | A second web visual above the chrome layer; corners and shadow by clip or shader |
-| `side_slide.rs` | The page's view follows each frame | One compose per step. A capture pool that changes size at every step is costly: keep the page visual the window's size and move the page inside it |
+| `side_slide.rs` | The page's view follows each frame | One compose per step. A capture pool that changes size at every step is likely costly (not measured): keep the page visual the window's size and move the page inside it |
 | Terminal dock | Slint images | In the chrome buffer; output uploads its dirty box. Unchanged otherwise |
 | `main.rs` | Attribute hook, `page_rect`, resize band, `take_snapshot` for e2e pictures | No redirection bitmap on the main window only; window procedure routing; resize band without a child window; a snapshot shows the chrome alone, so e2e pictures need the page composed in |
 
@@ -230,7 +251,7 @@ Each keeps the app usable; composition stays behind a settings switch until PR 4
 | PR | Scope | Done when | Size |
 |---|---|---|---|
 | 1 | The chrome sink: the patched backend in `vendor/` through `[patch.crates-io]`, sink per window, notices say "modified". No behaviour change | Gates and e2e pass with the sink off; a test shows the buffer equals `take_snapshot` | Small |
-| 2 | Composition path behind the switch: composition controller behind `WebBackend`, visual tree, a swapchain with the chrome only, a render thread, resize and DPI, mouse, wheel, cursor, capture, window procedure routing | Browsing by mouse and keys works on a hidden desktop (needs Max's OK); a RAM and frame-time table | Large |
+| 2 | Composition path behind the switch: composition controller behind `WebBackend`, visual tree, a swapchain with the chrome only, a render thread, resize and DPI, mouse, wheel, cursor, capture, window procedure routing. The UI reports which areas are chrome (bars, open menus, dialogs, pages); the proof used two fixed rectangles | Browsing by mouse and keys works on a hidden desktop (needs Max's OK); a RAM and frame-time table | Large |
 | 3 | The rest of input and the engine's own UI: focus moves, accelerators, IME, touch, drag and drop, accessibility, `<select>` and context menus, extension popup as a visual | A hand test list signed off by Max | Large, the riskiest |
 | 4 | Remove the stills: menus, dialogs and pages over the live page; delete `still_cover.rs` and the still logic; composition on by default | e2e passes without stills; old path deleted | Large (mostly deletion) |
 | 5 | `fb-glass`: page capture, the shader, shapes reported by the UI, device loss, flat fallback; the Liquid glass theme | Frames looked at on screen; lag and frame rate measured on screen | Medium |
@@ -250,7 +271,7 @@ Risks:
 - Refracting the desktop while the browser stays visible to screen sharing and screenshots.
 - Protected (DRM) video under the glass: expected to capture as black. Not tested.
 
-## Verified and not verified
+## Verified and not verified (first proof; step 1 has its own lists above)
 
 Verified by running it here: composition hosting, visual capture of a live page while offscreen, plain H.264 video
 in it, the shader, the composed result, mouse, wheel and click forwarding, the numbers above, that the window never took the foreground.
