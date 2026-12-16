@@ -219,6 +219,49 @@ test('grid: pixels to cells and back', () => {
   assert.ok(G.geometry(10).colW >= 8, 'never a zero width column');
 });
 
+test('drag: the slot holds still while the hand trembles on a line', () => {
+  const pitch = 64;
+  for (const margin of [undefined, 0.2]) {
+    let cell = 3, changes = 0;
+    // to the half way line between 3 and 4, then 40 trembles of 2 px each side of it
+    for (const px of [200, 215, 224, ...Array.from({ length: 40 }, (_, i) => 224 + (i % 2 ? 2 : -2))]) {
+      const next = G.stickyCell(cell, px, pitch, margin);
+      if (next !== cell) { cell = next; changes++; }
+    }
+    assert.equal(changes, 0);
+  }
+  assert.equal(G.stickyCell(3, 3.71 * pitch, pitch), 4, 'well past the line it moves');
+  assert.equal(G.stickyCell(4, 3.4 * pitch, pitch), 4, 'and keeps the new cell on the way back');
+  assert.equal(G.stickyCell(4, 3.29 * pitch, pitch), 3);
+  assert.equal(G.stickyCell(null, 2.6 * pitch, pitch), 3);
+});
+
+test('drag: a one way sweep visits each cell once and never steps back', () => {
+  let cell = 0;
+  const seen = [0];
+  for (let px = 0; px <= 640; px += 3) {
+    const next = G.stickyCell(cell, px + (px % 2 ? 2 : -2), 64);
+    if (next !== cell) { cell = next; seen.push(next); }
+  }
+  assert.deepEqual(seen, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+});
+
+test('drag: a tile takes another slot only when clearly nearer to it', () => {
+  const rects = [0, 1, 2].map((i) => ({ x: i * 120, y: 0, w: 100, h: 100 }));
+  assert.equal(C.nearestSlot(rects, 112, 50, 0, 16), 0, 'just past half way');
+  assert.equal(C.nearestSlot(rects, 112, 50, 1, 16), 1, 'the same point keeps either');
+  assert.equal(C.nearestSlot(rects, 122, 50, 0, 16), 1);
+  assert.equal(C.nearestSlot(rects, 122, 50, 9, 16), 1, 'an unknown slot is no anchor');
+  assert.equal(C.nearestSlot([], 1, 1, 0, 16), -1);
+});
+
+test('drag: a held card moves nothing else until the drop (the page code)', () => {
+  const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  const body = (name) => app.slice(app.indexOf('function ' + name + '('), app.indexOf('\n  }', app.indexOf('function ' + name + '(')));
+  assert.match(body('place'), /if \(dragging && dragging\.started\) return;/);
+  for (const name of ['dragMove', 'tileMove']) assert.doesNotMatch(body(name), /place\(|insertBefore\(d\.b|appendChild\(c\.el|commit\(|saveLayout/, name);
+});
+
 test('grid: undo and redo walk a bounded history', () => {
   const h = new G.History(3);
   h.push('1'); h.push('2'); h.push('3'); h.push('4');

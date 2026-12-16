@@ -594,9 +594,9 @@ component SideRow inherits Rectangle {
         border-radius: Theme.radius-row;
         // The front tab's fill is the list's sliding marker (9.14D); a carried row draws its own while it moves.
         // A resting row of a coloured list carries its wash; the front row's is the marker (or this fill while carried).
+        // Never animated: a click or a key switch shows its new state at once (Max, 2026-12-16).
         background: root.tab.active ? (root.carrying ? root.front-fill : transparent)
             : root.tinted && root.tab.coloured ? root.tab.wash : transparent;
-        animate background { duration: Motion.d(90ms); easing: ease-out; }
         clip: true;
         ta := TouchArea {
             enabled: !root.inert;
@@ -746,15 +746,16 @@ export component Sidebar inherits Rectangle {
 
     // Under the top, the tab list (its new tab row at its end) takes the whole body; the foot is under it. No
     // bookmarks block here (Max, 2026-12-15, round H1): bookmarks live in the address bar's list and the pages.
-    // The front tab's marker (9.14D): one shape that travels from the old front row to the new one.
+    // The front tab's marker (9.14D): one shape under the front row. It moves at once, never a glide (Max,
+    // 2026-12-16); the page area keeps its own switch motion (9.14C).
     property <int> mark-i: -1;
     property <length> mark-top: 0px;
     // The row the marker is on (its id), and whether the last move was the same row changing its place in the list (a tab
-    // opened or closed above it): then the marker takes the new place at once and rides the row's own slide.
+    // opened or closed above it): then the marker rides the row's own slide.
     property <string> mark-id;
     property <bool> mark-snap: false;
-    // While it travels it heads for the new row's slot and leaves the row's own offset alone: after the front tab
-    // closed, the next row slides up into the slot, and the shape must not jump down to meet it.
+    // A new front row gets the shape at its slot and leaves the row's own offset alone: after the front tab closed,
+    // the next row slides up into the slot, and the shape must not jump down to meet it and glide back.
     property <bool> mark-ok: root.mark-i >= 0 && root.mark-i < root.rows.length;
     property <length> mark-off: root.mark-ok && root.mark-snap ? root.rows[root.mark-i].offset : 0px;
     // The hover chip (4.1C, magnetic glide with lean): one shape that glides from the row the pointer was on to the one
@@ -791,11 +792,9 @@ export component Sidebar inherits Rectangle {
             self.running = false;
         }
     }
-    // The first place it is set (at start) jumps there with no slide. The mockup's curve and time.
-    animate mark-top { duration: root.mark-i < 0 || root.mark-snap ? 0ms : Motion.chip; easing: cubic-bezier(0.16, 1, 0.3, 1); }
     property <float> mark-born: root.mark-ok && root.mark-snap ? 1.0 - root.rows[root.mark-i].unborn : 1.0;
     function mark-to(n: int, id: string) {
-        // The rows made again (a tab opened or closed elsewhere) say the same thing: a travel under way goes on.
+        // The rows made again (a tab opened or closed elsewhere) say the same thing.
         if (id == root.mark-id && n == root.mark-i) {
             // It rides its row's own slide from here on.
             root.mark-snap = true;
@@ -840,7 +839,7 @@ export component Sidebar inherits Rectangle {
                 height: max(0px, body.height);
                 content-height: max(self.height, root.rows.length * 32px + root.tab-tail + 32px + 4px);
                 interactive: !root.carrying;
-                // 9.14D, the front tab's marker: it travels to the new front row in 450 ms.
+                // 9.14D, the front tab's marker.
                 marker := Rectangle {
                     x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
                     width: root.collapsed ? 32px : parent.width - 12px;
@@ -851,7 +850,6 @@ export component Sidebar inherits Rectangle {
                     border-radius: Theme.radius-row;
                     background: root.tinted && root.mark-i >= 0 && root.mark-i < root.rows.length && root.rows[root.mark-i].coloured
                         ? root.rows[root.mark-i].tint : Theme.text.with-alpha(root.collapsed ? 0.14 : 0.09);
-                    animate background { duration: Motion.d(150ms); easing: ease-out; }
                     visible: root.mark-i >= 0 && !root.carrying;
                     // In the rail the chip is all there is of the title: a short accent bar on its left edge (mockup 9.10,
                     // "the front tab keeps an accent bar") says which icon is the front tab, in any theme (look W3).
@@ -879,7 +877,8 @@ export component Sidebar inherits Rectangle {
                     animate opacity { duration: Motion.d(90ms); easing: ease-out; }
                     animate x { duration: Motion.d(60ms); easing: ease-out; }
                     animate background { duration: Motion.d(90ms); easing: ease-out; }
-                    visible: self.opacity > 0.01;
+                    // Gone at once when its row becomes the front one: a fading chip would make a click look animated.
+                    visible: self.opacity > 0.01 && !root.hov-front;
                 }
                 for row[i] in root.rows: SideRow {
                     y: i * 32px;

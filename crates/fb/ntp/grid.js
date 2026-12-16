@@ -102,6 +102,14 @@
   /* The rows a content height (px) needs. */
   function rowsFor(px, geo) { return Math.max(1, Math.ceil((px + geo.gap) / geo.pitchY)); }
 
+  /* The cell (or size) a drag points at, with hysteresis: `prev` is kept until the pointer is `margin` of a cell past
+   * the half way line, so a hand that trembles on a line does not swap back and forth. */
+  function stickyCell(prev, px, pitch, margin) {
+    var v = px / pitch;
+    if (prev != null && Math.abs(v - prev) <= 0.5 + (margin == null ? 0.2 : margin)) return prev;
+    return Math.round(v);
+  }
+
   var nextN = 0;
   function newId(items) {
     var used = {};
@@ -200,9 +208,9 @@
   History.prototype.canRedo = function () { return this.future.length > 0; };
 
   var api = {
-    COLS: COLS, GAP: GAP, ROW: ROW, ROWS_MAX: ROWS_MAX, ITEMS_MAX: ITEMS_MAX, WIDGETS_MAX: WIDGETS_MAX, PRESETS: PRESETS,
+    clamp: clamp, COLS: COLS, GAP: GAP, ROW: ROW, ROWS_MAX: ROWS_MAX, ITEMS_MAX: ITEMS_MAX, WIDGETS_MAX: WIDGETS_MAX, PRESETS: PRESETS,
     overlaps: overlaps, compact: compact, moveTo: moveTo, resizeTo: resizeTo, findSpot: findSpot, rowsUsed: rowsUsed,
-    geometry: geometry, rect: rect, cellAt: cellAt, snapSize: snapSize, rowsFor: rowsFor, newId: newId, find: find,
+    geometry: geometry, rect: rect, cellAt: cellAt, stickyCell: stickyCell, snapSize: snapSize, rowsFor: rowsFor, newId: newId, find: find,
     cleanLayout: cleanLayout, cleanItem: cleanItem, cleanPlace: cleanPlace, cleanOpts: cleanOpts, presetItems: presetItems, History: History
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

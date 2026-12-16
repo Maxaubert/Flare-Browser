@@ -24,10 +24,10 @@ and pictures of the earlier rounds that showed glass are gone; older pictures ma
   left. The address pill widens when clicked and narrows when the page takes the keys back. Downloads and terminal
   buttons and the window buttons sit at the right.
 - **Sidebar**: tabs only, the New tab row under the last tab, and the foot dock (9.16D: Settings, History, Downloads, Ad blocking, Terminal, Collapse).
-  A hover chip and a front-tab chip glide between rows. Tabs are tinted from their favicon (memory only: the cache is
+  A hover chip glides between rows; the front-tab chip moves at once (Max, 2026-12-16). Tabs are tinted from their favicon (memory only: the cache is
   never written to disk). The collapse button turns the sidebar into an icon rail.
-- **Tab switch** (9.14C plus 9.14D): the page rises into place (setting `tab_switch_effect`), the sidebar's front
-  tab shape travels to the new row, and the Ctrl+Tab picture switcher.
+- **Tab switch** (9.14C): the page rises into place (setting `tab_switch_effect`), the sidebar's front tab shape
+  is on the new row at once, and the Ctrl+Tab picture switcher.
 - **Pages as tabs**: Settings (sections Look, Layout, Tabs, New tab, Search and Downloads, Privacy and Shield,
   Extensions, Terminal and AI, Keyboard, Advanced, with a search field), History and Downloads.
 - **Downloads**: a card under the toolbar button (also a toast when a download starts or ends), Ctrl+J for the list.
@@ -40,6 +40,10 @@ and pictures of the earlier rounds that showed glass are gone; older pictures ma
   clock, date, greeting). Widgets run in a sealed frame with a permission and host list in their manifest. How to write one,
   the bridge, the fetch rules and the attack tests: [newtab-widgets.md](newtab-widgets.md). The layout is `new_tab.json` in the
   profile. A coloured tab's colour is never written to a file that outlives the session (it lives in `session.json` only).
+- **Dragging in the studio** (2026-12-16, replaces the live reflow that flickered): while a card or a site tile is held
+  or resized, only it and the dashed slot move. The slot changes with a margin past the half way line. The others move
+  once, at the drop. Widget frames are never moved in the DOM or loaded again. Check with real pointer events in headless
+  Edge: `node tools/ntp/drag.mjs [outdir] --shots` (by hand).
 - **Setup** at the first start: full screen, five steps (Welcome, Theme, Accent, Layout and window material, Done), a
   slow animated ground at 40 fps. It can be run again from Settings, Look.
 
@@ -165,7 +169,7 @@ Not done: see the list in Known limits, and the display scales above.
 ## Round T9 (2026-12-16): the tab switch and the theme list
 
 Max's picks from the look mockups, page 9 (`2026-12-14-look-9-tabs.html`, "Switching tabs"): **9.14 is now 9.14C for
-the page plus 9.14D for the sidebar**. Both have their own times. `Motion.d` keeps its 150 ms cap for everything else.
+the page plus 9.14D for the sidebar**. The page has its own time. `Motion.d` keeps its 150 ms cap for everything else.
 Reduced motion turns both off. Checked with headless frame tests only (`tab_slide.rs`, `chip_test.rs`), not on screen.
 
 - **Page (9.14C), 220 ms, `cubic-bezier(.16,1,.3,1)`.** The new page's still rises from 40 % in the direction of tab
@@ -176,8 +180,10 @@ Reduced motion turns both off. Checked with headless frame tests only (`tab_slid
   background, or a page area of another shape (window resized, sidebar toggled).
 - **Still instant:** a Ctrl+Tab walk, to or from Settings, History, Downloads or the new tab page, a failed page,
   closing the front tab, and while an overlay, the sidebar's slide or the address bar is up.
-- **Sidebar (9.14D), 450 ms, same curve.** One 30 px shape travels to the new row, also in the rail and after the
-  last tab closed. A tab opened or closed above the front one moves the shape with its row at once.
+- **Sidebar (9.14D): no glide** (Max, 2026-12-16, replaces the 450 ms travel). One 30 px shape is on the new row in
+  the first frame after a click, a key switch or a close, also in the rail. The hover chip still glides between rows
+  under the pointer, but it goes at once when its row becomes the front one, and the rows' own fills do not fade.
+  A tab opened or closed above the front one moves the shape with its row. Tests: `chip_test.rs`.
 - **System theme removed** from Settings and the setup. No saved theme, or a saved `system`, becomes Light or Dark
   from Windows at load. The setup saves it at its end.
 - **Open for Max:** "Switch with the sun" was part of System. Its two rows are hidden (`SettingsSections.sun-offered`)

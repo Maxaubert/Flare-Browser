@@ -37,15 +37,16 @@
     return a;
   }
 
-  /* The slot a dragged tile should take: the index of the nearest slot centre to (x, y). `rects` are {x,y,w,h}. */
-  function nearestSlot(rects, x, y) {
+  /* The slot a dragged tile should take: the index of the nearest slot centre to (x, y). `rects` are {x,y,w,h}. With
+   * `cur` (the slot it has now), another one wins only when it is `margin` px nearer. */
+  function nearestSlot(rects, x, y, cur, margin) {
+    function far(r) { return Math.hypot(x - (r.x + r.w / 2), y - (r.y + r.h / 2)); }
     var best = -1, bd = Infinity;
     for (var i = 0; i < rects.length; i++) {
-      var r = rects[i];
-      var dx = x - (r.x + r.w / 2), dy = y - (r.y + r.h / 2);
-      var d = dx * dx + dy * dy;
+      var d = far(rects[i]);
       if (d < bd) { bd = d; best = i; }
     }
+    if (best >= 0 && rects[cur] && best !== cur && far(rects[cur]) - bd < (margin || 0)) return cur;
     return best;
   }
 

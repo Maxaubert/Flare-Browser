@@ -1,6 +1,6 @@
-//! The front tab's chip (look pick 9.14D), drawn headless on a clock the test sets: it travels from the old row to
-//! the new one in 450 ms on the mockup's curve, after a click or a key switch, a close and in the rail, and rides
-//! the list's scroll. Set `FB_LOOK_SHOT_DIR` to keep a strip of frames.
+//! The front tab's chip (look pick 9.14D), drawn headless on a clock the test sets: it is on the new row in the first
+//! frame after a click or a key switch, a close and in the rail (Max, 2026-12-16: no glide), and rides the list's
+//! scroll. Set `FB_LOOK_SHOT_DIR` to keep a strip of frames.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -176,48 +176,57 @@ fn save(name: &str, shots: &[Vec<u8>]) {
 
 const TIMES: [u64; 7] = [0, 32, 64, 112, 192, 320, 480];
 
-/// The travel from row `from` to row `to`: starts at the old row, passes between, ends on the new one.
-fn travels(name: &str, tops: &[usize], shots: &[Vec<u8>], top0: usize, from: usize, to: usize) {
+/// The move from row `from` to row `to`: the chip is on the new row in every frame, the first one included, and the
+/// sidebar's first picture is its last one (nothing fades or slides after the switch).
+fn jumps(name: &str, tops: &[usize], shots: &[Vec<u8>], top0: usize, to: usize) {
     save(name, shots);
-    let (a, b) = (top0 + from * 32, top0 + to * 32);
-    eprintln!("{name}: {tops:?} from {a} to {b}");
-    assert!(tops[0].abs_diff(a) <= 1, "{name}: starts on the old row");
+    let b = top0 + to * 32;
     assert!(
-        tops[tops.len() - 1].abs_diff(b) <= 1,
-        "{name}: ends on the new row"
+        tops.iter().all(|t| t.abs_diff(b) <= 1),
+        "{name}: {tops:?} want {b}"
     );
     assert!(
-        tops.windows(2)
-            .all(|w| if b > a { w[1] >= w[0] } else { w[1] <= w[0] }),
-        "{name}: one way"
-    );
-    // The mockup's curve: under way at 64 ms, not there yet, and past the middle by 112 ms.
-    let done = |i: usize| (tops[i] as f64 - a as f64) / (b as f64 - a as f64);
-    assert!(done(2) > 0.3 && done(2) < 0.9, "{name}: {}", done(2));
-    let want = crate::side_slide::ease(64.0 / 450.0);
-    assert!(
-        (done(2) - want).abs() < 0.12,
-        "{name}: {} against {want}",
-        done(2)
+        shots.iter().all(|s| s == &shots[shots.len() - 1]),
+        "{name}: a frame after the switch differs from the settled one"
     );
 }
 
 #[test]
-fn the_chip_travels_on_a_switch_a_close_and_in_the_rail() {
+fn the_chip_jumps_on_a_switch_and_in_the_rail() {
     for (rail, tag) in [(false, "wide"), (true, "rail")] {
         let s = Sidebar::new(rail, 8, 0);
         let top0 = s.chip_top().expect("a chip on the first row");
         s.switch(5);
         let (tops, shots) = s.film(&TIMES);
-        travels(&format!("914d-{tag}-down"), &tops, &shots, top0, 0, 5);
+        jumps(&format!("914d-{tag}-down"), &tops, &shots, top0, 5);
         s.switch(1);
         let (tops, shots) = s.film(&TIMES);
-        travels(&format!("914d-{tag}-up"), &tops, &shots, top0, 5, 1);
+        jumps(&format!("914d-{tag}-up"), &tops, &shots, top0, 1);
     }
 }
 
+/// A click: the pointer rests on the row that becomes the front one, so the hover chip is under it and goes at once.
 #[test]
-fn the_chip_holds_its_place_over_a_close_and_travels_after_the_last_one() {
+fn a_click_on_a_hovered_row_has_no_motion() {
+    let s = Sidebar::new(false, 8, 0);
+    let top0 = s.chip_top().expect("a chip");
+    let y = top0 as f32 + 5.0 * 32.0 + 15.0;
+    for x in [100.0, 101.0] {
+        s.app
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(x, y),
+            });
+        s.run(32);
+    }
+    s.run(600);
+    s.switch(5);
+    let (tops, shots) = s.film(&TIMES);
+    jumps("914d-click-hovered", &tops, &shots, top0, 5);
+}
+
+#[test]
+fn the_chip_holds_its_place_over_a_close_and_jumps_after_the_last_one() {
     let s = Sidebar::new(false, 8, 3);
     let top0 = s.chip_top().expect("a chip") - 3 * 32;
     // The front tab closes, the next one takes its slot: the shape stays.
@@ -228,13 +237,13 @@ fn the_chip_holds_its_place_over_a_close_and_travels_after_the_last_one() {
         tops.iter().all(|t| t.abs_diff(top0 + 3 * 32) <= 1),
         "{tops:?}"
     );
-    // The last tab in front closes: the shape travels up one row.
+    // The last tab in front closes: the shape is one row up at once.
     s.switch(6);
     s.run(600);
     s.rows.remove(6);
     s.switch(5);
     let (tops, shots) = s.film(&TIMES);
-    travels("914d-close-last", &tops, &shots, top0, 6, 5);
+    jumps("914d-close-last", &tops, &shots, top0, 5);
     // A tab closed above the front one: the shape goes with its row at once.
     s.rows.remove(0);
     let (tops, _) = s.film(&[0, 32, 480]);
@@ -242,21 +251,6 @@ fn the_chip_holds_its_place_over_a_close_and_travels_after_the_last_one() {
         tops.iter().all(|t| t.abs_diff(top0 + 4 * 32) <= 1),
         "{tops:?}"
     );
-}
-
-#[test]
-fn a_tab_opened_elsewhere_does_not_cut_the_travel_short() {
-    let s = Sidebar::new(false, 8, 0);
-    let top0 = s.chip_top().expect("a chip");
-    s.switch(5);
-    let (first, _) = s.film(&[0, 64]);
-    s.rows.push(row(20, false));
-    let (then, _) = s.film(&[0, 500]);
-    assert!(
-        then[0] >= first[1] && then[0] < top0 + 5 * 32 - 2,
-        "{first:?} {then:?}"
-    );
-    assert!(then[1].abs_diff(top0 + 5 * 32) <= 1, "{then:?}");
 }
 
 #[test]

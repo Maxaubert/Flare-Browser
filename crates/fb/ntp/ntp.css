@@ -167,8 +167,8 @@ html.calm *, html.calm *::before, html.calm *::after { animation-duration: .001s
 .inner { padding-top: clamp(44px, 12vh, 132px); transition: width .6s var(--spring), padding-top .6s var(--spring); }
 html.editing .inner { padding-top: 84px; }
 .grid { position: relative; transition: height .5s var(--spring); min-height: 120px; }
-.gi { position: absolute; left: 0; top: 0; will-change: transform; transition: transform .6s var(--spring), width .6s var(--spring), height .6s var(--spring); animation: giIn .8s var(--spring) both; animation-delay: calc(var(--k, 0) * 45ms + 120ms); }
-.gi.settled { transition: transform .6s var(--spring), width .6s var(--spring), height .6s var(--spring); }
+.gi { position: absolute; left: 0; top: 0; will-change: transform; transition: transform .32s var(--ease), width .32s var(--ease), height .32s var(--ease); animation: giIn .8s var(--spring) both; animation-delay: calc(var(--k, 0) * 45ms + 120ms); }
+.gi.settled, .tile.settled { animation: none; }
 .gi.nomove, .gi.drag, .gi.sizing { transition: none; }
 .gi.blk { animation: none; }
 @keyframes giIn { from { opacity: 0; scale: .94; translate: 0 14px; } to { opacity: 1; scale: 1; translate: 0 0; } }
@@ -194,9 +194,12 @@ html.editing .gi[data-kind="tiles"] .tiles-note { pointer-events: none; }
 html.editing .gi::before { content: ""; position: absolute; inset: -5px; border-radius: 28px; border: 1.5px dashed color-mix(in srgb, var(--ink) 38%, transparent); pointer-events: none; opacity: .42; transition: opacity .3s; }
 html.editing .gi:hover::before, html.editing .gi.drag::before, html.editing .gi.sel::before { opacity: 1; }
 html.editing .gi.drag::before, html.editing .gi.sel::before { border-style: solid; border-color: var(--t-accent); }
-html.editing .gi:not(.drag):not(.sizing) { animation: none; }
+html.editing .gi { animation: none; }
 html.editing .gi:not(.drag):not(.sizing) > :not(.ctl):not(.rz) { animation: wob 3.4s ease-in-out infinite; animation-delay: calc(var(--k, 0) * -.43s); transform-origin: 50% 50%; }
 @keyframes wob { 0%, 100% { rotate: -.22deg; } 50% { rotate: .22deg; } }
+html.editing .gi.sizing { z-index: 8; }
+/* the others stay put under a held card: it is near solid, so their text does not read through it */
+html.editing .gi.wcard.drag, html.editing .gi.wcard.sizing { background: color-mix(in srgb, var(--t-side) 92%, transparent); }
 html.editing .gi.drag { z-index: 8; cursor: grabbing; filter: drop-shadow(0 30px 40px rgba(0,0,0,.45)); }
 html.editing .gi.drag > :not(.ctl):not(.rz) { scale: 1.025; transition: scale .3s var(--spring); }
 .gi .ctl { position: absolute; top: -14px; right: -6px; display: flex; gap: 4px; opacity: 0; transform: translateY(6px) scale(.85); transition: opacity .2s, transform .5s var(--spring); z-index: 3; pointer-events: none; }
@@ -211,8 +214,16 @@ html.editing .gi:hover .ctl, html.editing .gi.sel .ctl { opacity: 1; transform: 
 html.editing .gi:hover .rz, html.editing .gi.sel .rz, html.editing .gi.sizing .rz { opacity: 1; }
 .rz:hover { transform: scale(1.2); }
 .gi.blk .rz { cursor: ew-resize; }
-.ghost { position: absolute; left: 0; top: 0; border-radius: 26px; border: 2px dashed var(--t-accent); background: color-mix(in srgb, var(--t-accent) 12%, transparent); pointer-events: none; z-index: 1; transition: transform .35s var(--spring), width .35s var(--spring), height .35s var(--spring), opacity .2s; opacity: 0; }
+.ghost { position: absolute; left: 0; top: 0; border-radius: 26px; border: 2px dashed var(--t-accent); background: color-mix(in srgb, var(--t-accent) 12%, transparent); pointer-events: none; z-index: 1; transition: transform .18s var(--ease), width .18s var(--ease), height .18s var(--ease), opacity .2s; opacity: 0; }
+.ghost.tslot { border-radius: 20px; z-index: 4; }
 .ghost.on { opacity: 1; }
+/* A held card or tile: only it and its slot move. The rest holds still (no wobble, no hover, no new entry motion),
+ * and widget frames under the pointer take nothing from it. */
+html.dragging .gi, html.dragging .gi *, html.dragging .tile:not(.dragging) { pointer-events: none !important; }
+html.dragging .gi > *, html.dragging .tiles { animation-play-state: paused !important; }
+html.dragging .grid { transition: none; }
+html.dragging, html.dragging * { cursor: grabbing !important; }
+html.dragging.resizing, html.dragging.resizing * { cursor: nwse-resize !important; }
 .gridlines { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s; z-index: 0; }
 html.editing .gridlines { opacity: 1; }
 .gridlines i { position: absolute; top: 0; bottom: 0; width: 1px; background: linear-gradient(transparent, color-mix(in srgb, var(--ink) 12%, transparent) 12%, color-mix(in srgb, var(--ink) 12%, transparent) 88%, transparent); }

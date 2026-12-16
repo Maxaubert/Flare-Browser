@@ -1952,7 +1952,7 @@ fn m1_forward_is_always_shown() {
     }
 }
 
-/// The hover chip and the front-tab marker glide: five frames each, in dark and light.
+/// The hover chip glides, the front-tab marker jumps: five frames each, in dark and light.
 #[test]
 fn m1_glide_pictures() {
     use fb_theme::look::Appearance;
@@ -2026,24 +2026,16 @@ fn m1_glide_pictures() {
 
         // The front-tab marker: row 1 to row 4 (a click, a key or Ctrl+Tab all change the model's front row).
         let frames = m1_frames(&|| w.set_rows(m1_rows(4, 2, &[])), &|_| {}, &app);
-        m1_sheet(&format!("m1-marker-glide-{tone}"), &frames);
-        // The travel takes 450 ms (9.14D).
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        settle();
-        let (mt, mb) = m1_band(&m1_crop(&app)).unwrap();
-        assert!(
-            (mt as i32 - top_of(4) as i32).abs() <= 2
-                && (mb as i32 - (top_of(4) as i32 + 29)).abs() <= 2,
-            "{tone}: the marker rests on row 4 ({mt}..{mb})"
-        );
-        assert!(
-            frames
-                .iter()
-                .filter_map(m1_band)
-                .any(|(t, b)| t > top_of(1) + 2 && b < top_of(4) + 28
-                    || (t > top_of(1) + 2 && t < top_of(4) - 2)),
-            "{tone}: the marker is seen between row 1 and row 4 while it glides"
-        );
+        m1_sheet(&format!("m1-marker-jump-{tone}"), &frames);
+        // No glide (Max, 2026-12-16): every frame, the first one included, has the marker on row 4.
+        for (k, frame) in frames.iter().enumerate() {
+            let (mt, mb) = m1_band(frame).unwrap();
+            assert!(
+                (mt as i32 - top_of(4) as i32).abs() <= 2
+                    && (mb as i32 - (top_of(4) as i32 + 29)).abs() <= 2,
+                "{tone}: frame {k}: the marker is on row 4 ({mt}..{mb})"
+            );
+        }
 
         // A tab opens above the front row: the row slides down (its offset -32 to 0) and the marker rides it.
         app.set_rows(m1_rows(4, 2, &[]));

@@ -246,6 +246,7 @@
     return b;
   }
   function renderTiles() {
+    if (drag && drag.started) { drag.stale = true; return; } /* never under the hand: it is drawn after the drop */
     tilesEl.textContent = '';
     S.tiles.forEach(function (t, i) { tilesEl.appendChild(tileEl(t, i)); });
     if (S.canAdd) tilesEl.appendChild(addTileEl());
@@ -258,12 +259,14 @@
     send({ t: 'set_pref', k: 'tile_op', v: { op: 'hide', url: url, kind: kind } });
   }
 
-  /* drag to reorder (edit mode): the tile follows the pointer, the others slide aside with a spring */
+  /* Drag to reorder (edit mode): the tile follows the pointer and a slot shows where it goes. The others stay where
+   * they are until the drop, then move once. */
   var drag = null;
+  var EASE = 'cubic-bezier(.2,.8,.2,1)';
   function realTiles() { return Array.prototype.filter.call(tilesEl.children, function (c) { return !c.classList.contains('add'); }); }
   function tileDown(e, b) {
-    if (!S.editing || e.button !== 0 || b.classList.contains('add') || e.target.closest('.x')) return;
-    drag = { b: b, px: e.clientX, py: e.clientY, started: false, offL: b.offsetLeft, offT: b.offsetTop, from: realTiles().indexOf(b), id: e.pointerId };
+    if (drag || !S.editing || e.button !== 0 || b.classList.contains('add') || e.target.closest('.x')) return;
+    drag = { b: b, px: e.clientX, py: e.clientY, started: false, from: realTiles().indexOf(b), id: e.pointerId };
     window.addEventListener('pointermove', tileMove); window.addEventListener('pointerup', tileUp); window.addEventListener('pointercancel', tileUp);
   }
   function tileMove(e) {
@@ -271,51 +274,54 @@
     var dx = e.clientX - d.px, dy = e.clientY - d.py;
     if (!d.started) {
       if (dx * dx + dy * dy < 25) return;
-      d.started = true; d.b.classList.add('dragging'); d.b.dataset.moved = '1';
+      d.started = true;
+      var base = tilesEl.getBoundingClientRect();
+      d.rects = realTiles().map(function (t) { var r = t.getBoundingClientRect(); return { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height }; });
+      var host = $('tilesBlk').getBoundingClientRect();
+      d.off = { x: base.left - host.left, y: base.top - host.top };
+      d.slot = d.from;
+      d.mark = el('div', 'ghost tslot on');
+      $('tilesBlk').appendChild(d.mark);
+      markSlot(d);
+      d.b.classList.add('dragging'); d.b.dataset.moved = '1'; root.classList.add('dragging');
       try { d.b.setPointerCapture(e.pointerId); } catch (x) {}
     }
-    var follow = function () { var sc = d.b.getBoundingClientRect().width / (d.b.offsetWidth || 1) || 1; d.sc = sc; d.tx = dx / sc - (d.b.offsetLeft - d.offL); d.ty = dy / sc - (d.b.offsetTop - d.offT); d.b.style.translate = d.tx + 'px ' + d.ty + 'px'; };
-    follow();
-    var tiles = realTiles();
-    var rects = tiles.map(function (t) {
-      var r = t.getBoundingClientRect();
-      return t === d.b ? { x: r.left - d.tx * d.sc, y: r.top - d.ty * d.sc, w: r.width, h: r.height } : { x: r.left, y: r.top, w: r.width, h: r.height };
-    });
-    var slot = C.nearestSlot(rects, e.clientX, e.clientY);
-    var cur = tiles.indexOf(d.b);
-    if (slot >= 0 && slot !== cur) {
-      var before = tiles.map(function (t) { return t.getBoundingClientRect(); });
-      var ref = tiles[slot];
-      if (slot > cur) tilesEl.insertBefore(d.b, ref.nextSibling); else tilesEl.insertBefore(d.b, ref);
-      var after = realTiles();
-      after.forEach(function (t) {
-        if (t === d.b) return;
-        var o = before[tiles.indexOf(t)], n = t.getBoundingClientRect();
-        var ddx = o.left - n.left, ddy = o.top - n.top;
-        if (ddx || ddy) t.animate([{ transform: 'translate(' + ddx + 'px,' + ddy + 'px)' }, { transform: 'none' }], { duration: 420, easing: SPRING });
-      });
-      follow();
-    }
+    d.b.style.translate = dx + 'px ' + dy + 'px';
+    var now = tilesEl.getBoundingClientRect();
+    var slot = C.nearestSlot(d.rects, e.clientX - now.left, e.clientY - now.top, d.slot, 16);
+    if (slot >= 0 && slot !== d.slot) { d.slot = slot; markSlot(d); }
   }
-  function tileUp() {
-    var d = drag; drag = null;
+  function markSlot(d) {
+    var r = d.rects[d.slot];
+    d.mark.style.width = r.w + 'px'; d.mark.style.height = r.h + 'px';
+    d.mark.style.transform = 'translate(' + (d.off.x + r.x) + 'px,' + (d.off.y + r.y) + 'px)';
+  }
+  function tileUp(e) {
+    var d = drag; if (d && e.pointerId !== d.id) return;
+    drag = null;
     window.removeEventListener('pointermove', tileMove); window.removeEventListener('pointerup', tileUp); window.removeEventListener('pointercancel', tileUp);
     if (!d || !d.started) return;
-    var b = d.b;
-    var tr = (b.style.translate || '0px 0px').split(' ');
-    b.classList.remove('dragging');
-    var a = b.animate([{ translate: tr.join(' ') }, { translate: '0px 0px' }], { duration: 420, easing: SPRING });
-    a.onfinish = function () { b.style.translate = ''; };
-    b.style.translate = '0px 0px';
-    var to = realTiles().indexOf(b);
+    var b = d.b, tiles = realTiles(), to = e.type === 'pointercancel' ? d.from : d.slot;
+    function centre(t) { var r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+    var before = tiles.map(centre);
+    d.mark.remove();
+    b.classList.remove('dragging'); b.style.translate = ''; root.classList.remove('dragging');
+    if (to !== d.from) tilesEl.insertBefore(b, to > d.from ? tiles[to].nextSibling : tiles[to]);
+    if (!calm()) tiles.forEach(function (t, i) {
+      var n = centre(t), x = before[i].x - n.x, y = before[i].y - n.y;
+      if (x || y) t.animate([{ translate: x + 'px ' + y + 'px' }, { translate: '0px 0px' }], { duration: 320, easing: EASE });
+    });
     if (to !== d.from) {
       S.tiles = C.reorder(S.tiles, d.from, to);
       send({ t: 'set_pref', k: 'tile_op', v: { op: 'reorder', from: d.from, to: to } });
     }
+    if (d.stale) renderTiles();
     setTimeout(function () { b.dataset.moved = ''; }, 50);
   }
 
   /* ======================================================================== the grid and the widgets (look N2) ======== */
+  /* The entry motion runs once: an element that had it never runs it again (leaving edit mode replayed it). */
+  document.addEventListener('animationend', function (e) { if (e.animationName === 'giIn' || e.animationName === 'rise') e.target.classList.add('settled'); });
   var gridEl = $('grid'), geo = G.geometry(Math.max(320, gridEl.clientWidth || 1000));
   var cells = {};            // item id -> { el, kind, inst }
   var hist = new G.History(60);
@@ -366,12 +372,13 @@
   }
 
   /* -- geometry -- */
-  function place(items, skipId) {
+  function place(items) {
+    if (dragging && dragging.started) return; /* nothing but the held card and its slot moves during a drag */
     items.forEach(function (it) {
       var c = cells[it.id]; if (!c) return;
       var r = G.rect(it, geo);
       c.el.style.width = r.w + 'px'; c.el.style.height = r.h + 'px';
-      if (it.id !== skipId) c.el.style.transform = 'translate(' + r.x + 'px,' + r.y + 'px)';
+      c.el.style.transform = 'translate(' + r.x + 'px,' + r.y + 'px)';
       c.r = r;
     });
     var rows = G.rowsUsed(items);
@@ -406,7 +413,7 @@
   }
   function blockHeight(it, c) {
     var kids = c.el.children, h = 0;
-    for (var i = 0; i < kids.length; i++) { var k = kids[i]; if (k.classList.contains('ctl') || k.classList.contains('rz')) continue; h += k.offsetHeight + (it.kind === 'tiles' ? 6 : 0); }
+    for (var i = 0; i < kids.length; i++) { var k = kids[i]; if (k.classList.contains('ctl') || k.classList.contains('rz') || k.classList.contains('ghost')) continue; h += k.offsetHeight + (it.kind === 'tiles' ? 6 : 0); }
     return Math.max(40, h);
   }
   if (window.ResizeObserver) { var bro = new ResizeObserver(function () { fitBlocks(); }); bro.observe($('tiles')); bro.observe(document.querySelector('.hero')); }
@@ -628,26 +635,35 @@
   /* -- drag and resize (edit mode) -- */
   var dragging = null, scrollTimer = 0, lastY = 0;
   gridEl.addEventListener('pointerdown', function (e) {
-    if (!S.editing || e.button !== 0) return;
+    if (dragging || !S.editing || e.button !== 0) return;
     var gi = e.target.closest('.gi'); if (!gi || e.target.closest('.ctl')) return;
     var rz = e.target.closest('.rz');
     if (!rz && e.target.closest('.tile')) return;
     var id = gi.dataset.id;
     var it = id && itemOf(id); if (!it) return;
     var c = cells[id], r = c.r || G.rect(it, geo);
-    dragging = { id: id, mode: rz ? 'size' : 'move', sx: e.clientX, sy: e.clientY, ox: r.x, oy: r.y, ow: r.w, oh: r.h, base: S.layout.items, before: snap(), started: false, pid: e.pointerId, last: null };
+    var others = S.layout.items.filter(function (x) { return x.id !== id; });
+    dragging = { id: id, mode: rz ? 'size' : 'move', sx: e.clientX, sy: e.clientY, ox: r.x, oy: r.y, ow: r.w, oh: r.h, base: S.layout.items, before: snap(), started: false, pid: e.pointerId,
+      /* the slot it points at now, and the lowest row it can be put on: just under everything else */
+      cell: rz ? { w: it.w, h: it.h } : { x: it.x, y: it.y }, floor: Math.max(it.y, G.rowsUsed(others)), next: null };
     document.querySelectorAll('.gi.sel').forEach(function (n) { n.classList.remove('sel'); });
     gi.classList.add('sel'); S.sel = id;
     window.addEventListener('pointermove', dragMove); window.addEventListener('pointerup', dragEnd); window.addEventListener('pointercancel', dragEnd);
     e.preventDefault();
   });
+  function setGhost(r) {
+    ghost.style.width = r.w + 'px'; ghost.style.height = r.h + 'px'; ghost.style.transform = 'translate(' + r.x + 'px,' + r.y + 'px)';
+  }
   function dragMove(e) {
     var d = dragging; if (!d || e.pointerId !== d.pid) return;
     var dx = e.clientX - d.sx, dy = e.clientY - d.sy, c = cells[d.id], it = G.find(d.base, d.id);
     if (!d.started) {
       if (dx * dx + dy * dy < 25) return;
-      d.started = true; d.scroll0 = $('page').scrollTop; c.el.classList.add(d.mode === 'move' ? 'drag' : 'sizing', 'nomove');
-      eachInst(function (o) { o.inst.setVisible(true); });
+      d.started = true; d.scroll0 = $('page').scrollTop; d.width = gridEl.clientWidth;
+      c.el.classList.add(d.mode === 'move' ? 'drag' : 'sizing', 'nomove');
+      root.classList.add('dragging', d.mode === 'move' ? 'moving' : 'resizing');
+      /* the slot starts on the card: no flight in from where it last was */
+      ghost.style.transition = 'none'; setGhost(G.rect(it, geo)); void ghost.offsetWidth; ghost.style.transition = '';
       ghost.classList.add('on'); lastY = e.clientY; scrollTimer = setInterval(autoScroll, 16);
     }
     lastY = e.clientY; d.cx = e.clientX; d.cy = e.clientY;
@@ -656,42 +672,52 @@
     if (d.mode === 'move') {
       var px = d.ox + dx, py = Math.max(-10, d.oy + sdy);
       c.el.style.transform = 'translate(' + px + 'px,' + py + 'px)';
-      var cell = G.cellAt(px, py, geo);
-      var key = cell.x + ',' + cell.y;
-      if (key === d.last) return; d.last = key;
-      next = G.moveTo(d.base, d.id, cell.x, cell.y);
+      var cx = G.clamp(G.stickyCell(d.cell.x, px, geo.pitchX), 0, G.COLS - it.w);
+      var cy = G.clamp(G.stickyCell(d.cell.y, py, geo.pitchY), 0, d.floor);
+      if (cx === d.cell.x && cy === d.cell.y) return;
+      d.cell = { x: cx, y: cy };
+      next = G.moveTo(d.base, d.id, cx, cy);
     } else {
-      var b = bounds(it), pw = Math.max(40, d.ow + dx), ph = Math.max(40, d.oh + sdy);
-      var sn = G.snapSize(pw, ph, geo);
-      var key2 = sn.w + 'x' + sn.h;
-      if (key2 === d.last) { c.el.style.width = pw + 'px'; if (it.kind === 'widget') c.el.style.height = ph + 'px'; return; }
-      d.last = key2;
-      next = G.resizeTo(d.base, d.id, sn.w, it.kind === 'widget' ? sn.h : it.h, b.min, b.max);
+      var b = bounds(it), maxW = Math.min(b.max.w, G.COLS - it.x);
+      var pw = G.clamp(d.ow + dx, Math.min(b.min.w, maxW) * geo.pitchX - geo.gap, maxW * geo.pitchX - geo.gap);
+      var ph = it.kind === 'widget' ? G.clamp(d.oh + sdy, b.min.h * geo.pitchY - geo.gap, b.max.h * geo.pitchY - geo.gap) : d.oh;
+      c.el.style.width = pw + 'px'; c.el.style.height = ph + 'px';
+      var sw = G.stickyCell(d.cell.w, pw + geo.gap, geo.pitchX);
+      var sh = it.kind === 'widget' ? G.stickyCell(d.cell.h, ph + geo.gap, geo.pitchY) : it.h;
+      if (sw === d.cell.w && sh === d.cell.h) return;
+      d.cell = { w: sw, h: sh };
+      next = G.resizeTo(d.base, d.id, sw, sh, b.min, b.max);
     }
     d.next = next;
-    var moved = G.find(next, d.id), gr = G.rect(moved, geo);
-    ghost.style.width = gr.w + 'px'; ghost.style.height = gr.h + 'px'; ghost.style.transform = 'translate(' + gr.x + 'px,' + gr.y + 'px)';
-    place(next, d.mode === 'move' ? d.id : null);
-    if (d.mode === 'size') { c.el.style.width = pw + 'px'; if (it.kind === 'widget') c.el.style.height = ph + 'px'; }
+    var slot = G.find(next, d.id);
+    setGhost(G.rect(slot, geo));
+    /* the page only grows while a card is held: a shrinking page would move the scroll under the hand */
+    var h = Math.max(parseFloat(gridEl.style.height) || 0, (slot.y + slot.h) * geo.pitchY - geo.gap + 90);
+    gridEl.style.height = lines.style.height = h + 'px';
   }
   function autoScroll() {
     var pg = $('page'), h = window.innerHeight;
-    if (lastY > h - 70) pg.scrollTop += Math.min(22, (lastY - (h - 70)) / 2);
+    /* down only while the grid goes on below the window: the held card itself would make the page longer for ever */
+    if (lastY > h - 70) { if (gridEl.getBoundingClientRect().bottom > h - 20) pg.scrollTop += Math.min(22, (lastY - (h - 70)) / 2); }
     else if (lastY < 80) pg.scrollTop -= Math.min(22, (80 - lastY) / 2);
     if (dragging && dragging.cx != null) dragMove({ pointerId: dragging.pid, clientX: dragging.cx, clientY: dragging.cy });
   }
-  function dragEnd() {
-    var d = dragging; dragging = null; clearInterval(scrollTimer);
+  function dragEnd(e) {
+    var d = dragging; if (d && e.pointerId !== d.pid) return;
+    dragging = null; clearInterval(scrollTimer);
     window.removeEventListener('pointermove', dragMove); window.removeEventListener('pointerup', dragEnd); window.removeEventListener('pointercancel', dragEnd);
     if (!d || !d.started) return;
     var c = cells[d.id];
     ghost.classList.remove('on');
+    root.classList.remove('dragging', 'moving', 'resizing');
+    if (!c) { place(S.layout.items); return; }
     c.el.classList.remove('drag', 'sizing', 'nomove');
-    var items = d.next || d.base;
+    var items = (e.type !== 'pointercancel' && d.next) || d.base;
     // widgets the person sized stop following their own content
-    items = items.map(function (x) { if (x.id === d.id && d.mode === 'size' && x.kind === 'widget') { var o = Object.assign({}, x); o.auto = false; return o; } return x; });
+    items = items.map(function (x) { if (x.id === d.id && d.mode === 'size' && d.next && x.kind === 'widget') { var o = Object.assign({}, x); o.auto = false; return o; } return x; });
     if (JSON.stringify(items) !== d.before) { hist.push(d.before); S.layout.items = items; S.layout.set = true; S.layout.preset = ''; saveLayout(); syncTools(); }
     place(S.layout.items);
+    if (gridEl.clientWidth !== d.width) reflow();
     if (d.mode === 'size' && c.inst) { var r = G.rect(G.find(S.layout.items, d.id), geo); c.inst.setSize(Math.round(r.w), Math.round(r.h)); }
     c.el.dataset.moved = '1'; setTimeout(function () { c.el.dataset.moved = ''; }, 60);
   }
@@ -700,7 +726,7 @@
   function undo() { var cur = snap(), prev = hist.undo(cur); if (prev == null) return; S.layout.items = JSON.parse(prev); saveLayout(); renderGrid(); syncTools(); }
   function redo() { var cur = snap(), nx = hist.redo(cur); if (nx == null) return; S.layout.items = JSON.parse(nx); saveLayout(); renderGrid(); syncTools(); }
   document.addEventListener('keydown', function (e) {
-    if (!S.editing || !(e.ctrlKey || e.metaKey) || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')) return;
+    if (!S.editing || dragging || !(e.ctrlKey || e.metaKey) || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')) return;
     var k = e.key.toLowerCase();
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); } else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
   });
@@ -1045,7 +1071,7 @@
     if (typeof m.canAdd === 'boolean') S.canAdd = m.canAdd;
     if (m.caps && typeof m.caps === 'object') { S.caps = { picture: String(m.caps.picture || S.caps.picture).slice(0, 12), video: String(m.caps.video || S.caps.video).slice(0, 12) }; }
     if (m.widgets) { S.widgets = {}; m.widgets.forEach(function (r) { var v = r && r.manifest ? M.validateManifest(r.manifest) : null; if (v && v.ok) S.widgets[v.manifest.id] = { id: v.manifest.id, custom: r.custom === true, manifest: v.manifest, approved: { hosts: (r.approved && r.approved.hosts) || [], perms: (r.approved && r.approved.perms) || [] } }; }); }
-    if (m.layout) { S.layout = G.cleanLayout(m.layout); }
+    if (m.layout && !dragging) { S.layout = G.cleanLayout(m.layout); } /* a held card is saved by its drop */
     ensureDefault();
     applyTheme(); applyWall(); renderClock(); renderTiles();
     ensureAll(S.layout.items).then(renderGrid);
