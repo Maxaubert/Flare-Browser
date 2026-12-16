@@ -88,3 +88,46 @@ Nothing here touches your own profile. Use a throwaway profile folder and the he
 5. Idle CPU: sum `TotalProcessorTime` of the app process over 10 s with the mouse outside the window.
 6. Stop the app by its PID (`CloseMainWindow`, wait 4 s, then `Stop-Process -Id`), never by image name.
 7. The headless suite stays the gate for logic: `cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe`.
+
+## Round W3 (2026-12-16): leftovers, checked on screen in the release build
+
+Each line: the fault before, what was done, and how it looks now. Pictures were taken windowed on a throwaway profile.
+
+1. **Restored sleeping tabs lost their icon and colour (a globe after a restart).** Each open tab's entry in
+   `session.json` now carries `icon` (the page's PNG, at most 12 KB, base64) and `tint` (`#rrggbb` or `neutral`). The
+   closed-tab list never carries them. Both go with the session file and are cleared with it; nothing else on disk holds a
+   colour. On restore the icon and colour show at once (`Shell::restore`, `Shell::set_tint`, `Ctl::keep_tint`). After a
+   restart on three hosts the sleeping rows show their round icons and green, blue and orange washes.
+   Tests: `restore.rs` (round trip, cap, closed tabs, bad hand-made values).
+2. **A profile with `appearance: glass` and `setup_done` showed the setup and the dark theme.** Not reproduced: a profile
+   written before the first start opens in glass with no setup. The log of the earlier profile shows its first start at
+   the time the profile was made, and `settings.json` was written 21 minutes later, so the setup was right at that start.
+   The file reader accepts BOM and UTF-16 files too. A test now covers a hand-written file in every encoding
+   (`setup_glue.rs`).
+3. **Glass sidebar: a bright ribbon and a pink blob cut at its edge.** The desktop wallpaper (`img24.jpg`) is a bright
+   glass ribbon and a pink fold: it is the wallpaper, not a drawing fault. Kept. The sidebar slab is now calmer: blur 5 px
+   (was 1.2), colour 1.08 (was 1.35), a weaker bend at the rim and a stronger tint, so no hard bright shape is cut at its edge.
+4. **Glass downloads card and foot icons.** Glass fainter inks lifted: icon `#d2cec3`, dim `#c4c0b4`, dim2 `#9f9c92` (was
+   `#a39f95`, `#a39f95`, `#85827a`). "3.0 MB" and the foot icons read clearly over the vivid wallpaper.
+5. **Permission drawer.** In the Inset look it is a rounded card (8 px, the page card's ground, 6 px gaps) with no hard right
+   edge and no seam at the sidebar's edge. The in-use chip says "Camera and mic" when both are on (a test).
+6. **Collapsed rail.** The front tab's chip is stronger (14 %) and has a short accent bar on its left edge, in every theme.
+7. **Tab menu.** Keep awake has a sun; Allow sleep and Sleep now keep the crescent.
+8. **Dragging a tab.** The carried row is drawn over its neighbours (`z`), and the neighbours' rows fade to 28 % while one is
+   carried, so the two texts never read as one line.
+9. **Foot magnify.** Falloff 1.0, 0.55 and 0.25 of the peak (12 px wider, 8 px bigger glyph), whole pixels, sliding between
+   items. The pointer comes from the window, so the bar does not shake. Note: a `TouchArea`'s `moved` is called only while
+   it is pressed; a hover move is `PointerEventKind.move` in `pointer-event`.
+10. **Sun place list.** It closes on a pick (it already did on screen). A place typed into `settings.json` has a row of its
+    own, so "Custom (59.91, 10.75)" is not cut.
+11. **Settings at 900 x 600.** All ten sections, scrolled to the end, in Dark; Look and Tabs in all seven themes. One fault:
+    long titles were cut ("Search bar backgr..."); they wrap now.
+12. **Dead code** in `setup.slint` (the `heat` function, `dim`, `ringed`, the glow plumbing in Slint and `setup_glue.rs`) is gone.
+13. **New Settings tab position.** Already as spec section 7 says: right after the front tab (checked from Ctrl+, and from the
+    foot gear with the first of four tabs in front).
+14. **Collapse in the foot bar.** Mockup 9.16B shows four icons (Settings, History, Downloads, Collapse), so the bar has the
+    fourth; the top row's Collapse (17E) stays. Both exist.
+15. **Glass for the quick bar, tooltips and menus: not done.** The tooltip is drawn with GDI, with ClearType text on an
+    opaque fill, which cannot sit on a translucent lens; the quick bar's window is drawn by its own pipeline (glow, ring,
+    send motion, menus that change its size), so a lens per size would show flat first and again at each size. Menus are
+    Slint overlays in the main window, which has no picture to sample. None of these is cheap. They keep their tint.

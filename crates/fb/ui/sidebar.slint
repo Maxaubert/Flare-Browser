@@ -300,8 +300,9 @@ component DockItem inherits Rectangle {
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
-        moved => { root.moved(self.absolute-position.x + self.mouse-x); }
         pointer-event(e) => {
+            // (A TouchArea's `moved` is called only while it is pressed; a hover move comes as this event.)
+            if (e.kind == PointerEventKind.move) { root.moved(self.absolute-position.x + self.mouse-x); }
             if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
                 root.menu(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
