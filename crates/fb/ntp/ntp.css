@@ -72,7 +72,7 @@ html[data-clock-size="l"] .clock { font-size: clamp(80px, 14vh, 150px); }
 .search button:active { transform: scale(.97); }
 
 /* ---- tiles (look pick 10.3E): a favicon on a card that lifts 3 px ---- */
-.tiles { margin-top: 0; display: grid; grid-template-columns: repeat(auto-fill, 104px); gap: 16px 18px; justify-content: center; }
+.tiles { margin-top: 0; display: flex; flex-wrap: wrap; gap: 16px 18px; justify-content: center; } /* flex, not an auto-fill grid: empty tracks pushed a few tiles to the left edge */
 .tile { position: relative; width: 104px; height: 112px; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 12px 8px 10px; cursor: pointer; border: 1px solid var(--card-line); text-align: center;
   transition: transform .55s var(--spring), background .2s, box-shadow .3s var(--ease); animation: rise .7s var(--spring) both; animation-delay: calc(var(--i, 0) * 35ms + 160ms); touch-action: none; }
 .tile:hover { transform: translateY(-3px); background: var(--card-hi); }

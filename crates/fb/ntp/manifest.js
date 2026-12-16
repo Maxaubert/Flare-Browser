@@ -117,7 +117,11 @@
     if (has('system_stats')) out.push({ perm: 'system_stats', text: 'Read processor load, memory, disk space, battery and uptime of this PC.', risk: 'low' });
     if (has('price_watch')) out.push({ perm: 'price_watch', text: 'Read the public pages of products you add, at most every 6 hours each, to find their price. No login, no cookies.', risk: 'net' });
     if (has('feeds')) out.push({ perm: 'feeds', text: 'Read the news feeds you add (any public https address you type in).', risk: 'net' });
-    if (has('host_fetch') && PERSONAL.some(has)) out.push({ perm: 'combo', text: 'Warning: it can see personal browsing data and can also send data to the sites above.', risk: 'high' });
+    if (has('host_fetch') && PERSONAL.some(has)) {
+      /* The chosen place alone (the weather) is no browsing data: say what really happens. */
+      if (PERSONAL.filter(has).length === 1 && has('location')) out.push({ perm: 'combo', text: 'It sends the place you chose (a city and a rough position) to the sites above, to get the weather.', risk: 'med' });
+      else out.push({ perm: 'combo', text: 'Warning: it can see personal browsing data and can also send data to the sites above.', risk: 'high' });
+    }
     if (!out.length) out.push({ perm: 'none', text: 'Nothing: it cannot reach the network, your files or your history.', risk: 'none' });
     return out;
   }

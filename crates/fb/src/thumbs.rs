@@ -38,8 +38,8 @@ pub const REFRESH: std::time::Duration = std::time::Duration::from_secs(2);
 /// most [`REFRESH_MAX`]. A page with a moving, grainy picture (a wallpaper) takes the engine most of a second to
 /// encode as a full-size PNG; taken every 2 s that kept the engine's browser process at 45 percent of a core (found on
 /// screen, look W2). A page that answers in a few milliseconds keeps the plain [`REFRESH`].
-pub const COST_FACTOR: u32 = 12;
-pub const REFRESH_MAX: std::time::Duration = std::time::Duration::from_secs(20);
+pub const COST_FACTOR: u32 = 40;
+pub const REFRESH_MAX: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long after a page's load ends (or a scroll was read) the front tab's picture is taken, so the page has painted.
 pub const SETTLE: std::time::Duration = std::time::Duration::from_millis(350);
 
@@ -76,6 +76,9 @@ pub struct Thumbs {
     asked_at: BTreeMap<u64, Instant>,
     /// The gap between two refreshes of the front tab's picture now (see [`COST_FACTOR`]).
     gap: std::time::Duration,
+    /// How many pictures in a row came out the same as the one before: a page that does not change is not asked
+    /// for as often (the gap doubles each time, up to [`REFRESH_MAX`]; a load or a poke starts over).
+    same_runs: u32,
     /// A picture of the front tab is wanted from this time on, whatever the interval (a load just ended).
     poked: Option<Instant>,
     tx: Sender<Done>,
@@ -101,6 +104,7 @@ impl Thumbs {
             last_refresh: None,
             asked_at: BTreeMap::new(),
             gap: REFRESH,
+            same_runs: 0,
             poked: None,
             tx,
             rx,
@@ -145,7 +149,13 @@ impl Thumbs {
     /// Wants a picture of the front tab [`SETTLE`] after `now` (a load ended): it comes with the next tick that is
     /// late enough, even inside the [`REFRESH`] interval.
     pub fn poke(&mut self, now: Instant) {
+        self.same_runs = 0;
         self.poked = Some(now + SETTLE);
+    }
+
+    /// The gap now: the cost-based one, doubled for each picture in a row that did not change, at most [`REFRESH_MAX`].
+    fn current_gap(&self) -> std::time::Duration {
+        (self.gap * 2u32.pow(self.same_runs.min(4))).min(REFRESH_MAX)
     }
 
     /// True (once per [`REFRESH`], or once after a [`poke`](Self::poke) has settled) when the front tab's picture is
@@ -155,7 +165,7 @@ impl Thumbs {
         if !poked
             && self
                 .last_refresh
-                .is_some_and(|t| now.saturating_duration_since(t) < self.gap)
+                .is_some_and(|t| now.saturating_duration_since(t) < self.current_gap())
         {
             return false;
         }
@@ -209,6 +219,15 @@ impl Thumbs {
                 self.gen_counter += 1;
                 if let Some(mid) = mid {
                     self.mids.insert(tab.clone(), (Instant::now(), tag, mid));
+                }
+                if self
+                    .kept
+                    .get(&tab)
+                    .is_some_and(|(_, old)| old.width == img.width && old.pixels == img.pixels)
+                {
+                    self.same_runs = (self.same_runs + 1).min(4);
+                } else {
+                    self.same_runs = 0;
                 }
                 self.kept.insert(tab, (self.gen_counter, img));
                 changed = true;
@@ -410,19 +429,44 @@ mod tests {
         let now = Instant::now();
         assert!(t.refresh_due(now));
         let token = t.ask("a").unwrap();
-        t.arrived_at(token, None, Instant::now() + Duration::from_millis(900));
-        // 900 ms of cost: 10.8 s between pictures.
-        assert!(!t.refresh_due(now + Duration::from_secs(10)));
-        assert!(t.refresh_due(now + Duration::from_secs(11)));
-        // A still that takes 10 s is not asked for more than every 20 s.
+        t.arrived_at(token, None, Instant::now() + Duration::from_millis(500));
+        // 500 ms of cost: 20 s between pictures.
+        assert!(!t.refresh_due(now + Duration::from_secs(19)));
+        assert!(t.refresh_due(now + Duration::from_secs(21)));
+        // A still that takes 10 s is not asked for more than every 60 s.
         let token = t.ask("a").unwrap();
         t.arrived_at(token, None, Instant::now() + Duration::from_secs(10));
-        assert!(!t.refresh_due(now + Duration::from_secs(30)));
-        assert!(t.refresh_due(now + Duration::from_secs(32)));
+        assert!(!t.refresh_due(now + Duration::from_secs(80)));
+        assert!(t.refresh_due(now + Duration::from_secs(82)));
         // A quick one: back to the plain gap.
         let token = t.ask("a").unwrap();
         t.arrived_at(token, None, Instant::now() + Duration::from_millis(20));
-        assert!(t.refresh_due(now + Duration::from_secs(35)));
+        assert!(t.refresh_due(now + Duration::from_secs(85)));
+    }
+
+    #[test]
+    fn a_page_that_does_not_change_is_asked_for_less_and_less() {
+        let mut t = Thumbs::new();
+        let all = ids(&["a"]);
+        let now = Instant::now();
+        for _ in 0..3 {
+            let before = t.get("a").map_or(0, |(g, _)| g);
+            let token = t.ask("a").unwrap();
+            t.arrived(token, Some(png(64, 64)));
+            let end = Instant::now() + Duration::from_secs(5);
+            while t.get("a").map_or(0, |(g, _)| g) == before && Instant::now() < end {
+                t.drain(&all, &all);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        // The first picture was new, the next two the same: two doublings, 8 s.
+        assert!(t.refresh_due(now));
+        assert!(!t.refresh_due(now + Duration::from_secs(7)));
+        assert!(t.refresh_due(now + Duration::from_secs(8)));
+        // A load starts the count again.
+        t.poke(now);
+        assert!(t.refresh_due(now + SETTLE));
+        assert!(t.refresh_due(now + SETTLE + REFRESH));
     }
 
     #[test]

@@ -545,7 +545,7 @@
       if (ids[id]) return;
       var c = cells[id]; delete cells[id];
       if (c.inst) { c.inst.destroy(); if (io) io.unobserve(c.el); }
-      if (c.kind === 'widget') c.el.remove(); else { c.el.hidden = true; }
+      if (c.kind === 'widget') c.el.remove(); else if (!Object.keys(cells).some(function (k) { return cells[k].el === c.el; })) { c.el.hidden = true; } /* a preset gives the blocks new ids: the new cell shares this element, so it stays */
     });
     // a block that is not in the layout stays hidden
     [['hero', 'heroBlk'], ['tiles', 'tilesBlk']].forEach(function (b) { if (!items.some(function (i) { return i.kind === b[0]; })) $(b[1]).hidden = true; });
