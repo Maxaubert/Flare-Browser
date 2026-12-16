@@ -16,7 +16,7 @@ Date: 2026-12-16 (visual round 4, last sweep W4). Branch `look/z-integrated`. Pi
 - **Top row**: Back, Forward (always shown unless "hide Forward" is on), Reload or Stop, and the sidebar toggle, at the far
   left. The address pill widens when clicked and narrows when the page takes the keys back. Downloads and terminal
   buttons and the window buttons sit at the right.
-- **Sidebar**: tabs only, the New tab row under the last tab, and the foot icon bar (Settings, History, Downloads).
+- **Sidebar**: tabs only, the New tab row under the last tab, and the foot dock (9.16D: Settings, History, Downloads, Ad blocking, Terminal, Collapse).
   A hover chip and a front-tab chip glide between rows. Tabs are tinted from their favicon (memory only: the cache is
   never written to disk). The collapse button turns the sidebar into an icon rail.
 - **Tab switch** (9.14C plus 9.14D): the page rises into place (setting `tab_switch_effect`), the sidebar's front
@@ -216,3 +216,24 @@ Reduced motion turns both off. Checked with headless frame tests only (`tab_slid
 - **Open for Max:** "Switch with the sun" was part of System. Its two rows are hidden (`SettingsSections.sun-offered`)
   and the switch changes nothing now; the code and the saved keys are kept. A profile that used it now gets Windows'
   mode. Give it a new home or remove it.
+
+## Foot dock (2026-12-16): 9.16D replaces 9.16B
+
+Max said the icon bar with a weak magnify did not work. The foot of the new looks is now mockup 9.16D, "Floating dock
+that magnifies" (`FootDock` in `ui/sidebar.slint`). It replaces what the lines above say about the foot icon bar (W3
+items 9 and 14). Classic keeps its two rows. The top row is unchanged.
+
+- A rounded panel (14 px), six buttons of 30 px, 4 px apart. Size is `30 + 14 * exp(-x*x / (2*30*30))`, x the pointer's
+  distance to the button's middle along the dock. The panel and the neighbours reflow; the buttons grow up out of the
+  panel. It eases in and out over 150 ms (off with reduced motion); between, the sizes follow each pointer move.
+- The collapsed rail is the same dock as a column (42 px wide), magnifying along y. It grows within its own room,
+  so it never covers the permission chip or the tabs.
+- **Difference from the mockup:** its dock is about 247 px long under the pointer and the sidebar is 224 px (the page is
+  an engine view, nothing can draw over it). The padding goes from 7 to 3 px and the gaps from 4 to 2 px while it grows,
+  and every button gives up a little: the peak is about 42.5 px, not 44. The rail's column follows the same rule.
+- Icons are the app's vector glyphs (not the mockup's drawings) at 55 % of the button.
+- States: a lit fill for the page in front (Settings, History, Downloads, Ad blocking) and for an open terminal; a ring
+  on Downloads while files come, a ring with a check when one ended well. Tooltips sit above the row, beside the rail.
+  The buttons are accessible buttons; there is no Tab-key focus in the foot (there was none before).
+- The shadow is three faint layers (the software renderer draws no drop shadow). In Liquid glass the panel is opaque.
+- Checked with headless frames only (`foot_dock_test.rs`, pictures with `FB_LOOK_SHOT_DIR`), not on screen.

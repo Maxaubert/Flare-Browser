@@ -243,25 +243,6 @@ fn save_png(name: &str, app: &crate::AppWindow) {
     }
 }
 
-/// The foot's icon bar: with the pointer on the History button, the icons near it grow and push the others along.
-#[test]
-fn the_foot_dock_magnifies_under_the_pointer() {
-    use slint::platform::WindowEvent;
-    let app = window(1, 900, 560, false, 2, false);
-    app.set_dl_active(1);
-    app.set_dl_fraction(0.4);
-    save_png("foot-dock-rest", &app);
-    let (x0, y) = (app.get_layout_facts().side_right, 560.0 - 20.0);
-    let _ = x0;
-    // The History button's centre at rest: 8 + 36 + 2 + 18.
-    app.window().dispatch_event(WindowEvent::PointerMoved {
-        position: slint::LogicalPosition::new(64.0, y),
-    });
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    slint::platform::update_timers_and_animations();
-    save_png("foot-dock-hover", &app);
-}
-
 /// Pick 16A: the permission drawer opens at the sidebar's edge and pushes the page over by its width, in every look
 /// and at the sizes that still have room for a page; shut, it takes no room.
 #[test]

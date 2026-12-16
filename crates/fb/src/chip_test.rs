@@ -101,9 +101,11 @@ impl Sidebar {
             let o = (y * W as usize + x) * 4;
             [px[o], px[o + 1], px[o + 2]]
         };
-        let ground = at(H as usize - 120);
+        // The rail's foot is the dock's column (9.16D), taller than the row: look above it.
+        let under = if self.app.get_collapsed() { 240 } else { 120 };
+        let ground = at(H as usize - under);
         let mut run = 0;
-        for y in 0..H as usize - 100 {
+        for y in 0..H as usize - under.max(100) {
             let p = at(y);
             if (0..3).any(|c| p[c].abs_diff(ground[c]) > 6) {
                 run += 1;

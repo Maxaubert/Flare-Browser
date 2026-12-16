@@ -526,6 +526,8 @@ export component AppWindow inherits Window {
     // click.
     out property <length> tools-ext-x: tools.first-btn-x;
     out property <length> tools-right: tools.last-btn-right;
+    // The dock's buttons (x, y, size each), for the frame tests.
+    out property <[length]> dock-boxes: side.dock-boxes;
     out property <length> cog-x: side.cog-x;
     out property <length> cog-y: side.cog-y;
     out property <length> cog-w: side.cog-w;
@@ -960,6 +962,12 @@ export component AppWindow inherits Window {
                     dl-fraction: root.dl-fraction;
                     dl-done: root.dl-done;
                     history => { root.foot-history(); }
+                    history-open: root.history-open;
+                    shield-open: root.shield-open;
+                    term-open: root.term-open;
+                    term-key: root.term-key-label;
+                    shield => { root.shield-clicked(); }
+                    terminal => { root.terminal-clicked(); }
                     downloads => { root.foot-downloads(); }
                     perm-chip: root.perm-chip;
                     perm-tone: root.perm-tone;

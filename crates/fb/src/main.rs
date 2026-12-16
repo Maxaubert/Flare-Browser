@@ -81,6 +81,8 @@ mod tab_slide;
 mod chip_test;
 mod click_guard;
 #[cfg(test)]
+mod foot_dock_test;
+#[cfg(test)]
 mod layout_test;
 mod look_demo;
 #[cfg(test)]
@@ -561,7 +563,7 @@ const TIP_GAP: f32 = 8.0;
 const TIP_EDGE: f32 = 6.0;
 
 /// Where a tooltip's bubble `(bw, bh)` goes for the box it belongs to `(x, y, w, h)` in a window `(ww, wh)` (all
-/// logical px). A box in the sidebar `(side_w, top)` (its column, under the top row) has it at its right, level with
+/// logical px). A box in the sidebar `(side_w, top)` (its column, under the top row; not the foot's dock row) has it at its right, level with
 /// its middle (Max, 2026-12-13: a sidebar button's tooltip sat under it, against the window's foot). Any other has
 /// it centred below, above when there is no room below. Always inside the window.
 fn tip_place(
@@ -572,7 +574,11 @@ fn tip_place(
 ) -> (f32, f32, tip_look::Edge) {
     let across = |v: f32| v.clamp(TIP_EDGE, (ww - bw - TIP_EDGE).max(TIP_EDGE));
     let down = |v: f32| v.clamp(TIP_EDGE, (wh - bh - TIP_EDGE).max(TIP_EDGE));
-    if x + w <= side_w && y >= top {
+    // The expanded sidebar's dock (9.16D) is a row at the window's foot: beside a button would cover its neighbours,
+    // so its tooltips go the other way (above, there is no room below).
+    // (Its box is told apart by its shape: 14 px taller than wide, `FootDock::point`.)
+    let dock = side_w > 100.0 && w <= 46.0 && (h - w - 14.0).abs() < 0.5 && y + h > wh - 30.0;
+    if x + w <= side_w && y >= top && !dock {
         return (
             across(x + w + TIP_GAP),
             down(y + h / 2.0 - bh / 2.0),
@@ -5951,6 +5957,9 @@ mod tests {
         assert_eq!(at((500.0, 10.0, 26.0, 26.0)), (473.0, 44.0));
         assert_eq!(at((980.0, 10.0, 20.0, 26.0)), (914.0, 44.0));
         assert_eq!(at((600.0, 680.0, 20.0, 18.0)), (570.0, 648.0));
+        // A button of the dock's row: above it, centred, not over its neighbours.
+        assert_eq!(edge((60.0, 644.0, 30.0, 44.0)), tip_look::Edge::Bottom);
+        assert_eq!(at((60.0, 644.0, 30.0, 44.0)), (35.0, 612.0));
         // A sidebar button: at its right, level with its middle, and never against the window's foot.
         assert_eq!(at((8.0, 600.0, 32.0, 30.0)), (48.0, 603.0));
         assert_eq!(at((8.0, 672.0, 32.0, 30.0)), (48.0, 670.0));

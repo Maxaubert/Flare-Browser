@@ -226,104 +226,80 @@ component FootRow inherits Rectangle {
     }
 }
 
-// One item of the foot's icon bar (pick 9.16B): an icon on a button that is `size` wide, the icon `glyph` big (the dock's
-// magnifying, 9.16D, sets both from the pointer's place: the renderer cannot scale an element, but it can draw a
-// path at another size). Downloads shows its progress as a ring round the icon (`ring` 0: none, below 0: a check).
-component DockItem inherits Rectangle {
+// One button of the foot's dock (pick 9.16D): drawn only, the dock takes the pointer. The icon is 55 % of the button
+// and a vector path, so it stays crisp at every size. Downloads shows its progress as a ring round the icon
+// (`ring-mode` 1) and a ring with a check when a download ended well and nobody looked (2).
+component DockButton inherits Rectangle {
     in property <string> path;
     in property <string> label;
-    in property <string> tip-text;
     in property <bool> active;
-    in property <length> glyph: 14px;
-    // Downloads under way: 1 a ring that fills to `ring-f`; 2 a download ended well, nobody looked: a check in a circle.
     in property <int> ring-mode: 0;
     in property <float> ring-f: 0.25;
-    callback clicked();
-    callback menu(length, length, length, length);
-    callback tip(string, length, length, length, length);
-    // The pointer's place in the window, said at each move (the dock turns it into its own: the item under the pointer
-    // changes size, so its own local x would shift under a still pointer).
-    callback moved(length);
-    out property <bool> over: ta.has-hover;
-    height: 30px;
-    border-radius: Theme.radius-row;
-    background: root.active ? Theme.text.with-alpha(0.09) : ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
-    animate width { duration: Motion.d(60ms); easing: ease-out; }
+    callback activate();
+    property <length> glyph: self.ring-mode == 2 ? self.width * 0.45 : self.width * 0.55;
+    height: self.width;
+    border-radius: 9px;
+    background: root.active ? Theme.accent.with-alpha(0.22) : Theme.wash-14;
     accessible-role: button;
     accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
+    accessible-action-default => { root.activate(); }
     Path {
-        x: (parent.width - root.glyph) / 2 - self.stroke-width / 2;
-        y: (parent.height - root.glyph) / 2 - self.stroke-width / 2;
+        x: (root.width - root.glyph) / 2 - self.stroke-width / 2;
+        y: (root.height - root.glyph) / 2 - self.stroke-width / 2;
         width: root.glyph + self.stroke-width;
         height: root.glyph + self.stroke-width;
         viewbox-width: 24;
         viewbox-height: 24;
-        commands: root.path;
+        commands: root.ring-mode == 2 ? Glyphs.check : root.path;
         fill: transparent;
-        stroke: ta.has-hover || root.active ? Theme.text : Theme.icon;
-        stroke-width: 1.7 * root.glyph / 24;
+        stroke: root.active ? Theme.accent-ink : Theme.text;
+        stroke-width: 2.1 * root.glyph / 24;
         stroke-line-cap: round;
         stroke-line-join: round;
-        animate width, height, x, y { duration: Motion.d(60ms); easing: ease-out; }
     }
-    if root.ring-mode == 1: Rectangle {
-        x: (parent.width - (root.glyph + 8px)) / 2;
-        y: (parent.height - (root.glyph + 8px)) / 2;
-        width: root.glyph + 8px;
-        height: root.glyph + 8px;
+    property <length> ring-d: root.width * 0.82;
+    if root.ring-mode != 0: Rectangle {
+        x: (root.width - root.ring-d) / 2;
+        y: (root.height - root.ring-d) / 2;
+        width: root.ring-d;
+        height: root.ring-d;
         border-radius: self.width / 2;
         border-width: 1.6px;
-        border-color: Theme.wash-1f;
+        border-color: root.ring-mode == 2 ? Theme.accent : Theme.wash-1f;
     }
     if root.ring-mode == 1: Path {
-        x: (parent.width - (root.glyph + 8px)) / 2;
-        y: (parent.height - (root.glyph + 8px)) / 2;
-        width: root.glyph + 8px;
-        height: root.glyph + 8px;
+        x: (root.width - root.ring-d) / 2;
+        y: (root.height - root.ring-d) / 2;
+        width: root.ring-d;
+        height: root.ring-d;
         viewbox-width: 26;
         viewbox-height: 26;
-        commands: "M 13 2 A 11 11 0 " + (root.ring-f > 0.5 ? "1" : "0") + " 1 " + (13 + 11 * sin(root.ring-f * 360deg)) + " " + (13 - 11 * cos(root.ring-f * 360deg));
+        commands: "M 13 1 A 12 12 0 " + (root.ring-f > 0.5 ? "1" : "0") + " 1 " + (13 + 12 * sin(root.ring-f * 360deg)) + " " + (13 - 12 * cos(root.ring-f * 360deg));
         fill: transparent;
         stroke: Theme.accent;
         stroke-width: 1.6px;
         stroke-line-cap: round;
     }
-    if root.ring-mode == 2: Rectangle {
-        x: (parent.width - (root.glyph + 6px)) / 2;
-        y: (parent.height - (root.glyph + 6px)) / 2;
-        width: root.glyph + 6px;
-        height: root.glyph + 6px;
-        border-radius: self.width / 2;
-        border-width: 1.5px;
-        border-color: Theme.accent;
-    }
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-        pointer-event(e) => {
-            // (A TouchArea's `moved` is called only while it is pressed; a hover move comes as this event.)
-            if (e.kind == PointerEventKind.move) { root.moved(self.absolute-position.x + self.mouse-x); }
-            if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
-                root.menu(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
-            }
-        }
-        changed has-hover => {
-            if (self.has-hover) {
-                root.tip(root.tip-text, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
-            } else {
-                root.tip("", 0px, 0px, 0px, 0px);
-            }
-        }
-    }
 }
 
-// The foot's icon bar (picks 9.16B and 9.16D): Settings, History, Downloads, Collapse in one row, each with a tip, a ring
-// on Downloads for how far the files are, and the dock's magnify: the icons near the pointer grow (up to 8 px) and push
-// their neighbours along.
+// The foot's floating dock (pick 9.16D, "Floating dock that magnifies"): Settings, History, Downloads, Ad blocking,
+// Terminal, Collapse on a rounded panel; a row, or a column in the collapsed rail. A button is 30 px and grows toward
+// 44 px: 30 + 14 * exp(-x*x / (2*30*30)), x the pointer's distance along the dock to the button's middle. The panel
+// and the neighbours reflow. One pointer area takes the whole foot (a button that grows never moves the thing that
+// listens), and the sizes are a plain function of the pointer: first from the rest middles, then once more from the
+// middles those sizes give, which lands where the mockup's own reflow does. `amount` eases the growth in and out.
+//
+// The dock under the pointer (about 247 px long) must fit its room: the sidebar's 224 px for the row, and the same
+// for the column, so a short window keeps its tabs and the permission chip stays clear. The padding goes from 7 to 3
+// and the gaps from 4 to 2 first, then every button gives up a little (the peak is then about 42.5 px).
 component FootDock inherits Rectangle {
+    in property <bool> vertical;
     in property <bool> settings-open;
+    in property <bool> history-open;
     in property <bool> downloads-open;
+    in property <bool> shield-open;
+    in property <bool> term-open;
+    in property <string> term-key;
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
     in property <bool> dl-done;
@@ -331,87 +307,230 @@ component FootDock inherits Rectangle {
     callback settings-menu(length, length, length, length);
     callback history();
     callback downloads();
+    callback shield();
+    callback terminal();
     callback toggle();
     callback tip(string, length, length, length, length);
     // Settings' box in the window (the e2e's click, the menu).
-    out property <length> box-x: s.absolute-position.x;
-    out property <length> box-y: s.absolute-position.y;
-    out property <length> box-w: s.width;
-    out property <length> box-h: s.height;
-    property <length> base: 36px;
-    property <length> gap: 2px;
-    // The pointer along the bar, in the window's pixels less the bar's own place: from the window, not from the item under
-    // it (that one grows, and its local x would move under a still pointer and make the bar shake). -1000 px: not over.
-    property <length> at: -1000px;
-    property <length> p: (s.over || h.over || d.over || c.over) ? root.at : -1000px;
-    // The dock's curve (9.16D): the item under the pointer takes the whole peak, its neighbours 0.55 and 0.25 of it, the
-    // next ones nothing; between two items it slides along that line, so a move of the pointer never jumps.
-    pure function mag(i: int, p: length) -> float {
-        // The pointer's place as an item number (an item's middle is its whole number).
-        let f = (p - 8px) / (36px + 2px) - 0.5;
-        let dist = abs(i - f);
-        return dist <= 1.0 ? 1.0 - 0.45 * dist : dist <= 2.0 ? 0.55 - 0.30 * (dist - 1.0) : dist <= 3.0 ? 0.25 * (3.0 - dist) : 0.0;
+    out property <length> box-x: b0.absolute-position.x;
+    out property <length> box-y: b0.absolute-position.y;
+    out property <length> box-w: b0.width;
+    out property <length> box-h: b0.height;
+    // Every button's x, y and size in the window, in order (the frame tests).
+    out property <[length]> boxes: [
+        b0.absolute-position.x, b0.absolute-position.y, b0.width, b1.absolute-position.x, b1.absolute-position.y, b1.width,
+        b2.absolute-position.x, b2.absolute-position.y, b2.width, b3.absolute-position.x, b3.absolute-position.y, b3.width,
+        b4.absolute-position.x, b4.absolute-position.y, b4.width, b5.absolute-position.x, b5.absolute-position.y, b5.width,
+    ];
+
+    property <bool> hovered: ta.has-hover;
+    property <float> amount: root.hovered ? 1.0 : 0.0;
+    animate amount { duration: Motion.d(150ms); easing: ease-out; }
+    // The pointer along the dock: from the middle of the sidebar (a row) or from the dock's lower edge (a column). It
+    // keeps its last value when the pointer leaves, so the buttons shrink where they are.
+    property <length> at;
+    // The button under the pointer (-1: none).
+    property <int> over: -1;
+
+    height: root.vertical ? 228px : 54px;
+
+    // Where the first button starts on that axis when the buttons and gaps are `total` long.
+    pure function off(total: length) -> length {
+        return root.vertical ? -8px - total : -total / 2;
     }
-    // Whole pixels only (the renderer snaps a fraction anyway, and the steps keep the edges crisp).
-    pure function grow(i: int, p: length, peak: length) -> length {
-        return round(peak / 1px * root.mag(i, p)) * 1px;
+    pure function size(middle: length) -> length {
+        let x = (middle - root.at) / 1px;
+        return 30px + 14px * root.amount * exp(-x * x / 1800);
     }
-    property <float> ring-f: root.dl-fraction < 0 ? 0.25 : max(0.03, min(0.999, root.dl-fraction));
-    animate ring-f { duration: Motion.d(150ms); easing: ease-out; }
-    height: 34px;
-    s := DockItem {
-        moved(x) => { root.at = x - root.absolute-position.x; }
-        x: 8px;
-        y: 2px;
-        width: root.base + root.grow(0, root.p, 12px);
-        glyph: 14px + root.grow(0, root.p, 8px);
+    property <[length]> first: [
+        root.size(root.off(200px) + 15px), root.size(root.off(200px) + 49px), root.size(root.off(200px) + 83px),
+        root.size(root.off(200px) + 117px), root.size(root.off(200px) + 151px), root.size(root.off(200px) + 185px),
+    ];
+    property <length> f-all: root.first[0] + root.first[1] + root.first[2] + root.first[3] + root.first[4] + root.first[5] + 20px;
+    property <length> f-off: root.off(root.f-all);
+    property <[length]> grown: [
+        root.size(root.f-off + root.first[0] / 2),
+        root.size(root.f-off + root.first[0] + 4px + root.first[1] / 2),
+        root.size(root.f-off + root.first[0] + root.first[1] + 8px + root.first[2] / 2),
+        root.size(root.f-off + root.first[0] + root.first[1] + root.first[2] + 12px + root.first[3] / 2),
+        root.size(root.f-off + root.first[0] + root.first[1] + root.first[2] + root.first[3] + 16px + root.first[4] / 2),
+        root.size(root.f-off + root.first[0] + root.first[1] + root.first[2] + root.first[3] + root.first[4] + 20px + root.first[5] / 2),
+    ];
+    property <length> g-sum: root.grown[0] + root.grown[1] + root.grown[2] + root.grown[3] + root.grown[4] + root.grown[5];
+    // The room along the dock: the column's own height over its 4 px foot; the row's is the full sidebar's, also while
+    // it slides (it is then cut at the sidebar's edge, not squeezed).
+    property <length> room: root.vertical ? 224px : max(root.width, 224px) - 2px;
+    property <length> excess: max(0px, root.g-sum + 36px - root.room);
+    property <length> pad: 7px - min(4px, root.excess / 2);
+    property <length> gap: 4px - min(2px, max(0px, root.excess - 8px) / 5);
+    property <float> fit: 1.0 - max(0px, root.excess - 18px) / max(1px, root.g-sum);
+    property <[length]> w: [
+        Px.snap(root.grown[0] * root.fit), Px.snap(root.grown[1] * root.fit), Px.snap(root.grown[2] * root.fit),
+        Px.snap(root.grown[3] * root.fit), Px.snap(root.grown[4] * root.fit), Px.snap(root.grown[5] * root.fit),
+    ];
+    // How far each button starts from the first one.
+    property <[length]> pre: [
+        0px,
+        root.w[0] + root.gap,
+        root.w[0] + root.w[1] + 2 * root.gap,
+        root.w[0] + root.w[1] + root.w[2] + 3 * root.gap,
+        root.w[0] + root.w[1] + root.w[2] + root.w[3] + 4 * root.gap,
+        root.w[0] + root.w[1] + root.w[2] + root.w[3] + root.w[4] + 5 * root.gap,
+    ];
+    property <length> long: root.pre[5] + root.w[5] + 2 * root.pad + 2px;
+    property <length> panel-w: root.vertical ? 42px : root.long;
+    property <length> panel-h: root.vertical ? root.long : 44px;
+    property <length> panel-x: Px.snap(max(1px, (root.width - root.panel-w) / 2));
+    property <length> panel-y: root.vertical ? Px.snap(root.height - 4px - root.panel-h) : 6px;
+    pure function bx(i: int) -> length {
+        return root.vertical ? Px.snap((root.width - root.w[i]) / 2) : Px.snap(root.panel-x + 1px + root.pad + root.pre[i]);
+    }
+    // A row's buttons stand on one line and grow up out of the panel.
+    pure function by(i: int) -> length {
+        return root.vertical ? Px.snap(root.panel-y + 1px + root.pad + root.pre[i]) : Px.snap(root.panel-y + 38px - root.w[i]);
+    }
+    pure function inside(i: int, x: length, y: length) -> bool {
+        return x >= root.bx(i) && x < root.bx(i) + root.w[i] && y >= root.by(i) && y < root.by(i) + root.w[i];
+    }
+    pure function hit(x: length, y: length) -> int {
+        return root.inside(0, x, y) ? 0 : root.inside(1, x, y) ? 1 : root.inside(2, x, y) ? 2
+            : root.inside(3, x, y) ? 3 : root.inside(4, x, y) ? 4 : root.inside(5, x, y) ? 5 : -1;
+    }
+    pure function tip-of(i: int) -> string {
+        return i == 0 ? "Settings (Ctrl+,)" : i == 1 ? "History and bookmarks (Ctrl+H)" : i == 2 ? "Downloads (Ctrl+J)"
+            : i == 3 ? "Ad blocking" : i == 4 ? "Terminal (" + root.term-key + ")" : root.vertical ? "Expand sidebar" : "Collapse sidebar";
+    }
+    function run(i: int) {
+        if (i == 0) { root.settings(); }
+        else if (i == 1) { root.history(); }
+        else if (i == 2) { root.downloads(); }
+        else if (i == 3) { root.shield(); }
+        else if (i == 4) { root.terminal(); }
+        else if (i == 5) { root.toggle(); }
+    }
+    function point(x: length, y: length) {
+        root.at = root.vertical ? y - (root.height - 4px) : x - root.width / 2;
+        let i = root.hit(x, y);
+        if (i != root.over) {
+            root.over = i;
+            if (i < 0) {
+                root.tip("", 0px, 0px, 0px, 0px);
+            } else {
+                // The tooltip stands by the button's rest size: in the row above the size it grows to, in the rail beside.
+                let room = root.vertical ? 0px : 14px;
+                root.tip(root.tip-of(i), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i) - room,
+                    root.w[i], root.w[i] + room);
+            }
+        }
+    }
+    function press(x: length, y: length, right: bool) {
+        root.tip("", 0px, 0px, 0px, 0px);
+        if (right && root.hit(x, y) == 0) {
+            root.settings-menu(b0.absolute-position.x, b0.absolute-position.y, b0.width, b0.height);
+        }
+    }
+    function click(x: length, y: length, from-x: length, from-y: length) {
+        let i = root.hit(x, y);
+        // A press on one button let go on another does nothing.
+        if (i >= 0 && i == root.hit(from-x, from-y)) { root.run(i); }
+    }
+    changed hovered => {
+        if (!root.hovered) {
+            root.over = -1;
+            root.tip("", 0px, 0px, 0px, 0px);
+        }
+    }
+
+    // The panel's shadow (the mockup's 0 8px 20px): the software renderer draws no drop shadow, so three faint layers
+    // step down under it.
+    for a[i] in [0.09, 0.06, 0.03]: Rectangle {
+        x: root.panel-x;
+        y: root.panel-y + (i + 1) * 2px;
+        width: root.panel-w;
+        height: root.panel-h;
+        border-radius: 14px;
+        background: black.with-alpha(a);
+    }
+    // Turned from a row to a column (or back): the old pointer place means nothing there.
+    changed vertical => {
+        root.at = 10000px;
+        root.over = -1;
+    }
+    Rectangle {
+        x: root.panel-x;
+        y: root.panel-y;
+        width: root.panel-w;
+        height: root.panel-h;
+        border-radius: 14px;
+        background: Theme.side-flat;
+        border-width: 1px;
+        border-color: Theme.wash-14;
+    }
+    b0 := DockButton {
+        x: root.bx(0);
+        y: root.by(0);
+        width: root.w[0];
         path: Glyphs.cog;
         label: "Settings";
-        tip-text: "Settings (Ctrl+,)";
-        active: root.settings-open;
-        clicked => { root.settings(); }
-        menu(x, y, w, h) => { root.settings-menu(x, y, w, h); }
-        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        active: root.settings-open && !root.shield-open;
+        activate => { root.run(0); }
     }
-    h := DockItem {
-        moved(x) => { root.at = x - root.absolute-position.x; }
-        x: s.x + s.width + root.gap;
-        y: 2px;
-        width: root.base + root.grow(1, root.p, 12px);
-        glyph: 14px + root.grow(1, root.p, 8px);
+    b1 := DockButton {
+        x: root.bx(1);
+        y: root.by(1);
+        width: root.w[1];
         path: Glyphs.clock;
         label: "History";
-        tip-text: "History and bookmarks (Ctrl+H)";
-        clicked => { root.history(); }
-        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        active: root.history-open;
+        activate => { root.run(1); }
     }
-    d := DockItem {
-        moved(x) => { root.at = x - root.absolute-position.x; }
-        x: h.x + h.width + root.gap;
-        y: 2px;
-        width: root.base + root.grow(2, root.p, 12px);
-        glyph: 14px + root.grow(2, root.p, 8px);
+    b2 := DockButton {
+        x: root.bx(2);
+        y: root.by(2);
+        width: root.w[2];
         path: Glyphs.download;
         label: "Downloads";
-        tip-text: "Downloads (Ctrl+J)";
         active: root.downloads-open;
         ring-mode: root.dl-active > 0 ? 1 : root.dl-done ? 2 : 0;
-        ring-f: root.ring-f;
-        clicked => { root.downloads(); }
-        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        ring-f: root.dl-fraction < 0 ? 0.25 : max(0.03, min(0.999, root.dl-fraction));
+        animate ring-f { duration: Motion.d(150ms); easing: ease-out; }
+        activate => { root.run(2); }
     }
-    // Collapse (mockup 9.16B shows it as the bar's fourth icon; it is also in the top row, 17E).
-    c := DockItem {
-        moved(x) => { root.at = x - root.absolute-position.x; }
-        x: d.x + d.width + root.gap;
-        y: 2px;
-        width: root.base + root.grow(3, root.p, 12px);
-        glyph: 14px + root.grow(3, root.p, 8px);
+    b3 := DockButton {
+        x: root.bx(3);
+        y: root.by(3);
+        width: root.w[3];
+        path: Glyphs.shield;
+        label: "Ad blocking";
+        active: root.shield-open;
+        activate => { root.run(3); }
+    }
+    b4 := DockButton {
+        x: root.bx(4);
+        y: root.by(4);
+        width: root.w[4];
+        path: Glyphs.terminal;
+        label: "Terminal";
+        active: root.term-open;
+        accessible-checkable: true;
+        accessible-checked: root.term-open;
+        activate => { root.run(4); }
+    }
+    b5 := DockButton {
+        x: root.bx(5);
+        y: root.by(5);
+        width: root.w[5];
         path: Glyphs.sidebar;
-        label: "Collapse sidebar";
-        tip-text: "Collapse sidebar";
-        clicked => { root.toggle(); }
-        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        label: root.vertical ? "Expand sidebar" : "Collapse sidebar";
+        activate => { root.run(5); }
+    }
+    ta := TouchArea {
+        clicked => { root.click(self.mouse-x, self.mouse-y, self.pressed-x, self.pressed-y); }
+        pointer-event(e) => {
+            // (A TouchArea's `moved` is called only while it is pressed; a hover move comes as this event.)
+            if (e.kind == PointerEventKind.move) { root.point(self.mouse-x, self.mouse-y); }
+            if (e.kind == PointerEventKind.down) { root.press(self.mouse-x, self.mouse-y, e.button == PointerEventButton.right); }
+        }
     }
 }
 
@@ -575,7 +694,7 @@ export component Sidebar inherits Rectangle {
     // Tab row motion (G1): the rows that are not in the list now, and how far the list's end is from its slots.
     in property <[GhostRow]> ghosts;
     in property <length> tab-tail: 0px;
-    // The new look's picks (a window look other than Classic): the tab rows' tint and hover card, the foot's icon bar.
+    // The new look's picks (a window look other than Classic): the tab rows' tint and hover card, the foot's dock.
     in property <bool> tinted: false;
     // The height of the draggable top. Zero when the window's top row runs across the window above the sidebar (17E).
     in property <length> top-h: Theme.bar-height;
@@ -597,7 +716,15 @@ export component Sidebar inherits Rectangle {
     in property <bool> settings-open;
     callback settings();
     callback settings-menu(length, length, length, length);
-    // The foot's other buttons (9.16B): History, and the Downloads list with the progress of the files.
+    // The dock's other buttons (9.16D): History, Downloads with the progress of the files, Ad blocking and the
+    // terminal. `history-open`: the History tab is in front.
+    in property <bool> history-open;
+    in property <bool> shield-open;
+    in property <bool> term-open;
+    in property <string> term-key;
+    callback shield();
+    callback terminal();
+    out property <[length]> dock-boxes: dock.boxes;
     in property <bool> downloads-open;
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
@@ -610,8 +737,8 @@ export component Sidebar inherits Rectangle {
     in property <bool> perm-stop;
     in property <bool> perm-in-use;
     callback perm-stop-clicked();
-    // The icon bar of the new look (expanded); collapsed, the same four are a column of icons.
-    property <bool> dock-mode: root.tinted && !root.collapsed;
+    // The new look's foot is the dock (9.16D); Classic keeps its two rows.
+    property <bool> dock-mode: root.tinted;
     out property <length> cog-x: root.dock-mode ? dock.box-x : settings-row.box-x;
     out property <length> cog-y: root.dock-mode ? dock.box-y : settings-row.box-y;
     out property <length> cog-w: root.dock-mode ? dock.box-w : settings-row.box-w;
@@ -842,8 +969,8 @@ export component Sidebar inherits Rectangle {
                 }
             }
         }
-        // The foot: Settings, and under it Collapse or Expand. The new look's foot is the icon bar (9.16B) with the dock's
-        // magnify (9.16D); collapsed, its four buttons are a column.
+        // The foot: the new look's floating dock (9.16D), a column in the collapsed rail; Classic keeps Settings and
+        // Collapse rows.
         foot := VerticalLayout {
             padding-top: 2px;
             padding-bottom: 4px;
@@ -867,31 +994,11 @@ export component Sidebar inherits Rectangle {
                 menu(x, y, w, h) => { root.settings-menu(x, y, w, h); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
-            FootRow {
-                shown: root.tinted && root.collapsed;
-                collapsed: root.collapsed;
-                path: Glyphs.clock;
-                label: "History";
-                tip-text: "History and bookmarks (Ctrl+H)";
-                clicked => { root.history(); }
-                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-            }
-            FootRow {
-                shown: root.tinted && root.collapsed;
-                collapsed: root.collapsed;
-                path: Glyphs.download;
-                label: "Downloads";
-                tip-text: "Downloads (Ctrl+J)";
-                active: root.downloads-open;
-                clicked => { root.downloads(); }
-                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-            }
-            // The new look's Collapse button is in the top row beside Back, Forward and Reload (mockup 17E); only the
-            // Classic arrangement keeps it here.
+            // Classic only: the new look has Collapse in its dock (and in the top row, mockup 17E).
             FootRow {
                 shown: !root.tinted;
                 collapsed: root.collapsed;
-                path: root.tinted ? Glyphs.sidebar : root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
+                path: root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
                 label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
                 tip-text: self.label;
                 clicked => { root.toggle(); }
@@ -899,9 +1006,14 @@ export component Sidebar inherits Rectangle {
             }
             dock := FootDock {
                 visible: root.dock-mode;
-                height: root.dock-mode ? 34px : 0px;
+                height: root.dock-mode ? (root.collapsed ? 228px : 54px) : 0px;
+                vertical: root.collapsed;
                 settings-open: root.settings-open;
+                history-open: root.history-open;
                 downloads-open: root.downloads-open;
+                shield-open: root.shield-open;
+                term-open: root.term-open;
+                term-key: root.term-key;
                 dl-active: root.dl-active;
                 dl-fraction: root.dl-fraction;
                 dl-done: root.dl-done;
@@ -909,6 +1021,8 @@ export component Sidebar inherits Rectangle {
                 settings-menu(x, y, w, h) => { root.settings-menu(x, y, w, h); }
                 history => { root.history(); }
                 downloads => { root.downloads(); }
+                shield => { root.shield(); }
+                terminal => { root.terminal(); }
                 toggle => { root.toggle(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
