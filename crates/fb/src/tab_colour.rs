@@ -547,11 +547,10 @@ mod tests {
             ("light", Palette::light(), false),
             ("cream", Palette::cream(), false),
             ("noctua", Palette::noctua(), true),
-            ("glass", Palette::glass(), true),
         ]
     }
 
-    /// Many colours (the colour wheel at several saturations and lights, the greys, the extremes) in the six themes at
+    /// Many colours (the colour wheel at several saturations and lights, the greys, the extremes) in the five themes at
     /// every strength: the text reads at 4.5 to 1 (or as well as the bare sidebar does) on every wash, and the hovered
     /// and front washes show more than the resting one.
     #[test]

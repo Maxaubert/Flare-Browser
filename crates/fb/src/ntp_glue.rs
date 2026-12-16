@@ -164,7 +164,6 @@ impl Ctl {
             Appearance::Light => "light",
             Appearance::Cream => "cream",
             Appearance::Noctua => "noctua",
-            Appearance::Glass => "liquid",
         };
         json!({
             "name": name,

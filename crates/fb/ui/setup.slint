@@ -1194,7 +1194,7 @@ export component SetupPage inherits Rectangle {
             { name: "THEME", value: SettingsSections.appearance-labels[root.appearance], dot: Colors.transparent },
             { name: "ACCENT", value: Appear.accent-pick >= 0 ? Appear.accent-names[Appear.accent-pick] : Appear.accent-set ? "Your own colour" : "The theme's own", dot: Theme.accent },
             { name: "LAYOUT", value: SettingsSections.window-look-labels[root.window-look], dot: Colors.transparent },
-            { name: "MATERIAL", value: Appear.material == 1 ? "Mica" : Appear.material == 2 ? "Glass tint" : "Plain", dot: Colors.transparent },
+            { name: "MATERIAL", value: Appear.material == 1 ? "Mica" : "Plain", dot: Colors.transparent },
         ]: Rev {
             on: root.step == 4;
             delay: 10ms + i * 10ms;

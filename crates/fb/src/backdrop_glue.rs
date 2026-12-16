@@ -25,8 +25,6 @@ pub const BLUR_WAIT: Duration = Duration::from_millis(900);
 pub struct BackdropUi {
     pub prefs: BackdropPrefs,
     pub(crate) settings_file: PathBuf,
-    /// The Liquid glass style and strength (`glass_style.rs`).
-    pub glass_prefs: crate::glass_style::GlassPrefs,
     /// A failed save, said under the card in red.
     pub note: Option<String>,
     /// The blurred still: the still's count and its picture (None: it could not be made; the sharp one shows).
@@ -37,17 +35,12 @@ pub struct BackdropUi {
     decoding: Option<u64>,
     /// How many blurs were made and handed to the window (e2e).
     pub made: u64,
-    /// The Liquid glass look is on: the bars take the blurred still ([`Backdrop::for_glass`]).
-    pub glass: bool,
 }
 
 impl BackdropUi {
     pub fn new(profile: &std::path::Path) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
-        let glass_prefs = crate::glass_style::read(&settings_file);
-        crate::glass_style::set(glass_prefs);
         Self {
-            glass_prefs,
             prefs: backdrop_prefs::read(&settings_file),
             settings_file,
             note: None,
@@ -55,18 +48,17 @@ impl BackdropUi {
             pending: None,
             decoding: None,
             made: 0,
-            glass: false,
         }
     }
 
-    /// What the centered address bar draws now (the saved row, as the look has it).
+    /// What the centered address bar draws now (the saved row).
     pub fn search(&self) -> Backdrop {
-        self.prefs.search.for_glass(self.glass)
+        self.prefs.search
     }
 
     /// What the quick message bar draws now.
     pub fn quick(&self) -> Backdrop {
-        self.prefs.quick.for_glass(self.glass)
+        self.prefs.quick
     }
 
     /// No still: the blurred one goes too (a blur still running is dropped when it comes).
@@ -132,8 +124,6 @@ impl Ctl {
         app.set_search_backdrop(self.backdrop.search().index());
         app.set_quick_backdrop(self.backdrop.quick().index());
         app.set_backdrop_note(self.backdrop.note.clone().unwrap_or_default().into());
-        app.set_glass_style(self.backdrop.glass_prefs.style.index());
-        app.set_glass_strength(self.backdrop.glass_prefs.strength as f32);
     }
 
     /// The still shown now should be blurred: a bar set to Blur or Both is open (or fading): the centered address bar

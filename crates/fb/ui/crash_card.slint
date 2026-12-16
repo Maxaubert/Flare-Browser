@@ -1,7 +1,7 @@
 // The restore card after a crash (look pick window.p, 15.8E): "closed unexpectedly", how many tabs were open, a row
 // of colour dots (one per saved tab) and two answers. It is a window of its own (`crash_window.rs`), made and shown as
 // the centered bar's and the downloads popup's are: its Slint snapshot on a layered window over the page area, faded
-// in by the app within 120 ms. Every colour is a `Theme` token, so Light, Dark and Glass all work. No blur, no shadow.
+// in by the app within 120 ms. Every colour is a `Theme` token, so Light and Dark both work. No blur, no shadow.
 import { Theme, Px, Motion } from "theme.slint";
 
 component CardButton inherits Rectangle {

@@ -87,7 +87,7 @@ mod tests {
             "the fade is STEPS palettes and then the timer is idle"
         );
 
-        // Each theme: the cost of one full frame (glass's translucent layers are the likely dear one).
+        // Each theme: the cost of one full frame.
         for a in Appearance::ALL {
             crate::look::apply_theme(&a.resolve().palette, a.resolve().dark, false);
             println!(

@@ -77,10 +77,9 @@ test('theme names are a closed list', () => {
 });
 
 test('ui settings are clamped and the name is cleaned', () => {
-  const u = C.cleanUi({ name: '  <b>Max</b>\u0000  Aubert-Berg  ', clockSize: 'xl', glass: 7, h24: 'yes', greeting: false });
+  const u = C.cleanUi({ name: '  <b>Max</b>\u0000  Aubert-Berg  ', clockSize: 'xl', h24: 'yes', greeting: false });
   assert.equal(u.name, 'bMaxb Aubert-Berg'.slice(0, 24));
   assert.equal(u.clockSize, 'm');
-  assert.equal(u.glass, 1);
   assert.equal(u.h24, false);
   assert.equal(u.greeting, false);
   assert.equal(C.cleanUi({ name: 'x'.repeat(100) }).name.length, 24);

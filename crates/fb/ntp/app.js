@@ -205,7 +205,7 @@
   /* ------------------------------------------------------------------- tiles ---------------------------------- */
   var tilesEl = $('tiles');
   function tileEl(t, i) {
-    var b = el('div', 'tile glass'); b.tabIndex = 0; b.setAttribute('role', 'link');
+    var b = el('div', 'tile frost'); b.tabIndex = 0; b.setAttribute('role', 'link');
     b.style.setProperty('--i', String(i));
     if (t.tint) b.style.setProperty('--tint', t.tint);
     b.dataset.url = t.url; b.dataset.kind = String(t.kind);
@@ -224,7 +224,7 @@
     return b;
   }
   function addTileEl() {
-    var b = el('div', 'tile glass add'); b.tabIndex = 0; b.setAttribute('role', 'button'); b.setAttribute('aria-label', 'Add a site');
+    var b = el('div', 'tile frost add'); b.tabIndex = 0; b.setAttribute('role', 'button'); b.setAttribute('aria-label', 'Add a site');
     var ic = el('div', 'ic'); ic.appendChild(el('b', null, '+')); b.appendChild(ic);
     var nm = el('div', 'nm', 'Add site'); b.appendChild(nm);
     var open = function () {
@@ -463,12 +463,12 @@
   }
   function next() { while (netBusy < 4 && netWait.length) netWait.shift()(); }
 
-  /* A notice from a widget (a price fell): a glass card at the foot of the page, 8 seconds, at most 3. */
+  /* A notice from a widget (a price fell): a card at the foot of the page, 8 seconds, at most 3. */
   var toastBox = null;
   function showToast(name, text) {
     if (!toastBox) { toastBox = el('div', 'toasts'); toastBox.setAttribute('role', 'status'); toastBox.setAttribute('aria-live', 'polite'); document.body.appendChild(toastBox); }
     while (toastBox.children.length >= 3) toastBox.removeChild(toastBox.firstChild);
-    var t = el('div', 'toast glass'); t.appendChild(el('b', null, String(name).slice(0, 40))); t.appendChild(el('span', null, String(text).slice(0, 140)));
+    var t = el('div', 'toast frost'); t.appendChild(el('b', null, String(name).slice(0, 40))); t.appendChild(el('span', null, String(text).slice(0, 140)));
     var x = el('button', 'tx', '\u00d7'); x.type = 'button'; x.setAttribute('aria-label', 'Dismiss'); x.addEventListener('click', function () { gone(); }); t.appendChild(x);
     toastBox.appendChild(t);
     function gone() { if (!t.parentNode) return; t.classList.add('out'); setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 300); }
@@ -497,7 +497,7 @@
     };
   }
   function mountWidget(it) {
-    var host = el('div', 'gi wcard glass loading'); host.dataset.id = it.id; host.dataset.kind = 'widget';
+    var host = el('div', 'gi wcard frost loading'); host.dataset.id = it.id; host.dataset.kind = 'widget';
     var c = { el: host, kind: 'widget', inst: null, wid: it.wid };
     var m = manifestOf(it.wid);
     host.appendChild(el('div', 'werr', m ? '' : 'This widget is not installed any more.'));
@@ -1031,7 +1031,7 @@
     if (thumbsDone !== S.wall.palette + '|' + S.theme.name + '|' + S.theme.tokens.accent || sw.length) setTimeout(drawThumbs, 60);
   }
   panel.addEventListener('pointermove', glow, { passive: true });
-  function glow(e) { var g = e.target.closest && e.target.closest('.glass'); if (!g) return; var r = g.getBoundingClientRect(); g.style.setProperty('--mx', (e.clientX - r.left) + 'px'); g.style.setProperty('--my', (e.clientY - r.top) + 'px'); }
+  function glow(e) { var g = e.target.closest && e.target.closest('.frost'); if (!g) return; var r = g.getBoundingClientRect(); g.style.setProperty('--mx', (e.clientX - r.left) + 'px'); g.style.setProperty('--my', (e.clientY - r.top) + 'px'); }
   document.addEventListener('pointermove', glow, { passive: true });
 
   /* ------------------------------------------------------------------ startup --------------------------------- */

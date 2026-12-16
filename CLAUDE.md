@@ -47,7 +47,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
 - Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
   `shell.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
-- Theme (look P2): `fb-theme/src/look.rs` has `Palette::dark/light` and `Appearance` (Light, Dark, System, Glass; glass draws dark until P7); `theme_glue.rs` saves it as `appearance` in `settings.json`, follows Windows (`ThemeChanged`) and calls `look::apply_theme` (all windows, DWM frames, a 150 ms cross-fade stepped in Rust) and `WebBackend::set_page_look`. Tooltips stay dark (`tip-*` tokens).
+- Theme (look P2): `fb-theme/src/look.rs` has `Palette::dark/light` and `Appearance` (Dark, OLED, Light, Cream, Noctua; Liquid glass is removed and a saved `glass` reads as Dark); `theme_glue.rs` saves it as `appearance` in `settings.json`, follows Windows (`ThemeChanged`) and calls `look::apply_theme` (all windows, DWM frames, a 150 ms cross-fade stepped in Rust) and `WebBackend::set_page_look`. Tooltips stay dark (`tip-*` tokens).
 - Look P3 (2026-12-15): the new controls are in `ui/controls.slint` (toggle, button face, slider, segmented, floating-label field), the settings accordion in `ui/accordion.slint`, its search match in `settings_find.rs`; `look_demo.rs` draws them headless (`FB_LOOK_SHOT_DIR` keeps PNGs).
 - Look P4 (2026-12-15, [docs/window-look.md](docs/window-look.md)): the setting `window_look` (Classic, Inset, Quiet Pro; `window_look.rs`, `fb_theme::look::WindowLook`) lays the window out (row across the window, pill, inset card, flat buttons); `layout_test.rs` checks the layout facts headless; the foot icon bar and row tint/card come with any look but Classic.
 - Site permissions (look pick 16A, [docs/permissions.md](docs/permissions.md)): `WebEvent::Permission` and `answer_permission` on `WebBackend`, the saved answers in `browser.db`, `crates/fb/src/permissions.rs`, `ui/permission.slint`.
@@ -57,7 +57,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Restore card after a crash (look pick window.p): `crash.rs` (`running.marker` in the profile, written at start, removed at
   a clean quit or log-off; not used under `--e2e`), `crash_glue.rs`, `ui/crash_card.slint`. After a bad end the start opens
   one blank tab with the card over it and saves nothing until Restore or Start fresh (copy to `session.crashed.json`).
-- Tab switch slide (look G2, 9.14C): `tab_slide.rs` (plan, guards, the pop-up over the page area; setting `tab_switch_effect`, on by default). The old tab's mid-size picture (`thumbs.rs` `mid`, same address and navigation, at most 10 s old) slides 25 % and fades in 150 ms; the new view does not move. Never under `--e2e`, reduced motion or an overlay; `take_switch` in `shell.rs` says when it may.
+- Tab switch slide (look G2, 9.14C): `tab_slide.rs` (plan, guards, the pop-up over the page area; setting `tab_switch_effect`, on by default). The old tab's mid-size picture (`thumbs.rs` `slide`, same address and navigation, at most 30 minutes old) slides 25 % and fades in 150 ms; the new view does not move. Never under `--e2e`, reduced motion or an overlay; `take_switch` in `shell.rs` says when it may.
 - Setup (look M3): `ui/setup.slint` is a full-window overlay (no sidebar, no top row) with ONE theme picker (step 2); its ground is
   `newtab_art::setup_mesh`, drawn at 2 fps by `setup_glue.rs` (still under reduce motion, never under `--e2e`). Keys: Enter, Esc, arrows,
   Backspace. `Motion.slow` is for the pictures' tests only. Pictures: `m3_setup_pictures`, `m3_setup_transition_sheet` (`FB_LOOK_SHOT_DIR`).
@@ -114,12 +114,6 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   slot and shrinks, an opening row's slot grows, neighbours slide aside, a release settles with the pointer's speed, a pin flies
   as a ghost along an arc and bumps. `Ctl::sync_tab_motion` feeds it and sets `TabRow.offset/unborn/bump`, `ghosts`, `tab-tail`;
   frames from the `RedrawRequested` hook plus a 16 ms timer. Off under `--e2e` and `Motion.reduce` (plain rows).
-- Glass chrome (look K3): in the Liquid glass theme the main window draws one picture at its bottom (`glass_chrome_glue.rs`;
-  `Theme.glass-mode` 2): the desktop wallpaper cut at the window's place (`glass_ground.rs`, read once on a thread, PNG and JPEG
-  only, aurora when none; never under `--e2e`) with a K1 lens for the sidebar, row, nav group and pill (`glass_chrome.rs`).
-  Slint draws text over it. Made on a thread, again only after the key (size, scale, place, boxes, wallpaper) held 150 ms; the
-  property is set only when a picture came, so an idle window repaints nothing (test `idle_repaints_...`). The held controls
-  take lens pictures of their own track (`glass_sprites.rs`). Slint's `glass-boxes` gives the slabs' boxes.
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan for `shell.rs`, `main.rs`, `url.rs`:

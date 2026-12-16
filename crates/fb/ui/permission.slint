@@ -49,9 +49,7 @@ export component PermissionDrawer inherits Rectangle {
     width: root.open ? Px.snap(root.open-w) : 0px;
     animate width { duration: Motion.d(150ms); easing: ease-out; }
     clip: true;
-    // Over Liquid glass the gap round the card would show the raw wallpaper picture (a thin vivid streak between the
-    // drawer and the page): a dark veil keeps it calm.
-    background: root.card ? (Theme.glass-mode == 2 ? #05060acc : transparent) : Theme.side;
+    background: root.card ? transparent : Theme.side;
     // The card's ground and rounded corners (the page card's: Theme.ground, 8 px), a 6 px gap to the page and its foot.
     if root.card: Rectangle {
         x: 0px;

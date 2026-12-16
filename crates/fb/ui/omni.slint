@@ -363,7 +363,7 @@ export component OmniBar inherits Rectangle {
         y: root.windowed ? 0px : Px.snap(root.rest-y - 10px * (1 - root.grow));
         opacity: root.grow;
         border-radius: 14px;
-        background: Theme.panel(Theme.side-flat);
+        background: Theme.side-flat;
         border-width: Px.hair();
         // 7.8A: the field that has the keys gets the accent's ring.
         border-color: input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.text.with-alpha(0.10);

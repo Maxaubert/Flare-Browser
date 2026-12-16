@@ -38,8 +38,6 @@ const PIC_W: f32 = 152.0;
 /// The room kept at the window's sides, and the most tabs the bar shows.
 const EDGE: f32 = 24.0;
 const MAX_ITEMS: usize = 8;
-/// The bar's corner radius (logical px; `SwitchLook.radius`).
-const SWITCH_RADIUS: f32 = 14.0;
 /// The bar stays up at least this long, so a quick tap on Ctrl+Tab is seen.
 const MIN_UP: Duration = Duration::from_millis(150);
 /// The bar is drawn again this many ticks after a change (the window's first frame may come after the snapshot).
@@ -112,8 +110,6 @@ pub struct Switcher {
     at: Option<(i32, i32)>,
     size: (f32, f32),
     settle: u8,
-    /// The glass under the bar (Liquid glass only, `glass_glue.rs`).
-    pub(crate) glass: crate::glass_glue::Surface,
 }
 
 impl Switcher {
@@ -131,7 +127,6 @@ impl Switcher {
             at: None,
             size: (0.0, 0.0),
             settle: 0,
-            glass: crate::glass_glue::Surface::new(),
         }
     }
 }
@@ -274,10 +269,6 @@ impl Ctl {
         if !self.sw.shown || self.sw.at.is_none() {
             self.place_switcher(win_w, win_h, main_scale);
         }
-        if !self.sw.shown {
-            self.sw.glass.opened();
-        }
-        self.switcher_glass_ask();
         if self.sw.settle > 0 || !self.sw.shown {
             self.sw.settle = self.sw.settle.saturating_sub(1);
             self.present_switcher();
@@ -374,57 +365,19 @@ impl Ctl {
         }
     }
 
-    /// The bar asks for its lens (Liquid glass only): its window's pixels, over the picture of the page behind it.
-    pub(crate) fn switcher_glass_ask(&mut self) {
-        let (Some(w), Some(at)) = (self.sw.window.as_ref(), self.sw.at) else {
-            return;
-        };
-        let size = w.window().size();
-        let scale = w.window().scale_factor();
-        self.glass_ask(
-            crate::glass_glue::Which::Switcher,
-            at,
-            (size.width, size.height),
-            SWITCH_RADIUS,
-            scale,
-        );
-    }
-
-    /// The window's snapshot on the picture window, over the glass when the theme is Liquid glass.
+    /// The window's snapshot on the picture window.
     pub(crate) fn present_switcher(&mut self) {
         let (Some(w), Some(pixels), Some(at)) =
             (self.sw.window.as_ref(), self.sw.pixels, self.sw.at)
         else {
             return;
         };
-        let glass = self.backdrop.glass;
-        let wsize = w.window().size();
-        let Some((px, pw, ph, pad)) = crate::glass_glue::picture_for(
-            w,
-            glass,
-            &mut self.sw.glass,
-            (wsize.width, wsize.height),
-            || {
-                let shot = w.window().take_snapshot().ok()?;
-                Some((
-                    crate::quick_window::premultiplied_bgra(shot.as_bytes()),
-                    shot.width(),
-                    shot.height(),
-                ))
-            },
-        ) else {
+        let Ok(shot) = w.window().take_snapshot() else {
             return;
         };
-        let _ = fb_win::layered::put_pixels(
-            pixels,
-            POINT {
-                x: at.0 - pad,
-                y: at.1 - pad,
-            },
-            pw,
-            ph,
-            &px,
-        );
+        let px = crate::quick_window::premultiplied_bgra(shot.as_bytes());
+        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
+        let _ = fb_win::layered::put_pixels(pixels, POINT { x: at.0, y: at.1 }, pw, ph, &px);
     }
 
     fn hide_switcher(&mut self) {

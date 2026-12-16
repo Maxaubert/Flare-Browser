@@ -31,14 +31,6 @@ mod downloads_popup;
 mod e2e;
 mod ext_worker;
 mod extensions;
-mod glass_chrome;
-mod glass_chrome_glue;
-mod glass_glue;
-mod glass_ground;
-mod glass_lens;
-mod glass_sprites;
-mod glass_style;
-mod glass_surface;
 mod glow;
 mod glow_window;
 mod helper;
@@ -665,8 +657,6 @@ struct Ctl {
     still: (u64, Option<still_cover::Picture>),
     /// The bars' backgrounds and the blurred still (`backdrop_glue`).
     backdrop: backdrop_glue::BackdropUi,
-    /// The glass chrome of the main window (look step K3).
-    chrome: glass_chrome_glue::ChromeUi,
     /// The new tab page: its background, tiles and picture (`newtab_glue`).
     newtab: newtab_glue::NewTabUi,
     setup_art: setup_glue::SetupArt,
@@ -2980,7 +2970,6 @@ impl Ctl {
             "choice": self.theme.appearance.word(),
             "index": app.get_appearance(),
             "dark": look.dark,
-            "glass": look.glass,
             "system_dark": self.theme.system_dark,
             "sun": self.theme.sun,
             "sun_dark": self.theme.sun_dark,
@@ -2999,7 +2988,6 @@ impl Ctl {
             "made": self.backdrop.made,
             "wanted": self.still_wants_blur(),
         });
-        state["glass_chrome"] = self.chrome.json();
         state["face_look"] = serde_json::json!(app.get_face_look());
         // The quick message bar and its sends (docs/quick-message.md).
         state["quick"] = self.quick_json(&app);
@@ -5158,8 +5146,6 @@ fn wire_settings(app: &AppWindow) {
     app.on_window_look_picked(|i| with_ctl(move |c| c.set_window_look(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
-    app.on_glass_style_picked(|i| with_ctl(move |c| c.set_glass_style(i)));
-    app.on_glass_strength_edited(|v| with_ctl(move |c| c.set_glass_strength(v)));
     app.on_newtab_background_picked(|i| with_ctl(move |c| c.set_newtab_background(i)));
     app.on_newtab_choose(|| with_ctl(|c| c.newtab_choose()));
     app.on_newtab_motion_picked(|i| with_ctl(move |c| c.set_newtab_motion(i)));
@@ -5657,12 +5643,7 @@ fn start(
         adblock: None,
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
-        backdrop: {
-            let mut b = backdrop_glue::BackdropUi::new(profile);
-            b.glass = theme_ui.look().glass;
-            b
-        },
-        chrome: glass_chrome_glue::ChromeUi::new(e2e),
+        backdrop: backdrop_glue::BackdropUi::new(profile),
         newtab: newtab_glue::NewTabUi::new(profile, e2e),
         setup_art: setup_glue::SetupArt::new(e2e),
         ntp: ntp_glue::NtpGlue::new(profile, e2e),
@@ -5848,8 +5829,6 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 // The quick bar's window, made ahead.
                 c.quick_win_tick();
                 c.omni_window_tick();
-                c.glass_tick();
-                c.glass_chrome_tick();
                 c.dl_popup_tick();
                 c.crash_win_tick();
                 c.switcher_tick();

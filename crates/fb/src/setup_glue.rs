@@ -367,11 +367,11 @@ mod tests {
         assert!(needed(&crate::settings_file::read(&f), false));
     }
 
-    /// Look round W3: a profile whose `settings.json` was written by hand (glass and done, in any of the encodings
+    /// Look round W3: a profile whose `settings.json` was written by hand (a theme and done, in any of the encodings
     /// an editor or PowerShell makes, with CRLF line ends) never shows the setup, and its theme is read.
     #[test]
-    fn a_hand_written_file_with_glass_and_done_skips_the_setup_in_every_encoding() {
-        let text = "{\r\n  \"setup_done\": true,\r\n  \"appearance\": \"glass\"\r\n}\r\n";
+    fn a_hand_written_file_with_a_theme_and_done_skips_the_setup_in_every_encoding() {
+        let text = "{\r\n  \"setup_done\": true,\r\n  \"appearance\": \"oled\"\r\n}\r\n";
         let utf16 = |le: bool| {
             let mut b = if le {
                 vec![0xFF, 0xFE]
@@ -398,14 +398,14 @@ mod tests {
             assert!(!needed(&saved, false), "{name}: the setup must not open");
             assert_eq!(
                 crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true)).appearance,
-                fb_theme::look::Appearance::Glass,
+                fb_theme::look::Appearance::Oled,
                 "{name}: the saved theme is used"
             );
         }
         // Only the flag, no look: still done. Only a look, no flag: done too (the look was chosen).
         let dir = tempfile::tempdir().unwrap();
         let f = file(&dir);
-        std::fs::write(&f, r#"{"appearance":"glass"}"#).unwrap();
+        std::fs::write(&f, r#"{"appearance":"oled"}"#).unwrap();
         assert!(!needed(&crate::settings_file::read(&f), false));
     }
 

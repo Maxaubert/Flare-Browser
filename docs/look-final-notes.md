@@ -1,18 +1,25 @@
 # The look: final notes
 
 Date: 2026-12-16 (visual round 4, last sweep W4). Branch `look/z-integrated`. Picks and plan: `docs/look-spec-and-plan.md`
-(on the `look` worktree), glass details: `docs/glass-mica-spike.md`, window layout: `docs/window-look.md`.
+(on the `look` worktree), window layout: `docs/window-look.md`.
+
+## Decision: Liquid glass removed (2026-12-16)
+
+Max: "doesnt really work so drop the glass thign entierly". Removed in full: the Liquid glass theme (Settings and
+setup), its Glass style and strength settings, the lens, the wallpaper sampling, the glass chrome under the sidebar
+and top row, the lens on the held controls and floating bars, and the "Glass tint" window material. A saved
+`appearance: "glass"` loads as Dark, a saved `material: "glass"` as Solid, and the saved `glass` keys are ignored.
+
+Kept: the other five themes (unchanged), the Backgrounds rows (Off, Dim, Blur, Both) with their still blur, which were
+there before the look work, "Window material: Mica (experimental)" (not glass code, see [mica-spike.md](mica-spike.md)),
+and the new tab page's frosted cards (the card look of every theme; the CSS class is now `frost`). The pick pages
+and pictures of the earlier rounds that showed glass are gone; older pictures may still show its tile in the picker.
 
 ## What the look contains
 
-- **Themes** (one picker, Settings, Look, and the setup's step 2): Dark, OLED, Light, Cream, Noctua, Liquid glass.
+- **Themes** (one picker, Settings, Look, and the setup's step 2): Dark, OLED, Light, Cream, Noctua.
   No "System" theme: a new profile starts Light or Dark as Windows' apps are (see Round T9 below).
 - **Accent colour** (ten swatches or an own `#rrggbb`) and **background tint** with a strength slider, on top of any theme.
-- **Liquid glass**: a real lens over a picture of the desktop wallpaper (the window's ground). The sidebar, the top
-  row, the nav group and the address pill bend the picture at their rim, split colour at the edge (dispersion) and
-  carry a lit rim. Styles Clear, Frosted and Edge, and a strength slider. The glass follows the window when it moves,
-  because the ground is read again from the wallpaper at the window's new place. Glass chrome never gets brighter
-  than a fixed luma (`max_luma` in `glass_chrome.rs`), so icons stay readable over a bright wallpaper.
 - **Top row**: Back, Forward (always shown unless "hide Forward" is on), Reload or Stop, and the sidebar toggle, at the far
   left. The address pill widens when clicked and narrows when the page takes the keys back. Downloads and terminal
   buttons and the window buttons sit at the right.
@@ -42,11 +49,10 @@ All of them are saved at once in `<profile>\settings.json`.
 
 | Setting | Key | Where in Settings |
 |---|---|---|
-| Theme | `appearance` (`dark`, `oled`, `light`, `cream`, `noctua`, `glass`, `system`) | Look, Theme |
+| Theme | `appearance` (`dark`, `oled`, `light`, `cream`, `noctua`) | Look, Theme |
 | Switch with the sun, place | `sun_theme`, `sun_place` | hidden, see Round T9 |
 | Accent, tint, tint strength | `accent`, `tint`, `tint_strength` | Look, Colours |
 | Window material | `material` | Look / Layout |
-| Glass style and strength | `glass` | Look, Liquid glass (only while Liquid glass is chosen) |
 | Layout (Classic, Inset, Quiet Pro), hide Forward | `window_look`, `hide_forward` | Layout |
 | Tab colours, tab switch effect | `tab_colours`, `tab_switch_effect` | Tabs |
 | New tab page options | `new_tab` | New tab |
@@ -60,15 +66,8 @@ monitor's work area and centres it.
 
 ## Known limits
 
-- Real glass cannot warp the live page. The page is a WebView2 child window that the software renderer cannot sample. Glass
-  bends only the wallpaper picture; floating bars show a frozen, blurred picture of the page.
 - Mica is not supported by the renderer (softbuffer copies the frame with opaque GDI `BitBlt`, no alpha). The setup
-  still lists it as "experimental"; see `docs/glass-mica-spike.md`.
-- Bright wallpaper under glass is darkened to a fixed luma on the chrome (by design, for contrast). The page-area popup
-  (downloads card) is a smoky tint; its fainter text ("No downloads yet") is lower in contrast than the rest.
-- The context menus, tooltips and the quick bar keep a plain tint (no lens): see W3 item 15.
-- Windows behind the browser are not shown through the glass. The glass bends a picture of the desktop wallpaper, not
-  the other windows (the software renderer has no way to sample them).
+  still lists it as "experimental"; see [mica-spike.md](mica-spike.md).
 - A page with no background of its own (a plain hand-written HTML file) draws on the engine's dark default ground, so its
   black text is hard to read. Chrome would draw such a page on white. Not changed in this round (an engine setting).
 - The downloads card closes on a click elsewhere by polling the mouse (`GetAsyncKeyState`). Synthetic input from the
@@ -85,7 +84,7 @@ monitor's work area and centres it.
 ## Measured (2026-12-16, 3000 x 1900 px window at 225 percent, release build)
 
 - Idle CPU of `FlareBrowser.exe` over 8 to 10 s, a still page, mouse away: Dark 0.4 %, OLED 0.2 %, Light 0.8 %,
-  Cream 0.6 %, Noctua 0.2 %, System 0.0 %, Liquid glass 0.2 % of one core.
+  Cream 0.6 %, Noctua 0.2 %, System 0.0 % of one core.
 - The setup screen animates its ground on purpose (about 65 % of one core at 3000 x 1900 in the software renderer); it
   is shown once.
 
@@ -100,9 +99,9 @@ Nothing here touches your own profile. Use a throwaway profile folder and the he
    one), brings it to the front, and checks that the foreground window belongs to that PID before every input
    (`SetCursorPos`, `mouse_event`, `keybd_event`). Take pictures with `System.Drawing` `CopyFromScreen` on the
    window's rectangle (`PrintWindow` shows black for the engine page). Look at every PNG.
-4. Tour: setup (Dark, then Liquid glass), six sites in tabs, Ctrl+T, Ctrl+L, Ctrl+Tab (hold Ctrl with `keybd_event`
+4. Tour: setup, six sites in tabs, Ctrl+T, Ctrl+L, Ctrl+Tab (hold Ctrl with `keybd_event`
    key down and up), Settings, Downloads, the collapse button, a resize and a move with `MoveWindow`, maximise
-   (`ShowWindow` 3) and restore (9). Move the window over a bright part of the wallpaper to check glass legibility.
+   (`ShowWindow` 3) and restore (9).
 5. Idle CPU: sum `TotalProcessorTime` of the app process over 10 s with the mouse outside the window.
 6. Stop the app by its PID (`CloseMainWindow`, wait 4 s, then `Stop-Process -Id`), never by image name.
 7. The headless suite stays the gate for logic: `cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe`.
@@ -117,16 +116,6 @@ Each line: the fault before, what was done, and how it looks now. Pictures were 
    colour. On restore the icon and colour show at once (`Shell::restore`, `Shell::set_tint`, `Ctl::keep_tint`). After a
    restart on three hosts the sleeping rows show their round icons and green, blue and orange washes.
    Tests: `restore.rs` (round trip, cap, closed tabs, bad hand-made values).
-2. **A profile with `appearance: glass` and `setup_done` showed the setup and the dark theme.** Not reproduced: a profile
-   written before the first start opens in glass with no setup. The log of the earlier profile shows its first start at
-   the time the profile was made, and `settings.json` was written 21 minutes later, so the setup was right at that start.
-   The file reader accepts BOM and UTF-16 files too. A test now covers a hand-written file in every encoding
-   (`setup_glue.rs`).
-3. **Glass sidebar: a bright ribbon and a pink blob cut at its edge.** The desktop wallpaper (`img24.jpg`) is a bright
-   glass ribbon and a pink fold: it is the wallpaper, not a drawing fault. Kept. The sidebar slab is now calmer: blur 5 px
-   (was 1.2), colour 1.08 (was 1.35), a weaker bend at the rim and a stronger tint, so no hard bright shape is cut at its edge.
-4. **Glass downloads card and foot icons.** Glass fainter inks lifted: icon `#d2cec3`, dim `#c4c0b4`, dim2 `#9f9c92` (was
-   `#a39f95`, `#a39f95`, `#85827a`). "3.0 MB" and the foot icons read clearly over the vivid wallpaper.
 5. **Permission drawer.** In the Inset look it is a rounded card (8 px, the page card's ground, 6 px gaps) with no hard right
    edge and no seam at the sidebar's edge. The in-use chip says "Camera and mic" when both are on (a test).
 6. **Collapsed rail.** The front tab's chip is stronger (14 %) and has a short accent bar on its left edge, in every theme.
@@ -138,59 +127,37 @@ Each line: the fault before, what was done, and how it looks now. Pictures were 
    it is pressed; a hover move is `PointerEventKind.move` in `pointer-event`.
 10. **Sun place list.** It closes on a pick (it already did on screen). A place typed into `settings.json` has a row of its
     own, so "Custom (59.91, 10.75)" is not cut.
-11. **Settings at 900 x 600.** All ten sections, scrolled to the end, in Dark; Look and Tabs in all seven themes. One fault:
+11. **Settings at 900 x 600.** All ten sections, scrolled to the end, in Dark; Look and Tabs in every theme. One fault:
     long titles were cut ("Search bar backgr..."); they wrap now.
 12. **Dead code** in `setup.slint` (the `heat` function, `dim`, `ringed`, the glow plumbing in Slint and `setup_glue.rs`) is gone.
 13. **New Settings tab position.** Already as spec section 7 says: right after the front tab (checked from Ctrl+, and from the
     foot gear with the first of four tabs in front).
 14. **Collapse in the foot bar.** Mockup 9.16B shows four icons (Settings, History, Downloads, Collapse), so the bar has the
     fourth; the top row's Collapse (17E) stays. Both exist.
-15. **Glass for the quick bar, tooltips and menus: not done.** The tooltip is drawn with GDI, with ClearType text on an
-    opaque fill, which cannot sit on a translucent lens; the quick bar's window is drawn by its own pipeline (glow, ring,
-    send motion, menus that change its size), so a lens per size would show flat first and again at each size. Menus are
-    Slint overlays in the main window, which has no picture to sample. None of these is cheap. They keep their tint.
-
 ## Round W4 (2026-12-16): the last sweep
 
-One tour on a fresh throwaway profile, release build, windowed. Pictures in `docs/screenshots/look/final/`:
+One tour on a fresh throwaway profile, release build, windowed.
 
-| # | Picture |
-|---|---|
-| 01 | Setup, step 2: the seven looks, Liquid glass among them |
-| 02 | Liquid glass main window on a real site (GitHub) |
-| 03 | New tab: video wallpaper, clock, search, four sites, widgets below |
-| 04 | New tab studio: edit grid and the Appearance panel (toolbar as icons) |
-| 05 | New tab studio: the Add widget gallery |
-| 06 | Settings, Look, with Liquid glass chosen |
-| 07 | The downloads card under its button (glass lens) |
-| 08 | The permission drawer in glass (calm veil in the gap round the card) |
-| 09 | Ctrl+L, the centered address bar over the page |
-| 10 | The collapsed icon rail |
-| 11 | All seven themes (Dark, OLED, Light, Cream, Noctua, Liquid glass, System), Settings, Look |
-| 12 | The Ctrl+Tab picture switcher |
-
-What was done on screen: setup (Liquid glass), six sites in tabs (example.com, Wikipedia, GitHub, Hacker News, BBC, MDN),
+What was done on screen: setup, six sites in tabs (example.com, Wikipedia, GitHub, Hacker News, BBC, MDN),
 close a tab, drag a tab to the top (neighbours fade), switch tabs (the slide), Ctrl+L, Ctrl+T, a video wallpaper (picked
 through the file dialog) and three widgets (Clock, Notes, To-do), Settings, a download (toast, then the card), the
 permission drawer (microphone, camera, location), collapse and expand, resize (900 x 600, 1500 x 950), maximise and restore,
-move, restart (twice), and all seven themes live.
+move, restart (twice), and every theme live.
 
-Restart: the theme (Liquid glass), the window's size and place, every tab with its icon and colour wash, the new tab's video
+Restart: the theme, the window's size and place, every tab with its icon and colour wash, the new tab's video
 wallpaper, widgets and site count all came back. Restored tabs sleep until picked.
 
 Idle CPU of `FlareBrowser.exe` itself over 10 s, mouse outside, front tab a still page, a New tab with a video wallpaper and
-widgets open as a background tab: Liquid glass 0.5 %, Dark 0.8 % of one core. The whole process tree (the engine's 17
-processes included) was 1.4 % and 1.7 %. With the new tab in front and its video playing the tree was 30 % (the video decode),
+widgets open as a background tab: Dark 0.8 % of one core. The whole process tree (the engine's 17
+processes included) was 1.7 %. With the new tab in front and its video playing the tree was 30 % (the video decode),
 the browser process 0.3 %.
 
 Faults found and fixed in this round:
 
-1. **Permission drawer, glass: a thin vivid streak** of the wallpaper picture in the gap between the drawer card and the page.
-   The drawer now lays a dark veil under its card over Liquid glass (`permission.slint`).
-2. **New tab studio at 1280 px: the toolbar ran under the Appearance panel** and off the left edge, and sat on the Customize
+1. **New tab studio at 1280 px: the toolbar ran under the Appearance panel** and off the left edge, and sat on the Customize
    chip. The toolbar goes to icons below 1500 px while the panel is open (a "Sure?" confirm still shows its word), and the
    Customize chip steps aside while editing (`ntp.css`).
-3. **Downloads card did not close on a press in the sidebar or on another front tab** (the mouse poll could not be proven
+2. **Downloads card did not close on a press in the sidebar or on another front tab** (the mouse poll could not be proven
    here, see Known limits). It now also closes on both (`downloads_popup.rs`, `main.rs`).
 
 Not done: see the list in Known limits, and the display scales above.
@@ -235,5 +202,5 @@ items 9 and 14). Classic keeps its two rows. The top row is unchanged.
 - States: a lit fill for the page in front (Settings, History, Downloads, Ad blocking) and for an open terminal; a ring
   on Downloads while files come, a ring with a check when one ended well. Tooltips sit above the row, beside the rail.
   The buttons are accessible buttons; there is no Tab-key focus in the foot (there was none before).
-- The shadow is three faint layers (the software renderer draws no drop shadow). In Liquid glass the panel is opaque.
+- The shadow is three faint layers (the software renderer draws no drop shadow).
 - Checked with headless frames only (`foot_dock_test.rs`, pictures with `FB_LOOK_SHOT_DIR`), not on screen.

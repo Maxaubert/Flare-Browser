@@ -1,5 +1,5 @@
 //! The extra themes (look plan H2): OLED, Cream and Noctua. Each is a short list of changes on top of the dark or
-//! light palette, as `glass_overrides` is; every other token (violet, status colours, tooltips) stays.
+//! light palette; every other token (violet, status colours, tooltips) stays.
 
 use crate::look::{rgba, Palette};
 

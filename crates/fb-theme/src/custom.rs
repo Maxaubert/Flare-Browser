@@ -98,18 +98,15 @@ pub enum Material {
     Solid,
     /// Windows 11's Mica behind the sidebar and top row. Experimental: it needs a see-through window.
     Mica,
-    /// The sidebar and top row are faint tints of the ink over the ground (the Liquid glass surfaces on any theme).
-    GlassTint,
 }
 
 impl Material {
-    pub const ALL: [Material; 3] = [Material::Solid, Material::Mica, Material::GlassTint];
+    pub const ALL: [Material; 2] = [Material::Solid, Material::Mica];
 
     pub fn word(self) -> &'static str {
         match self {
             Material::Solid => "solid",
             Material::Mica => "mica",
-            Material::GlassTint => "glass",
         }
     }
 
@@ -117,7 +114,6 @@ impl Material {
         match self {
             Material::Solid => "Solid",
             Material::Mica => "Mica (experimental)",
-            Material::GlassTint => "Glass tint",
         }
     }
 
@@ -289,23 +285,6 @@ fn tint_one(tok: &mut Rgba, hue: Rgb, amount: f32) {
     tok[2] = m[2];
 }
 
-/// The faint glass surfaces on any theme: the sidebar and top row become a few percent of the ink over the ground.
-fn glass_surfaces(p: &mut Palette, dark: bool) {
-    if dark {
-        p.title = [255, 255, 255, 0x0d];
-        p.side = [255, 255, 255, 0x0f];
-        p.side_flat = [255, 255, 255, 0x17];
-        p.divider = [255, 255, 255, 0x29];
-        p.line = [255, 255, 255, 0x29];
-    } else {
-        p.title = [0, 0, 0, 0x08];
-        p.side = [0, 0, 0, 0x0c];
-        p.side_flat = [255, 255, 255, 0x80];
-        p.divider = [0, 0, 0, 0x24];
-        p.line = [0, 0, 0, 0x1c];
-    }
-}
-
 /// `p` with the person's choices on it. `dark`: the theme's side.
 pub fn apply(mut p: Palette, dark: bool, c: &Custom) -> Palette {
     if c.tint != Tint::None && c.strength > 0.0 {
@@ -313,9 +292,6 @@ pub fn apply(mut p: Palette, dark: bool, c: &Custom) -> Palette {
         for t in tint_tokens(&mut p) {
             tint_one(t, hue, amount);
         }
-    }
-    if c.material == Material::GlassTint {
-        glass_surfaces(&mut p, dark);
     }
     if let Some(a) = c.accent {
         set_accent(&mut p, a, dark);
@@ -431,18 +407,6 @@ mod tests {
             g[..3].iter().max().unwrap() - g[..3].iter().min().unwrap()
         };
         assert!(at(0.25) < at(0.6) && at(0.6) < at(1.0));
-    }
-
-    #[test]
-    fn glass_tint_makes_the_panels_faint() {
-        let c = Custom {
-            material: Material::GlassTint,
-            ..Custom::new()
-        };
-        let p = apply(Palette::dark(), true, &c);
-        assert!(p.side[3] > 0 && p.side[3] < 0x40);
-        let l = apply(Palette::light(), false, &c);
-        assert!(l.side[3] > 0 && l.side[3] < 0x40 && l.side[0] == 0);
     }
 
     #[test]

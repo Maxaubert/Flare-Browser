@@ -8,7 +8,6 @@
     light: { name: 'light', dark: false, tokens: { ground: '#f4f2ee', groundSolid: '#f4f2ee', text: '#262420', textSoft: '#4a463f', dim: '#7a756b', dim2: '#9a958a', side: '#ebe8e2', accent: '#d9600a', accentHi: '#e87a2b', accentInk: '#b24a05', onAccent: '#ffffff', field: 'rgba(0,0,0,0.05)', hover: 'rgba(0,0,0,0.05)', hoverHi: 'rgba(0,0,0,0.09)', line: 'rgba(0,0,0,0.08)', surface: 'rgba(0,0,0,0.03)' } },
     cream: { name: 'cream', dark: false, tokens: { ground: '#f3ecdc', groundSolid: '#f3ecdc', text: '#2f2a1f', textSoft: '#51493a', dim: '#857b66', side: '#eae1cc', accent: '#b5651d', accentHi: '#c97a30', accentInk: '#8f4d12', onAccent: '#fff8ea', field: 'rgba(60,40,0,0.06)', hover: 'rgba(60,40,0,0.06)', hoverHi: 'rgba(60,40,0,0.1)', line: 'rgba(60,40,0,0.09)' } },
     noctua: { name: 'noctua', dark: true, tokens: { ground: '#1b1812', groundSolid: '#1b1812', side: '#15130e', accent: '#c8a46a', accentHi: '#d8b67e', accentInk: '#d8b67e', onAccent: '#1a1407', text: '#e6dcc6' } },
-    liquid: { name: 'liquid', dark: true, tokens: { ground: '#10131c', groundSolid: '#10131c', side: '#0d1017', accent: '#5ec8ff', accentHi: '#8ad8ff', accentInk: '#8ad8ff', onAccent: '#03141d', text: '#eaf1fb', violet: '#8a7bff' } }
   };
   var theme = themes[q.get('theme')] || themes.dark;
   var letters = function (h) { return h.charAt(0).toUpperCase(); };

@@ -23,15 +23,13 @@ export global SettingsFind {
 
 // What each searchable row answers to, besides its title: the words a person may type.
 export global SettingsKeys {
-    out property <string> theme: "theme appearance light dark oled black cream noctua glass liquid look mode";
+    out property <string> theme: "theme appearance light dark oled black cream noctua look mode";
     out property <string> setup: "run setup again first run welcome wizard start over defaults";
     out property <string> sun: "switch with the sun sunrise sunset auto day night system follow windows";
     out property <string> place: "place for the sun city oslo bergen tromso stockholm copenhagen helsinki london berlin new york los angeles tokyo sydney custom location";
     out property <string> accent: "accent colour hue swatch hex own colour buttons chosen tab";
     out property <string> tint: "background colour tint hue swatch strength ground sidebar";
-    out property <string> glass-style: "liquid glass style clear frosted edge refraction rim";
-    out property <string> glass-strength: "liquid glass strength refraction amount bend warp lens slider";
-    out property <string> material: "window material solid mica glass tint backdrop wallpaper windows 11";
+    out property <string> material: "window material solid mica backdrop wallpaper windows 11";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill flat row";
     out property <string> hide-fwd: "hide forward button back arrow next navigation layout when it cannot go";
     out property <string> motion: "motion drift static still reduce animation moving";
@@ -66,8 +64,6 @@ export global SettingsSections {
     out property <[string]> start-labels: ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
     // What the centered bars draw over the page behind them, in `backdrop_prefs::Backdrop::index` order.
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
-    // The Liquid glass styles, in `glass_style::Style::index` order.
-    out property <[string]> glass-style-labels: ["Clear", "Frosted", "Edge"];
     // The new tab's background, in `newtab_prefs::Background::index` order.
     out property <[string]> newtab-labels: ["Plain", "Soft", "Picture", "Theme", "Aurora", "Stars", "Waves", "Dots"];
     // Whether a drawn background drifts, and how many tiles.
@@ -80,7 +76,7 @@ export global SettingsSections {
     // where it belongs.
     out property <bool> sun-offered: false;
     out property <[string]> sun-places: ["Oslo", "Bergen", "Tromso", "Stockholm", "Copenhagen", "Helsinki", "London", "Berlin", "New York", "Los Angeles", "Tokyo", "Sydney"];
-    out property <[string]> appearance-labels: ["Dark", "OLED", "Light", "Cream", "Noctua", "Liquid glass"];
+    out property <[string]> appearance-labels: ["Dark", "OLED", "Light", "Cream", "Noctua"];
     // The window's arrangement (look plan P4), in `fb_theme::look::WindowLook::index` order.
     out property <[string]> window-look-labels: ["Classic", "Inset", "Quiet Pro"];
     // The list's width as a column, and the row's height along the top.
@@ -732,7 +728,7 @@ export component SettingsPage inherits Rectangle {
     callback quick-key-reset();
     // A failed save of the start choice, said under "Start with" in red ("" when none).
     in property <string> start-note;
-    // The Look section: the theme's place in `Appearance::ALL` (Dark, OLED, Light, Cream, Noctua, Liquid glass, System); a failed save, in red under it.
+    // The Look section: the theme's place in `Appearance::ALL` (Dark, OLED, Light, Cream, Noctua); a failed save, in red under it.
     in property <int> appearance: 0;
     in property <string> appearance-note;
     callback appearance-picked(int);
@@ -765,11 +761,6 @@ export component SettingsPage inherits Rectangle {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
-    // Glass style and strength (look K4): the rows show only under the Liquid glass theme.
-    in property <int> glass-style: 0;
-    in property <float> glass-strength: 100;
-    callback glass-style-picked(int);
-    callback glass-strength-edited(float);
     // The new tab's background (look picks 10.3E, 10.7A): the choice, the picture row's line (an error in red), and
     // the button that opens the file dialog.
     in property <int> newtab-background;
@@ -814,8 +805,6 @@ export component SettingsPage inherits Rectangle {
         return root.query == "" ? root.section == sec : SettingsFind.hit(keys, root.query);
     }
     property <bool> g-theme: root.shows(0, SettingsKeys.theme) || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place))) || root.shows(0, SettingsKeys.setup);
-    property <bool> glass-on: Theme.glass-mode > 0;
-    property <bool> g-glass: root.glass-on && (root.shows(0, SettingsKeys.glass-style) || root.shows(0, SettingsKeys.glass-strength));
     property <bool> g-colours: root.shows(0, SettingsKeys.accent) || root.shows(0, SettingsKeys.tint) || root.shows(0, SettingsKeys.material);
     property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd) || root.shows(0, SettingsKeys.motion);
     property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep);
@@ -829,7 +818,7 @@ export component SettingsPage inherits Rectangle {
     // the wait for a new key ends when they go.
     property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
     property <bool> g-advanced: root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
-    property <bool> any-match: root.g-theme || root.g-glass || root.g-colours || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
+    property <bool> any-match: root.g-theme || root.g-colours || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
         || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.shows(4, SettingsKeys.downloads);
     // The heading of a group: with a search on, it names its section too.
     pure function heading(section-name: string, text: string) -> string {
@@ -969,35 +958,6 @@ export component SettingsPage inherits Rectangle {
                     TextButton {
                         label: "Run setup again";
                         clicked => { root.run-setup(); }
-                    }
-                }
-            }
-            if root.g-glass: GroupTitle { text: root.heading("Look", "Liquid glass"); }
-            if root.g-glass: Card {
-                if root.shows(0, SettingsKeys.glass-style): Row {
-                    tinted: root.query != "";
-                    title: "Glass style";
-                    line: "Clear bends the picture most and blurs least. Frosted blurs more and bends less. Edge is almost clear, with a bright rim.";
-                    Segmented {
-                        width: 220px;
-                        labels: SettingsSections.glass-style-labels;
-                        chosen: root.glass-style;
-                        picked(i) => { root.glass-style-picked(i); }
-                    }
-                }
-                if root.shows(0, SettingsKeys.glass-strength): Row {
-                    divider: root.shows(0, SettingsKeys.glass-style);
-                    tinted: root.query != "";
-                    title: "Glass strength";
-                    line: "How far the glass bends the picture behind it. Only a held picture bends: the live page never does.";
-                    Slider {
-                        width: 220px;
-                        label: "Glass strength";
-                        minimum: 25;
-                        maximum: 130;
-                        step: 5;
-                        value: root.glass-strength;
-                        edited(v) => { root.glass-strength-edited(v); }
                     }
                 }
             }

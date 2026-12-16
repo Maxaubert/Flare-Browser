@@ -2,7 +2,7 @@
 // the button face with its press squash, the slider, the segmented control with its sliding marker and the field
 // with a floating label. Only theme tokens here, so light and dark both work. Every motion goes through
 // `Motion.d` (150 ms at most). Slint's software renderer has no blur, shadow or scale for an element, so the
-// mockup's "lens" (a clear, glassy knob while held) is drawn as a bigger knob with a bright ring and a faint fill,
+// mockup's "lens" (a clear knob while held) is drawn as a bigger knob with a bright ring and a faint fill,
 // and the "squash" of a pressed button is the face shrinking by its size.
 import { Theme, Px, Motion } from "theme.slint";
 
@@ -27,24 +27,15 @@ export component Toggle inherits Rectangle {
     // Where the knob's middle is: 18 px from the left end off, 38 px on.
     property <length> mid: root.checked ? 38px : 18px;
     property <bool> lens: ta.pressed && root.enabled;
-    // Liquid glass (look step K3): the held knob is a real lens picture, not a ring.
-    property <bool> glass-lens: root.lens && Theme.glass-mode == 2 && Theme.lens-toggle-off.width > 0;
     knob := Rectangle {
         width: root.lens ? 46px : 31px;
         height: root.lens ? 32px : 21px;
         x: root.mid - self.width / 2;
         y: (root.height - self.height) / 2;
         border-radius: self.height / 2;
-        background: root.glass-lens ? transparent : root.lens ? Theme.knob.with-alpha(0.12) : Theme.knob;
-        border-width: root.lens && !root.glass-lens ? 1.6px : 0px;
+        background: root.lens ? Theme.knob.with-alpha(0.12) : Theme.knob;
+        border-width: root.lens ? 1.6px : 0px;
         border-color: Theme.knob.with-alpha(0.92);
-        if root.glass-lens: Image {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: parent.height;
-            source: root.checked ? Theme.lens-toggle-on : Theme.lens-toggle-off;
-        }
         animate x { duration: Motion.d(150ms); easing: cubic-bezier(0.3, 1.25, 0.5, 1); }
         animate width, height { duration: Motion.d(100ms); easing: ease-out; }
         animate background, border-width { duration: Motion.d(100ms); easing: ease-out; }
@@ -107,7 +98,6 @@ export component Slider inherits Rectangle {
     property <float> frac: root.maximum > root.minimum
         ? max(0.0, min(1.0, (root.value - root.minimum) / (root.maximum - root.minimum))) : 0.0;
     property <bool> lens: ta.pressed && root.enabled;
-    property <bool> glass-lens: root.lens && Theme.glass-mode == 2 && Theme.lens-slider.width > 0;
     opacity: root.enabled ? 1 : 0.45;
     function set-from(x: length) {
         // The pointer's place along the track as a value, snapped to the step.
@@ -146,16 +136,9 @@ export component Slider inherits Rectangle {
         x: root.pad + root.span * root.frac - self.width / 2;
         y: (root.height - self.height) / 2;
         border-radius: self.height / 2;
-        background: root.glass-lens ? transparent : root.lens ? Theme.knob.with-alpha(0.1) : Theme.knob;
-        border-width: root.lens && !root.glass-lens ? 1.6px : 0px;
+        background: root.lens ? Theme.knob.with-alpha(0.1) : Theme.knob;
+        border-width: root.lens ? 1.6px : 0px;
         border-color: Theme.knob.with-alpha(0.92);
-        if root.glass-lens: Image {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: parent.height;
-            source: Theme.lens-slider;
-        }
         animate x { duration: Motion.d(root.lens ? 0ms : 120ms); easing: cubic-bezier(0.34, 1.3, 0.64, 1); }
         animate width, height, background, border-width { duration: Motion.d(100ms); easing: ease-out; }
     }
@@ -214,7 +197,6 @@ export component Segmented inherits Rectangle {
     // The cell under the pointer while it is held.
     property <int> under: max(0, min(root.count - 1, floor(ta.mouse-x / max(1px, root.cell))));
     property <bool> lens: ta.pressed && root.enabled;
-    property <bool> glass-lens: root.lens && Theme.glass-mode == 2 && Theme.lens-marker.width > 0;
     property <int> shown: root.lens ? root.under : root.chosen;
     marker := Rectangle {
         x: root.lens ? max(3px, min(root.width - self.width - 3px, ta.mouse-x - self.width / 2)) : root.shown * root.cell + 3px;
@@ -222,46 +204,9 @@ export component Segmented inherits Rectangle {
         width: root.cell - 6px;
         height: root.lens ? 48px : root.height - 6px;
         border-radius: self.height / 2;
-        background: root.glass-lens ? transparent : root.lens ? Theme.knob.with-alpha(0.08) : Theme.card-raised;
-        border-width: root.glass-lens ? 0px : root.lens ? 1.6px : Px.hair();
+        background: root.lens ? Theme.knob.with-alpha(0.08) : Theme.card-raised;
+        border-width: root.lens ? 1.6px : Px.hair();
         border-color: root.lens ? Theme.knob.with-alpha(0.85) : Theme.wash-2e;
-        // Liquid glass (look step K3): the lens picture in three slices, so any width works: a cap at each end and one
-        // column of its middle stretched between them.
-        if root.glass-lens && marker.width >= 48px: Rectangle {
-            Image {
-                x: 0px;
-                y: 0px;
-                width: 24px;
-                height: marker.height;
-                source: Theme.lens-marker;
-                source-clip-x: 0;
-                source-clip-y: 0;
-                source-clip-width: round(24px / 1phx);
-                source-clip-height: Theme.lens-marker.height;
-            }
-            Image {
-                x: 24px;
-                y: 0px;
-                width: marker.width - 48px;
-                height: marker.height;
-                source: Theme.lens-marker;
-                source-clip-x: round(60px / 1phx);
-                source-clip-y: 0;
-                source-clip-width: 1;
-                source-clip-height: Theme.lens-marker.height;
-            }
-            Image {
-                x: marker.width - 24px;
-                y: 0px;
-                width: 24px;
-                height: marker.height;
-                source: Theme.lens-marker;
-                source-clip-x: Theme.lens-marker.width - round(24px / 1phx);
-                source-clip-y: 0;
-                source-clip-width: round(24px / 1phx);
-                source-clip-height: Theme.lens-marker.height;
-            }
-        }
         animate x { duration: Motion.d(root.lens ? 0ms : 150ms); easing: cubic-bezier(0.3, 1.45, 0.5, 1); }
         animate y, height, background, border-width { duration: Motion.d(100ms); easing: ease-out; }
     }

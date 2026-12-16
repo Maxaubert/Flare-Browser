@@ -29,9 +29,6 @@ pub const MID_KEEP: usize = 8;
 /// The oldest a mid-size picture may be for the tab switch's slide. It moves for a fifth of a second and fades into
 /// the live page, so an older picture of the same page is still far better than a plain colour.
 pub const SLIDE_AGE: Duration = Duration::from_secs(30 * 60);
-/// The oldest a mid-size picture may be and still be shown. A page that nobody uses does not change under its
-/// address, so a picture of the same page is good for minutes (this is the glass surfaces' limit).
-pub const MID_AGE: Duration = Duration::from_secs(300);
 
 /// How often the front tab's picture is taken again while it stays in front, so a good one is kept for the moment it
 /// is left (a picture taken just before a view hides may come out blank).
@@ -140,15 +137,8 @@ impl Thumbs {
         }
     }
 
-    /// The mid-size picture of `tab` when it was taken under `tag`, no longer ago than [`MID_AGE`] at `now`.
-    pub fn mid(&self, tab: &str, tag: &str, now: Instant) -> Option<&Rgba> {
-        self.mids
-            .get(tab)
-            .filter(|(at, t, _)| t == tag && now.saturating_duration_since(*at) <= MID_AGE)
-            .map(|(_, _, img)| img)
-    }
-
-    /// [`mid`](Self::mid) for the tab switch's slide: up to [`SLIDE_AGE`] old.
+    /// The mid-size picture of `tab` for the tab switch's slide: when it was taken under `tag`, no longer ago than
+    /// [`SLIDE_AGE`] at `now`.
     pub fn slide(&self, tab: &str, tag: &str, now: Instant) -> Option<&Rgba> {
         self.mids
             .get(tab)
@@ -394,22 +384,12 @@ mod tests {
         }
         let now = Instant::now();
         // Only the MID_KEEP taken last stay; the picture is cut to MID_MAX on its longer side.
-        assert!(t.mid("m0", "m0#1", now).is_none());
-        let img = t.mid(&last, &format!("{last}#1"), now).expect("kept");
+        assert!(t.slide("m0", "m0#1", now).is_none());
+        let img = t.slide(&last, &format!("{last}#1"), now).expect("kept");
         assert_eq!((img.width, img.height), (MID_MAX, MID_MAX / 2));
-        // Another navigation, or too long ago: not shown.
-        assert!(t.mid(&last, &format!("{last}#2"), now).is_none());
-        assert!(
-            t.mid(
-                &last,
-                &format!("{last}#1"),
-                now + MID_AGE + Duration::from_secs(1)
-            )
-            .is_none()
-        );
-        // The slide takes an older one, up to its own limit, for the same page only.
+        // The same page only, and not older than the slide's limit.
         let tag = format!("{last}#1");
-        assert!(t.slide(&last, &tag, now + MID_AGE * 2).is_some());
+        assert!(t.slide(&last, &tag, now + SLIDE_AGE / 2).is_some());
         assert!(
             t.slide(&last, &tag, now + SLIDE_AGE + Duration::from_secs(1))
                 .is_none()
@@ -418,7 +398,7 @@ mod tests {
         // A tab that closed loses it.
         let rest = names[..MID_KEEP].to_vec();
         t.drain(&rest, &rest);
-        assert!(t.mid(&last, &format!("{last}#1"), now).is_none());
+        assert!(t.slide(&last, &format!("{last}#1"), now).is_none());
     }
 
     #[test]
@@ -429,7 +409,7 @@ mod tests {
         t.arrived(token, Some(png(64, 64)));
         wait(&mut t, &all, &all);
         assert!(t.get("a").is_some());
-        assert!(t.mid("a", "", Instant::now()).is_none());
+        assert!(t.slide("a", "", Instant::now()).is_none());
     }
 
     #[test]

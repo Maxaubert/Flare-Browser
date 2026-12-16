@@ -30,7 +30,7 @@ export global Appear {
     in property <[string]> tint-names;
     in property <int> tint: 0;
     in property <float> tint-strength: 0.5;
-    in property <[string]> material-labels: ["Solid", "Mica (experimental)", "Glass tint"];
+    in property <[string]> material-labels: ["Solid", "Mica (experimental)"];
     in property <int> material: 0;
     in property <string> material-note;
     in property <string> theme-line;
@@ -316,10 +316,10 @@ export component TintRow inherits LookRow {
     }
 }
 
-// The window material: Solid, Mica (experimental) or Glass tint.
+// The window material: Solid or Mica (experimental).
 export component MaterialRow inherits LookRow {
     title: "Window material";
-    line: Appear.material-note != "" ? Appear.material-note : "Solid is a plain ground. Glass tint makes the sidebar and top row faint tints of the ink. Mica shows your wallpaper through the window (Windows 11).";
+    line: Appear.material-note != "" ? Appear.material-note : "Solid is a plain ground. Mica shows your wallpaper through the window (Windows 11).";
     line-error: Appear.material-note != "";
     HorizontalLayout {
         alignment: start;

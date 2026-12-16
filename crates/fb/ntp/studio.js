@@ -23,7 +23,7 @@
     sheetEl = document.getElementById('sheet');
     sheetEl.textContent = '';
     sheetEl.hidden = false;
-    var box = el('div', 'sheetbox glass' + (wide ? ' wide' : ''));
+    var box = el('div', 'sheetbox frost' + (wide ? ' wide' : ''));
     box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
     sheetEl.appendChild(box);
     sheetEl.onpointerdown = function (e) { if (e.target === sheetEl) close(); };
@@ -222,7 +222,7 @@
     // the right side: preview, permissions, console
     right.appendChild(el('div', 'sh-sec', 'Live preview'));
     var pvBox = el('div', 'pv-box'); right.appendChild(pvBox);
-    var pvCard = el('div', 'pv-card glass'); pvBox.appendChild(pvCard);
+    var pvCard = el('div', 'pv-card frost'); pvBox.appendChild(pvCard);
     right.appendChild(el('div', 'sh-sec', 'It asks for'));
     var permsHost = el('div'); right.appendChild(permsHost);
     var apprRow = el('label', 'appr'); var cb = el('input'); cb.type = 'checkbox'; apprRow.appendChild(cb); apprRow.appendChild(el('span', null, 'I understand and allow this.'));

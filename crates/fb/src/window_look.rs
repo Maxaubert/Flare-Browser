@@ -6,7 +6,7 @@
 //! the choice as `window-look` and lays itself out; the page's view gets round corners from the engine only in the look
 //! with a card (`WebBackend::set_page_corners`, device pixels, so a change of scale asks again).
 //!
-//! Full-window looks of the mockups that are not here: 5A Calm Mica (needs a real Mica spike), 5B Liquid Glass (P7),
+//! Full-window looks of the mockups that are not here: 5A Calm Mica (needs a real Mica spike), 5B Liquid Glass (removed),
 //! 5C Warm Paper (keycap buttons, soft shadow pictures, 240 to 450 ms motion), 5D Night Studio (the light beam round
 //! the address; the loading sweep of 4.7C is there), 15.5A to 15.5D (an accent border, no border, a lit top edge, a
 //! halo: they need a drawn window frame) and 15.7D (a floating card on a tinted ground).

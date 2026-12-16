@@ -65,7 +65,7 @@
     return out;
   }
 
-  var THEMES = ['dark', 'oled', 'light', 'cream', 'noctua', 'liquid'];
+  var THEMES = ['dark', 'oled', 'light', 'cream', 'noctua'];
   function cleanTheme(raw) {
     var t = raw && typeof raw === 'object' ? raw : {};
     var name = typeof t.name === 'string' && THEMES.indexOf(t.name) >= 0 ? t.name : 'dark';
@@ -84,7 +84,6 @@
       date: u.date !== false,
       clock: u.clock !== false,
       clockSize: CLOCK_SIZES.indexOf(u.clockSize) >= 0 ? u.clockSize : 'm',
-      glass: clamp(Number(u.glass) >= 0 ? Number(u.glass) : 1, 0, 1),
       perf: u.perf === true
     };
   }

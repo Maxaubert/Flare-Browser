@@ -31,7 +31,7 @@ Collapsed, the four are a column of icons. 9.4E-mru (closing the front tab retur
 
 ## Not built (see the PR)
 
-5A Calm Mica, 5B Liquid Glass (P7), 5C Warm Paper, 5D Night Studio's beam, 15.5A to 15.5D window borders, 15.7D floating
+5A Calm Mica, 5B Liquid Glass (removed), 5C Warm Paper, 5D Night Studio's beam, 15.5A to 15.5D window borders, 15.7D floating
 card, 9.14C tab-switch slide, memory in the hover card. The real page corners were not seen on screen (headless only).
 
 ## Search and downloads rows (P5)

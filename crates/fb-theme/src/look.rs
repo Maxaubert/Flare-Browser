@@ -124,12 +124,6 @@ macro_rules! define_palette {
                 Self { $($name: rgba($light),)* }
             }
 
-            /// The liquid glass palette (look plan P7, page 18 in its "what Flare can draw" mode): the dark one with a
-            /// cool ground, translucent surfaces and bright 1 px edge lines. See [`glass_overrides`].
-            pub const fn glass() -> Self {
-                glass_overrides(Self::dark())
-            }
-
             /// OLED: [`oled_overrides`] on the dark palette.
             pub const fn oled() -> Self {
                 crate::palettes::oled_overrides(Self::dark())
@@ -160,48 +154,6 @@ macro_rules! define_palette {
 
 palette_tokens!(define_palette);
 
-/// The tokens glass changes on top of the dark palette; the rest (accent, violet, tooltips, status colours) stay.
-///
-/// Flare draws no live blur and no refraction, so glass here is a flat tint: the page area and the window's own
-/// ground are a cool dark (`#16181f`, the mockup's `22 22 24` leaning blue); the sidebar, top row and fields are white
-/// at a few percent over it; edges are 1 px lines at 16 % white (the mockup's `--ln`); shadows are fainter because
-/// glass casts almost none. Floating bars and popups keep an alpha of 0xe0 or more: they sit over the page's frozen
-/// picture (blurred once, `still_blur.rs`), never over a live backdrop.
-pub const fn glass_overrides(d: Palette) -> Palette {
-    Palette {
-        ground: rgba(0x16181fff),
-        ground_solid: rgba(0x16181fff),
-        title: rgba(0xffffff0d),
-        side: rgba(0xffffff0f),
-        side_flat: rgba(0x232733fa),
-        text: rgba(0xece9dfff),
-        text_soft: rgba(0xcbc8bdff),
-        // The fainter inks are lifted (look W3): over a bright or vivid wallpaper the old greys read at about 3 to 1.
-        icon: rgba(0xd2cec3ff),
-        dim: rgba(0xc4c0b4ff),
-        dim2: rgba(0x9f9c92ff),
-        hover: rgba(0xffffff17),
-        hover_hi: rgba(0xffffff2b),
-        divider: rgba(0xffffff29),
-        line: rgba(0xffffff29),
-        field: rgba(0xffffff12),
-        surface: rgba(0xffffff0d),
-        row_hover: rgba(0xffffff14),
-        edge_text: rgba(0xece9df29),
-        shadow_soft: rgba(0x00000033),
-        shadow_card: rgba(0x00000040),
-        shadow_menu: rgba(0x00000047),
-        shadow_pop: rgba(0x0000004d),
-        shadow_omni: rgba(0x00000059),
-        card_ground: rgba(0x1c1f27e6),
-        card_ground_alt: rgba(0x1c1f27e6),
-        card_raised: rgba(0x2a2e39ff),
-        popup_ground: rgba(0x181b22e6),
-        chip_tint: rgba(0x3b4150ff),
-        ..d
-    }
-}
-
 impl Default for Palette {
     fn default() -> Self {
         Self::dark()
@@ -209,15 +161,14 @@ impl Default for Palette {
 }
 
 /// The person's choice in Settings (look plan P2, pick 1.2C; H2 added OLED, Cream and Noctua): the theme, saved as a
-/// word in `settings.json`. The old words (`light`, `dark`, `glass`) keep their meaning; the old "System" theme is gone
+/// word in `settings.json`. The old words (`light`, `dark`) keep their meaning; the Liquid glass theme is gone (`glass` reads as Dark, the
+/// default, like any word that is not a theme) and the old "System" theme is gone
 /// (Max, 2026-12-16): `system`, like no word at all, starts as Light or Dark as Windows is ([`Appearance::for_windows`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Appearance {
     Light,
     #[default]
     Dark,
-    /// The liquid glass look (page 18): the dark side with the glass palette. Never the default.
-    Glass,
     /// Pure black ground and sidebar, very dark greys (dark side).
     Oled,
     /// Warm paper: a cream ground, brown ink, an orange accent (light side).
@@ -232,26 +183,22 @@ pub struct Look {
     pub palette: Palette,
     /// Frames, scrollbars and pages take the dark side.
     pub dark: bool,
-    /// The glass look is chosen (floating bars take the blurred still, `backdrop_glue`).
-    pub glass: bool,
 }
 
 impl Appearance {
     /// In the order of the Settings picker (Dark first, the default).
-    pub const ALL: [Appearance; 6] = [
+    pub const ALL: [Appearance; 5] = [
         Appearance::Dark,
         Appearance::Oled,
         Appearance::Light,
         Appearance::Cream,
         Appearance::Noctua,
-        Appearance::Glass,
     ];
 
     pub fn word(self) -> &'static str {
         match self {
             Appearance::Light => "light",
             Appearance::Dark => "dark",
-            Appearance::Glass => "glass",
             Appearance::Oled => "oled",
             Appearance::Cream => "cream",
             Appearance::Noctua => "noctua",
@@ -263,7 +210,6 @@ impl Appearance {
         match self {
             Appearance::Light => "Light",
             Appearance::Dark => "Dark",
-            Appearance::Glass => "Liquid glass",
             Appearance::Oled => "OLED",
             Appearance::Cream => "Cream",
             Appearance::Noctua => "Noctua",
@@ -299,11 +245,10 @@ impl Appearance {
     pub fn resolve(self) -> Look {
         let dark = match self {
             Appearance::Light | Appearance::Cream => false,
-            Appearance::Dark | Appearance::Glass | Appearance::Oled | Appearance::Noctua => true,
+            Appearance::Dark | Appearance::Oled | Appearance::Noctua => true,
         };
         Look {
             palette: match self {
-                Appearance::Glass => Palette::glass(),
                 Appearance::Oled => Palette::oled(),
                 Appearance::Cream => Palette::cream(),
                 Appearance::Noctua => Palette::noctua(),
@@ -311,7 +256,6 @@ impl Appearance {
                 _ => Palette::light(),
             },
             dark,
-            glass: self == Appearance::Glass,
         }
     }
 }
@@ -453,42 +397,11 @@ mod tests {
         assert_eq!(Appearance::for_windows(Some(true)), Appearance::Dark);
         assert_eq!(Appearance::for_windows(None), Appearance::Dark);
         assert_eq!(Appearance::from_word("system"), None);
-        let g = Appearance::Glass.resolve();
-        assert!(g.glass && g.dark);
-        assert_eq!(g.palette, Palette::glass());
-        assert_eq!(Appearance::Glass.resolve().palette, Palette::glass());
-        assert!(!Appearance::Dark.resolve().glass);
-    }
-
-    #[test]
-    fn glass_is_dark_with_translucent_surfaces_and_bright_edges() {
-        let (g, d) = (Palette::glass(), Palette::dark());
-        assert_ne!(g, d);
-        // The accent, tooltips and signal colours are the same as dark.
-        assert_eq!(g.accent, d.accent);
-        assert_eq!(g.tip_ground, d.tip_ground);
-        assert_eq!(g.fail, d.fail);
-        // The engine's background and the ground under the chrome stay opaque.
-        assert_eq!(g.ground_solid[3], 0xff);
-        assert_eq!(g.ground[3], 0xff);
-        // The panels are see-through tints; edges are brighter than dark's (0x12) and still faint.
-        for c in [g.side, g.title, g.field, g.surface] {
-            assert!(c[3] > 0 && c[3] < 0x40, "a panel tint is faint");
-        }
-        assert!(g.divider[3] > d.divider[3] && g.divider[3] < 0x50);
-        assert_eq!(g.line, g.divider);
-        // Floating grounds keep most of their alpha: they sit over a still picture, not a live backdrop.
-        for c in [g.popup_ground, g.card_ground, g.card_ground_alt] {
-            assert!(c[3] >= 0xe0);
-        }
-        // Ink stays readable on the cool ground.
-        let lum = |c: Rgba| c[0] as u32 + c[1] as u32 + c[2] as u32;
-        assert!(lum(g.text) > lum(g.ground) * 4);
-        assert!(lum(g.dim) > lum(g.ground) * 2);
-        // Only the listed tokens move: the token list has the same names.
+        // The removed Liquid glass theme's word is no theme: it falls to the default.
+        assert_eq!(Appearance::from_word("glass"), None);
         assert_eq!(
-            g.tokens().iter().map(|t| t.0.clone()).collect::<Vec<_>>(),
-            d.tokens().iter().map(|t| t.0.clone()).collect::<Vec<_>>()
+            Appearance::from_word("glass").unwrap_or_default(),
+            Appearance::Dark
         );
     }
 

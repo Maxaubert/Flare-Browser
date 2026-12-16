@@ -534,7 +534,6 @@ pub fn clean_ui(v: &Value) -> Value {
         "date": flag("date", true),
         "clock": flag("clock", true),
         "clockSize": size,
-        "glass": num(v.get("glass"), 0.0, 1.0, 1.0),
         "perf": flag("perf", false),
     })
 }
@@ -1020,7 +1019,7 @@ mod tests {
         let u = clean_ui(&json!({"name":"  <b>Max</b>  ","clockSize":"xl","glass":5,"h24":"yes"}));
         assert_eq!(u["name"], "bMaxb");
         assert_eq!(u["clockSize"], "m");
-        assert_eq!(u["glass"], 1.0);
+        assert!(u.get("glass").is_none(), "an old key is dropped");
         assert_eq!(u["h24"], false);
         assert_eq!(
             clean_ui(&json!({"name":"x".repeat(100)}))["name"]

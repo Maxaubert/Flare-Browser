@@ -1496,23 +1496,6 @@ impl Shell {
         }
     }
 
-    /// Asks the engine for a fresh mid-size picture of the front tab, for the glass under a floating surface (look
-    /// step K2). The view and the still's phases are not touched; nothing is asked while an overlay holds the view
-    /// hidden (that still is the picture then), for a tab with no view, or while one is under way.
-    pub fn ask_front_mid(&mut self) {
-        let Some(tab) = self.active().map(str::to_string) else {
-            return;
-        };
-        if self.air.phase != Phase::Live || !self.has_view(&tab) || self.suspended.contains(&tab) {
-            return;
-        }
-        if let Some(token) = self.thumbs.ask(&tab) {
-            let tag = self.thumb_tag(&tab);
-            self.thumbs.tag(token, tag);
-            self.web.capture_still(&tab, token);
-        }
-    }
-
     /// What a tab's page is, for a picture of it: its address and the number of its navigation. A picture is shown
     /// again only for the same tag.
     fn thumb_tag(&self, tab: &str) -> String {
@@ -1541,7 +1524,8 @@ impl Shell {
         }
     }
 
-    /// [`Shell::mid_picture`] for the tab switch's slide: up to [`crate::thumbs::SLIDE_AGE`] old.
+    /// The mid-size picture of the tab `id` for the tab switch's slide: taken when its page had the address and
+    /// navigation it has now, up to [`crate::thumbs::SLIDE_AGE`] old.
     pub fn slide_picture(&self, id: &str, now: Instant) -> Option<&crate::png_image::Rgba> {
         self.thumbs.slide(id, &self.thumb_tag(id), now)
     }
@@ -1550,12 +1534,6 @@ impl Shell {
     /// front. Only a switch between two web pages with views (the new one may have just woken).
     pub fn take_switch(&mut self) -> Option<(String, String)> {
         self.switch.take()
-    }
-
-    /// The mid-size picture of the tab `id` as it was when its page had the address and navigation it has now, and
-    /// not older than [`crate::thumbs::MID_AGE`].
-    pub fn mid_picture(&self, id: &str, now: Instant) -> Option<&crate::png_image::Rgba> {
-        self.thumbs.mid(id, &self.thumb_tag(id), now)
     }
 
     /// The Ctrl walk as the switcher shows it: the used list at the first press and the place the walk is at.
@@ -6910,7 +6888,7 @@ mod tests {
         drain(&mut s, &seen);
         assert_eq!(s.take_switch(), Some(("t3".to_string(), "t2".to_string())));
         assert!(
-            s.mid_picture("t3", Instant::now()).is_none(),
+            s.slide_picture("t3", Instant::now()).is_none(),
             "no picture yet: the slide must not depend on one"
         );
     }

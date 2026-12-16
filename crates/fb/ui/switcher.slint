@@ -44,7 +44,7 @@ export component TabSwitcher inherits Window {
         width: root.width;
         height: root.height;
         border-radius: SwitchLook.radius;
-        background: Theme.panel(Theme.side-flat);
+        background: Theme.side-flat;
         border-width: Px.hair();
         border-color: Theme.text.with-alpha(0.10);
         clip: true;
@@ -68,7 +68,7 @@ export component TabSwitcher inherits Window {
                     height: SwitchLook.pic-h;
                     border-radius: 6px;
                     clip: true;
-                    background: Theme.glass-mode > 0 ? Theme.card-raised.mix(it.tint.with-alpha(1.0), 0.84) : it.tint.with-alpha(0.22);
+                    background: it.tint.with-alpha(0.22);
                     if it.has-thumb: Image {
                         width: parent.width;
                         height: parent.height;

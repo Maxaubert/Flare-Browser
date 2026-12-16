@@ -867,7 +867,6 @@ fn h2_theme_pictures() {
         Appearance::Light,
         Appearance::Cream,
         Appearance::Noctua,
-        Appearance::Glass,
     ];
     let show = |name: &str, l: &fb_theme::look::Look, w: u32, h: u32| {
         crate::look::apply_theme(&l.palette, l.dark, false);
@@ -916,11 +915,10 @@ fn h2_theme_pictures() {
     let purple = Custom {
         tint: Tint::Purple,
         strength: 1.0,
-        material: custom::Material::GlassTint,
         ..Custom::new()
     };
     show(
-        "oled-purple-tint-glass-tint",
+        "oled-purple-tint",
         &with(Appearance::Oled, purple),
         1280,
         800,
@@ -1251,7 +1249,6 @@ fn m3_setup_pictures() {
     for (tone, a) in [
         ("dark", Appearance::Dark),
         ("light", Appearance::Light),
-        ("glass", Appearance::Glass),
         ("cream", Appearance::Cream),
     ] {
         for (w, h) in [(1280u32, 800u32), (900, 600)] {
@@ -1509,7 +1506,6 @@ fn h5_every_theme_pictures() {
         Appearance::Light,
         Appearance::Cream,
         Appearance::Noctua,
-        Appearance::Glass,
     ] {
         let tone = a.word();
         if fast && !matches!(a, Appearance::Dark | Appearance::Light) {
@@ -1956,16 +1952,12 @@ fn m1_forward_is_always_shown() {
     }
 }
 
-/// The hover chip and the front-tab marker glide: five frames each, in dark, light and glass.
+/// The hover chip and the front-tab marker glide: five frames each, in dark and light.
 #[test]
 fn m1_glide_pictures() {
     use fb_theme::look::Appearance;
     use slint::platform::WindowEvent;
-    for (tone, a) in [
-        ("dark", Appearance::Dark),
-        ("light", Appearance::Light),
-        ("glass", Appearance::Glass),
-    ] {
+    for (tone, a) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
         let l = a.resolve();
         crate::look::apply_theme(&l.palette, l.dark, false);
         let app = window(1, 1280, 800, false, 2, true);
@@ -2278,8 +2270,8 @@ fn t1_crop(app: &crate::AppWindow) -> (Vec<u8>, usize, usize) {
     (out, w * 2, h * 2)
 }
 
-/// Sample sites in all six themes, at three strengths, expanded and collapsed, resting and hovered. Set
-/// `FB_LOOK_SHOT_DIR`: one sheet per case, the six themes side by side (Dark, OLED, Light, Cream, Noctua, Glass).
+/// Sample sites in all five themes, at three strengths, expanded and collapsed, resting and hovered. Set
+/// `FB_LOOK_SHOT_DIR`: one sheet per case, the five themes side by side (Dark, OLED, Light, Cream, Noctua).
 #[test]
 fn t1_coloured_tab_pictures() {
     use crate::tab_colour::Intensity;
@@ -2291,7 +2283,6 @@ fn t1_coloured_tab_pictures() {
         ("light", Palette::light(), false),
         ("cream", Palette::cream(), false),
         ("noctua", Palette::noctua(), true),
-        ("glass", Palette::glass(), true),
     ];
     // (sheet name, strength, coloured, collapsed, hover row)
     let cases: [(&str, Intensity, bool, bool, Option<usize>); 7] = [
@@ -2385,11 +2376,7 @@ fn t2_ambient_pictures() {
     use fb_theme::look::Appearance;
     use slint::platform::WindowEvent;
     let dir = tempfile::tempdir().unwrap();
-    for (tone, a) in [
-        ("dark", Appearance::Dark),
-        ("light", Appearance::Light),
-        ("glass", Appearance::Glass),
-    ] {
+    for (tone, a) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
         let app = m3_window(a, 1280, 800, dir.path());
         app.set_setup_step(1);
         let mut near = Vec::new();

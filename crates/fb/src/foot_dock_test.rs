@@ -331,7 +331,6 @@ fn the_dock_draws_in_every_theme_with_its_states() {
         ("light", Appearance::Light),
         ("cream", Appearance::Cream),
         ("noctua", Appearance::Noctua),
-        ("glass", Appearance::Glass),
     ] {
         let d = Dock::new(false, (900, 560));
         let l = look.resolve();

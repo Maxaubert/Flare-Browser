@@ -1,13 +1,13 @@
 //! The theme choice (look plan P2, picks 1.1A, 1.1D, 1.2C, 1.3B; H2 added OLED, Cream, Noctua and the pickers):
-//! Dark, OLED, Light, Cream, Noctua or Liquid glass, and on top of it the person's accent colour, background
+//! Dark, OLED, Light, Cream or Noctua, and on top of it the person's accent colour, background
 //! tint and window material (`fb_theme::custom`).
 //!
-//! Kept in `settings.json` under `appearance` as a word (`"light"`, `"dark"`, `"glass"`, `"oled"`, `"cream"`,
+//! Kept in `settings.json` under `appearance` as a word (`"light"`, `"dark"`, `"oled"`, `"cream"`,
 //! `"noctua"`). The old `"system"`, and a new profile (one the setup still opens for) with none, start Light or Dark
 //! as Windows' apps are; anything else is Dark. The pickers keep `accent` (`"#rrggbb"`), `tint`
-//! (a word), `tint_strength` (0 to 1) and `material` (`"solid"`, `"mica"`, `"glass"`). Every change goes through `look::apply_theme` (all windows and the DWM
+//! (a word), `tint_strength` (0 to 1) and `material` (`"solid"`, `"mica"`). Every change goes through `look::apply_theme` (all windows and the DWM
 //! frames) and `WebBackend::set_page_look` (the scheme pages are told and the engine's background colour).
-//! Liquid glass (P7) is the dark side with `Palette::glass()`, and its bars take the blurred still (`backdrop_glue`).
+//! The removed Liquid glass theme and Glass tint material: a saved `"glass"` reads as Dark, as Solid.
 
 use std::path::{Path, PathBuf};
 
@@ -434,8 +434,6 @@ impl Ctl {
             .upgrade()
             .is_none_or(|a| a.global::<crate::Motion>().get_reduce());
         crate::look::apply_theme(&l.palette, l.dark, fade && !jump);
-        // Glass bars show the blurred still whatever their saved row says.
-        self.backdrop.glass = l.glass;
         self.shell.set_page_look(page_look(&l));
         // Coloured tabs: the washes are made for the theme's text, so a new theme makes them again.
         let ground = crate::tab_colour::Ground::of(&l.palette, l.dark);
@@ -543,9 +541,6 @@ fn theme_line(a: Appearance) -> &'static str {
         Appearance::Light => "Warm paper and dark ink.",
         Appearance::Cream => "Cream paper, brown ink and a deeper orange.",
         Appearance::Noctua => "Warm browns and beige, like the Noctua fans.",
-        Appearance::Glass => {
-            "Dark with see-through tints and bright edges. Floating bars show the page blurred. No live blur."
-        }
     }
 }
 
@@ -599,7 +594,7 @@ mod tests {
                 assert_eq!(from_json(&json!("system"), fresh, dark), want);
                 assert_eq!(from_json(&json!("pink"), fresh, dark), Appearance::Dark);
                 assert_eq!(from_json(&json!(3), fresh, dark), Appearance::Dark);
-                assert_eq!(from_json(&json!("glass"), fresh, dark), Appearance::Glass);
+                assert_eq!(from_json(&json!("glass"), fresh, dark), Appearance::Dark);
             }
             // A profile with no theme that has been used before keeps the Dark it had.
             assert_eq!(from_json(&Value::Null, false, dark), Appearance::Dark);
@@ -630,10 +625,6 @@ mod tests {
         let light = page_look(&Appearance::Light.resolve());
         assert_eq!(light.scheme, ColorScheme::Light);
         assert_eq!(light.background, [0xf4, 0xf5, 0xf6]);
-        let glass = page_look(&Appearance::Glass.resolve());
-        assert_eq!(glass.scheme, ColorScheme::Dark);
-        // The engine's ground is opaque, glass or not.
-        assert_eq!(glass.background, [0x16, 0x18, 0x1f]);
     }
 
     #[test]
@@ -667,12 +658,29 @@ mod tests {
         for (w, a) in [
             ("dark", Appearance::Dark),
             ("light", Appearance::Light),
-            ("glass", Appearance::Glass),
             ("oled", Appearance::Oled),
             ("cream", Appearance::Cream),
             ("noctua", Appearance::Noctua),
         ] {
             assert_eq!(from_json(&json!(w), false, Some(true)), a, "{w}");
+        }
+    }
+
+    #[test]
+    fn a_saved_glass_look_loads_as_dark_and_its_old_keys_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(fb_win::names::SETTINGS_FILE);
+        std::fs::write(
+            &file,
+            r##"{"setup_done":true,"appearance":"glass","material":"glass",
+                "glass":{"style":"frosted","strength":130},"accent":"#3d8bfd"}"##,
+        )
+        .unwrap();
+        for windows_dark in [Some(false), Some(true), None] {
+            let t = ThemeUi::new_with(dir.path(), windows_dark);
+            assert_eq!(t.appearance, Appearance::Dark);
+            assert_eq!(t.custom.material, Material::Solid);
+            assert_eq!(t.custom.accent, Some([0x3d, 0x8b, 0xfd]), "the rest stays");
         }
     }
 
