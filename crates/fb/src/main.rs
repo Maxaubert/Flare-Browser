@@ -5551,10 +5551,12 @@ fn start(
         shell.restore(&saved, url.as_deref(), page_rect(app));
     }
     // The first start (look H4): the setup page opens in its own tab, over the page area.
-    if setup_glue::needed(
-        &settings_file::read(&profile.join(names::SETTINGS_FILE)),
-        e2e,
-    ) {
+    if (args.setup && !e2e)
+        || setup_glue::needed(
+            &settings_file::read(&profile.join(names::SETTINGS_FILE)),
+            e2e,
+        )
+    {
         log::info!("first start: the setup page opens");
         let _ = shell.open_setup();
     }

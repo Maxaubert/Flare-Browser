@@ -4,7 +4,7 @@
 //! no tabs on the side"). Its page is still an app page in its own tab (`AppPage::Setup`), so the front tab and the
 //! way back at the end stay the shell's. Behind the overlay a drawn mesh drifts at 2 fps (`newtab_art::setup_mesh`,
 //! drawn on a thread here, still under reduced motion). Its picks go through the same code as Settings > Look (`Ctl::set_appearance`, `set_accent_swatch`,
-//! `set_window_look`, `set_material`), so each one is applied at once and saved the same way. This file holds only the
+//! `set_window_look`), so each one is applied at once and saved the same way. This file holds only the
 //! flag `setup_done` in `settings.json` and the two ways to end the page (Start browsing, Skip).
 
 use serde_json::json;

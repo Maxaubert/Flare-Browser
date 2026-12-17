@@ -1,14 +1,14 @@
 // The first-run setup (look rounds H4 and M3): a full-window overlay. The sidebar and the top row are under it, so no
 // tab shows. Five steps on a drifting mesh ground (drawn in Rust at 2 fps, `setup_glue.rs`): Welcome, THE theme picker
 // (large tiles, each a faithful mini window; a pick applies at once, so this screen changes colour), the accent, the
-// layout and window material, and Done. The only theme picker of the setup is step 2. Skip is on every step.
+// layout (the real window shows around a small panel), and Done. The only theme picker of the setup is step 2. Skip is on every step.
 // Keys: Enter next, Esc skip, arrows pick, Backspace back. The picks go through the same callbacks and the `Appear`
 // global as Settings > Look; Rust saves them and writes the `setup_done` flag at the end or at Skip.
 // Motion: a step slides 36 px and fades in 150 ms; each part of a step then rises 12 px in a short stagger. Nothing
 // here blurs, scales or casts a shadow; the depth is cards, hairlines and the mesh behind.
 import { Theme, Px, Motion } from "theme.slint";
 import { Appear } from "appearance.slint";
-import { SettingsSections, MiniWindow } from "settings.slint";
+import { SettingsSections } from "settings.slint";
 
 // A part of a step: it fades in and rises 12 px, after `delay` (0 to 40 ms), when its step is the one in front.
 component Rev inherits Rectangle {
@@ -567,6 +567,8 @@ export component SetupPage inherits Rectangle {
     property <[string]> look-lines: ["The sidebar the full height, the address row beside it.", "Flat window buttons, the page a rounded card, the address a pill.", "The same row, the page edge to edge, thin lines between."];
     property <[string]> next-labels: ["Get started", "Next", "Next", "Next", "Start browsing"];
     property <int> last: 4;
+    // The layout step shows the REAL window (sidebar, top row) around a compact panel: a pick changes it at once.
+    property <bool> live: root.step == 3;
     property <bool> compact: root.height < 700px;
     property <length> cw: min(root.width - (root.width < 700px ? 48px : 96px), 1040px);
     property <length> cx: (root.width - root.cw) / 2;
@@ -580,7 +582,7 @@ export component SetupPage inherits Rectangle {
     property <length> gap: 14px;
     property <length> tile-w: (root.cw - (root.cols - 1) * root.gap) / root.cols;
 
-    background: Theme.ground-solid;
+    background: root.live ? Colors.transparent : Theme.ground-solid;
     // Showing it again resets it to its first step (Settings > Look > Run setup again).
     changed visible => {
         // It also takes the keys (Enter, Esc, the arrows) when it shows, as the first start gives no one else the job.
@@ -628,11 +630,7 @@ export component SetupPage inherits Rectangle {
                 Appear.accent-picked(max(0, min(Appear.accents.length - 1, Appear.accent-pick + (by > 0 ? 1 : -1))));
             }
         } else if (root.step == 3) {
-            if (across) {
-                root.window-look-picked(max(0, min(2, root.window-look + (by > 0 ? 1 : -1))));
-            } else {
-                Appear.material-picked(by > 0 ? 1 : 0);
-            }
+            root.window-look-picked(max(0, min(2, root.window-look + (by > 0 ? 1 : -1))));
         }
     }
     // For the tests: where Next and Skip are (window coordinates).
@@ -647,16 +645,24 @@ export component SetupPage inherits Rectangle {
         height: parent.height;
         source: root.art;
         image-fit: fill;
+        opacity: root.live ? 0 : 1;
+        animate opacity { duration: Motion.d(150ms); easing: ease-out; }
     }
     Rectangle {
         x: 0px;
         y: parent.height - 190px;
         width: parent.width;
         height: 190px;
+        opacity: root.live ? 0 : 1;
+        animate opacity { duration: Motion.d(150ms); easing: ease-out; }
         background: @linear-gradient(180deg, transparent 0%, Theme.ground-solid.with-alpha(0.78) 100%);
     }
-    // Swallows the pointer: nothing under the overlay can be reached.
-    TouchArea { }
+    // Swallows the pointer: nothing under the overlay can be reached (on the layout step the window's own top row, with
+    // its buttons, stays out of it).
+    TouchArea {
+        y: root.live ? 48px : 0px;
+        height: parent.height - self.y;
+    }
 
     // ---- Progress: a thin line across the top, and where we are ----
     Rectangle {
@@ -664,6 +670,7 @@ export component SetupPage inherits Rectangle {
         y: 0px;
         width: parent.width;
         height: 2px;
+        visible: !root.live;
         background: Theme.divider;
     }
     Rectangle {
@@ -671,6 +678,7 @@ export component SetupPage inherits Rectangle {
         y: 0px;
         width: parent.width * (root.step + 1) / (root.last + 1);
         height: 2px;
+        visible: !root.live;
         background: Theme.accent;
         animate width { duration: Motion.d(150ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
     }
@@ -678,6 +686,7 @@ export component SetupPage inherits Rectangle {
         x: root.cx;
         y: 14px;
         height: 22px;
+        visible: !root.live;
         text: "0" + (root.step + 1) + " / 0" + (root.last + 1) + "     " + root.step-names[root.step];
         font-family: Theme.font-mono;
         font-size: 12px;
@@ -687,8 +696,9 @@ export component SetupPage inherits Rectangle {
     }
     // Skip, and the window buttons.
     skip-btn := Rectangle {
-        x: parent.width - 138px - 14px - self.width;
-        y: 0px;
+        // On the layout step it moves down to the foot, as the window's own buttons are in use.
+        x: root.live ? next.x - 12px - self.width : parent.width - 138px - 14px - self.width;
+        y: root.live ? parent.height - 96px + 30px : 0px;
         width: skip-t.preferred-width + 24px;
         height: 36px;
         accessible-role: button;
@@ -712,6 +722,7 @@ export component SetupPage inherits Rectangle {
         y: 0px;
         width: 138px;
         height: 36px;
+        visible: !root.live;
         HorizontalLayout {
             WinBtn {
                 label: "Minimize";
@@ -1087,83 +1098,62 @@ export component SetupPage inherits Rectangle {
         }
     }
 
-    // ---- 4 Layout and material ----
+    // ---- 4 Layout ----
+    // A compact panel at the foot; the window above it is the real one and changes with each pick.
     Layer {
         n: 3;
         cur: root.step;
         y: root.body-y;
         width: parent.width;
         height: root.body-h;
-        property <length> look-h: root.compact ? 120px : 168px;
-        property <length> mat-h: 92px;
-        property <length> block-h: root.big * 1.15 + 30px + 20px + self.look-h + 22px + 26px + self.mat-h;
-        property <length> top: max(0px, (self.height - self.block-h) / 2 - 6px);
+        property <length> panel-h: root.compact ? 150px : 176px;
         Rev {
             on: root.step == 3;
             x: root.cx;
-            y: parent.top;
+            y: parent.height - parent.panel-h;
             width: root.cw;
-            height: root.big * 1.15 + 30px;
-            Heading {
-                width: parent.width;
-                size: root.big;
-                title: "Arrange your window.";
-                line: "How it is laid out, and what is behind it.";
-            }
-        }
-        for name[i] in SettingsSections.window-look-labels: Rev {
-            on: root.step == 3;
-            delay: 10ms + i * 10ms;
-            x: root.cx + i * ((root.cw - 2 * root.gap) / 3 + root.gap);
-            y: parent.top + root.big * 1.15 + 30px + 20px;
-            width: (root.cw - 2 * root.gap) / 3;
-            height: parent.look-h;
-            Choice {
+            height: parent.panel-h;
+            Rectangle {
                 width: parent.width;
                 height: parent.height;
-                label: name;
-                line: root.look-lines[i];
-                art-h: root.compact ? 50px : 66px;
-                on: root.window-look == i;
-                clicked => { root.window-look-picked(i); }
-                MiniWindow {
-                    x: 10px;
-                    y: 10px;
-                    width: parent.width - 20px;
-                    height: root.compact ? 50px : 66px;
-                    look: i;
-                }
+                border-radius: 18px;
+                background: Theme.ground-solid.with-alpha(0.94);
+                border-width: Px.hair();
+                border-color: Theme.divider;
             }
-        }
-        Rev {
-            on: root.step == 3;
-            delay: 40ms;
-            x: root.cx;
-            y: parent.top + root.big * 1.15 + 30px + 20px + parent.look-h + 22px;
-            width: root.cw;
-            height: 26px + parent.mat-h;
             Text {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                height: 20px;
-                text: "WINDOW MATERIAL";
+                x: 20px;
+                y: 14px;
+                width: parent.width - 40px;
+                height: 26px;
+                text: "Arrange your window";
                 font-family: Theme.font-ui;
-                font-size: 11px;
+                font-size: 18px;
                 font-weight: 650;
-                letter-spacing: 2px;
-                color: Theme.dim;
+                color: Theme.text;
                 vertical-alignment: center;
             }
-            for lab[i] in ["Plain", "Mica (experimental)"]: Choice {
-                x: i * ((parent.width - root.gap) / 2 + root.gap);
-                y: 26px;
-                width: (parent.width - root.gap) / 2;
-                height: 66px;
-                label: lab;
-                line: i == 0 ? "A solid window." : (Appear.material-note != "" ? Appear.material-note : "Windows 11 shows your wallpaper through it. Skip it if unsure.");
-                on: (Appear.material == 1 ? 1 : 0) == i;
-                clicked => { Appear.material-picked(i); }
+            Text {
+                x: 20px;
+                y: 40px;
+                width: parent.width - 40px;
+                height: 20px;
+                text: "Pick one and watch the window above change. You can change it later in Settings, Look.";
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                color: Theme.dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            for name[i] in SettingsSections.window-look-labels: Choice {
+                x: 20px + i * ((parent.width - 40px - 2 * 12px) / 3 + 12px);
+                y: 72px;
+                width: (parent.width - 40px - 2 * 12px) / 3;
+                height: parent.height - 72px - 18px;
+                label: name;
+                line: root.look-lines[i];
+                on: root.window-look == i;
+                clicked => { root.window-look-picked(i); }
             }
         }
     }
@@ -1194,7 +1184,6 @@ export component SetupPage inherits Rectangle {
             { name: "THEME", value: SettingsSections.appearance-labels[root.appearance], dot: Colors.transparent },
             { name: "ACCENT", value: Appear.accent-pick >= 0 ? Appear.accent-names[Appear.accent-pick] : Appear.accent-set ? "Your own colour" : "The theme's own", dot: Theme.accent },
             { name: "LAYOUT", value: SettingsSections.window-look-labels[root.window-look], dot: Colors.transparent },
-            { name: "MATERIAL", value: Appear.material == 1 ? "Mica" : "Plain", dot: Colors.transparent },
         ]: Rev {
             on: root.step == 4;
             delay: 10ms + i * 10ms;
@@ -1214,7 +1203,7 @@ export component SetupPage inherits Rectangle {
             on: root.step == 4;
             delay: 40ms;
             x: root.cx;
-            y: parent.top + root.big * 1.15 + 30px + 30px + ceil(4 / root.cols) * (64px + 14px) + 8px;
+            y: parent.top + root.big * 1.15 + 30px + 30px + ceil(3 / root.cols) * (64px + 14px) + 8px;
             width: root.cw;
             height: 24px;
             Text {

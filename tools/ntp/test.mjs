@@ -142,6 +142,55 @@ test('palettes: four colours each, the theme one follows the host', () => {
   assert.equal(W.parseColor('url(x)'), null);
 });
 
+/* The frosted look (2026-12-17): its two glows and the card's edge light come from the accent, and the ink stays
+ * readable on the brightest place the glows can make, for every swatch of the picker (fb-theme `ACCENTS`) and white. */
+const SWATCHES = { Orange: '#fe8f34', Red: '#f04f4f', Pink: '#e85ca8', Violet: '#8f73ff', Blue: '#3d8bfd', Sky: '#35b4e8', Teal: '#22b8a6', Green: '#4cc25e', Yellow: '#e8c52c', Grey: '#9aa0aa', White: '#ffffff' };
+const THEMES = {
+  dark: { dark: true, ground: '#171717', text: '#dedacf', dim: '#929089' },
+  light: { dark: false, ground: '#f4f2ee', text: '#262420', dim: '#7a756b' }
+};
+const over = (base, top, k) => base.map((v, i) => v * (1 - k) + top[i] * k);
+function frostWorst(accent, th) {
+  const ft = W.frostTones(accent, th.dark), g = W.parseColor(th.ground);
+  // the soft glow's two pools (26 % and 22 % at their centres in the corners; where cards sit about half of that, and
+  // the pools do not overlap there), the card's tint on top (9 % and 5 %, the css), then the card veil
+  let wall = over(over(g, ft.a, 0.13), ft.b, 0.11);
+  wall = over(over(wall, ft.b, 0.09), ft.a, 0.05);
+  const card = th.dark ? over(wall, [1, 1, 1], 0.07) : over(wall, [1, 1, 1], 0.62);
+  return { wall, card, ft };
+}
+test('frost: every accent gives two glow colours that suit it, and the ink reads on the brightest place', () => {
+  const rows = [];
+  for (const [name, hex] of Object.entries(SWATCHES)) {
+    const acc = W.parseColor(hex);
+    for (const [tn, th] of Object.entries(THEMES)) {
+      const { wall, card, ft } = frostWorst(hex, th);
+      const text = W.parseColor(th.text), dim = W.parseColor(th.dim);
+      const cw = W.contrast(text, wall), cc = W.contrast(text, card), cd = W.contrast(dim, card);
+      rows.push(`${name}/${tn} text/wall ${cw.toFixed(1)} text/card ${cc.toFixed(1)} dim/card ${cd.toFixed(1)} a=${ft.hexA} b=${ft.hexB}`);
+      const plain = th.dark ? over(W.parseColor(th.ground), [1, 1, 1], 0.07) : over(W.parseColor(th.ground), [1, 1, 1], 0.62);
+      const base = W.contrast(dim, plain);
+      assert.ok(cw >= 6.5, `${name} ${tn}: ink on the glow is ${cw.toFixed(2)}`);
+      assert.ok(cc >= 5.5, `${name} ${tn}: ink on a card is ${cc.toFixed(2)}`);
+      assert.ok(cd >= Math.max(2.4, base * 0.6), `${name} ${tn}: dim text on a card is ${cd.toFixed(2)} (without a glow ${base.toFixed(2)})`);
+    }
+    // the companion is a different hue, but not a clash: a hue turn of 20 to 60 degrees (a grey accent stays slate)
+    const hue = (c) => { const [h, s] = (() => { const mx = Math.max(...c), mn = Math.min(...c), d = mx - mn; if (!d) return [0, 0]; const h = mx === c[0] ? ((c[1] - c[2]) / d + 6) % 6 : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4; return [h * 60, d / (1 - Math.abs(mx + mn - 1) || 1)]; })(); return h; };
+    const ft = W.frostTones(hex, true);
+    if (name !== 'Grey' && name !== 'White') {
+      const d = Math.abs(((hue(ft.b) - hue(ft.a) + 540) % 360) - 180);
+      assert.ok(d >= 20 && d <= 60, `${name}: companion hue is ${d.toFixed(0)} degrees away`);
+    }
+    // the glow keeps the accent's own colour, never turns grey
+    assert.ok(Math.max(...ft.a) - Math.min(...ft.a) >= (name === 'Grey' || name === 'White' ? 0 : 0.3), name + ' glow washed out');
+    // the aurora ramp (the default wall) climbs from deep to a light highlight
+    const pal = W.paletteColors('theme', { groundSolid: '#171717', accent: hex });
+    assert.ok(W.relLum(pal[0]) < W.relLum(pal[1]) && W.relLum(pal[1]) < W.relLum(pal[3]), name + ' ramp is not ordered');
+    void acc;
+  }
+  if (process.env.FROST_ROWS) console.log(rows.join('\n'));
+});
+
 test('no file in the page holds an em-dash or a remote address in code', () => {
   for (const f of fs.readdirSync(dir)) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8');
@@ -163,35 +212,67 @@ test('grid: overlap is by area, not by touching', () => {
   assert.equal(G.overlaps(it('a', 0, 0, 4, 4), it('b', 0, 4, 4, 4)), false);
 });
 
-test('grid: compaction lifts every item as far as it can go', () => {
+test('grid: no gravity, a gap stays a gap (2026-12-17)', () => {
   const out = G.compact([it('a', 0, 5, 4, 2), it('b', 4, 9, 4, 2), it('c', 0, 8, 4, 2)]);
-  assert.equal(at(out, 'a').y, 0);
-  assert.equal(at(out, 'b').y, 0);
-  assert.equal(at(out, 'c').y, 2);
+  assert.equal(at(out, 'a').y, 5);
+  assert.equal(at(out, 'b').y, 9);
+  assert.equal(at(out, 'c').y, 8);
   assert.ok(noOverlap(out));
+  // items on one another are pushed down, never up
+  const hit = G.compact([it('a', 0, 2, 4, 3), it('b', 0, 3, 4, 3)]);
+  assert.equal(at(hit, 'a').y, 2);
+  assert.equal(at(hit, 'b').y, 5);
 });
 
-test('grid: a moved item keeps its place and the others make room', () => {
+test('grid: a moved item keeps its place; a taken place sends it to the nearest free one, the others never move', () => {
   const items = [it('a', 0, 0, 6, 3), it('b', 6, 0, 6, 3), it('c', 0, 3, 6, 3)];
+  const free = G.moveTo(items, 'c', 0, 10);
+  assert.deepEqual([at(free, 'c').x, at(free, 'c').y], [0, 10], 'a gap above it is fine');
+  assert.deepEqual([at(free, 'a').y, at(free, 'b').y], [0, 0]);
   const out = G.moveTo(items, 'c', 0, 0);
-  assert.deepEqual([at(out, 'c').x, at(out, 'c').y], [0, 0]);
   assert.ok(noOverlap(out));
-  assert.equal(at(out, 'a').y, 3, 'a was pushed below');
-  // clamped to the grid
+  assert.deepEqual([at(out, 'a').x, at(out, 'a').y, at(out, 'b').x, at(out, 'b').y], [0, 0, 6, 0], 'nobody was pulled along');
+  assert.equal(at(out, 'c').y, 3, 'c snapped to the nearest free place');
   const far = G.moveTo(items, 'a', 99, -5);
-  assert.equal(at(far, 'a').x, 6);
-  assert.equal(at(far, 'a').y, 0);
+  assert.equal(at(far, 'a').x <= 6, true);
   assert.ok(noOverlap(far));
   assert.deepEqual(G.moveTo(items, 'zz', 1, 1), items);
-  // the input is never changed
-  assert.equal(items[2].y, 3);
+  assert.equal(items[2].y, 3, 'the input is never changed');
+});
+
+test('grid: the sites card dragged down leaves a gap and the clock card stays', () => {
+  const items = [it('h', 0, 0, 12, 6, 'hero'), it('t', 0, 6, 12, 4, 'tiles')];
+  const out = G.moveTo(items, 't', 0, 14);
+  assert.deepEqual([at(out, 'h').x, at(out, 'h').y, at(out, 'h').h], [0, 0, 6]);
+  assert.equal(at(out, 't').y, 14);
+  assert.ok(noOverlap(out));
+  // and the clock card back down over it does not pull it up
+  const back = G.moveTo(out, 'h', 0, 9);
+  assert.equal(at(back, 't').y, 14);
+  assert.ok(noOverlap(back));
+});
+
+test('grid: a card that needs more or fewer rows moves what is below it by the same rows, gap kept', () => {
+  const items = [it('h', 0, 0, 12, 6, 'hero'), it('t', 0, 9, 12, 4, 'tiles')];
+  const grown = G.setHeight(items, 'h', 8);
+  assert.equal(at(grown, 't').y, 11);
+  const shrunk = G.setHeight(items, 'h', 5);
+  assert.equal(at(shrunk, 't').y, 8);
+  assert.ok(noOverlap(grown) && noOverlap(shrunk));
+});
+
+test('grid: the page draws no column lines in edit mode', () => {
+  const css = fs.readFileSync(path.join(dir, 'ntp.css'), 'utf8');
+  const js = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  assert.equal(/gridlines/.test(css + js), false);
 });
 
 test('grid: resize snaps inside the widget\'s own limits and the grid', () => {
   const items = [it('a', 0, 0, 4, 3), it('b', 4, 0, 4, 3), it('c', 8, 0, 4, 3)];
   const big = G.resizeTo(items, 'a', 9, 9, { w: 2, h: 2 }, { w: 6, h: 5 });
-  assert.deepEqual([at(big, 'a').w, at(big, 'a').h], [6, 5]);
+  assert.deepEqual([at(big, 'a').w, at(big, 'a').h], [4, 5], 'it stops short of b');
   assert.ok(noOverlap(big));
+  assert.equal(at(big, 'b').x, 4);
   const small = G.resizeTo(items, 'a', 0, 0, { w: 2, h: 2 }, { w: 6, h: 5 });
   assert.deepEqual([at(small, 'a').w, at(small, 'a').h], [2, 2]);
   const edge = G.resizeTo(items, 'c', 9, 3, { w: 2, h: 2 }, { w: 12, h: 12 });

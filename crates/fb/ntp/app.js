@@ -47,6 +47,9 @@
     var t = S.theme;
     C.TOKEN_NAMES.forEach(function (n) { root.style.setProperty('--t-' + kebab(n), t.tokens[n]); });
     root.style.setProperty('--t-shadow', t.dark ? 'rgba(0,0,0,.55)' : 'rgba(40,30,20,.28)');
+    /* The frosted look follows the accent: two glow colours and the light on a card's edge (walls.js frostTones). */
+    var ft = W.frostTones(t.tokens.accent, t.dark);
+    root.style.setProperty('--frost-a', ft.hexA); root.style.setProperty('--frost-b', ft.hexB); root.style.setProperty('--frost-edge', ft.hexEdge);
     root.dataset.theme = t.name;
     root.dataset.dark = t.dark ? '1' : '0';
     root.style.colorScheme = t.dark ? 'dark' : 'light';
@@ -73,9 +76,9 @@
     var c = W.paletteColors(S.wall.palette, t.tokens);
     // A light theme's own colours are too pale for the additive sky shaders: they use the accent over a deep ground.
     if (S.wall.palette === 'theme' && !t.dark) {
-      var a = W.parseColor(t.tokens.accent) || [.99, .56, .2];
+      var a = W.parseColor(t.tokens.accent) || [.99, .56, .2], ft = W.frostTones(t.tokens.accent, true);
       var deep = [a[0] * .1 + .02, a[1] * .1 + .02, a[2] * .1 + .03];
-      c = [deep, [deep[0] + a[0] * .38, deep[1] + a[1] * .38, deep[2] + a[2] * .38], a, [Math.min(1, a[0] * .5 + .5), Math.min(1, a[1] * .5 + .5), Math.min(1, a[2] * .5 + .5)]];
+      c = [deep, W.mix3(deep, ft.b, .3), a, W.mix3(ft.b, [1, 1, 1], .45)];
     }
     return c;
   }
@@ -331,7 +334,6 @@
   var hist = new G.History(60);
   var saveLayoutTimer = 0, recs = {}, pendingRecs = {};
   var ghost = el('div', 'ghost'); gridEl.appendChild(ghost);
-  var lines = el('div', 'gridlines'); for (var li = 1; li < 12; li++) lines.appendChild(el('i')); gridEl.appendChild(lines);
 
   var ICONS = {
     gear: 'M8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1',
@@ -387,8 +389,6 @@
     });
     var rows = G.rowsUsed(items);
     gridEl.style.height = (rows ? rows * geo.pitchY - geo.gap + (S.editing ? 90 : 0) : 120) + 'px';
-    lines.style.height = gridEl.style.height;
-    for (var i = 0; i < lines.children.length; i++) lines.children[i].style.left = ((i + 1) * geo.pitchX - geo.gap / 2) + 'px';
   }
   function reflow() {
     var w = gridEl.clientWidth;
@@ -405,14 +405,14 @@
     if (fitting || dragging) return;
     fitting = true;
     var changed = false, items = S.layout.items;
-    items = items.map(function (it) {
-      if (it.kind === 'widget') return it;
-      var c = cells[it.id]; if (!c) return it;
-      var need = G.rowsFor(blockHeight(it, c), geo);
-      if (need !== it.h) { changed = true; var o = Object.assign({}, it); o.h = need; return o; }
-      return it;
+    items.forEach(function (it) {
+      if (it.kind === 'widget') return;
+      var c = cells[it.id]; if (!c) return;
+      var need = G.rowsFor(blockHeight(it, c), geo), cur = G.find(items, it.id);
+      /* the cards below keep their gap: they move by as many rows as this one grew or shrank */
+      if (need !== cur.h) { changed = true; items = G.setHeight(items, it.id, need); }
     });
-    if (changed) { S.layout.items = G.compact(items); place(S.layout.items); }
+    if (changed) { S.layout.items = items; place(S.layout.items); }
     fitting = false;
   }
   function blockHeight(it, c) {
@@ -501,7 +501,7 @@
       resized: function (px) {
         var cur = itemOf(it.id); if (!cur || !cur.auto || dragging) return;
         var b = bounds(cur), rows = Math.max(b.min.h, Math.min(b.max.h, G.rowsFor(px, geo)));
-        if (rows !== cur.h) { S.layout.items = G.compact(S.layout.items.map(function (x) { if (x.id !== cur.id) return x; var o = Object.assign({}, x); o.h = rows; return o; })); place(S.layout.items); }
+        if (rows !== cur.h) { S.layout.items = G.setHeight(S.layout.items, cur.id, rows); place(S.layout.items); }
       },
       place: function () { return S.layout.place; },
       log: function (e) { ST.log(e); var cc = cells[it.id]; if (cc && e.level === 'error') cc.el.classList.add('haserr'); }
@@ -610,7 +610,7 @@
     if (!S.layout.set && !S.layout.items.length) S.layout.items = G.presetItems('minimal');
   }
   function setLayout(l) {
-    S.layout = G.cleanLayout(l); ensureDefault();
+    S.layout = G.cleanLayout(l); ensureDefault(); S.layout.items = G.compact(S.layout.items);
     return ensureAll(S.layout.items).then(function () { renderGrid(); });
   }
 
@@ -648,8 +648,8 @@
     var c = cells[id], r = c.r || G.rect(it, geo);
     var others = S.layout.items.filter(function (x) { return x.id !== id; });
     dragging = { id: id, mode: rz ? 'size' : 'move', sx: e.clientX, sy: e.clientY, ox: r.x, oy: r.y, ow: r.w, oh: r.h, base: S.layout.items, before: snap(), started: false, pid: e.pointerId,
-      /* the slot it points at now, and the lowest row it can be put on: just under everything else */
-      cell: rz ? { w: it.w, h: it.h } : { x: it.x, y: it.y }, floor: Math.max(it.y, G.rowsUsed(others)), next: null };
+      /* the slot it points at now, and the lowest row it can be put on: well under everything else (a gap is allowed) */
+      cell: rz ? { w: it.w, h: it.h } : { x: it.x, y: it.y }, floor: Math.max(it.y, G.rowsUsed(others)) + 14, next: null };
     document.querySelectorAll('.gi.sel').forEach(function (n) { n.classList.remove('sel'); });
     gi.classList.add('sel'); S.sel = id;
     window.addEventListener('pointermove', dragMove); window.addEventListener('pointerup', dragEnd); window.addEventListener('pointercancel', dragEnd);
@@ -697,7 +697,7 @@
     setGhost(G.rect(slot, geo));
     /* the page only grows while a card is held: a shrinking page would move the scroll under the hand */
     var h = Math.max(parseFloat(gridEl.style.height) || 0, (slot.y + slot.h) * geo.pitchY - geo.gap + 90);
-    gridEl.style.height = lines.style.height = h + 'px';
+    gridEl.style.height = h + 'px';
   }
   function autoScroll() {
     var pg = $('page'), h = window.innerHeight;
@@ -906,7 +906,7 @@
     var b = el('button', 'sw'); b.type = 'button'; b.setAttribute('role', 'radio'); b.dataset.kind = k.id;
     b.setAttribute('aria-checked', String(S.wall.kind === k.id)); b.title = k.name;
     if (k.id === 'plain') { var p = el('i'); p.style.background = 'var(--t-ground-solid)'; b.appendChild(p); }
-    else if (k.id === 'soft') { var s = el('i'); s.style.background = 'radial-gradient(80% 70% at 78% 12%, color-mix(in srgb, var(--t-accent) 40%, transparent), transparent 62%), radial-gradient(70% 60% at 12% 92%, color-mix(in srgb, var(--t-violet, #7a5cff) 30%, transparent), transparent 64%), var(--t-ground-solid)'; b.appendChild(s); }
+    else if (k.id === 'soft') { var s = el('i'); s.style.background = 'radial-gradient(80% 70% at 78% 12%, color-mix(in srgb, var(--frost-a, var(--t-accent)) 40%, transparent), transparent 62%), radial-gradient(70% 60% at 12% 92%, color-mix(in srgb, var(--frost-b, #7a5cff) 30%, transparent), transparent 64%), var(--t-ground-solid)'; b.appendChild(s); }
     else if (k.id === 'theme') { var t = el('i'); t.style.background = 'linear-gradient(160deg, color-mix(in srgb, var(--t-side) 100%, #fff 5%), var(--t-side))'; b.appendChild(t); }
     else if (k.id === 'picture' || k.id === 'video') {
       var m = S.wall.media;

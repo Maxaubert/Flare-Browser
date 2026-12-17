@@ -196,6 +196,42 @@ try {
   const bound = [(from[0] + t1[0] + t1[2] / 2) / 2, from[1]];
   const shake3 = []; for (let i = 0; i < 16; i++) shake3.push([bound[0] + (i % 2 ? 2 : -2), bound[1]]);
   results.push(await drag('tiles', 't:' + tile, 'move', from, [bound, ...shake3, [from[0] + (t1[0] - t0[0]) * 3, from[1]]]));
+
+  // 6. (2026-12-17) The sites card is dragged well down: a gap opens above it, the clock card does not move, nothing
+  // overlaps, and no column lines are drawn.
+  await open('layout=minimal&clear=1&calm=0&wall=soft');
+  const heroId = await ev(`document.getElementById('heroBlk').dataset.id`), sitesId = await ev(`document.getElementById('tilesBlk').dataset.id`);
+  const rectsOf = () => ev(`(() => { const o = {}; document.querySelectorAll('.gi:not([hidden])').forEach((e) => { const r = e.getBoundingClientRect(); o[e.dataset.id] = [r.left, r.top + document.getElementById('page').scrollTop, r.width, r.height]; }); return o; })()`);
+  const lines = await ev(`[...document.querySelectorAll('*')].filter((e) => /grid-?lines/i.test(e.className && e.className.baseVal === undefined ? String(e.className) : '')).length`);
+  const before = await rectsOf();
+  const sb = await boxOf('#tilesBlk');
+  from = [sb[0] + 12, sb[1] + sb[3] / 2];
+  await mouse('mousePressed', from[0], from[1], { buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 40; i++) { await mouse('mouseMoved', from[0], from[1] + i * 8, { buttons: 1 }); await sleep(16); }
+  await mouse('mouseReleased', from[0], from[1] + 320, { clickCount: 1 });
+  await sleep(900);
+  const after = await rectsOf();
+  const gap = after[sitesId][1] - (after[heroId][1] + after[heroId][3]);
+  const heroSame = before[heroId].every((v, i) => Math.abs(v - after[heroId][i]) < 2);
+  const apart = after[sitesId][1] >= after[heroId][1] + after[heroId][3];
+  const six = { name: 'sites-down', lines, heroSame, gap: Math.round(gap), apart };
+  console.log(JSON.stringify(six));
+  if (shots) { const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(outdir, 'sites-down-end.png'), Buffer.from(r.result.data, 'base64')); }
+  if (lines || !heroSame || gap < 100 || !apart) { console.log('FAIL: sites-down'); process.exitCode = 1; }
+  // Then the clock card is dragged down over the sites card: it goes to a free place, nothing overlaps, and the sites
+  // card stays where it was dropped.
+  const hb = await boxOf('#heroBlk');
+  from = [hb[0] + 12, hb[1] + hb[3] / 2];
+  await mouse('mousePressed', from[0], from[1], { buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 45; i++) { await mouse('mouseMoved', from[0], from[1] + i * 8, { buttons: 1 }); await sleep(16); }
+  await mouse('mouseReleased', from[0], from[1] + 360, { clickCount: 1 });
+  await sleep(900);
+  const end = await rectsOf();
+  const [hr, sr] = [end[heroId], end[sitesId]];
+  const overlap = hr[0] < sr[0] + sr[2] && sr[0] < hr[0] + hr[2] && hr[1] < sr[1] + sr[3] && sr[1] < hr[1] + hr[3];
+  const sitesStayed = Math.abs(sr[1] - after[sitesId][1]) < 2;
+  console.log(JSON.stringify({ name: 'no-overlap', overlap, sitesStayed }));
+  if (overlap || !sitesStayed) { console.log('FAIL: no-overlap'); process.exitCode = 1; }
 } finally {
   if (logs.length) console.log('PAGE ERRORS\n' + logs.slice(0, 10).join('\n'));
   console.log('out: ' + outdir);
@@ -205,7 +241,8 @@ try {
   await sleep(800);
   try { fs.rmSync(udd, { recursive: true, force: true }); } catch {}
 }
-const bad = results.filter((r) => r.others || r.turns || r.sentBack || r.held > 2 || r.loads || r.rebuilt || (r.name !== 'resize' && r.slotBacks) || r.domMoves || !r.changed);
+const bad = results.filter((r) => r.others || r.turns || r.sentBack || r.held > 2 || r.loads || r.rebuilt || (r.name !== 'resize' && r.slotBacks) || r.domMoves || (r.name !== 'jitter' && !r.changed)); // a drop on a taken place goes back to the nearest free one (the jitter's)
 if (bad.length || logs.length || results.length < 5) { console.log('FAIL: ' + bad.map((r) => r.name).join(', ')); process.exit(1); }
+if (process.exitCode) process.exit(process.exitCode);
 console.log('ok');
 process.exit(0);

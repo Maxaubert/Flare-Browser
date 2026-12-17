@@ -82,16 +82,65 @@
   function mix3(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
   function luma(c) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; }
 
-  /* Four colours for a shader: deepest, mid, bright, highlight. "theme" is made from the host's ground and accent. */
+  function rgb2hsl(c) {
+    var r = c[0], g = c[1], b = c[2], mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, h = 0, s = 0, d = mx - mn;
+    if (d > 1e-9) {
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h *= 60;
+    }
+    return [h, s, l];
+  }
+  function hsl2rgb(h, s, l) {
+    h = ((h % 360) + 360) % 360 / 360;
+    if (s <= 0) return [l, l, l];
+    var q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    function f(t) { t = (t + 1) % 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; }
+    return [f(h + 1 / 3), f(h), f(h - 1 / 3)];
+  }
+  function hex(c) {
+    return '#' + c.map(function (v) { var n = Math.round(clamp(v, 0, 1) * 255); return (n < 16 ? '0' : '') + n.toString(16); }).join('');
+  }
+
+  /* The frosted look's colours, made from the accent (2026-12-17: one fixed violet did not suit most accents).
+   * `a` is the accent glow, `b` its companion: the hue turned about 25 degrees (warm hues toward rose, cool ones toward
+   * the next cool hue), so orange glows with rose, blue with indigo, green with teal, and a grey accent with a cool
+   * slate. `edge` is the light on a card's top edge. All are [r,g,b] in 0..1 and kept in a lightness band where a glow
+   * over the dark ground stays dim enough for the ink to read on it. */
+  function frostTones(accent, dark) {
+    var c = parseColor(accent) || [0.99, 0.56, 0.2];
+    var hsl = rgb2hsl(c), h = hsl[0], sat = hsl[1];
+    var neutral = sat < 0.14;
+    var ha = neutral ? 222 : h, sa = neutral ? 0.1 : clamp(sat, 0.5, 0.9), la = dark ? clamp(hsl[2], 0.46, 0.56) : clamp(hsl[2], 0.42, 0.58);
+    var hb = neutral ? 222 : (h < 70 || h >= 330) ? h - 24 : h + 26;
+    var sb = neutral ? 0.22 : clamp(sat * 0.9, 0.45, 0.8), lb = dark ? 0.5 : 0.52;
+    /* a bright hue (green, yellow, teal) is lowered until its light output is no more than the cap, so the glow never
+     * takes the contrast from the ink on a dark page */
+    function capped(h2, s2, l2) { var c2 = hsl2rgb(h2, s2, l2); for (var i = 0; i < 20 && dark && relLum(c2) > 0.2; i++) { l2 -= 0.02; c2 = hsl2rgb(h2, s2, l2); } return c2; }
+    var a = capped(ha, sa, la), b = capped(hb, sb, lb);
+    var edge = mix3(c, [1, 1, 1], 0.6);
+    return { a: a, b: b, edge: edge, hexA: hex(a), hexB: hex(b), hexEdge: hex(edge) };
+  }
+
+  /* WCAG relative luminance, contrast ratio of two [r,g,b] colours (for the tests and for checking a glow). */
+  function relLum(c) {
+    function f(v) { return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  }
+  function contrast(x, y) { var a = relLum(x), b = relLum(y); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); }
+
+  /* Four colours for a shader: deepest, mid, bright, highlight. "theme" is made from the host's ground and accent,
+   * the middle and the highlight from the accent's companion hue (frostTones), so the sky shades between two hues
+   * that suit each other. */
   function paletteColors(id, tokens) {
     if (id !== 'theme' && PALETTES[id]) return PALETTES[id];
     var g = parseColor(tokens && tokens.groundSolid) || parseColor(tokens && tokens.ground) || [0.09, 0.09, 0.09];
     var a = parseColor(tokens && tokens.accent) || [0.99, 0.56, 0.2];
-    var hi = parseColor(tokens && tokens.accentHi) || mix3(a, [1, 1, 1], 0.35);
     var dark = luma(g) < 0.5;
+    var ft = frostTones(tokens && tokens.accent, dark);
     var deep = dark ? mix3(g, [0, 0, 0], 0.55) : mix3(g, [1, 1, 1], 0.0);
-    var mid = mix3(deep, a, dark ? 0.38 : 0.28);
-    return [deep, mid, a, mix3(hi, [1, 1, 1], dark ? 0.25 : 0.0)];
+    var mid = mix3(deep, ft.b, dark ? 0.3 : 0.25);
+    return [deep, mid, a, mix3(ft.b, [1, 1, 1], dark ? 0.45 : 0.3)];
   }
 
   /* ---------------------------------------------------------------- shaders ---------------------------------- */
@@ -407,7 +456,7 @@
     return { frames: this.stats.frames, fps: +(1000 / (sum / n)).toFixed(1), p95ms: +sorted[Math.floor(n * 0.95)].toFixed(1), maxms: +sorted[n - 1].toFixed(1), backend: this.stats.backend, scale: this.scale, running: this.running, paused: this.pausedBecause() };
   };
 
-  var api = { KINDS: KINDS, KIND_IDS: KIND_IDS, PALETTES: PALETTES, PALETTE_IDS: PALETTE_IDS, MEDIA_RE: MEDIA_RE, cleanWall: cleanWall, kindOf: kindOf, parseColor: parseColor, paletteColors: paletteColors, SHADER_IDS: Object.keys(SHADERS), Engine: Engine, SHADERS: SHADERS, HEAD: HEAD, VERT: VERT };
+  var api = { KINDS: KINDS, KIND_IDS: KIND_IDS, PALETTES: PALETTES, PALETTE_IDS: PALETTE_IDS, MEDIA_RE: MEDIA_RE, cleanWall: cleanWall, kindOf: kindOf, parseColor: parseColor, paletteColors: paletteColors, frostTones: frostTones, contrast: contrast, relLum: relLum, mix3: mix3, SHADER_IDS: Object.keys(SHADERS), Engine: Engine, SHADERS: SHADERS, HEAD: HEAD, VERT: VERT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { root.FBWalls = api; }
 })(typeof window !== 'undefined' ? window : globalThis);

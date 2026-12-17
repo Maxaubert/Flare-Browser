@@ -15,6 +15,31 @@ there before the look work, "Window material: Mica (experimental)" (not glass co
 and the new tab page's frosted cards (the card look of every theme; the CSS class is now `frost`). The pick pages
 and pictures of the earlier rounds that showed glass are gone; older pictures may still show its tile in the picker.
 
+## Round of 2026-12-17 (Max's feedback after trying the new tab page and the setup)
+
+- **No column lines** in the studio's edit mode (the `gridlines` element is gone). The selection outline and the dashed
+  slot stay.
+- **Free placement, no gravity.** Grid rows are absolute: a card stays where it was dropped and a gap stays a gap
+  (`grid.js`: `settle` only moves an item DOWN, and only when it lies on another one). The sites card is an ordinary card
+  and can be dragged far below the clock card (the lowest row while holding is 14 rows under the last card); the clock
+  card does not follow it. A drop onto another card goes to the nearest free place (`moveTo`), never pulling or
+  pushing the others; a resize stops short of a neighbour (`resizeTo`). When a block's content needs more or fewer rows
+  (`fitBlocks`), what lies below it moves by the same rows (`setHeight`), so a gap is kept. Saved layouts hold absolute
+  rows already, so old ones load as they were (sites right under the clock stay there). Presets, Reset, Import/Export and
+  undo/redo go through the same code. Tests: `node --test tools/ntp/test.mjs` (grid tests), and scenario 6 `sites-down`
+  of `node tools/ntp/drag.mjs` (no lines, gap, clock unmoved).
+- **Wallpapers**: none added in this round (more are wanted later).
+- **Setup**: the Mica option is gone from the setup (and its line in the Done step); the window material stays in Settings.
+  The layout step no longer shows small pictures: the overlay turns transparent on that step, the real sidebar and top
+  row show above a compact panel with three text chips (Classic, Inset, Quiet Pro), and each pick is applied at once
+  through `set_window_look`. Skip moves to the foot on that step; the window's own buttons stay usable. Theme, accent
+  and tint picks were already applied live (same callbacks as Settings, Look).
+- **Frosted look follows the accent** (`walls.js` `frostTones`): the second glow was a fixed violet. Now the soft glow, the
+  default aurora ramp and the frosted cards use the accent plus a companion hue turned about 25 degrees (orange with
+  rose, blue with indigo, green with teal, grey with slate), lowered in light output on dark pages so ink keeps
+  contrast. The CSS variables are `--frost-a`, `--frost-b`, `--frost-edge`. Test `frost:` in `tools/ntp/test.mjs` checks
+  all ten swatches and white, on Dark and Light, for ink contrast on the glow and on a card.
+
 ## What the look contains
 
 - **Themes** (one picker, Settings, Look, and the setup's step 2): Dark, OLED, Light, Cream, Noctua.
@@ -70,8 +95,8 @@ monitor's work area and centres it.
 
 ## Known limits
 
-- Mica is not supported by the renderer (softbuffer copies the frame with opaque GDI `BitBlt`, no alpha). The setup
-  still lists it as "experimental"; see [mica-spike.md](mica-spike.md).
+- Mica is not supported by the renderer (softbuffer copies the frame with opaque GDI `BitBlt`, no alpha). It is
+  "experimental" in Settings only (not in the setup any more); see [mica-spike.md](mica-spike.md).
 - A page with no background of its own (a plain hand-written HTML file) draws on the engine's dark default ground, so its
   black text is hard to read. Chrome would draw such a page on white. Not changed in this round (an engine setting).
 - The downloads card closes on a click elsewhere by polling the mouse (`GetAsyncKeyState`). Synthetic input from the

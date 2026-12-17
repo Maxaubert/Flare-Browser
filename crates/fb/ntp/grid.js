@@ -12,10 +12,12 @@
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   }
 
-  /* The lowest y (from the top) where `it` (at its own x, w, h) touches none of `placed`. */
-  function lowestFree(it, placed) {
+  function byPosition(a, b) { return a.y - b.y || a.x - b.x; }
+
+  /* The first row at or below `it`'s own y where it touches none of `placed`. */
+  function freeFrom(it, placed) {
     var probe = copy(it);
-    for (var y = 0; y < ROWS_MAX + 60; y++) {
+    for (var y = it.y; y < ROWS_MAX + 60; y++) {
       probe.y = y;
       var hit = false;
       for (var i = 0; i < placed.length; i++) { if (overlaps(probe, placed[i])) { hit = true; break; } }
@@ -24,17 +26,16 @@
     return ROWS_MAX;
   }
 
-  function byPosition(a, b) { return a.y - b.y || a.x - b.x; }
-
-  /* Vertical compaction: every item rises as far as it can, in reading order. `first` (an item) is placed
-   * before the rest and keeps its place: the one the person is moving. Returns new items in the old order. */
+  /* No gravity (Max, 2026-12-17): rows are absolute and a gap stays a gap. Items only move DOWN, and only when they
+   * lie on another one: reading order, the earlier item keeps its place. `first` (an item) is placed before the rest
+   * and keeps its place. Returns new items in the old order. */
   function settle(items, first) {
     var placed = [];
     var out = {};
     if (first) { var f = copy(first); placed.push(f); out[f.id] = f; }
     items.slice().filter(function (it) { return !first || it.id !== first.id; }).sort(byPosition).forEach(function (it) {
       var c = copy(it);
-      c.y = lowestFree(c, placed);
+      c.y = freeFrom(c, placed);
       placed.push(c); out[c.id] = c;
     });
     return items.map(function (it) { return out[it.id]; });
@@ -44,17 +45,44 @@
 
   function find(items, id) { for (var i = 0; i < items.length; i++) if (items[i].id === id) return items[i]; return null; }
 
-  /* Moves an item to column x, row y (clamped to the grid); the others make room. */
+  function free(m, others) {
+    for (var i = 0; i < others.length; i++) if (overlaps(m, others[i])) return false;
+    return true;
+  }
+
+  /* The free place nearest to (x, y) for an item of m.w x m.h among `others` (they never move). */
+  function nearestFree(m, others, x, y) {
+    var best = null, bd = Infinity, probe = copy(m);
+    for (var py = Math.max(0, y - 60); py <= Math.min(ROWS_MAX, y + 60); py++) {
+      for (var px = 0; px <= COLS - m.w; px++) {
+        var d = (px - x) * (px - x) + (py - y) * (py - y);
+        if (d >= bd) continue;
+        probe.x = px; probe.y = py;
+        if (free(probe, others)) { bd = d; best = { x: px, y: py }; }
+      }
+    }
+    return best;
+  }
+
+  /* Moves an item to column x, row y (clamped to the grid). The others stay where they are: if the place is taken the
+   * item goes to the nearest free place, never on another card. */
   function moveTo(items, id, x, y) {
     var it = find(items, id);
     if (!it) return items.slice();
     var m = copy(it);
-    m.x = clamp(Math.round(x), 0, COLS - m.w);
-    m.y = clamp(Math.round(y), 0, ROWS_MAX);
-    return settle(items, m);
+    var cx = clamp(Math.round(x), 0, COLS - m.w), cy = clamp(Math.round(y), 0, ROWS_MAX);
+    var others = items.filter(function (o) { return o.id !== id; });
+    m.x = cx; m.y = cy;
+    if (!free(m, others)) {
+      var spot = nearestFree(m, others, cx, cy);
+      if (!spot) return items.slice();
+      m.x = spot.x; m.y = spot.y;
+    }
+    return items.map(function (o) { return o.id === id ? m : o; });
   }
 
-  /* Gives an item a size within [min, max] (columns, rows) and the room to the right; the others make room. */
+  /* Gives an item a size within [min, max] (columns, rows). The others stay: a size that would reach another card
+   * shrinks to the largest one that does not (or the item keeps its size). */
   function resizeTo(items, id, w, h, min, max) {
     var it = find(items, id);
     if (!it) return items.slice();
@@ -63,7 +91,33 @@
     m.w = clamp(Math.round(w), lo.w, Math.min(hi.w, COLS - m.x));
     m.h = clamp(Math.round(h), lo.h, hi.h);
     if (m.w < lo.w) m.w = Math.min(lo.w, COLS);
-    return settle(items, m);
+    var others = items.filter(function (o) { return o.id !== id; });
+    if (!free(m, others)) {
+      var best = null, bs = Infinity, probe = copy(m);
+      for (var pw = m.w; pw >= Math.min(lo.w, m.w); pw--) {
+        for (var ph = m.h; ph >= Math.min(lo.h, m.h); ph--) {
+          probe.w = pw; probe.h = ph;
+          var cost = (m.w - pw) + (m.h - ph);
+          if (cost < bs && free(probe, others)) { bs = cost; best = { w: pw, h: ph }; }
+        }
+      }
+      if (!best) return items.slice();
+      m.w = best.w; m.h = best.h;
+    }
+    return items.map(function (o) { return o.id === id ? m : o; });
+  }
+
+  /* A card's content needs `h` rows: everything that lies below it moves by the same number of rows, so a gap under
+   * it stays as it was and nothing lands on it. (Not a drag: the person never moves a card this way.) */
+  function setHeight(items, id, h) {
+    var it = find(items, id);
+    if (!it || it.h === h) return items.slice();
+    var bottom = it.y + it.h, delta = h - it.h;
+    return settle(items.map(function (o) {
+      if (o.id === id) { var c = copy(o); c.h = h; return c; }
+      if (o.y >= bottom) { var d = copy(o); d.y = clamp(d.y + delta, 0, ROWS_MAX); return d; }
+      return o;
+    }), null);
   }
 
   /* The first free place (reading order) for a w x h item. */
@@ -209,7 +263,7 @@
 
   var api = {
     clamp: clamp, COLS: COLS, GAP: GAP, ROW: ROW, ROWS_MAX: ROWS_MAX, ITEMS_MAX: ITEMS_MAX, WIDGETS_MAX: WIDGETS_MAX, PRESETS: PRESETS,
-    overlaps: overlaps, compact: compact, moveTo: moveTo, resizeTo: resizeTo, findSpot: findSpot, rowsUsed: rowsUsed,
+    overlaps: overlaps, compact: compact, setHeight: setHeight, moveTo: moveTo, resizeTo: resizeTo, findSpot: findSpot, rowsUsed: rowsUsed,
     geometry: geometry, rect: rect, cellAt: cellAt, stickyCell: stickyCell, snapSize: snapSize, rowsFor: rowsFor, newId: newId, find: find,
     cleanLayout: cleanLayout, cleanItem: cleanItem, cleanPlace: cleanPlace, cleanOpts: cleanOpts, presetItems: presetItems, History: History
   };

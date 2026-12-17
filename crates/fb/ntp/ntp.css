@@ -34,8 +34,8 @@ input { font: inherit; color: inherit; user-select: text; }
 #wimg, #wvid { object-fit: cover; }
 #wscrim { pointer-events: none; background: #000; }
 #wsoft { background:
-  radial-gradient(80% 70% at 78% 12%, color-mix(in srgb, var(--t-accent) 26%, transparent), transparent 62%),
-  radial-gradient(70% 60% at 12% 92%, color-mix(in srgb, var(--t-violet, #7a5cff) 20%, transparent), transparent 64%),
+  radial-gradient(80% 70% at 78% 12%, color-mix(in srgb, var(--frost-a, var(--t-accent)) 26%, transparent), transparent 62%),
+  radial-gradient(70% 60% at 12% 92%, color-mix(in srgb, var(--frost-b, #7a5cff) 22%, transparent), transparent 64%),
   var(--t-ground-solid); }
 #wtheme { background: linear-gradient(160deg, color-mix(in srgb, var(--t-side) 100%, #fff 5%), var(--t-side)); }
 
@@ -52,9 +52,9 @@ html[data-clock-size="l"] .clock { font-size: clamp(80px, 14vh, 150px); }
 .date { margin-top: 2px; font-size: 13px; color: var(--ink-dim); letter-spacing: .02em; }
 
 /* frost: a real backdrop blur, a hair of light on top, and a soft glow that follows the pointer */
-.frost { position: relative; background: var(--card); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5); backdrop-filter: blur(var(--blur)) saturate(1.5); border: 1px solid var(--card-line); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 18px 44px -20px var(--t-shadow), 0 2px 6px rgba(0,0,0,.08); }
+.frost { position: relative; background: linear-gradient(140deg, color-mix(in srgb, var(--frost-b, transparent) 9%, transparent), color-mix(in srgb, var(--frost-a, transparent) 5%, transparent)), var(--card); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5); backdrop-filter: blur(var(--blur)) saturate(1.5); border: 1px solid color-mix(in srgb, var(--frost-edge, #fff) 14%, var(--card-line)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--frost-edge, #fff) 24%, transparent), 0 18px 44px -20px var(--t-shadow), 0 2px 6px rgba(0,0,0,.08); }
 .frost::before { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0; transition: opacity .3s var(--ease);
-  background: radial-gradient(180px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--t-accent) 70%, #fff 10%), transparent 70%);
+  background: radial-gradient(180px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--frost-a, var(--t-accent)) 70%, #fff 10%), transparent 70%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask-composite: exclude; }
 .frost:hover::before, .frost:focus-within::before { opacity: .9; }
 
@@ -224,10 +224,7 @@ html.dragging .gi > *, html.dragging .tiles { animation-play-state: paused !impo
 html.dragging .grid { transition: none; }
 html.dragging, html.dragging * { cursor: grabbing !important; }
 html.dragging.resizing, html.dragging.resizing * { cursor: nwse-resize !important; }
-.gridlines { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s; z-index: 0; }
-html.editing .gridlines { opacity: 1; }
-.gridlines i { position: absolute; top: 0; bottom: 0; width: 1px; background: linear-gradient(transparent, color-mix(in srgb, var(--ink) 12%, transparent) 12%, color-mix(in srgb, var(--ink) 12%, transparent) 88%, transparent); }
-html.editing .gi.edit-hidden { display: none; }
+html.editing html.editing .gi.edit-hidden { display: none; }
 
 /* ---- the edit toolbar ---- */
 #etools { position: fixed; z-index: 7; top: 14px; left: 50%; display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 26px; --blur: 36px; background: color-mix(in srgb, var(--t-side) 62%, transparent);

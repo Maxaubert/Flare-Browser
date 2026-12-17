@@ -64,6 +64,8 @@ pub struct Args {
     /// `--e2e-web-ntp`: the new tab is the web page under `--e2e` too (a normal run always has it; the older e2e
     /// scenarios of the Slint page keep it off).
     pub e2e_web_ntp: bool,
+    /// `--setup`: show the first-run setup page at the start, though the profile has a look saved (not under `--e2e`).
+    pub setup: bool,
     /// The address or search text the person gave, as typed.
     pub url: Option<String>,
     /// Flags that were not understood (logged, never fatal).
@@ -86,6 +88,8 @@ impl Args {
                 out.ram_baseline = true;
             } else if a == "--e2e-focus" {
                 out.e2e_focus = true;
+            } else if a == "--setup" {
+                out.setup = true;
             } else if a == "--e2e-web-ntp" {
                 out.e2e_web_ntp = true;
             } else if a == "--sleep-after-ms" || a == "--discard-after-ms" {
@@ -290,6 +294,12 @@ mod tests {
 
     fn parse(a: &[&str]) -> Args {
         Args::parse(a.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn the_setup_flag_is_read() {
+        assert!(parse(&["--setup"]).setup);
+        assert!(!parse(&[]).setup);
     }
 
     #[test]

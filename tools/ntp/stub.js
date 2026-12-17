@@ -10,6 +10,8 @@
     noctua: { name: 'noctua', dark: true, tokens: { ground: '#1b1812', groundSolid: '#1b1812', side: '#15130e', accent: '#c8a46a', accentHi: '#d8b67e', accentInk: '#d8b67e', onAccent: '#1a1407', text: '#e6dcc6' } },
   };
   var theme = themes[q.get('theme')] || themes.dark;
+  // ?accent=3d8bfd: another accent colour on the theme (for pictures of the frosted look)
+  if (/^[0-9a-f]{6}$/i.test(q.get('accent') || '')) theme = { name: theme.name, dark: theme.dark, tokens: Object.assign({}, theme.tokens, { accent: '#' + q.get('accent'), accentHi: '#' + q.get('accent'), accentInk: '#' + q.get('accent') }) };
   var letters = function (h) { return h.charAt(0).toUpperCase(); };
   var tints = ['#fe8f34', '#5b8def', '#3ec28f', '#c25bd9', '#e5534b', '#d4a72c', '#4fb3d9', '#8a7bff'];
   var sites = [['GitHub', 'github.com'], ['YouTube', 'youtube.com'], ['Wikipedia', 'wikipedia.org'], ['NRK', 'nrk.no'], ['Reddit', 'reddit.com'], ['Hacker News', 'news.ycombinator.com'], ['Prisjakt', 'prisjakt.no'], ['Amazon', 'amazon.de'], ['Figma', 'figma.com'], ['Linear', 'linear.app']];
