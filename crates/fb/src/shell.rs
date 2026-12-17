@@ -2006,7 +2006,7 @@ impl Shell {
         let quiet = self
             .pages
             .get(now)
-            .is_some_and(|p| (p.ready || woke) && p.failed.is_none());
+            .is_some_and(|p| (p.ready || woke || self.ntp_waiting(now)) && p.failed.is_none());
         if quiet
             && b != now
             && self.has_view(b)
@@ -2187,6 +2187,16 @@ impl Shell {
     pub fn ntp_ready(&mut self, tab: &str) {
         self.ntp_loaded.remove(tab);
         self.ntp_nav.remove(tab);
+        // The page has painted: its picture is taken soon, so a switch away from it (or to it) has a real one.
+        if self.active() == Some(tab) {
+            self.thumbs.poke(Instant::now());
+        }
+    }
+
+    /// The tab `id` shows the web new tab page and the page has not said it is ready yet (a view just made, or still
+    /// loading). Its slide waits for the page like a woken tab's.
+    pub fn ntp_waiting(&self, id: &str) -> bool {
+        self.web_ntp_on() && (self.ntp_nav.contains_key(id) || self.ntp_loaded.contains_key(id))
     }
 
     /// The messages the page sent that the window has not handled yet (tab, text).
@@ -6861,6 +6871,36 @@ mod tests {
         // A page that failed shows its error at once.
         s.pages.get_mut("t1").expect("page").failed = Some("gone".into());
         s.pick("t1");
+        drain(&mut s, &seen);
+        assert!(s.take_switch().is_none());
+    }
+
+    #[test]
+    fn a_new_blank_tab_on_the_web_page_slides_in_though_its_view_is_not_ready_yet() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        loaded_all(&mut s);
+        let front = s.active().unwrap().to_string();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        // Ctrl+T: the view was just made (no Ready yet), yet the switch is noted and waits for the page.
+        assert_eq!(s.take_switch(), Some((front.clone(), blank.clone())));
+        assert!(s.ntp_waiting(&blank));
+        // The page says ready: it no longer waits, and a picture of it is wanted soon.
+        s.ntp_ready(&blank);
+        assert!(!s.ntp_waiting(&blank));
+        // And back to the web page, and again to the page (it is ready now): both are noted.
+        s.pick(&front);
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some((blank.clone(), front.clone())));
+        s.pick(&blank);
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some((front, blank)));
+    }
+
+    #[test]
+    fn a_new_ordinary_tab_is_still_instant() {
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        s.new_tab("http://127.0.0.1:1/z", Place::End, true);
         drain(&mut s, &seen);
         assert!(s.take_switch().is_none());
     }

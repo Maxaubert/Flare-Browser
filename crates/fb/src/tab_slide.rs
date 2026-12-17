@@ -143,6 +143,15 @@ pub fn colour_key(url: &str, title: &str) -> String {
     }
 }
 
+/// The wash colour of a page's stand-in: the page's own colour, but for the blank page (the new tab page, whose
+/// real look is its wallpaper) it is the ground itself, so no random accent tints it.
+pub fn stand_in_accent(url: &str, title: &str, ground: [u8; 3]) -> (u8, u8, u8) {
+    if url.is_empty() || url.eq_ignore_ascii_case(crate::shell::START_PAGE) {
+        return (ground[0], ground[1], ground[2]);
+    }
+    crate::page_look::accent_colour(&colour_key(url, title))
+}
+
 /// The stand-in cover: one column of [`SWEEP_ROWS`] opaque pixels (BGRA), stretched over the page area. The ground
 /// is washed with `accent`, faint at one side and strongest in a band at the other (the bottom when `dir` is 1, the
 /// top when it is -1).
@@ -846,6 +855,24 @@ mod tests {
         let light = sweep_pixels(accent, [0xf5, 0xf2, 0xeb], 1);
         assert!(px(&light, 255)[0] < 0xf5);
         assert!(light.sized(900, 600).is_some());
+    }
+
+    #[test]
+    fn the_blank_pages_stand_in_is_the_plain_ground_with_no_accent() {
+        let ground = [0x1a, 0x1c, 0x22];
+        assert_eq!(
+            stand_in_accent("about:blank", "New tab", ground),
+            (0x1a, 0x1c, 0x22)
+        );
+        let sw = sweep_pixels(stand_in_accent("about:blank", "New tab", ground), ground, 1);
+        for row in 0..SWEEP_ROWS as usize {
+            assert_eq!(&sw.bgra[row * 4..row * 4 + 3], &[0x22, 0x1c, 0x1a]);
+        }
+        // A site keeps its own colour.
+        assert_eq!(
+            stand_in_accent("https://www.example.com/a", "Example", ground),
+            crate::page_look::accent_colour("example.com")
+        );
     }
 
     #[test]

@@ -178,7 +178,7 @@ Reduced motion turns both off. Checked with headless frame tests only (`tab_slid
 - **Stand-in** (ground with a wash of the tab's colour) is used when there is no still: a restored tab not yet seen
   in this run, a tab outside the 8 last pictured, a still older than 30 minutes, a page that navigated in the
   background, or a page area of another shape (window resized, sidebar toggled).
-- **Still instant:** a Ctrl+Tab walk, to or from Settings, History, Downloads or the new tab page, a failed page,
+- **Still instant:** a Ctrl+Tab walk, to or from Settings, History or Downloads (and the Slint fallback new tab page), a failed page,
   closing the front tab, and while an overlay, the sidebar's slide or the address bar is up.
 - **Sidebar (9.14D): no glide** (Max, 2026-12-16, replaces the 450 ms travel). One 30 px shape is on the new row in
   the first frame after a click, a key switch or a close, also in the rail. The hover chip still glides between rows
@@ -210,3 +210,13 @@ items 9 and 14). Classic keeps its two rows. The top row is unchanged.
   The buttons are accessible buttons; there is no Tab-key focus in the foot (there was none before).
 - The shadow is three faint layers (the software renderer draws no drop shadow).
 - Checked with headless frames only (`foot_dock_test.rs`, pictures with `FB_LOOK_SHOT_DIR`), not on screen.
+
+## The slide and the new tab page (2026-12-17)
+
+Max: a switch to or from a new tab showed a pink page and no slide. Causes: (1) a tab just opened with Ctrl+T has no
+`Ready` yet, so `Shell::note_switch` skipped the slide; (2) with no picture of the new tab page yet (it was only just
+open, or its wallpaper had not painted) the stand-in took an accent keyed by the title "New tab", a pink wash.
+Now: a new tab on the web page slides in and waits for the page's ready message like a woken tab
+(`Shell::ntp_waiting`, at most 600 ms); the page's ready message asks for its picture (`thumbs.poke`); and the blank
+page's stand-in is the plain ground (`tab_slide::stand_in_accent`). The Slint fallback page (web page failed) still
+switches instantly. Not seen on screen: only the unit tests ran.

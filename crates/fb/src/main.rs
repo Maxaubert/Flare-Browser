@@ -2107,13 +2107,13 @@ impl Ctl {
             if let Some(s) = real {
                 return (s, tab_slide::CoverKind::Picture);
             }
-            let key = v
+            let colour = v
                 .rows
                 .iter()
                 .find(|row| row.id == id)
-                .map(|row| tab_slide::colour_key(&row.url, &row.title))
-                .unwrap_or_default();
-            let colour = page_look::accent_colour(&key);
+                .map_or((ground[0], ground[1], ground[2]), |row| {
+                    tab_slide::stand_in_accent(&row.url, &row.title, ground)
+                });
             (
                 tab_slide::sweep_pixels(colour, ground, dir),
                 tab_slide::CoverKind::Sweep,
@@ -2129,7 +2129,8 @@ impl Ctl {
             ground,
         ) {
             Ok(mut run) => {
-                run.woke = self.shell.page_of(to).is_some_and(|p| !p.ready);
+                run.woke =
+                    self.shell.page_of(to).is_some_and(|p| !p.ready) || self.shell.ntp_waiting(to);
                 self.tab_slide = Some(run);
                 self.tab_slide_last = format!("running: {}, {}", old.1.word(), new.1.word());
                 self.start_tab_slide_timer();
@@ -2163,10 +2164,11 @@ impl Ctl {
             Some("tab")
         } else {
             let loaded = !run.woke
-                || self
-                    .shell
-                    .page_of(&run.to)
-                    .is_some_and(|p| p.ready && !p.loading);
+                || (!self.shell.ntp_waiting(&run.to)
+                    && self
+                        .shell
+                        .page_of(&run.to)
+                        .is_some_and(|p| p.ready && !p.loading));
             let seen = loaded && still_cover::view_shows(self.hwnd, run.area);
             run.step(self.slide_now(), seen)
         };
