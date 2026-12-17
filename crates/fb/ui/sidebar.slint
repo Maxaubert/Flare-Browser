@@ -151,81 +151,6 @@ export component SideButton inherits Rectangle {
     }
 }
 
-// A button row at the sidebar's foot (Settings, Collapse): the icon and its label, the icon alone (with a tooltip)
-// while collapsed.
-component FootRow inherits Rectangle {
-    in property <bool> collapsed;
-    in property <string> path;
-    in property <string> label;
-    in property <string> tip-text;
-    in property <bool> active;
-    // Not drawn and no height (the foot shows another set of buttons).
-    in property <bool> shown: true;
-    callback clicked();
-    callback menu(length, length, length, length);
-    callback tip(string, length, length, length, length);
-    // The button's box in the window, for the e2e's click and the menu.
-    out property <length> box-x: card.absolute-position.x;
-    out property <length> box-y: card.absolute-position.y;
-    out property <length> box-w: card.width;
-    out property <length> box-h: card.height;
-    height: root.shown ? 32px : 0px;
-    visible: root.shown;
-    card := Rectangle {
-        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
-        y: 1px;
-        width: root.collapsed ? 32px : parent.width - 12px;
-        height: 30px;
-        border-radius: Theme.radius-row;
-        background: root.active ? Theme.text.with-alpha(0.09) : ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
-        animate background { duration: Motion.d(90ms); }
-        accessible-role: button;
-        accessible-label: root.label;
-        accessible-action-default => { root.clicked(); }
-        Path {
-            x: (root.collapsed ? (parent.width - 14px) / 2 : 9px) - self.stroke-width / 2;
-            y: (parent.height - 14px) / 2 - self.stroke-width / 2;
-            width: 14px + self.stroke-width;
-            height: 14px + self.stroke-width;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: root.path;
-            fill: transparent;
-            stroke: ta.has-hover ? Theme.text : Theme.icon;
-            stroke-width: 1.7 * 14px / 24;
-            stroke-line-cap: round;
-            stroke-line-join: round;
-        }
-        if !root.collapsed: Text {
-            x: 32px;
-            width: max(0px, parent.width - 36px);
-            height: parent.height;
-            text: root.label;
-            font-family: Theme.font-ui;
-            font-size: 12.5px;
-            color: ta.has-hover || root.active ? Theme.text : Theme.dim;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        ta := TouchArea {
-            clicked => { root.clicked(); }
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
-                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
-                    root.menu(card.absolute-position.x, card.absolute-position.y, card.width, card.height);
-                }
-            }
-            changed has-hover => {
-                if (root.collapsed && self.has-hover) {
-                    root.tip(root.tip-text, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
-                } else if (!self.has-hover) {
-                    root.tip("", 0px, 0px, 0px, 0px);
-                }
-            }
-        }
-    }
-}
-
 // What the dock draws for one tile (Max, 2026-12-17): the tool's number (`kind`, `foot_dock::Item::kind`; -1 is the "+" tile)
 // and its opaque colour and glyph colour, both given by Rust (`foot_dock::tiles`: the rainbow follows the tile's place).
 export struct DockTile {
@@ -768,12 +693,10 @@ export component Sidebar inherits Rectangle {
     in property <bool> perm-stop;
     in property <bool> perm-in-use;
     callback perm-stop-clicked();
-    // The new look's foot is the dock (9.16D); Classic keeps its two rows.
-    property <bool> dock-mode: root.tinted;
-    out property <length> cog-x: root.dock-mode ? dock.box-x : settings-row.box-x;
-    out property <length> cog-y: root.dock-mode ? dock.box-y : settings-row.box-y;
-    out property <length> cog-w: root.dock-mode ? dock.box-w : settings-row.box-w;
-    out property <length> cog-h: root.dock-mode ? dock.box-h : settings-row.box-h;
+    out property <length> cog-x: dock.box-x;
+    out property <length> cog-y: dock.box-y;
+    out property <length> cog-w: dock.box-w;
+    out property <length> cog-h: dock.box-h;
 
     // Under the top, the tab list (its new tab row at its end) takes the whole body; the foot is under it. No
     // bookmarks block here (Max, 2026-12-15, round H1): bookmarks live in the address bar's list and the pages.
@@ -1000,8 +923,7 @@ export component Sidebar inherits Rectangle {
                 }
             }
         }
-        // The foot: the new look's floating dock (9.16D), a column in the collapsed rail; Classic keeps Settings and
-        // Collapse rows.
+        // The foot: the floating dock (9.16D) in every window look, a column in the collapsed rail.
         foot := VerticalLayout {
             padding-top: 2px;
             padding-bottom: 4px;
@@ -1014,30 +936,8 @@ export component Sidebar inherits Rectangle {
                 stop-clicked => { root.perm-stop-clicked(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
-            settings-row := FootRow {
-                shown: !root.dock-mode;
-                collapsed: root.collapsed;
-                path: Glyphs.cog;
-                label: "Settings";
-                tip-text: "Settings (Ctrl+,)";
-                active: root.settings-open;
-                clicked => { root.settings(); }
-                menu(x, y, w, h) => { root.settings-menu(x, y, w, h); }
-                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-            }
-            // Classic only: the new look has Collapse in its dock (and in the top row, mockup 17E).
-            FootRow {
-                shown: !root.tinted;
-                collapsed: root.collapsed;
-                path: root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
-                label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
-                tip-text: self.label;
-                clicked => { root.toggle(); }
-                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-            }
             dock := FootDock {
-                visible: root.dock-mode;
-                height: root.dock-mode ? (root.collapsed ? 228px : 54px) : 0px;
+                height: root.collapsed ? 228px : 54px;
                 vertical: root.collapsed;
                 tiles: root.dock-tiles;
                 settings-open: root.settings-open;

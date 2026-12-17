@@ -232,6 +232,54 @@ try {
   const sitesStayed = Math.abs(sr[1] - after[sitesId][1]) < 2;
   console.log(JSON.stringify({ name: 'no-overlap', overlap, sitesStayed }));
   if (overlap || !sitesStayed) { console.log('FAIL: no-overlap'); process.exitCode = 1; }
+
+  // 7. (2026-12-17) Edit mode: every change is saved without Done, a click on empty ground leaves edit mode, and a drag
+  // that ends over empty ground (or a click right after a drop) does not.
+  await open('layout=minimal&clear=1&calm=0&wall=soft');
+  const editing = () => ev(`document.documentElement.classList.contains('editing')`);
+  const saved = () => ev(`JSON.stringify((JSON.parse(localStorage.getItem('stub-layout') || 'null') || { items: [] }).items.map((i) => [i.kind, i.x, i.y, i.w, i.h]))`);
+  /* a point on empty ground, found with the page's own rule, away from the cards and the toolbar */
+  const emptyPoint = () => ev(`(() => { for (let y = 120; y < innerHeight - 10; y += 20) for (let x = 6; x < innerWidth - 6; x += 20) { const t = document.elementFromPoint(x, y); if (t && FBCore.emptyGround(t) && t !== document.documentElement) return [x, y]; } return null; })()`);
+  const click = async (p) => { await mouse('mousePressed', p[0], p[1], { buttons: 1, clickCount: 1 }); await mouse('mouseReleased', p[0], p[1], { clickCount: 1 }); };
+  const seven = { name: 'empty-click', startedEditing: await editing(), saved0: await saved() };
+  // a drag of the sites card that ends over empty ground: still editing, saved at once with no Done
+  const sb7 = await boxOf('#tilesBlk');
+  const f7 = [sb7[0] + 12, sb7[1] + sb7[3] / 2];
+  await mouse('mousePressed', f7[0], f7[1], { buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 30; i++) { await mouse('mouseMoved', f7[0], f7[1] + i * 8, { buttons: 1 }); await sleep(16); }
+  await mouse('mouseReleased', f7[0], f7[1] + 240, { clickCount: 1 });
+  await sleep(60);
+  const ep = await emptyPoint();
+  if (ep) await click(ep); /* a click right after the drop: no exit */
+  seven.afterDrop = await editing();
+  await sleep(700);
+  seven.afterDropSaved = await saved();
+  seven.savedChanged = seven.afterDropSaved !== seven.saved0 && seven.afterDropSaved !== '[]';
+  // a click on a card does not leave
+  const hb7 = await boxOf('#heroBlk');
+  await click([hb7[0] + 6, hb7[1] + 6]);
+  await sleep(500);
+  seven.afterCard = await editing();
+  // a click on empty ground (well after the drop) leaves edit mode, and the layout is still the saved one
+  const ep2 = await emptyPoint();
+  seven.emptyPoint = !!ep2;
+  if (ep2) await click(ep2);
+  await sleep(500);
+  seven.afterEmpty = await editing();
+  seven.keptAfterLeaving = (await saved()) === seven.afterDropSaved;
+  // out of edit mode a click on empty ground does nothing
+  await click(ep2 || [5, 500]); await sleep(200);
+  seven.stillOut = !(await editing());
+  // Done still works: back into edit mode, then the Done button
+  const eb = await boxOf('#editBtn');
+  await click([eb[0] + eb[2] / 2, eb[1] + eb[3] / 2]); await sleep(900);
+  seven.reentered = await editing();
+  const db = await boxOf('#etools .primary');
+  await click([db[0] + db[2] / 2, db[1] + db[3] / 2]); await sleep(500);
+  seven.doneWorks = !(await editing());
+  console.log(JSON.stringify(seven));
+  if (shots) { const r = await send('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(outdir, 'empty-click-end.png'), Buffer.from(r.result.data, 'base64')); }
+  if (!seven.startedEditing || !ep || !seven.afterDrop || !seven.savedChanged || !seven.afterCard || !seven.emptyPoint || seven.afterEmpty || !seven.keptAfterLeaving || !seven.stillOut || !seven.reentered || !seven.doneWorks) { console.log('FAIL: empty-click'); process.exitCode = 1; }
 } finally {
   if (logs.length) console.log('PAGE ERRORS\n' + logs.slice(0, 10).join('\n'));
   console.log('out: ' + outdir);

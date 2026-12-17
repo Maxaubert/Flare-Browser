@@ -120,7 +120,22 @@
     return t.length > 0 && t.length <= 2000 ? t : '';
   }
 
-  var api = { clamp: clamp, greeting: greeting, clockText: clockText, ampm: ampm, msToNextMinute: msToNextMinute, reorder: reorder, nearestSlot: nearestSlot, cleanTokens: cleanTokens, cleanTheme: cleanTheme, cleanUi: cleanUi, cleanTile: cleanTile, cleanTiles: cleanTiles, searchText: searchText, COLOR_RE: COLOR_RE, TOKEN_NAMES: TOKEN_NAMES, THEMES: THEMES };
+  /* Empty ground (Max, 2026-12-17): a click there leaves edit mode. Not empty: a card (.gi), a site tile, any control,
+   * the edit toolbar, a menu, the appearance panel, a sheet or a notice. */
+  var KEEP = '.gi, .tile, .toasts, #etools, #pop, #panel, #sheet, #editBtn, #perf, button, a, input, textarea, select, label, summary, [role="dialog"], [role="menu"], [contenteditable]';
+  function emptyGround(target) {
+    if (!target) return false;
+    if (typeof target.closest !== 'function') return true; /* the document itself */
+    return !target.closest(KEEP);
+  }
+  /* Whether a click leaves edit mode: pressed and released on empty ground, nothing held, no drag or drop in the last
+   * 400 ms (the click that ends a drag lands on whatever lies under the pointer), and no menu or sheet that this very
+   * press closed. */
+  function leaveOnEmptyClick(s) {
+    return !!(s && s.editing && s.downEmpty && s.upEmpty && !s.held && !s.overlay && !(s.sinceDrag < 400));
+  }
+
+  var api = { emptyGround: emptyGround, leaveOnEmptyClick: leaveOnEmptyClick, EMPTY_KEEP: KEEP, clamp: clamp, greeting: greeting, clockText: clockText, ampm: ampm, msToNextMinute: msToNextMinute, reorder: reorder, nearestSlot: nearestSlot, cleanTokens: cleanTokens, cleanTheme: cleanTheme, cleanUi: cleanUi, cleanTile: cleanTile, cleanTiles: cleanTiles, searchText: searchText, COLOR_RE: COLOR_RE, TOKEN_NAMES: TOKEN_NAMES, THEMES: THEMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FBCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

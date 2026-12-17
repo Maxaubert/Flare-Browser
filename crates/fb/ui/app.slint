@@ -898,7 +898,7 @@ export component AppWindow inherits Window {
                     // The rail's layout only at rest: while it slides it keeps the full layout, clipped (PR 11).
                     collapsed: root.collapsed && !root.side-sliding;
                     top-h: root.row-across ? 0px : Theme.bar-height;
-                    tinted: root.window-look != 0;
+                    tinted: true;
                     carrying: root.carrying;
                     tab-pressed(i, y) => { root.tab-pressed(i, y); }
                     tab-moved(y) => { root.tab-moved(y); }

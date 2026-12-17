@@ -201,56 +201,106 @@ pub fn save(file: &std::path::Path, l: &DockList) -> Result<(), String> {
 }
 
 /// Where a tool is shown: its place in the window is never two at once (the dock's and the toolbar's).
-/// `dock_visible`: the window's look has the dock (the new looks; Classic keeps its rows and its toolbar).
+/// The dock is in every window look (Max, 2026-12-17: all looks have the same sidebar).
 /// Settings and Collapse have no ToolRow button of their own when they are in the dock: Settings goes back to the
 /// toolbar (a cog), Collapse stays in the row beside the navigation (pick 17E, not a tool of the toolbar).
-pub fn in_toolbar(item: Item, list: &DockList, dock_visible: bool, pinned: bool) -> bool {
-    let docked = dock_visible && list.has(item);
+pub fn in_toolbar(item: Item, list: &DockList, pinned: bool) -> bool {
+    let docked = list.has(item);
     match item {
         // Pinnable tools: the toolbar's pin counts (the dock holding the tool hides its button).
         Item::Downloads | Item::Terminal => pinned && !docked,
         // Tools only the dock and the toolbar show.
-        Item::Settings | Item::History | Item::Shield | Item::Extensions => dock_visible && !docked,
+        Item::Settings | Item::History | Item::Shield | Item::Extensions => !docked,
         Item::Collapse => false,
     }
 }
 
 // ---- The rainbow -------------------------------------------------------------------------------------------------
 
-/// The hue (degrees) of the row's first tile: a red that leans to orange.
-pub const HUE_FIRST: f32 = 6.0;
-/// The hue of its last tile: a violet.
-pub const HUE_LAST: f32 = 282.0;
-const SAT: f32 = 0.82;
-const LIGHT: f32 = 0.52;
+/// The rainbow's colour keys (Max, 2026-12-17: the first neon set "looks horrible"). Chosen in OKLCH, where equal steps of
+/// lightness and chroma look equal: soft, slightly deep tones, never neon. Each key is (place 0..1, hue in degrees,
+/// lightness, chroma). The hue is not an even step: an even step lands on a muddy olive between orange and green, so the
+/// run goes coral, orange, golden yellow (a short step, lighter), fresh green, teal, blue, violet, and a gap of hue is
+/// kept where the muddy colours are. Lightness is 0.60 to 0.82 and chroma 0.085 to 0.16, so every tile has the same
+/// weight on the dark and on the light sidebars. The glyph is black on all of them (contrast over 7 on each).
+const KEYS: [(f32, f32, f32, f32); 7] = [
+    (0.0, 22.0, 0.66, 0.16),
+    (0.18, 55.0, 0.74, 0.14),
+    (0.30, 88.0, 0.82, 0.145),
+    (0.44, 150.0, 0.70, 0.14),
+    (0.60, 205.0, 0.70, 0.085),
+    (0.80, 255.0, 0.64, 0.15),
+    (1.0, 305.0, 0.60, 0.16),
+];
 
-/// The hue of tile `i` of `n`: the row always spans the whole rainbow, evenly. One tile is the first hue.
-pub fn hue(i: usize, n: usize) -> f32 {
+/// The hue (OKLCH degrees) of the row's first tile, a coral red, and of its last, a violet.
+#[cfg(test)]
+pub const HUE_FIRST: f32 = KEYS[0].1;
+#[cfg(test)]
+pub const HUE_LAST: f32 = KEYS[KEYS.len() - 1].1;
+
+/// The colour at place `t` (0 first tile, 1 last tile) as OKLCH: lightness, chroma, hue.
+fn lch_at(t: f32) -> (f32, f32, f32) {
+    let t = t.clamp(0.0, 1.0);
+    let mut i = 0;
+    while i + 2 < KEYS.len() && t > KEYS[i + 1].0 {
+        i += 1;
+    }
+    let (a, b) = (KEYS[i], KEYS[i + 1]);
+    let f = ((t - a.0) / (b.0 - a.0)).clamp(0.0, 1.0);
+    (
+        a.2 + (b.2 - a.2) * f,
+        a.3 + (b.3 - a.3) * f,
+        a.1 + (b.1 - a.1) * f,
+    )
+}
+
+fn place(i: usize, n: usize) -> f32 {
     if n <= 1 {
-        HUE_FIRST
+        0.0
     } else {
-        HUE_FIRST + (HUE_LAST - HUE_FIRST) * i as f32 / (n - 1) as f32
+        i as f32 / (n - 1) as f32
     }
 }
 
-fn hsl(h: f32, s: f32, l: f32) -> [u8; 3] {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let m = l - c / 2.0;
-    let (r, g, b) = match (h / 60.0) as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
+/// The hue of tile `i` of `n`: the row always spans the whole rainbow. One tile is the first hue.
+#[cfg(test)]
+pub fn hue(i: usize, n: usize) -> f32 {
+    lch_at(place(i, n)).2
+}
+
+/// Linear sRGB of an OKLCH colour (not clipped).
+fn oklch_linear(l: f32, c: f32, h: f32) -> [f32; 3] {
+    let (a, b) = (c * h.to_radians().cos(), c * h.to_radians().sin());
+    let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+    let m_ = l - 0.105_561_346 * a - 0.063_854_17 * b;
+    let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
+    let (l3, m3, s3) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+    [
+        4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3,
+        -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_4 * s3,
+        -0.004_196_086 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3,
+    ]
+}
+
+fn srgb8(v: f32) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let e = if v <= 0.003_130_8 {
+        12.92 * v
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
     };
-    [r, g, b].map(|v| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8)
+    (e * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// The colours of `n` tiles, in order.
 pub fn rainbow(n: usize) -> Vec<[u8; 3]> {
-    (0..n).map(|i| hsl(hue(i, n), SAT, LIGHT)).collect()
+    (0..n)
+        .map(|i| {
+            let (l, c, h) = lch_at(place(i, n));
+            oklch_linear(l, c, h).map(srgb8)
+        })
+        .collect()
 }
 
 /// The glyph colour on dark tiles and on light ones.
@@ -340,30 +390,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_rainbow_spans_the_whole_row_evenly_for_every_count() {
+    fn the_rainbow_spans_the_whole_row_for_every_count() {
         for n in 1..=MAX_TILES {
             let hues: Vec<f32> = (0..n).map(|i| hue(i, n)).collect();
             assert_eq!(hues[0], HUE_FIRST, "{n}");
             if n > 1 {
                 assert!((hues[n - 1] - HUE_LAST).abs() < 1e-3, "{n}: {hues:?}");
-                let step = (HUE_LAST - HUE_FIRST) / (n - 1) as f32;
-                assert!(
-                    hues.windows(2).all(|w| (w[1] - w[0] - step).abs() < 1e-3),
-                    "{n}: {hues:?}"
-                );
+                // The hue only goes on (no tile goes back) and every step is a real step.
+                assert!(hues.windows(2).all(|w| w[1] - w[0] > 20.0), "{n}: {hues:?}");
             }
             assert_eq!(rainbow(n).len(), n);
         }
-        // Three tiles: the red end, the middle, the violet end.
-        assert_eq!(
-            (hue(0, 3), hue(1, 3), hue(2, 3)),
-            (6.0, 144.0, 282.0),
-            "three tiles"
-        );
         // A tile's colour follows its place: the middle of three is the first of nothing else.
         assert_ne!(rainbow(3)[1], rainbow(7)[1]);
         assert_eq!(rainbow(3)[0], rainbow(7)[0]);
         assert_eq!(rainbow(3)[2], rainbow(7)[6]);
+        // The ends: a red-leaning coral, and a violet (blue over green, red between).
+        let (first, last) = (rainbow(7)[0], rainbow(7)[6]);
+        assert!(first[0] > first[1] && first[0] > first[2], "{first:?}");
+        assert!(last[2] > last[1] && last[0] > last[1], "{last:?}");
+    }
+
+    #[test]
+    fn the_colours_are_soft_in_gamut_and_balanced_not_neon() {
+        for k in KEYS {
+            // Inside sRGB without clipping (a clipped colour would drift from the key).
+            for v in oklch_linear(k.2, k.3, k.1) {
+                assert!((-0.002..=1.002).contains(&v), "key {k:?}: {v}");
+            }
+            // Not neon: modest chroma and a lightness band.
+            assert!(k.3 <= 0.17 && (0.58..=0.84).contains(&k.2), "{k:?}");
+        }
+        // No tile in any row is pure or saturated to the edge: no channel at both 0 and 255.
+        for n in 1..=MAX_TILES {
+            for c in rainbow(n) {
+                let (lo, hi) = (*c.iter().min().unwrap(), *c.iter().max().unwrap());
+                assert!(lo >= 40 && hi <= 245, "{n}: {c:?}");
+            }
+        }
+        // The tiles weigh about the same: their relative luminance stays in one band.
+        let lums: Vec<f64> = rainbow(7).into_iter().map(luminance).collect();
+        let (lo, hi) = lums
+            .iter()
+            .fold((1.0f64, 0.0f64), |a, v| (a.0.min(*v), a.1.max(*v)));
+        assert!(hi / lo < 2.6, "{lums:?}");
     }
 
     #[test]
@@ -398,19 +468,16 @@ mod tests {
                 assert!(k >= 4.5, "{n} tiles, tile {i} {c:?}: {ink:?} has {k:.2}");
             }
         }
-        // The best of white and black is at least 4.58 on any colour; every hue of the rainbow holds it.
-        for h in 0..=282 {
-            let c = hsl(h as f32, SAT, LIGHT);
-            assert!(contrast(c, ink_for(c)) >= 4.5, "hue {h}: {c:?}");
+        // Between the keys too: a fine walk along the rainbow holds the contrast.
+        for i in 0..=100 {
+            let (l, c, h) = lch_at(i as f32 / 100.0);
+            let rgb = oklch_linear(l, c, h).map(srgb8);
+            assert!(contrast(rgb, ink_for(rgb)) >= 4.5, "place {i}: {rgb:?}");
         }
         assert!(contrast(PLUS_RGB, PLUS_INK) >= 4.5);
         assert!((contrast([0, 0, 0], [255, 255, 255]) - 21.0).abs() < 1e-9);
-        // Both inks are in use across the rainbow (the yellows and greens take the dark one).
-        let inks: Vec<[u8; 3]> = rainbow(7).into_iter().map(ink_for).collect();
-        assert!(
-            inks.contains(&INK_DARK) && inks.contains(&INK_LIGHT),
-            "{inks:?}"
-        );
+        // One ink for the whole row, so the glyphs look alike: the dark one.
+        assert!(rainbow(7).into_iter().all(|c| ink_for(c) == INK_DARK));
     }
 
     #[test]
@@ -513,7 +580,7 @@ mod tests {
         for l in &lists {
             for i in Item::ALL {
                 let docked = l.has(i);
-                let bar = in_toolbar(i, l, true, true);
+                let bar = in_toolbar(i, l, true);
                 if i == Item::Collapse {
                     assert!(!bar, "{i:?}");
                 } else {
@@ -523,21 +590,16 @@ mod tests {
         }
         // By default the tools the dock holds today are not in the toolbar.
         let d = DockList::default();
-        assert!(!in_toolbar(Item::Downloads, &d, true, true));
-        assert!(!in_toolbar(Item::Terminal, &d, true, true));
-        assert!(in_toolbar(Item::Extensions, &d, true, true));
+        assert!(!in_toolbar(Item::Downloads, &d, true));
+        assert!(!in_toolbar(Item::Terminal, &d, true));
+        assert!(in_toolbar(Item::Extensions, &d, true));
         // Removed from the dock, a tool is back in the toolbar.
         let mut l = DockList::default();
         l.remove(Item::Downloads);
         l.remove(Item::Settings);
-        assert!(in_toolbar(Item::Downloads, &l, true, true));
-        assert!(in_toolbar(Item::Settings, &l, true, true));
+        assert!(in_toolbar(Item::Downloads, &l, true));
+        assert!(in_toolbar(Item::Settings, &l, true));
         // A pin that is off keeps a pinnable tool out of the toolbar.
-        assert!(!in_toolbar(Item::Downloads, &l, true, false));
-        // Classic has no dock: its toolbar is what it was (Downloads and Terminal by their pins, nothing else).
-        for i in Item::ALL {
-            let bar = in_toolbar(i, &d, false, true);
-            assert_eq!(bar, matches!(i, Item::Downloads | Item::Terminal), "{i:?}");
-        }
+        assert!(!in_toolbar(Item::Downloads, &l, false));
     }
 }

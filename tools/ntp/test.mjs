@@ -677,3 +677,45 @@ test('attack: the page and widget sources hold no eval, no inner html with data,
   assert.doesNotMatch(html, /<script[^>]+src=["']?(https?:)?\/\//i);
   assert.match(html, /connect-src 'none'/); assert.match(html, /frame-src about:/); assert.match(html, /object-src 'none'/);
 });
+
+/* ---- Edit mode: a click on empty ground leaves it, every change is saved (2026-12-17) ---- */
+const fake = (...keep) => ({ closest: (sel) => (keep.some((k) => sel.split(',').map((x) => x.trim()).includes(k)) ? {} : null) });
+
+test('empty ground: a card, tile, control, toolbar, menu, panel or sheet is not empty; the page and the grid are', () => {
+  for (const k of ['.gi', '.tile', '#etools', '#pop', '#panel', '#sheet', '#editBtn', 'button', 'a', 'input', 'select', '.toasts', '[role="dialog"]']) {
+    assert.equal(C.emptyGround(fake(k)), false, k);
+  }
+  assert.equal(C.emptyGround(fake()), true, 'the page or the grid itself');
+  assert.equal(C.emptyGround({}), true, 'the document');
+  assert.equal(C.emptyGround(null), false);
+  assert.ok(C.EMPTY_KEEP.includes('.gi') && C.EMPTY_KEEP.includes('#etools'));
+});
+
+test('a click on empty ground leaves edit mode only when nothing else is going on', () => {
+  const ok = { editing: true, downEmpty: true, upEmpty: true, held: false, overlay: false, sinceDrag: 5000 };
+  assert.equal(C.leaveOnEmptyClick(ok), true);
+  assert.equal(C.leaveOnEmptyClick({ ...ok, editing: false }), false, 'not editing');
+  assert.equal(C.leaveOnEmptyClick({ ...ok, downEmpty: false }), false, 'pressed on a card, released on empty ground (a drag)');
+  assert.equal(C.leaveOnEmptyClick({ ...ok, upEmpty: false }), false, 'pressed on empty ground, released on a card');
+  assert.equal(C.leaveOnEmptyClick({ ...ok, held: true }), false, 'a card is held');
+  assert.equal(C.leaveOnEmptyClick({ ...ok, sinceDrag: 50 }), false, 'right after a drop');
+  assert.equal(C.leaveOnEmptyClick({ ...ok, sinceDrag: 399 }), false);
+  assert.equal(C.leaveOnEmptyClick({ ...ok, sinceDrag: 400 }), true);
+  assert.equal(C.leaveOnEmptyClick({ ...ok, overlay: true }), false, 'the press closed a menu or sheet');
+  assert.equal(C.leaveOnEmptyClick({ ...ok, sinceDrag: Infinity }), true, 'no drag yet');
+  assert.equal(C.leaveOnEmptyClick(null), false);
+});
+
+test('edit mode saves every change at once and sends what waits when it ends', () => {
+  const src = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  const wait = Number(/var SAVE_WAIT = (\d+)/.exec(src)[1]);
+  assert.ok(wait <= 150, 'the wait only joins the steps of one gesture, not ' + wait + ' ms');
+  // Leaving by any route (Done, Escape, an empty click, the edit button) goes through setEditing, which flushes first.
+  assert.match(src, /function setEditing\(on\) \{\s*if \(!on\) flushSaves\(\);/);
+  assert.match(src, /function flushSaves\(\) \{ sendLayout\(\); sendWall\(\); sendUi\(\); \}/);
+  assert.match(src, /addEventListener\('pagehide', flushSaves\)/);
+  // The ways out all call setEditing(false): Done, Escape, the empty click.
+  assert.match(src, /'done', 'Done', 'check', 'primary', function \(\) \{ setEditing\(false\); \}/);
+  assert.match(src, /Escape'\) \{ if \(S\.editing\) setEditing\(false\)/);
+  assert.match(src, /C\.leaveOnEmptyClick\(.*\)\) setEditing\(false\)/);
+});

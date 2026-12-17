@@ -21,8 +21,6 @@ pub struct DockUi {
     /// The tiles as one model, so a tile's state lives through an update.
     model: Rc<slint::VecModel<DockTile>>,
     model_set: bool,
-    /// The dock was drawn (the window's look has one).
-    visible: bool,
     /// A failed write of the list (logged; the e2e reads it).
     pub error: Option<String>,
 }
@@ -35,7 +33,6 @@ impl DockUi {
             file,
             model: Rc::new(slint::VecModel::default()),
             model_set: false,
-            visible: true,
             error: None,
         }
     }
@@ -124,12 +121,9 @@ impl Ctl {
 
     /// The dock's tiles, and the toolbar's buttons for what the dock does not hold.
     pub(crate) fn show_foot_dock(&mut self, app: &AppWindow) {
-        // The new looks have the dock; Classic keeps its rows and its toolbar as they were.
-        let visible = app.get_window_look() != 0;
-        self.dock.visible = visible;
         let list = &self.dock.list;
         let pins = self.toolbar.pins;
-        let bar = |i: Item, pinned: bool| foot_dock::in_toolbar(i, list, visible, pinned);
+        let bar = |i: Item, pinned: bool| foot_dock::in_toolbar(i, list, pinned);
         app.set_show_downloads(bar(Item::Downloads, pins.downloads));
         app.set_show_terminal(bar(Item::Terminal, pins.terminal));
         app.set_show_history(bar(Item::History, true));
@@ -152,7 +146,7 @@ impl Ctl {
             .filter_map(|i| slint::Model::row_data(&boxes, i))
             .collect();
         serde_json::json!({
-            "visible": self.dock.visible,
+            "visible": true,
             "items": self.dock.list.items().iter().map(|i| i.id()).collect::<Vec<_>>(),
             "tiles": self.dock.model.iter().map(|t| t.kind).collect::<Vec<_>>(),
             "boxes": boxes.chunks(3).filter(|c| c[2] > 0.0).collect::<Vec<_>>(),

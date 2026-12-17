@@ -2683,11 +2683,7 @@ impl Ctl {
         };
         let (tr, tg, tb) = page_look::mark_colour(key);
         self.keep_tint(r, &host);
-        let coloured = self.tint_prefs.on
-            && self
-                .app
-                .upgrade()
-                .is_some_and(|app| app.get_window_look() != 0);
+        let coloured = self.tint_prefs.on;
         let (front, wash, wash_hover) = if coloured {
             // A page with no site (an app page, the new tab, a blank) has no colour of its own to wash with.
             let base = if r.app_page.is_some() || host.is_empty() {

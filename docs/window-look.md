@@ -6,11 +6,11 @@ broken value is `classic`. Code: `crates/fb-theme/src/look.rs` (`WindowLook`), `
 
 | Value | What it is |
 |---|---|
-| Classic | The arrangement before P4: sidebar full height, the row beside it, the page edge to edge. Default. |
+| Classic | The row beside the sidebar, the page edge to edge. The same sidebar as the other looks (2026-12-17). |
 | Inset | The picks: flat window buttons 15.1A, inset rounded page card 15.5E, centered address pill that widens on focus 15.6A, nav at the far left of a row across the window 17E. |
 | Quiet Pro | Page 5E: the Inset row, the page edge to edge, hairlines (row foot, sidebar edge). |
 
-Any look but Classic also gets: the front tab row tinted with the page's colour (9.1E), the hover card with site and ads
+Every look (Classic too since 2026-12-17) gets: the front tab row tinted with the page's colour (9.1E), the hover card with site and ads
 blocked (9.8A, a tooltip with three lines), and the sidebar foot as an icon bar (9.16B: Settings, History, Downloads with
 a progress ring, Collapse) whose icons grow near the pointer (9.16D; a `Path` drawn at another size, no element scale).
 Collapsed, the four are a column of icons. 9.4E-mru (closing the front tab returns to the tab used last) is for every look.

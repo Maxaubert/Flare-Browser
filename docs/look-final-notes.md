@@ -219,7 +219,7 @@ Reduced motion turns both off. Checked with headless frame tests only (`tab_slid
 
 Max said the icon bar with a weak magnify did not work. The foot of the new looks is now mockup 9.16D, "Floating dock
 that magnifies" (`FootDock` in `ui/sidebar.slint`). It replaces what the lines above say about the foot icon bar (W3
-items 9 and 14). Classic keeps its two rows. The top row is unchanged.
+items 9 and 14). Since 2026-12-17 Classic has the dock too (see below). The top row is unchanged.
 
 - A rounded panel (14 px), six buttons of 30 px, 4 px apart. Size is `30 + 14 * exp(-x*x / (2*30*30))`, x the pointer's
   distance to the button's middle along the dock. The panel and the neighbours reflow; the buttons grow up out of the
@@ -243,13 +243,13 @@ and a tool is in the dock or in the toolbar, never both. Code: `foot_dock.rs` (l
 pure and tested), `foot_dock_glue.rs` (window side, menus, saving), `FootDock` in `ui/sidebar.slint`, `ToolRow` in
 `ui/bar.slint`.
 
-- **Colour follows the place, not the tool.** The row always spans the whole rainbow: tile `i` of `n` has hue
-  `6 + 276 * i / (n - 1)` degrees (red leaning orange to violet; one tile is the first hue), saturation 0.82, lightness
-  0.52, fully opaque. An item added or removed shifts every colour to keep the spread. The "+" tile is not an item: it is
+- **Colour follows the place, not the tool.** The row always spans the whole rainbow (coral red to violet; one tile is
+  the first colour), fully opaque, and an item added or removed shifts every colour to keep the spread. The colours were
+  redone on 2026-12-17, see "Dock colours" below (the first set, saturation 0.82 at lightness 0.52, was neon). The "+" tile is not an item: it is
   a quiet opaque grey outside the rainbow. Rust computes the colours and hands them over in the `DockTile` model, so the
   unit test checks what is drawn (a pixel of each tile equals the Rust colour in all five themes).
 - **Glyphs** are white or black, whichever has the higher WCAG contrast on the tile (never below 4.5, tested for
-  every count and every hue). The page-in-front mark is a 2 px ring of the glyph colour at the tile's edge (the accent
+  every count and along the whole rainbow); with the new colours that is black on every tile. The page-in-front mark is a 2 px ring of the glyph colour at the tile's edge (the accent
   fill is gone); Downloads' progress ring and check use the glyph colour too.
 - **Items** (7): Settings, History, Downloads, Ad blocking, Terminal, Collapse sidebar, Extensions (opens the
   Extensions page). Default list: the first six, as before. Bookmarks is not a separate tool (History is "History and
@@ -264,8 +264,8 @@ pure and tested), `foot_dock_glue.rs` (window side, menus, saving), `FootDock` i
 - **Size.** The geometry is unrolled for seven tiles and works for any count. Six tiles or fewer keep the old numbers
   (30 px at rest, peak about 42.5 px; three items and the "+" tile peak at 44 px). Seven tiles cannot be 30 px at rest
   inside 224 px: they rest at about 26 px and peak at about 36 px. Tested at 3, 6 and 7 tiles, row and rail.
-- **Exclusive with the toolbar** (`foot_dock::in_toolbar`), only while the dock is shown (a look other than Classic;
-  Classic keeps its rows and its toolbar as they were). `ToolRow` got buttons for the tools it did not have: History,
+- **Exclusive with the toolbar** (`foot_dock::in_toolbar`), in every window look (the dock is in all three since
+  2026-12-17). `ToolRow` got buttons for the tools it did not have: History,
   Ad blocking, Extensions and the Settings cog, each shown only when the dock does not hold it. Downloads and Terminal
   show in the toolbar only when pinned (Toolbar settings) and not in the dock. By default the toolbar therefore has
   neither Downloads nor Terminal, and has an Extensions button (Extensions is not in the default dock). Removing Downloads
@@ -287,3 +287,44 @@ Now: a new tab on the web page slides in and waits for the page's ready message 
 (`Shell::ntp_waiting`, at most 600 ms); the page's ready message asks for its picture (`thumbs.poke`); and the blank
 page's stand-in is the plain ground (`tab_slide::stand_in_accent`). The Slint fallback page (web page failed) still
 switches instantly. Not seen on screen: only the unit tests ran.
+
+## Round of 2026-12-17 (second): one sidebar, new dock colours, leave edit mode by a click
+
+Max: "all layouts should have the same sidebar, they are different, not all have the Apple dock like bottom"; "the
+colours you chose are horrible"; "in customization on the new tab screen clicking an empty area should take you out of
+it, and things then should auto save".
+
+- **One sidebar in every look.** Classic, Inset and Quiet Pro now share the same sidebar: tinted tab rows, the hover chip,
+  the New tab row, and the foot dock (the old Settings and Collapse rows are removed from `ui/sidebar.slint`, with the
+  `FootRow` component and the `dock-mode` switch). The looks differ only in the top row and the page frame: Classic puts
+  the address row beside the sidebar and runs the page edge to edge, Inset has the row across the window and a rounded
+  page card, Quiet Pro the same row with the page edge to edge and thin lines. Tab tints (`tint_prefs`) apply in all looks.
+  The dock and toolbar rule (a tool is in one place) now holds in every look: `foot_dock::in_toolbar` lost its
+  `dock_visible` argument. Settings (look descriptions in Settings and in the setup) say so. In Classic the top row has
+  no Collapse button (only Inset and Quiet Pro have it beside Back and Forward), so Collapse there is the dock's tile
+  or the sidebar key: keep Collapse in the dock if you use Classic.
+- **Dock colours.** The first set was HSL at S 0.82, L 0.52: saturated neon. Three candidates were drawn with the
+  headless Slint harness (3, 6 and 7 tiles on Dark, Light and Cream; the pictures were temporary, the other two are not in
+  the code): A, an even hue step in OKLCH (L 0.66, C 0.13), which gave a muddy olive and dull tones; B, keyframes in OKLCH
+  with the hue run bent around the muddy zone (coral, orange, a lighter golden yellow, fresh green, a soft teal, blue,
+  violet; L 0.60 to 0.82, C 0.085 to 0.16); C, the same hues deeper (L 0.52 to 0.72), which needed white glyphs on some
+  tiles and black on others, so the row looked uneven. **B was picked**: soft sorbet tones that keep one weight on dark
+  and on light sidebars, black glyphs on all of them (contrast over 7), no neon. The teal's chroma was lowered (0.11 to
+  0.085) because its first value left the sRGB gamut and clipped to a harsh cyan. A tile's colour is still its place in
+  the row: `foot_dock::rainbow` interpolates the keys (`KEYS`) at `i / (n - 1)`. Tests: the spread for 1 to 7 tiles,
+  hue only goes on, every key is inside sRGB, modest chroma and lightness, no channel near 0 or 255, tile weights within
+  one band, glyph contrast along the whole run, the pixel test in all five themes. No gradient or inner highlight: the
+  pixel test needs the tile to be the exact colour, and flat tiles look cleaner next to the panel.
+- **New tab page, edit mode** (`crates/fb/ntp/app.js`, `core.js`). A click on empty ground leaves edit mode.
+  Empty ground is anything that is not a card (`.gi`), site tile, control, the edit toolbar, a menu, the appearance
+  panel, a sheet or a notice (`FBCore.emptyGround`). The press and the release must both be on empty ground, nothing may
+  be held, no drag or drop may have ended in the last 400 ms, and no menu or sheet may have been open at the press
+  (`FBCore.leaveOnEmptyClick`). Every change is saved on the spot: the layout, wallpaper and name saves wait 120 ms
+  only to join the steps of one gesture (it was 250 to 300 ms), and leaving edit mode by any route (empty click, Done,
+  Escape, the edit button) and hiding or closing the page send what waits first (`flushSaves`). Done, Undo, Redo and
+  Reset are unchanged. Tests: `node --test tools/ntp/test.mjs` (empty ground, the click rule, the save and exit
+  wiring) and scenario 7 `empty-click` of `node tools/ntp/drag.mjs` (a drag that ends over empty ground and a click
+  right after the drop stay in edit mode and are saved with no Done; a card click stays; an empty click leaves with the
+  layout kept; Done still works), headless Edge.
+- Not seen on screen: the Slint pictures of the dock were looked at (headless frames); the whole window and the e2e run
+  only in CI.

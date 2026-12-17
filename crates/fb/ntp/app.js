@@ -154,15 +154,23 @@
     }, 400);
   }
 
-  var saveTimer = 0;
+  var saveTimer = 0, wallDirty = false, uiDirty = false;
+  function sendWall() { clearTimeout(saveTimer); if (!wallDirty) return; wallDirty = false; send({ t: 'set_pref', k: 'wall', v: S.wall }); }
   function saveWall() {
+    wallDirty = true;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () { send({ t: 'set_pref', k: 'wall', v: S.wall }); }, 250);
+    saveTimer = setTimeout(sendWall, SAVE_WAIT);
   }
+  function sendUi() { clearTimeout(saveUi.t); if (!uiDirty) return; uiDirty = false; send({ t: 'set_pref', k: 'ui', v: S.ui }); }
   function saveUi() {
+    uiDirty = true;
     clearTimeout(saveUi.t);
-    saveUi.t = setTimeout(function () { send({ t: 'set_pref', k: 'ui', v: S.ui }); }, 250);
+    saveUi.t = setTimeout(sendUi, SAVE_WAIT);
   }
+  /* What waits to be saved goes now: on leaving edit mode, by any route, and when the page is hidden or closed. */
+  function flushSaves() { sendLayout(); sendWall(); sendUi(); }
+  window.addEventListener('pagehide', flushSaves);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) flushSaves(); });
 
   document.addEventListener('visibilitychange', syncReasons);
   if (window.matchMedia) {
@@ -308,6 +316,7 @@
     drag = null;
     window.removeEventListener('pointermove', tileMove); window.removeEventListener('pointerup', tileUp); window.removeEventListener('pointercancel', tileUp);
     if (!d || !d.started) return;
+    lastDragEnd = Date.now();
     var b = d.b, tiles = realTiles(), to = e.type === 'pointercancel' ? d.from : d.slot;
     function centre(t) { var r = t.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
     var before = tiles.map(centre);
@@ -365,9 +374,14 @@
   }
 
   /* -- saving -- */
+  /* Every change is saved as it is made (Max, 2026-12-17: no Done needed). The wait is only to join the steps of one
+   * gesture; leaving edit mode or the page sends what waits at once (flushSaves). */
+  var SAVE_WAIT = 120, layoutDirty = false;
+  function sendLayout() { clearTimeout(saveLayoutTimer); if (!layoutDirty) return; layoutDirty = false; send({ t: 'set_pref', k: 'layout', v: S.layout }); }
   function saveLayout() {
+    layoutDirty = true;
     clearTimeout(saveLayoutTimer);
-    saveLayoutTimer = setTimeout(function () { send({ t: 'set_pref', k: 'layout', v: S.layout }); }, 300);
+    saveLayoutTimer = setTimeout(sendLayout, SAVE_WAIT);
   }
   function snap() { return JSON.stringify(S.layout.items); }
   /* A change the person made: undoable, saved. */
@@ -711,6 +725,7 @@
     dragging = null; clearInterval(scrollTimer);
     window.removeEventListener('pointermove', dragMove); window.removeEventListener('pointerup', dragEnd); window.removeEventListener('pointercancel', dragEnd);
     if (!d || !d.started) return;
+    lastDragEnd = Date.now();
     var c = cells[d.id];
     ghost.classList.remove('on');
     root.classList.remove('dragging', 'moving', 'resizing');
@@ -736,6 +751,11 @@
   });
 
   /* -- the popover: presets and a widget's options -- */
+  var press = null;
+  function overlayOpen() { return !pop.hidden || !$('sheet').hidden; }
+  document.addEventListener('pointerdown', function (e) {
+    press = { empty: S.editing && e.button === 0 && C.emptyGround(e.target), overlay: overlayOpen() };
+  }, true);
   var pop = $('pop');
   function openPop(anchor, build) {
     pop.hidden = false; pop.textContent = ''; build(pop);
@@ -868,7 +888,9 @@
     if (S.panel) buildPanel(); syncTools();
     setTimeout(reflow, 20);
   }
+  var lastDragEnd = 0;
   function setEditing(on) {
+    if (!on) flushSaves();
     S.editing = !!on;
     root.classList.toggle('editing', S.editing);
     $('editBtn').setAttribute('aria-pressed', S.editing ? 'true' : 'false');
@@ -878,6 +900,16 @@
     setTimeout(function () { reflow(); }, 30);
   }
   $('editBtn').addEventListener('click', function () { setEditing(!S.editing); });
+
+  /* A click on empty ground leaves edit mode (Max, 2026-12-17). Empty is anywhere that is not a card, tile, control,
+   * toolbar, menu, panel or sheet. The press and the release must both be on empty ground (a drag that ends over
+   * empty ground is not a click on it), nothing is held, no drag ended just now, and no menu or sheet was open at the
+   * press (that click closes it and nothing more). */
+  document.addEventListener('click', function (e) {
+    var p = press; press = null;
+    if (!p) return;
+    if (C.leaveOnEmptyClick({ editing: S.editing, downEmpty: p.empty, upEmpty: C.emptyGround(e.target), held: !!(dragging || drag), sinceDrag: Date.now() - lastDragEnd, overlay: p.overlay })) setEditing(false);
+  });
 
   function seg(items, current, on) {
     var s = el('div', 'seg'); s.setAttribute('role', 'radiogroup');

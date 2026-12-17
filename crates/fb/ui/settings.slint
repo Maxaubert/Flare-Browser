@@ -574,7 +574,7 @@ export component WindowLookTiles inherits Rectangle {
     in property <bool> divider;
     in property <bool> tinted;
     callback picked(int);
-    out property <[string]> captions: ["The sidebar the full height, the address row beside it.", "Flat window buttons, the page as a rounded card, Back and Forward at the left, the address as a pill.", "The same row, the page edge to edge, thin lines between the parts."];
+    out property <[string]> captions: ["Every look has the same sidebar, with the dock at its foot. Here the address row sits beside the sidebar and the page runs edge to edge.", "The same sidebar. Flat window buttons, the page as a rounded card, Back and Forward at the left, the address as a pill.", "The same sidebar. The same row as Inset, the page edge to edge, thin lines between the parts."];
     background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
     if root.divider: Rectangle {
         x: 16px;
