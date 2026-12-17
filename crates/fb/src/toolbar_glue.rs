@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::foot_dock::Item;
 use crate::toolbar::{self, MenuAct, Tool};
 use crate::{AppWindow, Ctl, ToolbarItem, set_rows, with_ctl};
 
@@ -49,6 +50,9 @@ impl Ctl {
             0 => Some(Tool::Downloads),
             1 => Some(Tool::Terminal),
             2 => Some(Tool::Settings),
+            3 => Some(Tool::Bar(Item::History)),
+            4 => Some(Tool::Bar(Item::Shield)),
+            5 => Some(Tool::Bar(Item::Extensions)),
             i if i >= 100 => usize::try_from(i - 100)
                 .ok()
                 .and_then(|i| self.shell.ext_button_tool(i)),
@@ -57,6 +61,14 @@ impl Ctl {
         let Some(tool) = tool else { return };
         self.hide_tip();
         self.toolbar.menu_at = ((x + w - MENU_W).max(4.0), y + h + 4.0);
+        self.shell.open_tool_menu(tool);
+        self.sync();
+    }
+
+    /// Opens `tool`'s menu with its top left at `at` (the foot dock's menus stand above or beside the dock).
+    pub(crate) fn open_menu_at(&mut self, tool: Tool, at: (f32, f32)) {
+        self.hide_tip();
+        self.toolbar.menu_at = at;
         self.shell.open_tool_menu(tool);
         self.sync();
     }
@@ -73,6 +85,7 @@ impl Ctl {
                 self.settings_section(crate::settings_nav::EXTENSIONS);
                 return;
             }
+            Some((tool, act)) => self.dock_act(&tool, act),
             None => {}
         }
         self.sync();
@@ -129,8 +142,8 @@ impl Ctl {
 
     /// The toolbar in the window: the buttons pinned, the menu, the Toolbar section's rows.
     pub(crate) fn show_toolbar(&mut self, app: &AppWindow) {
-        app.set_show_downloads(self.toolbar.pins.downloads);
-        app.set_show_terminal(self.toolbar.pins.terminal);
+        // The tools the foot dock holds are not here, and the ones it lacks are (every tool in exactly one place).
+        self.show_foot_dock(app);
         let menu: Vec<slint::SharedString> = self
             .shell
             .tool_menu()
@@ -159,7 +172,7 @@ impl Ctl {
                     Tool::Ext(_) => 0,
                     Tool::Downloads => 1,
                     Tool::Terminal => 2,
-                    Tool::Settings => 3,
+                    _ => 3,
                 };
                 ToolbarItem {
                     title: r.title.as_str().into(),

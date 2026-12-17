@@ -5,7 +5,7 @@
 // from Flare's `app.slint`.
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
-import { Sidebar, TabRow, GhostRow, BookmarkItem } from "sidebar.slint";
+import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile } from "sidebar.slint";
 import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton } from "bar.slint";
 import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
@@ -474,10 +474,21 @@ export component AppWindow inherits Window {
     out property <length> tools-right: tools.last-btn-right;
     // The dock's buttons (x, y, size each), for the frame tests.
     out property <[length]> dock-boxes: side.dock-boxes;
-    out property <length> cog-x: side.cog-x;
-    out property <length> cog-y: side.cog-y;
-    out property <length> cog-w: side.cog-w;
-    out property <length> cog-h: side.cog-h;
+    // Settings' button: its tile in the foot dock, or the cog in the toolbar when the dock does not hold it.
+    out property <length> cog-x: side.cog-w > 0px ? side.cog-x : tools.cog-x;
+    out property <length> cog-y: side.cog-w > 0px ? side.cog-y : tools.cog-y;
+    out property <length> cog-w: side.cog-w > 0px ? side.cog-w : tools.cog-w;
+    out property <length> cog-h: side.cog-w > 0px ? side.cog-h : tools.cog-w;
+    // The foot dock's tiles (`foot_dock::tiles`), a tile's menu (its number, -1 the "+" tile; its box), and the
+    // toolbar's buttons for the tools the dock does not hold.
+    in property <[DockTile]> dock-tiles;
+    callback dock-menu(int, length, length, length, length);
+    in property <bool> show-history;
+    in property <bool> show-shield;
+    in property <bool> show-extensions;
+    in property <bool> show-settings;
+    // Downloads' tile is the button the downloads card hangs by when the dock holds Downloads.
+    out property <bool> dl-in-dock: side.dl-tile-w > 0px;
     out property <length> window-buttons-x: buttons.absolute-position.x;
     // The toolbar's pins (PR 30): Downloads and Terminal shown, a right click on a tool (0 Downloads, 1 Terminal,
     // 2 the cog at the sidebar's foot, 100 + i an extension's button, with its box), the menu it opens ("" rows: closed) and its place,
@@ -493,6 +504,10 @@ export component AppWindow inherits Window {
     out property <length> dl-btn-x: tools.dl-x;
     out property <length> dl-btn-y: tools.dl-y;
     out property <length> dl-btn-w: tools.dl-w;
+    // The button the downloads card hangs by: Downloads' tile in the foot dock, or its button in the toolbar.
+    out property <length> dl-anchor-x: side.dl-tile-w > 0px ? side.dl-tile-x : tools.dl-x;
+    out property <length> dl-anchor-y: side.dl-tile-w > 0px ? side.dl-tile-y : tools.dl-y;
+    out property <length> dl-anchor-w: side.dl-tile-w > 0px ? side.dl-tile-w : tools.dl-w;
     out property <length> term-btn-x: tools.term-x;
     out property <length> term-btn-y: tools.term-y;
     out property <length> term-btn-w: tools.term-w;
@@ -896,6 +911,10 @@ export component AppWindow inherits Window {
                     settings-open: root.settings-any;
                     settings => { root.settings-clicked(); }
                     settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }
+                    dock-tiles: root.dock-tiles;
+                    dock-menu(k, x, y, w, h) => { root.dock-menu(k, x, y, w, h); }
+                    extensions-open: root.extensions-open;
+                    extensions => { root.extensions-clicked(); }
                     downloads-open: root.downloads-open;
                     dl-active: root.dl-active;
                     dl-fraction: root.dl-fraction;
@@ -1368,6 +1387,18 @@ export component AppWindow inherits Window {
                 ext-buttons: root.ext-buttons;
                 show-downloads: root.show-downloads;
                 show-terminal: root.show-terminal;
+                show-history: root.show-history;
+                show-shield: root.show-shield;
+                show-extensions: root.show-extensions;
+                show-settings: root.show-settings;
+                history-open: root.history-open;
+                shield-open: root.shield-open;
+                extensions-open: root.extensions-open;
+                settings-open: root.settings-open;
+                history => { root.foot-history(); }
+                shield => { root.shield-clicked(); }
+                extensions => { root.extensions-clicked(); }
+                settings => { root.settings-clicked(); }
                 tool-menu(i, x, y, w, h) => { root.tool-menu(i, x, y, w, h); }
                 ext-action(i, x, y, w, h) => { root.ext-action(i, x, y, w, h); }
                 terminal => { root.terminal-clicked(); }

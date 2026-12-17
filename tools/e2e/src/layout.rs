@@ -786,7 +786,8 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
     // Another copy, never added: its dialog is the one checked on the small pages.
     let other = long_fixture()?;
     let other_path = other.path().to_string_lossy().to_string();
-    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    // The toolbar has Downloads and Terminal here (the dock does not hold them), as the widths below were set.
+    let mut run = crate::tabs::start_with_toolbar_tools(ctx, "/page-a", "fb-e2e page a")?;
     let dir = shots_dir(ctx, &run)?;
     run.wait_for("the extensions settled", WAIT, |s| {
         s["extensions"]["settle"] == "done"

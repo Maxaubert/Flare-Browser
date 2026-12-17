@@ -48,7 +48,7 @@ and pictures of the earlier rounds that showed glass are gone; older pictures ma
 - **Top row**: Back, Forward (always shown unless "hide Forward" is on), Reload or Stop, and the sidebar toggle, at the far
   left. The address pill widens when clicked and narrows when the page takes the keys back. Downloads and terminal
   buttons and the window buttons sit at the right.
-- **Sidebar**: tabs only, the New tab row under the last tab, and the foot dock (9.16D: Settings, History, Downloads, Ad blocking, Terminal, Collapse).
+- **Sidebar**: tabs only, the New tab row under the last tab, and the foot dock (9.16D: by default Settings, History, Downloads, Ad blocking, Terminal, Collapse; opaque rainbow tiles, the list is editable, see "Foot dock: opaque rainbow tiles" below).
   A hover chip glides between rows; the front-tab chip moves at once (Max, 2026-12-16). Tabs are tinted from their favicon (memory only: the cache is
   never written to disk). The collapse button turns the sidebar into an icon rail.
 - **Tab switch** (9.14C): the page rises into place (setting `tab_switch_effect`), the sidebar's front tab shape
@@ -235,6 +235,48 @@ items 9 and 14). Classic keeps its two rows. The top row is unchanged.
   The buttons are accessible buttons; there is no Tab-key focus in the foot (there was none before).
 - The shadow is three faint layers (the software renderer draws no drop shadow).
 - Checked with headless frames only (`foot_dock_test.rs`, pictures with `FB_LOOK_SHOT_DIR`), not on screen.
+
+## Foot dock: opaque rainbow tiles, an editable list (2026-12-17)
+
+Max (2026-12-17): the tiles were translucent grey. They are now opaque and rainbow, the user can add and remove items,
+and a tool is in the dock or in the toolbar, never both. Code: `foot_dock.rs` (list, rainbow, contrast, exclusivity,
+pure and tested), `foot_dock_glue.rs` (window side, menus, saving), `FootDock` in `ui/sidebar.slint`, `ToolRow` in
+`ui/bar.slint`.
+
+- **Colour follows the place, not the tool.** The row always spans the whole rainbow: tile `i` of `n` has hue
+  `6 + 276 * i / (n - 1)` degrees (red leaning orange to violet; one tile is the first hue), saturation 0.82, lightness
+  0.52, fully opaque. An item added or removed shifts every colour to keep the spread. The "+" tile is not an item: it is
+  a quiet opaque grey outside the rainbow. Rust computes the colours and hands them over in the `DockTile` model, so the
+  unit test checks what is drawn (a pixel of each tile equals the Rust colour in all five themes).
+- **Glyphs** are white or black, whichever has the higher WCAG contrast on the tile (never below 4.5, tested for
+  every count and every hue). The page-in-front mark is a 2 px ring of the glyph colour at the tile's edge (the accent
+  fill is gone); Downloads' progress ring and check use the glyph colour too.
+- **Items** (7): Settings, History, Downloads, Ad blocking, Terminal, Collapse sidebar, Extensions (opens the
+  Extensions page). Default list: the first six, as before. Bookmarks is not a separate tool (History is "History and
+  bookmarks"), so it is not an item.
+- **Edit:** a right click on a tile opens a menu above the row (beside the rail): Move left, Move right, Remove from
+  the dock, and one "Add X to the dock" row per tool that is out. The "+" tile (shown while the dock holds fewer than
+  six items and a tool is out, and alone when the list is empty) opens the Add menu with a click. Dragging to reorder was
+  skipped; Move left and Move right do it.
+- **Saved** in `settings.json` under `foot_dock`: `{"items": ["settings", ...]}`. A missing or broken value is the
+  default list; unknown and repeated ids are dropped; an empty list stays empty (only the "+" tile); a list with
+  entries of which none is known is the default.
+- **Size.** The geometry is unrolled for seven tiles and works for any count. Six tiles or fewer keep the old numbers
+  (30 px at rest, peak about 42.5 px; three items and the "+" tile peak at 44 px). Seven tiles cannot be 30 px at rest
+  inside 224 px: they rest at about 26 px and peak at about 36 px. Tested at 3, 6 and 7 tiles, row and rail.
+- **Exclusive with the toolbar** (`foot_dock::in_toolbar`), only while the dock is shown (a look other than Classic;
+  Classic keeps its rows and its toolbar as they were). `ToolRow` got buttons for the tools it did not have: History,
+  Ad blocking, Extensions and the Settings cog, each shown only when the dock does not hold it. Downloads and Terminal
+  show in the toolbar only when pinned (Toolbar settings) and not in the dock. By default the toolbar therefore has
+  neither Downloads nor Terminal, and has an Extensions button (Extensions is not in the default dock). Removing Downloads
+  or Terminal from the dock pins it again, so it is never nowhere. Collapse is not a ToolRow tool: the button beside
+  Back/Forward (17E) stays, so Collapse is also there when the dock holds it. Pinned extension buttons are not dock items.
+- The downloads card (and its 4 s toast) hangs by Downloads' tile when the dock holds it: above it in the row, beside it
+  in the rail.
+- e2e: `toolbar-pins`, `toolbar-right` and `layout-small` write a dock list without Downloads and Terminal first, so
+  the toolbar has them as before; the cog's menu in `toolbar-pins` is the tile's (no Unpin). New `foot-dock-edit`
+  removes and adds a tile on the default profile. Not run on screen: unit tests and headless Slint frames only
+  (`foot_dock_test.rs`; pictures with `FB_LOOK_SHOT_DIR`).
 
 ## The slide and the new tab page (2026-12-17)
 

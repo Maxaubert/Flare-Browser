@@ -117,6 +117,28 @@ pub(crate) fn start(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
     Ok(run)
 }
 
+/// `settings.json` for the scenarios that look at the toolbar's own buttons (2026-12-17): the foot dock holds the tools
+/// the toolbar did not have, and not Downloads and Terminal, so the toolbar has them as it did before the dock was
+/// settable. (By default the dock holds Downloads and Terminal and the toolbar has neither: `foot-dock-edit`.)
+pub(crate) fn toolbar_has_downloads_and_terminal() -> Value {
+    json!({"foot_dock": {"items": ["settings", "history", "shield", "extensions", "collapse"]}})
+}
+
+/// As [`start`], with the dock list `toolbar_has_downloads_and_terminal` written first.
+pub(crate) fn start_with_toolbar_tools(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
+    let mut run = Run::start_in(ctx, &format!("{}{path}", ctx.base), |p| {
+        std::fs::write(
+            p.join("settings.json"),
+            toolbar_has_downloads_and_terminal().to_string(),
+        )
+    })?;
+    let s = run.wait_for(&format!("the page {title}"), Duration::from_secs(45), |s| {
+        front_title(s, title)
+    })?;
+    check_park(&s)?;
+    Ok(run)
+}
+
 /// `tabs-open-switch-close`.
 pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
@@ -564,7 +586,7 @@ pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
 /// `toolbar-right` (PR 11): the tools (extensions, shield, downloads, terminal) sit at the top row's right end, right
 /// next to the window buttons, at any width.
 pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
-    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let mut run = start_with_toolbar_tools(ctx, "/page-a", "fb-e2e page a")?;
     // Each width: the tools' left end, their width and the window's width (logical).
     let mut seen: Vec<(f64, f64, f64)> = Vec::new();
     // 900 x 600 and 720 x 480 logical pixels (above the 560 x 400 floor, inside a small screen), in device pixels. Under

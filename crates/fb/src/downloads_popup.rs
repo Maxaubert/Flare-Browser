@@ -533,13 +533,28 @@ impl Ctl {
         let scale = w.window().scale_factor().max(0.1);
         let win_w = app.window().size().width as f32 / main_scale;
         let (bx, by, bw) = (
-            app.get_dl_btn_x() / 1.0,
-            app.get_dl_btn_y() / 1.0,
-            app.get_dl_btn_w() / 1.0,
+            app.get_dl_anchor_x(),
+            app.get_dl_anchor_y(),
+            app.get_dl_anchor_w(),
         );
-        let left = left_for(bx, bw, win_w).round();
-        let top = if bw > 0.0 { by + BUTTON_H + GAP } else { 40.0 }.round();
         let height = height_for(self.dpop.model.row_count(), self.dpop.mode == Mode::Open);
+        // The foot dock holds Downloads (2026-12-17): its tile is at the window's foot, so the card stands above it (in
+        // the rail, beside it, its foot at the tile's).
+        let in_dock = app.get_dl_in_dock();
+        let rail = app.get_collapsed();
+        let (left, top, button_h) = if in_dock && rail {
+            (bx + bw + GAP, (by + bw - height).max(EDGE), bw)
+        } else if in_dock {
+            let l = (bx + bw / 2.0 - WIDTH / 2.0).clamp(EDGE, (win_w - WIDTH - EDGE).max(EDGE));
+            (l, (by - height - GAP).max(EDGE), bw)
+        } else {
+            (
+                left_for(bx, bw, win_w),
+                if bw > 0.0 { by + BUTTON_H + GAP } else { 40.0 },
+                BUTTON_H,
+            )
+        };
+        let (left, top) = (left.round(), top.round());
         let size = (WIDTH, height);
         if size != self.dpop.size {
             self.dpop.size = size;
@@ -563,7 +578,7 @@ impl Ctl {
             origin.x + (bx * main_scale) as i32,
             origin.y + (by * main_scale) as i32,
             (bw * main_scale) as i32,
-            (BUTTON_H * main_scale) as i32,
+            (button_h * main_scale) as i32,
         );
         if self.dpop.at != Some(at) {
             // SAFETY: our own window, moved without activation or a change of order.

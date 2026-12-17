@@ -526,22 +526,39 @@ export component ToolRow inherits Rectangle {
     // them back). Settings is at the sidebar's foot.
     in property <bool> show-downloads: true;
     in property <bool> show-terminal: true;
-    // The row's width without the pinned buttons.
-    out property <length> base-w: dl-btn.width + term-btn.width
-        + (root.show-downloads ? Px.snap(2px) : 0px) + Px.snap(4px) * 2;
+    // The tools the foot dock does not hold (Max, 2026-12-17: every tool is in exactly one place, the dock's or this
+    // row's; `foot_dock::in_toolbar`): History, Ad blocking, Extensions and the Settings cog.
+    in property <bool> show-history;
+    in property <bool> show-shield;
+    in property <bool> show-extensions;
+    in property <bool> show-settings;
+    in property <bool> history-open;
+    in property <bool> shield-open;
+    in property <bool> extensions-open;
+    in property <bool> settings-open;
+    // The row's width without the pinned buttons: the shown buttons and one 2 px gap between each two.
+    property <int> shown-count: (root.show-downloads ? 1 : 0) + (root.show-terminal ? 1 : 0) + (root.show-history ? 1 : 0)
+        + (root.show-shield ? 1 : 0) + (root.show-extensions ? 1 : 0) + (root.show-settings ? 1 : 0);
+    out property <length> base-w: dl-btn.width + term-btn.width + hist-btn.width + shield-btn.width + ext-btn.width + cog-btn.width
+        + Px.snap(2px) * max(0, root.shown-count - 1) + Px.snap(4px) * 2;
     // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
     out property <length> ext-row-x: ext-row.absolute-position.x;
     out property <length> ext-row-y: ext-row.absolute-position.y;
     // The first fixed button's left end (the downloads button) and the last one's right end (the terminal), in the
     // window, for the e2e's order check.
     out property <length> first-btn-x: dl-btn.absolute-position.x;
-    out property <length> last-btn-right: term-btn.absolute-position.x + term-btn.width;
+    out property <length> last-btn-right: cog-btn.absolute-position.x + cog-btn.width;
     callback downloads();
     callback terminal();
+    callback history();
+    callback shield();
+    callback extensions();
+    callback settings();
     // An extension's button (its place) at its box in the window.
     callback ext-action(int, length, length, length, length);
     callback tip(string, length, length, length, length);
-    // A right click on a tool (PR 30): 0 Downloads, 1 Terminal, 100 + i the extension button i; its box.
+    // A right click on a tool (PR 30): 0 Downloads, 1 Terminal, 2 the cog, 3 History, 4 Ad blocking, 5 Extensions,
+    // 100 + i the extension button i; its box.
     callback tool-menu(int, length, length, length, length);
     // The Downloads and Terminal buttons' boxes (window coordinates; 0 wide while unpinned), for the e2e.
     out property <length> dl-x: dl-btn.absolute-position.x;
@@ -550,7 +567,11 @@ export component ToolRow inherits Rectangle {
     out property <length> term-x: term-btn.absolute-position.x;
     out property <length> term-y: term-btn.absolute-position.y;
     out property <length> term-w: term-btn.visible ? term-btn.width : 0px;
-    width: term-btn.x + term-btn.width + Px.snap(4px);
+    // The Settings cog's box (the e2e's click, when the dock does not hold Settings); 0 wide while it is hidden.
+    out property <length> cog-x: cog-btn.absolute-position.x;
+    out property <length> cog-y: cog-btn.absolute-position.y;
+    out property <length> cog-w: cog-btn.visible ? cog-btn.width : 0px;
+    width: cog-btn.x + cog-btn.width + Px.snap(4px);
     // How far the downloads ring runs (a download of unknown size shows a quarter).
     property <float> ring-f: root.dl-fraction < 0 ? 0.25 : max(0.03, min(0.999, root.dl-fraction));
     animate ring-f { duration: Motion.d(150ms); easing: ease-out; }
@@ -643,7 +664,7 @@ export component ToolRow inherits Rectangle {
     }
     // The terminal button (PR 8): an icon only, so it has a tooltip. Opens and hides the panel, like its key.
     term-btn := WebButton {
-        x: dl-btn.x + dl-btn.width + (root.show-downloads ? Px.snap(2px) : 0px);
+        x: dl-btn.x + dl-btn.width + (root.show-downloads && root.show-terminal ? Px.snap(2px) : 0px);
         y: (parent.height - self.height) / 2;
         width: root.show-terminal ? Px.snap(26px) : 0px;
         visible: root.show-terminal;
@@ -653,6 +674,71 @@ export component ToolRow inherits Rectangle {
         context => { root.tool-menu(1, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         if root.terminal-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+    }
+    // The buttons of the tools the dock does not hold. A gap of 2 px stands only between two shown buttons.
+    hist-btn := WebButton {
+        x: term-btn.x + term-btn.width + (root.show-history && (root.show-downloads || root.show-terminal) ? Px.snap(2px) : 0px);
+        y: (parent.height - self.height) / 2;
+        width: root.show-history ? Px.snap(26px) : 0px;
+        visible: root.show-history;
+        path: Glyphs.clock;
+        label: "History and bookmarks (Ctrl+H)";
+        activated => { root.history(); }
+        context => { root.tool-menu(3, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.history-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+    }
+    shield-btn := WebButton {
+        x: hist-btn.x + hist-btn.width + (root.show-shield && (root.show-downloads || root.show-terminal || root.show-history) ? Px.snap(2px) : 0px);
+        y: (parent.height - self.height) / 2;
+        width: root.show-shield ? Px.snap(26px) : 0px;
+        visible: root.show-shield;
+        path: Glyphs.shield;
+        label: "Ad blocking";
+        activated => { root.shield(); }
+        context => { root.tool-menu(4, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.shield-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+    }
+    ext-btn := WebButton {
+        x: shield-btn.x + shield-btn.width + (root.show-extensions && (root.show-downloads || root.show-terminal || root.show-history || root.show-shield) ? Px.snap(2px) : 0px);
+        y: (parent.height - self.height) / 2;
+        width: root.show-extensions ? Px.snap(26px) : 0px;
+        visible: root.show-extensions;
+        path: Glyphs.puzzle;
+        label: "Extensions";
+        activated => { root.extensions(); }
+        context => { root.tool-menu(5, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.extensions-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+    }
+    cog-btn := WebButton {
+        x: ext-btn.x + ext-btn.width + (root.show-settings && root.shown-count > 1 ? Px.snap(2px) : 0px);
+        y: (parent.height - self.height) / 2;
+        width: root.show-settings ? Px.snap(26px) : 0px;
+        visible: root.show-settings;
+        path: Glyphs.cog;
+        label: "Settings (Ctrl+,)";
+        activated => { root.settings(); }
+        context => { root.tool-menu(2, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.settings-open: Rectangle {
             y: parent.height - Px.hair() * 2;
             height: Px.hair() * 2;
             background: Theme.text.with-alpha(0.35);

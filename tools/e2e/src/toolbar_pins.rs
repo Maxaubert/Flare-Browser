@@ -6,7 +6,8 @@
 //!   Unpin takes the button away and saves it; the page is live again. A right click on Downloads, then "Toolbar
 //!   settings", opens the settings page's Toolbar section, which lists Downloads, Terminal (unchecked) and Settings
 //!   (checked, locked). A click on Terminal's box pins it back (saved); a click on the cog's box changes nothing. The
-//!   cog's own menu has no Unpin; a press outside a menu closes it. The terminal's key works with its button gone.
+//!   cog's own menu (its tile in the foot dock) has no Unpin; a press outside a menu closes it. The terminal's key
+//!   works with its button gone. The dock holds neither Downloads nor Terminal here (see `foot-dock-edit`).
 
 use std::time::Duration;
 
@@ -14,8 +15,13 @@ use serde_json::{Value, json};
 
 use crate::Ctx;
 use crate::pages::shots_dir;
+use crate::tabs::start_with_toolbar_tools;
 use crate::tabs::{WAIT, check};
-use crate::term::start;
+
+/// The boot page with the toolbar's own Downloads and Terminal buttons (the dock does not hold them).
+fn start(ctx: &Ctx) -> Result<crate::Run, String> {
+    start_with_toolbar_tools(ctx, "/boot", "fb-e2e boot")
+}
 
 fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(f64::NAN)
@@ -196,7 +202,12 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     let s = run.state().ok_or("no state")?;
     let cog = &s["toolbar"]["cog"];
     right_click(&mut run, &json!([cog[0], cog[1], cog[2]]))?;
-    let s = run.wait_for("the cog's menu", WAIT, |s| menu(s) == ["Toolbar settings"])?;
+    // The cog is Settings' tile in the foot dock: its menu moves and removes the tile, and leads to the Toolbar
+    // section; it has no Unpin.
+    let s = run.wait_for("the cog's menu", WAIT, |s| {
+        let m = menu(s);
+        m.iter().any(|w| w == "Toolbar settings") && !m.iter().any(|w| w.starts_with("Unpin"))
+    })?;
     let page = &s["ui"]["page_rect"];
     let scale = f(&s["ui"]["scale"]).max(0.1);
     let (px, py) = (
@@ -207,5 +218,156 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("a press outside closed the menu", WAIT, |s| {
         menu(s).is_empty() && s["overlay"]["phase"] == "live" && s["internal_page"].is_null()
     })?;
+    run.quit()
+}
+
+/// The dock's state (`toolbar.pins` is the toolbar's; this is the foot dock's list and boxes).
+fn dock(s: &Value) -> &Value {
+    &s["toolbar"]["dock"]
+}
+
+/// The dock's list as words.
+fn dock_items(s: &Value) -> Vec<String> {
+    dock(s)["items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `settings.json`'s `foot_dock` list, waited for to be `want` (the app writes it on its settings thread).
+fn check_dock_saved(run: &crate::Run, want: &[&str], s: &Value) -> Result<(), String> {
+    let read = || -> Vec<String> {
+        std::fs::read_to_string(run.profile().join("settings.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| {
+                v["foot_dock"]["items"].as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
+    };
+    let t0 = std::time::Instant::now();
+    while read() != want && t0.elapsed() < WAIT {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    check(
+        read() == want,
+        &format!("the dock's list is saved ({:?})", read()),
+        s,
+    )
+}
+
+/// `foot-dock-edit` (Max, 2026-12-17: the dock's tiles are rainbow, can be added and removed, and a tool is in the dock
+/// or in the toolbar, never both): by default the dock holds Settings, History, Downloads, Ad blocking, Terminal and
+/// Collapse and the toolbar has neither Downloads nor Terminal. A right click on the Downloads tile removes it: the
+/// toolbar has its button, the list is saved. A right click on a tile adds it back: the toolbar's button goes.
+pub fn dock_scenario(ctx: &Ctx) -> Result<(), String> {
+    let mut run = crate::term::start(ctx)?;
+    crate::layout::resize(&mut run, 1100.0, 760.0)?;
+    let s = run.state().ok_or("no state")?;
+    check(
+        dock_items(&s)
+            == [
+                "settings",
+                "history",
+                "downloads",
+                "shield",
+                "terminal",
+                "collapse",
+            ],
+        &format!(
+            "the dock holds today's six by default ({:?})",
+            dock_items(&s)
+        ),
+        &s,
+    )?;
+    let bar = &dock(&s)["toolbar"];
+    check(
+        bar["downloads"] == false
+            && bar["terminal"] == false
+            && bar["history"] == false
+            && bar["shield"] == false
+            && bar["settings"] == false
+            && f(&pins(&s)["downloads"][2]) == 0.0
+            && f(&pins(&s)["terminal"][2]) == 0.0,
+        "what the dock holds is not in the toolbar",
+        &s,
+    )?;
+    let boxes = dock(&s)["boxes"].clone();
+    check(
+        boxes.as_array().map(Vec::len) == Some(6),
+        &format!("six tiles are drawn ({boxes})"),
+        &s,
+    )?;
+    // A right click on the Downloads tile (the third): its menu.
+    right_click(&mut run, &boxes[2])?;
+    let s = run.wait_for("the Downloads tile's menu", WAIT, |s| {
+        menu(s)
+            == [
+                "Move left",
+                "Move right",
+                "Remove from the dock",
+                "Add Extensions to the dock",
+            ]
+    })?;
+    pick(&mut run, &s, 2)?;
+    let s = run.wait_for("Downloads out of the dock, in the toolbar", WAIT, |s| {
+        menu(s).is_empty()
+            && !dock_items(s).iter().any(|i| i == "downloads")
+            && dock(s)["toolbar"]["downloads"] == true
+            && f(&pins(s)["downloads"][2]) > 0.0
+            && s["overlay"]["phase"] == "live"
+    })?;
+    check(
+        dock_items(&s) == ["settings", "history", "shield", "terminal", "collapse"],
+        &format!("the other tiles keep their order ({:?})", dock_items(&s)),
+        &s,
+    )?;
+    check(
+        dock(&s)["toolbar"]["terminal"] == false && f(&pins(&s)["terminal"][2]) == 0.0,
+        "Terminal is still the dock's only",
+        &s,
+    )?;
+    check_dock_saved(
+        &run,
+        &["settings", "history", "shield", "terminal", "collapse"],
+        &s,
+    )?;
+    // A right click on the first tile (Settings): Add Downloads puts it back at the end, and the toolbar's button goes.
+    let boxes = dock(&s)["boxes"].clone();
+    right_click(&mut run, &boxes[0])?;
+    let s = run.wait_for("Settings' tile menu", WAIT, |s| {
+        menu(s).iter().any(|w| w == "Add Downloads to the dock")
+    })?;
+    let at = menu(&s)
+        .iter()
+        .position(|w| w == "Add Downloads to the dock")
+        .ok_or("no Add Downloads row")?;
+    pick(&mut run, &s, at)?;
+    let s = run.wait_for("Downloads back in the dock", WAIT, |s| {
+        menu(s).is_empty()
+            && dock_items(s).last().is_some_and(|i| i == "downloads")
+            && dock(s)["toolbar"]["downloads"] == false
+            && f(&pins(s)["downloads"][2]) == 0.0
+    })?;
+    check_dock_saved(
+        &run,
+        &[
+            "settings",
+            "history",
+            "shield",
+            "terminal",
+            "collapse",
+            "downloads",
+        ],
+        &s,
+    )?;
     run.quit()
 }

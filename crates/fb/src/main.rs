@@ -72,6 +72,8 @@ mod tab_slide;
 #[cfg(test)]
 mod chip_test;
 mod click_guard;
+mod foot_dock;
+mod foot_dock_glue;
 #[cfg(test)]
 mod foot_dock_test;
 #[cfg(test)]
@@ -749,6 +751,8 @@ struct Ctl {
     helper: helper_host::Host,
     /// The toolbar's pins and its right-click menu (PR 30).
     toolbar: toolbar_glue::ToolbarUi,
+    /// The foot dock's list and tiles (2026-12-17): the tools it holds are not in the toolbar.
+    dock: foot_dock_glue::DockUi,
     /// The extensions' thread (None when it could not start).
     ext_worker: Option<ext_worker::ExtWorker>,
     /// The extensions' page and buttons as last handed to the window (their generation and popup).
@@ -3005,6 +3009,7 @@ impl Ctl {
         });
         // PR 30: the toolbar's pins, its menu and the Toolbar section's rows and boxes.
         state["toolbar"]["pins"] = self.toolbar_json(&app);
+        state["toolbar"]["dock"] = self.dock_json(&app);
         state["toolbar"]["cog"] = serde_json::json!([
             app.get_cog_x(),
             app.get_cog_y(),
@@ -4611,6 +4616,7 @@ fn wire_window(app: &AppWindow) {
     wire_shield(app);
     wire_extensions(app);
     toolbar_glue::wire_toolbar(app);
+    foot_dock_glue::wire_dock(app);
     wire_settings(app);
     term_glue::wire_term(app);
     app.on_close_clicked(|| {
@@ -5655,6 +5661,7 @@ fn start(
         window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),
         toolbar: toolbar_glue::ToolbarUi::new(profile),
+        dock: foot_dock_glue::DockUi::new(profile),
         ext_worker,
         ext_shown: None,
         ext_icons: HashMap::new(),

@@ -1,10 +1,12 @@
 //! The foot's floating dock (pick 9.16D), drawn headless on a clock the test sets: the sizes against the pointer, the
-//! fit in the sidebar and the rail, the ease in and out, clicks and tooltips. Set `FB_LOOK_SHOT_DIR` for pictures.
+//! fit in the sidebar and the rail, the ease in and out, clicks and tooltips, and (2026-12-17) the opaque rainbow
+//! tiles for a list of any length. Set `FB_LOOK_SHOT_DIR` for pictures.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::foot_dock::{self, DockList, Item};
 use fb_theme::look::Appearance;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model};
@@ -38,11 +40,18 @@ struct Dock {
 type Button = (f32, f32, f32);
 
 impl Dock {
-    fn new(collapsed: bool, (w, h): (u32, u32)) -> Self {
+    fn new(collapsed: bool, size: (u32, u32)) -> Self {
+        Self::with(&DockList::default(), collapsed, size)
+    }
+
+    fn with(list: &DockList, collapsed: bool, (w, h): (u32, u32)) -> Self {
         let _ = slint::platform::set_platform(Box::new(Clocked));
         let app = crate::AppWindow::new().expect("the window");
         app.set_window_look(1);
         app.set_collapsed(collapsed);
+        app.set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
+            foot_dock::slint_tiles(list),
+        )));
         app.set_rows(
             Rc::new(slint::VecModel::from(vec![crate::TabRow {
                 id: "a".into(),
@@ -81,7 +90,11 @@ impl Dock {
     fn buttons(&self) -> Vec<Button> {
         let m = self.app.get_dock_boxes();
         let v: Vec<f32> = (0..m.row_count()).filter_map(|i| m.row_data(i)).collect();
-        v.chunks(3).map(|c| (c[0], c[1], c[2])).collect()
+        // Seven slots: a slot past the count is 0 wide.
+        v.chunks(3)
+            .filter(|c| c[2] > 0.0)
+            .map(|c| (c[0], c[1], c[2]))
+            .collect()
     }
 
     fn move_to(&self, x: f32, y: f32) {
@@ -157,8 +170,12 @@ fn centre(b: Button) -> (f32, f32) {
 
 /// Six buttons, none over another, all inside the sidebar (`side` wide) and the window.
 fn inside(d: &Dock, side: f32, name: &str) {
+    inside_n(d, side, name, 6);
+}
+
+fn inside_n(d: &Dock, side: f32, name: &str, n: usize) {
     let b = d.buttons();
-    assert_eq!(b.len(), 6);
+    assert_eq!(b.len(), n, "{name}: {b:?}");
     for (i, &(x, y, s)) in b.iter().enumerate() {
         assert!(x >= 0.0 && x + s <= side, "{name}: {i} across {b:?}");
         assert!(y >= 0.0 && y + s <= d.h as f32, "{name}: {i} down {b:?}");
@@ -290,6 +307,7 @@ fn a_click_runs_the_button_and_a_tooltip_names_it() {
     note!(on_shield_clicked, "shield");
     note!(on_terminal_clicked, "terminal");
     note!(on_toggle_sidebar, "collapse");
+    note!(on_extensions_clicked, "extensions");
     let tips = Rc::new(RefCell::new(Vec::<String>::new()));
     let t = tips.clone();
     d.app
@@ -450,4 +468,171 @@ fn the_dock_draws_at_225_percent() {
     d.run(300);
     shots.push(d.corner(size));
     save_sized("916d-225", &shots, size);
+}
+
+/// The tile's pixel in the picture, a little in from its lower left corner (clear of the glyph and the ring).
+fn corner_pixel(d: &Dock, shot: &[u8], b: Button) -> [u8; 3] {
+    let (x, y) = ((b.0 + 4.0) as usize, (b.1 + b.2 - 4.0) as usize);
+    let o = (y * d.w as usize + x) * 4;
+    [shot[o], shot[o + 1], shot[o + 2]]
+}
+
+fn list_of(items: &[Item]) -> DockList {
+    DockList::new(items)
+}
+
+fn three() -> DockList {
+    list_of(&[Item::Settings, Item::Shield, Item::Terminal])
+}
+
+fn seven() -> DockList {
+    list_of(&Item::ALL)
+}
+
+/// Three items (and the "+" tile) and seven: the row and the rail keep inside their room, each tile grows toward
+/// the pointer and the others give way. With room (three items) the peak is the mockup's 44 px; the seven fill the
+/// sidebar's 224 px, so their rest size is smaller and their peak lower (it stays at least 34 px).
+#[test]
+fn three_and_seven_tiles_fit_and_magnify_in_the_row_and_the_rail() {
+    for (name, list, tiles, peak_min) in [
+        ("3", three(), 4, 42.0),
+        ("6", DockList::default(), 6, 40.0),
+        ("7", seven(), 7, 34.0),
+    ] {
+        for collapsed in [false, true] {
+            let d = Dock::with(&list, collapsed, (900, 560));
+            let side = if collapsed { 48.0 } else { 224.0 };
+            let rest = d.buttons();
+            let what = format!("{name} tiles, collapsed {collapsed}");
+            inside_n(&d, side, &what, tiles);
+            let mut shots = vec![d.crop()];
+            // The rail grows upward from its foot: its tiles are met from the last one up.
+            let order: Vec<usize> = if collapsed {
+                (0..tiles).rev().collect()
+            } else {
+                (0..tiles).collect()
+            };
+            for i in order {
+                let (x, y) = centre(rest[i]);
+                d.move_to(x, y);
+                d.run(300);
+                let now = d.buttons();
+                inside_n(&d, side, &format!("{what}, on {i}"), tiles);
+                // The largest tile is the one at the pointer (in the crowded rail, the pointer may end on its neighbour).
+                let peak = (0..tiles)
+                    .max_by(|&a, &c| now[a].2.total_cmp(&now[c].2))
+                    .unwrap();
+                let slack = usize::from(collapsed && tiles == 7);
+                assert!(peak.abs_diff(i) <= slack, "{what}, on {i}: {now:?}");
+                assert!(
+                    now[peak].2 >= peak_min && now[peak].2 <= 44.0,
+                    "{what}, on {i}: {now:?}"
+                );
+                if i % 3 == 0 {
+                    shots.push(d.crop());
+                }
+            }
+            save(
+                &format!("916d-{name}-{}", if collapsed { "rail" } else { "row" }),
+                &shots,
+            );
+        }
+    }
+}
+
+/// The tiles are opaque and coloured by their place in the rainbow: the pixel of each tile is the colour Rust chose
+/// (so nothing of the panel shows through), in every theme, and a tool added or removed shifts every colour.
+#[test]
+fn the_tiles_are_opaque_and_follow_the_rainbow_by_place() {
+    for (name, look) in [
+        ("dark", Appearance::Dark),
+        ("oled", Appearance::Oled),
+        ("light", Appearance::Light),
+        ("cream", Appearance::Cream),
+        ("noctua", Appearance::Noctua),
+    ] {
+        for (count, list) in [("3", three()), ("7", seven())] {
+            let d = Dock::with(&list, false, (900, 560));
+            let l = look.resolve();
+            crate::look::apply_theme(&l.palette, l.dark, false);
+            crate::look::join(&d.app, &d.app);
+            d.run(400);
+            let want = foot_dock::tiles(&list);
+            let shot = d.shot();
+            let boxes = d.buttons();
+            assert_eq!(boxes.len(), want.len(), "{name} {count}");
+            for (b, w) in boxes.iter().zip(&want) {
+                assert_eq!(corner_pixel(&d, &shot, *b), w.rgb, "{name} {count}: {w:?}");
+            }
+            // A tile is added in the middle of the list: the places after it take new colours, the first stays.
+            let mut more = list.clone();
+            let gone = more.addable().first().copied();
+            if let Some(i) = gone {
+                more.add(i);
+                d.app
+                    .set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
+                        foot_dock::slint_tiles(&more),
+                    )));
+                d.run(300);
+                let shot = d.shot();
+                let want = foot_dock::tiles(&more);
+                let boxes = d.buttons();
+                assert_eq!(boxes.len(), want.len(), "{name} {count}, added");
+                for (b, w) in boxes.iter().zip(&want) {
+                    assert_eq!(
+                        corner_pixel(&d, &shot, *b),
+                        w.rgb,
+                        "{name} {count}, added: {w:?}"
+                    );
+                }
+                assert_eq!(want[0].rgb, foot_dock::rainbow(more.items().len())[0]);
+            }
+            if name == "dark" {
+                save(&format!("916d-rainbow-{count}"), &[d.crop()]);
+            }
+        }
+    }
+}
+
+/// A right click on a tile asks for its menu (its number and box), and a click on the "+" tile asks for the Add
+/// menu; a click on a tool still runs it.
+#[test]
+fn a_right_click_asks_for_the_tile_s_menu_and_the_plus_tile_for_the_add_menu() {
+    let d = Dock::with(&three(), false, (900, 560));
+    let asked = Rc::new(RefCell::new(Vec::<(i32, f32)>::new()));
+    let a = asked.clone();
+    d.app
+        .on_dock_menu(move |k, _x, _y, w, _h| a.borrow_mut().push((k, w)));
+    let rest = d.buttons();
+    assert_eq!(rest.len(), 4);
+    let y = centre(rest[0]).1;
+    // Tile 1 (Ad blocking, kind 3), by a right click.
+    d.click(centre(rest[1]).0, y, PointerEventButton::Right);
+    d.run(32);
+    // The "+" tile, by a left click.
+    d.click(centre(rest[3]).0, y, PointerEventButton::Left);
+    d.run(32);
+    let got = asked.borrow();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(got[0].0, Item::Shield.kind());
+    assert_eq!(got[1].0, -1);
+    assert!(got[0].1 >= 28.0, "{got:?}");
+}
+
+/// With no item left the dock is its "+" tile alone, and it still draws and takes a click.
+#[test]
+fn an_empty_list_shows_only_the_plus_tile() {
+    let d = Dock::with(&list_of(&[]), false, (900, 560));
+    let b = d.buttons();
+    assert_eq!(b.len(), 1, "{b:?}");
+    let asked = Rc::new(Cell::new(0));
+    let a = asked.clone();
+    d.app.on_dock_menu(move |k, _x, _y, _w, _h| {
+        assert_eq!(k, -1);
+        a.set(a.get() + 1);
+    });
+    let (x, y) = centre(b[0]);
+    d.click(x, y, PointerEventButton::Left);
+    assert_eq!(asked.get(), 1);
+    save("916d-empty", &[d.crop()]);
 }
