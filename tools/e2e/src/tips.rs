@@ -80,7 +80,7 @@ fn tip_gone(run: &mut Run, what: &str) -> Result<(), String> {
 
 /// `tip-no-grey`.
 pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
-    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let mut run = crate::tabs::start_with_toolbar_tools(ctx, "/page-a", "fb-e2e page a")?;
     let s = run.wait_for("the page shown and live", WAIT, |s| {
         s["probe"]["visible"] == true && s["overlay"]["phase"] == "live"
     })?;
