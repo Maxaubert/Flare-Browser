@@ -3,6 +3,9 @@
 // (spec section 13).
 
 export global Theme {
+    // A light ground: lines on it take the darker accent ink (split view's ring and group bar).
+    in property <bool> light;
+    public pure function accent-line() -> color { return self.light ? self.accent-ink : self.accent; }
     // Every colour the windows draw. The values here are the dark palette; `look::apply_theme` sets them from
     // `fb_theme::look::Palette` (a test keeps the two lists equal). A name per role, not per place.
     in property <color> ground: #171717;

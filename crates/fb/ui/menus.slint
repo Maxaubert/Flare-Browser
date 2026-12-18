@@ -68,15 +68,19 @@ export component PopupMenu inherits Window {
     in property <bool> can-sleep;
     // The tab is kept awake (the row says Allow sleep).
     in property <bool> keep-awake;
+    // "Split with current tab" can act on the tab; the tab is in a split (Remove from split, Separate all).
+    in property <bool> can-split;
+    in property <bool> in-split;
     in property <[string]> items;
     // The main window's size: the panel is never wider or taller than fits it.
     in property <length> max-w: 1280px;
     in property <length> max-h: 800px;
     out property <length> want-w: root.tab ? 188px : min(208px, root.max-w - 8px);
-    out property <length> want-h: root.tab ? (root.can-sleep ? 6 : 5) * 28px + 17px : MenuFit.panel-h(root.items.length, root.max-h);
+    out property <length> want-h: root.tab ? (5 + (root.can-sleep ? 1 : 0) + (root.can-split ? 1 : 0) + (root.in-split ? 2 : 0)) * 28px + 17px : MenuFit.panel-h(root.items.length, root.max-h);
     out property <length> rows-content-h: root.items.length * 28px;
     out property <length> rows-view-h: root.want-h - 8px;
-    // The tab menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep.
+    // The tab menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep,
+    // 6 split with current tab, 7 remove from split, 8 separate all.
     callback tab-picked(int);
     callback picked(int);
 
@@ -108,6 +112,21 @@ export component PopupMenu inherits Window {
             label: root.pinned ? "Unpin tab" : "Pin tab";
             icon: root.pinned ? Glyphs.pin-off : Glyphs.pin;
             picked => { root.tab-picked(2); }
+        }
+        if root.can-split: MenuItem {
+            label: "Split with current tab";
+            icon: Glyphs.split;
+            picked => { root.tab-picked(6); }
+        }
+        if root.in-split: MenuItem {
+            label: "Remove from split";
+            icon: Glyphs.split;
+            picked => { root.tab-picked(7); }
+        }
+        if root.in-split: MenuItem {
+            label: "Separate all";
+            icon: Glyphs.split;
+            picked => { root.tab-picked(8); }
         }
         if root.can-sleep: MenuItem {
             label: "Sleep now";

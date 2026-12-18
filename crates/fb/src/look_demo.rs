@@ -58,6 +58,8 @@ mod tests {
             loading: false,
             sleep: 0,
             keep_awake: false,
+            group: 0,
+            group_front: false,
             offset: 0.0,
             page: 0,
             tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),

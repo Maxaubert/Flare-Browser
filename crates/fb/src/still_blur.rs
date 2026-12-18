@@ -7,6 +7,7 @@
 //! window keeps one blurred still (by the still's count) and gives the same pixels to the still's cover and to the
 //! window's image, so nothing changes when the cover goes.
 
+use crate::split_glue::StillSrc;
 use crate::png_image::{self, Rgba};
 
 /// The factor the still is made smaller by before the blur.
@@ -111,8 +112,7 @@ fn grow(small: &[f32], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u8> {
 }
 
 /// The still's PNG decoded (at most `max_pixels`) and blurred, as the window shows it.
-pub fn blur_png(png: &[u8], max_pixels: u64) -> Option<Rgba> {
-    let img = png_image::decode_png(png, max_pixels)?;
+pub fn blur(img: Rgba) -> Option<Rgba> {
     let (w, h) = (
         usize::try_from(img.width).ok()?,
         usize::try_from(img.height).ok()?,
@@ -125,18 +125,18 @@ pub fn blur_png(png: &[u8], max_pixels: u64) -> Option<Rgba> {
     })
 }
 
-/// Blurs the still `generation` (its PNG) on a thread of its own; `done` gets the generation and the picture (None
+/// Blurs the still `generation` on a thread of its own; `done` gets the generation and the picture (None
 /// when it could not be decoded) on that thread. False when the thread could not start (`done` is not called).
 pub fn spawn(
     generation: u64,
-    png: Vec<u8>,
+    src: StillSrc,
     done: impl FnOnce(u64, Option<Rgba>) + Send + 'static,
 ) -> bool {
     std::thread::Builder::new()
         .name("fb-still-blur".into())
         .spawn(move || {
             let t0 = std::time::Instant::now();
-            let img = blur_png(&png, png_image::STILL_MAX_PIXELS);
+            let img = src.decode(png_image::STILL_MAX_PIXELS).and_then(blur);
             log::debug!("the still blurred in {} ms", t0.elapsed().as_millis());
             done(generation, img);
         })
@@ -235,10 +235,10 @@ mod tests {
             pixels: solid(12, 6, [40, 50, 60]),
         };
         let png = png_image::encode_png(&img).unwrap();
-        let out = blur_png(&png, png_image::STILL_MAX_PIXELS).unwrap();
+        let out = blur(png_image::decode_png(&png, png_image::STILL_MAX_PIXELS).unwrap()).unwrap();
         assert_eq!((out.width, out.height), (12, 6));
         assert_eq!(&out.pixels[..4], &[40, 50, 60, 255]);
-        assert!(blur_png(b"not a png", 1000).is_none());
+        assert!(StillSrc::One(b"not a png".to_vec()).decode(1000).is_none());
     }
 
     #[test]
@@ -250,7 +250,7 @@ mod tests {
         };
         let png = png_image::encode_png(&img).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        assert!(spawn(7, png, move |g, img| {
+        assert!(spawn(7, StillSrc::One(png), move |g, img| {
             let _ = tx.send((g, img.map(|i| i.pixels[0])));
         }));
         let got = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
