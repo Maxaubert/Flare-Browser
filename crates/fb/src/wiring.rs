@@ -502,6 +502,13 @@ fn wire_records(app: &AppWindow) {
             c.apply(acts);
         })
     });
+    app.on_bookmarks_close(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.close_bookmarks();
+            c.apply(acts);
+        })
+    });
     app.on_bookmark_clicked(|i| {
         with_ctl(move |c| {
             c.hide_tip();
@@ -678,6 +685,13 @@ fn wire_settings(app: &AppWindow) {
         with_ctl(|c| {
             c.hide_tip();
             let acts = c.shell.toggle_history();
+            c.apply(acts);
+        })
+    });
+    app.on_foot_bookmarks(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_bookmarks();
             c.apply(acts);
         })
     });

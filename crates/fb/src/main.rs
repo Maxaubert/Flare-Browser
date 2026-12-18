@@ -830,6 +830,21 @@ impl Ctl {
                         app.invoke_focus_history();
                     }
                 }
+                UiAct::FocusBookmarks => {
+                    if let Some(app) = self.app.upgrade() {
+                        if self.real_focus {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The page shows first, so it can take the keys.
+                        app.set_bookmarks_open(true);
+                        app.invoke_focus_bookmarks();
+                    }
+                }
                 UiAct::FocusFind => {
                     if let Some(app) = self.app.upgrade() {
                         if self.real_focus {
@@ -1014,6 +1029,7 @@ impl Ctl {
         app.set_find_readout(v.find.readout().as_str().into());
         app.set_find_can_step(v.find.can_step());
         app.set_downloads_open(v.downloads_open);
+        app.set_bookmarks_open(v.bookmarks_open);
         app.set_dl_active(i32::try_from(v.downloads_mark.active).unwrap_or(i32::MAX));
         app.set_dl_fraction(v.downloads_mark.fraction.unwrap_or(-1.0));
         app.set_dl_done(v.downloads_mark.done);

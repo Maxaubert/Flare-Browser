@@ -40,6 +40,7 @@ struct Dock {
 type Button = (f32, f32, f32);
 
 impl Dock {
+    /// The default dock: seven tiles, a little under 30 px at rest (they share the sidebar's 224 px).
     fn new(collapsed: bool, size: (u32, u32)) -> Self {
         Self::with(&DockList::default(), collapsed, size)
     }
@@ -168,9 +169,9 @@ fn centre(b: Button) -> (f32, f32) {
     (b.0 + b.2 / 2.0, b.1 + b.2 / 2.0)
 }
 
-/// Six buttons, none over another, all inside the sidebar (`side` wide) and the window.
+/// Seven buttons, none over another, all inside the sidebar (`side` wide) and the window.
 fn inside(d: &Dock, side: f32, name: &str) {
-    inside_n(d, side, name, 6);
+    inside_n(d, side, name, 7);
 }
 
 fn inside_n(d: &Dock, side: f32, name: &str, n: usize) {
@@ -191,10 +192,10 @@ fn the_row_magnifies_toward_the_pointer_and_stays_in_the_sidebar() {
     let d = Dock::new(false, (900, 560));
     let rest = d.buttons();
     inside(&d, 224.0, "rest");
-    assert!(rest.iter().all(|b| b.2 == 30.0), "{rest:?}");
-    // The mockup's panel at rest: 30 px buttons, 4 px apart, centred.
-    assert_eq!(rest[1].0 - rest[0].0, 34.0);
-    assert!((rest[0].0 - (224.0 - rest[5].0 - rest[5].2)).abs() <= 1.0);
+    assert!(rest.iter().all(|b| b.2 >= 28.5 && b.2 <= 30.0), "{rest:?}");
+    // The panel at rest: the buttons evenly spaced, centred.
+    assert!((rest[1].0 - rest[0].0 - 31.0).abs() <= 1.0, "{rest:?}");
+    assert!((rest[0].0 - (224.0 - rest[6].0 - rest[6].2)).abs() <= 1.0);
     let y = centre(rest[0]).1;
     let mut shots = vec![d.crop()];
     for (i, b) in rest.iter().enumerate() {
@@ -202,20 +203,20 @@ fn the_row_magnifies_toward_the_pointer_and_stays_in_the_sidebar() {
         d.run(300);
         let now = d.buttons();
         inside(&d, 224.0, &format!("on {i}"));
-        let peak = (0..6)
+        let peak = (0..7)
             .max_by(|&a, &c| now[a].2.total_cmp(&now[c].2))
             .unwrap();
         assert_eq!(peak, i, "{now:?}");
-        assert!(now[i].2 >= 40.0 && now[i].2 <= 44.0, "{now:?}");
+        assert!(now[i].2 >= 36.0 && now[i].2 <= 44.0, "{now:?}");
         // The row's buttons stand on one line.
         assert!(
             now.iter()
-                .all(|n| (n.1 + n.2 - rest[0].1 - 30.0).abs() <= 1.0),
+                .all(|n| (n.1 + n.2 - rest[0].1 - rest[0].2).abs() <= 1.0),
             "{now:?}"
         );
         // Far from the pointer a button keeps its size (but for the little all give up to fit).
-        let far = if i < 3 { 5 } else { 0 };
-        assert!(now[far].2 >= 28.0 && now[far].2 <= 30.0, "{now:?}");
+        let far = if i < 3 { 6 } else { 0 };
+        assert!(now[far].2 >= 25.0 && now[far].2 <= 30.0, "{now:?}");
         shots.push(d.crop());
     }
     save("916d-row", &shots);
@@ -267,11 +268,11 @@ fn the_growth_eases_in_and_out() {
 }
 
 #[test]
-fn the_rail_stacks_the_six_and_magnifies_them_downward() {
+fn the_rail_stacks_the_seven_and_magnifies_them_downward() {
     let d = Dock::new(true, (900, 560));
     let rest = d.buttons();
     inside(&d, 48.0, "rail rest");
-    assert_eq!(rest[1].1 - rest[0].1, 34.0);
+    assert!((rest[1].1 - rest[0].1 - 31.0).abs() <= 1.0, "{rest:?}");
     let mut shots = vec![d.crop()];
     for (i, b) in rest.iter().enumerate().rev() {
         let (x, y) = centre(*b);
@@ -279,7 +280,7 @@ fn the_rail_stacks_the_six_and_magnifies_them_downward() {
         d.run(300);
         let now = d.buttons();
         inside(&d, 48.0, &format!("rail on {i}"));
-        assert!(now[i].2 >= 40.0, "{i}: {now:?}");
+        assert!(now[i].2 >= 36.0, "{i}: {now:?}");
         assert!(
             now.iter()
                 .enumerate()
@@ -293,7 +294,7 @@ fn the_rail_stacks_the_six_and_magnifies_them_downward() {
 
 #[test]
 fn a_click_runs_the_button_and_a_tooltip_names_it() {
-    let d = Dock::new(false, (900, 560));
+    let d = Dock::with(&DockList::default(), false, (900, 560));
     let log = Rc::new(RefCell::new(Vec::<String>::new()));
     macro_rules! note {
         ($on:ident, $name:literal) => {{
@@ -303,6 +304,7 @@ fn a_click_runs_the_button_and_a_tooltip_names_it() {
     }
     note!(on_settings_clicked, "settings");
     note!(on_foot_history, "history");
+    note!(on_foot_bookmarks, "bookmarks");
     note!(on_foot_downloads, "downloads");
     note!(on_shield_clicked, "shield");
     note!(on_terminal_clicked, "terminal");
@@ -323,6 +325,7 @@ fn a_click_runs_the_button_and_a_tooltip_names_it() {
         [
             "settings",
             "history",
+            "bookmarks",
             "downloads",
             "shield",
             "terminal",
@@ -330,14 +333,15 @@ fn a_click_runs_the_button_and_a_tooltip_names_it() {
         ]
     );
     let tips = tips.borrow();
-    for want in [
-        "Settings (Ctrl+,)",
-        "Ad blocking",
-        "Terminal (Ctrl+`)",
-        "Extensions",
-    ] {
-        assert!(tips.iter().any(|t| t == want), "{want}: {tips:?}");
-    }
+    // Each tile's tooltip is its tool's short name, and nothing else.
+    let want: Vec<&str> = DockList::default()
+        .items()
+        .iter()
+        .map(|i| i.name())
+        .collect();
+    let mut said: Vec<String> = tips.iter().filter(|t| !t.is_empty()).cloned().collect();
+    said.dedup();
+    assert_eq!(said, want);
 }
 
 #[test]
@@ -377,7 +381,7 @@ fn the_dock_fits_the_smallest_window() {
         let d = Dock::new(collapsed, (560, 400));
         let side = if collapsed { 48.0 } else { 224.0 };
         inside(&d, side, "smallest");
-        let last = d.buttons()[5];
+        let last = d.buttons()[6];
         d.move_to(centre(last).0, centre(last).1);
         d.run(300);
         inside(&d, side, "smallest, hover");
@@ -387,7 +391,7 @@ fn the_dock_fits_the_smallest_window() {
         inside(&d, side, "smallest, chip");
         // Grown, the dock stays under the chip.
         let top = d.buttons()[0].1;
-        for i in 0..6 {
+        for i in 0..7 {
             let (x, y) = centre(d.buttons()[i]);
             d.move_to(x, y);
             d.run(300);
@@ -426,7 +430,7 @@ fn a_tooltip_sits_above_the_row_and_beside_the_rail() {
         let rest = d.buttons();
         for i in 0..24 {
             let t = i as f32 / 23.0;
-            let (a, z) = (centre(rest[0]), centre(rest[5]));
+            let (a, z) = (centre(rest[0]), centre(rest[6]));
             d.move_to(a.0 + (z.0 - a.0) * t, a.1 + (z.1 - a.1) * t);
             d.run(48);
         }
@@ -488,15 +492,11 @@ fn full() -> DockList {
     list_of(&Item::ALL)
 }
 
-/// Three items (and the "+" tile) and all six: the row and the rail keep inside their room, each tile grows toward
+/// Three items (and the "+" tile) and all seven: the row and the rail keep inside their room, each tile grows toward
 /// the pointer and the others give way. With room (three items) the peak is the mockup's 44 px.
 #[test]
-fn three_and_six_tiles_fit_and_magnify_in_the_row_and_the_rail() {
-    for (name, list, tiles, peak_min) in [
-        ("3", three(), 4, 42.0),
-        ("6", DockList::default(), 6, 40.0),
-        ("all", full(), 6, 40.0),
-    ] {
+fn three_and_seven_tiles_fit_and_magnify_in_the_row_and_the_rail() {
+    for (name, list, tiles, peak_min) in [("3", three(), 4, 42.0), ("7", full(), 7, 36.0)] {
         for collapsed in [false, true] {
             let d = Dock::with(&list, collapsed, (900, 560));
             let side = if collapsed { 48.0 } else { 224.0 };

@@ -245,6 +245,7 @@ impl Shell {
             .collect();
         for page in [
             InternalPage::History,
+            InternalPage::Bookmarks,
             InternalPage::Downloads,
             InternalPage::Shield,
             InternalPage::Extensions,

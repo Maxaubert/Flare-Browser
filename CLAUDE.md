@@ -55,7 +55,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Brave's `dist/resources.json` (checked 2026-12-05) holds 34 Brave-only resources (consent rejecters, YouTube
   fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
-- Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
+- Pages as tabs (2026-12-12): Settings, History, Bookmarks and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
   `shell/mod.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
 - Theme (look P2): `fb-theme/src/look.rs` has `Palette::dark/light` and `Appearance` (Dark, OLED, Light, Cream, Noctua; Liquid glass is removed and a saved `glass` reads as Dark); `theme_glue.rs` saves it as `appearance` in `settings.json`, follows Windows (`ThemeChanged`) and calls `look::apply_theme` (all windows, DWM frames, a 150 ms cross-fade stepped in Rust) and `WebBackend::set_page_look`. Tooltips stay dark (`tip-*` tokens).
 - Look P3 (2026-12-15): the new controls are in `ui/controls.slint` (toggle, button face, slider, segmented, floating-label field), the settings accordion in `ui/accordion.slint`, its search match in `settings_find.rs`; `look_demo.rs` draws them headless (`FB_LOOK_SHOT_DIR` keeps PNGs).

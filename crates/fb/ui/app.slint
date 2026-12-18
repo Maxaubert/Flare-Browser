@@ -8,7 +8,7 @@ import { Glyphs } from "glyphs.slint";
 import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile } from "sidebar.slint";
 import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton } from "bar.slint";
 import { Tip } from "tip.slint";
-import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
+import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
@@ -242,6 +242,8 @@ export component AppWindow inherits Window {
     // The quick message bar (Ctrl+Space) is drawn in a window of its own (`QuickWindow`, `quick_window.rs`).
     // The history page.
     in property <bool> history-open;
+    // The bookmarks page.
+    in property <bool> bookmarks-open;
     // The new tab page (look picks 10.3E, 10.7A): drawn in the page area while a blank tab is in front.
     // The restore card after a bad end is up (`crash_glue`); it is drawn in a window of its own (`crash_window.rs`).
     in property <bool> crash-open;
@@ -428,6 +430,7 @@ export component AppWindow inherits Window {
     callback settings-clicked();
     // The sidebar foot's History and Downloads buttons (the new look): the tabs, like Ctrl+H and Ctrl+J.
     callback foot-history();
+    callback foot-bookmarks();
     callback foot-downloads();
     // The terminal key's Change button (window coordinates), for the e2e.
     in-out property <length> settings-scroll-y <=> settings.scroll-y;
@@ -508,6 +511,7 @@ export component AppWindow inherits Window {
     out property <bool> dock-lifted: side.dock-lifted;
     public function cancel-dock-drag() { side.cancel-dock-drag(); }
     in property <bool> show-history;
+    in property <bool> show-bookmarks;
     in property <bool> show-shield;
     in property <bool> show-extensions;
     in property <bool> show-settings;
@@ -570,6 +574,7 @@ export component AppWindow inherits Window {
         page-w: page.width,
         page-h: page.height,
         head-close-right: root.history-open ? history.close-right
+            : root.bookmarks-open ? bookmarks-page.close-right
             : root.downloads-open ? downloads.close-right
             : root.shield-open ? shield.close-right
             : root.extensions-open ? extensions.close-right
@@ -664,6 +669,7 @@ export component AppWindow inherits Window {
     in property <PaneBox> pane-ring;
     in property <[PaneBox]> pane-grounds;
     in property <PaneBox> pane-history;
+    in property <PaneBox> pane-bookmarks;
     in property <PaneBox> pane-downloads;
     in property <PaneBox> pane-settings;
     in property <PaneBox> pane-newtab;
@@ -687,6 +693,7 @@ export component AppWindow inherits Window {
     // The opacity of the page shown over the page area now (its entrance fades it in; 0 when none is open), for the
     // e2e's shots: a shot is taken once it is 1.
     out property <float> page-opacity: history.visible ? history.opacity
+        : bookmarks-page.visible ? bookmarks-page.opacity
         : downloads.visible ? downloads.opacity
         : shield.visible ? shield.opacity
         : extensions.visible ? extensions.opacity
@@ -819,6 +826,7 @@ export component AppWindow inherits Window {
     callback history-last-hour();
     callback history-last-day();
     callback history-close();
+    callback bookmarks-close();
     callback bookmark-clicked(int);
     callback bookmark-menu(int, length, length);
     callback bookmark-folder();
@@ -893,6 +901,8 @@ export component AppWindow inherits Window {
     public function type-address(text: string) { bar.draft = text; }
     // The history page's search field takes the keys.
     public function focus-history() { history.focus-search(); }
+    // The bookmarks page takes the keys (Escape closes it).
+    public function focus-bookmarks() { bookmarks-page.focus-list(); }
     // The find bar's field takes the keys, its text selected (the bar is made when it opens: called after).
     public function focus-find() { find-row.focus-input(); }
     // The downloads list takes the keys (Escape closes it).
@@ -968,9 +978,10 @@ export component AppWindow inherits Window {
                     dl-done: root.dl-done;
                     history => { root.foot-history(); }
                     history-open: root.history-open;
+                    bookmarks => { root.foot-bookmarks(); }
+                    bookmarks-open: root.bookmarks-open;
                     shield-open: root.shield-open;
                     term-open: root.term-open;
-                    term-key: root.term-key-label;
                     shield => { root.shield-clicked(); }
                     terminal => { root.terminal-clicked(); }
                     downloads => { root.foot-downloads(); }
@@ -1106,10 +1117,6 @@ export component AppWindow inherits Window {
                             rows: root.history-rows;
                             loaded: root.history-loaded;
                             error: root.history-error;
-                            bookmarks: root.bookmarks;
-                            bookmark-clicked(i) => { root.bookmark-clicked(i); }
-                            bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
-                            bookmark-folder => { root.bookmark-folder(); }
                             query <=> root.history-query;
                             search(t) => { root.history-search(t); }
                             delete(i) => { root.history-delete(i); }
@@ -1118,6 +1125,20 @@ export component AppWindow inherits Window {
                             last-hour => { root.history-last-hour(); }
                             last-day => { root.history-last-day(); }
                             close => { root.history-close(); }
+                            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        }
+                        bookmarks-page := BookmarksPage {
+                            x: root.pane-bookmarks.w > 0 ? (root.page-x - root.page-l + root.pane-bookmarks.x) * 1phx : 0px;
+                            y: root.pane-bookmarks.w > 0 ? (root.page-y - root.page-t + root.pane-bookmarks.y) * 1phx : 0px;
+                            width: root.pane-bookmarks.w > 0 ? root.pane-bookmarks.w * 1phx : parent.width;
+                            height: root.pane-bookmarks.w > 0 ? root.pane-bookmarks.h * 1phx : parent.height;
+                            visible: root.bookmarks-open;
+                            bookmarks: root.bookmarks;
+                            error: root.history-error;
+                            bookmark-clicked(i) => { root.bookmark-clicked(i); }
+                            bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
+                            bookmark-folder => { root.bookmark-folder(); }
+                            close => { root.bookmarks-close(); }
                             tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                         }
                         downloads := DownloadsPage {
@@ -1480,6 +1501,7 @@ export component AppWindow inherits Window {
                 show-downloads: root.show-downloads;
                 show-terminal: root.show-terminal;
                 show-history: root.show-history;
+                show-bookmarks: root.show-bookmarks;
                 show-shield: root.show-shield;
                 show-extensions: root.show-extensions;
                 show-settings: root.show-settings;
@@ -1488,6 +1510,8 @@ export component AppWindow inherits Window {
                 extensions-open: root.extensions-open;
                 settings-open: root.settings-open;
                 history => { root.foot-history(); }
+                bookmarks-open: root.bookmarks-open;
+                bookmarks => { root.foot-bookmarks(); }
                 shield => { root.shield-clicked(); }
                 extensions => { root.extensions-clicked(); }
                 settings => { root.settings-clicked(); }

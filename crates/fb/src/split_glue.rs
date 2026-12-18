@@ -114,6 +114,7 @@ impl Ctl {
         app.global::<Theme>().set_light(!self.tint_ground.dark);
         let none = PaneBox::default();
         let mut history = none.clone();
+        let mut bookmarks = none.clone();
         let mut downloads = none.clone();
         let mut settings = none.clone();
         let mut newtab = none.clone();
@@ -128,6 +129,7 @@ impl Ctl {
                 panes.push(pane_box(*r));
                 match page {
                     Some(InternalPage::History) => history = pane_box(*r),
+                    Some(InternalPage::Bookmarks) => bookmarks = pane_box(*r),
                     Some(InternalPage::Downloads) => downloads = pane_box(*r),
                     Some(
                         InternalPage::Settings | InternalPage::Extensions | InternalPage::Shield,
@@ -164,6 +166,7 @@ impl Ctl {
         app.set_panes_on(split.is_some());
         app.set_pane_ring(ring);
         app.set_pane_history(history);
+        app.set_pane_bookmarks(bookmarks);
         app.set_pane_downloads(downloads);
         app.set_pane_settings(settings);
         app.set_pane_newtab(newtab);

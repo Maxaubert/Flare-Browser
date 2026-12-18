@@ -93,6 +93,7 @@ impl Shell {
                 self.toggle_star();
             }
             Chord::History => return self.toggle_history(),
+            Chord::Bookmarks => return self.toggle_bookmarks(),
             Chord::Downloads => return self.toggle_downloads(),
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
             Chord::Settings => return self.toggle_settings(),

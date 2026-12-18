@@ -796,8 +796,9 @@ fn suspended_pair() -> (Shell, FakeWeb, Seen, Instant) {
 
 // ---- the internal pages as tabs (Max, 2026-12-12; PR 16 made them pages of the tab before) ----
 
-const PAGES: [InternalPage; 6] = [
+const PAGES: [InternalPage; 7] = [
     InternalPage::History,
+    InternalPage::Bookmarks,
     InternalPage::Downloads,
     InternalPage::Shield,
     InternalPage::Extensions,

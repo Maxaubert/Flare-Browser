@@ -16,8 +16,8 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
   suggestions from history, bookmarks and open tabs ("Switch to tab").
 - **Session restore:** the tabs reopen on start, logins stay, and a second launch hands its address to the
   window that is open.
-- **Bookmarks and history:** Ctrl+D to bookmark, a bookmarks list in the sidebar, and a searchable history page
-  (Ctrl+H).
+- **Bookmarks and history:** Ctrl+D to bookmark, a bookmarks page with folders (Ctrl+Shift+O), and a searchable
+  history page (Ctrl+H).
 - **Downloads and find:** a downloads list (Ctrl+J) and find in page (Ctrl+F, F3).
 - **Ad and tracker blocking:** built in (adblock-rust), with a shield page to turn it off per site. Filter lists
   are fetched at run time.

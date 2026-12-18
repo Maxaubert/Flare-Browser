@@ -6,7 +6,7 @@
 //! - Tabs: [`fb_tabs::model::TabModel`] keeps the order, the pinned group and the used list. Each tab has
 //!   its own view; only the tab in front is visible, and only it follows the page area (a tab brought to the
 //!   front is placed first). Closing the last tab opens a fresh one, so the window always has a page.
-//! - Page tabs (Max, 2026-12-12): Settings, History and Downloads open as tabs of their own, one per page
+//! - Page tabs (Max, 2026-12-12): Settings, History, Bookmarks and Downloads open as tabs of their own, one per page
 //!   ([`AppPage`], `fb_tabs::app_tabs`). A page tab has no view: its Slint page is drawn in the page area while it is
 //!   in front, with nothing to cover. Its close fronts the tab it was opened from.
 //! - Airspace (spec section 3): a view is a child window above everything Slint draws. While the tab menu
@@ -171,6 +171,8 @@ pub enum UiAct {
     FocusPage,
     /// The history page's search field takes the keys.
     FocusHistory,
+    /// The bookmarks page takes the keys.
+    FocusBookmarks,
     /// The find bar's field takes the keys, its text selected.
     FocusFind,
     /// The downloads list takes the keys (Escape closes it).
@@ -329,6 +331,7 @@ pub fn shown_address(url: &str) -> &str {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InternalPage {
     History,
+    Bookmarks,
     Downloads,
     Shield,
     Extensions,
@@ -342,6 +345,7 @@ impl InternalPage {
     pub fn label(self) -> &'static str {
         match self {
             InternalPage::History => "History",
+            InternalPage::Bookmarks => "Bookmarks",
             InternalPage::Downloads => "Downloads",
             InternalPage::Shield => "Shield",
             InternalPage::Extensions => "Extensions",
@@ -354,6 +358,7 @@ impl InternalPage {
     fn focus(self) -> UiAct {
         match self {
             InternalPage::History => UiAct::FocusHistory,
+            InternalPage::Bookmarks => UiAct::FocusBookmarks,
             InternalPage::Downloads => UiAct::FocusDownloads,
             InternalPage::Shield => UiAct::FocusShield,
             InternalPage::Extensions => UiAct::FocusExtensions,
@@ -373,6 +378,7 @@ pub enum AppPage {
     Downloads,
     /// The first-run setup (look H4): its own tab, opened at the first start and by Settings > Look.
     Setup,
+    Bookmarks,
 }
 
 impl AppPage {
@@ -380,6 +386,7 @@ impl AppPage {
     pub fn of(page: InternalPage) -> Self {
         match page {
             InternalPage::History => AppPage::History,
+            InternalPage::Bookmarks => AppPage::Bookmarks,
             InternalPage::Downloads => AppPage::Downloads,
             InternalPage::Settings | InternalPage::Extensions | InternalPage::Shield => {
                 AppPage::Settings
@@ -393,6 +400,7 @@ impl AppPage {
         match self {
             AppPage::Settings => "Settings",
             AppPage::History => "History",
+            AppPage::Bookmarks => "Bookmarks",
             AppPage::Downloads => "Downloads",
             AppPage::Setup => "Setup",
         }
@@ -404,6 +412,7 @@ impl AppPage {
         match self {
             AppPage::Settings => "fb:settings",
             AppPage::History => "fb:history",
+            AppPage::Bookmarks => "fb:bookmarks",
             AppPage::Downloads => "fb:downloads",
             AppPage::Setup => "fb:setup",
         }
@@ -416,6 +425,7 @@ impl AppPage {
             AppPage::History,
             AppPage::Downloads,
             AppPage::Setup,
+            AppPage::Bookmarks,
         ]
         .into_iter()
         .find(|p| url.eq_ignore_ascii_case(p.saved_url()))
@@ -428,6 +438,7 @@ impl AppPage {
             AppPage::History => 2,
             AppPage::Downloads => 3,
             AppPage::Setup => 4,
+            AppPage::Bookmarks => 5,
         }
     }
 }
@@ -492,6 +503,7 @@ pub struct ShellView {
     pub find: FindBar,
     /// The downloads list is open.
     pub downloads_open: bool,
+    pub bookmarks_open: bool,
     /// The downloads button's mark.
     pub downloads_mark: Mark,
     /// The permission drawer (16A): the question of the tab in front.
@@ -712,6 +724,7 @@ pub struct Shell {
     settings_open: bool,
     /// The first-run setup page is open over the page area (look H4).
     setup_open: bool,
+    bookmarks_open: bool,
     /// The settings section shown last (PR 28: Settings, Extensions or Shield), where the cog and Ctrl+, open it.
     last_section: InternalPage,
     /// The Chrome Web Store, when install by store id is on (PR 11).
@@ -892,6 +905,7 @@ impl Shell {
             exts: Extensions::none(),
             settings_open: false,
             setup_open: false,
+            bookmarks_open: false,
             last_section: InternalPage::Settings,
             store: None,
             hold_tab: None,
@@ -1412,6 +1426,7 @@ impl Shell {
                 ..self.find.clone()
             },
             downloads_open: self.downloads.is_open(),
+            bookmarks_open: self.bookmarks_open,
             downloads_mark: self.downloads.mark(),
             perm_drawer: {
                 let d = self

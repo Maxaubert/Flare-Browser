@@ -222,12 +222,12 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for
   bookmarks when there are some. An emptied field shows that list again; typed text lists matching open tabs, then
   matching history and bookmarks (Max, 2026-12-11: "I just see an empty search bar when I open it").
-- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J.
+- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Shift+O.
 - The browser's own pages open as tabs (Max, 2026-12-12: "also settings and other different things should open as
-  tabs when you click them"). Settings (the cog, Ctrl+,), History (Ctrl+H) and Downloads (its button, Ctrl+J) each get
+  tabs when you click them"). Settings (the cog, Ctrl+,), History (Ctrl+H), Bookmarks (the dock, Ctrl+Shift+O; 2026-12-18, a page of its own, no longer at the top of History) and Downloads (its button, Ctrl+J) each get
   one tab, right after the tab in front; opening the page again switches to its tab. Extensions and Ad blocking are
   sections of the settings page, so their ways in (the shield's deep link, the extensions command) open the settings
-  tab at that section. The row has the page's glyph (cog, clock, download arrow) and title. The page is a Slint view
+  tab at that section. The row has the page's glyph (cog, clock, ribbon, download arrow) and title. The page is a Slint view
   drawn in the page area while its tab is in front (no web view, no still), and keeps its state (section, search
   text, scroll) while the person is on another tab. The address field shows the page's name ("Settings"); Back,
   Forward and Reload are off. An address entered there (or a bookmark, a history row, Claude's `navigate`) turns the

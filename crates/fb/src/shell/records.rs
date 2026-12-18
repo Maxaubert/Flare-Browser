@@ -126,6 +126,16 @@ impl Shell {
         self.close_page(AppPage::History)
     }
 
+    /// Ctrl+Shift+O and the dock's Bookmarks: the bookmarks tab opens, or comes to the front.
+    pub fn toggle_bookmarks(&mut self) -> Vec<UiAct> {
+        self.open_page(InternalPage::Bookmarks)
+    }
+
+    /// The bookmarks page's close: its tab closes.
+    pub fn close_bookmarks(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Bookmarks)
+    }
+
     pub fn history_search(&mut self, text: &str) {
         self.lib.search_history(text);
     }
