@@ -2217,9 +2217,10 @@ split view from the tab menu), 2 (`feat/split-drag`, drag to split, resize) and 
 split into app-wide and per window, no visible change) and 4 (`feat/windows-tear-off`, new windows) are built; 5
 (polish) follows.
 
-Step 4, known limits: the quick message's turn, card, question and notice go to the window used last, not to the
-window its bar sent from; a tab dropped onto another window's sidebar makes a new window (no drop between windows);
-`fb-ram` and an upgrade run from an older build (`--old-exe`) were not run for it.
+Step 4: the quick message's turn, card, question and notice go to the window whose terminal the session runs in
+(each window numbers its terminal tabs apart). Known limits: the browsing helper's tools act on the window used last;
+a tab dropped onto another window's sidebar makes a new window (no drop between windows); `fb-ram` and an upgrade
+run from an older build (`--old-exe`) were not run for it.
 
 ## Open decisions for Max
 

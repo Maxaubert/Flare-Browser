@@ -656,6 +656,17 @@ fn op_of(method: &str, p: &Value) -> Result<Op, String> {
 
 impl Ctl {
     /// One helper request on the UI thread; the answer goes to `tx` now or when the engine answers.
+    /// Runs `f` on the window whose terminal the request came from (a closed or unnamed one: the window selected).
+    fn in_sender<T>(&mut self, params: &Value, f: impl FnOnce(&mut Self) -> T) -> T {
+        let back = self.win_id;
+        if let Some(n) = helper::sender_window(params) {
+            self.select(crate::shell::WinId(n));
+        }
+        let r = f(self);
+        self.select(back);
+        r
+    }
+
     pub(crate) fn helper_request(&mut self, method: &str, params: &Value, tx: Sender<String>) {
         let host = &mut self.helper;
         host.served += 1;
@@ -737,7 +748,8 @@ impl Ctl {
                     self.glow_kick();
                 }
                 // Whether the quick message bar sent this prompt: its note then asks for the card.
-                let quick = start && self.quick_turn_start(params["prompt"].as_str());
+                let quick = start
+                    && self.in_sender(params, |c| c.quick_turn_start(params["prompt"].as_str()));
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
@@ -749,16 +761,16 @@ impl Ctl {
                     "quick": quick,
                 }))
             }
-            "card" => match self.helper_card(params) {
+            "card" => match self.in_sender(params, |c| c.helper_card(params)) {
                 Ok(()) => helper::answer_ok(json!({ "shown": true })),
                 Err(e) => helper::answer_err(&e),
             },
-            "question" => match self.helper_question(params) {
+            "question" => match self.in_sender(params, |c| c.helper_question(params)) {
                 Ok(()) => helper::answer_ok(json!({})),
                 Err(e) => helper::answer_err(&e),
             },
             "notice" => {
-                self.helper_notice(params);
+                self.in_sender(params, |c| c.helper_notice(params));
                 helper::answer_ok(json!({}))
             }
             "session" => match self.helper_session(params) {

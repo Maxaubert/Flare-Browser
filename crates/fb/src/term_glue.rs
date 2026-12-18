@@ -356,15 +356,13 @@ impl Ctl {
         let t0 = Instant::now();
         // The helper first: the first shell gets its environment.
         self.helper.start();
-        let mut panel = Panel::new(app.window().scale_factor(), self.e2e);
+        let mut panel = Panel::for_window(app.window().scale_factor(), self.e2e, self.win_id.0);
         if let Some((w, h)) = body {
             panel.set_body(w, h);
         }
         if let Err(e) = panel.new_tab(start) {
             log::warn!("the terminal: {e}");
         }
-        // Each window's tabs are numbered apart (the helper knows a terminal tab by its number).
-        panel.set_id_base(u64::from(self.win_id.0 - 1) * 1_000_000);
         self.win.term.panel = Some(panel);
         log::info!("the terminal panel was made in {:?}", t0.elapsed());
         let timer = slint::Timer::default();
