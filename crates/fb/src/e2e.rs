@@ -233,6 +233,12 @@ pub enum Cmd {
     },
     /// The pointer onto the close button (its tooltip shows), or off it with `"off": true`.
     TermCloseHover(bool),
+    /// `WM_CLOSE` to the main window, as its title bar's X or Alt+F4 send it (the real close path).
+    CloseWindow,
+    /// `WM_CLOSE` to every shown window of the UI thread, winit's own hidden one among them.
+    CloseAllWindows,
+    /// winit's own window is destroyed: no wake-up of the event loop arrives after this.
+    LoseLoopWindow,
     /// The detached window's own close (its title bar's X).
     TermCloseWindow,
     /// A key with its modifiers into the panel's key handler (the one its body's key callback calls): `"key"` is
@@ -651,6 +657,9 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             stay: v["stay"].as_bool().unwrap_or(false),
         },
         "term-close-hover" => Cmd::TermCloseHover(!v["off"].as_bool().unwrap_or(false)),
+        "close-window" => Cmd::CloseWindow,
+        "close-all-windows" => Cmd::CloseAllWindows,
+        "lose-loop-window" => Cmd::LoseLoopWindow,
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {
             text: v["key"]
@@ -1710,6 +1719,9 @@ mod tests {
             ("term-hide", Cmd::TermHide),
             ("term-focus", Cmd::TermFocus),
             ("term-close-window", Cmd::TermCloseWindow),
+            ("close-window", Cmd::CloseWindow),
+            ("close-all-windows", Cmd::CloseAllWindows),
+            ("lose-loop-window", Cmd::LoseLoopWindow),
             ("term-close-click", Cmd::TermCloseClick { stay: false }),
             ("term-close-hover", Cmd::TermCloseHover(true)),
         ] {

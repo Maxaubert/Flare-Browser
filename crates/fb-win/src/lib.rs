@@ -25,6 +25,7 @@ pub mod keyboard;
 pub mod languages;
 #[cfg(windows)]
 pub mod layered;
+pub mod loop_window;
 pub mod mem;
 pub mod monitors;
 pub mod names;

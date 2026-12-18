@@ -11,6 +11,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs), `window.json` (normal size,
   place, maximised) and `browser.db` (history, bookmarks, downloads). Restored tabs sleep (no view) until first picked; only
   the front tab loads.
+- The quit (`fb/src/quit.rs`): call `quit::ask`, never `slint::quit_event_loop` alone, and only after every file is
+  written. winit's hidden window is guarded against `WM_CLOSE` (`fb_win::loop_window`): destroyed, every wake-up of the
+  loop is lost silently. e2e `quit-close-window`, `quit-close-all-windows`, `quit-no-wake`.
 - `crates/fb-store`: `browser.db` (SQLite, WAL, `user_version` migrations): history, bookmarks (folders one level
   deep), suggestion ranking. `Db` is its own thread: every read and write goes through it, the UI never waits.
   New tables go as a new entry at the end of `schema::MIGRATIONS`, never an edit of a shipped one. A quit closes

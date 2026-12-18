@@ -27,6 +27,7 @@ mod popup_size;
 mod quick;
 mod quick_flicker;
 mod quick_keys;
+mod quit;
 mod server;
 mod session;
 mod settings_cog;
@@ -234,6 +235,13 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-echo", term::echo, Needs::Nothing),
     ("term-dock", term::dock, Needs::Nothing),
     ("term-detach", term::detach, Needs::Nothing),
+    ("quit-close-window", quit::close_window, Needs::Nothing),
+    (
+        "quit-close-all-windows",
+        quit::close_all_windows,
+        Needs::Nothing,
+    ),
+    ("quit-no-wake", quit::no_wake, Needs::Nothing),
     ("term-quit", term::quit, Needs::Nothing),
     ("term-job", term::job, Needs::Nothing),
     ("term-settings", term::settings, Needs::Nothing),
@@ -671,6 +679,27 @@ impl Run {
             Duration::from_secs(15),
             |s| s["cmd_done"].as_u64().unwrap_or(0) >= id,
         )
+    }
+
+    /// Waits for the app to end with code 0 by itself (after a close it was sent).
+    fn ended(&mut self) -> Result<(), String> {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(15) {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("the app ended with {status}"))
+                };
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let log = log_tail(&fb_win::paths::log_dir(self.profile()).join("fb.log"));
+        let tail: Vec<&str> = log.lines().rev().take(8).collect();
+        Err(format!(
+            "the app still ran 15 s after the close; the log ends (newest first):\n{}",
+            tail.join("\n")
+        ))
     }
 
     /// A key press, as the runner names it (`ctrl+t`), through the app's key handler.

@@ -64,6 +64,7 @@ mod quick_send;
 mod quick_stamps;
 mod quick_tone;
 mod quick_window;
+mod quit;
 mod sun;
 mod tab_colour;
 mod tab_motion;
@@ -3544,6 +3545,13 @@ impl Ctl {
             } => {
                 self.term_key(&text, ctrl, shift, alt);
             }
+            Cmd::CloseWindow => {
+                if let Some(hwnd) = hwnd_of(&app) {
+                    fb_win::loop_window::post_close(hwnd);
+                }
+            }
+            Cmd::CloseAllWindows => fb_win::loop_window::post_close_to_all(),
+            Cmd::LoseLoopWindow => fb_win::loop_window::destroy(),
             Cmd::TermCloseWindow => {
                 // The same path as the detached window's own X.
                 if let Some(w) = self.term.window.as_ref() {
@@ -3936,7 +3944,8 @@ impl Ctl {
             "quit: the hand-off pipe stopped and the views closed in {:?}",
             t2.elapsed()
         );
-        let _ = slint::quit_event_loop();
+        // Everything is written: from here the process ends within seconds, whatever becomes of the loop.
+        quit::ask();
     }
 }
 
@@ -4322,6 +4331,7 @@ fn run(
         .backend_name("winit".into())
         .renderer_name("software".into())
         .with_winit_window_attributes_hook(move |a| window_attributes(a, e2e))
+        .with_winit_custom_application_handler(quit::EndLoop)
         .select()
         .map_err(|e| format!("the window backend: {e}"))?;
     let app = AppWindow::new().map_err(|e| format!("the window: {e}"))?;
@@ -4361,11 +4371,15 @@ fn run(
                 if let Some(t) = me.upgrade() {
                     t.stop();
                 }
+                // Once the loop runs, so its window exists.
+                if !fb_win::loop_window::guard() {
+                    log::warn!("the event loop's own window was not found to guard");
+                }
                 match start(&app, &args, &profile, &instance) {
                     Ok(live) => LIVE.with(|l| *l.borrow_mut() = Some(live)),
                     Err(e) => {
                         FAILED.with(|f| *f.borrow_mut() = Some(e));
-                        let _ = slint::quit_event_loop();
+                        quit::ask();
                     }
                 }
             },
@@ -4373,6 +4387,7 @@ fn run(
     }
 
     let result = slint::run_event_loop().map_err(|e| format!("the event loop: {e}"));
+    quit::loop_ended();
     if let Some(live) = LIVE.with(|l| l.borrow_mut().take())
         && let Some(s) = live.server
     {
@@ -4643,13 +4658,13 @@ fn wire_window(app: &AppWindow) {
     app.on_close_clicked(|| {
         with_ctl(Ctl::shut_down);
         if CTL.with(|c| c.borrow().is_none()) {
-            let _ = slint::quit_event_loop();
+            quit::ask();
         }
     });
     app.window().on_close_requested(|| {
         with_ctl(Ctl::shut_down);
         if CTL.with(|c| c.borrow().is_none()) {
-            let _ = slint::quit_event_loop();
+            quit::ask();
         }
         slint::CloseRequestResponse::HideWindow
     });
