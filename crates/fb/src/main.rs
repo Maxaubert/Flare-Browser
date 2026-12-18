@@ -5839,6 +5839,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.dl_popup_tick();
                 c.crash_win_tick();
                 c.switcher_tick();
+                c.dock_drag_tick();
                 c.quick_dot_tick();
                 c.stamp_bar();
                 c.ntp_tick();

@@ -101,6 +101,34 @@ impl Ctl {
         }
     }
 
+    /// A tile was dragged to place `to`.
+    pub(crate) fn dock_reorder(&mut self, kind: i32, to: i32) {
+        let mut list = self.dock.list.clone();
+        let (Some(item), Ok(to)) = (Item::from_kind(kind), usize::try_from(to)) else {
+            return;
+        };
+        if list.move_to(item, to) {
+            self.set_dock_list(list);
+            self.sync();
+        }
+    }
+
+    /// The main tick while a tile is lifted: the keys may be in the page's process, where the window never sees
+    /// Escape, so the key itself is looked at.
+    pub(crate) fn dock_drag_tick(&mut self) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+        if self.e2e {
+            return;
+        }
+        if let Some(app) = self.app.upgrade()
+            && app.get_dock_lifted()
+            // SAFETY: a plain query of a key's state.
+            && unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } < 0
+        {
+            app.invoke_cancel_dock_drag();
+        }
+    }
+
     /// Keeps `list` as the dock's and saves it.
     pub(crate) fn set_dock_list(&mut self, list: DockList) {
         if list == self.dock.list {
@@ -166,4 +194,5 @@ impl Ctl {
 /// The dock's callbacks.
 pub fn wire_dock(app: &AppWindow) {
     app.on_dock_menu(|k, x, y, w, h| crate::with_ctl(move |c| c.open_dock_menu(k, x, y, w, h)));
+    app.on_dock_reorder(|k, to| crate::with_ctl(move |c| c.dock_reorder(k, to)));
 }

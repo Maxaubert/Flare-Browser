@@ -258,6 +258,22 @@ component FootDock inherits Rectangle {
     // A tile's menu (a right click on it, or a click on the "+" tile): its number (-1: the "+" tile) and its box in the window.
     callback menu(int, length, length, length, length);
     callback tip(string, length, length, length, length);
+    // A tile was dragged to place `to` (the tool's number, its new place in the row).
+    callback reorder(int, int);
+    // Picking a tile up (Max, 2026-12-18): a press that moves past `slop` lifts it, the others slide aside, a
+    // release puts it down, and Escape or a release far off the dock leaves the row as it was.
+    property <length> slop: 4px;
+    property <length> far: 48px;
+    out property <bool> lifted;
+    // The tile pressed (-1: none), the tile lifted and the place it would take now.
+    property <int> down-i: -1;
+    property <int> from: -1;
+    property <int> to: -1;
+    // The pointer while a tile is lifted.
+    property <length> mx;
+    property <length> my;
+    // A lifted tile's release is no click.
+    property <bool> swallow;
     // How many tiles the dock draws (the seven slots are all there are).
     property <int> n: min(7, root.tiles.length);
     pure function kind-of(i: int) -> int {
@@ -265,13 +281,13 @@ component FootDock inherits Rectangle {
     }
     // Every tile's x, y and size in the window, in order (seven slots; the frame tests). A slot past the count is 0 wide.
     out property <[length]> boxes: [
-        root.absolute-position.x + root.bx(0), root.absolute-position.y + root.by(0), root.w[0],
-        root.absolute-position.x + root.bx(1), root.absolute-position.y + root.by(1), root.w[1],
-        root.absolute-position.x + root.bx(2), root.absolute-position.y + root.by(2), root.w[2],
-        root.absolute-position.x + root.bx(3), root.absolute-position.y + root.by(3), root.w[3],
-        root.absolute-position.x + root.bx(4), root.absolute-position.y + root.by(4), root.w[4],
-        root.absolute-position.x + root.bx(5), root.absolute-position.y + root.by(5), root.w[5],
-        root.absolute-position.x + root.bx(6), root.absolute-position.y + root.by(6), root.w[6],
+        root.absolute-position.x + root.tx(0), root.absolute-position.y + root.ty(0), root.w[0],
+        root.absolute-position.x + root.tx(1), root.absolute-position.y + root.ty(1), root.w[1],
+        root.absolute-position.x + root.tx(2), root.absolute-position.y + root.ty(2), root.w[2],
+        root.absolute-position.x + root.tx(3), root.absolute-position.y + root.ty(3), root.w[3],
+        root.absolute-position.x + root.tx(4), root.absolute-position.y + root.ty(4), root.w[4],
+        root.absolute-position.x + root.tx(5), root.absolute-position.y + root.ty(5), root.w[5],
+        root.absolute-position.x + root.tx(6), root.absolute-position.y + root.ty(6), root.w[6],
     ];
     // The place of Settings' tile (-1: not in the dock) and its box in the window (the e2e's click).
     property <int> si: root.kind-of(0) == 0 ? 0 : root.kind-of(1) == 0 ? 1 : root.kind-of(2) == 0 ? 2
@@ -288,7 +304,8 @@ component FootDock inherits Rectangle {
     out property <length> dl-box-w: root.di >= 0 ? root.w[root.di] : 0px;
 
     property <bool> hovered: ta.has-hover;
-    property <float> amount: root.hovered ? 1.0 : 0.0;
+    // A lifted tile ends the magnifying: the places are the rest places.
+    property <float> amount: root.hovered && !root.lifted ? 1.0 : 0.0;
     animate amount { duration: Motion.d(150ms); easing: ease-out; }
     // The pointer along the dock: from the middle of the sidebar (a row) or from the dock's lower edge (a column). It
     // keeps its last value when the pointer leaves, so the buttons shrink where they are.
@@ -391,6 +408,78 @@ component FootDock inherits Rectangle {
         else if (kind == -1) { root.open-menu(i); }
     }
     // The menu of tile `i`, with its box in the window.
+    // How many tiles are tools (the "+" tile is not one, and never moves).
+    property <int> tools: root.n > 0 && root.kind-of(root.n - 1) == -1 ? root.n - 1 : root.n;
+    // The place tile `i` stands in now: the lifted one in its aim, the ones it passed moved one place back.
+    pure function slot(i: int) -> int {
+        if (!root.lifted) { return i; }
+        if (i == root.from) { return root.to; }
+        if (root.from < root.to && i > root.from && i <= root.to) { return i - 1; }
+        if (root.to < root.from && i >= root.to && i < root.from) { return i + 1; }
+        return i;
+    }
+    // The tile's colours follow the place it stands in.
+    pure function colour-at(i: int) -> color {
+        return root.tiles[root.slot(i)].colour;
+    }
+    pure function ink-at(i: int) -> color {
+        return root.tiles[root.slot(i)].ink;
+    }
+    // The place the pointer aims at, from the rest places (30 px tiles, 4 px apart); far off the dock, the old one.
+    pure function aim(x: length, y: length) -> int {
+        if (root.is-far(x, y)) { return root.from; }
+        let total = root.n * 34px - 4px;
+        let first = root.vertical ? root.height - 4px - (total + 16px) + 8px : (root.width - total - 16px) / 2 + 8px;
+        let along = (root.vertical ? y : x) - first - 15px;
+        return max(0, min(root.tools - 1, Math.round(along / 34px)));
+    }
+    pure function is-far(x: length, y: length) -> bool {
+        return x < root.panel-x - root.far || x > root.panel-x + root.panel-w + root.far
+            || y < root.panel-y - root.far || y > root.panel-y + root.panel-h + root.far;
+    }
+    // Where tile `i` is drawn: its place's, or under the pointer while it is the lifted one (held inside the panel).
+    pure function tx(i: int) -> length {
+        if (root.lifted && i == root.from && !root.vertical) {
+            return Px.snap(max(root.panel-x, min(root.panel-x + root.panel-w - root.w[i], root.mx - root.w[i] / 2)));
+        }
+        // In the rail the lifted tile stands a little out of the column.
+        return root.bx(root.slot(i)) + (root.lifted && i == root.from ? 3px : 0px);
+    }
+    pure function ty(i: int) -> length {
+        if (root.lifted && i == root.from) {
+            return root.vertical ? Px.snap(max(root.panel-y, min(root.panel-y + root.panel-h - root.w[i], root.my - root.w[i] / 2)))
+                : root.by(i) - 4px;
+        }
+        return root.by(root.slot(i));
+    }
+    public function cancel-drag() {
+        root.lifted = false;
+        root.down-i = -1;
+    }
+    function drag(x: length, y: length, start-x: length, start-y: length) {
+        if (root.down-i < 0) { return; }
+        if (!root.lifted) {
+            if (abs((x - start-x) / 1px) < root.slop / 1px && abs((y - start-y) / 1px) < root.slop / 1px) { return; }
+            root.from = root.down-i;
+            root.to = root.down-i;
+            root.lifted = true;
+            root.swallow = true;
+            root.over = -1;
+            root.tip("", 0px, 0px, 0px, 0px);
+        }
+        root.mx = x;
+        root.my = y;
+        root.to = root.aim(x, y);
+    }
+    function drop() {
+        root.down-i = -1;
+        if (!root.lifted) { return; }
+        let kind = root.kind-of(root.from);
+        let to = root.to;
+        let moved = to != root.from;
+        root.lifted = false;
+        if (moved) { root.reorder(kind, to); }
+    }
     function open-menu(i: int) {
         root.menu(root.kind-of(i), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i), root.w[i], root.w[i]);
     }
@@ -413,6 +502,8 @@ component FootDock inherits Rectangle {
         root.tip("", 0px, 0px, 0px, 0px);
         let i = root.hit(x, y);
         if (right && i >= 0) { root.open-menu(i); }
+        root.swallow = false;
+        root.down-i = !right && i >= 0 && i < root.tools && root.tools > 1 ? i : -1;
     }
     function click(x: length, y: length, from-x: length, from-y: length) {
         let i = root.hit(x, y);
@@ -438,6 +529,7 @@ component FootDock inherits Rectangle {
     }
     // Turned from a row to a column (or back): the old pointer place means nothing there.
     changed vertical => {
+        root.cancel-drag();
         root.at = 10000px;
         root.over = -1;
     }
@@ -453,11 +545,14 @@ component FootDock inherits Rectangle {
     }
     for t[i] in root.tiles: DockButton {
         visible: i < 7;
-        x: root.bx(i);
-        y: root.by(i);
+        x: root.tx(i);
+        y: root.ty(i);
+        z: root.lifted && i == root.from ? 1 : 0;
+        // The others slide aside; the lifted one stays on the pointer.
+        animate x, y { duration: root.lifted && i != root.from ? Motion.d(150ms) : 0ms; easing: ease-out; }
         width: root.w[i];
-        background: t.colour;
-        ink: t.ink;
+        background: root.colour-at(i);
+        ink: root.ink-at(i);
         path: root.path-of(t.kind);
         label: root.label-of(t.kind);
         active: root.active-of(t.kind);
@@ -469,11 +564,16 @@ component FootDock inherits Rectangle {
         activate => { root.run(i); }
     }
     ta := TouchArea {
-        clicked => { root.click(self.mouse-x, self.mouse-y, self.pressed-x, self.pressed-y); }
+        clicked => { if (!root.swallow) { root.click(self.mouse-x, self.mouse-y, self.pressed-x, self.pressed-y); } }
         pointer-event(e) => {
             // (A TouchArea's `moved` is called only while it is pressed; a hover move comes as this event.)
-            if (e.kind == PointerEventKind.move) { root.point(self.mouse-x, self.mouse-y); }
+            if (e.kind == PointerEventKind.move) {
+                if (self.pressed) { root.drag(self.mouse-x, self.mouse-y, self.pressed-x, self.pressed-y); }
+                if (!root.lifted) { root.point(self.mouse-x, self.mouse-y); }
+            }
             if (e.kind == PointerEventKind.down) { root.press(self.mouse-x, self.mouse-y, e.button == PointerEventButton.right); }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { root.drop(); }
+            if (e.kind == PointerEventKind.cancel) { root.cancel-drag(); }
         }
     }
 }
@@ -673,6 +773,10 @@ export component Sidebar inherits Rectangle {
     in property <bool> extensions-open;
     callback extensions();
     callback dock-menu(int, length, length, length, length);
+    callback dock-reorder(int, int);
+    // A tile is lifted (Escape puts it back).
+    out property <bool> dock-lifted: dock.lifted;
+    public function cancel-dock-drag() { dock.cancel-drag(); }
     // Downloads' tile in the window (0 wide: not in the dock).
     out property <length> dl-tile-x: dock.dl-box-x;
     out property <length> dl-tile-y: dock.dl-box-y;
@@ -949,6 +1053,7 @@ export component Sidebar inherits Rectangle {
                 settings => { root.settings(); }
                 extensions => { root.extensions(); }
                 menu(k, x, y, w, h) => { root.dock-menu(k, x, y, w, h); }
+                reorder(k, to) => { root.dock-reorder(k, to); }
                 history => { root.history(); }
                 downloads => { root.downloads(); }
                 shield => { root.shield(); }

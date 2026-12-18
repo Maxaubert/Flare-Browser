@@ -633,3 +633,91 @@ fn an_empty_list_shows_only_the_plus_tile() {
     assert_eq!(asked.get(), 1);
     save("916d-empty", &[d.crop()]);
 }
+
+/// A tile is picked up by a press that moves: the others slide aside with the colours staying by place, a release
+/// reports the new place, and Escape, a release far off the dock or a move within the slop change nothing. A plain
+/// click still runs the tool.
+#[test]
+fn a_tile_is_dragged_to_a_new_place_in_the_row_and_the_rail() {
+    for collapsed in [false, true] {
+        let d = Dock::new(collapsed, (900, 560));
+        let moved = Rc::new(RefCell::new(Vec::<(i32, i32)>::new()));
+        let m = moved.clone();
+        d.app
+            .on_dock_reorder(move |k, to| m.borrow_mut().push((k, to)));
+        let clicks = Rc::new(RefCell::new(0));
+        let c = clicks.clone();
+        d.app.on_settings_clicked(move || *c.borrow_mut() += 1);
+        let rest = d.buttons();
+        let (a, b) = (centre(rest[0]), centre(rest[2]));
+        let step = |x: f32, y: f32| {
+            d.move_to(x, y);
+            d.run(32);
+        };
+        let press = |(x, y): (f32, f32)| {
+            step(x, y);
+            d.app.window().dispatch_event(WindowEvent::PointerPressed {
+                position: LogicalPosition::new(x, y),
+                button: PointerEventButton::Left,
+            });
+            d.run(32);
+        };
+        let release = |(x, y): (f32, f32)| {
+            d.app.window().dispatch_event(WindowEvent::PointerReleased {
+                position: LogicalPosition::new(x, y),
+                button: PointerEventButton::Left,
+            });
+            d.run(300);
+        };
+        // Within the slop: still a click.
+        press(a);
+        step(a.0 + 2.0, a.1);
+        assert!(!d.app.get_dock_lifted());
+        release((a.0 + 2.0, a.1));
+        assert_eq!((*clicks.borrow(), moved.borrow().len()), (1, 0));
+        // Past it: lifted, the two passed tiles slide back a place, and the release reports the place.
+        press(a);
+        step((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        step(b.0, b.1);
+        d.run(300);
+        assert!(d.app.get_dock_lifted(), "collapsed {collapsed}");
+        let now = d.buttons();
+        let along = |p: (f32, f32)| if collapsed { p.1 } else { p.0 };
+        for i in [1, 2] {
+            assert!(
+                (along(centre(now[i])) - along(centre(rest[i - 1]))).abs() < 1.0,
+                "tile {i} slid aside: {now:?} {rest:?}"
+            );
+        }
+        save(
+            &format!("916d-drag-{}", if collapsed { "rail" } else { "row" }),
+            &[d.crop()],
+        );
+        release(b);
+        assert!(!d.app.get_dock_lifted());
+        assert_eq!(*moved.borrow(), [(Item::Settings.kind(), 2)]);
+        assert_eq!(*clicks.borrow(), 1, "a drag is no click");
+        moved.borrow_mut().clear();
+        // Far off the dock: nothing moves.
+        let off = if collapsed {
+            (b.0 + 200.0, b.1)
+        } else {
+            (b.0, b.1 - 200.0)
+        };
+        press(a);
+        step(b.0, b.1);
+        step(off.0, off.1);
+        release(off);
+        assert!(moved.borrow().is_empty(), "collapsed {collapsed}");
+        // Escape puts it back, and the release after it does nothing.
+        press(a);
+        step(b.0, b.1);
+        assert!(d.app.get_dock_lifted());
+        d.app.invoke_cancel_dock_drag();
+        d.run(32);
+        assert!(!d.app.get_dock_lifted());
+        release(b);
+        assert!(moved.borrow().is_empty());
+        assert_eq!(*clicks.borrow(), 1);
+    }
+}

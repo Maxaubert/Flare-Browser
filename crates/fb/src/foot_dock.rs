@@ -180,6 +180,21 @@ impl DockList {
         true
     }
 
+    /// Puts `item` at place `to` (a drag), the others keeping their order. False when it is not there or already
+    /// stands there.
+    pub fn move_to(&mut self, item: Item, to: usize) -> bool {
+        let Some(at) = self.position(item) else {
+            return false;
+        };
+        let to = to.min(self.0.len() - 1);
+        if to == at {
+            return false;
+        }
+        self.0.remove(at);
+        self.0.insert(to, item);
+        true
+    }
+
     /// The tools that are not in the dock, in the Add menu's order.
     pub fn addable(&self) -> Vec<Item> {
         Item::ALL.into_iter().filter(|i| !self.has(*i)).collect()
@@ -515,6 +530,24 @@ mod tests {
         }
         assert_eq!(Item::from_kind(-1), None);
         assert_eq!(Item::from_kind(99), None);
+    }
+
+    #[test]
+    fn a_dragged_tool_takes_its_new_place() {
+        let mut l = DockList::default();
+        assert!(l.move_to(Item::Settings, 2));
+        assert_eq!(
+            l.items()[..3],
+            [Item::History, Item::Downloads, Item::Settings]
+        );
+        assert!(l.move_to(Item::Extensions, 0));
+        assert_eq!(l.items()[0], Item::Extensions);
+        assert!(!l.move_to(Item::Extensions, 0), "there already");
+        assert!(l.move_to(Item::Extensions, 99));
+        assert_eq!(l.items()[5], Item::Extensions, "held at the end");
+        assert_eq!(l.items().len(), 6);
+        l.remove(Item::History);
+        assert!(!l.move_to(Item::History, 1));
     }
 
     #[test]

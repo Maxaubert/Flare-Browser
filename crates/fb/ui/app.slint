@@ -483,6 +483,10 @@ export component AppWindow inherits Window {
     // toolbar's buttons for the tools the dock does not hold.
     in property <[DockTile]> dock-tiles;
     callback dock-menu(int, length, length, length, length);
+    // A tile was dragged to a new place; a tile is lifted now (Escape, from here or from the app, puts it back).
+    callback dock-reorder(int, int);
+    out property <bool> dock-lifted: side.dock-lifted;
+    public function cancel-dock-drag() { side.cancel-dock-drag(); }
     in property <bool> show-history;
     in property <bool> show-shield;
     in property <bool> show-extensions;
@@ -878,6 +882,10 @@ export component AppWindow inherits Window {
     // The app's chords, wherever the keys are in the window (the page's own keys come through its hook).
     keys := FocusScope {
         capture-key-pressed(event) => {
+            if (side.dock-lifted && event.text == Key.Escape) {
+                side.cancel-dock-drag();
+                return accept;
+            }
             if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
                 return accept;
             }
@@ -912,6 +920,7 @@ export component AppWindow inherits Window {
                     settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }
                     dock-tiles: root.dock-tiles;
                     dock-menu(k, x, y, w, h) => { root.dock-menu(k, x, y, w, h); }
+                    dock-reorder(k, to) => { root.dock-reorder(k, to); }
                     extensions-open: root.extensions-open;
                     extensions => { root.extensions-clicked(); }
                     downloads-open: root.downloads-open;
