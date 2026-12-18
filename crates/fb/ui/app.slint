@@ -907,7 +907,6 @@ export component AppWindow inherits Window {
                     tab-close(i) => { root.tab-close(i); }
                     tab-menu(i, x, y) => { root.tab-menu(i, x, y); }
                     new-tab => { root.new-tab(); }
-                    toggle => { root.toggle-sidebar(); }
                     settings-open: root.settings-any;
                     settings => { root.settings-clicked(); }
                     settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }
@@ -1278,8 +1277,10 @@ export component AppWindow inherits Window {
             // pinned buttons or folds Reload (review of PR 20, 2).
             property <int> side-pinned: min(root.ext-buttons.length,
                 max(0, Math.floor((side.width - Px.snap(16px) - tools.base-w) / Px.snap(28px))));
+            // Classic: the room the Collapse button takes before the address row.
+            property <length> lead: root.row-across ? 0px : Px.snap(30px);
             property <bool> tools-in-side: !root.row-across && side.width >= Px.snap(166px)
-                && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px)
+                && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px) - self.lead
                     - self.side-pinned * Px.snap(28px) < 0px;
             property <length> row-tools-w: self.tools-in-side ? 0px : tools.width;
             // Pick 17E and 15.6A: the address is a pill centered over the page (the window less the sidebar), as wide as
@@ -1329,10 +1330,10 @@ export component AppWindow inherits Window {
             }
             // Pick 17E: Collapse sits right after the nav group, in the row (it slides with the sidebar's edge in the
             // mockup; here it stays beside the nav).
+            // Classic has it too, at the start of its row (Max, 2026-12-18: the dock no longer holds it).
             collapse-btn := WebButton {
-                x: nav.x + nav.width + Px.snap(4px);
+                x: root.row-across ? nav.x + nav.width + Px.snap(4px) : Px.snap(6px);
                 y: (parent.height - self.height) / 2;
-                visible: root.row-across;
                 path: Glyphs.sidebar;
                 size: 16px;
                 weight: 1.8;
@@ -1343,8 +1344,8 @@ export component AppWindow inherits Window {
             }
             bar := WebBar {
                 bare: root.row-across;
-                x: root.row-across ? parent.pill-x : 0px;
-                width: root.row-across ? parent.pill-w : max(0px, min(parent.width - buttons.width - parent.row-tools-w - 8px, 1100px));
+                x: root.row-across ? parent.pill-x : parent.lead;
+                width: root.row-across ? parent.pill-w : max(0px, min(parent.width - buttons.width - parent.row-tools-w - 8px - parent.lead, 1100px));
                 animate x, width { duration: Motion.d(150ms); easing: ease-out; }
                 height: parent.height;
                 url: root.url;
@@ -1375,7 +1376,7 @@ export component AppWindow inherits Window {
                 x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
                 max-pinned: parent.tools-in-side
                     ? parent.side-pinned
-                    : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px)) / Px.snap(28px));
+                    : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px) - parent.lead) / Px.snap(28px));
                 height: parent.height;
                 dl-active: root.dl-active;
                 dl-fraction: root.dl-fraction;

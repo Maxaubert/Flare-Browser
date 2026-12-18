@@ -306,7 +306,6 @@ fn a_click_runs_the_button_and_a_tooltip_names_it() {
     note!(on_foot_downloads, "downloads");
     note!(on_shield_clicked, "shield");
     note!(on_terminal_clicked, "terminal");
-    note!(on_toggle_sidebar, "collapse");
     note!(on_extensions_clicked, "extensions");
     let tips = Rc::new(RefCell::new(Vec::<String>::new()));
     let t = tips.clone();
@@ -327,7 +326,7 @@ fn a_click_runs_the_button_and_a_tooltip_names_it() {
             "downloads",
             "shield",
             "terminal",
-            "collapse"
+            "extensions"
         ]
     );
     let tips = tips.borrow();
@@ -335,7 +334,7 @@ fn a_click_runs_the_button_and_a_tooltip_names_it() {
         "Settings (Ctrl+,)",
         "Ad blocking",
         "Terminal (Ctrl+`)",
-        "Collapse sidebar",
+        "Extensions",
     ] {
         assert!(tips.iter().any(|t| t == want), "{want}: {tips:?}");
     }
@@ -485,19 +484,18 @@ fn three() -> DockList {
     list_of(&[Item::Settings, Item::Shield, Item::Terminal])
 }
 
-fn seven() -> DockList {
+fn full() -> DockList {
     list_of(&Item::ALL)
 }
 
-/// Three items (and the "+" tile) and seven: the row and the rail keep inside their room, each tile grows toward
-/// the pointer and the others give way. With room (three items) the peak is the mockup's 44 px; the seven fill the
-/// sidebar's 224 px, so their rest size is smaller and their peak lower (it stays at least 34 px).
+/// Three items (and the "+" tile) and all six: the row and the rail keep inside their room, each tile grows toward
+/// the pointer and the others give way. With room (three items) the peak is the mockup's 44 px.
 #[test]
-fn three_and_seven_tiles_fit_and_magnify_in_the_row_and_the_rail() {
+fn three_and_six_tiles_fit_and_magnify_in_the_row_and_the_rail() {
     for (name, list, tiles, peak_min) in [
         ("3", three(), 4, 42.0),
         ("6", DockList::default(), 6, 40.0),
-        ("7", seven(), 7, 34.0),
+        ("all", full(), 6, 40.0),
     ] {
         for collapsed in [false, true] {
             let d = Dock::with(&list, collapsed, (900, 560));
@@ -522,8 +520,7 @@ fn three_and_seven_tiles_fit_and_magnify_in_the_row_and_the_rail() {
                 let peak = (0..tiles)
                     .max_by(|&a, &c| now[a].2.total_cmp(&now[c].2))
                     .unwrap();
-                let slack = usize::from(collapsed && tiles == 7);
-                assert!(peak.abs_diff(i) <= slack, "{what}, on {i}: {now:?}");
+                assert_eq!(peak, i, "{what}, on {i}: {now:?}");
                 assert!(
                     now[peak].2 >= peak_min && now[peak].2 <= 44.0,
                     "{what}, on {i}: {now:?}"
@@ -551,7 +548,7 @@ fn the_tiles_are_opaque_and_follow_the_rainbow_by_place() {
         ("cream", Appearance::Cream),
         ("noctua", Appearance::Noctua),
     ] {
-        for (count, list) in [("3", three()), ("7", seven())] {
+        for (count, list) in [("3", three()), ("7", full())] {
             let d = Dock::with(&list, false, (900, 560));
             let l = look.resolve();
             crate::look::apply_theme(&l.palette, l.dark, false);

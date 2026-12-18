@@ -341,12 +341,12 @@ mod tests {
         );
         // The "+" tile lists what can be added; a toolbar button of a tool the dock lacks can go back to it.
         assert_eq!(
-            menu(&Tool::DockAdd(vec![Item::History, Item::Collapse])),
+            menu(&Tool::DockAdd(vec![Item::History, Item::Terminal])),
             [
                 (MenuAct::AddToDock(Item::History), "Add History to the dock"),
                 (
-                    MenuAct::AddToDock(Item::Collapse),
-                    "Add Collapse sidebar to the dock"
+                    MenuAct::AddToDock(Item::Terminal),
+                    "Add Terminal to the dock"
                 )
             ]
         );

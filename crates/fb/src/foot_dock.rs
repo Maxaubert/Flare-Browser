@@ -26,30 +26,28 @@ pub enum Item {
     Downloads,
     Shield,
     Terminal,
-    Collapse,
     Extensions,
 }
 
 impl Item {
     /// Every tool, in the order the Add menu lists them.
-    pub const ALL: [Item; 7] = [
+    pub const ALL: [Item; 6] = [
         Item::Settings,
         Item::History,
         Item::Downloads,
         Item::Shield,
         Item::Terminal,
-        Item::Collapse,
         Item::Extensions,
     ];
 
-    /// The dock's first list: what it held before the list was settable.
+    /// The dock's first list. Extensions stands where Collapse sidebar stood until 2026-12-18 (Max).
     pub const DEFAULT: [Item; 6] = [
         Item::Settings,
         Item::History,
         Item::Downloads,
         Item::Shield,
         Item::Terminal,
-        Item::Collapse,
+        Item::Extensions,
     ];
 
     /// The word kept in `settings.json`.
@@ -60,12 +58,16 @@ impl Item {
             Item::Downloads => "downloads",
             Item::Shield => "shield",
             Item::Terminal => "terminal",
-            Item::Collapse => "collapse",
             Item::Extensions => "extensions",
         }
     }
 
     pub fn from_id(id: &str) -> Option<Item> {
+        // Collapse sidebar left the dock (Max, 2026-12-18; the top row has its button): a saved list that holds it
+        // gets Extensions in that place (a repeat is dropped, as any).
+        if id == "collapse" {
+            return Some(Item::Extensions);
+        }
         Item::ALL.into_iter().find(|i| i.id() == id)
     }
 
@@ -88,7 +90,6 @@ impl Item {
             Item::Downloads => "Add Downloads to the dock",
             Item::Shield => "Add Ad blocking to the dock",
             Item::Terminal => "Add Terminal to the dock",
-            Item::Collapse => "Add Collapse sidebar to the dock",
             Item::Extensions => "Add Extensions to the dock",
         }
     }
@@ -202,8 +203,7 @@ pub fn save(file: &std::path::Path, l: &DockList) -> Result<(), String> {
 
 /// Where a tool is shown: its place in the window is never two at once (the dock's and the toolbar's).
 /// The dock is in every window look (Max, 2026-12-17: all looks have the same sidebar).
-/// Settings and Collapse have no ToolRow button of their own when they are in the dock: Settings goes back to the
-/// toolbar (a cog), Collapse stays in the row beside the navigation (pick 17E, not a tool of the toolbar).
+/// Collapse sidebar is no tool: its button stands in the top row beside the navigation in every window look.
 pub fn in_toolbar(item: Item, list: &DockList, pinned: bool) -> bool {
     let docked = list.has(item);
     match item {
@@ -211,7 +211,6 @@ pub fn in_toolbar(item: Item, list: &DockList, pinned: bool) -> bool {
         Item::Downloads | Item::Terminal => pinned && !docked,
         // Tools only the dock and the toolbar show.
         Item::Settings | Item::History | Item::Shield | Item::Extensions => !docked,
-        Item::Collapse => false,
     }
 }
 
@@ -519,6 +518,23 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_collapse_tile_becomes_extensions_in_its_place() {
+        let read = |v: &[&str]| DockList::from_json(&json!({ "items": v })).items().to_vec();
+        assert_eq!(
+            read(&["settings", "collapse", "history"]),
+            [Item::Settings, Item::Extensions, Item::History]
+        );
+        // Once: a list that had both keeps one.
+        assert_eq!(
+            read(&["settings", "collapse", "extensions"]),
+            [Item::Settings, Item::Extensions]
+        );
+        assert_eq!(read(&["collapse"]), [Item::Extensions]);
+        assert!(Item::ALL.iter().all(|i| i.id() != "collapse"));
+        assert_eq!(DockList::default().items()[5], Item::Extensions);
+    }
+
+    #[test]
     fn the_list_is_saved_beside_the_other_settings() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("settings.json");
@@ -538,10 +554,10 @@ mod tests {
 
     #[test]
     fn add_remove_and_move_keep_each_tool_once() {
-        let mut l = DockList::default();
+        let mut l = DockList::new(&Item::DEFAULT[..5]);
         assert!(!l.add(Item::Shield));
         assert!(l.add(Item::Extensions));
-        assert_eq!(l.items().len(), 7);
+        assert_eq!(l.items().len(), 6);
         assert!(l.addable().is_empty() && !l.plus_tile());
         assert!(l.remove(Item::History));
         assert!(!l.remove(Item::History));
@@ -568,8 +584,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_in_exactly_one_place() {
-        // With the dock shown, a tool is in the dock or in the toolbar, never both and never neither (Collapse is
-        // the navigation's own button, so the dock is its only tool place).
+        // A tool is in the dock or in the toolbar, never both and never neither.
         let lists = [
             DockList::default(),
             DockList::new(&[]),
@@ -581,18 +596,14 @@ mod tests {
             for i in Item::ALL {
                 let docked = l.has(i);
                 let bar = in_toolbar(i, l, true);
-                if i == Item::Collapse {
-                    assert!(!bar, "{i:?}");
-                } else {
-                    assert!(docked ^ bar, "{i:?} in {l:?}: dock {docked}, toolbar {bar}");
-                }
+                assert!(docked ^ bar, "{i:?} in {l:?}: dock {docked}, toolbar {bar}");
             }
         }
         // By default the tools the dock holds today are not in the toolbar.
         let d = DockList::default();
         assert!(!in_toolbar(Item::Downloads, &d, true));
         assert!(!in_toolbar(Item::Terminal, &d, true));
-        assert!(in_toolbar(Item::Extensions, &d, true));
+        assert!(!in_toolbar(Item::Extensions, &d, true));
         // Removed from the dock, a tool is back in the toolbar.
         let mut l = DockList::default();
         l.remove(Item::Downloads);

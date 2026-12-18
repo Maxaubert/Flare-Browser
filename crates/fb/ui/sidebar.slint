@@ -254,7 +254,6 @@ component FootDock inherits Rectangle {
     callback downloads();
     callback shield();
     callback terminal();
-    callback toggle();
     callback extensions();
     // A tile's menu (a right click on it, or a click on the "+" tile): its number (-1: the "+" tile) and its box in the window.
     callback menu(int, length, length, length, length);
@@ -364,23 +363,22 @@ component FootDock inherits Rectangle {
     }
     pure function tip-of(kind: int) -> string {
         return kind == 0 ? "Settings (Ctrl+,)" : kind == 1 ? "History and bookmarks (Ctrl+H)" : kind == 2 ? "Downloads (Ctrl+J)"
-            : kind == 3 ? "Ad blocking" : kind == 4 ? "Terminal (" + root.term-key + ")"
-            : kind == 5 ? (root.vertical ? "Expand sidebar" : "Collapse sidebar") : kind == 6 ? "Extensions"
+            : kind == 3 ? "Ad blocking" : kind == 4 ? "Terminal (" + root.term-key + ")" : kind == 5 ? "Extensions"
             : "Add to the dock (or right click a tile)";
     }
     pure function path-of(kind: int) -> string {
         return kind == 0 ? Glyphs.cog : kind == 1 ? Glyphs.clock : kind == 2 ? Glyphs.download : kind == 3 ? Glyphs.shield
-            : kind == 4 ? Glyphs.terminal : kind == 5 ? Glyphs.sidebar : kind == 6 ? Glyphs.puzzle : Glyphs.plus-sidebar;
+            : kind == 4 ? Glyphs.terminal : kind == 5 ? Glyphs.puzzle : Glyphs.plus-sidebar;
     }
     pure function label-of(kind: int) -> string {
         return kind == 0 ? "Settings" : kind == 1 ? "History" : kind == 2 ? "Downloads" : kind == 3 ? "Ad blocking"
-            : kind == 4 ? "Terminal" : kind == 5 ? (root.vertical ? "Expand sidebar" : "Collapse sidebar") : kind == 6 ? "Extensions"
+            : kind == 4 ? "Terminal" : kind == 5 ? "Extensions"
             : "Add to the dock";
     }
     pure function active-of(kind: int) -> bool {
         return kind == 0 ? root.settings-open && !root.shield-open && !root.extensions-open : kind == 1 ? root.history-open
             : kind == 2 ? root.downloads-open : kind == 3 ? root.shield-open : kind == 4 ? root.term-open
-            : kind == 6 ? root.extensions-open : false;
+            : kind == 5 ? root.extensions-open : false;
     }
     function run(i: int) {
         let kind = root.kind-of(i);
@@ -389,8 +387,7 @@ component FootDock inherits Rectangle {
         else if (kind == 2) { root.downloads(); }
         else if (kind == 3) { root.shield(); }
         else if (kind == 4) { root.terminal(); }
-        else if (kind == 5) { root.toggle(); }
-        else if (kind == 6) { root.extensions(); }
+        else if (kind == 5) { root.extensions(); }
         else if (kind == -1) { root.open-menu(i); }
     }
     // The menu of tile `i`, with its box in the window.
@@ -656,7 +653,6 @@ export component Sidebar inherits Rectangle {
     callback tab-close(int);
     callback tab-menu(int, length, length);
     callback new-tab();
-    callback toggle();
     callback tip(string, length, length, length, length);
     // The settings row at the foot (Max, 2026-12-13: settings and collapse at the sidebar's bottom): lit while a
     // settings page is in front; a right click asks for its menu.
@@ -957,7 +953,6 @@ export component Sidebar inherits Rectangle {
                 downloads => { root.downloads(); }
                 shield => { root.shield(); }
                 terminal => { root.terminal(); }
-                toggle => { root.toggle(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
         }
