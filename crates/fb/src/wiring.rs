@@ -5,7 +5,7 @@ use super::*;
 /// The saved window state, applied before the window shows: its size, and outside the e2e its place when
 /// that is still on a monitor (`parse_window_state` drops a place no monitor shows). No file: the window's
 /// own default size.
-fn place_window(app: &AppWindow, profile: &Path, e2e: bool) -> Option<WindowState> {
+pub(crate) fn place_window(app: &AppWindow, profile: &Path, e2e: bool) -> Option<WindowState> {
     let file = profile.join(names::WINDOW_FILE);
     if !file.is_file() {
         if !e2e {
@@ -78,7 +78,7 @@ impl<T> Reapply<T> {
 ///
 /// The same hook steps the sidebar's slide (PR 11) at each frame, as Flare's software path does: while it runs,
 /// the next frame is asked for straight from the OS window, and each present paces it.
-fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
+pub(crate) fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
     use slint::winit_030::EventResult;
     use slint::winit_030::winit::event::WindowEvent;
     let mut reapply = Reapply::new(placed, Instant::now());
@@ -164,7 +164,7 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
 }
 
 /// The window's own buttons and its close.
-fn wire_window(app: &AppWindow) {
+pub(crate) fn wire_window(app: &AppWindow) {
     app.on_page_moved({
         let weak = app.as_weak();
         move || {
@@ -378,7 +378,7 @@ fn wire_tabs(app: &AppWindow) {
 
 /// A key the quick bar's field did not take, from its own window: true when it is one of the app's chords, which then
 /// acts as from the main window's widgets (its own key closes the bar; Ctrl+L, Ctrl+T and the rest close it and act).
-fn window_chord(text: &str, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> bool {
+pub(crate) fn window_chord(text: &str, ctrl: bool, shift: bool, alt: bool, repeat: bool) -> bool {
     let Some(vk) = slint_vk(text, ctrl) else {
         return false;
     };
@@ -852,7 +852,7 @@ fn wire_extensions(app: &AppWindow) {
 }
 
 /// A downloads row's id as the list hands it back (its text: a Slint int is too small for it).
-fn row_id(text: &str) -> Option<i64> {
+pub(crate) fn row_id(text: &str) -> Option<i64> {
     text.parse().ok()
 }
 

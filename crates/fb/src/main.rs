@@ -74,6 +74,7 @@ mod tab_slide;
 mod chip_test;
 mod click_guard;
 mod dock_style;
+mod e2e_ctl;
 mod foot_dock;
 mod foot_dock_glue;
 #[cfg(test)]
@@ -94,6 +95,7 @@ mod shield;
 mod side_slide;
 mod site_icons;
 mod sleep_settings;
+mod startup;
 mod still_blur;
 mod still_cover;
 mod store_page;
@@ -112,6 +114,7 @@ mod tip_window;
 mod toolbar;
 mod toolbar_glue;
 mod window_look;
+mod wiring;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -144,6 +147,12 @@ use slint::Model;
 use crate::args::Args;
 use crate::library::StoreOp;
 use crate::shell::{ExtPlan, MenuItem, RowView, Security, Shell, ShellView, UiAct};
+
+pub(crate) use e2e_ctl::window_snapshot;
+#[cfg(test)]
+use startup::ENGINE_EXIT_LIMIT;
+use startup::{Live, ctrl_held, run};
+pub(crate) use wiring::{place_window, row_id, window_chord, wire_window, wire_winit_events};
 
 slint::include_modules!();
 
@@ -3141,9 +3150,3 @@ mod tests {
         assert_eq!(at((60.0, 6.0, 26.0, 26.0)), (33.0, 40.0));
     }
 }
-
-mod e2e_ctl;
-pub(crate) use e2e_ctl::window_snapshot;
-
-mod startup;
-mod wiring;

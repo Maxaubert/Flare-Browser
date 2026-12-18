@@ -6,13 +6,13 @@ use super::*;
 const PRESTART_AFTER: Duration = Duration::from_millis(1500);
 
 /// What lives as long as the event loop: the timers and the hand-off pipe.
-struct Live {
+pub(crate) struct Live {
     _timers: Vec<slint::Timer>,
-    server: Option<single_instance::PipeServer>,
+    pub(crate) server: Option<single_instance::PipeServer>,
     _session_end: Option<SessionEndWatch>,
 }
 
-fn run(
+pub(crate) fn run(
     args: &Args,
     profile: &Path,
     instance: &single_instance::InstanceNames,
@@ -101,7 +101,7 @@ fn run(
 }
 
 /// How long the quit waits for the engine's processes to end on their own.
-const ENGINE_EXIT_LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const ENGINE_EXIT_LIMIT: Duration = Duration::from_secs(5);
 
 /// At the quit, once the window, the views and the browser environment are gone: waits (up to
 /// [`ENGINE_EXIT_LIMIT`]) for the WebView2 processes to end on their own. The browser writes its cookie store
@@ -253,7 +253,7 @@ fn make_folder_on_worker(folder: std::path::PathBuf) {
 
 /// Ctrl is held down now (the physical key, wherever the keyboard is: the page's process gets the key
 /// messages, so this thread's own key state would be stale).
-fn ctrl_held() -> bool {
+pub(crate) fn ctrl_held() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     // SAFETY: a plain query of the keyboard's state.
     let state = unsafe { GetAsyncKeyState(i32::from(keymap::vk::CONTROL as u16)) };
