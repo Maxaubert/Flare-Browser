@@ -145,7 +145,9 @@ fn a_release_elsewhere_or_a_cancel_changes_nothing() {
                 s.drag_to(-30.0, 300.0);
                 s.drag_release();
             }
-            "cancel" => s.drag_cancel(),
+            "cancel" => {
+                s.drag_cancel();
+            }
             _ => {
                 s.on_key(&Key::new(vk::ESCAPE, false, false, false), false);
             }
@@ -265,9 +267,11 @@ fn a_gap_resizes_the_views_live_escape_restores_and_a_double_click_evens_them() 
     s.on_key(&Key::new(vk::ESCAPE, false, false, false), false);
     assert!(!s.holding());
     assert_eq!((pane(&s, "t3"), pane(&s, "t1")), even);
+    let saved = s.session().splits;
     s.gap_press(0, x, y);
     s.gap_to(x - 60, y);
     s.gap_release();
+    assert_ne!(s.session().splits, saved);
     assert_eq!(pane(&s, "t3").w, even.0.w - 60);
     s.gap_equalize(0);
     assert_eq!((pane(&s, "t3"), pane(&s, "t1")), even);

@@ -1044,6 +1044,25 @@ export component AppWindow inherits Window {
                             border-color: Theme.accent-line();
                             border-radius: root.card ? 11px : 4px;
                         }
+                        // Split view: each gap is dragged to resize, and clicked twice for equal sizes.
+                        for g[i] in root.pane-gaps: TouchArea {
+                            x: (root.page-x - root.page-l + g.x) * 1phx;
+                            y: (root.page-y - root.page-t + g.y) * 1phx;
+                            width: g.w * 1phx;
+                            height: g.h * 1phx;
+                            mouse-cursor: g.row ? MouseCursor.col-resize : MouseCursor.row-resize;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                    root.gap-pressed(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                                    root.gap-released();
+                                } else if (e.kind == PointerEventKind.cancel) {
+                                    root.gap-cancelled();
+                                }
+                            }
+                            moved => { root.gap-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                            double-clicked => { root.gap-doubled(i); }
+                        }
                         // Where the view was: the page area less the resize band (`page-x` and the rest).
                         if root.show-still && root.has-still: Image {
                             x: (root.page-x - root.page-l) * 1phx;
@@ -1273,25 +1292,6 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             clicked => { root.suggest-dismissed(); }
                         }
-                    }
-                    // Split view: each gap is dragged to resize, and clicked twice for equal sizes.
-                    for g[i] in root.pane-gaps: TouchArea {
-                        x: (root.page-x + g.x) * 1phx;
-                        y: (root.page-y + g.y) * 1phx;
-                        width: g.w * 1phx;
-                        height: g.h * 1phx;
-                        mouse-cursor: g.row ? MouseCursor.col-resize : MouseCursor.row-resize;
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                                root.gap-pressed(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
-                                root.gap-released();
-                            } else if (e.kind == PointerEventKind.cancel) {
-                                root.gap-cancelled();
-                            }
-                        }
-                        moved => { root.gap-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
-                        double-clicked => { root.gap-doubled(i); }
                     }
                     // The splitter between the page and a docked terminal.
                     if root.term-docked: Rectangle {

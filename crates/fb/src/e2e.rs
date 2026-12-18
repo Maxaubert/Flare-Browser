@@ -1569,6 +1569,30 @@ mod tests {
     }
 
     #[test]
+    fn the_drag_commands_parse() {
+        for (text, cmd) in [
+            (r#""do":"drag-start","index":2"#, Cmd::DragStart(2)),
+            (r#""do":"drag-to","x":400,"y":8"#, Cmd::DragTo(400, 8)),
+            (r#""do":"drag-drop""#, Cmd::DragDrop),
+            (r#""do":"drag-cancel""#, Cmd::DragCancel),
+            (
+                r#""do":"gap-drag","gap":0,"dx":40"#,
+                Cmd::GapDrag {
+                    gap: 0,
+                    dx: 40,
+                    dy: 0,
+                },
+            ),
+            (r#""do":"gap-double","gap":0"#, Cmd::GapDouble(0)),
+        ] {
+            let parsed = parse_cmd(&format!(r#"{{"id":1,{text}}}"#));
+            assert_eq!(parsed, Some((1, cmd)), "{text}");
+        }
+        let esc = parse_cmd(r#"{"id":1,"do":"key","key":"esc"}"#);
+        assert!(matches!(esc, Some((1, Cmd::Key { .. }))), "{esc:?}");
+    }
+
+    #[test]
     fn the_state_names_the_page_the_view_and_the_park() {
         let page = PageState {
             ready: true,

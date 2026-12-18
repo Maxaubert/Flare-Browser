@@ -38,8 +38,10 @@ impl Shell {
     /// A key the app took, from the page's hook or the window's own handler. `repeat`: an autorepeat of a
     /// key already held.
     pub fn on_key(&mut self, k: &Key, repeat: bool) -> Vec<UiAct> {
-        if k.vk == fb_tabs::keymap::vk::ESCAPE && self.escape_drag() {
-            return Vec::new();
+        if k.vk == fb_tabs::keymap::vk::ESCAPE
+            && let Some(acts) = self.escape_drag()
+        {
+            return acts;
         }
         let Some(chord) = chord_of(k) else {
             return Vec::new();

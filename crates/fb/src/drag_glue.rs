@@ -32,6 +32,8 @@ pub struct DragUi {
     chip: Overlay,
     /// The pointer as last heard (client px).
     pointer: (i32, i32),
+    /// The screen composes in linear light, asked once per drag.
+    linear: Option<bool>,
     /// What the card and the chip were drawn for.
     card_key: Option<(String, String, bool, i32)>,
     card: Option<Art>,
@@ -51,6 +53,7 @@ impl DragUi {
             pane: Overlay::pane(),
             chip: Overlay::chip(),
             pointer: (0, 0),
+            linear: None,
             card_key: None,
             card: None,
             chip_key: None,
@@ -124,7 +127,8 @@ impl Ctl {
     }
 
     pub(crate) fn tab_cancel(&mut self) {
-        self.shell.drag_cancel();
+        let acts = self.shell.drag_cancel();
+        self.apply(acts);
         self.sync();
     }
 
@@ -226,7 +230,12 @@ impl Ctl {
         }
     }
 
-    fn drag_look(&self, app: &AppWindow) -> Look {
+    fn drag_look(&mut self, app: &AppWindow) -> Look {
+        let hwnd = self.hwnd;
+        let linear = *self
+            .drag_ui
+            .linear
+            .get_or_insert_with(|| fb_win::advanced_color::on_for_window(hwnd) == Some(true));
         let theme = app.global::<Theme>();
         let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
         Look {
@@ -238,7 +247,7 @@ impl Ctl {
             } else {
                 theme.get_accent_ink()
             }),
-            linear: fb_win::advanced_color::on_for_window(self.hwnd) == Some(true),
+            linear,
         }
     }
 
@@ -261,6 +270,7 @@ impl Ctl {
                 self.drag_ui.timer.stop();
                 self.drag_ui.card_key = None;
                 self.drag_ui.chip_key = None;
+                self.drag_ui.linear = None;
             }
             return;
         };

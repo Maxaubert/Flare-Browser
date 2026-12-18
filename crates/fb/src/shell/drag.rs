@@ -138,7 +138,7 @@ impl Shell {
     /// change of the front tab; a move gives none.
     pub fn drag_to(&mut self, x: f64, y: f64) {
         if self.drag_stale() {
-            self.drag_cancel();
+            self.drag_drop_carry();
             return;
         }
         if self.drag.carry().is_none() {
@@ -235,7 +235,7 @@ impl Shell {
     /// The press ended: a carried tab lands at its slot, or in the zone shown; anywhere else nothing changes.
     pub fn drag_release(&mut self) -> Vec<UiAct> {
         if self.drag_stale() {
-            self.drag_cancel();
+            self.drag_drop_carry();
             return Vec::new();
         }
         let live = self.dragging_any();
@@ -245,8 +245,7 @@ impl Shell {
             .map(|c| (c.over, c.zone.clone()))
             .unwrap_or_default();
         if live && (over == Over::Elsewhere || (over == Over::Page && zone.is_none())) {
-            self.drag_cancel();
-            return vec![self.keys_to_front()];
+            return self.drag_cancel();
         }
         self.carried = None;
         let Release::Drop { id, slot } = self.drag.release() else {
@@ -265,13 +264,23 @@ impl Shell {
 
     /// Escape, a right click or a lost grab (audit 2026-12-07, finding 20): nothing moves, the carry ends and the tab
     /// in front before the press comes back.
-    pub fn drag_cancel(&mut self) {
+    pub fn drag_cancel(&mut self) -> Vec<UiAct> {
         let live = self.dragging_any();
         self.drag.cancel();
         let earlier = self.carried.take().and_then(|c| c.earlier);
-        if let Some(e) = earlier.filter(|_| live) {
-            self.front_for_drag(&e);
+        match earlier.filter(|_| live) {
+            Some(e) => {
+                self.front_for_drag(&e);
+                vec![self.keys_to_front()]
+            }
+            None => Vec::new(),
         }
+    }
+
+    /// Ends the carry and nothing else.
+    fn drag_drop_carry(&mut self) {
+        self.drag.cancel();
+        self.carried = None;
     }
 
     /// A pinned tab stays pinned in its block: the answer is a new tab at the same address. Any other tab is itself.
@@ -302,6 +311,11 @@ impl Shell {
             };
             let blank = self.new_tab(START_PAGE, Place::End, false);
             (added, blank, Spot::Beside(opposite(side)))
+        } else if zone.kind == Kind::Replace && self.tabs.split_of(&zone.target).is_none() {
+            // A lone tab too small to split: the dragged one is shown instead.
+            let acts = self.pick(&added);
+            self.switch = None;
+            return acts;
         } else {
             let target = self.unpinned(&zone.target);
             let spot = match zone.kind {
@@ -318,11 +332,7 @@ impl Shell {
         };
         let (area, limits) = (self.split_area(), self.split_limits());
         let done = if zone.kind == Kind::Replace {
-            match self.tabs.split_of(&target) {
-                Some(_) => self.tabs.split_replace(&target, &added),
-                // A lone tab too small to split: the dragged one is shown instead.
-                None => Ok(()),
-            }
+            self.tabs.split_replace(&target, &added)
         } else {
             self.tabs.split_add(&target, &added, spot, area, limits)
         };
@@ -417,6 +427,10 @@ impl Shell {
     /// client pixels).
     pub fn gap_press(&mut self, i: usize, x: i32, y: i32) {
         self.gap_drag = None;
+        // An overlay over the page area takes the press itself.
+        if self.overlay_open() {
+            return;
+        }
         let Some(tab) = self.active().map(str::to_string) else {
             return;
         };
@@ -506,16 +520,15 @@ impl Shell {
         }
     }
 
-    /// Escape while a tab or a gap is held. True when it cancelled a drag.
-    pub(super) fn escape_drag(&mut self) -> bool {
+    /// Escape while a tab or a gap is held. The acts when it cancelled a drag.
+    pub(super) fn escape_drag(&mut self) -> Option<Vec<UiAct>> {
         if self.gap_drag.is_some() {
             self.gap_cancel();
-            return true;
+            return Some(Vec::new());
         }
         if self.dragging_any() {
-            self.drag_cancel();
-            return true;
+            return Some(self.drag_cancel());
         }
-        false
+        None
     }
 }
