@@ -19,6 +19,11 @@
 //! row or column in millionths. A build from before reads the file and drops the key at its next save. Nothing in
 //! `splits` can make the file unusable: a bad part of it is left out (`read_splits`).
 //!
+//! Version 2 (several windows) holds `windows`, each with its `tabs`, `active`, `sidebar`, `splits` and `place`
+//! (`width`, `height`, `x`, `y`, `maximised`, `scale`), and `front`, the window used last. `closed` is one list
+//! for the app. The top-level `tabs`, `active`, `sidebar` and `splits` repeat the front window (without icons), so
+//! a version 1 build opens that window.
+//!
 //! A file with no `version` is version 0, the first draft: `tabs` was a list of plain addresses (or of
 //! objects with a `url` only) and `active` the place of the tab in front. It is read and migrated.
 //!
@@ -37,7 +42,13 @@ use crate::sidebar::SidebarMode;
 use crate::split::{Axis, MAX_PANES, Node, Part, WHOLE};
 
 /// The layout this build writes.
-pub const SESSION_VERSION: u64 = 1;
+pub const SESSION_VERSION: u64 = 2;
+/// Most windows a saved session keeps.
+pub const MAX_WINDOWS: usize = 32;
+/// The most `session.json` may hold: 500 tabs of the longest address and title and 25 closed ones fit several
+/// times over. A larger file is damage and is never read; a session that would be larger is written without
+/// its icons.
+pub const SESSION_FILE_MAX: u64 = 8 * 1024 * 1024;
 /// Most tabs a saved session keeps: a sanity cap on a damaged or hand-edited file.
 pub const MAX_TABS: usize = 500;
 /// Most closed tabs kept for Ctrl+Shift+T (plan, PR 4).
@@ -104,7 +115,29 @@ pub struct ClosedTab {
     pub index: usize,
 }
 
-/// The whole saved session.
+/// Where a window stood: its normal size (logical px), place (device px) and whether it was maximised.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowPlace {
+    pub width: i32,
+    pub height: i32,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub maximised: bool,
+    /// The window's scale in percent.
+    pub scale_pct: u32,
+}
+
+/// One window of the session beside the front one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedWindow {
+    pub tabs: Vec<SavedTab>,
+    pub active: usize,
+    pub sidebar: SidebarMode,
+    pub splits: Vec<Node<usize>>,
+    pub place: Option<WindowPlace>,
+}
+
+/// The whole saved session: the front window's fields, what is app-wide, and the other windows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Session {
     /// In sidebar order, pinned tabs first.
@@ -116,6 +149,10 @@ pub struct Session {
     pub closed: Vec<ClosedTab>,
     /// The split views, each tab named by its place in `tabs`.
     pub splits: Vec<Node<usize>>,
+    /// Where the front window stood.
+    pub place: Option<WindowPlace>,
+    /// The other windows.
+    pub others: Vec<SavedWindow>,
 }
 
 /// A session read from a file, and the version the file had.
@@ -225,8 +262,9 @@ pub fn parse_session(raw: &str) -> Result<Loaded, String> {
     };
     let session = match version {
         0 => migrate_v0(&o)?,
-        // Version 1, and any newer one: a newer build may add keys, never change these (read what is known).
-        _ => read_v1(&o)?,
+        1 => read_v1(&o)?,
+        // Version 2, and any newer one: a newer build may add keys, never change these (read what is known).
+        _ => read_v2(&o)?,
     };
     Ok(Loaded { session, version })
 }
@@ -369,6 +407,84 @@ fn read_v1(o: &Map<String, Value>) -> Result<Session, String> {
         Some("collapsed") => SidebarMode::Collapsed,
         _ => SidebarMode::Expanded,
     };
+    Ok(Session {
+        tabs,
+        active,
+        sidebar,
+        closed: read_closed(o),
+        splits,
+        ..Session::default()
+    })
+}
+
+fn read_place(v: Option<&Value>) -> Option<WindowPlace> {
+    let o = v?.as_object()?;
+    let int = |k: &str| {
+        o.get(k)
+            .and_then(Value::as_i64)
+            .and_then(|n| i32::try_from(n).ok())
+    };
+    Some(WindowPlace {
+        width: int("width").filter(|&n| n > 0)?,
+        height: int("height").filter(|&n| n > 0)?,
+        x: int("x"),
+        y: int("y"),
+        maximised: o.get("maximised").and_then(Value::as_bool) == Some(true),
+        scale_pct: int("scale")
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| (50..=400).contains(n))
+            .unwrap_or(100),
+    })
+}
+
+/// One entry of `windows`. None: not shaped right, or no tab of it can be used.
+fn read_window(v: &Value) -> Option<SavedWindow> {
+    let o = v.as_object()?;
+    let w = read_v1(o).ok()?;
+    (!w.tabs.is_empty()).then_some(SavedWindow {
+        tabs: w.tabs,
+        active: w.active,
+        sidebar: w.sidebar,
+        splits: w.splits,
+        place: read_place(o.get("place")),
+    })
+}
+
+/// Version 2: the windows of `windows`, the front one in the session's own fields. A bad window is left out
+/// alone; with no usable window the top level is read as version 1.
+fn read_v2(o: &Map<String, Value>) -> Result<Session, String> {
+    let list = o
+        .get("windows")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let front = o
+        .get("front")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0);
+    let mut windows: Vec<(usize, SavedWindow)> = list
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| read_window(v).map(|w| (i, w)))
+        .collect();
+    if windows.is_empty() {
+        return read_v1(o);
+    }
+    let at = windows.iter().position(|(i, _)| *i == front).unwrap_or(0);
+    let first = windows.remove(at).1;
+    windows.truncate(MAX_WINDOWS - 1);
+    Ok(Session {
+        tabs: first.tabs,
+        active: first.active,
+        sidebar: first.sidebar,
+        splits: first.splits,
+        place: first.place,
+        others: windows.into_iter().map(|(_, w)| w).collect(),
+        closed: read_closed(o),
+    })
+}
+
+fn read_closed(o: &Map<String, Value>) -> Vec<ClosedTab> {
     let mut closed: Vec<ClosedTab> = o
         .get("closed")
         .and_then(Value::as_array)
@@ -377,13 +493,7 @@ fn read_v1(o: &Map<String, Value>) -> Result<Session, String> {
     if closed.len() > MAX_CLOSED {
         closed.drain(..closed.len() - MAX_CLOSED);
     }
-    Ok(Session {
-        tabs,
-        active,
-        sidebar,
-        closed,
-        splits,
-    })
+    closed
 }
 
 fn tab_json(t: &SavedTab) -> Value {
@@ -409,8 +519,35 @@ fn open_tab_json(t: &SavedTab) -> Value {
     v
 }
 
-/// The text of `session.json` for `s` (always the newest layout).
-pub fn session_json(s: &Session) -> String {
+/// One window's keys, written into `v`.
+fn window_json(
+    v: &mut Value,
+    (tabs, active, sidebar, splits): (&[SavedTab], usize, SidebarMode, &[Node<usize>]),
+    tab: fn(&SavedTab) -> Value,
+) {
+    v["tabs"] = tabs.iter().map(tab).collect();
+    v["active"] = json!(active);
+    v["sidebar"] = json!(sidebar.word());
+    if !splits.is_empty() {
+        v["splits"] = splits.iter().map(split_json).collect();
+    }
+}
+
+fn place_json(p: &WindowPlace) -> Value {
+    let mut v = json!({
+        "width": p.width,
+        "height": p.height,
+        "maximised": p.maximised,
+        "scale": p.scale_pct,
+    });
+    if let (Some(x), Some(y)) = (p.x, p.y) {
+        v["x"] = json!(x);
+        v["y"] = json!(y);
+    }
+    v
+}
+
+fn render(s: &Session, open: fn(&SavedTab) -> Value) -> String {
     let closed: Vec<Value> = s
         .closed
         .iter()
@@ -420,17 +557,41 @@ pub fn session_json(s: &Session) -> String {
             v
         })
         .collect();
+    let front = (&s.tabs[..], s.active, s.sidebar, &s.splits[..]);
+    let others = s
+        .others
+        .iter()
+        .map(|w| ((&w.tabs[..], w.active, w.sidebar, &w.splits[..]), w.place));
+    let windows: Vec<Value> = std::iter::once((front, s.place))
+        .chain(others)
+        .map(|(w, place)| {
+            let mut v = json!({});
+            window_json(&mut v, w, open);
+            if let Some(p) = place {
+                v["place"] = place_json(&p);
+            }
+            v
+        })
+        .collect();
     let mut v = json!({
         "version": SESSION_VERSION,
-        "tabs": s.tabs.iter().map(open_tab_json).collect::<Vec<_>>(),
-        "active": s.active,
-        "sidebar": s.sidebar.word(),
         "closed": closed,
+        "windows": windows,
+        "front": 0,
     });
-    if !s.splits.is_empty() {
-        v["splits"] = s.splits.iter().map(split_json).collect();
-    }
+    // The front window again, for a version 1 build.
+    window_json(&mut v, front, tab_json);
     v.to_string()
+}
+
+/// The text of `session.json` for `s` (always the newest layout). Without the icons when with them it would be
+/// more than [`SESSION_FILE_MAX`] (a file that large is never read back).
+pub fn session_json(s: &Session) -> String {
+    let text = render(s, open_tab_json);
+    if text.len() as u64 <= SESSION_FILE_MAX {
+        return text;
+    }
+    render(s, tab_json)
 }
 
 /// Adds a closed tab to the list, keeping the newest [`MAX_CLOSED`].
@@ -467,7 +628,7 @@ mod tests {
                 tab: tab("https://c.example/", "C", false),
                 index: 2,
             }],
-            splits: Vec::new(),
+            ..Session::default()
         }
     }
 
@@ -581,10 +742,11 @@ mod tests {
                 sidebar: SidebarMode::Expanded,
                 closed: Vec::new(),
                 splits: Vec::new(),
+                ..Session::default()
             }
         );
         // Written again, it is the newest layout.
-        assert!(session_json(&l.session).starts_with("{\"version\":1,"));
+        assert!(session_json(&l.session).contains("\"version\":2"));
     }
 
     #[test]
@@ -698,7 +860,7 @@ mod tests {
         let mut s = sample();
         s.tabs[1].awake = true;
         let text = session_json(&s);
-        assert_eq!(text.matches("\"awake\"").count(), 1);
+        assert_eq!(text.matches("\"awake\"").count(), 2, "in the window and in the older builds' copy");
         assert_eq!(parse_session(&text).unwrap().session, s);
         // A file from before (no `awake`) reads as awake off.
         let old =
@@ -761,7 +923,7 @@ mod tests {
             ],
         )];
         let text = session_json(&s);
-        assert!(text.contains("\"version\":1"));
+        assert!(text.contains("\"version\":2"));
         assert_eq!(parse_session(&text).unwrap().session, s);
     }
 
@@ -837,5 +999,93 @@ mod tests {
     fn an_old_layout_has_no_splits() {
         let raw = r#"{"tabs":["https://a/","https://b/"],"splits":[{"axis":"row","panes":[{"tab":0},{"tab":1}]}]}"#;
         assert!(parse_session(raw).unwrap().session.splits.is_empty());
+    }
+
+    fn two_windows() -> Session {
+        let mut s = sample();
+        s.place = Some(WindowPlace {
+            width: 900,
+            height: 700,
+            x: Some(-20),
+            y: Some(30),
+            maximised: false,
+            scale_pct: 150,
+        });
+        s.others = vec![SavedWindow {
+            tabs: vec![
+                tab("https://w2.example/", "Second", false),
+                tab("https://w3.example/", "Third", false),
+            ],
+            active: 1,
+            sidebar: SidebarMode::Expanded,
+            splits: Vec::new(),
+            place: None,
+        }];
+        s
+    }
+
+    #[test]
+    fn several_windows_round_trip_and_a_version_1_reader_gets_the_front_one() {
+        let s = two_windows();
+        let text = session_json(&s);
+        let back = parse_session(&text).unwrap();
+        assert_eq!(back.version, 2);
+        assert_eq!(back.session, s);
+        // What an older build reads: the top level.
+        let Value::Object(o) = serde_json::from_str(&text).unwrap() else {
+            panic!("an object");
+        };
+        let old = read_v1(&o).unwrap();
+        assert_eq!(old.tabs, s.tabs);
+        assert_eq!((old.active, old.sidebar), (s.active, s.sidebar));
+        assert_eq!(old.closed, s.closed);
+    }
+
+    #[test]
+    fn a_version_1_file_is_one_window() {
+        let raw = r#"{"version":1,"tabs":[{"url":"https://a/"},{"url":"https://b/"}],"active":1,
+            "sidebar":"collapsed","closed":[{"url":"https://c/","index":0}]}"#;
+        let s = parse_session(raw).unwrap().session;
+        assert_eq!((s.tabs.len(), s.active, s.closed.len()), (2, 1, 1));
+        assert!(s.others.is_empty() && s.place.is_none());
+        let back = parse_session(&session_json(&s)).unwrap().session;
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn a_bad_window_is_left_out_alone_and_a_bad_list_falls_back_to_the_top() {
+        let raw = r#"{"version":2,"tabs":["https://top/"],"front":2,"windows":[
+            5, {"tabs":"x"}, {"tabs":["https://f/"],"place":{"width":-1,"height":2}},
+            {"tabs":[]}, {"tabs":["https://o/"]}]}"#;
+        let s = parse_session(raw).unwrap().session;
+        assert_eq!(s.tabs[0].url, "https://f/");
+        assert_eq!(s.place, None);
+        assert_eq!(s.others.len(), 1);
+        assert_eq!(s.others[0].tabs[0].url, "https://o/");
+        for windows in ["7", "[]", "[1,2]"] {
+            let raw = format!(r#"{{"version":2,"tabs":["https://top/"],"windows":{windows}}}"#);
+            let s = parse_session(&raw).unwrap().session;
+            assert_eq!(s.tabs[0].url, "https://top/", "{windows}");
+        }
+    }
+
+    #[test]
+    fn a_session_too_big_with_icons_is_written_without_them() {
+        let mut t = tab("https://a.example/", "A", false);
+        t.icon = Some(png(ICON_MAX));
+        t.icon_url = "https://a.example/f.png".into();
+        let s = Session {
+            tabs: vec![t.clone(); MAX_TABS],
+            others: vec![SavedWindow {
+                tabs: vec![t; MAX_TABS],
+                ..SavedWindow::default()
+            }],
+            ..Session::default()
+        };
+        let text = session_json(&s);
+        assert!(text.len() as u64 <= SESSION_FILE_MAX);
+        let back = parse_session(&text).unwrap().session;
+        assert_eq!(back.tabs.len(), MAX_TABS);
+        assert_eq!(back.others[0].tabs.len(), MAX_TABS);
     }
 }
