@@ -7330,6 +7330,56 @@ mod tests {
         assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::History));
     }
 
+    /// Max, 2026-12-18: no list of pages or bookmarks may show on Ctrl+T, not even when the store answers late.
+    #[test]
+    fn ctrl_t_shows_no_list_from_any_tab_and_a_late_answer_opens_none() {
+        for web_ntp in [false, true] {
+            let (mut s, _fake, seen) = records();
+            if web_ntp {
+                s.serve_ntp(Path::new("C:/profile/ntp"));
+            }
+            s.open("http://127.0.0.1:1/a", rect(800));
+            drain(&mut s, &seen);
+            let old = |s: &mut Shell, token| {
+                s.on_store(
+                    token,
+                    fb_store::Answer::History(vec![fb_store::HistoryEntry {
+                        url: "http://127.0.0.1:1/old".into(),
+                        title: "old".into(),
+                        visits: 1,
+                        last_visit: 1,
+                    }]),
+                );
+            };
+            // From a web page, then from the new tab it made, then from Settings.
+            for from in ["web page", "new tab", "settings"] {
+                if from == "settings" {
+                    s.toggle_settings();
+                    drain(&mut s, &seen);
+                }
+                assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+                assert!(s.records().suggestions.is_empty(), "{from}");
+                drain(&mut s, &seen);
+                assert!(s.records().suggestions.is_empty(), "{from}, drained");
+            }
+            // The centered bar's recent pages are still on their way when Ctrl+T comes: they open nothing.
+            s.take_store_ops();
+            s.open_omni();
+            let (token, _) = last_read(&mut s);
+            s.on_key(&ctrl(vk::T), false);
+            old(&mut s, token);
+            drain(&mut s, &seen);
+            assert!(s.records().suggestions.is_empty(), "late answer");
+            // The same with the list already up.
+            s.open_omni();
+            let (token, _) = last_read(&mut s);
+            old(&mut s, token);
+            assert!(!s.records().suggestions.is_empty());
+            s.on_key(&ctrl(vk::T), false);
+            assert!(s.records().suggestions.is_empty(), "list up");
+        }
+    }
+
     #[test]
     fn open_makes_one_visible_view_at_the_page_area() {
         let (mut s, fake, seen) = shell();
