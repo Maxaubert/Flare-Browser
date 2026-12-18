@@ -17,9 +17,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - The quit (`fb/src/quit.rs`): call `quit::ask`, never `slint::quit_event_loop` alone, and only after every file is
   written. winit's hidden window is guarded against `WM_CLOSE` (`fb_win::loop_window`): destroyed, every wake-up of the
   loop is lost silently. e2e `quit-close-window`, `quit-close-all-windows`, `quit-no-wake`.
-- Split view (in progress): `fb-tabs/src/split.rs` is the layout tree (boxes, limits, resize), `TabModel` holds the
-  splits (never pinned, members adjacent in the list) and `session.json` may hold `splits`. The window does not use
-  them yet: `Shell::session` writes none and `Shell::restore` does not read them.
+- Split view (step 1: from the tab menu; drag and gap resize are step 2): `fb-tabs/src/split.rs` is the layout tree,
+  `TabModel` holds the splits (never pinned, members adjacent), `shell/split.rs` the visible panes, `split_glue.rs` the
+  boxes and the composed still. `active()` is the FOCUSED pane; ask `is_visible` for "on screen" (never
+  `active() == id` for that). e2e `split-*`; spec section 7.
 - `crates/fb-store`: `browser.db` (SQLite, WAL, `user_version` migrations): history, bookmarks (folders one level
   deep), suggestion ranking. `Db` is its own thread: every read and write goes through it, the UI never waits.
   New tables go as a new entry at the end of `schema::MIGRATIONS`, never an edit of a shipped one. A quit closes

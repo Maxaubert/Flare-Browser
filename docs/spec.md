@@ -239,6 +239,15 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   they are not kept for Ctrl+Shift+T. The ad blocking section is about the web tab used last; its site switch reloads
   that tab behind. An extension's toolbar popup does not open while a page tab is in front. Menus, popovers,
   dialogs, the find bar, the centered bar (Ctrl+L) and the quick message bar (Ctrl+Space) stay overlays.
+- Split view (step 1, 2026-12-18): the tab menu's "Split with current tab" puts that tab right of the focused pane
+  (up to 4 panes, none under 200 x 150 logical px; else the row is not offered; pinned tabs are never in a split),
+  "Remove from split" and "Separate all" undo it. 8 px between panes, a 2 px accent ring around the focused one
+  (darker accent ink on a light ground), and in the sidebar one shared ground with a thin bar at its left. The focused
+  pane is the front tab for everything (address bar, find, permissions, the helper, extensions). Visible panes never
+  sleep and are stilled and hidden together. History, Downloads and Settings tabs may be panes; an address typed there
+  gives the pane to the web tab. Full screen gives one pane the page area. A window too small for every pane shows the
+  focused one alone and keeps the split. Splits are saved and restored. Dragging tabs into a split and resizing the
+  gaps are step 2.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
 - Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.
