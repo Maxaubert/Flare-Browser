@@ -313,7 +313,12 @@ fn draw_lines(art: &mut Art, lines: &[Line]) {
                 GdiFlush();
                 // GDI leaves the alpha byte at 0 where it wrote: the alpha stays what it was.
                 let drawn = std::slice::from_raw_parts(bits, art.px.len());
-                let pairs = art.px.as_chunks_mut::<4>().0.iter_mut().zip(drawn.as_chunks::<4>().0);
+                let pairs = art
+                    .px
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(drawn.as_chunks::<4>().0);
                 for (to, from) in pairs {
                     to[..3].copy_from_slice(&from[..3]);
                 }
@@ -444,7 +449,11 @@ pub fn chip_art(title: &str, icon: Option<&Rgba>, look: &Look, scale: f32) -> Ar
         radius: h as f32 / 2.0,
         fill: (look.panel, 1.0),
         line: (scale.max(1.0), look.ink, 0.18),
-        shadow: (6.0 * scale, 14.0 * scale, if look.linear { 0.3 } else { 0.5 }),
+        shadow: (
+            6.0 * scale,
+            14.0 * scale,
+            if look.linear { 0.3 } else { 0.5 },
+        ),
     }
     .draw(&mut art);
     draw_lines(
@@ -631,12 +640,7 @@ mod tests {
         let owner =
             layered::create_overlay(CHIP_CLASS, 0, (-32000, -32000, 4, 4)).expect("an owner");
         let art = chip_art("x", None, &LOOK, 1.0);
-        o.show(
-            owner as isize,
-            (10, 10, 20, 20),
-            chip_margin(1.0),
-            &art,
-        );
+        o.show(owner as isize, (10, 10, 20, 20), chip_margin(1.0), &art);
         let f = o.facts();
         assert_eq!(
             (&f["visible"], &f["click_through"]),

@@ -4,6 +4,7 @@ use fb_web::fake::{Call, FakeWeb};
 use std::sync::{Arc, Mutex};
 
 mod air;
+mod drag;
 mod events;
 mod ext;
 mod keys;

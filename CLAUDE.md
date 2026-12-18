@@ -124,6 +124,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   slot and shrinks, an opening row's slot grows, neighbours slide aside, a release settles with the pointer's speed, a pin flies
   as a ghost along an arc and bumps. `Ctl::sync_tab_motion` feeds it and sets `TabRow.offset/unborn/bump`, `ghosts`, `tab-tail`;
   frames from the `RedrawRequested` hook plus a 16 ms timer. Off under `--e2e` and `Motion.reduce` (plain rows).
+- Split view: the tree `fb-tabs/src/split.rs`, the drag's zones `drag_zone.rs` (the preview box is always the drop's own
+  `joined` and `panes`, never a second geometry), `shell/split.rs`, `shell/drag.rs`, `drag_glue.rs` (the 16 ms timer
+  reads the real mouse, never under `--e2e`; e2e `drag-start`, `drag-to`, `drag-drop`), `drag_overlay.rs` (preview and
+  chip, layered click-through windows). e2e `split-*`, `drag-*`.
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan: `docs/arch-split-plan.md` (`main.rs` and `shell/` done; `url.rs`

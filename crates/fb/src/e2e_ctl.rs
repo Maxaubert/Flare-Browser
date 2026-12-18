@@ -637,7 +637,10 @@ impl Ctl {
             Cmd::DragDrop => self.tab_release(),
             Cmd::DragCancel => self.tab_cancel(),
             Cmd::GapDrag { gap, dx, dy } => {
-                if let Some((r, _)) = self.shell.split_shown().and_then(|s| s.gaps.get(gap).copied())
+                if let Some((r, _)) = self
+                    .shell
+                    .split_shown()
+                    .and_then(|s| s.gaps.get(gap).copied())
                 {
                     let area = self.shell.bounds();
                     let (x, y) = (area.x + r.x + r.w / 2, area.y + r.y + r.h / 2);

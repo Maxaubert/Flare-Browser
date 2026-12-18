@@ -10,6 +10,11 @@
 //! - `split-sleep`: a visible pane never sleeps, also not by "Sleep now"; the tab behind does.
 //! - `split-pages`: the history page is a pane, a click in it focuses it, and an address typed there gives its
 //!   pane to the new web tab.
+//! - `drag-split-4-sides`, `drag-split-nested`, `drag-split-full`: a tab held and carried over the page shows the
+//!   preview, and the drop makes the pane at that box; past four panes it replaces.
+//! - `drag-cancel`, `drag-reorder-unchanged`: a cancel, Escape or a release over the top row changes nothing; over
+//!   the sidebar the drag reorders as before.
+//! - `split-resize`: a dragged gap resizes the views, a double click makes them equal.
 
 use std::ffi::OsString;
 use std::time::Duration;
@@ -254,5 +259,243 @@ pub fn pages(ctx: &Ctx) -> Result<(), String> {
         "the history tab is gone and both panes are web pages",
         &s,
     )?;
+    run.quit()
+}
+
+// ---- the drag (step 2). The hook's `drag-*` commands go the way of the row's own events; the 16 ms timer that reads
+// the real mouse never runs under --e2e. ----
+
+/// The point at shares of the page area (client pixels).
+fn at(s: &Value, fx: f64, fy: f64) -> (i64, i64) {
+    inside(&s["ui"]["page_rect"], fx, fy)
+}
+
+fn inside(area: &Value, fx: f64, fy: f64) -> (i64, i64) {
+    let n = |i: usize| area[i].as_i64().unwrap_or(0) as f64;
+    ((n(0) + n(2) * fx) as i64, (n(1) + n(3) * fy) as i64)
+}
+
+/// Holds the row of `id`.
+fn hold(run: &mut Run, s: &Value, id: &str) -> Result<(), String> {
+    let index = ids(s)
+        .iter()
+        .position(|t| t == id)
+        .ok_or_else(|| format!("no tab {id}"))?;
+    run.cmd(json!({"do": "drag-start", "index": index}))?;
+    Ok(())
+}
+
+fn carry_to(run: &mut Run, (x, y): (i64, i64)) -> Result<Value, String> {
+    run.cmd(json!({"do": "drag-to", "x": x, "y": y}))
+}
+
+/// Waits for the preview and its chip: shown, click-through, and of the kind `kind`.
+fn preview(run: &mut Run, kind: &str) -> Result<Value, String> {
+    run.wait_for(&format!("the preview {kind}"), WAIT, |s| {
+        let d = &s["drag"];
+        d["kind"] == kind
+            && d["preview"]["visible"] == true
+            && d["preview"]["click_through"] == true
+            && d["preview"]["box"] == d["box"]
+            && d["chip"]["visible"] == true
+    })
+}
+
+fn pane_box(s: &Value, id: &str) -> Value {
+    panes(s)
+        .into_iter()
+        .find(|p| p["id"] == id)
+        .map_or(Value::Null, |p| p["box"].clone())
+}
+
+/// Lets go and waits for `id` in front in its pane, at the box the preview showed.
+fn drop_in(run: &mut Run, s: &Value, id: &str, count: usize) -> Result<Value, String> {
+    let shown = s["drag"]["box"].clone();
+    run.cmd(json!({"do": "drag-drop"}))?;
+    run.wait_for(&format!("{id} dropped where previewed"), WAIT, |s| {
+        panes(s).len() == count
+            && active(s) == id
+            && pane_box(s, id) == shown
+            && placed(s)
+            && s["drag"]["preview"]["visible"] != true
+            && s["drag"]["chip"]["visible"] != true
+    })
+}
+
+/// Pages a, b and c (t1, t2, t3), c in front.
+fn three_pages(ctx: &Ctx) -> Result<(Run, Value), String> {
+    let mut run = start(ctx, "/page-a", A)?;
+    open_tab(&mut run, ctx, "/page-b", B)?;
+    let s = open_tab(&mut run, ctx, "/page-c", C)?;
+    Ok((run, s))
+}
+
+pub fn drag_sides(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, mut s) = three_pages(ctx)?;
+    for (fx, fy, kind) in [
+        (0.1, 0.5, "Beside(Left)"),
+        (0.9, 0.5, "Beside(Right)"),
+        (0.5, 0.1, "Beside(Top)"),
+        (0.5, 0.9, "Beside(Bottom)"),
+    ] {
+        hold(&mut run, &s, "t1")?;
+        let p = at(&s, fx, fy);
+        carry_to(&mut run, p)?;
+        let held = preview(&mut run, kind)?;
+        check(
+            active(&held) == "t3" && held["split"].is_null() && visible(&held) == ["t3"],
+            "the tab that was in front shows, live, under the preview",
+            &held,
+        )?;
+        let done = drop_in(&mut run, &held, "t1", 2)?;
+        check_park(&done)?;
+        menu(&mut run, &done, "t1", SEPARATE)?;
+        let index = ids(&done).iter().position(|t| t == "t3");
+        run.cmd(json!({"do": "pick", "index": index}))?;
+        s = run.wait_for("page c alone again", WAIT, |s| alone(s, "t3"))?;
+    }
+    run.quit()
+}
+
+pub fn drag_nested(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, s) = three_pages(ctx)?;
+    hold(&mut run, &s, "t1")?;
+    carry_to(&mut run, at(&s, 0.9, 0.5))?;
+    let held = preview(&mut run, "Beside(Right)")?;
+    let s = drop_in(&mut run, &held, "t1", 2)?;
+    // b below a, in the right half.
+    hold(&mut run, &s, "t2")?;
+    carry_to(&mut run, at(&s, 0.75, 0.5))?;
+    let s = run.wait_for("the split under the carry", WAIT, |s| panes(s).len() == 2)?;
+    carry_to(&mut run, inside(&pane_box(&s, "t1"), 0.5, 0.85))?;
+    let held = preview(&mut run, "Beside(Bottom)")?;
+    let s = drop_in(&mut run, &held, "t2", 3)?;
+    let (a, b) = (pane_box(&s, "t1"), pane_box(&s, "t2"));
+    check(
+        a[0] == b[0] && a[2] == b[2] && b[1].as_i64() > a[1].as_i64(),
+        &format!("b is under a in one column ({a} and {b})"),
+        &s,
+    )?;
+    run.quit()
+}
+
+pub fn drag_full(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, _) = three_pages(ctx)?;
+    open_tab(&mut run, ctx, "/page-a", A)?;
+    let s = open_tab(&mut run, ctx, "/page-b", B)?;
+    // t4 in front; t1 to its right, then one under each: four panes, and t5 behind.
+    let index = ids(&s).iter().position(|t| t == "t4");
+    run.cmd(json!({"do": "pick", "index": index}))?;
+    let s = run.wait_for("t4 in front", WAIT, |s| alone(s, "t4"))?;
+    hold(&mut run, &s, "t1")?;
+    carry_to(&mut run, at(&s, 0.9, 0.5))?;
+    let held = preview(&mut run, "Beside(Right)")?;
+    let mut s = drop_in(&mut run, &held, "t1", 2)?;
+    for (tab, target, count) in [("t2", "t1", 3), ("t3", "t4", 4)] {
+        hold(&mut run, &s, tab)?;
+        carry_to(&mut run, at(&s, 0.3, 0.5))?;
+        let under = run.wait_for("the split under the carry", WAIT, |s| {
+            panes(s).len() == count - 1
+        })?;
+        carry_to(&mut run, inside(&pane_box(&under, target), 0.5, 0.85))?;
+        let held = preview(&mut run, "Beside(Bottom)")?;
+        s = drop_in(&mut run, &held, tab, count)?;
+    }
+    let fifth = ids(&s)
+        .into_iter()
+        .find(|t| !["t1", "t2", "t3", "t4"].contains(&t.as_str()))
+        .ok_or("no fifth tab")?;
+    let target = pane_box(&s, "t1");
+    hold(&mut run, &s, &fifth)?;
+    carry_to(&mut run, at(&s, 0.3, 0.5))?;
+    run.wait_for("the four panes under the carry", WAIT, |s| {
+        panes(s).len() == 4
+    })?;
+    carry_to(&mut run, inside(&target, 0.5, 0.5))?;
+    let held = preview(&mut run, "Replace")?;
+    check(
+        held["drag"]["box"] == target,
+        "the whole pane is covered",
+        &held,
+    )?;
+    let s = drop_in(&mut run, &held, &fifth, 4)?;
+    check(
+        pane_box(&s, "t1").is_null() && !shown(&s, "t1") && ids(&s).contains(&"t1".to_string()),
+        "the replaced tab left the split and stayed in the sidebar",
+        &s,
+    )?;
+    run.quit()
+}
+
+pub fn drag_cancel(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, s) = three_pages(ctx)?;
+    for end in ["cancel", "escape", "top row"] {
+        hold(&mut run, &s, "t1")?;
+        carry_to(&mut run, at(&s, 0.9, 0.5))?;
+        preview(&mut run, "Beside(Right)")?;
+        match end {
+            "cancel" => run.cmd(json!({"do": "drag-cancel"}))?,
+            "escape" => run.cmd(json!({"do": "key", "key": "esc"}))?,
+            _ => {
+                let (x, _) = at(&s, 0.5, 0.5);
+                carry_to(&mut run, (x, 8))?;
+                run.cmd(json!({"do": "drag-drop"}))?
+            }
+        };
+        let after = run.wait_for(&format!("nothing changed ({end})"), WAIT, |s| {
+            alone(s, "t3")
+                && s["drag"]["held"] == false
+                && s["drag"]["preview"]["visible"] != true
+                && s["drag"]["chip"]["visible"] != true
+        })?;
+        check(
+            ids(&after) == ["t1", "t2", "t3"],
+            "the rows are as before",
+            &after,
+        )?;
+    }
+    run.quit()
+}
+
+pub fn drag_reorder(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, s) = three_pages(ctx)?;
+    hold(&mut run, &s, "t1")?;
+    carry_to(&mut run, at(&s, 0.5, 0.5))?;
+    // Back over the sidebar, below the last row: a reorder, as ever.
+    let (_, low) = at(&s, 0.5, 0.95);
+    let left = s["ui"]["page_rect"][0].as_i64().unwrap_or(0) / 2;
+    carry_to(&mut run, (left, low))?;
+    run.wait_for("the row carried again, no preview", WAIT, |s| {
+        s["drag"]["over"] == "sidebar"
+            && active(s) == "t1"
+            && s["drag"]["preview"]["visible"] != true
+    })?;
+    run.cmd(json!({"do": "drag-drop"}))?;
+    let s = run.wait_for("t1 last", WAIT, |s| ids(s) == ["t2", "t3", "t1"])?;
+    check(
+        alone(&s, "t1"),
+        "no split, and the dragged tab stays in front",
+        &s,
+    )?;
+    run.quit()
+}
+
+pub fn resize(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, s) = split(ctx)?;
+    let width = |s: &Value, id: &str| pane_box(s, id)[2].as_i64().unwrap_or(0);
+    let even = width(&s, "t3");
+    check(
+        s["split"]["gaps"].as_array().is_some_and(|g| g.len() == 1),
+        "one gap",
+        &s,
+    )?;
+    run.cmd(json!({"do": "gap-drag", "gap": 0, "dx": 40}))?;
+    run.wait_for("the left pane wider, the views with it", WAIT, |s| {
+        width(s, "t3") == even + 40 && placed(s)
+    })?;
+    run.cmd(json!({"do": "gap-double", "gap": 0}))?;
+    run.wait_for("equal panes again", WAIT, |s| {
+        width(s, "t3") == even && placed(s)
+    })?;
     run.quit()
 }

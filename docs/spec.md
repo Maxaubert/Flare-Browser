@@ -246,8 +246,14 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   pane is the front tab for everything (address bar, find, permissions, the helper, extensions). Visible panes never
   sleep and are stilled and hidden together. History, Downloads and Settings tabs may be panes; an address typed there
   gives the pane to the web tab. Full screen gives one pane the page area. A window too small for every pane shows the
-  focused one alone and keeps the split. Splits are saved and restored. Dragging tabs into a split and resizing the
-  gaps are step 2.
+  focused one alone and keeps the split. Splits are saved and restored. Drag a gap to resize, double click
+  it for equal sizes.
+- Drag to split (step 2): a tab dragged along the sidebar only reorders. Over the page area the tab that was in front
+  (the one used before it, when the front tab itself is dragged) shows with a preview of the new pane: the nearest of
+  the four sides of the pane under the pointer, or in a split's outer 8 % (at least 24 px) an edge of the whole layout;
+  past the limits "Replace". A release splits there. A pill with the icon and title follows the pointer. A release over
+  the top row, find bar, docked terminal or outside the window, Escape or a right click changes nothing. A pinned tab
+  stays pinned and a copy goes in; with one tab only, a new tab takes the other side.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
 - Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.

@@ -325,12 +325,8 @@ impl Ctl {
         let key = (d.id.clone(), d.title.clone());
         if self.drag_ui.chip_key.as_ref() != Some(&key) {
             let icon = self.drag_icon(&d.id, (16.0 * scale).round() as u32);
-            self.drag_ui.chip_art = Some(drag_overlay::chip_art(
-                &d.title,
-                icon.as_ref(),
-                look,
-                scale,
-            ));
+            self.drag_ui.chip_art =
+                Some(drag_overlay::chip_art(&d.title, icon.as_ref(), look, scale));
             self.drag_ui.chip_key = Some(key);
             self.drag_ui.chip.hide();
         }

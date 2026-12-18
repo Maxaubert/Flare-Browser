@@ -360,7 +360,7 @@ mod tests {
         assert_eq!((z.kind, z.preview), (Kind::Stay, own));
         // Over the other pane it moves.
         let other = box_of(&tree, &1, &a).unwrap();
-        let z = zone(&tree, &2, at(other, 0.1, 0.5), &a, None).unwrap();
+        let z = zone(&tree, &2, at(other, 0.3, 0.5), &a, None).unwrap();
         assert_eq!((z.target, z.kind), (1, Kind::Beside(Side::Left)));
         assert_eq!(z.preview.x, SPLIT.x);
     }
