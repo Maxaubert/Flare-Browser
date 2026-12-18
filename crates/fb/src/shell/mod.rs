@@ -100,6 +100,7 @@ mod quick;
 mod records;
 mod shield;
 mod sleep;
+mod split;
 mod switch;
 
 use air::Airspace;
@@ -119,6 +120,7 @@ use popup::{MIN_POPUP_ZOOM, POPUP_SETTLE, POPUP_SIZED_WAIT, POPUP_WAIT};
 pub use popup::{POPUP_H, POPUP_W, PopupFit, popup_place, popup_rect, waiting_box};
 pub use records::FindBar;
 use sleep::ScrollRead;
+pub use split::SplitShown;
 #[cfg(test)]
 use sleep::{SCROLL_READ, scroll_of};
 
@@ -452,6 +454,13 @@ pub struct RowView {
     /// The page's address and the ads blocked in it, for the row's hover card (pick 9.8A).
     pub url: String,
     pub blocked: u32,
+    /// Its place in a split's group of rows: 0 in none, 1 the first, 2 between, 3 the last.
+    pub group: i32,
+    /// The group is the one shown (the tab in front is one of its panes).
+    pub group_front: bool,
+    /// The tab menu's "Split with current tab" can act on it, and "Remove from split" / "Separate all".
+    pub can_split: bool,
+    pub in_split: bool,
 }
 
 /// What the window shows, read after each call.
@@ -504,6 +513,8 @@ pub struct ShellView {
     pub omni: bool,
     /// The quick message bar is open (Ctrl+Space); false while it fades out or pinches to a dot.
     pub quick: bool,
+    /// The panes of the split shown now (None: the tab in front is shown alone).
+    pub split: Option<SplitShown>,
 }
 
 /// The Chrome Web Store as the shell uses it (PR 11): its home page, and which pages count as its detail pages.
@@ -582,6 +593,12 @@ pub enum MenuItem {
     Sleep,
     /// Keeps the tab awake, or lets it sleep again.
     KeepAwake,
+    /// Shows the tab beside the one in front (split view).
+    Split,
+    /// The tab leaves its split.
+    Unsplit,
+    /// The split ends; its tabs stay.
+    SeparateAll,
 }
 
 impl MenuItem {
@@ -593,6 +610,9 @@ impl MenuItem {
             3 => Some(MenuItem::Close),
             4 => Some(MenuItem::Sleep),
             5 => Some(MenuItem::KeepAwake),
+            6 => Some(MenuItem::Split),
+            7 => Some(MenuItem::Unsplit),
+            8 => Some(MenuItem::SeparateAll),
             _ => None,
         }
     }
@@ -631,6 +651,12 @@ pub struct Shell {
     drag_ids: Vec<String>,
     /// The tab the menu is open for.
     menu: Option<String>,
+    /// The tabs whose views are shown now.
+    shown: BTreeSet<String>,
+    /// The last [`Shell::sync_panes`] showed more than one pane.
+    split_up: bool,
+    /// The tab whose page is in full screen: in a split it covers the page area and the other panes hide.
+    full: Option<String>,
     /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
     focus_when_ready: Option<String>,
     /// A web tab that took the front from a page tab: its view shows once the window has drawn the page area
@@ -811,6 +837,9 @@ impl Shell {
             drag: TabDrag::new(Axis::Y),
             drag_ids: Vec::new(),
             menu: None,
+            shown: BTreeSet::new(),
+            split_up: false,
+            full: None,
             focus_when_ready: None,
             reveal: None,
             doc_seq: 0,
@@ -826,6 +855,8 @@ impl Shell {
                 held: Vec::new(),
                 drawn: None,
                 cover_wait: None,
+                asked_tabs: Vec::new(),
+                parts: BTreeMap::new(),
                 still: None,
                 still_gen: 0,
             },
@@ -1014,6 +1045,8 @@ impl Shell {
         self.bounds = bounds;
         self.hold_next = self.exts.must_hold();
         let mut front = None;
+        // The saved tab's place in the file to its new id, for the saved splits.
+        let mut ids: BTreeMap<usize, String> = BTreeMap::new();
         for (i, t) in &tabs {
             if let Some(p) = AppPage::from_saved(&t.url)
                 && self.app_tabs.id_of(p).is_some()
@@ -1021,6 +1054,7 @@ impl Shell {
                 continue;
             }
             let id = self.tabs.open(&Place::End, false);
+            ids.insert(*i, id.clone());
             if t.pinned {
                 self.tabs.set_pinned(&id, true);
             }
@@ -1064,6 +1098,11 @@ impl Shell {
         if let Some(f) = &front {
             self.tabs.pick(f);
         }
+        for tree in &saved.splits {
+            if let Some(tree) = tree.filter_map(&mut |i| ids.get(i).cloned()) {
+                self.tabs.adopt_split(&tree);
+            }
+        }
         let id = match url {
             Some(u) => {
                 let id = self.tabs.open(&Place::End, true);
@@ -1074,12 +1113,15 @@ impl Shell {
                 let Some(f) = front else { return };
                 if let Some(p) = self.app_page_of(&f) {
                     self.show_page(self.section_of(p));
+                    self.sync_panes();
                     return;
                 }
+                // A pane of a split is made at its box.
                 self.wake(&f, true);
                 f
             }
         };
+        self.sync_panes();
         self.focus_when_ready = Some(id);
     }
 
@@ -1114,15 +1156,19 @@ impl Shell {
         p.ready = false;
         p.failed = None;
         let url = p.url.clone();
-        self.placed.insert(id.to_string(), self.bounds);
+        let area = self.pane_of(id).unwrap_or(self.bounds);
+        self.placed.insert(id.to_string(), area);
         let first = self.first_address(id, &url);
         let first = self.ntp_first(id, first);
-        let visible = visible && !self.newtab_blocks(id, first, true);
-        self.web.open(id, first, self.bounds, visible);
+        // A tab woken behind, beside no one (the menu's Reload), is not the new tab page's business.
+        let front = self.active() == Some(id) || !self.is_visible(id);
+        let visible = visible && !self.newtab_blocks(id, first, front) && !self.blank_pane(id);
+        self.web.open(id, first, area, visible);
         if visible {
+            self.shown.insert(id.to_string());
             self.log_shown(id, true);
         }
-        let behind = self.active() != Some(id);
+        let behind = !self.is_visible(id);
         self.web.set_background(id, behind);
         true
     }
@@ -1150,12 +1196,14 @@ impl Shell {
             },
         );
         let visible = front && self.air.phase == Phase::Live;
-        self.placed.insert(id.to_string(), self.bounds);
+        let area = self.pane_of(id).unwrap_or(self.bounds);
+        self.placed.insert(id.to_string(), area);
         let first = self.first_address(id, url);
         let first = self.ntp_first(id, first);
         let visible = visible && !self.newtab_blocks(id, first, front);
-        self.web.open(id, first, self.bounds, visible);
+        self.web.open(id, first, area, visible);
         if visible {
+            self.shown.insert(id.to_string());
             self.log_shown(id, true);
         }
         // Behind the front tab or not, whether an overlay hides it now or not.
@@ -1278,6 +1326,7 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(i, t)| {
+                let (group, group_front) = self.group_of(i);
                 let page = self.pages.get(&t.id);
                 let app_page = self.app_page_of(&t.id);
                 let title = match app_page {
@@ -1303,6 +1352,10 @@ impl Shell {
                     app_page,
                     url: page.map_or(String::new(), |p| p.url.clone()),
                     blocked: page.map_or(0, |p| p.blocked),
+                    group,
+                    group_front,
+                    can_split: self.can_split(&t.id),
+                    in_split: self.tabs.split_of(&t.id).is_some(),
                 }
             })
             .collect();
@@ -1340,7 +1393,9 @@ impl Shell {
             // A page tab has no view to hide: an overlay over it counts as covered at once (the centered bar shows
             // once the page is covered), with no still drawn.
             show_still: matches!(self.air.phase, Phase::Still)
-                || ((internal.is_some() || newtab) && self.overlay_open()),
+                || ((internal.is_some() || newtab)
+                    && self.overlay_open()
+                    && self.web_panes().is_empty()),
             newtab,
             can_star: star.is_some() && self.lib.bookmarks().is_some(),
             starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
@@ -1353,7 +1408,7 @@ impl Shell {
             downloads_mark: self.downloads.mark(),
             perm_drawer: {
                 let d = self
-                    .active()
+                    .perm_tab()
                     .map(|t| self.perms.drawer(t))
                     .unwrap_or_default();
                 self.note_perm_shown(d.open);
@@ -1373,6 +1428,7 @@ impl Shell {
             ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
             omni: self.omni == Omni::Open,
             quick: self.quick == Omni::Open,
+            split: self.split_shown(),
         }
     }
 
@@ -1530,6 +1586,10 @@ impl Shell {
         // last view, and waking a sleeping tab after that would start a whole new one (audit 2026-12-13, 1).
         let had_view = self.has_view(id);
         self.asleep.remove(id);
+        self.shown.remove(id);
+        if self.full.as_deref() == Some(id) {
+            self.full = None;
+        }
         if let (Some(index), Some(page)) = (index, self.pages.remove(id)) {
             // A blank tab is not worth bringing back, nor one the engine may not open again (the list
             // holds only what Ctrl+Shift+T can reopen, in this run and the next).
@@ -1576,6 +1636,8 @@ impl Shell {
         if had_view {
             self.web.close(id);
         }
+        // A pane closed beside the one in front: the others fill its space.
+        self.sync_panes();
         acts
     }
 
@@ -1596,6 +1658,8 @@ impl Shell {
             if pinned && self.sleeper.config().pinned_awake && self.woke_from_level_1(id) {
                 self.web.resume(id);
             }
+            // A pinned tab leaves its split.
+            self.sync_panes();
         }
     }
 
@@ -1621,8 +1685,11 @@ impl Shell {
         // quick message bar.
         self.omni = Omni::Closed;
         self.quick = Omni::Closed;
-        // The internal pages are pages of the tab before (PR 16): another tab shows its own page.
-        self.close_pages_quiet();
+        // The internal pages are pages of the tab before (PR 16): another tab shows its own page. The pages of a
+        // split's panes are kept in step by `sync_panes`.
+        if !self.front_in_split() {
+            self.close_pages_quiet();
+        }
         // The dialog belonged to the page before (its store page): it is cancelled. The added bubble goes too: it
         // covers the page with its still, and the new front page (often the extension's welcome page) must show.
         self.exts.dialog_cancel();
@@ -1634,8 +1701,11 @@ impl Shell {
             && self.has_view(b)
         {
             self.ask_thumb(b);
-            self.set_shown(b, false);
-            self.web.set_background(b, true);
+            // A pane of the split shown now stays where it is.
+            if !self.is_visible(b) {
+                self.set_shown(b, false);
+                self.web.set_background(b, true);
+            }
             // The find's marks stay with nobody: the old page's go, and the new front page is searched below.
             if self.find.open && !self.find.query.is_empty() {
                 self.web.find(b, FindAsk::Stop);
@@ -1651,13 +1721,16 @@ impl Shell {
             if let Some(b) = before {
                 self.app_tabs.came_from(&now, b);
             }
-            self.show_page(self.section_of(page));
+            if !self.front_in_split() {
+                self.show_page(self.section_of(page));
+            }
             self.air.asked = None;
             self.air.drawn = None;
             self.air.still = None;
             self.air.phase = Phase::Live;
             self.find.matches = None;
             self.find.error = None;
+            self.sync_panes();
             return;
         }
         // A suspended tab is woken (showing it would too); its idle clock starts again.
@@ -1672,9 +1745,10 @@ impl Shell {
         } else {
             // The front page gets the normal memory target, even while an overlay hides it.
             self.web.set_background(&now, false);
-            if self.placed.get(&now) != Some(&self.bounds) {
-                self.placed.insert(now.clone(), self.bounds);
-                self.web.set_bounds(&now, self.bounds);
+            let area = self.pane_of(&now).unwrap_or(self.bounds);
+            if self.placed.get(&now) != Some(&area) {
+                self.placed.insert(now.clone(), area);
+                self.web.set_bounds(&now, area);
             }
         }
         // A new front tab starts its own life with the overlays: no still of it exists yet.
@@ -1709,6 +1783,8 @@ impl Shell {
         if self.find.open && !self.find.query.is_empty() && !woke {
             self.start_find(&now);
         }
+        // The other panes of a split, and any view left shown.
+        self.sync_panes();
     }
 
     fn has_view(&self, id: &str) -> bool {
@@ -1752,6 +1828,8 @@ impl Shell {
         }
         if let Release::Drop { id, slot } = self.drag.release() {
             self.tabs.reorder(&id, slot);
+            // A row carried out of its split's rows left the split.
+            self.sync_panes();
         }
     }
 
@@ -1835,6 +1913,9 @@ impl Shell {
                 self.toggle_keep_awake(&id);
                 Vec::new()
             }
+            MenuItem::Split => self.split_with_current(&id),
+            MenuItem::Unsplit => self.split_remove(&id),
+            MenuItem::SeparateAll => self.split_separate(&id),
         }
     }
 

@@ -71,7 +71,7 @@ impl Shell {
         let page = self.pages.get(id)?;
         Some(TabFacts {
             front: self.active() == Some(id),
-            shown: self.tabs.in_front_split(id),
+            shown: self.is_visible(id),
             audio: self.audio.contains(id),
             downloading: self.downloading(id),
             keep_awake: self.keep_awake.contains(id),
@@ -107,7 +107,7 @@ impl Shell {
 
     /// The tab menu's "Sleep now" can act on the tab `id` now (see [`Shell::sleep_now`]).
     pub(super) fn can_sleep_now(&self, id: &str) -> bool {
-        self.active() != Some(id)
+        !self.is_visible(id)
             && self.has_view(id)
             && !self.downloading(id)
             && self.pages.get(id).is_some_and(|p| !self.busy(id, p, false))
@@ -197,7 +197,7 @@ impl Shell {
         let (Some(f), Some(page)) = (self.sleep_facts(id), self.pages.get(id)) else {
             return false;
         };
-        if f.viewless || f.front || f.downloading {
+        if f.viewless || f.front || f.shown || f.downloading {
             return false;
         }
         if r.manual {
@@ -228,10 +228,11 @@ impl Shell {
     /// Level 2: the tab's view is closed; its address, title, icon and scroll position `xy` stay, and it wakes as a
     /// restored tab does (on its first click). True when it had a view.
     fn discard(&mut self, id: &str, xy: Option<(f64, f64)>) -> bool {
-        if !self.has_view(id) || self.active() == Some(id) {
+        if !self.has_view(id) || self.is_visible(id) {
             return false;
         }
         self.web.close(id);
+        self.shown.remove(id);
         self.placed.remove(id);
         self.asleep.insert(id.to_string());
         self.suspended.remove(id);

@@ -15,7 +15,7 @@ impl Shell {
     /// The drawer's button (0 Allow once, 1 Allow always, 2 Block) for the question of the tab in front.
     pub fn permission_choose(&mut self, button: i32) {
         let (Some(choice), Some(tab)) =
-            (Choice::from_index(button), self.active().map(String::from))
+            (Choice::from_index(button), self.perm_tab().map(String::from))
         else {
             return;
         };
@@ -32,10 +32,24 @@ impl Shell {
         }
     }
 
+    /// The tab whose question the drawer shows: the focused pane's first, else another visible pane's.
+    pub(super) fn perm_tab(&self) -> Option<&str> {
+        let active = self.active()?;
+        if self.perms.front_request(active).is_some() || !self.front_in_split() {
+            return Some(active);
+        }
+        self.tabs
+            .tabs()
+            .iter()
+            .map(|t| t.id.as_str())
+            .find(|id| self.is_visible(id) && self.perms.front_request(id).is_some())
+            .or(Some(active))
+    }
+
     /// Notes which question the drawer shows now (called as the view is built): a new question starts the clock.
     pub(super) fn note_perm_shown(&self, open: bool) {
         let front = if open {
-            self.active()
+            self.perm_tab()
                 .and_then(|t| self.perms.front_request(t))
                 .map(|r| r.id)
         } else {

@@ -396,6 +396,26 @@ impl TabModel {
         });
     }
 
+    /// Hands the pane of `old` over to `new` (a page tab that becomes a web tab): `new` takes its place in the
+    /// layout and in the list, and takes the front when `old` had it. `old` stays in the list, in no split, for
+    /// the caller to close. False (nothing done) when `old` is in no split.
+    pub fn split_hand_over(&mut self, old: &str, new: &str) -> bool {
+        if old == new || self.get(new).is_none() || self.split_at(old).is_none() {
+            return false;
+        }
+        self.leave_split(new);
+        let Some(k) = self.split_at(old) else {
+            return false;
+        };
+        self.splits[k].replace(&old.to_string(), &new.to_string());
+        self.move_row(new, |m| m.index_of(old));
+        if self.active() == Some(old) {
+            self.pick(new);
+        }
+        self.after_change();
+        true
+    }
+
     /// "Remove from split": the tab leaves and moves to just after the group. False when it is in no split.
     pub fn split_remove(&mut self, id: &str) -> bool {
         let Some(tree) = self.split_of(id) else {

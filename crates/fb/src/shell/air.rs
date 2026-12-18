@@ -24,6 +24,9 @@ pub(super) struct Airspace {
     /// [`Shell::cover_wait`]).
     pub(super) cover_wait: Option<Duration>,
     pub(super) still: Option<Vec<u8>>,
+    /// The panes asked for a still with the last ask (one with no split), and what has come from each.
+    pub(super) asked_tabs: Vec<String>,
+    pub(super) parts: BTreeMap<String, Option<Vec<u8>>>,
     /// Counts the stills, so the window decodes each once.
     pub(super) still_gen: u64,
 }
@@ -32,6 +35,11 @@ impl Shell {
     /// Shows or hides the view of the tab `id`, and keeps it in the log of what was shown.
     pub(super) fn set_shown(&mut self, id: &str, on: bool) {
         let on = self.newtab_gate(id, on);
+        if on {
+            self.shown.insert(id.to_string());
+        } else {
+            self.shown.remove(id);
+        }
         self.web.set_visible(id, on);
         self.log_shown(id, on);
     }
@@ -101,16 +109,11 @@ impl Shell {
         let Some(active) = self.active().map(str::to_string) else {
             return;
         };
-        // A page tab has no view to cover: the Slint overlays draw over its Slint page as they are.
-        if self.app_page_of(&active).is_some() {
-            self.air.phase = Phase::Live;
-            self.air.still = None;
-            self.air.asked = None;
-            self.air.drawn = None;
-            return;
-        }
-        // The new tab page has no view to cover either: the overlays draw over it as they are.
-        if self.newtab_covers(&active) {
+        // A page tab and the built-in new tab page have no view to cover: the Slint overlays draw over them as
+        // they are. In a split, only when no pane has a view.
+        if self.web_panes().is_empty()
+            && (self.app_page_of(&active).is_some() || self.newtab_covers(&active))
+        {
             self.air.phase = Phase::Live;
             self.air.still = None;
             self.air.asked = None;
@@ -130,20 +133,26 @@ impl Shell {
         self.air.token += 1;
         let (phase, acts) = step(self.air.phase, want, self.air.token);
         self.air.phase = phase;
-        self.apply_air(&active, &acts, now);
+        self.apply_air(&acts, now);
     }
 
-    fn apply_air(&mut self, tab: &str, acts: &[fb_web::url::Act], now: Instant) {
+    /// Every visible web pane is stilled and hidden together, then all come back.
+    fn apply_air(&mut self, acts: &[fb_web::url::Act], now: Instant) {
         use fb_web::url::Act;
         for a in acts {
+            let panes = self.web_panes();
             match a {
-                Act::Show => self.set_shown(tab, true),
-                Act::Hide => self.set_shown(tab, false),
+                Act::Show => panes.iter().for_each(|t| self.set_shown(t, true)),
+                Act::Hide => panes.iter().for_each(|t| self.set_shown(t, false)),
                 Act::Capture(t) => {
                     self.air.asked = Some(now);
                     self.air.last_ask = Some((*t, now));
                     self.air.late = false;
-                    self.web.capture_still(tab, *t);
+                    self.air.parts.clear();
+                    for tab in &panes {
+                        self.web.capture_still(tab, *t);
+                    }
+                    self.air.asked_tabs = panes;
                 }
                 Act::DropStill => {
                     self.air.still = None;
@@ -219,9 +228,30 @@ impl Shell {
     }
 
     pub(super) fn take_still(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
-        if self.active() != Some(tab) {
+        if !self.is_visible(tab) {
             return;
         }
+        if self.air.phase == Phase::Capturing(token) {
+            self.air.parts.insert(tab.to_string(), png);
+        }
+        let waiting = self
+            .air
+            .asked_tabs
+            .iter()
+            .any(|t| self.is_visible(t) && !self.air.parts.contains_key(t));
+        if !waiting {
+            self.finish_still(token);
+        }
+    }
+
+    /// The stills that did not come are given up on: the panes hide with what there is.
+    pub(super) fn stills_given_up(&mut self, token: u64) {
+        self.finish_still(token);
+    }
+
+    /// Every still asked for is in (or given up on): the views go under them.
+    fn finish_still(&mut self, token: u64) {
+        let png = self.air.parts.values().flatten().next().cloned();
         if let Some((phase, acts)) = fb_web::url::captured(self.air.phase, token, png.is_some()) {
             let now = Instant::now();
             self.air.phase = phase;
@@ -234,9 +264,28 @@ impl Shell {
                 self.log_hide("no-picture");
                 self.uncovered_hide = true;
             }
-            let tab = tab.to_string();
-            self.apply_air(&tab, &acts, now);
+            self.apply_air(&acts, now);
         }
+    }
+
+    /// The stills of a split's panes, each with its box from the page area's corner (empty with no split: the one
+    /// still is [`Shell::still`]).
+    pub fn still_parts(&self) -> Vec<(PhysRect, &[u8])> {
+        if !self.front_in_split() {
+            return Vec::new();
+        }
+        self.panes()
+            .into_iter()
+            .filter_map(|(id, r)| {
+                let png = self.air.parts.get(&id)?.as_deref()?;
+                let at = PhysRect {
+                    x: r.x - self.bounds.x,
+                    y: r.y - self.bounds.y,
+                    ..r
+                };
+                Some((at, png))
+            })
+            .collect()
     }
 
     /// The still decoded and waiting under the view, by its token: the window covers the page area with it and
@@ -268,13 +317,13 @@ impl Shell {
         let Some((phase, acts)) = fb_web::url::painted(self.air.phase, token) else {
             return false;
         };
-        let Some(tab) = self.active().map(str::to_string) else {
+        if self.active().is_none() {
             return false;
-        };
+        }
         self.air.phase = phase;
         self.air.drawn = None;
         self.log_hide(how);
-        self.apply_air(&tab, &acts, Instant::now());
+        self.apply_air(&acts, Instant::now());
         true
     }
 
