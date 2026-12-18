@@ -104,12 +104,12 @@ export component Face inherits Rectangle {
 export global ReadAllLook {
     out property <length> w: 114px;
     out property <length> h: 36px;
-    out property <color> rest-edge: #6f5ae0;
-    out property <color> full-edge: #b9a8ff;
-    out property <color> ground: #14161c;
+    out property <color> rest-edge: Theme.face-edge;
+    out property <color> full-edge: Theme.link;
+    out property <color> ground: Theme.face-ground;
     // The purple fill and the wave's crest: one colour (the software renderer draws a gradient in a rounded box
     // with square corners).
-    out property <color> fill: #8f73ff;
+    out property <color> fill: Theme.violet-hi;
 }
 
 // Read all: an outline pill. On hover a purple fill rises from its foot with a moving wave edge (two sines, and a
@@ -182,7 +182,7 @@ export component ReadAllButton inherits Rectangle {
             height: parent.height;
             viewbox-width: 114;
             viewbox-height: 36;
-            fill: #b9a8ff66;
+            fill: Theme.link-wash;
             MoveTo { x: 18; y: max(0, min(36, root.base)); }
             LineTo { x: 18; y: root.crest(root.back(18), 18); }
             LineTo { x: 24.5; y: root.crest(root.back(24.5), 24.5); }
@@ -228,7 +228,7 @@ export component ReadAllButton inherits Rectangle {
             width: parent.width - parent.height * 0.6;
             height: parent.height * 0.32;
             border-radius: self.height / 2;
-            background: #ffffff2e;
+            background: Theme.wash-2e;
             opacity: max(0, min(1, (root.level - 0.6) / 0.4));
         }
         Text {
@@ -236,7 +236,7 @@ export component ReadAllButton inherits Rectangle {
             font-family: Theme.font-ui;
             font-size: 13px;
             font-weight: 700;
-            color: root.level > 0.5 ? #ffffff : #f3f1ec;
+            color: root.level > 0.5 ? Theme.on-strong : Theme.face-ink;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -258,10 +258,10 @@ export component ReadAllButton inherits Rectangle {
 export component FaceLook inherits Rectangle {
     width: 420px;
     height: 220px;
-    background: #1b1b1f;
+    background: Theme.face-popup;
     border-radius: 14px;
     border-width: 1px;
-    border-color: #ffffff1f;
+    border-color: Theme.wash-1f;
     VerticalLayout {
         padding: 18px;
         spacing: 18px;

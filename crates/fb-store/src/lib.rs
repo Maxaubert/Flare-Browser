@@ -18,6 +18,7 @@
 mod bookmarks;
 mod downloads;
 mod history;
+mod permissions;
 mod rank;
 pub mod schema;
 mod store;
@@ -26,6 +27,7 @@ mod worker;
 pub use bookmarks::{Bookmark, BookmarkError, Bookmarks};
 pub use downloads::{DOWNLOADS_MAX, DownloadRow, PATH_MAX};
 pub use history::{HistoryEntry, words_of};
+pub use permissions::PermissionRow;
 pub use rank::{Suggestion, score};
 pub use store::{OpenError, Store};
 pub use worker::{Db, Reply};
@@ -64,6 +66,10 @@ pub enum Write {
     PutDownload(DownloadRow),
     /// A download's row (the file stays).
     RemoveDownload(i64),
+    /// A site's answer for a kind of permission, new or changed (by its origin and kind).
+    PutPermission(PermissionRow),
+    /// A site's answer, forgotten: the origin and the kind's word.
+    RemovePermission { origin: String, kind: String },
 }
 
 /// A question to the store.
@@ -74,6 +80,8 @@ pub enum Read {
     /// The history page: the addresses whose title or address hold every word of `text` (all when it is
     /// empty), the newest visit first, at most `limit`.
     History { text: String, limit: usize },
+    /// The new tab's tiles: the addresses visited most, the most visited first (a tie: the newest), at most `limit`.
+    Visited { limit: usize },
     /// The address bar: history and bookmarks that match `text`, ranked by visits and age at `now`.
     Suggest {
         text: String,
@@ -82,6 +90,8 @@ pub enum Read {
     },
     /// The downloads list, the newest first, at most `limit`.
     Downloads { limit: usize },
+    /// Every saved permission answer.
+    Permissions,
 }
 
 /// The store's answer to a [`Read`].
@@ -89,8 +99,11 @@ pub enum Read {
 pub enum Answer {
     Bookmarks(Vec<Bookmark>),
     History(Vec<HistoryEntry>),
+    /// The answer to [`Read::Visited`].
+    Visited(Vec<HistoryEntry>),
     Suggest(Vec<Suggestion>),
     Downloads(Vec<DownloadRow>),
+    Permissions(Vec<PermissionRow>),
     /// The store could not answer (it is not open, or the read failed).
     Failed(String),
 }

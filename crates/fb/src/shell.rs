@@ -63,11 +63,14 @@ use std::time::{Duration, Instant};
 use fb_tabs::app_tabs::AppTabs;
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::TabModel;
-use fb_tabs::restore::{ClosedTab, SavedTab, Session, URL_MAX, clean_title, push_closed};
+use fb_tabs::restore::{
+    ClosedTab, ICON_MAX, SavedTab, SavedTint, Session, URL_MAX, clean_title, push_closed,
+};
 use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
 use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
+use fb_web::backend::PageBridger;
 use fb_web::url::{
     CAPTURE_LATE_MS, CAPTURE_TIMEOUT_MS, COVER_TIMEOUT_MS, Phase, PhysRect, WebShow,
     address_or_search, normalize_url, site_of, step,
@@ -81,6 +84,7 @@ use crate::extensions::{DialogView, EngineOp, ExtDone, ExtJob, Extensions, Settl
 use crate::library::{
     BookmarkAct, BookmarkRow, HistoryPage, Library, Picked, StoreOp, TabHit, match_tabs, now_ms,
 };
+use crate::permissions::{ChipView, Choice, DrawerView, PERMISSIONS_TOKEN, Permissions};
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
 /// The page a new tab opens.
@@ -153,6 +157,8 @@ pub enum UiAct {
     FocusExtensions,
     /// The settings page takes the keys (Escape closes it; PR 24).
     FocusSettings,
+    /// The first-run setup page takes the keys (Escape skips it).
+    FocusSetup,
     /// Opens the list row's downloaded file with its app (never under the e2e). The launch worker checks that the
     /// file is there, and marks the row gone when it is not ([`Shell::download_gone`]).
     OpenFile(i64, PathBuf),
@@ -228,6 +234,8 @@ pub struct PageState {
     pub favicon_url: String,
     /// Counts the icon's changes, so the window decodes each icon once.
     pub favicon_gen: u64,
+    /// The colour the site gave the tab's row, as the window last worked it out (saved in the tab's session entry).
+    pub tint: Option<SavedTint>,
     /// Pop-ups the page opened as tabs.
     pub opened: u32,
     /// The address the engine last said it shows (`url` runs ahead of it while a typed address loads).
@@ -483,6 +491,8 @@ pub enum InternalPage {
     Shield,
     Extensions,
     Settings,
+    /// The first-run setup (look H4).
+    Setup,
 }
 
 impl InternalPage {
@@ -494,6 +504,7 @@ impl InternalPage {
             InternalPage::Shield => "Shield",
             InternalPage::Extensions => "Extensions",
             InternalPage::Settings => "Settings",
+            InternalPage::Setup => "Setup",
         }
     }
 
@@ -505,6 +516,7 @@ impl InternalPage {
             InternalPage::Shield => UiAct::FocusShield,
             InternalPage::Extensions => UiAct::FocusExtensions,
             InternalPage::Settings => UiAct::FocusSettings,
+            InternalPage::Setup => UiAct::FocusSetup,
         }
     }
 }
@@ -517,6 +529,8 @@ pub enum AppPage {
     Settings,
     History,
     Downloads,
+    /// The first-run setup (look H4): its own tab, opened at the first start and by Settings > Look.
+    Setup,
 }
 
 impl AppPage {
@@ -528,6 +542,7 @@ impl AppPage {
             InternalPage::Settings | InternalPage::Extensions | InternalPage::Shield => {
                 AppPage::Settings
             }
+            InternalPage::Setup => AppPage::Setup,
         }
     }
 
@@ -537,6 +552,7 @@ impl AppPage {
             AppPage::Settings => "Settings",
             AppPage::History => "History",
             AppPage::Downloads => "Downloads",
+            AppPage::Setup => "Setup",
         }
     }
 
@@ -547,14 +563,20 @@ impl AppPage {
             AppPage::Settings => "fb:settings",
             AppPage::History => "fb:history",
             AppPage::Downloads => "fb:downloads",
+            AppPage::Setup => "fb:setup",
         }
     }
 
     /// The page a saved address names, if it is one of ours.
     pub fn from_saved(url: &str) -> Option<Self> {
-        [AppPage::Settings, AppPage::History, AppPage::Downloads]
-            .into_iter()
-            .find(|p| url.eq_ignore_ascii_case(p.saved_url()))
+        [
+            AppPage::Settings,
+            AppPage::History,
+            AppPage::Downloads,
+            AppPage::Setup,
+        ]
+        .into_iter()
+        .find(|p| url.eq_ignore_ascii_case(p.saved_url()))
     }
 
     /// The sidebar row's icon (`TabRow.page`): 1 the cog, 2 the clock, 3 the download arrow.
@@ -563,6 +585,7 @@ impl AppPage {
             AppPage::Settings => 1,
             AppPage::History => 2,
             AppPage::Downloads => 3,
+            AppPage::Setup => 4,
         }
     }
 }
@@ -588,6 +611,9 @@ pub struct RowView {
     pub can_sleep: bool,
     /// The browser's own page the tab shows (a page tab), for its icon; None for a web tab.
     pub app_page: Option<AppPage>,
+    /// The page's address and the ads blocked in it, for the row's hover card (pick 9.8A).
+    pub url: String,
+    pub blocked: u32,
 }
 
 /// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
@@ -613,6 +639,9 @@ pub struct ShellView {
     pub menu: Option<usize>,
     /// The still is drawn in the page area (the view is hidden under an overlay).
     pub show_still: bool,
+    /// The new tab page (wallpaper and tiles) is drawn in the page area: the tab in front is a blank one, with its
+    /// view hidden (look pick 10.3E, 2026-12-15).
+    pub newtab: bool,
     /// The page in front may be bookmarked (an `http` or `https` page), and is.
     pub can_star: bool,
     pub starred: bool,
@@ -621,12 +650,17 @@ pub struct ShellView {
     pub downloads_open: bool,
     /// The downloads button's mark.
     pub downloads_mark: Mark,
+    /// The permission drawer (16A): the question of the tab in front.
+    pub perm_drawer: DrawerView,
+    /// The permission chip at the sidebar's foot: what the tab in front was allowed or denied.
+    pub perm_chip: Option<ChipView>,
     /// The shield button and page.
     pub shield: ShieldView,
     /// The extensions page is open.
     pub extensions_open: bool,
     /// The settings page is open (PR 24).
     pub settings_open: bool,
+    pub setup_open: bool,
     /// The toolbar button whose popup is open (its entry id).
     pub ext_popup: Option<String>,
     /// The extensions' dialog over the page: an install's prompt, or a remove's question (PR 14).
@@ -701,6 +735,8 @@ pub struct RecordsView {
     /// whole list: the open tabs' rows, then these).
     pub suggestions: Vec<fb_store::Suggestion>,
     pub suggest_selected: Option<usize>,
+    /// The text the rows answer ("" for the empty field's recent list): the rows mark where it matches (pick 7.2B).
+    pub query: String,
     /// The open tabs that match the text in the centered bar ("Switch to tab"), first in its list (PR 13).
     pub tab_hits: Vec<TabHit>,
     /// The centered bar's field is empty: its list is the recent pages (this many rows), then the bookmarks.
@@ -769,8 +805,22 @@ struct Airspace {
 
 pub struct Shell {
     web: Box<dyn WebBackend>,
+    /// Pictures of the tabs for the Ctrl+Tab switcher (pick 9.15).
+    thumbs: crate::thumbs::Thumbs,
+    /// A switch of the front tab that the window may show as a slide (look 9.14C): from, to. Set when the new tab's
+    /// view was shown at once on a live page; taken by the window ([`Shell::take_switch`]).
+    switch: Option<(String, String)>,
+    /// The tab the walk started from was left (and its picture asked for); the tabs a walk only passes through
+    /// are not (their view had no time to draw).
+    walk_left: bool,
     /// The downloads and their list.
     downloads: Downloads,
+    /// Site permission questions, answers and grants (look pick 16A).
+    perms: Permissions,
+    /// The question the drawer showed last and since when (an answer is taken only after `perm_guard`, so a click
+    /// aimed at the page below cannot answer it).
+    perm_shown: std::cell::Cell<Option<(u64, Instant)>>,
+    perm_guard: Duration,
     find: FindBar,
     /// The number of the last find started: an answer for an older one is dropped.
     find_seq: u64,
@@ -818,6 +868,10 @@ pub struct Shell {
     lib: Library,
     /// The time now, in ms since the Unix epoch (a test sets its own).
     clock: fn() -> i64,
+    /// Where "camera or microphone in use" comes from (look G4); nothing until `main` sets the registry one.
+    capture: Box<dyn fb_win::capture_use::CaptureSource>,
+    /// When the consent store was read last (once a second, and only while a tab holds a grant).
+    capture_at: Option<Instant>,
     /// The bookmark the menu is open for.
     bookmark_menu: Option<i64>,
     /// The toolbar tool whose right-click menu is open (PR 30).
@@ -830,6 +884,8 @@ pub struct Shell {
     exts: Extensions,
     /// The settings page is open over the page area (PR 24).
     settings_open: bool,
+    /// The first-run setup page is open over the page area (look H4).
+    setup_open: bool,
     /// The settings section shown last (PR 28: Settings, Extensions or Shield), where the cog and Ctrl+, open it.
     last_section: InternalPage,
     /// The Chrome Web Store, when install by store id is on (PR 11).
@@ -897,7 +953,48 @@ pub struct Shell {
     /// The person typed in the address field while an internal page was up: Enter on the page's name is then a
     /// search, not the page's own name (cleared when a page closes or opens, and on Escape).
     typed_over_page: bool,
+    /// The blank tab whose view is hidden under the new tab page, or that was kept from showing by it (the view
+    /// shows again, through [`Shell::reveal`], once the tab leaves the blank page).
+    newtab_hidden: Option<String>,
+    /// Tabs a page opened (`window.open`): a blank one of them is live, its opener writes into it, so it never shows
+    /// the new tab page.
+    page_opened: BTreeSet<String>,
+    /// A tab a page opens is being made: its view is not hidden at birth.
+    opening_by_page: bool,
+    /// The new tab page is a web page in the tab's own view (look N1): served from the app, with the page bridge.
+    /// The tab's address stays `about:blank` for everything else in the shell (the engine's events for the page's
+    /// address are renamed, [`Shell::alias_ntp`]).
+    web_ntp: bool,
+    /// The web page did not load or did not answer in time: the Slint page (and the hidden view) is used.
+    ntp_failed: bool,
+    /// The tabs whose document is the page now, with the bridge's context once it spoke (never from a payload).
+    ntp_on: BTreeMap<String, Option<i64>>,
+    /// A navigation to the page began at this time (its load has not ended yet).
+    ntp_nav: BTreeMap<String, Instant>,
+    /// The page loaded at this time and has not said it is ready yet.
+    ntp_loaded: BTreeMap<String, Instant>,
+    /// Messages of the page not yet handled by the window (tab, text).
+    ntp_inbox: Vec<(String, String)>,
 }
+
+/// The pages' bridges together: the new tab page's and the Chrome Web Store's.
+struct Bridges {
+    store: Option<crate::store_page::StoreBridge>,
+    ntp: bool,
+}
+
+impl PageBridger for Bridges {
+    fn script(&self, url: &str) -> Option<String> {
+        if self.ntp && crate::ntp_page::is_page(url) {
+            return crate::ntp_page::NtpBridge.script(url);
+        }
+        self.store.as_ref().and_then(|s| s.script(url))
+    }
+}
+
+/// How long the page may take after its load to say it is ready, and in all to load, before the Slint page is used.
+const NTP_READY_MS: u64 = 2000;
+const NTP_LOAD_MS: u64 = 10_000;
 
 impl Shell {
     /// The shell over `web`. Downloads are saved in `downloads_folder` (None: they are refused).
@@ -905,6 +1002,14 @@ impl Shell {
         Self {
             web,
             downloads: Downloads::new(downloads_folder),
+            perms: Permissions::new(),
+            perm_shown: std::cell::Cell::new(None),
+            // Unit tests answer at once; a person's click waits half a second after the drawer shows a question.
+            perm_guard: if cfg!(test) {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(500)
+            },
             find: FindBar::default(),
             find_seq: 0,
             tabs: TabModel::new(),
@@ -949,12 +1054,15 @@ impl Shell {
                 l
             },
             clock: now_ms,
+            capture: Box::new(fb_win::capture_use::NoCapture),
+            capture_at: None,
             bookmark_menu: None,
             tool_menu: None,
             shield: Shield::default(),
             filtering: false,
             exts: Extensions::none(),
             settings_open: false,
+            setup_open: false,
             last_section: InternalPage::Settings,
             store: None,
             hold_tab: None,
@@ -964,6 +1072,9 @@ impl Shell {
             popup_fit: None,
             popup_focus_due: false,
             sleeper: Sleeper::new(SleepConfig::default()),
+            thumbs: crate::thumbs::Thumbs::new(),
+            switch: None,
+            walk_left: false,
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
             audio: BTreeSet::new(),
@@ -987,6 +1098,15 @@ impl Shell {
             popup_log: Vec::new(),
             app_tabs: AppTabs::new(),
             typed_over_page: false,
+            newtab_hidden: None,
+            page_opened: BTreeSet::new(),
+            opening_by_page: false,
+            web_ntp: false,
+            ntp_failed: false,
+            ntp_on: BTreeMap::new(),
+            ntp_nav: BTreeMap::new(),
+            ntp_loaded: BTreeMap::new(),
+            ntp_inbox: Vec::new(),
         }
     }
 
@@ -1006,12 +1126,29 @@ impl Shell {
     /// Flare Browser".
     pub fn with_store(mut self, store: Option<StoreSite>) -> Self {
         // The store's pages get the bridge to their own Add button (PR 14).
-        let bridge = store
-            .clone()
-            .map(|s| Rc::new(crate::store_page::StoreBridge::new(s)) as fb_web::PageBridge);
-        self.web.set_page_bridge(bridge);
         self.store = store;
+        self.refresh_bridge();
         self
+    }
+
+    /// The new tab is a web page: its files are served from `folder` at its own address, and its bridge is on (look
+    /// N1). Without this call the Slint page is used, as before.
+    pub fn serve_ntp(&mut self, folder: &Path) {
+        self.web.map_site(crate::ntp_page::HOST, Some(folder));
+        self.web_ntp = true;
+        self.refresh_bridge();
+    }
+
+    /// The page bridges the engine runs: the store's, the new tab page's, or both.
+    fn refresh_bridge(&mut self) {
+        let any = self.store.is_some() || self.web_ntp;
+        let bridge = any.then(|| {
+            Rc::new(Bridges {
+                store: self.store.clone().map(crate::store_page::StoreBridge::new),
+                ntp: self.web_ntp,
+            }) as fb_web::PageBridge
+        });
+        self.web.set_page_bridge(bridge);
     }
 
     /// The ad blocker the shell starts with (its saved switches and the About section's credits).
@@ -1106,6 +1243,9 @@ impl Shell {
             if t.awake {
                 self.keep_awake.insert(id.clone());
             }
+            // A saved icon is taken back only with its own http(s) address on the tab's own site; else it and
+            // its colour are dropped (the page loads its own icon when it wakes).
+            let icon_ok = t.icon.is_some() && saved_icon_ok(&t.icon_url, &t.url);
             self.pages.insert(
                 id.clone(),
                 PageState {
@@ -1113,6 +1253,15 @@ impl Shell {
                     title: t.title.clone(),
                     // Its first load comes back to a page already in the history: not a visit.
                     visited: t.url.clone(),
+                    // The saved icon shows at once (its colour is read from it, as for a live page).
+                    favicon_gen: u64::from(icon_ok),
+                    favicon: t.icon.clone().filter(|_| icon_ok),
+                    favicon_url: if icon_ok {
+                        t.icon_url.clone()
+                    } else {
+                        String::new()
+                    },
+                    tint: t.tint.filter(|_| icon_ok || t.icon.is_none()),
                     ..PageState::default()
                 },
             );
@@ -1143,6 +1292,23 @@ impl Shell {
         self.focus_when_ready = Some(id);
     }
 
+    /// The restore card's Restore (look pick window.p): the saved session comes back as at a normal start, and the
+    /// blank tabs that were open under the card go. Tabs the person made another page of stay.
+    pub fn restore_over_blank(&mut self, saved: &Session, bounds: PhysRect) {
+        let before = self.tabs.ids();
+        self.restore(saved, None, bounds);
+        for id in before {
+            let blank = self.app_page_of(&id).is_none()
+                && self
+                    .pages
+                    .get(&id)
+                    .is_none_or(|p| p.url.eq_ignore_ascii_case(START_PAGE));
+            if blank {
+                self.close_tab_quiet(&id);
+            }
+        }
+    }
+
     /// Makes the view of a sleeping tab at its saved address, at the page area; `visible` shows it. The
     /// saved title stays until the page says its own. False when the tab was not asleep.
     fn wake(&mut self, id: &str, visible: bool) -> bool {
@@ -1159,6 +1325,8 @@ impl Shell {
         let url = p.url.clone();
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, &url);
+        let first = self.ntp_first(id, first);
+        let visible = visible && !self.newtab_blocks(id, first, true);
         self.web.open(id, first, self.bounds, visible);
         if visible {
             self.log_shown(id, true);
@@ -1193,6 +1361,8 @@ impl Shell {
         let visible = front && self.air.phase == Phase::Live;
         self.placed.insert(id.to_string(), self.bounds);
         let first = self.first_address(id, url);
+        let first = self.ntp_first(id, first);
+        let visible = visible && !self.newtab_blocks(id, first, front);
         self.web.open(id, first, self.bounds, visible);
         if visible {
             self.log_shown(id, true);
@@ -1209,6 +1379,18 @@ impl Shell {
 
     pub fn active(&self) -> Option<&str> {
         self.tabs.active()
+    }
+
+    /// Notes the colour the site gave tab `id`'s row, so the session keeps it with the tab's entry. Returns true when
+    /// the saved session changed.
+    pub fn set_tint(&mut self, id: &str, tint: SavedTint) -> bool {
+        match self.pages.get_mut(id) {
+            Some(p) if p.tint != Some(tint) => {
+                p.tint = Some(tint);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The page of the tab `id`.
@@ -1230,6 +1412,7 @@ impl Shell {
             favicon: None,
             favicon_url: String::new(),
             favicon_gen: 0,
+            tint: None,
             opened: 0,
             committed: String::new(),
             nav: 0,
@@ -1294,6 +1477,75 @@ impl Shell {
         self.web.as_ref()
     }
 
+    /// The picture of a tab being left is asked for, before its view hides. Not for a page that is not drawn live
+    /// (an overlay has it hidden behind its still, a suspended page would wake), and in a Ctrl walk only for the tab
+    /// the walk started from.
+    fn ask_thumb(&mut self, tab: &str) {
+        if !self.tabs.walking() {
+            self.walk_left = false;
+        } else if std::mem::replace(&mut self.walk_left, true) {
+            return;
+        }
+        if self.air.phase != Phase::Live || self.suspended.contains(tab) {
+            return;
+        }
+        if let Some(token) = self.thumbs.ask(tab) {
+            let tag = self.thumb_tag(tab);
+            self.thumbs.tag(token, tag);
+            self.web.capture_still(tab, token);
+        }
+    }
+
+    /// What a tab's page is, for a picture of it: its address and the number of its navigation. A picture is shown
+    /// again only for the same tag.
+    fn thumb_tag(&self, tab: &str) -> String {
+        self.pages
+            .get(tab)
+            .map(|p| format!("{}#{}", p.committed, p.nav))
+            .unwrap_or_default()
+    }
+
+    /// While a tab stays in front its picture is taken again now and then, so a good one is kept for when it is
+    /// left (the picture taken just before the view hides may come out blank; a blank one is dropped).
+    fn refresh_front_thumb(&mut self, now: Instant) {
+        if self.tabs.walking() || self.air.phase != Phase::Live {
+            return;
+        }
+        let Some(tab) = self.active().map(str::to_string) else {
+            return;
+        };
+        if !self.has_view(&tab) || self.suspended.contains(&tab) || !self.thumbs.refresh_due(now) {
+            return;
+        }
+        if let Some(token) = self.thumbs.ask(&tab) {
+            let tag = self.thumb_tag(&tab);
+            self.thumbs.tag(token, tag);
+            self.web.capture_still(&tab, token);
+        }
+    }
+
+    /// The mid-size picture of the tab `id` for the tab switch's slide: taken when its page had the address and
+    /// navigation it has now, up to [`crate::thumbs::SLIDE_AGE`] old.
+    pub fn slide_picture(&self, id: &str, now: Instant) -> Option<&crate::png_image::Rgba> {
+        self.thumbs.slide(id, &self.thumb_tag(id), now)
+    }
+
+    /// The switch to the front tab that may be shown as a slide, once (look 9.14C): the tab left and the tab now in
+    /// front. Only a switch between two web pages with views (the new one may have just woken).
+    pub fn take_switch(&mut self) -> Option<(String, String)> {
+        self.switch.take()
+    }
+
+    /// The Ctrl walk as the switcher shows it: the used list at the first press and the place the walk is at.
+    pub fn walk_view(&self) -> Option<(Vec<String>, usize)> {
+        self.tabs.walk_view().map(|(l, at)| (l.to_vec(), at))
+    }
+
+    /// The small picture of a tab taken when it was left, and a count that changes with it.
+    pub fn thumb_of(&self, id: &str) -> Option<(u64, &crate::png_image::Rgba)> {
+        self.thumbs.get(id)
+    }
+
     /// A Ctrl walk is under way: the window looks for Ctrl's release.
     pub fn walking(&self) -> bool {
         self.tabs.walking()
@@ -1332,6 +1584,8 @@ impl Shell {
                     keep_awake: self.keep_awake.contains(&t.id),
                     can_sleep: self.can_sleep_now(&t.id),
                     app_page,
+                    url: page.map_or(String::new(), |p| p.url.clone()),
+                    blocked: page.map_or(0, |p| p.blocked),
                 }
             })
             .collect();
@@ -1348,6 +1602,7 @@ impl Shell {
         };
         // A page tab has no history of its own (its page is the browser's): no Back, no Forward.
         let can_back = page.can_back;
+        let newtab = internal.is_none() && active.is_some_and(|a| self.newtab_covers(a));
         ShellView {
             rows,
             active: active.and_then(|a| self.tabs.index_of(a)),
@@ -1368,7 +1623,8 @@ impl Shell {
             // A page tab has no view to hide: an overlay over it counts as covered at once (the centered bar shows
             // once the page is covered), with no still drawn.
             show_still: matches!(self.air.phase, Phase::Still)
-                || (internal.is_some() && self.overlay_open()),
+                || ((internal.is_some() || newtab) && self.overlay_open()),
+            newtab,
             can_star: star.is_some() && self.lib.bookmarks().is_some(),
             starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
             // A page tab has no find: the bar left open on a web tab hides while it is in front (review, 2026-12-12).
@@ -1378,6 +1634,15 @@ impl Shell {
             },
             downloads_open: self.downloads.is_open(),
             downloads_mark: self.downloads.mark(),
+            perm_drawer: {
+                let d = self
+                    .active()
+                    .map(|t| self.perms.drawer(t))
+                    .unwrap_or_default();
+                self.note_perm_shown(d.open);
+                d
+            },
+            perm_chip: self.active().and_then(|t| self.perms.chip(t)),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
             shield: {
                 let site = self.site_page();
@@ -1385,6 +1650,7 @@ impl Shell {
             },
             extensions_open: self.exts.is_open(),
             settings_open: self.settings_open,
+            setup_open: self.setup_open,
             ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
             ext_dialog: self.exts.dialog(),
             ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
@@ -1413,6 +1679,7 @@ impl Shell {
         RecordsView {
             suggestions: self.lib.suggestions().to_vec(),
             suggest_selected: self.lib.selected(),
+            query: self.lib.suggest_text().to_string(),
             tab_hits: self.lib.tab_hits().to_vec(),
             recent_rows: self.lib.recent_rows(),
             history: self.lib.history().cloned(),
@@ -1440,6 +1707,16 @@ impl Shell {
         if front {
             self.front_changed(before.as_deref());
         }
+        id
+    }
+
+    /// A tab a page opened (a link, `window.open`) beside `tab`, in front: its blank page is live, never the new tab
+    /// page. The answer is its id.
+    fn new_tab_by_page(&mut self, url: &str, tab: String) -> String {
+        self.opening_by_page = true;
+        let id = self.new_tab(url, Place::After(tab), true);
+        self.opening_by_page = false;
+        self.page_opened.insert(id.clone());
         id
     }
 
@@ -1550,6 +1827,7 @@ impl Shell {
                             title: saved_title(&page),
                             pinned,
                             awake: self.keep_awake.contains(id),
+                            ..SavedTab::default()
                         },
                         index,
                     },
@@ -1577,6 +1855,7 @@ impl Shell {
                 acts.push(self.keys_to_front());
             }
         }
+        self.perms.tab_closed(id);
         if had_view {
             self.web.close(id);
         }
@@ -1611,8 +1890,12 @@ impl Shell {
     /// The tab in front changed from `before`: the old view hides, the new one is placed and shown (or
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
+        self.switch = None;
         // A page is drawn in the window now, or a view still waits for the window to draw over one.
-        let over_page = self.internal_page().is_some() || self.reveal.take().is_some();
+        // A tab that showed the new tab page leaves it behind too: its pixels stay under a view shown at once.
+        let from_newtab = self.newtab_hidden.take().is_some();
+        let over_page =
+            self.internal_page().is_some() || self.reveal.take().is_some() || from_newtab;
         // The history page, the bookmark menu and the suggestions belonged to the page before: they close, so
         // the new front page is not left hidden under them.
         self.lib.close_history();
@@ -1633,6 +1916,7 @@ impl Shell {
         if let Some(b) = before
             && self.has_view(b)
         {
+            self.ask_thumb(b);
             self.set_shown(b, false);
             self.web.set_background(b, true);
             // The find's marks stay with nobody: the old page's go, and the new front page is searched below.
@@ -1695,7 +1979,11 @@ impl Shell {
                     });
                 } else {
                     self.set_shown(&now, true);
+                    self.note_switch(before, &now, false);
                 }
+            } else if !over_page {
+                // A sleeping or restored tab: its view was just made. The slide holds its picture until it shows.
+                self.note_switch(before, &now, true);
             }
         }
         // The find bar stays open and searches the new front page (a woken one once its page has loaded).
@@ -1706,8 +1994,35 @@ impl Shell {
         }
     }
 
+    /// A switch from `before` to `now` whose new view was just shown (or made, `woke`): noted for the window's slide
+    /// when both are web pages with views, the new one not failed, and no Ctrl walk is under way.
+    fn note_switch(&mut self, before: Option<&str>, now: &str, woke: bool) {
+        self.switch = None;
+        let Some(b) = before else {
+            return;
+        };
+        // A page still loading moves too: the cover goes over whatever its view shows (the old rule waited for a
+        // quiet page, which most pages in use are not).
+        let quiet = self
+            .pages
+            .get(now)
+            .is_some_and(|p| (p.ready || woke || self.ntp_waiting(now)) && p.failed.is_none());
+        if quiet
+            && b != now
+            && self.has_view(b)
+            && self.has_view(now)
+            && !self.suspended.contains(b)
+            && !self.newtab_covers(now)
+            && self.app_page_of(b).is_none()
+            && !self.tabs.walking()
+        {
+            self.switch = Some((b.to_string(), now.to_string()));
+        }
+    }
+
     /// Shows or hides the view of the tab `id`, and keeps it in the log of what was shown.
     fn set_shown(&mut self, id: &str, on: bool) {
+        let on = self.newtab_gate(id, on);
         self.web.set_visible(id, on);
         self.log_shown(id, on);
     }
@@ -1728,6 +2043,324 @@ impl Shell {
     }
 
     /// The tab `id` has a view (it is open and not asleep).
+    /// The new tab page is the web page (and it has not failed): Settings shows its own rows then.
+    pub fn web_ntp_active(&self) -> bool {
+        self.web_ntp_on()
+    }
+
+    /// The new tab page is the web page (and it has not failed).
+    fn web_ntp_on(&self) -> bool {
+        self.web_ntp && !self.ntp_failed
+    }
+
+    /// A blank tab shows the new tab page when it is not held for the start's extensions and no page opened it.
+    fn ntp_eligible(&self, id: &str) -> bool {
+        self.hold_tab.as_deref() != Some(id)
+            && !self.opening_by_page
+            && !self.page_opened.contains(id)
+            && self.app_page_of(id).is_none()
+    }
+
+    /// The address a view is first opened at: the page itself for a blank tab that shows the new tab page.
+    fn ntp_first<'a>(&mut self, id: &str, first: &'a str) -> &'a str {
+        if self.web_ntp_on() && first.eq_ignore_ascii_case(START_PAGE) && self.ntp_eligible(id) {
+            self.ntp_nav.insert(id.to_string(), Instant::now());
+            return crate::ntp_page::URL;
+        }
+        first
+    }
+
+    /// Renames the engine's events for the new tab page's address to the blank page (the rest of the shell knows
+    /// one blank page, as before), and keeps which tabs are on the page now.
+    fn alias_ntp(&mut self, e: WebEvent) -> WebEvent {
+        use crate::ntp_page::is_page;
+        if !self.web_ntp {
+            return e;
+        }
+        match e {
+            WebEvent::Loading { tab, url, nav } if is_page(&url) => WebEvent::Loading {
+                tab,
+                url: START_PAGE.into(),
+                nav,
+            },
+            WebEvent::Url { tab, url } => {
+                if is_page(&url) {
+                    // A new document: the bridge's context of an old one is not used.
+                    self.ntp_on.insert(tab.clone(), None);
+                    WebEvent::Url {
+                        tab,
+                        url: START_PAGE.into(),
+                    }
+                } else {
+                    self.ntp_on.remove(&tab);
+                    self.ntp_nav.remove(&tab);
+                    self.ntp_loaded.remove(&tab);
+                    WebEvent::Url { tab, url }
+                }
+            }
+            WebEvent::SameDocument { tab, url } if is_page(&url) => WebEvent::SameDocument {
+                tab,
+                url: START_PAGE.into(),
+            },
+            WebEvent::Loaded {
+                tab,
+                url,
+                ok,
+                status,
+                nav,
+            } if is_page(&url) => {
+                if ok {
+                    self.ntp_loaded.insert(tab.clone(), Instant::now());
+                } else if !self.ntp_failed {
+                    log::warn!(
+                        "the new tab page did not load ({status}, {url}): the Slint page is used"
+                    );
+                    self.ntp_failed = true;
+                }
+                WebEvent::Loaded {
+                    tab,
+                    url: START_PAGE.into(),
+                    ok,
+                    status,
+                    nav,
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// The new tab page's keeping: a blank tab in front that is not on the page yet goes there, and a page that does
+    /// not become ready makes the Slint page the fallback. True when something changed.
+    fn ntp_sync(&mut self, now: Instant) -> bool {
+        if self.ntp_failed && !self.ntp_on.is_empty() {
+            for tab in std::mem::take(&mut self.ntp_on).into_keys() {
+                if self.has_view(&tab) {
+                    self.web.navigate(&tab, START_PAGE);
+                }
+            }
+        }
+        if !self.web_ntp_on() {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(a) = self.active().map(str::to_string)
+            && self
+                .pages
+                .get(&a)
+                .is_some_and(|p| p.url.eq_ignore_ascii_case(START_PAGE))
+            && self.ntp_eligible(&a)
+            && self.has_view(&a)
+            && !self.ntp_on.contains_key(&a)
+            && !self.ntp_nav.contains_key(&a)
+        {
+            self.ntp_nav.insert(a.clone(), now);
+            self.web.navigate(&a, crate::ntp_page::URL);
+            changed = true;
+        }
+        let late =
+            |at: &Instant, ms: u64| now.saturating_duration_since(*at) >= Duration::from_millis(ms);
+        let ready_late = self.ntp_loaded.values().any(|at| late(at, NTP_READY_MS));
+        let load_late = self
+            .ntp_nav
+            .iter()
+            .any(|(t, at)| !self.ntp_on.contains_key(t) && late(at, NTP_LOAD_MS));
+        if ready_late || load_late {
+            log::warn!(
+                "the new tab page did not answer in time (loaded: {}): the Slint page is used",
+                !ready_late
+            );
+            self.ntp_failed = true;
+            self.ntp_nav.clear();
+            self.ntp_loaded.clear();
+            // The views on the page go back to the blank page: the Slint page covers them now.
+            for tab in std::mem::take(&mut self.ntp_on).into_keys() {
+                if self.has_view(&tab) {
+                    self.web.navigate(&tab, START_PAGE);
+                }
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// The page said it is ready.
+    pub fn ntp_ready(&mut self, tab: &str) {
+        self.ntp_loaded.remove(tab);
+        self.ntp_nav.remove(tab);
+        // The page has painted: its picture is taken soon, so a switch away from it (or to it) has a real one.
+        if self.active() == Some(tab) {
+            self.thumbs.poke(Instant::now());
+        }
+    }
+
+    /// The tab `id` shows the web new tab page and the page has not said it is ready yet (a view just made, or still
+    /// loading). Its slide waits for the page like a woken tab's.
+    pub fn ntp_waiting(&self, id: &str) -> bool {
+        self.web_ntp_on() && (self.ntp_nav.contains_key(id) || self.ntp_loaded.contains_key(id))
+    }
+
+    /// The messages the page sent that the window has not handled yet (tab, text).
+    pub fn take_ntp_inbox(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.ntp_inbox)
+    }
+
+    /// The tabs on the page whose bridge has spoken.
+    pub fn ntp_tabs(&self) -> Vec<String> {
+        self.ntp_on
+            .iter()
+            .filter(|(_, c)| c.is_some())
+            .map(|(t, _)| t.clone())
+            .collect()
+    }
+
+    /// The web page is in use (served, and it has not failed).
+    pub fn ntp_in_use(&self) -> bool {
+        self.web_ntp_on()
+    }
+
+    /// Gives the page `js` to run in the bridge's world: only a tab that is on the page, with the context it spoke
+    /// from.
+    pub fn ntp_reply(&mut self, tab: &str, js: &str) {
+        if let Some(Some(context)) = self.ntp_on.get(tab).copied() {
+            self.web.bridge_reply(tab, context, js);
+        }
+    }
+
+    /// The page's search box or a typed address: the address bar's rule (a search for text, `http` and `https`
+    /// only) in the tab that asked. Nothing else opens.
+    pub fn ntp_open_text(&mut self, tab: &str, text: &str) -> Vec<UiAct> {
+        if !self.ntp_on.contains_key(tab) {
+            return Vec::new();
+        }
+        match address_or_search(text).ok().and_then(|u| from_records(&u)) {
+            Some(url) => {
+                self.go_to(tab, &url);
+                vec![UiAct::FocusPage]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// A click on one of the page's tiles: an address from the records (`http` and `https` only).
+    pub fn ntp_open_url(&mut self, tab: &str, url: &str) -> Vec<UiAct> {
+        if !self.ntp_on.contains_key(tab) {
+            return Vec::new();
+        }
+        match from_records(url) {
+            Some(url) => {
+                self.go_to(tab, &url);
+                vec![UiAct::FocusPage]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The page shows: the most visited sites are asked for again.
+    pub fn ntp_refresh_tiles(&mut self) {
+        self.lib.ask_tiles();
+    }
+
+    /// The tab `id` shows the new tab page: it is in front, a web tab at the blank page, not held for the start's
+    /// extensions and not opened by a page. Its view stays hidden; the Slint page is drawn instead.
+    fn newtab_covers(&self, id: &str) -> bool {
+        !self.web_ntp_on()
+            && self.active() == Some(id)
+            && self.app_page_of(id).is_none()
+            && self
+                .pages
+                .get(id)
+                .is_some_and(|p| p.url.eq_ignore_ascii_case(START_PAGE))
+            && self.hold_tab.as_deref() != Some(id)
+            && !self.page_opened.contains(id)
+            && !self.opening_by_page
+    }
+
+    /// A view made for `id` at `first` (the address its first load opens) is kept from showing: `first` is the
+    /// blank page of a tab not held and not opened by a page, and it is to be in front (`front`).
+    fn newtab_blocks(&mut self, id: &str, first: &str, front: bool) -> bool {
+        let blocks = front
+            && !self.web_ntp_on()
+            && first.eq_ignore_ascii_case(START_PAGE)
+            && self.hold_tab.as_deref() != Some(id)
+            && !self.opening_by_page
+            && !self.page_opened.contains(id);
+        if blocks {
+            self.set_newtab_hidden(id);
+        }
+        blocks
+    }
+
+    /// The new tab page is up for `id`: the tiles are asked for again (a fresh list each time it shows).
+    fn set_newtab_hidden(&mut self, id: &str) {
+        if self.newtab_hidden.as_deref() != Some(id) {
+            self.lib.ask_tiles();
+            self.newtab_hidden = Some(id.to_string());
+        }
+    }
+
+    /// A click on a tile of the new tab page: the tab in front goes to the site's address (from the records: a web
+    /// page only).
+    pub fn open_tile(&mut self, url: &str) -> Vec<UiAct> {
+        let (Some(url), Some(id)) = (from_records(url), self.active().map(str::to_string)) else {
+            return Vec::new();
+        };
+        if !self.newtab_covers(&id) {
+            return Vec::new();
+        }
+        self.go_to(&id, &url);
+        vec![UiAct::FocusPage]
+    }
+
+    /// A show of the view of `id` is turned into a hide while the new tab page covers it (the page is Slint's).
+    fn newtab_gate(&mut self, id: &str, on: bool) -> bool {
+        if on && self.newtab_covers(id) {
+            self.set_newtab_hidden(id);
+            return false;
+        }
+        on
+    }
+
+    /// Keeps the front blank tab's view hidden under the new tab page, and gives the view back (through the reveal,
+    /// once the window has drawn the page area without the new tab page) when the tab left the blank page.
+    fn newtab_sync(&mut self) -> bool {
+        self.page_opened.retain(|id| self.pages.contains_key(id));
+        let want = self
+            .active()
+            .filter(|a| self.newtab_covers(a))
+            .map(str::to_string);
+        match want {
+            Some(a) => {
+                if self.newtab_hidden.as_deref() != Some(a.as_str()) {
+                    if self.has_view(&a) {
+                        self.web.set_visible(&a, false);
+                        self.log_shown(&a, false);
+                    }
+                    self.set_newtab_hidden(&a);
+                    return true;
+                }
+            }
+            None => {
+                // An overlay open over the page waits: the show comes after it.
+                if self.newtab_hidden.is_some() && !self.overlay_open() {
+                    let h = self.newtab_hidden.take().unwrap_or_default();
+                    if self.active() == Some(h.as_str())
+                        && self.has_view(&h)
+                        && self.app_page_of(&h).is_none()
+                        && self.reveal.is_none()
+                    {
+                        self.reveal = Some(Reveal {
+                            tab: h,
+                            focus: false,
+                            asked: false,
+                        });
+                    }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn has_view(&self, id: &str) -> bool {
         self.pages.contains_key(id) && !self.asleep.contains(id)
     }
@@ -1797,6 +2430,11 @@ impl Shell {
                     .any(|(t, id)| t.id != *id))
     }
 
+    /// The id of the tab being carried (a live carry), for the rows' motion.
+    pub fn carry_id(&self) -> Option<&str> {
+        self.drag.carry().filter(|c| c.live).map(|c| c.id.as_str())
+    }
+
     /// A tab is being carried.
     pub fn dragging(&self) -> bool {
         self.drag.carry().is_some_and(|c| c.live)
@@ -1804,11 +2442,12 @@ impl Shell {
 
     // ---- the menu over the page ----
 
-    /// Opens the tab menu for the tab `id`: the page in front is covered by its still.
+    /// Opens the tab menu for the tab `id`, over the live page.
     pub fn open_menu(&mut self, id: &str, now: Instant) {
         if self.tabs.index_of(id).is_none() {
             return;
         }
+        self.menu_opens();
         self.menu = Some(id.to_string());
         self.tool_menu = None;
         self.follow_overlay(now);
@@ -1879,11 +2518,8 @@ impl Shell {
         [
             (self.omni != Omni::Closed, "centered bar"),
             (self.quick_covers(), "quick message bar"),
-            (self.menu.is_some(), "menu"),
             (self.lib.suggesting(), "suggestions"),
             (self.exts.dialog_open(), "dialog"),
-            (self.bookmark_menu.is_some(), "bookmark menu"),
-            (self.tool_menu.is_some(), "toolbar menu"),
             (self.bubble.is_some(), "bubble"),
         ]
         .into_iter()
@@ -1894,13 +2530,20 @@ impl Shell {
     /// An overlay other than the added bubble is open.
     fn other_overlay_open(&self) -> bool {
         // The centered bar is a window of its own over the live page (`omni_window.rs`): it covers nothing, and the list
-        // it shows is its own, not the toolbar field's.
+        // it shows is its own, not the toolbar field's. The menus are too (`menu_window.rs`): the page stays live
+        // and keeps moving under them.
         self.quick_covers()
-            || self.menu.is_some()
             || (self.lib.suggesting() && self.omni == Omni::Closed)
             || self.exts.dialog_open()
-            || self.bookmark_menu.is_some()
-            || self.tool_menu.is_some()
+    }
+
+    /// A menu opened: a toolbar popup gives way to it (one thing over the page at a time).
+    fn menu_opens(&mut self) {
+        // The added bubble gives way too (it covers the page with its still).
+        self.bubble = None;
+        if self.ext_popup.is_some() {
+            self.close_ext_popup("a menu opened");
+        }
     }
 
     /// Moves the front tab's view toward what the overlays want (spec section 3).
@@ -1915,6 +2558,14 @@ impl Shell {
         };
         // A page tab has no view to cover: the Slint overlays draw over its Slint page as they are.
         if self.app_page_of(&active).is_some() {
+            self.air.phase = Phase::Live;
+            self.air.still = None;
+            self.air.asked = None;
+            self.air.drawn = None;
+            return;
+        }
+        // The new tab page has no view to cover either: the overlays draw over it as they are.
+        if self.newtab_covers(&active) {
             self.air.phase = Phase::Live;
             self.air.still = None;
             self.air.asked = None;
@@ -2280,7 +2931,7 @@ impl Shell {
                         url: page.saved_url().to_string(),
                         title: page.title().to_string(),
                         pinned: t.pinned,
-                        awake: false,
+                        ..SavedTab::default()
                     });
                 }
                 let p = self.pages.get(&t.id)?;
@@ -2293,11 +2944,29 @@ impl Shell {
                 } else {
                     url
                 };
+                // Kept with the tab so a sleeping one comes back with its icon and colour, but only when the
+                // icon was read on the site the tab is saved at (a late icon of the site it came from stays out).
+                let icon_ok = p.favicon.is_some() && icon_site_matches(&p.favicon_url, &url);
                 Some(SavedTab {
+                    awake: self.keep_awake.contains(&t.id),
+                    icon: p
+                        .favicon
+                        .as_ref()
+                        .filter(|b| icon_ok && b.len() <= ICON_MAX)
+                        .cloned(),
+                    icon_url: if icon_ok {
+                        p.favicon_url.clone()
+                    } else {
+                        String::new()
+                    },
+                    tint: if p.favicon.is_some() && !icon_ok {
+                        None
+                    } else {
+                        p.tint
+                    },
                     url,
                     title: saved_title(p),
                     pinned: t.pinned,
-                    awake: self.keep_awake.contains(&t.id),
                 })
             })
             .collect();
@@ -2404,6 +3073,8 @@ impl Shell {
             Some(InternalPage::Extensions)
         } else if self.settings_open {
             Some(InternalPage::Settings)
+        } else if self.setup_open {
+            Some(InternalPage::Setup)
         } else {
             None
         }
@@ -2419,6 +3090,7 @@ impl Shell {
         self.shield.set_open(false);
         self.exts.set_open(false);
         self.settings_open = false;
+        self.setup_open = false;
         was
     }
 
@@ -2434,6 +3106,7 @@ impl Shell {
             InternalPage::Shield => self.shield.set_open(true),
             InternalPage::Extensions => self.exts.set_open(true),
             InternalPage::Settings => self.settings_open = true,
+            InternalPage::Setup => self.setup_open = true,
         }
         if AppPage::of(page) == AppPage::Settings {
             self.last_section = page;
@@ -2456,6 +3129,7 @@ impl Shell {
             AppPage::History => InternalPage::History,
             AppPage::Downloads => InternalPage::Downloads,
             AppPage::Settings => self.last_section,
+            AppPage::Setup => InternalPage::Setup,
         }
     }
 
@@ -2521,6 +3195,7 @@ impl Shell {
         if p.failed.is_some() && !p.ready {
             let url = p.url.clone();
             let front = self.active() == Some(id);
+            self.perms.tab_closed(id);
             self.web.close(id);
             // The new view starts awake and silent: the old one's sleep and sound go with it.
             self.audio.remove(id);
@@ -2587,6 +3262,16 @@ impl Shell {
             _ => self.last_section,
         };
         self.open_page(page)
+    }
+
+    /// The first-run setup opens in its tab (the first start, and Settings > Look's "Run setup again").
+    pub fn open_setup(&mut self) -> Vec<UiAct> {
+        self.open_page(InternalPage::Setup)
+    }
+
+    /// The setup's end (Start browsing, Skip, Escape): its tab closes and the front goes back to the tab before.
+    pub fn close_setup(&mut self) -> Vec<UiAct> {
+        self.close_page(AppPage::Setup)
     }
 
     /// The settings page's close: its tab closes.
@@ -3401,7 +4086,20 @@ impl Shell {
     /// extension the engine has not answered for within [`EXT_TIMEOUT`] lets the page go to its address.
     /// True when something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
+        let ids = self.tabs.ids();
+        // Pictures made since the last look come in; those of closed tabs go.
+        self.thumbs.drain(&ids, self.tabs.mru());
+        self.refresh_front_thumb(now);
         let mut changed = self.sleep_tick(now);
+        if self.capture_tick(now) {
+            changed = true;
+        }
+        if self.ntp_sync(now) {
+            changed = true;
+        }
+        if self.newtab_sync() {
+            changed = true;
+        }
         if self.popup_tick(now) {
             changed = true;
         }
@@ -3503,7 +4201,9 @@ impl Shell {
         let held = self.hold_tab.as_deref() == Some(id)
             || self.ext_tab.as_deref() == Some(id)
             || self.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id)
-            || (menu && self.menu.as_deref() == Some(id));
+            || (menu && self.menu.as_deref() == Some(id))
+            // A question or a camera, microphone, location or clipboard grant: the page stays as it is.
+            || self.perms.holds(id);
         (!page.ready && page.failed.is_none()) || page.loading || held
     }
 
@@ -3852,13 +4552,95 @@ impl Shell {
             }
             // A link the popup opens in a new window becomes a tab beside its page.
             WebEvent::NewTab { tab, url } => {
-                self.new_tab(&url, Place::After(tab), true);
+                self.new_tab_by_page(&url, tab);
             }
             // The host holds a download until it is answered: one from the popup is answered as the page's is.
             WebEvent::Download { id, file, url, .. } => self.begin_download(id, &file, &url),
             _ => {}
         }
         Vec::new()
+    }
+
+    // ---- site permissions (look pick 16A) ----
+
+    /// The permission answers decided so far go to the engine.
+    fn flush_perms(&mut self) {
+        for (id, allow) in self.perms.take_answers() {
+            self.web.answer_permission(id, allow);
+        }
+    }
+
+    /// The drawer's button (0 Allow once, 1 Allow always, 2 Block) for the question of the tab in front.
+    pub fn permission_choose(&mut self, button: i32) {
+        let (Some(choice), Some(tab)) =
+            (Choice::from_index(button), self.active().map(String::from))
+        else {
+            return;
+        };
+        if let Some(id) = self.perms.front_request(&tab).map(|r| r.id) {
+            // Clickjacking guard: the drawer must have shown this very question for `perm_guard`.
+            if !self.perm_guard.is_zero() {
+                match self.perm_shown.get() {
+                    Some((shown, since)) if shown == id && since.elapsed() >= self.perm_guard => {}
+                    _ => return,
+                }
+            }
+            self.perms.choose(id, choice);
+            self.flush_perms();
+        }
+    }
+
+    /// Notes which question the drawer shows now (called as the view is built): a new question starts the clock.
+    fn note_perm_shown(&self, open: bool) {
+        let front = if open {
+            self.active()
+                .and_then(|t| self.perms.front_request(t))
+                .map(|r| r.id)
+        } else {
+            None
+        };
+        match (front, self.perm_shown.get()) {
+            (None, _) => self.perm_shown.set(None),
+            (Some(id), Some((seen, _))) if seen == id => {}
+            (Some(id), _) => self.perm_shown.set(Some((id, Instant::now()))),
+        }
+    }
+
+    /// Sets where "in use" comes from (the registry one in normal runs).
+    pub fn set_capture_source(&mut self, source: Box<dyn fb_win::capture_use::CaptureSource>) {
+        self.capture = source;
+        self.capture_at = None;
+    }
+
+    /// Reads Windows' answer once a second, only while a tab holds a camera or microphone grant; with none held
+    /// nothing is read and the sign is off. True when the chip changed.
+    fn capture_tick(&mut self, now: Instant) -> bool {
+        use fb_win::capture_use::Device;
+        if !self.perms.holds_live() {
+            self.capture_at = None;
+            return self.perms.set_open_now(false, false);
+        }
+        if self
+            .capture_at
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(1))
+        {
+            return false;
+        }
+        self.capture_at = Some(now);
+        let camera = self.capture.in_use(Device::Camera);
+        let mic = self.capture.in_use(Device::Microphone);
+        self.perms.set_open_now(camera, mic)
+    }
+
+    /// The chip's Stop: the tab in front lets go of its camera and microphone (its page is loaded again, and denied
+    /// them until it leaves the site).
+    pub fn permission_stop(&mut self) {
+        let Some(tab) = self.active().map(String::from) else {
+            return;
+        };
+        if self.perms.stop(&tab) {
+            self.web.go(&tab, Nav::Reload);
+        }
     }
 
     // ---- history, bookmarks and the suggestions ----
@@ -3868,6 +4650,7 @@ impl Shell {
         let now = (self.clock)();
         // The downloads' ops first: they touch their own table only, so the order between the two is free.
         let mut ops = self.downloads.take_ops();
+        ops.extend(self.perms.take_ops());
         ops.extend(self.lib.take_ops(now));
         ops
     }
@@ -3882,6 +4665,17 @@ impl Shell {
 
     /// The store's answer to the question `token`. True when what the window shows changed.
     pub fn on_store(&mut self, token: u64, answer: fb_store::Answer) -> bool {
+        if token == PERMISSIONS_TOKEN {
+            match answer {
+                fb_store::Answer::Permissions(rows) => self.perms.on_loaded(Some(rows)),
+                other => {
+                    log::warn!("the saved permissions could not be read: {other:?}");
+                    self.perms.on_loaded(None);
+                }
+            }
+            self.flush_perms();
+            return true;
+        }
         if token == DOWNLOADS_TOKEN {
             match answer {
                 fb_store::Answer::Downloads(rows) => self.downloads.on_loaded(rows),
@@ -3902,6 +4696,16 @@ impl Shell {
 
     pub fn library(&self) -> &Library {
         &self.lib
+    }
+
+    /// The new tab page's Remove: the site's bookmarks go with its tile (`Library::remove_site_bookmarks`).
+    pub fn remove_site_bookmarks(&mut self, url: &str) -> bool {
+        self.lib.remove_site_bookmarks(url)
+    }
+
+    /// A Shopping searches widget looks at the history: the store is asked for the newest visits.
+    pub fn ntp_ask_shop(&mut self) {
+        self.lib.ask_shop();
     }
 
     /// The address the star is for: the page in front's, when it is an `http` or `https` page.
@@ -4094,6 +4898,17 @@ impl Shell {
         self.quick
     }
 
+    /// Tells the engine the colour scheme pages see and the colour its views show before a page has painted (the
+    /// theme, look plan P2).
+    pub fn set_page_look(&mut self, look: fb_web::PageLook) {
+        self.web.set_page_look(look);
+    }
+
+    /// Rounds the corners of the pages' views to `radius` device pixels (the window look with a page card, P4).
+    pub fn set_page_corners(&mut self, radius: f64) {
+        self.web.set_page_corners(radius);
+    }
+
     /// The quick message bar's background wants the page's still (Blur or Both): only then is the bar an overlay that
     /// hides the page's view. Off and Dim draw over the live page (the bar's own window, a dim window).
     pub fn set_quick_still(&mut self, on: bool) {
@@ -4144,15 +4959,22 @@ impl Shell {
         self.finish_quick()
     }
 
-    /// The quick message bar's motion out is over: the page comes back live and what is in front takes the keys
-    /// (as after the centered bar). Nothing when it was opened again (or closed another way) in the meantime.
+    /// The quick message bar's motion out is over: the page comes back live and takes the keys (see
+    /// `focus_behind_quick`). Nothing when it was opened again (or closed another way) in the meantime.
     pub fn finish_quick(&mut self) -> Vec<UiAct> {
         if self.quick != Omni::Closing {
             return Vec::new();
         }
         self.quick = Omni::Closed;
         self.follow_overlay(Instant::now());
-        vec![self.focus_under_omni()]
+        vec![self.focus_behind_quick()]
+    }
+
+    /// Where the keys go after the quick message bar: the front tab's page, or the browser's own page open over it.
+    /// Never the address field, not even on a blank tab or the new tab page (Max, 2026-12-18: closing the bar with
+    /// Ctrl+Space opened the URL bar there).
+    fn focus_behind_quick(&self) -> UiAct {
+        self.keys_to_front()
     }
 
     /// Enter in the quick message bar: a text with more than blanks in it goes to the terminal's AI session
@@ -4296,12 +5118,13 @@ impl Shell {
         self.lib.add_folder();
     }
 
-    /// A right click on the bookmark row at `index`: its menu covers the page.
+    /// A right click on the bookmark row at `index`: its menu, over the live page.
     pub fn open_bookmark_menu(&mut self, index: usize) {
         let Some(row) = self.lib.bookmark_rows().into_iter().nth(index) else {
             return;
         };
         self.close_menu();
+        self.menu_opens();
         self.bookmark_menu = Some(row.id);
         self.follow_overlay(Instant::now());
     }
@@ -4316,11 +5139,12 @@ impl Shell {
         }
     }
 
-    /// A right click on a toolbar tool (PR 30): its menu covers the page (it reaches over the page area).
+    /// A right click on a toolbar tool (PR 30): its menu, over the live page.
     pub fn open_tool_menu(&mut self, tool: crate::toolbar::Tool) {
         self.close_menu();
         self.bookmark_menu = None;
         self.end_suggest();
+        self.menu_opens();
         self.tool_menu = Some(tool);
         self.follow_overlay(Instant::now());
     }
@@ -4619,7 +5443,18 @@ impl Shell {
                 tab,
                 context,
                 payload,
-            } => return self.on_store_bridge(&tab, context, &payload),
+            } => {
+                // The tab's own document decides who the bridge speaks for: the new tab page, or a store page.
+                if self.ntp_on.contains_key(&tab) {
+                    self.ntp_on.insert(tab.clone(), Some(context));
+                    if self.ntp_inbox.len() >= 256 {
+                        self.ntp_inbox.remove(0);
+                    }
+                    self.ntp_inbox.push((tab, payload));
+                    return Vec::new();
+                }
+                return self.on_store_bridge(&tab, context, &payload);
+            }
             WebEvent::Script { id, result } if id >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Script(id, result));
             }
@@ -4662,6 +5497,9 @@ impl Shell {
                     self.audio.remove(&tab);
                 }
             }
+            WebEvent::Still { token, png, .. } if crate::thumbs::Thumbs::owns(token) => {
+                self.thumbs.arrived(token, png);
+            }
             WebEvent::Still { token, png, .. } if token >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Still(token, png));
             }
@@ -4690,9 +5528,23 @@ impl Shell {
                 }
                 // The tab opens beside its page, in front, as Chrome does for a click on a `target=_blank` link.
                 // Its page takes the keys once its view exists; the address field lets them go now.
-                let id = self.new_tab(&url, Place::After(tab), true);
+                let id = self.new_tab_by_page(&url, tab);
                 self.focus_when_ready = Some(id);
                 return vec![UiAct::FocusPage];
+            }
+            WebEvent::Permission {
+                tab,
+                id,
+                kind,
+                origin,
+            } => {
+                // A request of a tab that is gone is denied, never asked.
+                if self.pages.contains_key(&tab) {
+                    self.perms.request(&tab, id, kind, &origin);
+                } else {
+                    self.web.answer_permission(id, false);
+                }
+                self.flush_perms();
             }
             WebEvent::Download {
                 tab, id, file, url, ..
@@ -4790,6 +5642,7 @@ impl Shell {
 
     /// An event of one tab's page. The answer: who takes the keys, when the page in front became ready to.
     fn on_page_event(&mut self, e: WebEvent) -> Vec<UiAct> {
+        let e = self.alias_ntp(e);
         let tab = match &e {
             WebEvent::Ready { tab }
             | WebEvent::Failed { tab, .. }
@@ -4803,6 +5656,15 @@ impl Shell {
             | WebEvent::Gone { tab, .. } => tab.clone(),
             _ => return Vec::new(),
         };
+        // The page went to another origin, or its process ended: what was asked of it, or allowed it, ends.
+        match &e {
+            WebEvent::Url { url, .. } => self
+                .perms
+                .tab_moved(&tab, fb_web::walls::origin_of(url).as_deref()),
+            WebEvent::Gone { .. } => self.perms.tab_moved(&tab, None),
+            _ => {}
+        }
+        self.flush_perms();
         let probe_tab = self.ext_tab.as_deref() == Some(tab.as_str());
         if self.pages.contains_key(&tab) {
             match &e {
@@ -4979,6 +5841,11 @@ impl Shell {
                     if probe_tab && url != START_PAGE {
                         self.maybe_open_popup();
                     }
+                    // A front page that finished loading gets its picture taken once it has painted (the tab
+                    // switch's slide wants a fresh one of the page left).
+                    if self.active() == Some(tab.as_str()) {
+                        self.thumbs.poke(Instant::now());
+                    }
                     // A front page that loaded (anew, or a woken one) is searched for the open bar's text.
                     if self.find.open
                         && !self.find.query.is_empty()
@@ -5060,6 +5927,21 @@ pub fn savable(url: &str) -> Option<String> {
 
 /// The title a tab is saved with: none for a page that failed (its title is then the error, not the
 /// page's).
+/// Does an icon read at `icon_url` belong to the site a tab is saved at? Same host name, else it is dropped.
+fn icon_site_matches(icon_url: &str, tab_url: &str) -> bool {
+    let site = |u: &str| {
+        let h = fb_web::url::host_label(u).to_ascii_lowercase();
+        h.strip_prefix("www.").map(str::to_string).unwrap_or(h)
+    };
+    !icon_url.is_empty() && site(icon_url) == site(tab_url)
+}
+
+/// May a saved icon be taken back for a tab at `tab_url`? Its address is http(s), and on the tab's own site.
+fn saved_icon_ok(icon_url: &str, tab_url: &str) -> bool {
+    (icon_url.starts_with("https://") || icon_url.starts_with("http://"))
+        && icon_site_matches(icon_url, tab_url)
+}
+
 fn saved_title(p: &PageState) -> String {
     if p.failed.is_some() {
         String::new()
@@ -5136,6 +6018,18 @@ mod tests {
         let keep = Arc::clone(&seen);
         let fake = FakeWeb::new(Arc::new(move |e| keep.lock().unwrap().push(e)));
         (Shell::new(Box::new(fake.clone()), folder), fake, seen)
+    }
+
+    /// The theme reaches the engine through the shell (look plan P2).
+    #[test]
+    fn the_theme_is_handed_to_the_engine() {
+        let (mut s, fake, _seen) = shell();
+        let look = fb_web::PageLook {
+            scheme: fb_web::ColorScheme::Light,
+            background: [0xf5, 0xf2, 0xeb],
+        };
+        s.set_page_look(look);
+        assert!(fake.calls().contains(&fb_web::fake::Call::PageLook(look)));
     }
 
     fn rect(w: i32) -> PhysRect {
@@ -5366,8 +6260,13 @@ mod tests {
         assert!(v.open && v.site == "shop.example" && v.site_on);
         let tab = s.app_tab(AppPage::Settings).unwrap().to_string();
         assert_eq!(s.active(), Some(tab.as_str()));
-        // No still of the page: the page tab is in front, and the page's view is only hidden.
-        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Capture(..))));
+        // No still of the page for the overlays (only the switcher's small picture of the tab left): the page tab is
+        // in front, and the page's view is only hidden.
+        assert!(
+            !fake.calls().iter().any(
+                |c| matches!(c, Call::Capture(_, token) if !crate::thumbs::Thumbs::owns(*token))
+            )
+        );
         // The downloads tab, then the shield's again: its own tab each.
         s.toggle_downloads();
         assert!(!s.view().shield.open && s.view().downloads_open);
@@ -5571,12 +6470,12 @@ mod tests {
         assert_eq!(s.active(), Some("t1"));
         s.toggle_downloads();
         assert_ne!(s.app_tab(AppPage::Downloads), Some(dl.as_str()));
-        // The opener closed in between: the list's own rule (the right neighbour).
+        // The opener closed in between: the tab used last before it (pick 9.4E-mru), here t3, not the right neighbour.
         let dl = s.app_tab(AppPage::Downloads).unwrap().to_string();
         s.close_tab("t1");
         s.pick(&dl);
         s.close_downloads();
-        assert_eq!(s.active(), Some("t2"));
+        assert_eq!(s.active(), Some("t3"));
         // A close of a page that is not open does nothing.
         assert!(s.close_history().is_empty());
     }
@@ -5715,10 +6614,10 @@ mod tests {
         assert!(r.view().downloads_open);
     }
 
-    /// PR 30: a right click on a toolbar tool opens its menu over the page (the page under its still); a pick closes
+    /// PR 30: a right click on a toolbar tool opens its menu over the live page; a pick closes
     /// it and hands back the tool and what to do; the settings page or another menu closes it too.
     #[test]
-    fn the_toolbar_menu_covers_the_page_and_hands_back_its_pick() {
+    fn the_toolbar_menu_leaves_the_page_live_and_hands_back_its_pick() {
         use crate::toolbar::{MenuAct, Tool};
         let (mut s, _fake, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
@@ -5726,7 +6625,7 @@ mod tests {
         assert_eq!(s.phase(), Phase::Live);
         s.open_tool_menu(Tool::Downloads);
         assert_eq!(s.tool_menu(), Some(&Tool::Downloads));
-        assert!(matches!(s.phase(), Phase::Capturing(_) | Phase::Still));
+        assert_eq!(s.phase(), Phase::Live);
         assert_eq!(s.tool_menu_pick(0), Some((Tool::Downloads, MenuAct::Unpin)));
         assert_eq!(s.tool_menu(), None);
         // The cog's menu has no Unpin: its one row leads to the Toolbar section.
@@ -5753,6 +6652,14 @@ mod tests {
     }
 
     /// A shell with three tabs open, the third in front.
+    /// A consent store that says the camera is open.
+    struct OpenNow;
+    impl fb_win::capture_use::CaptureSource for OpenNow {
+        fn in_use(&self, d: fb_win::capture_use::Device) -> bool {
+            d == fb_win::capture_use::Device::Camera
+        }
+    }
+
     fn three() -> (Shell, FakeWeb, Seen) {
         let (mut s, fake, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
@@ -5943,6 +6850,148 @@ mod tests {
         let (mut empty, _f, _seen) = shell();
         assert!(empty.open_quick().is_empty());
         assert_eq!(empty.quick(), Omni::Closed);
+    }
+
+    // ---- the tab switch's slide (look G2, 9.14C) ----
+
+    /// Every page has loaded once (the fake engine says nothing of loads).
+    fn loaded_all(s: &mut Shell) {
+        for p in s.pages.values_mut() {
+            p.ready = true;
+            p.loaded = 1;
+            p.loading = false;
+        }
+    }
+
+    #[test]
+    fn a_switch_between_two_loaded_live_tabs_is_noted_once_for_the_slide() {
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        assert!(s.take_switch().is_none());
+        s.pick("t2");
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some(("t3".to_string(), "t2".to_string())));
+        // Taken once.
+        assert!(s.take_switch().is_none());
+        // Picking the tab already in front is no switch.
+        s.pick("t2");
+        assert!(s.take_switch().is_none());
+    }
+
+    #[test]
+    fn a_switch_is_noted_into_a_tab_still_loading_but_not_into_a_failed_one() {
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        // A tab still loading its page moves too (it used to be instant: most pages in use are loading).
+        s.pages.get_mut("t2").expect("page").loading = true;
+        s.pick("t2");
+        drain(&mut s, &seen);
+        assert!(s.take_switch().is_some());
+        // A page that failed shows its error at once.
+        s.pages.get_mut("t1").expect("page").failed = Some("gone".into());
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert!(s.take_switch().is_none());
+    }
+
+    #[test]
+    fn a_new_blank_tab_on_the_web_page_slides_in_though_its_view_is_not_ready_yet() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        loaded_all(&mut s);
+        let front = s.active().unwrap().to_string();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        // Ctrl+T: the view was just made (no Ready yet), yet the switch is noted and waits for the page.
+        assert_eq!(s.take_switch(), Some((front.clone(), blank.clone())));
+        assert!(s.ntp_waiting(&blank));
+        // The page says ready: it no longer waits, and a picture of it is wanted soon.
+        s.ntp_ready(&blank);
+        assert!(!s.ntp_waiting(&blank));
+        // And back to the web page, and again to the page (it is ready now): both are noted.
+        s.pick(&front);
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some((blank.clone(), front.clone())));
+        s.pick(&blank);
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some((front, blank)));
+    }
+
+    #[test]
+    fn a_new_ordinary_tab_is_still_instant() {
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        s.new_tab("http://127.0.0.1:1/z", Place::End, true);
+        drain(&mut s, &seen);
+        assert!(s.take_switch().is_none());
+    }
+
+    #[test]
+    fn a_switch_into_a_sleeping_tab_is_noted_too() {
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        // As a restored tab is: no view until first picked.
+        s.asleep.insert("t1".to_string());
+        s.pages.get_mut("t1").expect("page").ready = false;
+        s.pick("t1");
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some(("t3".to_string(), "t1".to_string())));
+    }
+
+    #[test]
+    fn an_ordinary_switch_has_no_picture_of_the_page_left_so_the_stand_in_must_carry_it() {
+        // Why Max never saw the slide: the picture of the tab left is made only while the tab is in front (every
+        // few seconds) or as it is left (it arrives after the switch). Two tabs that were just opened and are
+        // switched between at once have none: the old rule then made the switch instant.
+        let (mut s, _fake, seen) = three();
+        loaded_all(&mut s);
+        s.pick("t2");
+        drain(&mut s, &seen);
+        assert_eq!(s.take_switch(), Some(("t3".to_string(), "t2".to_string())));
+        assert!(
+            s.slide_picture("t3", Instant::now()).is_none(),
+            "no picture yet: the slide must not depend on one"
+        );
+    }
+
+    #[test]
+    fn a_page_that_finished_loading_gets_its_picture_taken_soon_in_front_of_the_interval() {
+        let (mut s, fake, _seen) = three();
+        let front = s.active().expect("front").to_string();
+        let t0 = Instant::now();
+        // The first tick takes one (the interval had not started); the next, a second later, does not.
+        s.tick(t0);
+        let n = |f: &FakeWeb| {
+            f.calls()
+                .iter()
+                .filter(|c| matches!(c, Call::Capture(..)))
+                .count()
+        };
+        let first = n(&fake);
+        s.tick(t0 + Duration::from_secs(1));
+        assert_eq!(n(&fake), first);
+        // A load that ends pokes it: a tick a settle later asks again (the first ask must be answered or it waits).
+        assert!(first > 0, "the first tick took one");
+        // Its answer comes (nothing in it), so a new ask may go.
+        let token = fake
+            .calls()
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                Call::Capture(t, token) if *t == front => Some(*token),
+                _ => None,
+            })
+            .expect("a capture of the front tab");
+        s.on_event(WebEvent::Still {
+            tab: front.clone(),
+            token,
+            png: None,
+        });
+        let asked = n(&fake);
+        s.on_event(loaded_in(&front, "https://example.com/"));
+        s.tick(t0 + Duration::from_secs(1) + crate::thumbs::SETTLE + Duration::from_millis(10));
+        assert!(
+            n(&fake) > asked,
+            "a load end took a picture inside the interval"
+        );
     }
 
     // ---- the still drawn before the view hides (PR 15) ----
@@ -6300,6 +7349,56 @@ mod tests {
         assert_eq!(s.app_page_of(s.active().unwrap()), Some(AppPage::History));
     }
 
+    /// Max, 2026-12-18: no list of pages or bookmarks may show on Ctrl+T, not even when the store answers late.
+    #[test]
+    fn ctrl_t_shows_no_list_from_any_tab_and_a_late_answer_opens_none() {
+        for web_ntp in [false, true] {
+            let (mut s, _fake, seen) = records();
+            if web_ntp {
+                s.serve_ntp(Path::new("C:/profile/ntp"));
+            }
+            s.open("http://127.0.0.1:1/a", rect(800));
+            drain(&mut s, &seen);
+            let old = |s: &mut Shell, token| {
+                s.on_store(
+                    token,
+                    fb_store::Answer::History(vec![fb_store::HistoryEntry {
+                        url: "http://127.0.0.1:1/old".into(),
+                        title: "old".into(),
+                        visits: 1,
+                        last_visit: 1,
+                    }]),
+                );
+            };
+            // From a web page, then from the new tab it made, then from Settings.
+            for from in ["web page", "new tab", "settings"] {
+                if from == "settings" {
+                    s.toggle_settings();
+                    drain(&mut s, &seen);
+                }
+                assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+                assert!(s.records().suggestions.is_empty(), "{from}");
+                drain(&mut s, &seen);
+                assert!(s.records().suggestions.is_empty(), "{from}, drained");
+            }
+            // The centered bar's recent pages are still on their way when Ctrl+T comes: they open nothing.
+            s.take_store_ops();
+            s.open_omni();
+            let (token, _) = last_read(&mut s);
+            s.on_key(&ctrl(vk::T), false);
+            old(&mut s, token);
+            drain(&mut s, &seen);
+            assert!(s.records().suggestions.is_empty(), "late answer");
+            // The same with the list already up.
+            s.open_omni();
+            let (token, _) = last_read(&mut s);
+            old(&mut s, token);
+            assert!(!s.records().suggestions.is_empty());
+            s.on_key(&ctrl(vk::T), false);
+            assert!(s.records().suggestions.is_empty(), "list up");
+        }
+    }
+
     #[test]
     fn open_makes_one_visible_view_at_the_page_area() {
         let (mut s, fake, seen) = shell();
@@ -6345,6 +7444,309 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_tab_shows_the_new_tab_page_and_its_view_comes_when_it_goes_to_an_address() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        let blank = s.active().unwrap().to_string();
+        s.tick(Instant::now());
+        assert!(s.view().newtab);
+        assert!(!visible(&fake, &blank));
+        // An overlay over it has no still to draw: the Slint overlays draw over the Slint page.
+        cover(&mut s, Instant::now());
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(s.view().show_still);
+        uncover(&mut s);
+        // Enter in the address field: the page leaves the new tab page, the view shows once the window drew.
+        assert!(s.submit_address("http://127.0.0.1:1/x"));
+        assert!(!s.view().newtab);
+        s.tick(Instant::now());
+        assert!(!visible(&fake, &blank), "not before the window drew");
+        assert!(s.take_reveal_request());
+        s.reveal();
+        assert!(visible(&fake, &blank));
+        // Back to the blank page: the new tab page again, the view hidden.
+        s.on_event(WebEvent::Url {
+            tab: blank.clone(),
+            url: START_PAGE.to_string(),
+        });
+        s.tick(Instant::now());
+        assert!(s.view().newtab);
+        assert!(!visible(&fake, &blank));
+        // Another tab in front: its view shows (after the window drew), the blank one stays hidden.
+        s.on_key(&ctrl(vk::KEY_1), false);
+        assert!(!s.view().newtab);
+        assert!(s.take_reveal_request());
+        s.reveal();
+        assert!(visible(&fake, "t1"));
+        assert!(!visible(&fake, &blank));
+    }
+
+    #[test]
+    fn the_new_tab_page_asks_for_its_tiles_and_a_tile_opens_a_web_page_only() {
+        let (mut s, _fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.take_store_ops();
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        s.tick(Instant::now());
+        let (token, read) = last_read(&mut s);
+        assert!(matches!(read, Read::Visited { .. }));
+        s.on_store(
+            token,
+            fb_store::Answer::Visited(vec![fb_store::HistoryEntry {
+                url: "https://a.example/".into(),
+                title: "A".into(),
+                visits: 3,
+                last_visit: 1,
+            }]),
+        );
+        assert_eq!(s.library().tiles(8, &[]).len(), 1);
+        // Only a web page opens from a tile.
+        assert!(s.open_tile("javascript:alert(1)").is_empty());
+        assert!(s.view().newtab);
+        assert_eq!(s.open_tile("https://a.example/"), [UiAct::FocusPage]);
+        assert!(!s.view().newtab);
+        assert_eq!(s.page().url, "https://a.example/");
+    }
+
+    #[test]
+    fn a_blank_tab_a_page_opened_stays_a_live_view() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.on_event(WebEvent::NewTab {
+            tab: "t1".to_string(),
+            url: START_PAGE.to_string(),
+        });
+        drain(&mut s, &seen);
+        let opened = s.active().unwrap().to_string();
+        assert_ne!(opened, "t1");
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        assert!(visible(&fake, &opened));
+    }
+
+    #[test]
+    fn closing_the_quick_bar_never_opens_the_address_field() {
+        // A blank tab with no web new tab page, and one with it (Ctrl+T): Ctrl+Space twice, at once and faded.
+        for web_ntp in [false, true] {
+            let (mut s, _fake, _seen) = if web_ntp { web_ntp_shell() } else { shell() };
+            s.new_blank_tab();
+            assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+            assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::CloseQuick]);
+            assert_eq!(s.close_quick(false), [UiAct::FocusPage], "{web_ntp}");
+            assert!(!s.lib.suggesting());
+            s.open_quick();
+            assert!(s.close_quick(true).is_empty());
+            assert_eq!(s.finish_quick(), [UiAct::FocusPage], "{web_ntp}");
+        }
+    }
+
+    /// A shell that serves the new tab as a web page (look N1), with one web tab open.
+    fn web_ntp_shell() -> (Shell, FakeWeb, Seen) {
+        let (mut s, fake, seen) = shell();
+        s.serve_ntp(Path::new("C:/profile/ntp"));
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        (s, fake, seen)
+    }
+
+    fn on_ntp_page(s: &mut Shell, seen: &Seen, fake: &FakeWeb) -> String {
+        s.new_blank_tab();
+        drain(s, seen);
+        let blank = s.active().unwrap().to_string();
+        s.on_event(WebEvent::Url {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+        });
+        let _ = fake;
+        blank
+    }
+
+    #[test]
+    fn the_web_new_tab_page_opens_in_the_tabs_own_view_and_the_tab_stays_blank_to_the_shell() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        assert!(fake.calls().contains(&fb_web::fake::Call::MapSite(
+            crate::ntp_page::HOST.to_string(),
+            Some(PathBuf::from("C:/profile/ntp"))
+        )));
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        // The view opened at the page and shows at once: the Slint page is not drawn and nothing is hidden.
+        assert!(fake.calls().iter().any(|c| matches!(c,
+            fb_web::fake::Call::Open { tab, url, visible, .. }
+                if *tab == blank && url == crate::ntp_page::URL && *visible)));
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        assert!(visible(&fake, &blank));
+        // The address bar shows nothing for it, and a restore or a history never sees its address.
+        assert_eq!(s.page().url, START_PAGE);
+        assert_eq!(shown_address(&s.page().url), "");
+        // The address field takes the keys, as on every blank page.
+        assert_eq!(s.focus_front(), UiAct::FocusAddress);
+    }
+
+    #[test]
+    fn a_blank_tab_a_page_opened_never_gets_the_web_page() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        s.on_event(WebEvent::NewTab {
+            tab: "t1".to_string(),
+            url: START_PAGE.to_string(),
+        });
+        drain(&mut s, &seen);
+        let opened = s.active().unwrap().to_string();
+        assert!(fake.calls().iter().any(|c| matches!(c,
+            fb_web::fake::Call::Open { tab, url, .. } if *tab == opened && url == START_PAGE)));
+        s.tick(Instant::now());
+        assert!(s.ntp_tabs().is_empty());
+        assert!(s.ntp_open_text(&opened, "x").is_empty());
+    }
+
+    #[test]
+    fn only_the_tab_on_the_page_has_its_bridge_heard() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        let msg = r#"{"id":1,"t":"get_state"}"#.to_string();
+        s.on_event(WebEvent::Bridge {
+            tab: blank.clone(),
+            context: 7,
+            payload: msg.clone(),
+        });
+        assert_eq!(s.take_ntp_inbox(), vec![(blank.clone(), msg.clone())]);
+        assert_eq!(s.ntp_tabs(), vec![blank.clone()]);
+        // A web page's tab speaks to nobody: its bridge call is for the store, which is off here.
+        s.on_event(WebEvent::Bridge {
+            tab: "t1".to_string(),
+            context: 9,
+            payload: msg.clone(),
+        });
+        assert!(s.take_ntp_inbox().is_empty());
+        // Answers go to the context the page spoke from.
+        s.ntp_reply(&blank, "js");
+        assert!(fake.calls().contains(&fb_web::fake::Call::BridgeReply(
+            blank.clone(),
+            7,
+            "js".to_string()
+        )));
+        s.ntp_reply("t1", "js");
+        assert!(!fake.calls().iter().any(|c| matches!(c,
+            fb_web::fake::Call::BridgeReply(t, _, _) if t == "t1")));
+        // The tab goes to a site: the page's bridge is not heard any more, and no answer goes.
+        s.on_event(WebEvent::Url {
+            tab: blank.clone(),
+            url: "https://example.com/".to_string(),
+        });
+        s.on_event(WebEvent::Bridge {
+            tab: blank.clone(),
+            context: 8,
+            payload: msg,
+        });
+        assert!(s.take_ntp_inbox().is_empty());
+        assert!(s.ntp_tabs().is_empty());
+    }
+
+    #[test]
+    fn the_page_opens_http_and_https_only_and_only_in_its_own_tab() {
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        assert!(s.ntp_open_url(&blank, "javascript:alert(1)").is_empty());
+        assert!(
+            s.ntp_open_url(&blank, "file:///c:/windows/system.ini")
+                .is_empty()
+        );
+        assert!(
+            s.ntp_open_url(&blank, "chrome-extension://abc/p.html")
+                .is_empty()
+        );
+        assert!(s.ntp_open_url(&blank, "about:blank").is_empty());
+        assert!(s.ntp_open_url("t1", "https://example.com/").is_empty());
+        assert_eq!(s.page().url, START_PAGE);
+        // Search text goes through the address bar's rule: a web search, or an address.
+        assert_eq!(s.ntp_open_text(&blank, "rust lang"), [UiAct::FocusPage]);
+        let at = s.page().url.clone();
+        assert!(
+            at.starts_with("https://") || at.starts_with("http://"),
+            "{at}"
+        );
+        s.on_event(WebEvent::Url {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+        });
+        let acts = s.ntp_open_text(&blank, "javascript:alert(1)");
+        assert!(
+            acts.is_empty() || !s.page().url.starts_with("javascript:"),
+            "never a script address"
+        );
+    }
+
+    #[test]
+    fn a_page_that_does_not_load_or_answer_falls_back_to_the_slint_page() {
+        // It fails to load.
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        s.on_event(WebEvent::Loaded {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+            ok: false,
+            status: String::new(),
+            nav: 1,
+        });
+        s.tick(Instant::now());
+        assert!(s.view().newtab, "the Slint page covers the blank tab");
+        assert!(!visible(&fake, &blank));
+        // It loads but never says ready.
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        s.on_event(WebEvent::Loaded {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+            ok: true,
+            status: String::new(),
+            nav: 1,
+        });
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        s.tick(Instant::now() + Duration::from_millis(NTP_READY_MS + 100));
+        assert!(s.view().newtab);
+        assert!(!visible(&fake, &blank));
+        // It says ready in time: it stays.
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        s.on_event(WebEvent::Loaded {
+            tab: blank.clone(),
+            url: crate::ntp_page::URL.to_string(),
+            ok: true,
+            status: String::new(),
+            nav: 1,
+        });
+        s.ntp_ready(&blank);
+        s.tick(Instant::now() + Duration::from_millis(NTP_READY_MS + 100));
+        assert!(!s.view().newtab);
+        assert!(visible(&fake, &blank));
+    }
+
+    #[test]
+    fn without_the_web_page_nothing_changes() {
+        let (mut s, fake, seen) = shell();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        assert!(
+            !fake
+                .calls()
+                .iter()
+                .any(|c| matches!(c, fb_web::fake::Call::MapSite(..)))
+        );
+        assert!(!fake.calls().iter().any(|c| matches!(c,
+            fb_web::fake::Call::Open { url, .. } if url == crate::ntp_page::URL)));
+        assert!(!s.ntp_in_use());
+    }
+
+    #[test]
     fn closing_the_last_tab_opens_a_fresh_one() {
         let (mut s, fake, _) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
@@ -6353,7 +7755,9 @@ mod tests {
         assert_eq!(order(&s), ["t2"]);
         assert_eq!(s.active(), Some("t2"));
         assert_eq!(fake.controllers(), 1);
-        assert!(visible(&fake, "t2"));
+        // The blank tab shows the new tab page: its view stays hidden.
+        assert!(!visible(&fake, "t2"));
+        assert!(s.view().newtab);
         assert_eq!(s.page().url, START_PAGE);
         assert_eq!(s.view().address, "");
     }
@@ -6371,6 +7775,64 @@ mod tests {
         let before = fake.calls().len();
         s.place(rect(640));
         assert_eq!(fake.calls().len(), before);
+    }
+
+    /// Pick 9.15: a tab's picture is asked for when it is left, once per Ctrl walk (a tab only passed through has
+    /// not drawn), and the walk's list and place are there for the switcher to show.
+    #[test]
+    fn a_tab_is_pictured_when_left_and_the_walk_is_shown() {
+        let (mut s, fake, seen) = three();
+        let png = crate::png_image::encode_png(&crate::png_image::Rgba {
+            width: 8,
+            height: 4,
+            pixels: (0..8 * 4 * 4).map(|i| (i * 7 % 251) as u8).collect(),
+        })
+        .unwrap();
+        fake.state.borrow_mut().still = Some(png);
+        let asks = |fake: &FakeWeb| -> Vec<(String, u64)> {
+            fake.calls()
+                .iter()
+                .filter_map(|c| match c {
+                    Call::Capture(t, token) if crate::thumbs::Thumbs::owns(*token) => {
+                        Some((t.clone(), *token))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(s.walk_view(), None);
+        // The first tick takes the front tab's picture (the refresh); the next one comes seconds later.
+        s.tick(Instant::now());
+        drain(&mut s, &seen);
+        // Opening the tabs left t1 and t2 (their pictures were asked for before the still was set).
+        let base = asks(&fake).len();
+        s.on_key(&ctrl(vk::TAB), false);
+        assert_eq!(
+            s.walk_view(),
+            Some((order(&s).iter().rev().cloned().collect(), 1))
+        );
+        // t3 was left; a second step passes through t2 and asks for nothing more.
+        s.on_key(&ctrl(vk::TAB), true);
+        assert_eq!(s.walk_view().unwrap().1, 2);
+        assert_eq!(asks(&fake).len(), base + 1);
+        assert_eq!(asks(&fake)[base].0, "t3");
+        s.ctrl_released();
+        assert_eq!(s.walk_view(), None);
+        drain(&mut s, &seen);
+        let end = Instant::now() + Duration::from_secs(5);
+        while s.thumb_of("t3").is_none() && Instant::now() < end {
+            s.tick(Instant::now());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (_, img) = s.thumb_of("t3").expect("t3 has a picture");
+        assert_eq!((img.width, img.height), (8, 4));
+        assert!(s.thumb_of("t2").is_none());
+        // A click on another tab leaves t1 (in front after the walk) with a new ask; a closed tab's picture goes.
+        s.pick("t3");
+        assert_eq!(asks(&fake).len(), base + 2);
+        s.close_tab("t3");
+        s.tick(Instant::now());
+        assert!(s.thumb_of("t3").is_none());
     }
 
     #[test]
@@ -6405,7 +7867,9 @@ mod tests {
         // Ctrl+W closes the tab in front.
         s.on_key(&ctrl(vk::W), false);
         assert_eq!(order(&s), ["t1", "t2", "t4"]);
-        assert!(visible(&fake, "t4"));
+        // t4 is a blank tab: the new tab page shows, not its view.
+        assert!(!visible(&fake, "t4"));
+        assert!(s.view().newtab);
         // Ctrl+L opens the centered bar (PR 13).
         assert_eq!(s.on_key(&ctrl(vk::L), false), vec![UiAct::FocusOmni]);
         // A key that is no chord does nothing.
@@ -6584,6 +8048,64 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_icon_is_kept_only_for_its_own_site_and_keeps_its_address() {
+        let (mut s, _, _) = three();
+        // The tab moved to site B; the icon read on site A arrives late.
+        s.on_event(WebEvent::Url {
+            tab: "t2".into(),
+            url: "https://b.example/".into(),
+        });
+        s.on_event(WebEvent::Favicon {
+            tab: "t2".into(),
+            url: "https://a.example/".into(),
+            png: Some(vec![1, 2, 3]),
+        });
+        let t = s.session().tabs[1].clone();
+        assert_eq!(t.url, "https://b.example/");
+        assert_eq!((t.icon, t.icon_url.as_str()), (None, ""));
+        assert_eq!(t.tint, None);
+        // An icon read on the tab's own site is saved with its own address, and restored with it.
+        s.on_event(WebEvent::Favicon {
+            tab: "t2".into(),
+            url: "https://b.example/page".into(),
+            png: Some(vec![1, 2, 3]),
+        });
+        let saved = s.session();
+        assert_eq!(saved.tabs[1].icon, Some(vec![1, 2, 3]));
+        assert_eq!(saved.tabs[1].icon_url, "https://b.example/page");
+        let (mut r, _, _) = shell();
+        r.restore(&saved, None, rect(800));
+        let id = r.tabs().tabs()[1].id.clone();
+        assert_eq!(
+            r.page_of(&id).unwrap().favicon_url,
+            "https://b.example/page"
+        );
+        // A file from before the field, or an address on another site or not http(s): icon and colour dropped.
+        let tint = Some(SavedTint::Neutral);
+        for bad in ["", "https://evil.example/fav.png", "file:///c:/x.png"] {
+            let mut old = saved.clone();
+            old.tabs[1].icon_url = bad.into();
+            old.tabs[1].tint = tint;
+            let (mut r, _, _) = shell();
+            r.restore(&old, None, rect(800));
+            let id = r.tabs().tabs()[1].id.clone();
+            let p = r.page_of(&id).unwrap();
+            assert_eq!((p.favicon.is_none(), p.tint), (true, None), "{bad}");
+            assert_eq!(p.favicon_url, "", "{bad}");
+        }
+        // www. on either side is the same site
+        assert!(icon_site_matches(
+            "https://www.a.com/i.png",
+            "https://a.com/"
+        ));
+        assert!(icon_site_matches(
+            "https://a.com/i.png",
+            "https://www.a.com/x"
+        ));
+        assert!(!icon_site_matches("https://b.com/i.png", "https://a.com/"));
+    }
+
+    #[test]
     fn a_drag_in_the_sidebar_reorders_inside_the_group() {
         let (mut s, _, _) = three();
         let pitch = f64::from(fb_tabs::sidebar::ROW_PITCH);
@@ -6666,13 +8188,45 @@ mod tests {
         assert_eq!(order(&s), ["t2", "t3", "t1"]);
     }
 
+    /// An overlay that hides the page behind its still (the quick message bar with a blurred background), asked for
+    /// at `now`. The menus are windows of their own and cover nothing.
+    fn cover(s: &mut Shell, now: Instant) {
+        s.quick_still = true;
+        s.quick = Omni::Open;
+        s.follow_overlay(now);
+    }
+
+    fn uncover(s: &mut Shell) {
+        s.quick = Omni::Closed;
+        s.follow_overlay(Instant::now());
+    }
+
+    /// Max, 2026-12-18: a right click on a tab stopped the page's animation. No menu hides the page or takes a
+    /// still, and another menu takes the place of the open one.
     #[test]
-    fn the_menu_covers_the_page_with_its_still_and_gives_it_back() {
+    fn a_menu_leaves_the_page_live() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.open_menu("t3", Instant::now());
+        assert_eq!(s.view().menu, Some(2));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        // A right click on another row in the same gesture.
+        s.open_menu("t1", Instant::now());
+        assert_eq!(s.view().menu, Some(0));
+        s.open_tool_menu(crate::toolbar::Tool::Downloads);
+        assert_eq!(s.view().menu, None, "one menu at a time");
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3") && s.still().0.is_none());
+    }
+
+    #[test]
+    fn an_overlay_covers_the_page_with_its_still_and_gives_it_back() {
         let (mut s, fake, seen) = three();
         fake.state.borrow_mut().still = Some(vec![9, 9]);
         let now = Instant::now();
-        s.open_menu("t3", now);
-        assert_eq!(s.view().menu, Some(2));
+        cover(&mut s, now);
         // The still is asked for while the page still shows.
         assert!(matches!(s.phase(), Phase::Capturing(_)));
         assert!(visible(&fake, "t3"));
@@ -6681,7 +8235,7 @@ mod tests {
         assert!(!visible(&fake, "t3"));
         assert_eq!(s.still().0, Some(&[9u8, 9][..]));
         assert!(s.view().show_still);
-        s.close_menu();
+        uncover(&mut s);
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t3"));
         assert!(s.still().0.is_none());
@@ -6689,7 +8243,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_front_tab_shows_its_page_and_the_menu_keeps_its_cover() {
+    fn a_new_front_tab_shows_its_page_live() {
         // PR 23: a tooltip is no overlay (it has a window of its own), so nothing a tooltip does reaches the shell.
         // Closing the tab in front, a new tab and a key that switches leave the page in front live and shown.
         let (mut s, fake, seen) = three();
@@ -6701,17 +8255,15 @@ mod tests {
         drain(&mut s, &seen);
         assert_eq!(s.phase(), Phase::Live);
         let front = s.active().unwrap().to_string();
-        assert!(visible(&fake, &front));
+        assert!(!visible(&fake, &front));
+        assert!(s.view().newtab);
         s.on_key(&ctrl(vk::KEY_1), false);
         assert_eq!(s.phase(), Phase::Live);
+        // Coming from the new tab page, the view shows once the window drew the page area without it.
+        assert!(s.take_reveal_request());
+        s.reveal();
         assert!(visible(&fake, "t1"));
         assert!(s.hide_log().is_empty(), "no view hid behind a still");
-        // The menu stays a cover of its own: a new front tab under it waits behind the still.
-        s.open_menu("t1", Instant::now());
-        s.pick("t2");
-        assert_eq!(s.phase(), Phase::Still);
-        s.close_menu();
-        assert!(visible(&fake, "t2"));
     }
 
     #[test]
@@ -6859,14 +8411,14 @@ mod tests {
         let (mut s, fake, _) = three();
         fake.state.borrow_mut().still_silent = true;
         let now = Instant::now();
-        s.open_menu("t1", now);
+        cover(&mut s, now);
         assert!(!s.tick(now));
         assert!(visible(&fake, "t3"));
         assert!(s.tick(now + Duration::from_millis(CAPTURE_TIMEOUT_MS)));
         assert_eq!(s.phase(), Phase::Still);
         assert!(!visible(&fake, "t3"));
         assert!(s.still().0.is_none());
-        s.close_menu();
+        uncover(&mut s);
         assert!(visible(&fake, "t3"));
     }
 
@@ -6878,7 +8430,7 @@ mod tests {
         fake.state.borrow_mut().still = Some(vec![9, 9]);
         s.hold_stills(400);
         let now = Instant::now();
-        s.open_menu("t1", now);
+        cover(&mut s, now);
         drain(&mut s, &seen);
         assert!(matches!(s.phase(), Phase::Capturing(_)), "held back");
         s.tick(now + Duration::from_millis(CAPTURE_LATE_MS + 50));
@@ -6900,7 +8452,7 @@ mod tests {
         assert_eq!(hides, vec!["covered"]);
         assert_eq!(s.still_times().len(), 1);
         assert!(s.still_times()[0].1.is_some());
-        s.close_menu();
+        uncover(&mut s);
         assert!(visible(&fake, "t3"));
         const {
             assert!(
@@ -6930,6 +8482,154 @@ mod tests {
         assert_eq!(s.tabs().len(), 3);
         assert_eq!(MenuItem::of_index(3), Some(MenuItem::Close));
         assert_eq!(MenuItem::of_index(6), None);
+    }
+
+    // ---- site permissions (look pick 16A) ----
+
+    const ORIGIN: &str = "http://127.0.0.1:1";
+
+    fn ask(s: &mut Shell, tab: &str, id: u64, kind: fb_web::PermissionKind) {
+        s.on_event(WebEvent::Permission {
+            tab: tab.into(),
+            id,
+            kind,
+            origin: ORIGIN.into(),
+        });
+    }
+
+    fn answered(fake: &FakeWeb) -> Vec<(u64, bool)> {
+        fake.calls()
+            .iter()
+            .filter_map(|c| match c {
+                Call::Permission(id, allow) => Some((*id, *allow)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_click_right_after_the_drawer_shows_a_question_does_not_answer_it() {
+        use fb_web::PermissionKind::Camera;
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        s.perm_guard = Duration::from_millis(500);
+        ask(&mut s, "t3", 1, Camera);
+        // Never shown yet: no answer.
+        s.permission_choose(1);
+        assert!(answered(&fake).is_empty());
+        // Shown just now: still no answer.
+        let _ = s.view();
+        s.permission_choose(1);
+        assert!(answered(&fake).is_empty());
+        // Shown long enough: the answer goes.
+        s.perm_shown
+            .set(Some((1, Instant::now() - Duration::from_secs(1))));
+        s.permission_choose(1);
+        assert_eq!(answered(&fake), [(1, true)]);
+    }
+
+    #[test]
+    fn a_permission_question_opens_the_drawer_and_the_answer_goes_to_the_engine() {
+        use fb_web::PermissionKind::Camera;
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        ask(&mut s, "t3", 1, Camera);
+        // Nothing is allowed while the person has not picked.
+        assert!(answered(&fake).is_empty());
+        let v = s.view();
+        assert!(v.perm_drawer.open);
+        assert_eq!(v.perm_drawer.site, "http://127.0.0.1:1");
+        assert_eq!(v.perm_drawer.text, "wants to use your camera.");
+        // Allow always: the engine is told, the answer is saved, the chip says it is on.
+        s.permission_choose(1);
+        assert_eq!(answered(&fake), [(1, true)]);
+        assert!(s.take_store_ops().iter().any(|o| matches!(
+            o,
+            StoreOp::Write(fb_store::Write::PutPermission(r)) if r.allow && r.kind == "camera"
+        )));
+        let v = s.view();
+        assert!(!v.perm_drawer.open);
+        let chip = v.perm_chip.unwrap();
+        assert_eq!((chip.text.as_str(), chip.stop), ("Camera allowed", true));
+        // The consent store says the camera is open (the poll's answer): in use.
+        s.set_capture_source(Box::new(OpenNow));
+        s.tick(Instant::now() + Duration::from_secs(2));
+        let chip = s.view().perm_chip.unwrap();
+        assert_eq!((chip.text.as_str(), chip.in_use), ("Camera in use", true));
+    }
+
+    #[test]
+    fn a_saved_answer_is_used_with_no_drawer_and_nothing_before_it_is_read() {
+        use fb_web::PermissionKind::Microphone;
+        let (mut s, fake, _) = three();
+        ask(&mut s, "t3", 1, Microphone);
+        assert!(answered(&fake).is_empty());
+        s.on_store(
+            PERMISSIONS_TOKEN,
+            fb_store::Answer::Permissions(vec![fb_store::PermissionRow {
+                origin: ORIGIN.into(),
+                kind: "microphone".into(),
+                allow: false,
+            }]),
+        );
+        assert_eq!(answered(&fake), [(1, false)]);
+        ask(&mut s, "t3", 2, Microphone);
+        assert_eq!(answered(&fake), [(1, false), (2, false)]);
+        assert!(!s.view().perm_drawer.open);
+    }
+
+    #[test]
+    fn a_question_ends_with_its_tab_and_with_a_move_to_another_site() {
+        use fb_web::PermissionKind::Location;
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        ask(&mut s, "t2", 1, Location);
+        ask(&mut s, "t3", 2, Location);
+        // Only the tab in front shows its question.
+        assert!(s.view().perm_drawer.open);
+        s.close_tab("t3");
+        // The closed tab's question is gone; the tab that came to the front shows its own.
+        assert_eq!(s.active(), Some("t2"));
+        assert!(s.view().perm_drawer.open);
+        s.permission_choose(0);
+        assert_eq!(answered(&fake), [(1, true)]);
+        ask(&mut s, "t2", 3, Location);
+        assert!(s.view().perm_drawer.open);
+        // The page went to another site: the question is denied and gone, never left under the old name.
+        s.on_event(WebEvent::Url {
+            tab: "t2".into(),
+            url: "https://elsewhere.example/".into(),
+        });
+        assert!(answered(&fake).contains(&(3, false)));
+        assert!(!s.view().perm_drawer.open);
+        // A request from a tab that is gone is denied at once.
+        ask(&mut s, "t9", 7, Location);
+        assert!(answered(&fake).contains(&(7, false)));
+    }
+
+    #[test]
+    fn stop_reloads_the_page_and_a_tab_with_a_question_or_a_grant_does_not_sleep() {
+        use fb_web::PermissionKind::{Camera, Clipboard};
+        let (mut s, fake, _) = three();
+        s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+        ask(&mut s, "t2", 1, Clipboard);
+        assert!(!s.can_sleep_now("t2"));
+        s.pick("t3");
+        ask(&mut s, "t3", 2, Camera);
+        s.permission_choose(0);
+        assert_eq!(answered(&fake), [(2, true)]);
+        // Allow once is not saved.
+        assert!(
+            !s.take_store_ops()
+                .iter()
+                .any(|o| matches!(o, StoreOp::Write(fb_store::Write::PutPermission(_))))
+        );
+        s.permission_stop();
+        assert!(fake.calls().contains(&Call::Go("t3".into(), Nav::Reload)));
+        assert!(s.view().perm_chip.is_none());
+        // It is denied what it was stopped from, until it leaves.
+        ask(&mut s, "t3", 3, Camera);
+        assert!(answered(&fake).contains(&(3, false)));
     }
 
     #[test]
@@ -7496,6 +9196,9 @@ mod tests {
         let calls = fake.calls();
         assert!(matches!(&calls[0], Call::Open { url, .. } if url == START_PAGE));
         assert_eq!(s.page().url, START_PAGE);
+        // The held tab waits on `about:blank` in a live view: it is not the new tab page.
+        assert!(visible(&fake, "t1"));
+        assert!(!s.view().newtab);
         drain(&mut s, &seen);
         let calls = fake.calls();
         let add = calls
@@ -7894,6 +9597,7 @@ mod tests {
                     title: format!("Title {i}"),
                     pinned: false,
                     awake: false,
+                    ..SavedTab::default()
                 })
                 .collect(),
             active,
@@ -7988,6 +9692,28 @@ mod tests {
             url: "http://127.0.0.1:1/b".into(),
         });
         assert!(g(&s) > g1);
+    }
+
+    /// The restore card's two answers (look pick window.p): the start waits on one blank tab, and Restore brings the
+    /// saved tabs in and takes the blank one out.
+    #[test]
+    fn restore_over_blank_brings_the_session_back_and_drops_the_blank_tab() {
+        let (mut s, _fake, _seen) = shell();
+        s.restore(&Session::default(), None, rect(800));
+        assert_eq!(s.tabs().len(), 1);
+        assert!(s.view().newtab, "the card is drawn over the new tab page");
+        let blank = s.active().unwrap().to_string();
+        let urls = ["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"];
+        s.restore_over_blank(&saved(&urls, 1), rect(800));
+        assert_eq!(s.tabs().len(), 2);
+        assert!(s.tabs().get(&blank).is_none());
+        let v = s.view();
+        assert_eq!(v.rows[0].title, "Title 0");
+        assert_eq!(v.active, Some(1));
+        assert!(!v.newtab);
+        // The blank tab was not worth bringing back: Ctrl+Shift+T has nothing from it.
+        assert!(s.closed().is_empty());
+        assert_eq!(s.session().tabs.len(), 2);
     }
 
     #[test]
@@ -8161,9 +9887,10 @@ mod tests {
         // Only the new tab has a view: the restored front tab sleeps until it is picked.
         assert_eq!(opens(&fake), ["t3"]);
         assert!(s.is_asleep("t1"));
+        // Closing it returns to the tab used last before it (pick 9.4E-mru): the restored front tab, t1.
         s.close_tab("t3");
-        assert_eq!(s.active(), Some("t2"));
-        assert_eq!(opens(&fake), ["t3", "t2"]);
+        assert_eq!(s.active(), Some("t1"));
+        assert_eq!(opens(&fake), ["t3", "t1"]);
     }
 
     #[test]
@@ -8555,7 +10282,7 @@ mod tests {
         install_to_bubble(&mut s, &seen);
         s.open_menu("t1", Instant::now());
         assert_eq!(s.view().ext_bubble, None);
-        assert!(s.overlay_open());
+        assert!(!s.overlay_open(), "the menu covers nothing");
     }
 
     #[test]
@@ -9539,10 +11266,10 @@ mod tests {
             navigations(&fake).last().map(String::as_str),
             Some("http://127.0.0.1:1/c")
         );
-        // The menu covers the page; Open in a new tab opens one in front.
+        // The menu leaves the page live; Open in a new tab opens one in front.
         s.open_bookmark_menu(0);
         assert_eq!(s.records().bookmark_menu[0], "Open in a new tab");
-        assert!(matches!(s.phase(), Phase::Capturing(_) | Phase::Still));
+        assert_eq!(s.phase(), Phase::Live);
         s.bookmark_menu_pick(0);
         assert!(s.records().bookmark_menu.is_empty());
         assert_eq!(s.tabs().len(), 2);
@@ -10140,11 +11867,11 @@ mod tests {
         let now = Instant::now();
         assert!(!fake.probe("t3").unwrap().memory_low);
         assert!(fake.probe("t1").unwrap().memory_low && fake.probe("t2").unwrap().memory_low);
-        s.open_menu("t1", now);
+        cover(&mut s, now);
         drain(&mut s, &seen);
         assert!(!visible(&fake, "t3"), "the overlay hides the page");
         assert!(!fake.probe("t3").unwrap().memory_low);
-        s.close_menu();
+        uncover(&mut s);
         // A new front tab gets the normal target and the old one goes Low.
         s.pick("t1");
         drain(&mut s, &seen);
@@ -10323,13 +12050,35 @@ mod tests {
 
     // ---- the internal pages as tabs (Max, 2026-12-12; PR 16 made them pages of the tab before) ----
 
-    const PAGES: [InternalPage; 5] = [
+    const PAGES: [InternalPage; 6] = [
         InternalPage::History,
         InternalPage::Downloads,
         InternalPage::Shield,
         InternalPage::Extensions,
         InternalPage::Settings,
+        InternalPage::Setup,
     ];
+
+    /// Round H4: the setup page is a page tab: opening it twice is one tab, its flag shows in the view, and its end
+    /// (Start browsing, Skip) closes the tab and goes back to the tab before.
+    #[test]
+    fn the_setup_page_opens_once_as_a_tab_and_its_end_goes_back() {
+        let (mut s, _fake, seen) = with_page(InternalPage::Setup);
+        let before = s.tabs().len();
+        assert!(s.view().setup_open);
+        assert!(!s.view().settings_open);
+        let tab = s.app_tab(AppPage::Setup).unwrap().to_string();
+        assert_eq!(s.active(), Some(tab.as_str()));
+        // Again: no second tab.
+        assert_eq!(s.open_setup(), vec![UiAct::FocusSetup]);
+        assert_eq!(s.tabs().len(), before);
+        drain(&mut s, &seen);
+        let _ = s.close_setup();
+        assert!(s.app_tab(AppPage::Setup).is_none());
+        assert!(!s.view().setup_open);
+        assert_eq!(s.tabs().len(), before - 1);
+        assert_eq!(s.app_page_of(s.active().unwrap()), None);
+    }
 
     /// A shell with one tab at a page, then the internal page `page` in its tab, in front.
     fn with_page(page: InternalPage) -> (Shell, FakeWeb, Seen) {

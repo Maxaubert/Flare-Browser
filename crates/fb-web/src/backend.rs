@@ -144,6 +144,40 @@ pub enum Nav {
     Stop,
 }
 
+/// A permission the window may be asked to grant (`WebEvent::Permission`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PermissionKind {
+    Camera,
+    Microphone,
+    Location,
+    /// Reading the clipboard's text.
+    Clipboard,
+}
+
+impl PermissionKind {
+    /// The fixed word the kind is saved and logged under.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::Microphone => "microphone",
+            Self::Location => "location",
+            Self::Clipboard => "clipboard",
+        }
+    }
+
+    /// The kind a saved word names.
+    pub fn from_word(w: &str) -> Option<Self> {
+        [
+            Self::Camera,
+            Self::Microphone,
+            Self::Location,
+            Self::Clipboard,
+        ]
+        .into_iter()
+        .find(|k| k.word() == w)
+    }
+}
+
 /// What a web view reports.
 #[derive(Clone, PartialEq, Eq)]
 pub enum WebEvent {
@@ -199,6 +233,15 @@ pub enum WebEvent {
         file: String,
         host: String,
         url: String,
+    },
+    /// A page asked for a permission the window may grant (`PermissionKind`): nothing is allowed until
+    /// `answer_permission`. `origin` is the asking origin (`scheme://host[:port]`, http or https, the page's own).
+    /// A request of another kind, from another origin or from an app page is denied by the engine and never gets here.
+    Permission {
+        tab: String,
+        id: u64,
+        kind: PermissionKind,
+        origin: String,
     },
     /// A download the window said yes to moved on: the bytes so far, the size the server gave (None: it
     /// gave none) and its state. Sent at each change of state and now and then while bytes come. A download
@@ -506,6 +549,7 @@ impl WebEvent {
             WebEvent::Url { .. } => "Url",
             WebEvent::SameDocument { .. } => "SameDocument",
             WebEvent::Download { .. } => "Download",
+            WebEvent::Permission { .. } => "Permission",
             WebEvent::DownloadProgress { .. } => "DownloadProgress",
             WebEvent::Found { .. } => "Found",
             WebEvent::Title { .. } => "Title",
@@ -635,6 +679,34 @@ pub struct ControllerProbe {
     pub memory_low: bool,
 }
 
+/// The colour scheme pages are told the person prefers (`prefers-color-scheme`). The app turns "System" into one of
+/// these before it asks (look plan P2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ColorScheme {
+    Light,
+    #[default]
+    Dark,
+}
+
+/// How the engine looks to pages: the scheme they are told, and the colour a view shows before its page has painted
+/// (and behind a page with no background of its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageLook {
+    pub scheme: ColorScheme,
+    /// Red, green, blue. Always opaque: the engine takes no other alpha on Windows.
+    pub background: [u8; 3],
+}
+
+impl Default for PageLook {
+    /// The dark look, the ground of `fb_theme::look::Palette::dark()`.
+    fn default() -> Self {
+        Self {
+            scheme: ColorScheme::Dark,
+            background: [0x17, 0x17, 0x17],
+        }
+    }
+}
+
 /// One web view per slot: the page of each tab that has one, and an overlay view above a tab's page
 /// (see [`Slot`]). The methods that take a tab act on its page.
 pub trait WebBackend {
@@ -675,6 +747,9 @@ pub trait WebBackend {
     /// Low (`MemoryUsageTargetLevel`, spec section 10.1). Hiding a page (an overlay over the front one) does not
     /// change it. A new view starts behind when it opens hidden.
     fn set_background(&mut self, tab: &str, background: bool);
+    /// Sets the preferred colour scheme pages are told and the default background colour of every view, now and for
+    /// the views made later (look plan P2). The profile has one scheme, so it is the same for all views.
+    fn set_page_look(&mut self, look: PageLook);
     /// Closes and frees the tab's page view. The browser environment goes with the last view.
     fn close(&mut self, tab: &str) {
         self.close_view(&Slot::page(tab));
@@ -688,6 +763,10 @@ pub trait WebBackend {
     /// download UI stays hidden; `WebEvent::DownloadProgress` tells how it goes), None refuses it. Unknown ids
     /// are ignored.
     fn answer_download(&mut self, id: u64, save_to: Option<PathBuf>);
+    /// The answer a `WebEvent::Permission` asked for: true allows it (for this once: the engine saves nothing),
+    /// false denies it. Unknown ids are ignored. A request whose page closed or went to another site is denied by
+    /// the engine itself.
+    fn answer_permission(&mut self, id: u64, allow: bool);
     /// Pauses, resumes or cancels a download under way. Unknown or ended ones are ignored.
     fn download_control(&mut self, id: u64, control: DownloadControl);
     /// A find in the tab's page; answered by `WebEvent::Found` (also later, as the page changes). A tab
@@ -708,6 +787,11 @@ pub trait WebBackend {
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>);
     /// Where a tab's page asks for the bridge's script of each address it goes to (set before the first view).
     fn set_page_bridge(&mut self, bridge: Option<PageBridge>);
+
+    /// Serves `folder` to every tab's page at `https://<host>/` (a virtual host, no network, cross-origin reads
+    /// denied; the engine answers Range requests, so a video seeks). None turns it off. Kept for the views made
+    /// later. The new tab page's own files (`ntp_page.rs`) are served this way; no other site can reach the folder.
+    fn map_site(&mut self, _host: &str, _folder: Option<&Path>) {}
     /// Runs `js` in the bridge's world of the tab's page, in the context a `WebEvent::Bridge` named (never the
     /// person's gesture). A context that has gone (the page moved on) is let go quietly.
     fn bridge_reply(&mut self, tab: &str, context: i64, js: &str);
@@ -724,8 +808,12 @@ pub trait WebBackend {
     /// zoomed out to fit, so nothing of it is cut).
     fn set_view_zoom(&mut self, slot: &Slot, factor: f64);
     /// Rounds the corners of the overlay view in `slot` to `radius` device pixels (a window region on the view's own
-    /// window, that follows its box; 0: square again). PR 17: the toolbar popup's frame. A page view stays square.
+    /// window, that follows its box; 0: square again). PR 17: the toolbar popup's frame. A page view follows
+    /// `set_page_corners`.
     fn set_view_corners(&mut self, _slot: &Slot, _radius: f64) {}
+    /// Rounds the corners of every page view to `radius` device pixels, those open now and those made later (look
+    /// plan P4: the inset page card; 0: square again). The default does nothing (an engine without the support).
+    fn set_page_corners(&mut self, _radius: f64) {}
     /// The rounded region the view in `slot` has now, `[left, top, right, bottom]` in its window's pixels (the e2e
     /// reads it). None: no region, or no window known.
     fn view_region(&self, _slot: &Slot) -> Option<[i32; 4]> {
@@ -1024,6 +1112,41 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn the_fake_records_the_page_look() {
+        let (sink, _seen) = collecting();
+        let mut fake = FakeWeb::new(sink);
+        assert_eq!(PageLook::default().scheme, ColorScheme::Dark);
+        let light = PageLook {
+            scheme: ColorScheme::Light,
+            background: [0xf5, 0xf2, 0xeb],
+        };
+        fake.set_page_look(light);
+        fake.set_page_look(PageLook::default());
+        let calls = fake.calls();
+        assert_eq!(calls[0], Call::PageLook(light));
+        assert_eq!(calls[1], Call::PageLook(PageLook::default()));
+    }
+
+    #[test]
+    fn page_corners_reach_the_views_open_and_the_views_made_later() {
+        let (sink, _seen) = collecting();
+        let mut web = FakeWeb::new(sink);
+        let r = PhysRect {
+            x: 0,
+            y: 0,
+            w: 10,
+            h: 10,
+        };
+        web.open("t1", "https://a.example/", r, true);
+        web.set_page_corners(12.0);
+        web.open("t2", "https://b.example/", r, false);
+        let s = web.state.borrow();
+        assert_eq!(s.views[&Slot::page("t1")].corners, 12.0);
+        assert_eq!(s.views[&Slot::page("t2")].corners, 12.0);
+        assert!(s.calls.contains(&Call::PageCorners(12.0)));
     }
 
     #[test]

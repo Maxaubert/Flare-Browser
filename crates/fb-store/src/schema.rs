@@ -49,6 +49,13 @@ pub const MIGRATIONS: &[&str] = &[
         ended INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX downloads_by_started ON downloads (started DESC, id DESC);",
+    // 4: site permissions (look pick 16A): the answer kept for an origin and a kind (1 always allow, 0 block).
+    "CREATE TABLE permissions (
+        origin TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        allow INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (origin, kind)
+    );",
 ];
 
 /// The version this build writes.
@@ -124,7 +131,10 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         assert_eq!(migrate(&mut conn), Ok(0));
         assert_eq!(version(&conn), Ok(VERSION));
-        assert_eq!(tables(&conn), ["bookmarks", "downloads", "urls", "visits"]);
+        assert_eq!(
+            tables(&conn),
+            ["bookmarks", "downloads", "permissions", "urls", "visits"]
+        );
         // A second run does nothing.
         assert_eq!(migrate(&mut conn), Ok(VERSION));
     }
@@ -154,7 +164,10 @@ mod tests {
             .unwrap();
         assert_eq!(migrate(&mut conn), Err(SchemaError::Newer(VERSION + 3)));
         assert_eq!(version(&conn), Ok(VERSION + 3));
-        assert_eq!(tables(&conn), ["bookmarks", "downloads", "urls", "visits"]);
+        assert_eq!(
+            tables(&conn),
+            ["bookmarks", "downloads", "permissions", "urls", "visits"]
+        );
     }
 
     #[test]

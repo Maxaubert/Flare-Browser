@@ -1,0 +1,522 @@
+// The new tab page (look picks 10.3E, 10.7A, `docs/look-spec-and-plan.md`): a background behind the tiles of the
+// most visited sites. It fills the page area while the tab in front is a blank one (its view hidden: the shell's
+// `newtab`). Every colour is a `Theme` token, so Light and Dark both work. Motion is the tile's lift only,
+// 120 ms through `Motion.d`; no blur, no shadow, no scale. The drawn backgrounds (aurora, stars, waves, dots) are
+// pictures made in Rust (`newtab_art.rs`) and swapped in; this file only shows them.
+import { Theme, Px, Motion } from "theme.slint";
+import { SiteMark, Icon } from "page.slint";
+import { Glyphs } from "glyphs.slint";
+
+export struct NewTile {
+    url: string,
+    // The line under the mark: the page's title, else its host.
+    label: string,
+    host: string,
+    has-icon: bool,
+    icon: image,
+    letter: string,
+    tint: color,
+    // 0 a most visited site, 1 a site the person added (its x takes it off the list), 2 the plus tile.
+    kind: int,
+}
+
+// A picture made in Rust for one wallpaper (a swatch or the preview): None while it is being made.
+export struct NewThumb {
+    has: bool,
+    img: image,
+}
+
+// What lies behind the tiles: 0 Plain, 1 Soft (accent glow), 2 Picture, 3 Theme (the window's colour), 4 to 7 the
+// drawn ones (`newtab_prefs::Background::index`). The picture or the drawing is `image`, made at the size this
+// is drawn at. Used by the page, the swatches and the mini window of the settings.
+export component Wallpaper inherits Rectangle {
+    in property <int> look;
+    in property <bool> has-image;
+    in property <image> image;
+    clip: true;
+    background: root.look == 3 ? Theme.side : Theme.ground;
+    // Soft: two quiet glows from opposite corners, in the accent colour (it follows the accent).
+    if root.look == 1: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(150deg, Theme.accent.with-alpha(0.22) 0%, Theme.accent.with-alpha(0) 60%);
+    }
+    if root.look == 1: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: @linear-gradient(330deg, Theme.accent-hi.with-alpha(0.12) 0%, Theme.accent-hi.with-alpha(0) 50%);
+    }
+    // Picture or drawing.
+    if root.look >= 2 && root.look != 3 && root.has-image: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.image;
+        image-fit: fill;
+    }
+    // A picture of the person's gets a dark layer so the tiles read on any picture.
+    if root.look == 2 && root.has-image: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Theme.scrim;
+    }
+}
+
+export component NewTabPage inherits Rectangle {
+    // The background (`Wallpaper.look`), and its picture or drawing (cut to the page area's size by the window:
+    // nearest-pixel scaling would be coarse).
+    in property <int> look;
+    in property <bool> has-picture;
+    in property <image> picture;
+    in property <[NewTile]> tiles;
+    // The plus tile is taking an address; a failed one says why (in red under the field).
+    in-out property <bool> adding;
+    in property <string> add-note;
+    // What is typed in the plus tile. It lives here, not in the tile, so a new list of tiles (an icon arrived) does
+    // not lose it.
+    in-out property <string> draft;
+    changed adding => {
+        if (!root.adding) {
+            root.draft = "";
+        }
+    }
+    callback open(string);
+    // The x of a tile: its address and kind.
+    callback hide(string, int);
+    // An address typed in the plus tile (the window answers by clearing `adding`, or by `add-note`).
+    callback add(string);
+    // A tile was dragged from one place to another (the places, counted from the first tile): the window saves the
+    // order. The tiles only step aside here; the list is not changed until the window answers.
+    callback reorder(int, int);
+    // The card: 104 x 84, 16 px apart, at most four in a row (six when there are many); it lifts 3 px under the
+    // pointer (pick 10.3E).
+    out property <length> card-w: 104px;
+    out property <length> card-h: 84px;
+    out property <length> gap: 16px;
+    out property <length> lift: 3px;
+    // The x: a circle 20 px across, at the card's top right.
+    out property <length> x-size: 20px;
+    // Four in a row, up to the eight most visited and the plus tile; six when there are more.
+    property <int> max-cols: root.tiles.length > 9 ? 6 : 4;
+    property <int> cols: max(1, min(root.max-cols, min(root.tiles.length, Math.floor((root.width - 32px) / (root.card-w + root.gap)))));
+    property <int> rows: Math.ceil(root.tiles.length / root.cols);
+    property <length> grid-w: root.cols * root.card-w + (root.cols - 1) * root.gap;
+    property <length> grid-h: root.rows * (root.card-h + root.lift) + (root.rows - 1) * root.gap;
+    property <length> grid-x: Px.snap((root.width - root.grid-w) / 2);
+    property <length> grid-y: Px.snap(max(24px, (root.height - root.grid-h) / 2 - 24px));
+    // Dragging a tile (look G3): a press on a tile and a move past `drag-start` lifts it. It follows the pointer;
+    // the tiles between its place and the place it is over step one slot aside (`slot-of`); a release lets it settle
+    // into that place (100 ms), then `reorder` is sent. The plus tile has no drag and always stays last.
+    out property <length> drag-start: 6px;
+    property <int> drag-from: -1;
+    property <bool> drag-live: false;
+    property <bool> settling: false;
+    property <length> drag-dx;
+    property <length> drag-dy;
+    // A drag never opens the site: set when the drag lifts, cleared by the next press.
+    property <bool> suppress-click: false;
+    property <int> movable: (root.tiles.length > 0 && root.tiles[root.tiles.length - 1].kind == 2) ? root.tiles.length - 1 : root.tiles.length;
+    // The place under the dragged tile's middle.
+    property <int> drag-to: root.drag-from < 0 ? -1 : Math.clamp(
+        Math.clamp(Math.floor((root.slot-y(root.drag-from) + root.drag-dy + root.card-h / 2 - root.grid-y + root.gap / 2) / (root.card-h + root.lift + root.gap)), 0, root.rows - 1) * root.cols
+        + Math.clamp(Math.floor((root.slot-x(root.drag-from) + root.drag-dx + root.card-w / 2 - root.grid-x + root.gap / 2) / (root.card-w + root.gap)), 0, root.cols - 1),
+        0, max(0, root.movable - 1));
+    pure function slot-x(s: int) -> length {
+        return root.grid-x + Math.mod(s, root.cols) * (root.card-w + root.gap);
+    }
+    pure function slot-y(s: int) -> length {
+        return root.grid-y + Math.floor(s / root.cols) * (root.card-h + root.lift + root.gap);
+    }
+    // The place tile `i` takes while a drag is on.
+    pure function slot-of(i: int) -> int {
+        if (!root.drag-live) { return i; }
+        if (i == root.drag-from) { return root.drag-to; }
+        if (root.drag-from < root.drag-to && i > root.drag-from && i <= root.drag-to) { return i - 1; }
+        if (root.drag-from > root.drag-to && i >= root.drag-to && i < root.drag-from) { return i + 1; }
+        return i;
+    }
+    function drag-end() {
+        root.drag-live = false;
+        root.settling = false;
+        root.drag-from = -1;
+        root.drag-dx = 0px;
+        root.drag-dy = 0px;
+    }
+    function drag-drop() {
+        if (!root.drag-live) {
+            root.drag-from = -1;
+            return;
+        }
+        if (Motion.d(100ms) == 0ms) {
+            root.drag-finish();
+        } else {
+            root.settling = true;
+            settle.running = true;
+        }
+    }
+    function drag-finish() {
+        settle.running = false;
+        if (root.drag-to != root.drag-from) {
+            root.reorder(root.drag-from, root.drag-to);
+        }
+        root.drag-end();
+    }
+    settle := Timer {
+        running: false;
+        interval: Motion.d(100ms);
+        triggered => { root.drag-finish(); }
+    }
+    // A new list of tiles ends a drag (the places would not mean the same).
+    changed tiles => { root.drag-end(); settle.running = false; }
+    property <bool> over-image: root.look >= 4 || (root.look == 2 && root.has-picture);
+    clip: true;
+    Wallpaper {
+        width: parent.width;
+        height: parent.height;
+        look: root.look;
+        has-image: root.has-picture;
+        image: root.picture;
+    }
+    if root.tiles.length <= 1: Text {
+        x: 0px;
+        y: root.height / 2 - 100px;
+        width: root.width;
+        text: "Sites you visit often show up here.";
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        color: root.over-image ? Theme.text : Theme.dim;
+        horizontal-alignment: center;
+    }
+    for tile[i] in root.tiles: cell := Rectangle {
+        // The box stays where it is, so the pointer does not flicker at the card's edge while it lifts.
+        x: root.slot-x(i);
+        y: root.slot-y(i);
+        width: root.card-w;
+        height: root.card-h + root.lift;
+        z: (root.drag-live && i == root.drag-from) ? 10 : 0;
+        accessible-role: button;
+        accessible-label: tile.kind == 2 ? "Add a site" : tile.label;
+        accessible-action-default => {
+            if (tile.kind == 2) { root.adding = true; } else { root.open(tile.url); }
+        }
+        // One touch area for the whole tile: a click in the x's corner hides it (its place is read from the click),
+        // anywhere else opens it. (Two nested areas would take the hover from each other.)
+        property <bool> in-x: tile.kind != 2 && ta.mouse-x > root.card-w - root.x-size - 6px && ta.mouse-y < root.x-size + 6px + root.lift;
+        // What moves while a tile is dragged or steps aside: the hit area (the cell) stays where it was, so the pointer
+        // keeps its grip on the tile it lifted.
+        mover := Rectangle {
+        property <bool> carried: root.drag-live && i == root.drag-from;
+        x: self.carried ? (root.settling ? root.slot-x(root.drag-to) - root.slot-x(i) : root.drag-dx) : root.slot-x(root.slot-of(i)) - root.slot-x(i);
+        y: self.carried ? (root.settling ? root.slot-y(root.drag-to) - root.slot-y(i) : root.drag-dy) : root.slot-y(root.slot-of(i)) - root.slot-y(i);
+        width: parent.width;
+        height: parent.height;
+        animate x { duration: (self.carried && !root.settling) ? 0ms : Motion.d(100ms); easing: ease-out; }
+        animate y { duration: (self.carried && !root.settling) ? 0ms : Motion.d(100ms); easing: ease-out; }
+        card := Rectangle {
+            y: (ta.has-hover || self.editing) ? 0px : root.lift;
+            property <bool> editing: tile.kind == 2 && root.adding;
+            width: parent.width;
+            height: root.card-h;
+            border-radius: 12px;
+            background: (ta.has-hover || self.editing) ? Theme.card-raised : Theme.card-ground;
+            border-width: Px.hair();
+            border-color: self.editing ? Theme.accent : Theme.divider;
+            animate y { duration: Motion.d(120ms); easing: ease-out; }
+            animate background { duration: Motion.d(120ms); easing: ease-out; }
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 14px;
+                spacing: 8px;
+                Rectangle {
+                    height: 24px;
+                    if tile.kind != 2: SiteMark {
+                        x: (parent.width - self.width) / 2;
+                        has-icon: tile.has-icon;
+                        icon: tile.icon;
+                        letter: tile.letter;
+                        tint: tile.tint;
+                        size: 20px;
+                    }
+                    if tile.kind == 2 && !root.adding: Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: 2px;
+                        path: Glyphs.plus-sidebar;
+                        size: 20px;
+                        ink: ta.has-hover ? Theme.text : Theme.dim;
+                    }
+                }
+                if !(tile.kind == 2 && root.adding): Text {
+                    text: tile.kind == 2 ? "Add site" : tile.label;
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    color: tile.kind == 2 ? Theme.dim : Theme.text;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+                if tile.kind == 2 && root.adding: Rectangle {
+                    height: 22px;
+                    border-radius: 6px;
+                    background: Theme.field;
+                    if root.draft == "": Text {
+                        x: 6px;
+                        width: parent.width - 12px;
+                        height: parent.height;
+                        text: "example.com";
+                        font-family: Theme.font-ui;
+                        font-size: 11px;
+                        color: Theme.dim2;
+                        vertical-alignment: center;
+                    }
+                    field := TextInput {
+                        text <=> root.draft;
+                        x: 6px;
+                        width: parent.width - 12px;
+                        height: parent.height;
+                        font-family: Theme.font-ui;
+                        font-size: 11px;
+                        color: Theme.text;
+                        selection-background-color: Theme.selection;
+                        selection-foreground-color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accessible-label: "Address of the site to add";
+                        // A new list of tiles makes the field again: the keys and the cursor (at the end) come back with it.
+                        init => {
+                            self.focus();
+                            self.set-selection-offsets(self.text.character-count, self.text.character-count);
+                        }
+                        accepted => { root.add(self.text); }
+                        key-pressed(e) => {
+                            if (e.text == Key.Escape) {
+                                root.adding = false;
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                }
+            }
+            if root.adding && tile.kind == 2 && root.add-note != "": Text {
+                x: 4px;
+                y: parent.height + 2px;
+                width: parent.width + 24px;
+                text: root.add-note;
+                font-family: Theme.font-ui;
+                font-size: 11px;
+                color: Theme.danger;
+                wrap: word-wrap;
+            }
+            // The x: shown while the pointer is on the tile (a site is hidden, not deleted from the history).
+            if ta.has-hover && tile.kind != 2 && root.drag-from < 0: Rectangle {
+                x: parent.width - root.x-size - 6px;
+                y: 6px;
+                width: root.x-size;
+                height: root.x-size;
+                border-radius: root.x-size / 2;
+                background: cell.in-x ? Theme.hover-hi : Theme.hover;
+                animate background { duration: Motion.d(100ms); }
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    path: Glyphs.close;
+                    size: 10px;
+                    ink: Theme.text-soft;
+                }
+            }
+        }
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            enabled: !(tile.kind == 2 && root.adding);
+            pointer-event(e) => {
+                if (e.button != PointerEventButton.left || tile.kind == 2 || root.settling) { return; }
+                if (e.kind == PointerEventKind.down) {
+                    root.drag-end();
+                    root.suppress-click = false;
+                    root.drag-from = i;
+                } else if (e.kind == PointerEventKind.up && root.drag-from == i) {
+                    root.drag-drop();
+                } else if (e.kind == PointerEventKind.cancel && root.drag-from == i) {
+                    root.drag-end();
+                }
+            }
+            moved => {
+                if (root.drag-from != i || root.settling) { return; }
+                if (!root.drag-live) {
+                    if (abs(self.mouse-x - self.pressed-x) > root.drag-start || abs(self.mouse-y - self.pressed-y) > root.drag-start) {
+                        root.drag-live = true;
+                        root.suppress-click = true;
+                    } else {
+                        return;
+                    }
+                }
+                root.drag-dx = self.mouse-x - self.pressed-x;
+                root.drag-dy = self.mouse-y - self.pressed-y;
+            }
+            clicked => {
+                if (root.suppress-click) { return; }
+                if (tile.kind == 2) {
+                    root.adding = true;
+                } else if (cell.in-x) {
+                    root.hide(tile.url, tile.kind);
+                } else {
+                    root.open(tile.url);
+                }
+            }
+        }
+    }
+}
+
+// The wallpaper picker of the settings (pick 10.7A): a mini window that shows the chosen look at once, and a grid of
+// eight swatches under it. The swatches and the mini window's page are `Wallpaper`s, so what they draw is what the
+// new tab draws. Tiles of the mini window are plain shapes.
+export component WallpaperPicker inherits Rectangle {
+    in property <int> chosen;
+    // By background number: the picture of a swatch (the person's picture, the four drawn ones).
+    in property <[NewThumb]> thumbs;
+    // The mini window's page, a larger picture of the chosen look.
+    in property <NewThumb> preview;
+    callback picked(int);
+    out property <[string]> names: ["Plain", "Soft", "Picture", "Theme", "Aurora", "Stars", "Waves", "Dots"];
+    property <length> gap: 8px;
+    // A wide column puts the mini window at the left and the swatches (four to a row) beside it, so the picker stays
+    // short; a narrow one stacks them.
+    property <bool> side: root.width >= 520px;
+    property <length> mini-w: root.side ? 200px : min(root.width, 220px);
+    property <length> mini-h: root.mini-w * 0.58;
+    property <length> sw-x: root.side ? root.mini-w + 16px : 0px;
+    property <length> sw-y: root.side ? 0px : root.mini-h + 12px;
+    property <length> sw-w: min(96px, (root.width - root.sw-x - 3 * root.gap) / 4);
+    property <length> sw-h: root.side ? (root.mini-h - root.gap) / 2 : 40px;
+    height: root.side ? root.mini-h : root.mini-h + 12px + 2 * root.sw-h + root.gap;
+    // The mini window.
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.mini-w;
+        height: root.mini-h;
+        border-radius: 8px;
+        background: Theme.side;
+        border-width: Px.hair();
+        border-color: Theme.divider;
+        clip: true;
+        // The sidebar: four rows, the second in front.
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * 0.26;
+            height: parent.height;
+            background: Theme.side;
+            for r[i] in 4: Rectangle {
+                x: 6px;
+                y: 14px + i * 14px;
+                width: parent.width - 12px;
+                height: 11px;
+                border-radius: 3px;
+                background: i == 1 ? Theme.hover-hi : transparent;
+                Rectangle {
+                    x: 4px;
+                    y: 3px;
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 1.5px;
+                    background: Theme.dim;
+                }
+                Rectangle {
+                    x: 13px;
+                    y: 4px;
+                    width: (parent.width - 20px) * (0.5 + i * 0.1);
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.dim2;
+                }
+            }
+        }
+        // The address row.
+        Rectangle {
+            x: parent.width * 0.26 + 5px;
+            y: 5px;
+            width: parent.width * 0.74 - 10px;
+            height: 9px;
+            border-radius: 3px;
+            background: Theme.field;
+        }
+        // The page, with the look.
+        Wallpaper {
+            x: parent.width * 0.26;
+            y: 19px;
+            width: parent.width * 0.74 - 5px;
+            height: parent.height - 19px - 5px;
+            look: root.chosen;
+            has-image: root.preview.has;
+            image: root.preview.img;
+            border-radius: 4px;
+            // Four tiles.
+            for t[i] in 4: Rectangle {
+                x: (parent.width - 4 * 22px - 3 * 6px) / 2 + i * 28px;
+                y: parent.height / 2 - 10px;
+                width: 22px;
+                height: 18px;
+                border-radius: 4px;
+                background: Theme.card-ground;
+                border-width: Px.hair();
+                border-color: Theme.divider;
+                Rectangle {
+                    x: (parent.width - 6px) / 2;
+                    y: 3px;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 2px;
+                    background: Theme.dim;
+                }
+            }
+        }
+    }
+    // The swatches: two rows of four.
+    for name[i] in root.names: Rectangle {
+        x: root.sw-x + Math.mod(i, 4) * (root.sw-w + root.gap);
+        y: root.sw-y + Math.floor(i / 4) * (root.sw-h + root.gap);
+        width: root.sw-w;
+        height: root.sw-h;
+        accessible-role: radio-button;
+        accessible-label: name;
+        accessible-checkable: true;
+        accessible-checked: root.chosen == i;
+        accessible-action-default => { root.picked(i); }
+        Wallpaper {
+            width: parent.width;
+            height: parent.height;
+            look: i;
+            has-image: root.thumbs[i].has;
+            image: root.thumbs[i].img;
+            border-radius: 7px;
+        }
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 7px;
+            border-width: root.chosen == i ? 2px : Px.hair();
+            border-color: root.chosen == i ? Theme.accent : ta.has-hover ? Theme.text-soft : Theme.divider;
+            animate border-color { duration: Motion.d(100ms); }
+        }
+        Rectangle {
+            x: 4px;
+            y: parent.height - 17px;
+            width: label.preferred-width + 10px;
+            height: 13px;
+            border-radius: 6.5px;
+            background: Theme.scrim-base.with-alpha(0.55);
+            label := Text {
+                x: 5px;
+                text: name;
+                font-family: Theme.font-ui;
+                font-size: 10px;
+                color: Theme.on-strong;
+                vertical-alignment: center;
+            }
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.picked(i); }
+        }
+    }
+}

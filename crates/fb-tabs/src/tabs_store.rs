@@ -141,6 +141,7 @@ mod tests {
                 title: "T".into(),
                 pinned: false,
                 awake: false,
+                ..SavedTab::default()
             }],
             ..Session::default()
         }

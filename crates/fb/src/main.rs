@@ -16,11 +16,15 @@
 
 mod act_job;
 mod act_web;
+mod ambient;
 mod args;
 mod backdrop_glue;
 mod backdrop_prefs;
 mod card_body;
 mod card_glue;
+mod crash;
+mod crash_glue;
+mod crash_window;
 mod dock;
 mod downloads;
 mod downloads_popup;
@@ -33,8 +37,19 @@ mod helper;
 mod helper_cli;
 mod helper_host;
 mod library;
+mod look;
+mod newtab_art;
+mod newtab_glue;
+mod newtab_picture;
+mod newtab_prefs;
+mod ntp_fetch;
+mod ntp_glue;
+mod ntp_page;
+mod ntp_read;
+mod ntp_widgets;
 mod omni_window;
 mod page_look;
+mod permissions;
 mod png_image;
 mod popup_frame;
 mod quick_agent;
@@ -49,12 +64,31 @@ mod quick_send;
 mod quick_stamps;
 mod quick_tone;
 mod quick_window;
+mod quit;
+mod sun;
+mod tab_colour;
+mod tab_motion;
+mod tab_slide;
 // The version resource text is built by `build.rs`; its tests run here.
+#[cfg(test)]
+mod chip_test;
 mod click_guard;
+mod dock_style;
+mod foot_dock;
+mod foot_dock_glue;
+#[cfg(test)]
+mod foot_dock_test;
+#[cfg(test)]
+mod layout_test;
+mod look_demo;
+mod menu_window;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
+mod settings_find;
+mod settings_nav;
 mod settings_writer;
+mod setup_glue;
 mod shell;
 mod shield;
 mod side_slide;
@@ -63,15 +97,21 @@ mod sleep_settings;
 mod still_blur;
 mod still_cover;
 mod store_page;
+mod suggest_hit;
+mod switcher_glue;
 mod term;
 mod term_caret;
 mod term_glue;
 mod term_mouse;
 mod term_prefs;
 mod term_ready;
+mod theme_glue;
+mod theme_perf;
+mod thumbs;
 mod tip_window;
 mod toolbar;
 mod toolbar_glue;
+mod window_look;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -89,13 +129,13 @@ use fb_win::session_end::SessionEndWatch;
 use fb_win::single_instance::{self, Acquired, Handoff, SecondLaunch};
 use fb_win::tip_look;
 use fb_win::window_state::{NormalBounds, Observed, WindowState, WindowStateStore};
-use fb_win::{dwm, monitors, names, paths, resize_edges, window_app_id, window_park};
+use fb_win::{monitors, names, paths, resize_edges, window_app_id, window_park};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 
 use fb_tabs::keymap::{self, Key};
-use fb_tabs::restore::Session;
+use fb_tabs::restore::{SavedTint, Session};
 use fb_tabs::sidebar::{ROW_PITCH, SidebarMode};
 use fb_tabs::tabs_store::{SAVE_DELAY, SessionStore};
 use fb_web::{DownloadControl, Nav};
@@ -317,7 +357,10 @@ fn window_attributes(
     let attributes = if card_glue::take_card_next()
         || quick_window::take_quick_next()
         || omni_window::take_omni_next()
+        || menu_window::take_next()
         || downloads_popup::take_next()
+        || crash_window::take_next()
+        || switcher_glue::take_next()
     {
         attributes
             .with_active(false)
@@ -518,7 +561,7 @@ const TIP_GAP: f32 = 8.0;
 const TIP_EDGE: f32 = 6.0;
 
 /// Where a tooltip's bubble `(bw, bh)` goes for the box it belongs to `(x, y, w, h)` in a window `(ww, wh)` (all
-/// logical px). A box in the sidebar `(side_w, top)` (its column, under the top row) has it at its right, level with
+/// logical px). A box in the sidebar `(side_w, top)` (its column, under the top row; not the foot's dock row) has it at its right, level with
 /// its middle (Max, 2026-12-13: a sidebar button's tooltip sat under it, against the window's foot). Any other has
 /// it centred below, above when there is no room below. Always inside the window.
 fn tip_place(
@@ -529,7 +572,11 @@ fn tip_place(
 ) -> (f32, f32, tip_look::Edge) {
     let across = |v: f32| v.clamp(TIP_EDGE, (ww - bw - TIP_EDGE).max(TIP_EDGE));
     let down = |v: f32| v.clamp(TIP_EDGE, (wh - bh - TIP_EDGE).max(TIP_EDGE));
-    if x + w <= side_w && y >= top {
+    // The expanded sidebar's dock (9.16D) is a row at the window's foot: beside a button would cover its neighbours,
+    // so its tooltips go the other way (above, there is no room below).
+    // (Its box is told apart by its shape: 14 px taller than wide, `FootDock::point`.)
+    let dock = side_w > 100.0 && w <= 46.0 && (h - w - 14.0).abs() < 0.5 && y + h > wh - 30.0;
+    if x + w <= side_w && y >= top && !dock {
         return (
             across(x + w + TIP_GAP),
             down(y + h / 2.0 - bh / 2.0),
@@ -543,13 +590,6 @@ fn tip_place(
     } else {
         (tx, down(y - bh - TIP_GAP), tip_look::Edge::Bottom)
     }
-}
-
-/// `a` with `share` of `b` in it.
-fn mix(a: [u8; 3], b: [u8; 3], share: f32) -> [u8; 3] {
-    std::array::from_fn(|k| {
-        (f32::from(a[k]) * (1.0 - share) + f32::from(b[k]) * share).round() as u8
-    })
 }
 
 /// A Slint colour as RGB (its alpha dropped).
@@ -582,12 +622,34 @@ struct Ctl {
     os_keys: Vec<serde_json::Value>,
     /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
     rows: Rc<slint::VecModel<TabRow>>,
+    /// Tab row motion (look G1): the state, the ghost rows' model, the rows as the last sync gave them (a frame
+    /// steps on those), each row's last data by id (a closed tab's ghost is drawn from it) and the frame timer.
+    tab_motion: tab_motion::TabMotion,
+    tab_ghosts: Rc<slint::VecModel<GhostRow>>,
+    tab_ins: Vec<tab_motion::RowIn>,
+    tab_cache: HashMap<String, TabRow>,
+    tab_timer: slint::Timer,
+    /// The tab switch's slide (look G2, 9.14C): the old tab's picture over the page area, its 16 ms step, the
+    /// setting ("Tab switch effect", on by default) with its file, and why the last switch slid or did not (for
+    /// the e2e's state).
+    tab_slide: Option<tab_slide::Running>,
+    tab_slide_timer: slint::Timer,
+    tab_effect: bool,
+    tab_effect_file: std::path::PathBuf,
+    tab_slide_last: String,
     /// Each tab's decoded icon, by the icon's count.
     icons: HashMap<String, (u64, u32, Option<slint::Image>)>,
     /// The last icon seen for each site (by host) this session, for the history page and the bookmarks (PR 12;
     /// nothing is kept on disk), and its count of changes (a change only when a site's icon is new or another).
     site_icons: site_icons::SiteIcons<MarkIcons>,
     site_icons_gen: u64,
+    /// Coloured tabs (look T1): the two choices, each site's colour (memory only, never on disk), the colours the
+    /// theme's text reads on, and the icon bytes' hash each host's colour was last made from this session.
+    tint_prefs: tab_colour::Prefs,
+    tint_cache: tab_colour::Cache,
+    tint_ground: tab_colour::Ground,
+    tint_seen: HashMap<String, u64>,
+    tint_file: std::path::PathBuf,
     /// The pages' lists, each kept as one model, so a row's own state (a hover, a press, a bar's or a switch's
     /// motion) lives through an update: changed rows are set in place ([`set_rows`]).
     download_model: Rc<slint::VecModel<DownloadItem>>,
@@ -601,6 +663,15 @@ struct Ctl {
     still: (u64, Option<still_cover::Picture>),
     /// The bars' backgrounds and the blurred still (`backdrop_glue`).
     backdrop: backdrop_glue::BackdropUi,
+    /// The new tab page: its background, tiles and picture (`newtab_glue`).
+    newtab: newtab_glue::NewTabUi,
+    setup_art: setup_glue::SetupArt,
+    /// The new tab as a web page: its settings, messages and pushes (`ntp_glue`).
+    ntp: ntp_glue::NtpGlue,
+    /// The theme choice and Windows' mode (`theme_glue`).
+    theme: theme_glue::ThemeUi,
+    /// The window's arrangement (`window_look`).
+    window_look: window_look::WindowLookUi,
     /// The tooltip asked for: its text and the box it belongs to.
     tip_want: Option<(String, f32, f32, f32, f32)>,
     tip_timer: slint::Timer,
@@ -620,6 +691,12 @@ struct Ctl {
     owin: omni_window::OmniWin,
     /// The downloads popup (`downloads_popup.rs`).
     dpop: downloads_popup::DlPop,
+    /// The restore card's window (`crash_window.rs`).
+    cwin: crash_window::CrashWin,
+    /// The Ctrl+Tab switcher (`switcher_glue.rs`).
+    sw: switcher_glue::Switcher,
+    /// The tab, bookmark and tool menus' own window over the live page (`menu_window.rs`).
+    menu_win: menu_window::MenuWin,
     /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
     quick: quick_glue::QuickUi,
     /// The quick message key: its row on the settings page and the key Windows hands the window in front.
@@ -639,6 +716,10 @@ struct Ctl {
     /// `session.json`, and the session last handed to it (a save happens only when it changed).
     store: Arc<SessionStore>,
     saved: Option<Session>,
+    /// The restore card's question after a bad end (`crash_glue`): nothing is saved while it waits.
+    crash: Option<crash_glue::CrashAsk>,
+    /// The run marker (`crash`), removed at a clean quit.
+    marker: Arc<crash::Marker>,
     /// `window.json`, the window's last normal bounds, and the state last handed to the store.
     window_store: Arc<WindowStateStore>,
     normal: NormalBounds,
@@ -676,6 +757,8 @@ struct Ctl {
     helper: helper_host::Host,
     /// The toolbar's pins and its right-click menu (PR 30).
     toolbar: toolbar_glue::ToolbarUi,
+    /// The foot dock's list and tiles (2026-12-17): the tools it holds are not in the toolbar.
+    dock: foot_dock_glue::DockUi,
     /// The extensions' thread (None when it could not start).
     ext_worker: Option<ext_worker::ExtWorker>,
     /// The extensions' page and buttons as last handed to the window (their generation and popup).
@@ -755,11 +838,21 @@ impl Ctl {
         }
         // A blocked request only moves the shield's count, and an ad-heavy page has hundreds: they share one sync.
         let count_only = matches!(e, WebEvent::Blocked { .. });
+        // A click on the page takes the keys from the address pill (clicked inline, Escape or a click elsewhere ends
+        // it): the pill narrows again. Only a real focus move; the e2e window never moves the keys.
+        if matches!(e, WebEvent::Focus { has: true, .. })
+            && self.real_focus
+            && let Some(app) = self.app.upgrade()
+            && app.get_address_focused()
+        {
+            app.invoke_blur_address();
+        }
         let acts = self.shell.on_event(e);
         if count_only {
             sync_soon();
             return;
         }
+        self.ntp_pump();
         self.helper_drain();
         // The quick bar's page colour reads, as their answers come.
         self.quick_tone_drain();
@@ -900,6 +993,21 @@ impl Ctl {
                         app.invoke_focus_settings();
                     }
                 }
+                UiAct::FocusSetup => {
+                    if let Some(app) = self.app.upgrade() {
+                        if self.real_focus {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The page shows first, so it can take the keys.
+                        app.set_setup_open(true);
+                        app.invoke_focus_setup();
+                    }
+                }
                 UiAct::OpenFile(id, path) => self.launch("open", id, path),
                 UiAct::ShowInFolder(id, path) => self.launch("show", id, path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
@@ -997,6 +1105,16 @@ impl Ctl {
         app.set_dl_active(i32::try_from(v.downloads_mark.active).unwrap_or(i32::MAX));
         app.set_dl_fraction(v.downloads_mark.fraction.unwrap_or(-1.0));
         app.set_dl_done(v.downloads_mark.done);
+        let chip = v.perm_chip.clone().unwrap_or_default();
+        app.set_perm_open(v.perm_drawer.open);
+        app.set_perm_site(v.perm_drawer.site.as_str().into());
+        app.set_perm_letter(v.perm_drawer.letter.as_str().into());
+        app.set_perm_text(v.perm_drawer.text.as_str().into());
+        app.set_perm_more(i32::try_from(v.perm_drawer.more).unwrap_or(i32::MAX));
+        app.set_perm_chip(chip.text.as_str().into());
+        app.set_perm_tone(chip.tone);
+        app.set_perm_stop(chip.stop);
+        app.set_perm_in_use(chip.in_use);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
         if self.downloads_shown == Some(d.generation()) {
@@ -1020,6 +1138,7 @@ impl Ctl {
                     _ => "ended",
                 }
                 .into(),
+                failed: matches!(i.status, downloads::Status::Failed(_)),
             })
             .collect();
         // A progress step sets its row in place: the bar glides, and a hover or a press on another row stays.
@@ -1031,12 +1150,15 @@ impl Ctl {
     /// of PR 28, 10: "X opens and hides the terminal." stayed for the whole session). The command field is filled
     /// only while it is not being typed in (the saved text is trimmed, which would eat a space as it is typed).
     fn show_term_prefs(&mut self, app: &AppWindow, settings_open: bool) {
-        if !(settings_open && app.get_settings_sub() == 1) {
+        let sub = app.get_settings_sub();
+        if !settings_nav::keys_shown(settings_open, sub) {
             self.term.recording = false;
             self.term.key_note = None;
-            self.term.start_note = None;
         } else if let Some(note) = self.term.refused_note.take() {
             self.term.key_note = Some((note, true));
+        }
+        if !settings_nav::start_shown(settings_open, sub) {
+            self.term.start_note = None;
         }
         let p = &self.term.prefs;
         app.set_term_key_label(p.key_label().into());
@@ -1531,9 +1653,18 @@ impl Ctl {
                 if !head.is_empty() {
                     lead += 1;
                 }
+                let [title_pre, title_hit, title_post] =
+                    suggest_hit::split(if title.is_empty() { url } else { title }, &v.query);
+                let [url_pre, url_hit, url_post] = suggest_hit::split(url, &v.query);
                 SuggestRow {
                     head: head.into(),
                     lead,
+                    title_pre: title_pre.into(),
+                    title_hit: title_hit.into(),
+                    title_post: title_post.into(),
+                    url_pre: url_pre.into(),
+                    url_hit: url_hit.into(),
+                    url_post: url_post.into(),
                     title: title.into(),
                     url: url.into(),
                     bookmarked,
@@ -1625,7 +1756,10 @@ impl Ctl {
         });
         let menu: Vec<slint::SharedString> =
             v.bookmark_menu.iter().map(|m| m.as_str().into()).collect();
-        if menu != self.shown.menu {
+        if menu != self.shown.menu
+            || (app.get_bookmark_menu_x(), app.get_bookmark_menu_y()) != self.bookmark_menu_at
+                && !menu.is_empty()
+        {
             app.set_bookmark_menu_x(self.bookmark_menu_at.0);
             app.set_bookmark_menu_y(self.bookmark_menu_at.1);
             app.set_bookmark_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
@@ -1698,16 +1832,16 @@ impl Ctl {
         );
     }
 
-    /// A section of the settings page's list (PR 28): 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar
-    /// (PR 30). General, Terminal and Toolbar are the settings page's own; Extensions and Ad blocking are the pages
-    /// that had their own buttons, shown in the same frame.
+    /// A section of the settings page's list (PR 28, renumbered in look round H3: `settings_nav`). Privacy and Shield
+    /// and Extensions are the pages that had their own buttons, shown in the same frame; the rest are the settings
+    /// page's own.
     pub(crate) fn settings_section(&mut self, i: i32) {
         let page = match i {
-            2 => shell::InternalPage::Extensions,
-            3 => shell::InternalPage::Shield,
+            settings_nav::EXTENSIONS => shell::InternalPage::Extensions,
+            settings_nav::SHIELD => shell::InternalPage::Shield,
             _ => {
                 if let Some(app) = self.app.upgrade() {
-                    app.set_settings_sub(if i == 4 { 2 } else { i.clamp(0, 1) });
+                    app.set_settings_sub(settings_nav::own_section(i));
                 }
                 shell::InternalPage::Settings
             }
@@ -1727,7 +1861,8 @@ impl Ctl {
         self.sync_click_guard(&app);
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
-        let rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
+        let mut rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
+        self.sync_tab_motion(&app, &v, &mut rows);
         if rows.len() == self.rows.row_count() {
             for (i, r) in rows.into_iter().enumerate() {
                 if self.rows.row_data(i).as_ref() != Some(&r) {
@@ -1755,10 +1890,22 @@ impl Ctl {
             self.tip_timer.stop();
             self.close_tip_window();
             app.set_tip_shown(false);
+            // Another switch ends a slide under way (its picture is of a tab no longer the one left).
+            self.end_tab_slide("switch");
         } else if !app.get_address_focused() && app.get_draft().as_str() != v.address {
             // The field shows the page's address now (PR 16): the field's own `changed url` runs only at its next
             // frame, so after Back or Forward it showed the address before until something else drew.
             app.invoke_show_address();
+        }
+        if let Some((from, to)) = self.shell.take_switch() {
+            self.try_tab_slide(&app, &v, &from, &to);
+        }
+        if self.tab_slide.is_some()
+            && (self.cover.is_some()
+                || self.shell.phase() != fb_web::url::Phase::Live
+                || self.shell.omni() != shell::Omni::Closed)
+        {
+            self.end_tab_slide("overlay");
         }
         // The toolbar field without the keys shows the page, untouched: an Enter on an internal page's name after it
         // is the name again (the centered bar keeps what is typed in it while it is open).
@@ -1774,6 +1921,9 @@ impl Ctl {
             Security::Plain | Security::Broken => 2,
         });
         app.set_window_title(v.window_title.as_str().into());
+        app.set_tab_slide(self.tab_effect);
+        app.set_tab_colours(self.tint_prefs.on);
+        app.set_tab_colours_strength(self.tint_prefs.intensity.index());
         app.set_menu_open(v.menu.is_some());
         if let Some(i) = v.menu {
             app.set_menu_pinned(v.rows.get(i).is_some_and(|r| r.pinned));
@@ -1905,9 +2055,15 @@ impl Ctl {
         self.show_shield(&app, &v);
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
+        app.set_setup_open(v.setup_open);
+        self.show_setup_art(&app, v.setup_open);
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
+        self.show_newtab(&app, &v);
+        self.show_crash(&app, &v);
+        self.show_appearance(&app);
+        self.show_window_look(&app);
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
@@ -1915,8 +2071,289 @@ impl Ctl {
         self.dispatch_ext();
         self.dispatch_store();
         self.dispatch_adblock();
+        self.sync_menu_window();
         self.persist();
         self.write_state();
+        // A Ctrl+Tab press starts the switcher's wait (or steps a bar already up) at once, not on the next tick.
+        self.switcher_tick();
+    }
+
+    // ---- the tab switch's slide (look G2, 9.14C) ----
+
+    /// The front tab changed from `from` to `to` between two web pages: their two pictures are laid over the page
+    /// area and move, when every guard in [`tab_slide::skip`] says they may, else the switch stays instant.
+    fn try_tab_slide(&mut self, app: &AppWindow, v: &ShellView, from: &str, to: &str) {
+        let r = page_rect(app);
+        let idx = |id: &str| v.rows.iter().position(|row| row.id == id);
+        let dir = tab_slide::direction(idx(from), idx(to));
+        let guards = tab_slide::Guards {
+            enabled: self.tab_effect,
+            e2e: self.e2e,
+            reduced: app.global::<Motion>().get_reduce(),
+            placed: dir.is_some(),
+            busy: self.cover.is_some()
+                || self.tab_slide.is_some()
+                || self.slide.running()
+                || self.shell.walking()
+                || self.shell.phase() != fb_web::url::Phase::Live
+                || self.shell.omni() != shell::Omni::Closed
+                || r.w <= 0
+                || r.h <= 0,
+        };
+        if let Some(why) = tab_slide::skip(&guards) {
+            self.tab_slide_last = format!("skip: {why}");
+            return;
+        }
+        let Some(dir) = dir else {
+            return;
+        };
+        // A page's real picture when there is a good one, else the stand-in: ground and the tab's own colour.
+        let ground = theme_glue::page_look(&self.theme.look()).background;
+        let now = Instant::now();
+        let picture = |id: &str| {
+            let pic = self.shell.slide_picture(id, now);
+            let kind = tab_slide::cover_kind(pic.map(|m| (m.width, m.height)), (r.w, r.h));
+            let real = pic
+                .filter(|_| kind == tab_slide::CoverKind::Picture)
+                .and_then(|m| {
+                    still_cover::StillPixels::from_rgba(m.width, m.height, m.pixels.clone())
+                });
+            if let Some(s) = real {
+                return (s, tab_slide::CoverKind::Picture);
+            }
+            let colour = v
+                .rows
+                .iter()
+                .find(|row| row.id == id)
+                .map_or((ground[0], ground[1], ground[2]), |row| {
+                    tab_slide::stand_in_accent(&row.url, &row.title, ground)
+                });
+            (
+                tab_slide::sweep_pixels(colour, ground, dir),
+                tab_slide::CoverKind::Sweep,
+            )
+        };
+        let (old, new) = (picture(from), picture(to));
+        match tab_slide::Running::start(
+            self.hwnd,
+            (r.x, r.y, r.w, r.h),
+            to,
+            dir,
+            (&old.0, &new.0),
+            ground,
+        ) {
+            Ok(mut run) => {
+                run.woke =
+                    self.shell.page_of(to).is_some_and(|p| !p.ready) || self.shell.ntp_waiting(to);
+                self.tab_slide = Some(run);
+                self.tab_slide_last = format!("running: {}, {}", old.1.word(), new.1.word());
+                self.start_tab_slide_timer();
+            }
+            Err(why) => self.tab_slide_last = format!("skip: {why}"),
+        }
+    }
+
+    /// Ends the slide under way (its window goes) and notes why.
+    fn end_tab_slide(&mut self, why: &str) {
+        if self.tab_slide.take().is_some() {
+            self.tab_slide_last = format!("ended: {why}");
+        }
+        self.tab_slide_timer.stop();
+    }
+
+    /// The 16 ms tick of the slide: its picture takes its place, or it ends.
+    fn on_tab_slide_frame(&mut self) {
+        let Some(mut run) = self.tab_slide.take() else {
+            self.tab_slide_timer.stop();
+            return;
+        };
+        let moved = self.app.upgrade().is_none_or(|app| {
+            let r = page_rect(&app);
+            (r.x, r.y, r.w, r.h) != run.area
+        });
+        let gone = self.shell.active() != Some(run.to.as_str());
+        let why = if moved {
+            Some("moved")
+        } else if gone {
+            Some("tab")
+        } else {
+            let loaded = !run.woke
+                || (!self.shell.ntp_waiting(&run.to)
+                    && self
+                        .shell
+                        .page_of(&run.to)
+                        .is_some_and(|p| p.ready && !p.loading));
+            let seen = loaded && still_cover::view_shows(self.hwnd, run.area);
+            run.step(self.slide_now(), seen)
+        };
+        match why {
+            None => self.tab_slide = Some(run),
+            Some(why) => {
+                drop(run);
+                self.tab_slide_last = format!("ended: {why}");
+                self.tab_slide_timer.stop();
+            }
+        }
+    }
+
+    fn start_tab_slide_timer(&mut self) {
+        self.tab_slide_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(SLIDE_STEP_MS),
+            || with_ctl(Ctl::on_tab_slide_frame),
+        );
+    }
+
+    /// The settings page's "Tab switch effect" switch: flipped, in force at once and saved.
+    pub(crate) fn toggle_tab_effect(&mut self) {
+        let on = !self.tab_effect;
+        self.tab_effect = on;
+        if !on {
+            self.end_tab_slide("off");
+        }
+        let file = self.tab_effect_file.clone();
+        settings_writer::later(
+            "the tab switch effect",
+            move || settings_file::update(&file, tab_slide::SETTINGS_KEY, serde_json::json!(on)),
+            move |c, _| {
+                // Not saved: the switch goes back to what the file holds.
+                c.tab_effect = !on;
+                c.sync();
+            },
+        );
+        self.sync();
+    }
+
+    // ---- tab row motion (look G1) ----
+
+    /// The shell's rows reach the motion: it hands back each row's offset, unborn and bump, and the ghost rows.
+    /// Off (plain rows, no ghosts) under `--e2e` and when the window's motions are reduced.
+    fn sync_tab_motion(&mut self, app: &AppWindow, v: &ShellView, rows: &mut [TabRow]) {
+        let carried = self.shell.carry_id().map(str::to_string);
+        self.tab_ins = v
+            .rows
+            .iter()
+            .map(|r| tab_motion::RowIn {
+                id: r.id.clone(),
+                pinned: r.pinned,
+                offset: f64::from(r.offset),
+                carried: carried.as_deref() == Some(r.id.as_str()),
+            })
+            .collect();
+        for r in rows.iter() {
+            self.tab_cache.insert(r.id.to_string(), r.clone());
+        }
+        let enabled = !self.e2e && !app.global::<Motion>().get_reduce();
+        let now = self.slide_now();
+        self.tab_motion.update(&self.tab_ins, now, enabled);
+        let keep: std::collections::HashSet<String> = self
+            .tab_ins
+            .iter()
+            .map(|r| r.id.clone())
+            .chain(self.tab_motion.closed_ids().into_iter().map(str::to_string))
+            .collect();
+        self.tab_cache.retain(|id, _| keep.contains(id));
+        let out = self.tab_motion.rows();
+        if out.len() == rows.len() {
+            for (r, o) in rows.iter_mut().zip(out) {
+                r.offset = o.offset as f32;
+                r.unborn = o.unborn as f32;
+                r.bump = o.bump as f32;
+            }
+        }
+        self.show_tab_ghosts(app);
+        if self.tab_motion.running() {
+            ask_frame(app);
+            self.start_tab_timer();
+        } else {
+            self.tab_timer.stop();
+        }
+    }
+
+    fn show_tab_ghosts(&self, app: &AppWindow) {
+        let ghosts: Vec<GhostRow> = self
+            .tab_motion
+            .ghosts()
+            .iter()
+            .filter_map(|g| {
+                let mut tab = self.tab_cache.get(&g.id)?.clone();
+                tab.offset = 0.0;
+                tab.unborn = 0.0;
+                tab.bump = 0.0;
+                Some(GhostRow {
+                    tab,
+                    x: g.x as f32,
+                    y: g.y as f32,
+                    f: g.f as f32,
+                })
+            })
+            .collect();
+        if ghosts.is_empty() && self.tab_ghosts.row_count() == 0 {
+            // Nothing before, nothing now.
+        } else {
+            self.tab_ghosts.set_vec(ghosts);
+        }
+        app.set_tab_tail(self.tab_motion.tail() as f32);
+    }
+
+    /// A frame begins (or the 16 ms step ticks): the rows' motion takes its place. True while more is owed.
+    fn on_tab_frame(&mut self) -> bool {
+        if !self.tab_motion.running() {
+            self.tab_timer.stop();
+            return false;
+        }
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        let now = self.slide_now();
+        self.tab_motion.frame(&self.tab_ins, now);
+        let out = self.tab_motion.rows();
+        if out.len() == self.rows.row_count() {
+            for (i, o) in out.iter().enumerate() {
+                if let Some(mut r) = self.rows.row_data(i) {
+                    let (off, un, bu) = (o.offset as f32, o.unborn as f32, o.bump as f32);
+                    if r.offset != off || r.unborn != un || r.bump != bu {
+                        r.offset = off;
+                        r.unborn = un;
+                        r.bump = bu;
+                        self.rows.set_row_data(i, r);
+                    }
+                }
+            }
+        }
+        self.show_tab_ghosts(&app);
+        let more = self.tab_motion.running();
+        if !more {
+            self.tab_timer.stop();
+            let keep: std::collections::HashSet<&str> =
+                self.tab_ins.iter().map(|r| r.id.as_str()).collect();
+            self.tab_cache.retain(|id, _| keep.contains(id.as_str()));
+        }
+        more
+    }
+
+    /// The 16 ms step beside the frames, as the slide has: a window that is not drawn still steps.
+    fn start_tab_timer(&mut self) {
+        if self.tab_timer.running() {
+            return;
+        }
+        self.tab_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(SLIDE_STEP_MS),
+            || {
+                if step_tabs() {
+                    CTL.with(|c| {
+                        if let Some(app) = c
+                            .borrow()
+                            .as_ref()
+                            .and_then(|c| c.try_borrow().ok().and_then(|c| c.app.upgrade()))
+                        {
+                            ask_frame(&app);
+                        }
+                    });
+                }
+            },
+        );
     }
 
     // ---- the sidebar's slide (PR 11, Flare's audit V3) ----
@@ -2044,6 +2481,9 @@ impl Ctl {
         if self.ending {
             return;
         }
+        if self.crash_pending() {
+            return;
+        }
         let now = self.shell.session();
         if self.saved.as_ref() != Some(&now) {
             self.store.save(&now);
@@ -2116,6 +2556,80 @@ impl Ctl {
         }
     }
 
+    /// A page's icon was decoded: its site's colour is read from the pixels (once per change of the icon's bytes this
+    /// session) and kept for the host, and the file is written when the cache changed.
+    fn note_tab_colour(&mut self, icon_url: &str, bytes: &[u8]) {
+        let host = page_look::host_of(icon_url);
+        if host.is_empty() {
+            return;
+        }
+        let hash = site_icons::bytes_hash(bytes);
+        if self.tint_seen.get(&host) == Some(&hash) {
+            return;
+        }
+        let Some(img) = png_image::decode_png(bytes, png_image::ICON_MAX_PIXELS) else {
+            return;
+        };
+        let base = match tab_colour::dominant(&img) {
+            tab_colour::Found::Colour(c) => tab_colour::Base::Colour(c),
+            tab_colour::Found::Neutral => tab_colour::Base::Neutral,
+            tab_colour::Found::Nothing => return,
+        };
+        self.tint_seen.insert(host.clone(), hash);
+        self.tint_cache.put(&host, base);
+    }
+
+    /// The settings page's "Coloured tabs" switch: flipped, in force at once and saved.
+    pub(crate) fn toggle_tab_colours(&mut self) {
+        self.tint_prefs.on = !self.tint_prefs.on;
+        self.save_tab_colours();
+    }
+
+    /// The settings page's "Colour strength" choice.
+    pub(crate) fn pick_tab_colour_strength(&mut self, i: i32) {
+        let Some(k) = tab_colour::Intensity::from_index(i) else {
+            return;
+        };
+        self.tint_prefs.intensity = k;
+        self.save_tab_colours();
+    }
+
+    fn save_tab_colours(&mut self) {
+        let (file, value) = (self.tint_file.clone(), self.tint_prefs.to_value());
+        settings_writer::later(
+            "the coloured tabs",
+            move || settings_file::update(&file, tab_colour::SETTINGS_KEY, value),
+            |_, _| {},
+        );
+        self.sync();
+    }
+
+    /// The row's site colour and the session: a colour the last run saved with a sleeping tab is used until the
+    /// icon says its own, and the colour known now goes back to the tab's session entry (look round W3).
+    fn keep_tint(&mut self, r: &RowView, host: &str) {
+        if r.app_page.is_some() || host.is_empty() {
+            return;
+        }
+        if self.tint_cache.get(host).is_none()
+            && let Some(saved) = self.shell.page_of(&r.id).and_then(|p| p.tint)
+        {
+            self.tint_cache.put(
+                host,
+                match saved {
+                    SavedTint::Colour(r, g, b) => tab_colour::Base::Colour((r, g, b)),
+                    SavedTint::Neutral => tab_colour::Base::Neutral,
+                },
+            );
+        }
+        if let Some(base) = self.tint_cache.get(host) {
+            let tint = match base {
+                tab_colour::Base::Colour((r, g, b)) => SavedTint::Colour(r, g, b),
+                tab_colour::Base::Neutral => SavedTint::Neutral,
+            };
+            self.shell.set_tint(&r.id, tint);
+        }
+    }
+
     /// One sidebar row as Slint draws it, its icon decoded once per change.
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = if r.has_favicon {
@@ -2134,11 +2648,13 @@ impl Ctl {
                     let page = self.shell.page_of(&r.id);
                     let bytes = page.and_then(|p| p.favicon.as_deref());
                     let img = bytes.and_then(|b| icon_image(b, px));
+
                     // The icon is its site's: the site of the address it was seen on (the tab may be on another
                     // by now), kept small. The same icon again changes nothing, so the rows are not rebuilt.
                     let host = page
                         .map(|p| page_look::host_of(&p.favicon_url))
                         .unwrap_or_default();
+                    let for_tile = bytes.filter(|_| img.is_some()).map(<[u8]>::to_vec);
                     if let Some(b) = bytes
                         && img.is_some()
                         && self
@@ -2150,6 +2666,16 @@ impl Ctl {
                     {
                         self.site_icons_gen += 1;
                     }
+                    if let Some(b) = bytes
+                        && let Some(url) = page.map(|p| p.favicon_url.clone())
+                    {
+                        let b = b.to_vec();
+                        self.note_tab_colour(&url, &b);
+                    }
+                    // The new tab web page's tile gets the same icon, as a PNG data address.
+                    if let Some(png) = for_tile {
+                        self.ntp.note_icon(&host, &png);
+                    }
                     self.icons
                         .insert(r.id.clone(), (r.favicon_gen, px, img.clone()));
                     img
@@ -2158,7 +2684,57 @@ impl Ctl {
         } else {
             None
         };
+        // The page's own colour (9.1E) and the hover card's lines (9.8A): the title, the site, the ads blocked.
+        let host = page_look::host_of(&r.url);
+        let key = if host.is_empty() {
+            r.title.as_str()
+        } else {
+            host.as_str()
+        };
+        let (tr, tg, tb) = page_look::mark_colour(key);
+        self.keep_tint(r, &host);
+        let coloured = self.tint_prefs.on;
+        let (front, wash, wash_hover) = if coloured {
+            // A page with no site (an app page, the new tab, a blank) has no colour of its own to wash with.
+            let base = if r.app_page.is_some() || host.is_empty() {
+                tab_colour::Base::Neutral
+            } else {
+                self.tint_cache
+                    .get(&host)
+                    .unwrap_or_else(|| tab_colour::hashed(key))
+            };
+            let w = tab_colour::wash(base, &self.tint_ground, self.tint_prefs.intensity);
+            let c = |p: [u8; 4]| slint::Color::from_argb_u8(p[3], p[0], p[1], p[2]);
+            (c(w.front), c(w.rest), c(w.hover))
+        } else {
+            (
+                slint::Color::from_rgb_u8(tr, tg, tb),
+                slint::Color::default(),
+                slint::Color::default(),
+            )
+        };
+        let detail = if r.app_page.is_some() {
+            String::new()
+        } else {
+            let mut d = host.clone();
+            if r.blocked > 0 {
+                if !d.is_empty() {
+                    d.push('\n');
+                }
+                d.push_str(&format!(
+                    "{} {} blocked",
+                    r.blocked,
+                    if r.blocked == 1 { "ad" } else { "ads" }
+                ));
+            }
+            d
+        };
         TabRow {
+            tint: front,
+            coloured,
+            wash,
+            wash_hover,
+            detail: detail.into(),
             id: r.id.as_str().into(),
             title: r.title.as_str().into(),
             has_icon: icon.is_some(),
@@ -2170,6 +2746,8 @@ impl Ctl {
             keep_awake: r.keep_awake,
             offset: r.offset,
             page: r.app_page.map_or(0, shell::AppPage::number),
+            unborn: 0.0,
+            bump: 0.0,
         }
     }
 
@@ -2381,6 +2959,43 @@ impl Ctl {
             "quick": app.get_quick_backdrop(),
             "note": app.get_backdrop_note().to_string(),
         });
+        state["crash"] =
+            serde_json::json!({ "open": app.get_crash_open(), "window": self.crash_win_json() });
+        state["newtab"] = serde_json::json!({
+            "open": app.get_newtab_open(),
+            "background": app.get_newtab_background(),
+            "tiles": app.get_newtab_tiles().row_count(),
+            "has_picture": app.get_newtab_has_picture(),
+            "web": self.shell.ntp_in_use(),
+            "web_dialog_requests": self.ntp.dialog_requests,
+            "art": self.newtab.art_state().0,
+            "still": self.newtab.prefs.still,
+            "count": self.newtab.prefs.count,
+            "hidden": self.newtab.prefs.hidden,
+            "added": self.newtab.prefs.added,
+            "adding": app.get_newtab_adding(),
+            "dialog_requests": self.newtab.dialog_requests,
+            "note": self.newtab.note.clone().unwrap_or_default(),
+        });
+        let look = self.theme.look();
+        state["settings"]["appearance"] = serde_json::json!({
+            "choice": self.theme.appearance.word(),
+            "index": app.get_appearance(),
+            "dark": look.dark,
+            "system_dark": self.theme.system_dark,
+            "sun": self.theme.sun,
+            "sun_dark": self.theme.sun_dark,
+            "note": app.get_appearance_note().to_string(),
+        });
+        state["settings"]["tab_switch_effect"] = serde_json::json!({
+            "on": self.tab_effect,
+            "running": self.tab_slide.is_some(),
+            "last": self.tab_slide_last,
+        });
+        state["settings"]["window_look"] = serde_json::json!({
+            "choice": self.window_look.look.word(),
+            "index": app.get_window_look(),
+        });
         state["still_blur"] = serde_json::json!({
             "made": self.backdrop.made,
             "wanted": self.still_wants_blur(),
@@ -2400,6 +3015,7 @@ impl Ctl {
         });
         // PR 30: the toolbar's pins, its menu and the Toolbar section's rows and boxes.
         state["toolbar"]["pins"] = self.toolbar_json(&app);
+        state["toolbar"]["dock"] = self.dock_json(&app);
         state["toolbar"]["cog"] = serde_json::json!([
             app.get_cog_x(),
             app.get_cog_y(),
@@ -2521,7 +3137,7 @@ impl Ctl {
         };
         // No tooltip over an open toolbar popup: the pointer is on its way into the popup (PR 14), and the popup's
         // view would sit over the bubble.
-        if self.shell.dragging() || app.get_menu_open() || self.shell.ext_popup_open() {
+        if self.shell.dragging() || self.menu_is_up() || self.shell.ext_popup_open() {
             return;
         }
         // No tooltip while another app is in front (its rest may end after an Alt+Tab).
@@ -2542,17 +3158,13 @@ impl Ctl {
         let side = (app.get_side_w_now(), area.1);
         // The bubble in its own window (PR 23): drawn at the window's scale, above the page's view.
         let theme = app.global::<Theme>();
-        let divider = theme.get_divider();
+        // The tooltip stays dark in every look (pick 1.4A): its own tokens.
+        let edge = theme.get_tip_edge();
         let look = tip_window::Look {
-            // A shade above the menus' fill, its edge a little stronger than a divider (Max's pick, 2026-12-13).
-            fill: mix(
-                rgb_of(theme.get_side_flat()),
-                rgb_of(theme.get_text()),
-                0.04,
-            ),
-            ink: rgb_of(theme.get_text()),
-            dim: rgb_of(theme.get_dim()),
-            divider: [divider.red(), divider.green(), divider.blue(), 0x1f],
+            fill: rgb_of(theme.get_tip_ground()),
+            ink: rgb_of(theme.get_tip_ink()),
+            dim: rgb_of(theme.get_tip_dim()),
+            divider: [edge.red(), edge.green(), edge.blue(), edge.alpha()],
             font: theme.get_font_ui().to_string(),
         };
         let shown = tip_window::Bubble::draw(&text, &look, scale).and_then(|b| {
@@ -2782,7 +3394,10 @@ impl Ctl {
                     let lead = self.shown.suggestions.get(i).map_or(0, |r| r.lead);
                     let (x, y) = (
                         60.0,
-                        w.get_rows_y() + 44.0 * i as f32 + w.get_head_h() * lead as f32 + 22.0,
+                        w.get_rows_y()
+                            + omni_window::ROW_H * i as f32
+                            + w.get_head_h() * lead as f32
+                            + omni_window::ROW_H / 2.0,
                     );
                     let position = slint::LogicalPosition::new(x, y);
                     let button = slint::platform::PointerEventButton::Left;
@@ -2930,6 +3545,13 @@ impl Ctl {
             } => {
                 self.term_key(&text, ctrl, shift, alt);
             }
+            Cmd::CloseWindow => {
+                if let Some(hwnd) = hwnd_of(&app) {
+                    fb_win::loop_window::post_close(hwnd);
+                }
+            }
+            Cmd::CloseAllWindows => fb_win::loop_window::post_close_to_all(),
+            Cmd::LoseLoopWindow => fb_win::loop_window::destroy(),
             Cmd::TermCloseWindow => {
                 // The same path as the detached window's own X.
                 if let Some(w) = self.term.window.as_ref() {
@@ -3004,7 +3626,15 @@ impl Ctl {
                 }
             }
             Cmd::ClickAt { x, y, stay, right } => {
-                if right {
+                // An open menu is a window of its own: a click on it goes to it, one beside it closes it first.
+                if let Some((menu, mx, my)) = self.menu_click_e2e(x as f32, y as f32) {
+                    click_in(
+                        menu.window(),
+                        mx,
+                        my,
+                        slint::platform::PointerEventButton::Left,
+                    );
+                } else if right {
                     click_at_with(
                         &app,
                         x as f32,
@@ -3277,6 +3907,7 @@ impl Ctl {
             self.ending = true;
             self.store.flush();
             self.window_store.flush();
+            self.marker.clear();
             let saved = t0.elapsed();
             // The records written so far reach the file; its thread ends and the file is closed. A quit never
             // waits on the file for long: past the limit the thread is left to finish as the process ends.
@@ -3313,7 +3944,8 @@ impl Ctl {
             "quit: the hand-off pipe stopped and the views closed in {:?}",
             t2.elapsed()
         );
-        let _ = slint::quit_event_loop();
+        // Everything is written: from here the process ends within seconds, whatever becomes of the loop.
+        quit::ask();
     }
 }
 
@@ -3460,9 +4092,13 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
 
 /// A click of `button` through the window at (x, y), logical (PR 30: a right click for the toolbar's menu).
 fn click_at_with(app: &AppWindow, x: f32, y: f32, button: slint::platform::PointerEventButton) {
+    click_in(app.window(), x, y, button);
+}
+
+/// The same in any of the app's windows.
+fn click_in(w: &slint::Window, x: f32, y: f32, button: slint::platform::PointerEventButton) {
     use slint::platform::WindowEvent;
     let position = slint::LogicalPosition::new(x, y);
-    let w = app.window();
     w.dispatch_event(WindowEvent::PointerMoved { position });
     w.dispatch_event(WindowEvent::PointerPressed { position, button });
     w.dispatch_event(WindowEvent::PointerReleased { position, button });
@@ -3593,6 +4229,16 @@ fn step_slide(tick: bool) -> bool {
     })
 }
 
+/// A frame begins (or the timer ticks): the tab rows' motion takes its place. True while it owes more frames.
+fn step_tabs() -> bool {
+    CTL.with(|c| {
+        c.borrow()
+            .as_ref()
+            .and_then(|c| c.try_borrow_mut().ok().map(|mut c| c.on_tab_frame()))
+            .unwrap_or(false)
+    })
+}
+
 /// Wall clock, ms since 1970 (the e2e's recorder uses the same clock).
 fn wall_ms() -> u64 {
     std::time::SystemTime::now()
@@ -3685,12 +4331,16 @@ fn run(
         .backend_name("winit".into())
         .renderer_name("software".into())
         .with_winit_window_attributes_hook(move |a| window_attributes(a, e2e))
+        .with_winit_custom_application_handler(quit::EndLoop)
         .select()
         .map_err(|e| format!("the window backend: {e}"))?;
     let app = AppWindow::new().map_err(|e| format!("the window: {e}"))?;
     // Windows' "Animation effects" off: every motion in the window is 0 ms (never under --e2e, which waits on the
     // motions it checks).
     app.global::<Motion>().set_reduce(!e2e && animations_off());
+    app.global::<SettingsFind>()
+        .on_hit(|text, query| settings_find::hit(&text, &query));
+    look::start(&app, &theme_glue::ThemeUi::new(profile, e2e).look());
     let placed = place_window(&app, profile, e2e);
     wire_winit_events(&app, placed.clone().filter(|w| !w.maximised), e2e);
     app.show()
@@ -3721,11 +4371,15 @@ fn run(
                 if let Some(t) = me.upgrade() {
                     t.stop();
                 }
+                // Once the loop runs, so its window exists.
+                if !fb_win::loop_window::guard() {
+                    log::warn!("the event loop's own window was not found to guard");
+                }
                 match start(&app, &args, &profile, &instance) {
                     Ok(live) => LIVE.with(|l| *l.borrow_mut() = Some(live)),
                     Err(e) => {
                         FAILED.with(|f| *f.borrow_mut() = Some(e));
-                        let _ = slint::quit_event_loop();
+                        quit::ask();
                     }
                 }
             },
@@ -3733,6 +4387,7 @@ fn run(
     }
 
     let result = slint::run_event_loop().map_err(|e| format!("the event loop: {e}"));
+    quit::loop_ended();
     if let Some(live) = LIVE.with(|l| l.borrow_mut().take())
         && let Some(s) = live.server
     {
@@ -3803,6 +4458,9 @@ fn pump_messages() {
 fn place_window(app: &AppWindow, profile: &Path, e2e: bool) -> Option<WindowState> {
     let file = profile.join(names::WINDOW_FILE);
     if !file.is_file() {
+        if !e2e {
+            centre_first_window(app);
+        }
         return None;
     }
     let (st, _) = WindowStateStore::read_at(&file, monitors::work_areas_at);
@@ -3812,6 +4470,30 @@ fn place_window(app: &AppWindow, profile: &Path, e2e: bool) -> Option<WindowStat
         w.set_position(slint::PhysicalPosition::new(x, y));
     }
     Some(st)
+}
+
+/// A first start has no `window.json`: the OS would cascade the default size from the screen's top left, which on a
+/// short screen runs under the taskbar (the setup's Continue button was cut off). Fit the default size inside the
+/// first monitor's work area and centre it.
+fn centre_first_window(app: &AppWindow) {
+    let Some(a) = monitors::work_areas().into_iter().next() else {
+        return;
+    };
+    let w = app.window();
+    // The window has no monitor yet (its scale reads 1.0), so ask Windows for the primary monitor's scale.
+    // SAFETY: a plain query.
+    let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() };
+    let scale = if dpi >= 48 { dpi as f32 / 96.0 } else { 1.0 };
+    let (dw, dh) = fb_win::window_state::DEFAULT_WINDOW;
+    let lw = (dw as f32).min(a.width as f32 / scale * 0.92);
+    let lh = (dh as f32).min(a.height as f32 / scale * 0.92);
+    w.set_size(slint::LogicalSize::new(lw, lh));
+    let pw = (lw * scale) as i32;
+    let ph = (lh * scale) as i32;
+    w.set_position(slint::PhysicalPosition::new(
+        a.x + (a.width - pw) / 2,
+        a.y + (a.height - ph) / 2,
+    ));
 }
 
 /// How long after the window is made a scale change may still re-apply the saved bounds.
@@ -3854,12 +4536,23 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
         match ev {
             WindowEvent::RedrawRequested => {
                 still_cover::frame_began();
-                if step_slide(false) {
+                let slid = step_slide(false);
+                if step_tabs() || slid {
                     w.with_winit_window(|ww| ww.request_redraw());
                 }
             }
             WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } => {
                 reapply.user_acted();
+                if let WindowEvent::MouseInput {
+                    state: slint::winit_030::winit::event::ElementState::Pressed,
+                    ..
+                } = ev
+                {
+                    // A press on the window's own parts (sidebar, rows) closes the downloads list and an open menu;
+                    // then it does what it does there (a right click on another item opens that item's menu).
+                    with_ctl(Ctl::dl_popup_press_outside);
+                    with_ctl(Ctl::close_menus);
+                }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                 // An owned pop-up does not move with its owner: the still's cover (PR 15) and the tooltip's window
@@ -3869,6 +4562,9 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                         c.end_cover("moved");
                         c.write_state();
                     }
+                    c.end_tab_slide("moved");
+                    // A menu does not move with its owner.
+                    c.close_menus();
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
@@ -3884,6 +4580,11 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                         c.hide_tip();
                     }
                 });
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                // Windows' app mode changed: a window set to System follows it.
+                let dark = *theme == slint::winit_030::winit::window::Theme::Dark;
+                with_ctl(move |c| c.system_theme_changed(dark));
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 with_ctl(|c| {
@@ -3951,18 +4652,19 @@ fn wire_window(app: &AppWindow) {
     wire_shield(app);
     wire_extensions(app);
     toolbar_glue::wire_toolbar(app);
+    foot_dock_glue::wire_dock(app);
     wire_settings(app);
     term_glue::wire_term(app);
     app.on_close_clicked(|| {
         with_ctl(Ctl::shut_down);
         if CTL.with(|c| c.borrow().is_none()) {
-            let _ = slint::quit_event_loop();
+            quit::ask();
         }
     });
     app.window().on_close_requested(|| {
         with_ctl(Ctl::shut_down);
         if CTL.with(|c| c.borrow().is_none()) {
-            let _ = slint::quit_event_loop();
+            quit::ask();
         }
         slint::CloseRequestResponse::HideWindow
     });
@@ -3982,6 +4684,8 @@ fn wire_tabs(app: &AppWindow) {
     });
     app.on_tab_moved(|y| {
         with_ctl(move |c| {
+            let now = c.slide_now();
+            c.tab_motion.note_pointer(now, f64::from(y));
             c.shell.drag_move(f64::from(y));
             c.sync();
         })
@@ -4083,6 +4787,25 @@ fn wire_tabs(app: &AppWindow) {
                 });
                 return true;
             }
+            // Escape while the tab menu or a tool menu is open: it closes, as a press outside it does.
+            if vk == keymap::vk::ESCAPE
+                && !(ctrl || shift || alt)
+                && let Some(a) = weak.upgrade()
+            {
+                use slint::Model;
+                if a.get_menu_open() {
+                    a.invoke_menu_dismissed();
+                    return true;
+                }
+                if a.get_tool_menu_items().row_count() > 0 {
+                    a.invoke_tool_menu_dismissed();
+                    return true;
+                }
+                if a.get_bookmark_menu_items().row_count() > 0 {
+                    a.invoke_bookmark_menu_dismissed();
+                    return true;
+                }
+            }
             let key = Key::new(vk, ctrl, shift, alt);
             if !Shell::takes_key(&key) {
                 return false;
@@ -4164,6 +4887,18 @@ fn wire_records(app: &AppWindow) {
             let i = row_index(i);
             let acts = c.shell.pick_omni(i, c.omni_fade());
             c.omni_closed(acts);
+        })
+    });
+    // The pill was clicked (it took the keys inside the window): the window takes them from the page's child window,
+    // as Ctrl+L does, so typing and Escape reach the pill.
+    app.on_address_gained(|| {
+        with_ctl(|c| {
+            if c.real_focus {
+                // SAFETY: SetFocus on our own live window, from its own thread.
+                unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(c.hwnd as *mut _);
+                }
+            }
         })
     });
     app.on_address_blurred(|| {
@@ -4389,7 +5124,40 @@ fn wire_settings(app: &AppWindow) {
     });
     app.on_helper_actions_toggled(|| with_ctl(|c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(|| with_ctl(|c| c.toggle_helper_glow()));
+    app.on_sun_theme_toggled(|| with_ctl(|c| c.toggle_sun_theme()));
+    app.on_hide_forward_toggled(|| with_ctl(|c| c.toggle_hide_forward()));
+    app.on_tab_slide_toggled(|| with_ctl(|c| c.toggle_tab_effect()));
+    app.on_tab_colours_toggled(|| with_ctl(|c| c.toggle_tab_colours()));
+    app.on_tab_colours_strength_picked(|i| with_ctl(move |c| c.pick_tab_colour_strength(i)));
+    app.on_sun_place_picked(|i| with_ctl(move |c| c.set_sun_place(i)));
     // The title bar's cog (PR 28): the settings tab opens on the section it had, or comes to the front (2026-12-12).
+    app.on_foot_history(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_history();
+            c.apply(acts);
+        })
+    });
+    app.on_foot_downloads(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_downloads();
+            c.apply(acts);
+        })
+    });
+    // The permission drawer's answers and the chip's Stop (16A); the focus stays where it was.
+    app.on_perm_choose(|i| {
+        with_ctl(move |c| {
+            c.shell.permission_choose(i);
+            c.sync();
+        })
+    });
+    app.on_perm_stop_clicked(|| {
+        with_ctl(|c| {
+            c.shell.permission_stop();
+            c.sync();
+        })
+    });
     app.on_settings_clicked(|| {
         with_ctl(|c| {
             c.hide_tip();
@@ -4406,8 +5174,50 @@ fn wire_settings(app: &AppWindow) {
     app.on_quick_key_reset(|| with_ctl(|c| c.quick_key_reset()));
     app.on_term_focus_changed(|| with_ctl(|c| c.quick_key_term_focus()));
     app.on_start_picked(|i| with_ctl(move |c| c.set_term_start(i)));
+    app.on_appearance_picked(|i| with_ctl(move |c| c.set_appearance(i)));
+    app.on_setup_finish(|| with_ctl(|c| c.setup_end()));
+    app.on_setup_skip(|| with_ctl(|c| c.setup_end()));
+    app.on_run_setup(|| with_ctl(|c| c.run_setup()));
+    {
+        // The pickers under the theme (look plan H2).
+        let g = app.global::<Appear>();
+        g.on_accent_picked(|i| with_ctl(move |c| c.set_accent_swatch(i)));
+        g.on_accent_reset(|| with_ctl(|c| c.set_accent(None)));
+        g.on_accent_hex_edited(|t| {
+            let t = t.to_string();
+            with_ctl(move |c| c.accent_text_edited(&t));
+        });
+        g.on_tint_picked(|i| with_ctl(move |c| c.set_tint(i)));
+        g.on_tint_strength_edited(|v| with_ctl(move |c| c.set_tint_strength(v)));
+        g.on_material_picked(|i| with_ctl(move |c| c.set_material(i)));
+    }
+    app.global::<Appear>()
+        .on_dock_style_picked(|i| with_ctl(move |c| c.set_dock_style(i)));
+    app.on_window_look_picked(|i| with_ctl(move |c| c.set_window_look(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));
+    app.on_newtab_background_picked(|i| with_ctl(move |c| c.set_newtab_background(i)));
+    app.on_newtab_choose(|| with_ctl(|c| c.newtab_choose()));
+    app.on_newtab_motion_picked(|i| with_ctl(move |c| c.set_newtab_motion(i)));
+    app.on_newtab_count_picked(|i| with_ctl(move |c| c.set_newtab_count(i)));
+    app.on_newtab_unhide(|| with_ctl(|c| c.newtab_unhide()));
+    app.on_newtab_customize(|| with_ctl(|c| c.ntp_settings_customize()));
+    app.on_newtab_reset(|| with_ctl(|c| c.ntp_settings_reset()));
+    app.on_newtab_forget_prices(|| with_ctl(|c| c.ntp_settings_forget_prices()));
+    app.on_newtab_hide_shop(|| with_ctl(|c| c.ntp_settings_hide_shop()));
+    app.on_newtab_hide_tile(|u, k| {
+        let url = u.to_string();
+        with_ctl(move |c| c.newtab_hide_tile(&url, k));
+    });
+    app.on_newtab_reorder_tile(|a, b| with_ctl(move |c| c.newtab_reorder_tile(a, b)));
+    app.on_newtab_add_tile(|a| {
+        let text = a.to_string();
+        with_ctl(move |c| c.newtab_add_tile(&text));
+    });
+    app.on_newtab_open_tile(|u| {
+        let url = u.to_string();
+        with_ctl(move |c| c.newtab_open_tile(&url));
+    });
     app.on_command_edited(|t| {
         let t = t.to_string();
         with_ctl(move |c| c.set_term_custom(&t))
@@ -4695,6 +5505,13 @@ fn start(
         },
     );
     let mut shell = Shell::new(Box::new(host), downloads_folder).with_sleep(sleep);
+    // The theme the profile chose, told to the engine before its first view.
+    let theme_ui = theme_glue::ThemeUi::new(profile, args.e2e);
+    let tint_ground = {
+        let l = theme_ui.look();
+        tab_colour::Ground::of(&l.palette, l.dark)
+    };
+    shell.set_page_look(theme_glue::page_look(&theme_ui.look()));
     if args.probe_flags_ignored() {
         log::warn!(
             "--load-extension and --ext-popup work only with --e2e and --user-data-dir: ignored"
@@ -4717,6 +5534,14 @@ fn start(
     // The page offers "Get extensions" (and names store links) only where there is a store to open.
     app.set_ext_store_on(store_site.as_ref().is_some_and(|s| s.home.is_some()));
     shell = shell.with_extensions(exts).with_store(store_site);
+    // The new tab is a web page served from the exe's own files (look N1). Without its files on disk the Slint page
+    // is used, as before.
+    if args.web_ntp() {
+        match ntp_page::write_assets(profile) {
+            Ok(folder) => shell.serve_ntp(&folder),
+            Err(e) => log::warn!("the new tab page's files could not be written: {e}"),
+        }
+    }
     shell.take_keys();
     // The ad blocker: its switches as saved (a small capped file), its credits for the About section, and the
     // filter and scripts the engine asks (before the first view). Its thread starts once the controller exists.
@@ -4736,6 +5561,12 @@ fn start(
     app.set_shield_notice(shield::ENGINE_NOTICE.into());
     app.set_shield_about(shield::about_line(env!("CARGO_PKG_VERSION")).into());
     shell = shell.with_shield(shield::Shield::new(switches, credits));
+    // Camera and microphone "in use" (look G4): Windows' consent store, read only while a tab holds a grant. Never
+    // under `--e2e` (a test must not depend on what this PC's camera is doing).
+    #[cfg(windows)]
+    if !args.e2e {
+        shell.set_capture_source(Box::new(fb_win::capture_use::RegistryCapture));
+    }
     // The e2e's perf baseline (`--no-request-filter`): no request filter and no page script at all.
     if args.request_filter_off() {
         log::info!("e2e: the ad blocker's request filter is not set");
@@ -4752,10 +5583,31 @@ fn start(
     ));
     // The records' own thread opens `browser.db` (the window never waits on the file).
     let db = Arc::new(Db::open(profile.join(names::DB_FILE)));
-    let session_end = watch_session_end(&store, &window_store, &db);
+    let (marker, unclean) = crash::Marker::begin(profile, e2e);
+    let marker = Arc::new(marker);
+    let session_end = watch_session_end(&store, &window_store, &db, &marker);
+    tab_colour::remove_leftover(profile);
     let saved = store.load();
     let url = args.url.as_deref().and_then(args::given_url);
-    shell.restore(&saved, url.as_deref(), page_rect(app));
+    // After a bad end the start waits on one blank tab and the card (an address given at the start skips it).
+    let crash_ask = (url.is_none() && crash::should_ask(unclean, &saved))
+        .then(|| crash_glue::CrashAsk::new(saved.clone()));
+    if crash_ask.is_some() {
+        log::info!("the last run ended badly: the restore card is up");
+        shell.restore(&Session::default(), None, page_rect(app));
+    } else {
+        shell.restore(&saved, url.as_deref(), page_rect(app));
+    }
+    // The first start (look H4): the setup page opens in its own tab, over the page area.
+    if (args.setup && !e2e)
+        || setup_glue::needed(
+            &settings_file::read(&profile.join(names::SETTINGS_FILE)),
+            e2e,
+        )
+    {
+        log::info!("first start: the setup page opens");
+        let _ = shell.open_setup();
+    }
     log::info!(
         "{} tabs restored, {} open now",
         saved.tabs.len(),
@@ -4763,6 +5615,8 @@ fn start(
     );
     let rows = Rc::new(slint::VecModel::<TabRow>::default());
     app.set_rows(slint::ModelRc::from(Rc::clone(&rows)));
+    let tab_ghosts = Rc::new(slint::VecModel::<GhostRow>::default());
+    app.set_tab_ghosts(slint::ModelRc::from(Rc::clone(&tab_ghosts)));
     let download_model = Rc::new(slint::VecModel::<DownloadItem>::default());
     app.set_download_rows(slint::ModelRc::from(Rc::clone(&download_model)));
     let ext_model = Rc::new(slint::VecModel::<ExtRowItem>::default());
@@ -4787,6 +5641,13 @@ fn start(
         icons: HashMap::new(),
         site_icons: site_icons::SiteIcons::new(site_icons::MAX),
         site_icons_gen: 0,
+        tint_prefs: tab_colour::Prefs::from_value(
+            &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_colour::SETTINGS_KEY),
+        ),
+        tint_cache: tab_colour::Cache::default(),
+        tint_ground,
+        tint_seen: HashMap::new(),
+        tint_file: profile.join(names::SETTINGS_FILE),
         download_model,
         ext_model,
         ext_button_model,
@@ -4803,6 +5664,9 @@ fn start(
         glow_frames: 0,
         owin: omni_window::OmniWin::new(),
         dpop: downloads_popup::DlPop::new(),
+        cwin: crash_window::CrashWin::new(),
+        sw: switcher_glue::Switcher::new(),
+        menu_win: menu_window::MenuWin::default(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
         card: card_glue::CardUi::new(),
@@ -4813,6 +5677,8 @@ fn start(
         cmd_done: 0,
         store,
         saved: None,
+        crash: crash_ask,
+        marker,
         window_store,
         normal: NormalBounds::new(),
         window_saved: None,
@@ -4831,11 +5697,29 @@ fn start(
         shield_lists: String::new(),
         term: term_glue::TermUi::new(profile),
         backdrop: backdrop_glue::BackdropUi::new(profile),
+        newtab: newtab_glue::NewTabUi::new(profile, e2e),
+        setup_art: setup_glue::SetupArt::new(e2e),
+        ntp: ntp_glue::NtpGlue::new(profile, e2e),
+        theme: theme_ui,
+        window_look: window_look::WindowLookUi::new(profile),
         helper: helper_host::Host::new(profile),
         toolbar: toolbar_glue::ToolbarUi::new(profile),
+        dock: foot_dock_glue::DockUi::new(profile),
         ext_worker,
         ext_shown: None,
         ext_icons: HashMap::new(),
+        tab_motion: tab_motion::TabMotion::default(),
+        tab_ghosts,
+        tab_ins: Vec::new(),
+        tab_cache: HashMap::new(),
+        tab_timer: slint::Timer::default(),
+        tab_slide: None,
+        tab_slide_timer: slint::Timer::default(),
+        tab_effect: tab_slide::enabled_from(
+            &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_slide::SETTINGS_KEY),
+        ),
+        tab_effect_file: profile.join(names::SETTINGS_FILE),
+        tab_slide_last: String::new(),
         slide: side_slide::SideSlide::default(),
         slide_t0: Instant::now(),
         slide_timer: slint::Timer::default(),
@@ -4846,6 +5730,7 @@ fn start(
     quick_key_glue::install(hwnd);
     // Its updates go through the controller, so the thread starts once the controller is there.
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
+    ctl.borrow_mut().save_mapped_theme();
     ctl.borrow_mut().sync();
     ctl.borrow().sync_custom_page(true);
 
@@ -4885,7 +5770,7 @@ fn set_window_mode(hwnd: isize, args: &Args) -> bool {
         window_park::park(hwnd);
     } else {
         resize_edges::install(hwnd);
-        dwm::set_immersive_dark(hwnd, true);
+        look::follow_frame(hwnd);
     }
     if let Err(e) = window_app_id::set(
         hwnd,
@@ -4903,8 +5788,10 @@ fn watch_session_end(
     store: &Arc<SessionStore>,
     window_store: &Arc<WindowStateStore>,
     db: &Arc<Db>,
+    marker: &Arc<crash::Marker>,
 ) -> Option<SessionEndWatch> {
     let (store, window_store, db) = (Arc::clone(store), Arc::clone(window_store), Arc::clone(db));
+    let marker = Arc::clone(marker);
     let watch = SessionEndWatch::start(move || {
         store.flush();
         window_store.flush();
@@ -4915,6 +5802,7 @@ fn watch_session_end(
         // event's visit is the smaller cost.
         db.flush(Duration::from_secs(2));
         settings_writer::flush_within(settings_writer::CLOSE_WITHIN);
+        marker.clear();
         log::info!("the Windows session ends: saved");
     });
     match watch {
@@ -4974,6 +5862,12 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
         );
     }
     timers.push(moved);
+    // "Switch with the sun": looked at once a minute whether the sun has set or risen (a no-op unless the switch is on).
+    let sun = slint::Timer::default();
+    sun.start(slint::TimerMode::Repeated, Duration::from_secs(60), || {
+        with_ctl(|c| c.sun_tick())
+    });
+    timers.push(sun);
     // The still of a page under a menu may never come (a hung page), nor the engine's answer for an
     // extension: looked at every 50 ms (`Shell::tick`), so the page is hidden within the capture's time-out. Outside the e2e, the end of a Ctrl+Tab walk is Ctrl let go.
     let fast = slint::Timer::default();
@@ -4990,8 +5884,13 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.quick_win_tick();
                 c.omni_window_tick();
                 c.dl_popup_tick();
+                c.crash_win_tick();
+                c.switcher_tick();
+                c.dock_drag_tick();
+                c.menu_window_tick();
                 c.quick_dot_tick();
                 c.stamp_bar();
+                c.ntp_tick();
                 if c.shell.tick(Instant::now()) {
                     c.sync();
                 } else if let Some(app) = c.app.upgrade() {
@@ -5093,6 +5992,9 @@ mod tests {
         assert_eq!(at((500.0, 10.0, 26.0, 26.0)), (473.0, 44.0));
         assert_eq!(at((980.0, 10.0, 20.0, 26.0)), (914.0, 44.0));
         assert_eq!(at((600.0, 680.0, 20.0, 18.0)), (570.0, 648.0));
+        // A button of the dock's row: above it, centred, not over its neighbours.
+        assert_eq!(edge((60.0, 644.0, 30.0, 44.0)), tip_look::Edge::Bottom);
+        assert_eq!(at((60.0, 644.0, 30.0, 44.0)), (35.0, 612.0));
         // A sidebar button: at its right, level with its middle, and never against the window's foot.
         assert_eq!(at((8.0, 600.0, 32.0, 30.0)), (48.0, 603.0));
         assert_eq!(at((8.0, 672.0, 32.0, 30.0)), (48.0, 670.0));

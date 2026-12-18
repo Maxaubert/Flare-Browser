@@ -3,6 +3,8 @@
 // (spec section 13).
 
 export global Theme {
+    // Every colour the windows draw. The values here are the dark palette; `look::apply_theme` sets them from
+    // `fb_theme::look::Palette` (a test keeps the two lists equal). A name per role, not per place.
     in property <color> ground: #171717;
     in property <color> text: #dedacf;
     in property <color> text-soft: #c2bfb5;
@@ -14,15 +16,72 @@ export global Theme {
     in property <color> divider: #ffffff12;
     in property <color> accent: #fe8f34;
     in property <color> accent-hi: #f6a25b;
-    out property <color> close-hover: #fb2c36cc;
+    // Accent-coloured text on a soft accent tint (the quiet button's label, a focused field's label).
+    in property <color> accent-ink: #f6a25b;
+    in property <color> close-hover: #fb2c36cc;
+    in property <color> close-flat: #c42b1c;
     in property <color> title: #171717;
     in property <color> ground-solid: #171717;
-    // The sidebar: a shade under the page's ground, so the two read apart with no line between them.
     in property <color> side: #131313;
-    // Menus and tooltips.
     in property <color> side-flat: #1f1f1e;
-    // The address field's fill.
     in property <color> field: #ffffff0a;
+    in property <color> on-accent: #1d1306;
+    in property <color> knob: #f2efe6;
+    in property <color> danger: #f0a39a;
+    in property <color> surface: #ffffff08;
+    in property <color> row-hover: #ffffff0a;
+    in property <color> line: #ffffff0f;
+    in property <color> selection: #fe8f3459;
+    in property <color> on-strong: #ffffff;
+    in property <color> scrim-base: #000000;
+    in property <color> scrim: #00000059;
+    in property <color> shadow-soft: #00000059;
+    in property <color> shadow-tip: #00000073;
+    in property <color> shadow-card: #00000080;
+    in property <color> shadow-menu: #0000008c;
+    in property <color> shadow-pop: #00000099;
+    in property <color> shadow-omni: #000000b0;
+    in property <color> wash-06: #ffffff06;
+    in property <color> wash-08: #ffffff08;
+    in property <color> wash-0a: #ffffff0a;
+    in property <color> wash-0d: #ffffff0d;
+    in property <color> wash-0f: #ffffff0f;
+    in property <color> wash-10: #ffffff10;
+    in property <color> wash-12: #ffffff12;
+    in property <color> wash-14: #ffffff14;
+    in property <color> wash-1f: #ffffff1f;
+    in property <color> wash-2e: #ffffff2e;
+    in property <color> violet: #7a5cff;
+    in property <color> violet-hi: #8f73ff;
+    in property <color> violet-wash: #7a6cff1c;
+    in property <color> violet-wash-hi: #7a6cff1f;
+    in property <color> violet-sel: #7a6cff66;
+    in property <color> violet-edge: #7a6cff80;
+    in property <color> violet-edge-mid: #7a6cff8c;
+    in property <color> violet-edge-hi: #7a6cff99;
+    in property <color> link: #b9a8ff;
+    in property <color> link-wash: #b9a8ff66;
+    in property <color> caret: #a98bff;
+    in property <color> violet-ink: #c9a0ff;
+    in property <color> card-ground: #1c1c1b;
+    in property <color> card-ground-alt: #1c1c1c;
+    in property <color> card-raised: #2a2a29;
+    in property <color> popup-ground: #1b1b1af0;
+    in property <color> edge-text: #dedacf1a;
+    in property <color> chip-tint: #3b3f46;
+    in property <color> face-edge: #6f5ae0;
+    in property <color> face-ground: #14161c;
+    in property <color> face-popup: #1b1b1f;
+    in property <color> face-ink: #f3f1ec;
+    // The tooltip stays dark in every look (pick 1.4A).
+    in property <color> tip-ground: #272625;
+    in property <color> tip-ink: #dedacf;
+    in property <color> tip-dim: #929089;
+    in property <color> tip-edge: #dedacf1f;
+    // A download that went well and one that failed (pick 8.4F).
+    in property <color> ok: #3ecf8e;
+    in property <color> ok-ink: #0c2a1c;
+    in property <color> fail: #ff5c5c;
     out property <length> bar-height: 36px;
     out property <length> radius-button: 4px;
     out property <length> radius-row: 6px;
@@ -36,7 +95,9 @@ export global Theme {
 export global Motion {
     // Windows' "Animation effects" are off (set by the window at start, PR 13): every motion is 0 ms.
     in-out property <bool> reduce;
-    pure public function d(t: duration) -> duration { return root.reduce ? 0ms : min(t, 150ms); }
+    // Only the pictures' tests set `slow` (above 1), to take frames of a motion in a slow debug build.
+    in property <float> slow: 1.0;
+    pure public function d(t: duration) -> duration { return root.reduce ? 0ms : min(t, 150ms) * root.slow; }
 }
 
 // Device-pixel helpers. A global cannot use phx, so the window sets Px.scale from `1px / 1phx`.

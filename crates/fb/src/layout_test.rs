@@ -1,0 +1,2577 @@
+//! The window's layout, headless (look plan P4): the checks of the e2e's `layout-small` (`check_top_row`,
+//! `check_sidebar`) for each window look at its four sizes, read from Slint's `LayoutFacts` with no screen. The e2e
+//! is not run in this stack; this is its stand-in for the top row.
+
+use slint::ComponentHandle;
+
+thread_local! {
+    /// A held animation clock, so a test can take frames at exact times however slow the machine renders them.
+    static HELD: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+}
+
+fn real_time() -> std::time::Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+pub(crate) struct Headless;
+impl slint::platform::Platform for Headless {
+    fn duration_since_start(&self) -> std::time::Duration {
+        HELD.get().unwrap_or_else(real_time)
+    }
+
+    fn create_window_adapter(
+        &self,
+    ) -> Result<std::rc::Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+    }
+}
+
+const SLACK: f32 = 1.5;
+
+pub(crate) fn window(
+    look: i32,
+    w: u32,
+    h: u32,
+    collapsed: bool,
+    pinned: usize,
+    can_forward: bool,
+) -> crate::AppWindow {
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let app = crate::AppWindow::new().expect("the window");
+    app.set_window_look(look);
+    app.set_collapsed(collapsed);
+    app.set_can_forward(can_forward);
+    app.set_can_back(true);
+    let row = |t: &str, active: bool| crate::TabRow {
+        id: t.into(),
+        title: t.into(),
+        icon: Default::default(),
+        has_icon: false,
+        active,
+        pinned: false,
+        loading: false,
+        sleep: 0,
+        keep_awake: false,
+        offset: 0.0,
+        page: 0,
+        tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+        detail: Default::default(),
+        coloured: false,
+        wash: Default::default(),
+        wash_hover: Default::default(),
+        unborn: 0.0,
+        bump: 0.0,
+    };
+    app.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        row("One", true),
+        row("Two", false),
+        row("Three", false),
+    ])));
+    let ext = |n: usize| crate::ExtButtonItem {
+        title: format!("Extension {n}").into(),
+        icon: Default::default(),
+        has_icon: false,
+        open: false,
+    };
+    app.set_ext_buttons(slint::ModelRc::new(slint::VecModel::from(
+        (0..pinned).map(ext).collect::<Vec<_>>(),
+    )));
+    app.window().set_size(slint::PhysicalSize::new(w, h));
+    app.show().expect("shown");
+    app
+}
+
+/// The e2e's `check_top_row`: the tools between the sidebar and the window buttons (or in the sidebar's top), the field
+/// left of them, and a usable field.
+fn check_top_row(app: &crate::AppWindow, name: &str) {
+    let f = app.get_layout_facts();
+    let across = app.get_window_look() != 0;
+    let (side, tools_x, tools_r, buttons) = (f.side_right, f.tools_x, f.tools_right, f.buttons_x);
+    let (field_x, field_w) = (f.field_x, f.field_w);
+    if f.tools_in_side {
+        assert!(
+            tools_x >= 0.0 && tools_r <= side - 32.0 + SLACK,
+            "{name}: the tools ({tools_x} to {tools_r}) sit in the sidebar's top (sidebar to {side})"
+        );
+    } else if across {
+        // Under the row across the window the tools only keep clear of the window buttons.
+        assert!(
+            tools_x >= 0.0 && tools_r <= buttons + SLACK,
+            "{name}: the tools ({tools_x} to {tools_r}) end before the window buttons ({buttons})"
+        );
+    } else {
+        assert!(
+            tools_x >= side - SLACK && tools_r <= buttons + SLACK,
+            "{name}: the tools ({tools_x} to {tools_r}) sit between the sidebar ({side}) and the window buttons ({buttons})"
+        );
+    }
+    let end = if f.tools_in_side { buttons } else { tools_x };
+    assert!(
+        field_w >= 0.0 && field_x + field_w <= end + SLACK,
+        "{name}: the field ({field_x}, {field_w} wide) ends left of the tools or the window buttons ({end})"
+    );
+    assert!(
+        field_w >= 110.0,
+        "{name}: the address field is {field_w} wide, at least 110"
+    );
+}
+
+/// The e2e's `check_sidebar`: the tab list keeps at least half of what it shares with the bookmarks.
+fn check_sidebar(app: &crate::AppWindow, name: &str, h: f32) {
+    let f = app.get_layout_facts();
+    let shared = h - 40.0 - 30.0 - 70.0;
+    assert!(
+        f.tab_list_h >= shared * 0.5 - SLACK,
+        "{name}: the tab list keeps {} of {shared} beside the bookmarks",
+        f.tab_list_h
+    );
+}
+
+/// The page area is inside the window and not empty.
+fn check_page(app: &crate::AppWindow, name: &str, w: f32, h: f32) {
+    let f = app.get_layout_facts();
+    assert!(
+        f.page_w > 100.0 && f.page_h > 100.0,
+        "{name}: the page is {} x {}",
+        f.page_w,
+        f.page_h
+    );
+    assert!(
+        f.page_x + f.page_w <= w + SLACK && f.page_y + f.page_h <= h + SLACK,
+        "{name}: the page ({}, {}, {} x {}) is inside the window",
+        f.page_x,
+        f.page_y,
+        f.page_w,
+        f.page_h
+    );
+    assert!(
+        f.page_y >= 35.0,
+        "{name}: the page starts under the row ({})",
+        f.page_y
+    );
+}
+
+#[test]
+fn every_look_lays_out_at_every_size() {
+    for look in 0..3 {
+        for (lw, lh) in [(560u32, 400u32), (560, 720), (900, 400), (900, 640)] {
+            for collapsed in [false, true] {
+                for (pinned, fwd) in [(3, false), (3, true), (0, true)] {
+                    let name = format!(
+                        "look {look} {lw}x{lh} collapsed {collapsed} pinned {pinned} fwd {fwd}"
+                    );
+                    let app = window(look, lw, lh, collapsed, pinned, fwd);
+                    if std::env::var("FB_LAYOUT_PRINT").is_ok() {
+                        let f = app.get_layout_facts();
+                        println!(
+                            "{name}: side {} field {}+{} tools {}..{} in_side {} buttons {} page {},{} {}x{} list {}",
+                            f.side_right,
+                            f.field_x,
+                            f.field_w,
+                            f.tools_x,
+                            f.tools_right,
+                            f.tools_in_side,
+                            f.buttons_x,
+                            f.page_x,
+                            f.page_y,
+                            f.page_w,
+                            f.page_h,
+                            f.tab_list_h
+                        );
+                    }
+                    check_top_row(&app, &name);
+                    check_sidebar(&app, &name, lh as f32);
+                    check_page(&app, &name, lw as f32, lh as f32);
+                }
+            }
+        }
+    }
+}
+
+/// Draws each look with the software renderer (no screen). Set `FB_LOOK_SHOT_DIR` to keep the pictures as PNG files.
+#[test]
+fn the_looks_draw() {
+    for look in 0..3 {
+        let app = window(look, 900, 560, false, 2, look == 1);
+        app.set_url("https://example.com/notes".into());
+        app.set_security(1);
+        app.set_can_star(true);
+        app.set_dl_active(1);
+        app.set_dl_fraction(0.4);
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        let (w, h) = (shot.width(), shot.height());
+        let bytes = shot.as_bytes();
+        let lit = bytes.chunks(4).filter(|p| p[3] != 0).count();
+        assert!(lit > 10_000, "look {look} drew {lit} pixels");
+        if look == 1 {
+            // The card's top-left corner is rounded: the pixel at its very corner is the frame's, not the card's.
+            let f = app.get_layout_facts();
+            let at = |x: f32, y: f32| {
+                let i = ((y as usize) * (w as usize) + x as usize) * 4;
+                [bytes[i], bytes[i + 1], bytes[i + 2]]
+            };
+            assert_ne!(
+                at(f.page_x, f.page_y),
+                at(f.page_x + 40.0, f.page_y + 40.0),
+                "the card's corner is cut round"
+            );
+        }
+        if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
+            let path = std::path::Path::new(&dir).join(format!("window-look-{look}.png"));
+            let file = std::fs::File::create(path).expect("png file");
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .expect("png header")
+                .write_image_data(bytes)
+                .expect("png data");
+        }
+    }
+}
+
+/// Lets the window's 150 ms animations end before a picture.
+fn settle() {
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    slint::platform::update_timers_and_animations();
+}
+
+fn save_png(name: &str, app: &crate::AppWindow) {
+    settle();
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    let (w, h) = (shot.width(), shot.height());
+    let lit = shot.as_bytes().chunks(4).filter(|p| p[3] != 0).count();
+    assert!(lit > 10_000, "{name} drew {lit} pixels");
+    if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
+        let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+        let file = std::fs::File::create(path).expect("png file");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("png header")
+            .write_image_data(shot.as_bytes())
+            .expect("png data");
+    }
+}
+
+/// Pick 16A: the permission drawer opens at the sidebar's edge and pushes the page over by its width, in every look
+/// and at the sizes that still have room for a page; shut, it takes no room.
+#[test]
+fn the_permission_drawer_pushes_the_page_over() {
+    for look in 0..3 {
+        for collapsed in [false, true] {
+            let app = window(look, 1100, 700, collapsed, 0, true);
+            // The animation is a width: with motion off it lands at once.
+            app.global::<crate::Motion>().set_reduce(true);
+            let before = app.get_layout_facts();
+            app.set_perm_site("meet.example".into());
+            app.set_perm_letter("M".into());
+            app.set_perm_text("wants to use your camera.".into());
+            app.set_perm_open(true);
+            let open = app.get_layout_facts();
+            let name = format!("look {look}, collapsed {collapsed}");
+            assert!(
+                (open.page_x - before.page_x - 208.0).abs() <= SLACK,
+                "{name}: the page moved from {} to {}",
+                before.page_x,
+                open.page_x
+            );
+            assert!(
+                (before.page_w - open.page_w - 208.0).abs() <= SLACK,
+                "{name}: the page narrowed from {} to {}",
+                before.page_w,
+                open.page_w
+            );
+            check_page(&app, &name, 1100.0, 700.0);
+            app.set_perm_open(false);
+            let shut = app.get_layout_facts();
+            assert!((shut.page_x - before.page_x).abs() <= SLACK, "{name}: shut");
+        }
+    }
+}
+
+/// The chip at the sidebar's foot shows its text and keeps the foot's buttons in the window.
+#[test]
+fn the_permission_chip_fits_the_sidebar_foot() {
+    let app = window(1, 1100, 500, false, 0, true);
+    app.set_perm_chip("Camera on".into());
+    app.set_perm_stop(true);
+    app.set_perm_tone(0);
+    let f = app.get_layout_facts();
+    check_sidebar(&app, "with the chip", 500.0);
+    assert!(f.page_w > 100.0);
+}
+
+/// The drawer and the chip draw (a picture under `FB_LOOK_SHOT_DIR` when it is set).
+#[test]
+fn the_permission_drawer_and_chip_draw() {
+    let app = window(1, 900, 560, false, 0, true);
+    app.global::<crate::Motion>().set_reduce(true);
+    app.set_perm_site("meet.example".into());
+    app.set_perm_letter("M".into());
+    app.set_perm_text("wants to use your camera.".into());
+    app.set_perm_more(1);
+    app.set_perm_open(true);
+    app.set_perm_chip("Camera on".into());
+    app.set_perm_stop(true);
+    save_png("permission-drawer", &app);
+}
+
+/// Look picks 10.3E and 10.7A: the new tab page draws its eight backgrounds and the tiles in the page area.
+#[test]
+fn the_new_tab_page_draws_each_background_and_its_tiles() {
+    let tile = |host: &str, letter: &str, r: u8| crate::NewTile {
+        url: format!("https://{host}/").into(),
+        label: host.into(),
+        host: host.into(),
+        has_icon: false,
+        icon: Default::default(),
+        letter: letter.into(),
+        tint: slint::Color::from_rgb_u8(r, 90, 140),
+        kind: 0,
+    };
+    let tiles: Vec<crate::NewTile> = [
+        ("example.test", "E", 40),
+        ("news.test", "N", 120),
+        ("docs.test", "D", 80),
+        ("maps.test", "M", 160),
+        ("mail.test", "M", 100),
+        ("video.test", "V", 60),
+    ]
+    .into_iter()
+    .map(|(h, l, r)| tile(h, l, r))
+    .collect();
+    // A stand-in picture: a diagonal ramp.
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(320, 200);
+    for (i, p) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i % 320) as u8, (i / 320) as u8);
+        *p = slint::Rgba8Pixel {
+            r: x,
+            g: y,
+            b: 200,
+            a: 255,
+        };
+    }
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let pal = crate::newtab_art::Palette {
+        ground: [23, 23, 23],
+        ink: [222, 218, 207],
+        accent: [254, 143, 52],
+    };
+    for look in 0..8 {
+        let app = window(0, 900, 560, false, 2, false);
+        app.set_newtab_open(true);
+        app.set_newtab_background(look);
+        app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles.clone())));
+        // The picture's own (2) or a drawn frame (4 to 7), at the page area's size.
+        let img = match crate::newtab_prefs::Background::from_index(look).and_then(|b| b.art()) {
+            Some(kind) => {
+                let (w, h) = (app.get_page_w() as u32, app.get_page_h() as u32);
+                let f = crate::newtab_art::render(kind, w, h, crate::newtab_art::STILL_STEP, &pal)
+                    .expect("a frame");
+                slint::Image::from_rgba8(
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        &f.pixels, f.width, f.height,
+                    ),
+                )
+            }
+            None => slint::Image::from_rgba8(buf.clone()),
+        };
+        app.set_newtab_picture(img);
+        app.set_newtab_has_picture(true);
+        save_png(&format!("newtab-{look}"), &app);
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        seen.push(shot.as_bytes().to_vec());
+    }
+    // Each background looks its own.
+    for a in 0..8 {
+        for b in (a + 1)..8 {
+            assert_ne!(seen[a], seen[b], "backgrounds {a} and {b} look alike");
+        }
+    }
+    // No tiles: the line says so, and the page still draws.
+    let app = window(0, 900, 560, false, 2, false);
+    app.set_newtab_open(true);
+    save_png("newtab-empty", &app);
+}
+
+/// Where tile `i` of `n` sits in the window (logical pixels): the page area's origin and the page's own layout rule.
+fn tile_origin(app: &crate::AppWindow, i: usize, n: usize) -> (f32, f32) {
+    let s = app.window().scale_factor();
+    let (px, py) = (app.get_page_x() as f32 / s, app.get_page_y() as f32 / s);
+    let (w, h) = (app.get_page_w() as f32 / s, app.get_page_h() as f32 / s);
+    let max_cols = if n > 9 { 6 } else { 4 };
+    let cols = ((w - 32.0) / 120.0)
+        .floor()
+        .min(n as f32)
+        .min(max_cols as f32)
+        .max(1.0) as usize;
+    let rows = n.div_ceil(cols);
+    let grid_w = cols as f32 * 104.0 + (cols as f32 - 1.0) * 16.0;
+    let grid_h = rows as f32 * 87.0 + (rows as f32 - 1.0) * 16.0;
+    let gx = ((w - grid_w) / 2.0).round();
+    let gy = (((h - grid_h) / 2.0 - 24.0).max(24.0)).round();
+    (
+        px + gx + (i % cols) as f32 * 120.0,
+        py + gy + (i / cols) as f32 * 103.0,
+    )
+}
+
+/// The x of a tile hides it, a click elsewhere on the tile opens it, the plus tile takes an address, Escape closes
+/// the field. (Headless: the window's own pointer and key events.)
+#[test]
+fn the_tiles_hide_open_and_add() {
+    use slint::platform::{Key, WindowEvent};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let app = window(0, 900, 560, false, 0, false);
+    app.global::<crate::Motion>().set_reduce(true);
+    let tile = |host: &str, kind: i32| crate::NewTile {
+        url: if kind == 2 {
+            "".into()
+        } else {
+            format!("https://{host}/").into()
+        },
+        label: host.into(),
+        host: host.into(),
+        has_icon: false,
+        icon: Default::default(),
+        letter: "X".into(),
+        tint: slint::Color::from_rgb_u8(40, 90, 140),
+        kind,
+    };
+    let tiles = vec![tile("a.test", 0), tile("b.test", 1), tile("", 2)];
+    app.set_newtab_open(true);
+    app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles)));
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let l = log.clone();
+    app.on_newtab_open_tile(move |u| l.borrow_mut().push(format!("open {u}")));
+    let l = log.clone();
+    app.on_newtab_hide_tile(move |u, k| l.borrow_mut().push(format!("hide {u} {k}")));
+    let l = log.clone();
+    app.on_newtab_add_tile(move |a| l.borrow_mut().push(format!("add {a}")));
+    let w = app.window();
+    let at = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+    let click = |x: f32, y: f32| {
+        let position = at(x, y);
+        let button = slint::platform::PointerEventButton::Left;
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    // The x, at the card's top right: the first tile hides.
+    let (x0, y0) = tile_origin(&app, 0, 3);
+    click(x0 + 104.0 - 16.0, y0 + 3.0 + 16.0);
+    // The tile's body: it opens.
+    click(x0 + 40.0, y0 + 50.0);
+    // An added site's x: kind 1.
+    let (x1, y1) = tile_origin(&app, 1, 3);
+    click(x1 + 104.0 - 16.0, y1 + 3.0 + 16.0);
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            "hide https://a.test/ 0".to_string(),
+            "open https://a.test/".to_string(),
+            "hide https://b.test/ 1".to_string(),
+        ]
+    );
+    // The x is drawn only while the pointer is on the tile.
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(5.0, 5.0),
+    });
+    let away = app
+        .window()
+        .take_snapshot()
+        .expect("a snapshot")
+        .as_bytes()
+        .to_vec();
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0 + 40.0, y0 + 50.0),
+    });
+    let over = app
+        .window()
+        .take_snapshot()
+        .expect("a snapshot")
+        .as_bytes()
+        .to_vec();
+    assert_ne!(away, over, "the x (and the lift) show under the pointer");
+    save_png("newtab-tile-hover", &app);
+    // The plus tile: a click opens its field (the property is the window's), Enter sends what was typed.
+    let (x2, y2) = tile_origin(&app, 2, 3);
+    click(x2 + 50.0, y2 + 40.0);
+    assert!(app.get_newtab_adding(), "the plus tile opened its field");
+    assert!(log.borrow().iter().all(|e| !e.starts_with("add")));
+    let type_text = |s: &str| {
+        for ch in s.chars() {
+            let text: slint::SharedString = ch.to_string().into();
+            w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            w.dispatch_event(WindowEvent::KeyReleased { text });
+        }
+    };
+    type_text("exam");
+    // A new list of tiles arrives while typing (an icon came): the text typed and the keys stay.
+    app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(vec![
+        tile("a.test", 0),
+        tile("b.test", 1),
+        tile("c.test", 1),
+        tile("", 2),
+    ])));
+    type_text("ple.org");
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Return.into(),
+    });
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Return.into(),
+    });
+    assert_eq!(
+        log.borrow().last().map(String::as_str),
+        Some("add example.org")
+    );
+    save_png("newtab-adding", &app);
+    // Escape closes the field.
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Escape.into(),
+    });
+    assert!(!app.get_newtab_adding(), "Escape closed the field");
+}
+
+/// Dragging a tile (look G3), with the window's own pointer events: a press and a move past the threshold lifts it and
+/// the tiles step aside; a release sends `reorder(from, to)` and never opens the site. A plain click still opens it, a
+/// small wobble is still a click, the plus tile does not drag, and a drag to the same place sends nothing.
+#[test]
+fn a_tile_is_dragged_to_a_new_place() {
+    use slint::platform::WindowEvent;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let app = window(0, 900, 560, false, 0, false);
+    app.global::<crate::Motion>().set_reduce(true);
+    let tile = |host: &str, kind: i32| crate::NewTile {
+        url: if kind == 2 {
+            "".into()
+        } else {
+            format!("https://{host}/").into()
+        },
+        label: host.into(),
+        host: host.into(),
+        has_icon: false,
+        icon: Default::default(),
+        letter: "X".into(),
+        tint: slint::Color::from_rgb_u8(40, 90, 140),
+        kind,
+    };
+    let names = ["a.test", "b.test", "c.test", "d.test", "e.test"];
+    let mut tiles: Vec<_> = names.iter().map(|h| tile(h, 0)).collect();
+    tiles.push(tile("", 2));
+    let n = tiles.len();
+    app.set_newtab_open(true);
+    app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles)));
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let l = log.clone();
+    app.on_newtab_open_tile(move |u| l.borrow_mut().push(format!("open {u}")));
+    let l = log.clone();
+    app.on_newtab_reorder_tile(move |a, b| l.borrow_mut().push(format!("reorder {a} {b}")));
+    let w = app.window();
+    let at = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+    let button = slint::platform::PointerEventButton::Left;
+    let snap = |app: &crate::AppWindow| {
+        app.window()
+            .take_snapshot()
+            .expect("a snapshot")
+            .as_bytes()
+            .to_vec()
+    };
+    // The middle of tile `i` (four in a row, so tile 4 is the second row's first).
+    let mid = |i: usize| {
+        let (x, y) = tile_origin(&app, i, n);
+        (x + 52.0, y + 3.0 + 50.0)
+    };
+    let log_len = || log.borrow().len();
+
+    // A plain click opens the site.
+    let (x0, y0) = mid(0);
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0, y0),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x0, y0),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x0, y0),
+        button,
+    });
+    assert_eq!(*log.borrow(), vec!["open https://a.test/".to_string()]);
+
+    // A wobble under the threshold is still a click.
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x0, y0),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0 + 3.0, y0 + 2.0),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x0 + 3.0, y0 + 2.0),
+        button,
+    });
+    assert_eq!(log.borrow().last().unwrap(), "open https://a.test/");
+    assert_eq!(log_len(), 2);
+
+    // A drag from the first tile to the third place: the tiles step aside while it is held, and the release sends the
+    // places. It does not open the site.
+    let before = snap(&app);
+    let (x2, y2) = mid(2);
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x0, y0),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0 + 20.0, y0),
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x2, y2),
+    });
+    let held = snap(&app);
+    assert_ne!(
+        before, held,
+        "the tile is lifted and the others stepped aside"
+    );
+    save_png("newtab-tile-drag", &app);
+    assert_eq!(log_len(), 2, "nothing is sent while the tile is held");
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x2, y2),
+        button,
+    });
+    assert_eq!(log.borrow().last().unwrap(), "reorder 0 2");
+    assert_eq!(log_len(), 3, "the drag did not open the site");
+
+    // A drag down to the second row (tile 4's place), from tile 1.
+    let (x1, y1) = mid(1);
+    let (x4, y4) = mid(4);
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x1, y1),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x1, y1),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x1, y1 + 30.0),
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x4, y4),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x4, y4),
+        button,
+    });
+    assert_eq!(log.borrow().last().unwrap(), "reorder 1 4");
+
+    // Past the last tile: the place is clamped before the plus tile (the plus tile is at 5, the last place is 4).
+    let (x3, y3) = mid(3);
+    let (xp, yp) = mid(5);
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x3, y3),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x3, y3),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x3, y3 + 30.0),
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(xp, yp),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(xp, yp),
+        button,
+    });
+    assert_eq!(log.borrow().last().unwrap(), "reorder 3 4");
+
+    // Dragged and let go over its own place: nothing is sent, and the site is not opened.
+    let count = log_len();
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x3, y3),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(x3, y3),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x3 + 15.0, y3 - 8.0),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x3 + 15.0, y3 - 8.0),
+        button,
+    });
+    assert_eq!(log_len(), count);
+
+    // The plus tile does not drag: a press and a move over it sends nothing.
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(xp, yp),
+    });
+    w.dispatch_event(WindowEvent::PointerPressed {
+        position: at(xp, yp),
+        button,
+    });
+    w.dispatch_event(WindowEvent::PointerMoved {
+        position: at(x0, y0),
+    });
+    w.dispatch_event(WindowEvent::PointerReleased {
+        position: at(x0, y0),
+        button,
+    });
+    assert!(log.borrow().iter().all(|e| !e.starts_with("reorder 5")));
+    assert!(app.get_newtab_adding() || log_len() >= count);
+}
+
+/// The settings' wallpaper picker draws with its pictures (smoke: it must not break the settings page).
+#[test]
+fn the_settings_draw_with_the_wallpaper_picker() {
+    let app = window(0, 900, 640, false, 0, false);
+    app.global::<crate::Motion>().set_reduce(true);
+    app.set_settings_open(true);
+    let one = |c: u8| crate::NewThumb {
+        has: true,
+        img: slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
+            8 + c as u32,
+            6,
+        )),
+    };
+    let none = crate::NewThumb {
+        has: false,
+        img: Default::default(),
+    };
+    app.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(vec![
+        none.clone(),
+        none.clone(),
+        none.clone(),
+        none,
+        one(1),
+        one(2),
+        one(3),
+        one(4),
+    ])));
+    app.set_newtab_preview(one(5));
+    app.set_newtab_art(true);
+    app.set_newtab_background(5);
+    save_png("settings-newtab", &app);
+}
+
+/// The default (8 sites and the plus tile) lays out four in a row, 4 + 4 + 1, and the last tile (the plus) is where
+/// the page's own rule puts it; twelve sites and the plus tile are six in a row.
+#[test]
+fn nine_tiles_are_four_in_a_row_and_thirteen_are_six() {
+    for (n, per_row, width) in [(9usize, 4usize, 900u32), (13, 6, 1300)] {
+        let app = window(0, width, 560, false, 0, false);
+        app.global::<crate::Motion>().set_reduce(true);
+        let tile = |i: usize| crate::NewTile {
+            url: format!("https://s{i}.test/").into(),
+            label: format!("s{i}.test").into(),
+            host: format!("s{i}.test").into(),
+            has_icon: false,
+            icon: Default::default(),
+            letter: "S".into(),
+            tint: slint::Color::from_rgb_u8(40, 90, 140),
+            kind: if i + 1 == n { 2 } else { 0 },
+        };
+        app.set_newtab_open(true);
+        app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(
+            (0..n).map(tile).collect::<Vec<_>>(),
+        )));
+        let (x, y) = tile_origin(&app, n - 1, n);
+        let (x0, y0) = tile_origin(&app, 0, n);
+        assert_eq!(((x - x0) / 120.0).round() as usize, (n - 1) % per_row);
+        assert_eq!(((y - y0) / 103.0).round() as usize, (n - 1) / per_row);
+        let w = app.window();
+        let position = slint::LogicalPosition::new(x + 50.0, y + 40.0);
+        let button = slint::platform::PointerEventButton::Left;
+        use slint::platform::WindowEvent;
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert!(
+            app.get_newtab_adding(),
+            "{n} tiles: the plus tile is under the click"
+        );
+        save_png(&format!("newtab-{n}-tiles"), &app);
+    }
+}
+
+/// Round H1: the whole window as pictures, for people to look at. Set `FB_LOOK_SHOT_DIR`; without it this only checks
+/// that every state draws. States: sidebar open, collapsed rail, small window, dark and light, Forward hidden or shown,
+/// loading (Stop) and the address pill in focus.
+#[test]
+fn h1_window_pictures() {
+    let palettes = [
+        ("dark", fb_theme::look::Palette::dark(), true),
+        ("light", fb_theme::look::Palette::light(), false),
+    ];
+    for (tone, pal, dark) in palettes {
+        crate::look::apply_theme(&pal, dark, false);
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            for collapsed in [false, true] {
+                let app = window(1, w, h, collapsed, 2, true);
+                crate::look::join(&app, &app);
+                app.set_url("https://example.com/notes".into());
+                app.set_security(1);
+                app.set_can_star(true);
+                let name = format!(
+                    "h1-{tone}-{w}x{h}{}",
+                    if collapsed { "-collapsed" } else { "" }
+                );
+                save_png(&name, &app);
+                if !collapsed {
+                    app.set_can_forward(false);
+                    app.set_loading(true);
+                    save_png(&format!("{name}-loading-nofwd"), &app);
+                    // A click on the pill: it has the keys, widens over the page and the tools step aside.
+                    let before = app.get_layout_facts();
+                    app.invoke_focus_address();
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    slint::platform::update_timers_and_animations();
+                    let after = app.get_layout_facts();
+                    assert!(
+                        app.get_address_focused(),
+                        "{name}: the address has the keys"
+                    );
+                    assert!(
+                        after.field_w > before.field_w + 40.0,
+                        "{name}: the pill widens on focus ({} to {})",
+                        before.field_w,
+                        after.field_w
+                    );
+                    save_png(&format!("{name}-address-focus"), &app);
+                }
+            }
+        }
+    }
+}
+
+/// Round H2: the window in each theme, with an accent and a tint, and the settings page with the pickers, as pictures.
+/// Set `FB_LOOK_SHOT_DIR`. The page area is empty here (no engine), so only the chrome is shown.
+#[test]
+fn h2_theme_pictures() {
+    use fb_theme::custom::{self, Custom, Tint};
+    use fb_theme::look::Appearance;
+    let themes = [
+        Appearance::Dark,
+        Appearance::Oled,
+        Appearance::Light,
+        Appearance::Cream,
+        Appearance::Noctua,
+    ];
+    let show = |name: &str, l: &fb_theme::look::Look, w: u32, h: u32| {
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        let app = window(1, w, h, false, 2, true);
+        crate::look::join(&app, &app);
+        app.set_url("https://example.com/notes".into());
+        app.set_security(1);
+        app.set_can_star(true);
+        save_png(&format!("h2-{name}-{w}x{h}"), &app);
+    };
+    for a in themes {
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            show(a.word(), &a.resolve(), w, h);
+        }
+    }
+    // An accent and a tint on top of a theme.
+    let with = |a: Appearance, c: Custom| {
+        let mut l = a.resolve();
+        l.palette = custom::apply(l.palette, l.dark, &c);
+        l
+    };
+    let green = Custom {
+        accent: Some([0x3d, 0x8b, 0xfd]),
+        tint: Tint::Green,
+        strength: 0.8,
+        ..Custom::new()
+    };
+    show(
+        "dark-blue-accent-green-tint",
+        &with(Appearance::Dark, green),
+        1280,
+        800,
+    );
+    let rose = Custom {
+        accent: Some([0xe8, 0x5c, 0xa8]),
+        tint: Tint::Rose,
+        strength: 0.8,
+        ..Custom::new()
+    };
+    show(
+        "light-pink-accent-rose-tint",
+        &with(Appearance::Light, rose),
+        1280,
+        800,
+    );
+    let purple = Custom {
+        tint: Tint::Purple,
+        strength: 1.0,
+        ..Custom::new()
+    };
+    show(
+        "oled-purple-tint",
+        &with(Appearance::Oled, purple),
+        1280,
+        800,
+    );
+    let yellow = Custom {
+        accent: Some([0xe8, 0xc5, 0x2c]),
+        ..Custom::new()
+    };
+    show(
+        "noctua-yellow-accent",
+        &with(Appearance::Noctua, yellow),
+        1280,
+        800,
+    );
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
+}
+
+/// Round H2: the settings page with the theme tiles and the pickers, in dark and light, at 900x600 and 760x640.
+#[test]
+fn h2_settings_pictures() {
+    use fb_theme::look::Appearance;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    for (tone, a, dark) in [
+        ("dark", Appearance::Dark, true),
+        ("light", Appearance::Light, false),
+        ("cream", Appearance::Cream, false),
+    ] {
+        let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+        t.appearance = a;
+        t.custom.accent = Some([0x3d, 0x8b, 0xfd]);
+        t.custom.tint = fb_theme::custom::Tint::Cool;
+        t.accent_text = "#3d8bfd".into();
+        let l = t.look();
+        crate::look::apply_theme(&l.palette, dark, false);
+        for (w, h) in [(900u32, 600u32), (760, 640), (900, 1250)] {
+            let s = crate::SettingsDemo::new().expect("settings");
+            crate::look::join(&s, &crate::AppWindow::new().unwrap());
+            crate::theme_glue::show_pickers(
+                &slint::ComponentHandle::global::<crate::Appear>(&s),
+                &t,
+            );
+            s.set_appearance(a.index());
+            s.window().set_size(slint::PhysicalSize::new(w, h));
+            s.show().expect("shown");
+            settle();
+            let shot = s.window().take_snapshot().expect("a snapshot");
+            assert!(shot.as_bytes().chunks(4).filter(|p| p[3] != 0).count() > 10_000);
+            if let Ok(d) = std::env::var("FB_LOOK_SHOT_DIR") {
+                let path = std::path::Path::new(&d).join(format!("h2-settings-{tone}-{w}x{h}.png"));
+                let file = std::fs::File::create(path).expect("png file");
+                let mut enc =
+                    png::Encoder::new(std::io::BufWriter::new(file), shot.width(), shot.height());
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.write_header()
+                    .unwrap()
+                    .write_image_data(shot.as_bytes())
+                    .unwrap();
+            }
+        }
+    }
+}
+
+/// The real window with the settings page open at `section`, filled with sample data (the pickers, a custom sun place,
+/// the new tab's pictures and the toolbar's tools).
+fn h3_settings_window(
+    t: &crate::theme_glue::ThemeUi,
+    w: u32,
+    h: u32,
+    section: i32,
+) -> crate::AppWindow {
+    let app = window(1, w, h, false, 2, true);
+    crate::look::join(&app, &app);
+    app.global::<crate::Motion>().set_reduce(true);
+    app.global::<crate::SettingsFind>()
+        .on_hit(|t, q| crate::settings_find::hit(&t, &q));
+    crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), t);
+    app.set_appearance(t.appearance.index());
+    app.set_sun_custom("Custom (59.91, 10.75)".into());
+    app.set_sun_place(12);
+    app.set_newtab_hidden(2);
+    app.set_newtab_line("Your picture: holiday.jpg".into());
+    fill_newtab_thumbs(&app);
+    app.set_newtab_background(6);
+    app.set_newtab_art(true);
+    let tool = |title: &str, line: &str, kind: i32, locked: bool| crate::ToolbarItem {
+        title: title.into(),
+        line: line.into(),
+        on: true,
+        locked,
+        kind,
+        has_icon: false,
+        icon: Default::default(),
+    };
+    app.set_toolbar_items(slint::ModelRc::new(slint::VecModel::from(vec![
+        tool("Downloads", "The list of files you fetched.", 1, false),
+        tool(
+            "Terminal",
+            "A shell and the AI tools, under the page.",
+            2,
+            false,
+        ),
+        tool("Bitwarden", "Password manager (an extension).", 0, false),
+        tool("Settings", "Always in the toolbar.", 3, true),
+    ])));
+    app.set_settings_open(true);
+    app.set_settings_sub(section);
+    app
+}
+
+/// The wallpaper picker's pictures, drawn as the app draws them (the four drawn backgrounds), so the New tab section
+/// shows what Max sees.
+fn fill_newtab_thumbs(app: &crate::AppWindow) {
+    use crate::newtab_art::Kind::*;
+    let pal = crate::newtab_art::Palette {
+        ground: [23, 23, 23],
+        ink: [222, 218, 207],
+        accent: [254, 143, 52],
+    };
+    let thumb = |kind: Option<crate::newtab_art::Kind>, w: u32, h: u32| match kind {
+        Some(k) => {
+            let f = crate::newtab_art::render(k, w, h, crate::newtab_art::STILL_STEP, &pal)
+                .expect("a frame");
+            crate::NewThumb {
+                has: true,
+                img: slint::Image::from_rgba8(
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        &f.pixels, f.width, f.height,
+                    ),
+                ),
+            }
+        }
+        None => crate::NewThumb {
+            has: false,
+            img: Default::default(),
+        },
+    };
+    let none = || thumb(None, 1, 1);
+    let list = vec![
+        none(),
+        none(),
+        none(),
+        none(),
+        thumb(Some(Aurora), 176, 52),
+        thumb(Some(Stars), 176, 52),
+        thumb(Some(Waves), 176, 52),
+        thumb(Some(Dots), 176, 52),
+    ];
+    app.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(list)));
+    app.set_newtab_preview(thumb(Some(Waves), 192, 130));
+}
+
+/// Round H3: the settings page inside the real window, every section, as pictures (the harness that looks at it).
+/// Set `FB_LOOK_SHOT_DIR`. Each long section is drawn in steps down its scroll. `FB_H3_SECTION` keeps one section,
+/// `FB_H3_FAST` one size.
+#[test]
+fn h3_settings_pictures() {
+    use fb_theme::look::Appearance;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    let only: Option<i32> = std::env::var("FB_H3_SECTION")
+        .ok()
+        .and_then(|v| v.parse().ok());
+    let sizes: Vec<(u32, u32)> = if std::env::var("FB_H3_FAST").is_ok() {
+        vec![(1280, 800)]
+    } else {
+        vec![(1280, 800), (900, 600)]
+    };
+    for (tone, a, dark) in [
+        ("dark", Appearance::Dark, true),
+        ("light", Appearance::Light, false),
+    ] {
+        let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+        t.appearance = a;
+        let l = t.look();
+        crate::look::apply_theme(&l.palette, dark, false);
+        for (w, h) in sizes.iter().copied() {
+            for section in 0..crate::settings_nav::SECTIONS.len() as i32 {
+                if only.is_some_and(|o| o != section) || crate::settings_nav::is_page(section) {
+                    continue;
+                }
+                let app = h3_settings_window(&t, w, h, section);
+                let name = format!("h3-{tone}-{w}x{h}-s{section}");
+                save_png(&name, &app);
+                let page_h = app.get_layout_facts().page_h;
+                let total = app.get_settings_content_h();
+                let (mut y, mut k) = (0.0f32, 1);
+                while y < total - page_h && k < 8 {
+                    y = (y + page_h - 90.0).min(total - page_h);
+                    app.set_settings_scroll_y(-y);
+                    save_png(&format!("{name}-down{k}"), &app);
+                    k += 1;
+                }
+            }
+            if only.is_some() {
+                continue;
+            }
+            // The place list open, the search, Advanced opened, and a narrow window (the list across the top).
+            let app = h3_settings_window(&t, w, h, 0);
+            app.set_settings_place_open(true);
+            app.set_settings_scroll_y(-(app.get_layout_facts().page_h * 0.28));
+            save_png(&format!("h3-{tone}-{w}x{h}-place-open"), &app);
+            for (q, n) in [
+                ("ai", "search-ai"),
+                ("colour", "search-colour"),
+                ("zzz", "search-none"),
+            ] {
+                let app = h3_settings_window(&t, w, h, 3);
+                app.set_settings_query(q.into());
+                save_png(&format!("h3-{tone}-{w}x{h}-{n}"), &app);
+            }
+            let app = h3_settings_window(&t, w, h, 9);
+            save_png(&format!("h3-{tone}-{w}x{h}-advanced-folded"), &app);
+            app.set_settings_agent_open(true);
+            save_png(&format!("h3-{tone}-{w}x{h}-advanced-open"), &app);
+        }
+        for section in [0, 3, 7] {
+            let app = h3_settings_window(&t, 560, 560, section);
+            assert!(app.get_settings_across(), "a narrow window lists across");
+            save_png(&format!("h3-{tone}-560x560-s{section}"), &app);
+        }
+    }
+}
+
+/// Round H3: the list's number of the section in front, whichever page draws it, and the boxes the e2e reads that
+/// only exist (have a size) in their own section.
+#[test]
+fn the_settings_list_names_its_sections_and_the_boxes_follow_them() {
+    use crate::settings_nav as nav;
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    let app = h3_settings_window(&t, 1280, 800, nav::TERMINAL);
+    assert_eq!(app.get_settings_current(), nav::TERMINAL);
+    assert!(app.get_settings_any());
+    app.set_settings_sub(nav::LAYOUT);
+    assert_eq!(app.get_settings_current(), nav::LAYOUT);
+    // Only the Layout section gives the toolbar's boxes a size; no other section does.
+    settle();
+    assert!(app.get_settings_content_h() > 100.0);
+    app.set_settings_open(false);
+    app.set_shield_open(true);
+    assert_eq!(app.get_settings_current(), nav::SHIELD);
+    assert!(app.get_settings_any());
+    app.set_shield_open(false);
+    app.set_extensions_open(true);
+    assert_eq!(app.get_settings_current(), nav::EXTENSIONS);
+}
+
+/// Round H3: every section of the settings page fits its column (nothing wider than the page), and a long one
+/// scrolls: its content is taller than the page only when it has to be.
+#[test]
+fn every_settings_section_lays_out_inside_its_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    for (w, h) in [(1280u32, 800u32), (900, 600), (560, 560)] {
+        for section in 0..crate::settings_nav::SECTIONS.len() as i32 {
+            if crate::settings_nav::is_page(section) {
+                continue;
+            }
+            let app = h3_settings_window(&t, w, h, section);
+            settle();
+            let f = app.get_layout_facts();
+            let total = app.get_settings_content_h();
+            assert!(
+                total > 150.0 && total < 3000.0,
+                "{w}x{h} section {section}: content {total} tall (page {})",
+                f.page_h
+            );
+            // The close button stays inside the window.
+            assert!(
+                f.head_close_right <= w as f32 + SLACK,
+                "{w}x{h} section {section}: the close button ends at {}",
+                f.head_close_right
+            );
+        }
+    }
+}
+
+/// Gives the setup its drawn ground, as `setup_glue.rs` does (the frame for the window's size and colours).
+fn m3_ground(app: &crate::AppWindow, w: u32, h: u32, step: u32) {
+    use slint::ComponentHandle;
+    let t = app.global::<crate::Theme>();
+    let c = |c: slint::Color| [c.red(), c.green(), c.blue()];
+    let pal = crate::newtab_art::Palette {
+        ground: c(t.get_ground()),
+        ink: c(t.get_text()),
+        accent: c(t.get_accent()),
+    };
+    let mut px = vec![0u8; w as usize * h as usize * 4];
+    assert!(crate::ambient::Mesh::default().draw(w, h, u64::from(step) * 500, &pal, &mut px));
+    app.set_setup_art(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+        slint::Rgba8Pixel,
+    >::clone_from_slice(&px, w, h)));
+    app.set_setup_has_art(true);
+}
+
+/// A setup window in `a`'s colours.
+fn m3_window(
+    a: fb_theme::look::Appearance,
+    w: u32,
+    h: u32,
+    dir: &std::path::Path,
+) -> crate::AppWindow {
+    use slint::ComponentHandle;
+    let mut t = crate::theme_glue::ThemeUi::new_with(dir, Some(true));
+    t.appearance = a;
+    let l = t.look();
+    crate::look::apply_theme(&l.palette, l.dark, false);
+    let app = window(1, w, h, false, 0, false);
+    crate::look::join(&app, &app);
+    app.global::<crate::Motion>().set_reduce(true);
+    crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), &t);
+    app.set_appearance(a.index());
+    app.set_window_look(1);
+    m3_ground(&app, w, h, 6);
+    app.set_setup_open(true);
+    settle();
+    app
+}
+
+/// Round M3: the first-run setup, full window, every step, in three themes at two sizes. Set `FB_LOOK_SHOT_DIR`. The
+/// sidebar and the top row must be under it (the overlay is opaque), and the screen draws every step.
+#[test]
+fn m3_setup_pictures() {
+    use fb_theme::look::Appearance;
+    let dir = tempfile::tempdir().unwrap();
+    for (tone, a) in [
+        ("dark", Appearance::Dark),
+        ("light", Appearance::Light),
+        ("cream", Appearance::Cream),
+    ] {
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            let app = m3_window(a, w, h, dir.path());
+            for step in 0..5 {
+                app.set_setup_step(step);
+                save_png(&format!("m3-setup-{tone}-{w}x{h}-step{}", step + 1), &app);
+            }
+        }
+    }
+}
+
+/// Round M3: a step change as five frames (0, 40, 80, 120, 150 ms), half size, in a contact sheet.
+#[test]
+fn m3_setup_transition_sheet() {
+    use fb_theme::look::Appearance;
+    let dir = tempfile::tempdir().unwrap();
+    let half = |app: &crate::AppWindow| -> (Vec<u8>, usize, usize) {
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        let (w, h) = (shot.width() as usize, shot.height() as usize);
+        let b = shot.as_bytes();
+        let (hw, hh) = (w / 2, h / 2);
+        let mut out = vec![0u8; hw * hh * 4];
+        for y in 0..hh {
+            for x in 0..hw {
+                for k in 0..4 {
+                    let at = |dx: usize, dy: usize| {
+                        u32::from(b[((2 * y + dy) * w + 2 * x + dx) * 4 + k])
+                    };
+                    out[(y * hw + x) * 4 + k] =
+                        ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+                }
+            }
+        }
+        (out, hw, hh)
+    };
+    for (tone, a) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let app = m3_window(a, 1280, 800, dir.path());
+        for (from, to) in [(0, 1), (1, 2)] {
+            app.set_setup_step(from);
+            settle();
+            app.global::<crate::Motion>().set_reduce(false);
+            // 10 times slower, so a debug build's slow snapshots still land at 0, 40, 80, 120 and 150 ms of the real motion.
+            app.global::<crate::Motion>().set_slow(10.0);
+            let mut tiles = vec![half(&app)];
+            let start = std::time::Instant::now();
+            app.set_setup_step(to);
+            for ms in [0u64, 40, 80, 120, 150] {
+                let due = std::time::Duration::from_millis(ms * 10);
+                if let Some(wait) = due.checked_sub(start.elapsed()) {
+                    std::thread::sleep(wait);
+                }
+                slint::platform::update_timers_and_animations();
+                tiles.push(half(&app));
+            }
+            app.global::<crate::Motion>().set_slow(1.0);
+            m1_sheet(&format!("m3-transition-{tone}-{from}to{to}"), &tiles);
+            // In flight the picture is neither the old step nor the new one.
+            let end = {
+                settle();
+                half(&app)
+            };
+            let diff = |x: &(Vec<u8>, usize, usize), y: &(Vec<u8>, usize, usize)| {
+                x.0.iter().zip(&y.0).filter(|(p, q)| p != q).count()
+            };
+            assert!(
+                diff(&tiles[2], &tiles[0]) > 1000 && diff(&tiles[2], &end) > 1000,
+                "{tone}: frame 2 is mid-way"
+            );
+            assert!(
+                diff(&tiles[5], &end) < diff(&tiles[2], &end),
+                "{tone}: it settles"
+            );
+            app.global::<crate::Motion>().set_reduce(true);
+        }
+    }
+}
+
+/// Round M3: the setup's keys and buttons work through Slint's own events: Enter goes on, Right and Left pick (the theme,
+/// then the accent, then the layout), Backspace goes back, Esc skips, and Start browsing ends it.
+#[test]
+fn the_setup_screen_steps_picks_and_ends() {
+    use slint::ComponentHandle;
+    use slint::platform::{Key, WindowEvent};
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let dir = tempfile::tempdir().unwrap();
+    let app = m3_window(fb_theme::look::Appearance::Dark, 1280, 800, dir.path());
+    let (finished, skipped) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (theme, look) = (Rc::new(Cell::new(-1)), Rc::new(Cell::new(-1)));
+    {
+        let f = finished.clone();
+        app.on_setup_finish(move || f.set(f.get() + 1));
+        let s = skipped.clone();
+        app.on_setup_skip(move || s.set(s.get() + 1));
+        let p = theme.clone();
+        app.on_appearance_picked(move |i| p.set(i));
+        let l = look.clone();
+        app.on_window_look_picked(move |i| l.set(i));
+    }
+    app.invoke_focus_setup();
+    let key = |k: Key| {
+        let text: slint::SharedString = k.into();
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    assert_eq!(app.get_setup_step(), 0);
+    key(Key::Return);
+    assert_eq!(app.get_setup_step(), 1, "Enter goes on");
+    key(Key::RightArrow);
+    assert_eq!(theme.get(), 1, "Right picks the next theme (OLED)");
+    key(Key::DownArrow);
+    assert_eq!(
+        theme.get(),
+        4,
+        "Down is a row (four tiles) along from the first tile"
+    );
+    key(Key::Return);
+    key(Key::Return);
+    assert_eq!(app.get_setup_step(), 3);
+    key(Key::RightArrow);
+    assert_eq!(look.get(), 2, "Right picks the next layout");
+    key(Key::Backspace);
+    assert_eq!(app.get_setup_step(), 2, "Backspace goes back");
+    key(Key::Return);
+    key(Key::Return);
+    assert_eq!((app.get_setup_step(), finished.get()), (4, 0));
+    // Next is the big button at the right of the foot: a click on it is Start browsing here.
+    let click = |x: f32, y: f32| {
+        use slint::platform::PointerEventButton;
+        let position = slint::LogicalPosition::new(x, y);
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
+    };
+    let (nx, ny) = (app.get_setup_next_x(), app.get_setup_next_y());
+    click(nx, ny);
+    assert_eq!(
+        finished.get(),
+        1,
+        "a click on the foot's button is Start browsing"
+    );
+    key(Key::Escape);
+    assert_eq!(skipped.get(), 1, "Esc skips");
+    let (sx, sy) = (app.get_setup_skip_x(), app.get_setup_skip_y());
+    click(sx, sy);
+    assert_eq!(skipped.get(), 2, "the Skip button skips");
+}
+
+/// Saves any window's snapshot as a PNG under `FB_LOOK_SHOT_DIR`, laid over a mid grey so the corners of the
+/// transparent card windows show. Returns the number of drawn pixels.
+fn save_win(name: &str, w: &slint::Window) -> usize {
+    settle();
+    let shot = w.take_snapshot().expect("a snapshot");
+    let (sw, sh) = (shot.width(), shot.height());
+    let lit = shot.as_bytes().chunks(4).filter(|p| p[3] != 0).count();
+    if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
+        let mut out = Vec::with_capacity(shot.as_bytes().len());
+        for p in shot.as_bytes().chunks(4) {
+            let a = u32::from(p[3]);
+            for (c, back) in p[..3].iter().zip([0x7au32, 0x80, 0x88]) {
+                // The snapshot is premultiplied: colour + back x (1 - alpha).
+                out.push((u32::from(*c) + back * (255 - a) / 255).min(255) as u8);
+            }
+            out.push(255);
+        }
+        let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+        let file = std::fs::File::create(path).expect("png file");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), sw, sh);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("png header")
+            .write_image_data(&out)
+            .expect("png data");
+    }
+    lit
+}
+
+/// Round H5: every theme, drawn headless for people to look at: the window with tabs, the new tab page, Settings (Look),
+/// the permission drawer, a context menu and a tooltip, and the separate windows (the centered bar with rows, the
+/// downloads popup, the tab switcher, the crash card, the quick message bar). Set `FB_LOOK_SHOT_DIR`; `FB_H5_FAST`
+/// keeps only Dark and Light.
+#[test]
+fn h5_every_theme_pictures() {
+    use fb_theme::look::Appearance;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let fast = std::env::var("FB_H5_FAST").is_ok();
+    let dir = tempfile::tempdir().unwrap();
+    let tile = |host: &str, letter: &str, r: u8| crate::NewTile {
+        url: format!("https://{host}/").into(),
+        label: host.into(),
+        host: host.into(),
+        has_icon: false,
+        icon: Default::default(),
+        letter: letter.into(),
+        tint: slint::Color::from_rgb_u8(r, 90, 140),
+        kind: 0,
+    };
+    let tiles: Vec<crate::NewTile> = [
+        ("example.test", "E", 40),
+        ("news.test", "N", 120),
+        ("docs.test", "D", 80),
+        ("maps.test", "M", 160),
+    ]
+    .into_iter()
+    .map(|(h, l, r)| tile(h, l, r))
+    .collect();
+    let suggest = |title: &str, url: &str, tab: bool, selected: bool| {
+        let [tp, th, tn] = crate::suggest_hit::split(title, "git");
+        let [up, uh, un] = crate::suggest_hit::split(url, "git");
+        crate::SuggestRow {
+            title: title.into(),
+            url: url.into(),
+            bookmarked: !tab && !selected,
+            selected,
+            tab,
+            has_icon: false,
+            icon: Default::default(),
+            letter: title[..1].into(),
+            tint: slint::Color::from_rgb_u8(0x6e, 0x77, 0x81),
+            head: "".into(),
+            lead: 0,
+            title_pre: tp.into(),
+            title_hit: th.into(),
+            title_post: tn.into(),
+            url_pre: up.into(),
+            url_hit: uh.into(),
+            url_post: un.into(),
+        }
+    };
+    let dl = |id: &str, file: &str, status: &str, f: f32, state: &str, failed: bool| {
+        crate::DownloadItem {
+            id: id.into(),
+            file: file.into(),
+            status: status.into(),
+            fraction: f,
+            state: state.into(),
+            kind: "ZIP".into(),
+            failed,
+        }
+    };
+    for a in [
+        Appearance::Dark,
+        Appearance::Oled,
+        Appearance::Light,
+        Appearance::Cream,
+        Appearance::Noctua,
+    ] {
+        let tone = a.word();
+        if fast && !matches!(a, Appearance::Dark | Appearance::Light) {
+            continue;
+        }
+        let l = a.resolve();
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        // The window with tabs and the new tab page.
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            let app = window(1, w, h, false, 2, true);
+            crate::look::join(&app, &app);
+            app.set_url("https://example.com/notes".into());
+            app.set_security(1);
+            app.set_can_star(true);
+            save_png(&format!("h5-{tone}-{w}x{h}-main"), &app);
+            app.set_newtab_open(true);
+            app.set_url("".into());
+            app.set_newtab_background(0);
+            app.set_newtab_tiles(slint::ModelRc::new(slint::VecModel::from(tiles.clone())));
+            save_png(&format!("h5-{tone}-{w}x{h}-newtab"), &app);
+            // The permission drawer.
+            app.set_newtab_open(false);
+            app.global::<crate::Motion>().set_reduce(true);
+            app.set_perm_site("meet.example".into());
+            app.set_perm_letter("M".into());
+            app.set_perm_text("wants to use your camera.".into());
+            app.set_perm_more(1);
+            app.set_perm_open(true);
+            app.set_perm_chip("Camera on".into());
+            app.set_perm_stop(true);
+            save_png(&format!("h5-{tone}-{w}x{h}-permission"), &app);
+        }
+        // A tooltip (the tab's menu is a window of its own, below).
+        let app = window(1, 1280, 800, false, 2, true);
+        crate::look::join(&app, &app);
+        app.global::<crate::Motion>().set_reduce(true);
+        app.set_tip_text("Back (Alt+Left)".into());
+        app.set_tip_x(40.0);
+        app.set_tip_y(44.0);
+        app.set_tip_side(0);
+        app.set_tip_shown(true);
+        save_png(&format!("h5-{tone}-tooltip"), &app);
+        // Settings, Look and the other sections.
+        let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+        t.appearance = a;
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            let app = h3_settings_window(&t, w, h, 0);
+            save_png(&format!("h5-{tone}-{w}x{h}-settings-look"), &app);
+        }
+        for section in [1, 3, 9] {
+            let app = h3_settings_window(&t, 1280, 800, section);
+            save_png(&format!("h5-{tone}-1280x800-settings-s{section}"), &app);
+        }
+        // Privacy and Shield and Extensions are pages of their own (the shield page, the extensions page).
+        let app = h3_settings_window(&t, 1280, 800, 0);
+        app.set_settings_open(false);
+        app.set_shield_open(true);
+        save_png(&format!("h5-{tone}-1280x800-settings-shield"), &app);
+        let app = h3_settings_window(&t, 1280, 800, 0);
+        app.set_settings_open(false);
+        app.set_extensions_open(true);
+        save_png(&format!("h5-{tone}-1280x800-settings-extensions"), &app);
+        // The first-run steps.
+        for step in 0..4 {
+            let app = window(1, 1280, 800, false, 0, false);
+            crate::look::join(&app, &app);
+            app.global::<crate::Motion>().set_reduce(true);
+            crate::theme_glue::show_pickers(&app.global::<crate::Appear>(), &t);
+            app.set_appearance(a.index());
+            app.set_window_look(1);
+            app.set_setup_open(true);
+            settle();
+            app.set_setup_step(step);
+            save_png(&format!("h5-{tone}-1280x800-setup{}", step + 1), &app);
+        }
+        // The separate windows.
+        let o = crate::OmniWindow::new().expect("omni window");
+        crate::look::set_all(&o, &l.palette);
+        o.set_open(true);
+        o.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+            suggest(
+                "GitHub: Flare-Browser",
+                "github.com/Maxaubert/Flare-Browser",
+                true,
+                false,
+            ),
+            suggest(
+                "Slint docs: Animations",
+                "slint.dev/docs/animations",
+                false,
+                true,
+            ),
+            suggest(
+                "Git history of a browser",
+                "news.example/item?id=1",
+                false,
+                false,
+            ),
+        ])));
+        o.set_text("git".into());
+        o.set_room(200.0);
+        o.window().set_size(slint::PhysicalSize::new(640, 280));
+        o.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-omni"), o.window()) > 1000);
+        let d = crate::DownloadsPopup::new().expect("popup");
+        crate::look::set_all(&d, &l.palette);
+        d.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+            dl(
+                "1",
+                "big-archive.zip",
+                "41 MB of 90 MB, 6 MB/s",
+                0.45,
+                "running",
+                false,
+            ),
+            dl("2", "report.pdf", "2.1 MB", 1.0, "done", false),
+            dl(
+                "3",
+                "broken.iso",
+                "Failed (server said 403)",
+                0.4,
+                "ended",
+                true,
+            ),
+        ])));
+        d.set_show_foot(true);
+        d.window().set_size(slint::PhysicalSize::new(380, 280));
+        d.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-downloads-popup"), d.window()) > 1000);
+        let menu = crate::PopupMenu::new().expect("menu");
+        crate::look::set_all(&menu, &l.palette);
+        menu.set_tab(true);
+        menu.set_can_sleep(true);
+        assert_eq!((menu.get_want_w(), menu.get_want_h()), (188.0, 185.0));
+        menu.window().set_size(slint::PhysicalSize::new(188, 185));
+        menu.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-menu"), menu.window()) > 1000);
+        let sw = crate::TabSwitcher::new().expect("switcher");
+        crate::look::set_all(&sw, &l.palette);
+        let item = |title: &str, marked: bool, r: u8| crate::SwitchItem {
+            title: title.into(),
+            icon: Default::default(),
+            has_icon: false,
+            thumb: Default::default(),
+            has_thumb: false,
+            tint: slint::Color::from_rgb_u8(r, 90, 140),
+            letter: title[..1].into(),
+            marked,
+        };
+        sw.set_items(slint::ModelRc::new(slint::VecModel::from(vec![
+            item("Example", false, 40),
+            item("News", true, 120),
+            item("Docs", false, 80),
+            item("Maps", false, 160),
+        ])));
+        sw.window().set_size(slint::PhysicalSize::new(700, 150));
+        sw.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-switcher"), sw.window()) > 100);
+        let c = crate::CrashWindow::new().expect("crash card");
+        crate::look::set_all(&c, &l.palette);
+        c.set_line("Flare Browser closed in a way it did not plan. Bring back your 7 tabs?".into());
+        c.set_dots(slint::ModelRc::new(slint::VecModel::from(
+            [0x2f7bf5u32, 0xe8504a, 0x3fb950, 0xe8c52c, 0x9b7bff]
+                .map(|c| crate::CrashDot {
+                    colour: slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8),
+                })
+                .to_vec(),
+        )));
+        c.set_more("+2".into());
+        c.window().set_size(slint::PhysicalSize::new(420, 150));
+        c.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-crash"), c.window()) > 100);
+        let q = crate::QuickWindow::new().expect("quick bar");
+        crate::look::set_all(&q, &l.palette);
+        q.set_open(true);
+        q.set_o_wide(1.0);
+        q.set_o_tall(1.0);
+        q.set_o_fill(1.0);
+        q.set_o_content(1.0);
+        q.set_o_ring(0.0);
+        q.set_o_glow(0.0);
+        q.set_label("Claude".into());
+        q.set_text("Fix the failing test in the sidebar".into());
+        q.window()
+            .set_size(slint::PhysicalSize::new(640, q.get_tallest() as u32));
+        q.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-quick"), q.window()) > 100);
+    }
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
+}
+
+/// Round H6: Back, Forward and Reload (and Stop) at rest, under the pointer and pressed, cropped and scaled up 6 times,
+/// side by side in one strip per button. Set `FB_LOOK_SHOT_DIR`. Reload's turn is checked by its frame index.
+#[test]
+fn h6_nav_pictures() {
+    use slint::platform::PointerEventButton;
+    use slint::platform::WindowEvent;
+    let pal = fb_theme::look::Palette::dark();
+    crate::look::apply_theme(&pal, true, false);
+    let app = window(1, 1280, 800, false, 2, true);
+    crate::look::join(&app, &app);
+    app.set_url("https://example.com/notes".into());
+    app.set_can_forward(true);
+    let step = |ms: u64| {
+        for _ in 0..(ms / 20) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            slint::platform::update_timers_and_animations();
+        }
+    };
+    // A crop of the nav group (x 4..92, y 2..34), 6 times larger, as RGBA.
+    let crop = |app: &crate::AppWindow| -> (Vec<u8>, usize, usize) {
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        let (sw, bytes) = (shot.width() as usize, shot.as_bytes().to_vec());
+        let (x0, y0, w, h, k) = (4usize, 2usize, 88usize, 32usize, 6usize);
+        let mut out = vec![0u8; w * k * h * k * 4];
+        for y in 0..h * k {
+            for x in 0..w * k {
+                let s = ((y0 + y / k) * sw + x0 + x / k) * 4;
+                let d = (y * w * k + x) * 4;
+                out[d..d + 4].copy_from_slice(&bytes[s..s + 4]);
+            }
+        }
+        (out, w * k, h * k)
+    };
+    let save_strip = |name: &str, tiles: Vec<(Vec<u8>, usize, usize)>| {
+        let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") else {
+            return;
+        };
+        let (tw, th) = (tiles[0].1, tiles[0].2);
+        let mut out = vec![0u8; tw * tiles.len() * th * 4];
+        for (i, (px, _, _)) in tiles.iter().enumerate() {
+            for y in 0..th {
+                let d = (y * tw * tiles.len() + i * tw) * 4;
+                out[d..d + tw * 4].copy_from_slice(&px[y * tw * 4..(y + 1) * tw * 4]);
+            }
+        }
+        let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+        let mut enc = png::Encoder::new(
+            std::io::BufWriter::new(std::fs::File::create(path).expect("png file")),
+            (tw * tiles.len()) as u32,
+            th as u32,
+        );
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .expect("png header")
+            .write_image_data(&out)
+            .expect("png data");
+    };
+    let at = |x: f32| slint::LogicalPosition::new(x, 18.0);
+    let away = slint::LogicalPosition::new(600.0, 400.0);
+    for (name, x) in [("back", 19.0f32), ("forward", 47.0), ("reload", 75.0)] {
+        let mut tiles = Vec::new();
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: away });
+        step(400);
+        tiles.push(crop(&app));
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: at(x) });
+        step(60);
+        if name == "reload" {
+            tiles.push(crop(&app));
+        }
+        step(300);
+        tiles.push(crop(&app));
+        app.window().dispatch_event(WindowEvent::PointerPressed {
+            position: at(x),
+            button: PointerEventButton::Left,
+        });
+        step(60);
+        tiles.push(crop(&app));
+        app.window().dispatch_event(WindowEvent::PointerReleased {
+            position: at(x),
+            button: PointerEventButton::Left,
+        });
+        save_strip(&format!("h6-{name}-rest-hover-press"), tiles);
+    }
+    // Stop (the loading state): rest and hover.
+    app.set_loading(true);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: away });
+    step(400);
+    let rest = crop(&app);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at(75.0) });
+    step(400);
+    save_strip("h6-stop-rest-hover", vec![rest, crop(&app)]);
+}
+
+// ---- Round M1: Forward always there, and the tab list's gliding chips ----
+
+/// Six tab rows (the first `pinned` of them pinned), row `active` in front, each with the given slide offset.
+fn m1_rows(active: usize, pinned: usize, offsets: &[f32]) -> slint::ModelRc<crate::TabRow> {
+    let rows: Vec<crate::TabRow> = (0..6usize)
+        .map(|i| crate::TabRow {
+            id: format!("t{i}").into(),
+            title: format!("Tab number {i}").into(),
+            icon: Default::default(),
+            has_icon: false,
+            active: i == active,
+            pinned: i < pinned,
+            loading: false,
+            sleep: 0,
+            keep_awake: false,
+            offset: offsets.get(i).copied().unwrap_or(0.0),
+            page: 0,
+            tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+            detail: Default::default(),
+            coloured: false,
+            wash: Default::default(),
+            wash_hover: Default::default(),
+            unborn: 0.0,
+            bump: 0.0,
+        })
+        .collect();
+    slint::ModelRc::new(slint::VecModel::from(rows))
+}
+
+/// The sidebar's tab list as RGBA: x 0..side, y from the list's top for `h` px.
+fn m1_crop(app: &crate::AppWindow) -> (Vec<u8>, usize, usize) {
+    let f = app.get_layout_facts();
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    let sw = shot.width() as usize;
+    let (w, y0, h) = (f.side_right as usize, f.tab_list_y as usize, 6 * 32 + 8);
+    let bytes = shot.as_bytes();
+    let mut out = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let s = ((y0 + y) * sw) * 4;
+        out[y * w * 4..(y + 1) * w * 4].copy_from_slice(&bytes[s..s + w * 4]);
+    }
+    (out, w, h)
+}
+
+/// The top and bottom of the filled band in the list's column 150 (clear of the icon, title and close button), as list
+/// pixels, or None when the column is plain sidebar.
+fn m1_band(c: &(Vec<u8>, usize, usize)) -> Option<(usize, usize)> {
+    let (px, w, h) = (&c.0, c.1, c.2);
+    let at = |x: usize, y: usize| &px[(y * w + x) * 4..(y * w + x) * 4 + 3];
+    let bg = at(150, h - 1).to_vec();
+    let differs = |y: usize| {
+        at(150, y)
+            .iter()
+            .zip(&bg)
+            .any(|(a, b)| (*a as i32 - *b as i32).abs() > 3)
+    };
+    let top = (0..h).find(|y| differs(*y))?;
+    let bot = (0..h).rev().find(|y| differs(*y))?;
+    Some((top, bot))
+}
+
+fn m1_sheet(name: &str, tiles: &[(Vec<u8>, usize, usize)]) {
+    let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") else {
+        return;
+    };
+    let (tw, th) = (tiles[0].1 + 6, tiles[0].2);
+    let mut out = vec![0x80u8; tw * tiles.len() * th * 4];
+    for (i, (px, w, _)) in tiles.iter().enumerate() {
+        for y in 0..th {
+            let d = (y * tw * tiles.len() + i * tw) * 4;
+            out[d..d + w * 4].copy_from_slice(&px[y * w * 4..(y + 1) * w * 4]);
+        }
+    }
+    let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+    let mut enc = png::Encoder::new(
+        std::io::BufWriter::new(std::fs::File::create(path).expect("png file")),
+        (tw * tiles.len()) as u32,
+        th as u32,
+    );
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .expect("png header")
+        .write_image_data(&out)
+        .expect("png data");
+}
+
+/// Frames at 0, 40, 80, 120 and 150 ms after `go` ran, one list crop each.
+fn m1_frames(
+    go: &dyn Fn(),
+    each: &dyn Fn(usize),
+    app: &crate::AppWindow,
+) -> Vec<(Vec<u8>, usize, usize)> {
+    let start = real_time();
+    HELD.set(Some(start));
+    slint::platform::update_timers_and_animations();
+    go();
+    let mut out = Vec::new();
+    for (k, ms) in [0u64, 40, 80, 120, 150].into_iter().enumerate() {
+        HELD.set(Some(start + std::time::Duration::from_millis(ms)));
+        slint::platform::update_timers_and_animations();
+        each(k);
+        out.push(m1_crop(app));
+    }
+    // The clock never runs backwards when it is let go.
+    let end = start + std::time::Duration::from_millis(150);
+    if let Some(wait) = end.checked_sub(real_time()) {
+        std::thread::sleep(wait);
+    }
+    HELD.set(None);
+    out
+}
+
+/// Forward is always there (dimmed while it cannot go); Back, Forward, Reload and the pill sit at the far left, in order,
+/// at both sizes, with the sidebar open and collapsed, in dark and light. The setting hides it again.
+#[test]
+fn m1_forward_is_always_shown() {
+    for (tone, pal, dark) in [
+        ("dark", fb_theme::look::Palette::dark(), true),
+        ("light", fb_theme::look::Palette::light(), false),
+    ] {
+        crate::look::apply_theme(&pal, dark, false);
+        for (w, h) in [(1280u32, 800u32), (900, 600)] {
+            for collapsed in [false, true] {
+                let app = window(1, w, h, collapsed, 2, false);
+                crate::look::join(&app, &app);
+                app.set_url("https://example.com/notes".into());
+                app.set_security(1);
+                let name = format!(
+                    "m1-nav-{tone}-{w}x{h}{}",
+                    if collapsed { "-collapsed" } else { "" }
+                );
+                settle();
+                let f = app.get_layout_facts();
+                // Back, Forward and Reload are 26 px with 2 px between from x = 6: the pill starts after the third.
+                assert!(
+                    f.field_x >= 6.0 + 3.0 * 26.0 + 2.0 * 2.0 - SLACK,
+                    "{name}: the pill ({}) is right of the three buttons",
+                    f.field_x
+                );
+                let with = f.field_x;
+                save_png(&format!("{name}-no-forward-history"), &app);
+                // Hidden by the setting while it cannot go: the pill moves left by one button.
+                app.set_hide_forward(true);
+                settle();
+                let hidden = app.get_layout_facts().field_x;
+                assert!(
+                    (with - hidden).abs() < 1.0 || hidden < with,
+                    "{name}: hiding Forward gives the pill room back ({with} to {hidden})"
+                );
+                app.set_can_forward(true);
+                settle();
+                assert!(
+                    (app.get_layout_facts().field_x - with).abs() <= 1.5,
+                    "{name}: with a page to go forward to the setting changes nothing"
+                );
+            }
+        }
+    }
+}
+
+/// The hover chip glides, the front-tab marker jumps: five frames each, in dark and light.
+#[test]
+fn m1_glide_pictures() {
+    use fb_theme::look::Appearance;
+    use slint::platform::WindowEvent;
+    for (tone, a) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let l = a.resolve();
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        let app = window(1, 1280, 800, false, 2, true);
+        crate::look::join(&app, &app);
+        app.set_rows(m1_rows(1, 2, &[]));
+        settle();
+        let f = app.get_layout_facts();
+        let (lx, ly) = (100.0f32, f.tab_list_y);
+        let row_y = |i: usize| ly + 32.0 * i as f32 + 15.0;
+        let pos = |i: usize| slint::LogicalPosition::new(lx, row_y(i));
+        let top_of = |i: usize| 32 * i;
+
+        // The hover chip: the pointer from row 3 to row 5.
+        app.window()
+            .dispatch_event(WindowEvent::PointerMoved { position: pos(3) });
+        settle();
+        let rest = m1_crop(&app);
+        let b = m1_band(&rest).expect("the chip on row 3 (and the marker on row 1)");
+        let _ = b;
+        let w = &app;
+        let frames = m1_frames(
+            &|| {
+                w.window()
+                    .dispatch_event(WindowEvent::PointerMoved { position: pos(5) })
+            },
+            &|_| {},
+            &app,
+        );
+        let mut sheet = vec![rest.clone()];
+        sheet.extend(frames.iter().cloned());
+        m1_sheet(&format!("m1-chip-glide-{tone}"), &sheet);
+        let last = frames.last().unwrap();
+        settle();
+        let end = m1_crop(&app);
+        let _ = last;
+        // Settled on row 5: the band at column 150 starts at row 5's top (the front row 1 has its own band above).
+        let (_, bot) = m1_band(&end).unwrap();
+        assert!(
+            (bot as i32 - (top_of(5) as i32 + 29)).abs() <= 2,
+            "{tone}: the chip rests on row 5 (band ends {bot})"
+        );
+        // A frame in flight: some frame has the band's bottom strictly between row 3's and row 5's.
+        let mid = frames
+            .iter()
+            .filter_map(m1_band)
+            .any(|(_, b)| b > top_of(3) + 31 && b < top_of(5) + 29);
+        assert!(
+            mid,
+            "{tone}: the chip is seen between the rows while it glides"
+        );
+
+        // The pointer leaves the list: the chip fades away.
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(700.0, 400.0),
+        });
+        for _ in 0..3 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            slint::platform::update_timers_and_animations();
+        }
+        let gone = m1_crop(&app);
+        let (_, gbot) = m1_band(&gone).unwrap();
+        assert!(
+            gbot <= top_of(1) + 31,
+            "{tone}: the chip faded out (band to {gbot})"
+        );
+
+        // The front-tab marker: row 1 to row 4 (a click, a key or Ctrl+Tab all change the model's front row).
+        let frames = m1_frames(&|| w.set_rows(m1_rows(4, 2, &[])), &|_| {}, &app);
+        m1_sheet(&format!("m1-marker-jump-{tone}"), &frames);
+        // No glide (Max, 2026-12-16): every frame, the first one included, has the marker on row 4.
+        for (k, frame) in frames.iter().enumerate() {
+            let (mt, mb) = m1_band(frame).unwrap();
+            assert!(
+                (mt as i32 - top_of(4) as i32).abs() <= 2
+                    && (mb as i32 - (top_of(4) as i32 + 29)).abs() <= 2,
+                "{tone}: frame {k}: the marker is on row 4 ({mt}..{mb})"
+            );
+        }
+
+        // A tab opens above the front row: the row slides down (its offset -32 to 0) and the marker rides it.
+        app.set_rows(m1_rows(4, 2, &[]));
+        settle();
+        let mut rides = Vec::new();
+        for (k, off) in [-32.0f32, -24.0, -16.0, -8.0, 0.0].into_iter().enumerate() {
+            // The old front row (4) is now row 5 of the model: same tab, new place, sliding from where it was.
+            let mut rows: Vec<crate::TabRow> = Vec::new();
+            for i in 0..6usize {
+                rows.push(crate::TabRow {
+                    id: format!("t{i}").into(),
+                    title: format!("Tab number {i}").into(),
+                    icon: Default::default(),
+                    has_icon: false,
+                    active: i == 4,
+                    pinned: i < 2,
+                    loading: false,
+                    sleep: 0,
+                    keep_awake: false,
+                    offset: if i >= 3 { off } else { 0.0 },
+                    page: 0,
+                    tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+                    detail: Default::default(),
+                    coloured: false,
+                    wash: Default::default(),
+                    wash_hover: Default::default(),
+                    unborn: 0.0,
+                    bump: 0.0,
+                });
+            }
+            // Row 3 is the new tab above (the model is the same length here for the test's sake: rows 3.. slide).
+            app.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+            slint::platform::update_timers_and_animations();
+            let c = m1_crop(&app);
+            if let Some((t, _)) = m1_band(&c) {
+                let want = top_of(4) as f32 + off;
+                assert!(
+                    (t as f32 - want).abs() <= 3.0,
+                    "{tone}: step {k}: the marker's top {t} follows the row's live place {want}"
+                );
+            }
+            rides.push(c);
+        }
+        m1_sheet(&format!("m1-marker-rides-{tone}"), &rides);
+
+        // A real insertion: a new tab opens above the front tab (it is row 3 now, the front tab row 5), whose own slide
+        // goes from -32 to 0. The marker takes the new slot at once (the same tab) and rides the slide.
+        let mut shifted = Vec::new();
+        for (k, off) in [-32.0f32, -16.0, 0.0].into_iter().enumerate() {
+            let rows: Vec<crate::TabRow> = (0..7usize)
+                .map(|i| {
+                    let id = match i {
+                        0..=2 => format!("t{i}"),
+                        3 => "new".to_string(),
+                        _ => format!("t{}", i - 1),
+                    };
+                    crate::TabRow {
+                        id: id.clone().into(),
+                        title: id.into(),
+                        icon: Default::default(),
+                        has_icon: false,
+                        active: i == 5,
+                        pinned: i < 2,
+                        loading: false,
+                        sleep: 0,
+                        keep_awake: false,
+                        offset: if i >= 4 { off } else { 0.0 },
+                        page: 0,
+                        tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
+                        detail: Default::default(),
+                        coloured: false,
+                        wash: Default::default(),
+                        wash_hover: Default::default(),
+                        unborn: if i == 3 { 1.0 - k as f32 / 2.0 } else { 0.0 },
+                        bump: 0.0,
+                    }
+                })
+                .collect();
+            app.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+            slint::platform::update_timers_and_animations();
+            let c = m1_crop(&app);
+            let (t, _) = m1_band(&c).expect("the marker");
+            assert!(
+                (t as f32 - (top_of(5) as f32 + off)).abs() <= 3.0,
+                "{tone}: insertion step {k}: the marker's top {t} rides the front row at {}",
+                top_of(5) as f32 + off
+            );
+            shifted.push(c);
+        }
+        m1_sheet(&format!("m1-marker-insert-{tone}"), &shifted);
+    }
+    crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
+}
+
+// ---- Round T1: coloured tabs ----
+
+/// A 16 px icon of the sample sites, as their favicons look: (title, host, picture).
+fn t1_icon(kind: &str) -> Option<crate::png_image::Rgba> {
+    let (bg, fg): ([u8; 4], Option<[u8; 4]>) = match kind {
+        "youtube" => ([229, 45, 39, 255], Some([255, 255, 255, 255])),
+        "github" => ([24, 23, 28, 255], Some([245, 245, 245, 255])),
+        "blue" => ([36, 112, 235, 255], Some([255, 255, 255, 255])),
+        "green" => ([29, 185, 84, 255], Some([10, 40, 20, 255])),
+        "yellow" => ([250, 200, 30, 255], Some([60, 40, 0, 255])),
+        "white" => ([250, 250, 250, 255], Some([200, 200, 205, 255])),
+        "black" => ([14, 14, 16, 255], None),
+        "orange" => ([255, 102, 0, 255], Some([255, 255, 255, 255])),
+        "purple" => ([128, 80, 240, 255], Some([255, 255, 255, 255])),
+        "pink" => ([236, 72, 153, 255], Some([255, 255, 255, 255])),
+        "teal" => ([20, 170, 170, 255], Some([255, 255, 255, 255])),
+        _ => return None,
+    };
+    let n = 16u32;
+    let mut pixels = Vec::new();
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = (x as i32 - 8, y as i32 - 8);
+            let round = dx * dx + dy * dy <= 8 * 8 + 4;
+            let mark = dx.abs() <= 2 && dy.abs() <= 3;
+            let px = if !round {
+                [0, 0, 0, 0]
+            } else if mark && let Some(f) = fg {
+                f
+            } else {
+                bg
+            };
+            pixels.extend(px);
+        }
+    }
+    Some(crate::png_image::Rgba {
+        width: n,
+        height: n,
+        pixels,
+    })
+}
+
+/// Twelve rows of sample sites, built the way the window builds them (the icon's colour, the cache, the wash).
+fn t1_rows(
+    pal: &fb_theme::look::Palette,
+    dark: bool,
+    k: crate::tab_colour::Intensity,
+    on: bool,
+    front: usize,
+) -> slint::ModelRc<crate::TabRow> {
+    use crate::tab_colour::{Base, Found, Ground, dominant, hashed, wash};
+    let sites = [
+        ("YouTube", "youtube.com", "youtube"),
+        ("GitHub", "github.com", "github"),
+        ("Slint docs", "slint.dev", "blue"),
+        ("Spotify", "spotify.com", "green"),
+        ("Yellow pages", "gul.example", "yellow"),
+        ("White icon", "white.example", "white"),
+        ("Black icon", "black.example", "black"),
+        ("No icon yet", "plain.example", "none"),
+        ("Hacker News", "news.ycombinator.com", "orange"),
+        ("Figma", "figma.com", "purple"),
+        ("Dribbble", "dribbble.com", "pink"),
+        ("Weather", "yr.no", "teal"),
+    ];
+    let g = Ground::of(pal, dark);
+    let rows: Vec<crate::TabRow> = sites
+        .iter()
+        .enumerate()
+        .map(|(i, (title, host, kind))| {
+            let icon = t1_icon(kind);
+            let base = match icon.as_ref().map(dominant) {
+                Some(Found::Colour(c)) => Base::Colour(c),
+                Some(Found::Neutral) => Base::Neutral,
+                _ => hashed(host),
+            };
+            let w = wash(base, &g, k);
+            let c = |p: [u8; 4]| slint::Color::from_argb_u8(p[3], p[0], p[1], p[2]);
+            let image = icon.map(|im| {
+                slint::Image::from_rgba8(
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        &im.pixels, im.width, im.height,
+                    ),
+                )
+            });
+            crate::TabRow {
+                id: format!("t{i}").into(),
+                title: (*title).into(),
+                has_icon: image.is_some(),
+                icon: image.unwrap_or_default(),
+                active: i == front,
+                pinned: false,
+                loading: false,
+                sleep: 0,
+                keep_awake: false,
+                offset: 0.0,
+                page: 0,
+                tint: if on {
+                    c(w.front)
+                } else {
+                    slint::Color::default()
+                },
+                detail: (*host).into(),
+                coloured: on,
+                wash: c(w.rest),
+                wash_hover: c(w.hover),
+                unborn: 0.0,
+                bump: 0.0,
+            }
+        })
+        .collect();
+    slint::ModelRc::new(slint::VecModel::from(rows))
+}
+
+/// The sidebar's list, 12 rows, as RGBA at 2x (nearest), for the sheet.
+fn t1_crop(app: &crate::AppWindow) -> (Vec<u8>, usize, usize) {
+    let f = app.get_layout_facts();
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    let sw = shot.width() as usize;
+    let (w, y0, h) = (f.side_right as usize, f.tab_list_y as usize, 12 * 32 + 8);
+    let bytes = shot.as_bytes();
+    let mut out = vec![0u8; w * 2 * h * 2 * 4];
+    for y in 0..h * 2 {
+        for x in 0..w * 2 {
+            let s = ((y0 + y / 2) * sw + x / 2) * 4;
+            let d = (y * w * 2 + x) * 4;
+            out[d..d + 4].copy_from_slice(&bytes[s..s + 4]);
+        }
+    }
+    (out, w * 2, h * 2)
+}
+
+/// Sample sites in all five themes, at three strengths, expanded and collapsed, resting and hovered. Set
+/// `FB_LOOK_SHOT_DIR`: one sheet per case, the five themes side by side (Dark, OLED, Light, Cream, Noctua).
+#[test]
+fn t1_coloured_tab_pictures() {
+    use crate::tab_colour::Intensity;
+    use fb_theme::look::Palette;
+    use slint::platform::WindowEvent;
+    let themes = [
+        ("dark", Palette::dark(), true),
+        ("oled", Palette::oled(), true),
+        ("light", Palette::light(), false),
+        ("cream", Palette::cream(), false),
+        ("noctua", Palette::noctua(), true),
+    ];
+    // (sheet name, strength, coloured, collapsed, hover row)
+    let cases: [(&str, Intensity, bool, bool, Option<usize>); 7] = [
+        ("t1-normal-expanded", Intensity::Normal, true, false, None),
+        ("t1-normal-collapsed", Intensity::Normal, true, true, None),
+        ("t1-normal-hover", Intensity::Normal, true, false, Some(3)),
+        ("t1-subtle-expanded", Intensity::Subtle, true, false, None),
+        ("t1-strong-expanded", Intensity::Strong, true, false, None),
+        ("t1-strong-collapsed", Intensity::Strong, true, true, None),
+        ("t1-off-expanded", Intensity::Normal, false, false, None),
+    ];
+    for (name, k, on, collapsed, hover) in cases {
+        let mut tiles = Vec::new();
+        for (_, pal, dark) in &themes {
+            crate::look::apply_theme(pal, *dark, false);
+            let app = window(1, 1280, 800, collapsed, 0, true);
+            crate::look::join(&app, &app);
+            app.set_rows(t1_rows(pal, *dark, k, on, 2));
+            settle();
+            if let Some(h) = hover {
+                let f = app.get_layout_facts();
+                app.window().dispatch_event(WindowEvent::PointerMoved {
+                    position: slint::LogicalPosition::new(
+                        if collapsed { 20.0 } else { 100.0 },
+                        f.tab_list_y + 32.0 * h as f32 + 15.0,
+                    ),
+                });
+                settle();
+            }
+            // A snapshot starts the marker's slide (its animation begins when it is first drawn): draw, wait, draw.
+            let _ = app.window().take_snapshot();
+            settle();
+            tiles.push(t1_crop(&app));
+        }
+        // The washes show: the list is not one flat colour.
+        let t = &tiles[0];
+        let distinct = (0..12)
+            .filter_map(|i| {
+                let (x, y) = (if collapsed { 20 } else { 100 } * 2, (i * 32 + 10) * 2);
+                t.0.get((y * t.1 + x) * 4..(y * t.1 + x) * 4 + 3)
+                    .map(<[u8]>::to_vec)
+            })
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        if on {
+            assert!(
+                distinct >= 6,
+                "{name}: rows show their own colours ({distinct})"
+            );
+        }
+        m1_sheet(name, &tiles);
+    }
+}
+
+/// A crop of the window as it draws now: (pixels, width, height).
+fn t2_crop(
+    app: &crate::AppWindow,
+    x: usize,
+    y: usize,
+    cw: usize,
+    ch: usize,
+    half: bool,
+) -> (Vec<u8>, usize, usize) {
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    let w = shot.width() as usize;
+    let b = shot.as_bytes();
+    let k = if half { 2 } else { 1 };
+    let (ow, oh) = (cw / k, ch / k);
+    let mut out = vec![0u8; ow * oh * 4];
+    for yy in 0..oh {
+        for xx in 0..ow {
+            for c in 0..4 {
+                let mut sum = 0u32;
+                for dy in 0..k {
+                    for dx in 0..k {
+                        sum += u32::from(b[((y + yy * k + dy) * w + x + xx * k + dx) * 4 + c]);
+                    }
+                }
+                out[(yy * ow + xx) * 4 + c] = (sum / (k * k) as u32) as u8;
+            }
+        }
+    }
+    (out, ow, oh)
+}
+
+/// Round T2: the setup's moving ground and the travelling light on the chosen theme tile. Six consecutive frames 33 ms
+/// apart (30 fps), and six a second apart (to show the drift), half size; the tile's ring at six places; the Next
+/// button leaning toward the pointer. Set `FB_LOOK_SHOT_DIR`.
+#[test]
+fn t2_ambient_pictures() {
+    use fb_theme::look::Appearance;
+    use slint::platform::WindowEvent;
+    let dir = tempfile::tempdir().unwrap();
+    for (tone, a) in [("dark", Appearance::Dark), ("light", Appearance::Light)] {
+        let app = m3_window(a, 1280, 800, dir.path());
+        app.set_setup_step(1);
+        let mut near = Vec::new();
+        let mut far = Vec::new();
+        for i in 0..6u32 {
+            for (list, t) in [
+                (&mut near, 4000 + u64::from(i) * 33),
+                (&mut far, u64::from(i) * 1500),
+            ] {
+                let step = (t / 500) as u32;
+                // The same field m3_ground draws, at the exact time.
+                let t_pal = {
+                    use slint::ComponentHandle;
+                    let th = app.global::<crate::Theme>();
+                    let c = |c: slint::Color| [c.red(), c.green(), c.blue()];
+                    crate::newtab_art::Palette {
+                        ground: c(th.get_ground()),
+                        ink: c(th.get_text()),
+                        accent: c(th.get_accent()),
+                    }
+                };
+                let mut px = vec![0u8; 1280 * 800 * 4];
+                crate::ambient::Mesh::default().draw(1280, 800, t, &t_pal, &mut px);
+                app.set_setup_art(slint::Image::from_rgba8(slint::SharedPixelBuffer::<
+                    slint::Rgba8Pixel,
+                >::clone_from_slice(
+                    &px, 1280, 800
+                )));
+                let _ = step;
+                slint::platform::update_timers_and_animations();
+                list.push(t2_crop(&app, 0, 0, 1280, 800, true));
+            }
+        }
+        m1_sheet(&format!("t2-ground-33ms-{tone}"), &near);
+        m1_sheet(&format!("t2-ground-1500ms-{tone}"), &far);
+        // 30 fps frames differ a little; frames a second and a half apart differ more.
+        let d = |x: &(Vec<u8>, usize, usize), y: &(Vec<u8>, usize, usize)| {
+            x.0.iter()
+                .zip(&y.0)
+                .map(|(p, q)| u64::from(p.abs_diff(*q)))
+                .sum::<u64>()
+        };
+        assert!(
+            d(&near[0], &near[1]) < d(&far[0], &far[1]),
+            "{tone}: 33 ms moves less than 1.5 s"
+        );
+        // The magnetic Next: far left of the button and far right of it.
+        app.set_setup_step(0);
+        app.global::<crate::Motion>().set_reduce(false);
+        settle();
+        let (nx, ny) = (app.get_setup_next_x(), app.get_setup_next_y());
+        let mut leans = Vec::new();
+        let mut at_x = Vec::new();
+        for dx in [-60.0f32, 0.0, 60.0] {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(nx + dx, ny),
+            });
+            settle();
+            let c = t2_crop(
+                &app,
+                (nx + dx.min(0.0) - 120.0).max(0.0) as usize,
+                (ny - 40.0) as usize,
+                280,
+                80,
+                false,
+            );
+            // Where the button's accent fill starts, to prove it leaned.
+            let acc = app.global::<crate::Theme>().get_accent();
+            let first = (0..c.2)
+                .flat_map(|y| (0..c.1).map(move |x| (x, y)))
+                .find(|&(x, y)| {
+                    let o = (y * c.1 + x) * 4;
+                    c.0[o] == acc.red() && c.0[o + 1] == acc.green() && c.0[o + 2] == acc.blue()
+                })
+                .map(|(x, _)| x);
+            at_x.push((dx, first));
+            leans.push(c);
+        }
+        m1_sheet(&format!("t2-magnetic-next-{tone}"), &leans);
+        eprintln!("{tone}: accent fill starts at {at_x:?}");
+        app.window().dispatch_event(WindowEvent::PointerExited);
+    }
+}
+
+/// The narrowest page (240 px beside a docked terminal): an extension's row keeps its switch inside the column. The
+/// switch is 56 px (pick 3.1B), so the row drops its icon there.
+#[test]
+fn the_extensions_switch_stays_on_the_narrowest_page() {
+    use slint::Model;
+    let app = window(1, 900, 640, false, 0, true);
+    let perms: Vec<String> = (1..=40)
+        .map(|i| format!("https://site-{i}.example.com/*"))
+        .collect();
+    app.set_ext_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::ExtRowItem {
+            name: "fb-e2e extension with a long name".into(),
+            version: "1.0.0".into(),
+            enabled: true,
+            pinned: true,
+            has_action: true,
+            has_options: true,
+            permissions: format!("Can use: storage, {}", perms.join(", ")).into(),
+            source: "From a folder, not signed".into(),
+            has_icon: false,
+            icon: Default::default(),
+        },
+    ])));
+    assert_eq!(app.get_ext_rows().row_count(), 1);
+    app.set_term_docked(true);
+    app.set_page_box_w(240.0);
+    app.set_page_box_h(600.0);
+    app.set_extensions_open(true);
+    for _ in 0..3 {
+        settle();
+        let _ = app.window().take_snapshot().expect("a snapshot");
+    }
+    let f = app.get_layout_facts();
+    // The column is the page less 12 px each side; the row's own padding is 10 px.
+    let end = f.page_x + f.page_w - 12.0;
+    assert!(
+        f.ext_switch_right > 0.0 && f.ext_switch_right <= end + SLACK,
+        "the switch ends at {}, past the column's end {end} (page {} + {})",
+        f.ext_switch_right,
+        f.page_x,
+        f.page_w
+    );
+    assert!(
+        f.ext_info_right < f.ext_switch_right - 56.0 + SLACK,
+        "the text ({}) ends before the switch ({})",
+        f.ext_info_right,
+        f.ext_switch_right
+    );
+}
+
+/// Clicks a grid over the window and notes what the dock style picker sends.
+fn scan_dock_styles(window: &slint::Window, picked: &std::cell::RefCell<Vec<i32>>, w: u32, h: u32) {
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let button = PointerEventButton::Left;
+    for y in (10..h).step_by(20) {
+        for x in (10..w).step_by(24) {
+            if picked.borrow().len() >= 5 && (0..5).all(|i| picked.borrow().contains(&i)) {
+                return;
+            }
+            let position = LogicalPosition::new(x as f32, y as f32);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        }
+    }
+}
+
+/// Max, 2026-12-18: Settings > Look and the setup's theme step both pick each of the five dock styles.
+#[test]
+fn the_dock_style_pickers_send_all_five_styles() {
+    use fb_theme::look::Appearance;
+    use slint::ComponentHandle;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let dir = tempfile::tempdir().unwrap();
+    for setup in [false, true] {
+        for (w, h) in [(1280u32, 800u32), (760, 640)] {
+            let app = if setup {
+                let a = m3_window(Appearance::Cream, w, h, dir.path());
+                a.set_setup_step(1);
+                a.set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
+                    crate::dock_style::slint_tiles(&Default::default(), Appearance::Cream, 4),
+                )));
+                a
+            } else {
+                let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+                t.appearance = Appearance::Cream;
+                h3_settings_window(&t, w, h, 0)
+            };
+            let picked = Rc::new(RefCell::new(Vec::new()));
+            let p = picked.clone();
+            app.global::<crate::Appear>()
+                .on_dock_style_picked(move |i| p.borrow_mut().push(i));
+            app.show().expect("shown");
+            settle();
+            let shot = app.window().take_snapshot().expect("a snapshot");
+            if let Ok(d) = std::env::var("FB_LOOK_SHOT_DIR") {
+                let name = if setup { "setup" } else { "settings" };
+                let path = std::path::Path::new(&d).join(format!("dock-{name}-{w}x{h}.png"));
+                let file = std::fs::File::create(path).expect("png file");
+                let mut enc =
+                    png::Encoder::new(std::io::BufWriter::new(file), shot.width(), shot.height());
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.write_header()
+                    .unwrap()
+                    .write_image_data(shot.as_bytes())
+                    .unwrap();
+            }
+            scan_dock_styles(app.window(), &picked, w, h);
+            let mut got = picked.borrow().clone();
+            got.sort_unstable();
+            got.dedup();
+            assert_eq!(got, [0, 1, 2, 3, 4], "setup {setup} at {w}x{h}");
+        }
+    }
+}

@@ -7,10 +7,11 @@
 //!   activated), and the page's view never leaves its live phase: no still is asked for, no hide, no show. The
 //!   shield's tooltip reaches over the page area (Max's case) and the page stays live under it. Then the other ways
 //!   a tooltip ends: a resize, a press on its icon, a new tab in front.
-//! - `still-late`: each still is held back 700 ms (as on a slow screen) and the tab menu opens. While the still is
+//! - `still-late`: each still is held back 700 ms (as on a slow screen) and the address suggestions open (the menus
+//!   cover nothing since 2026-12-18). While the still is
 //!   late the page stays shown (never the bare page area) under the click guard, then it hides behind the still,
 //!   covered.
-//! - `still-big`: the window at 3840 x 2160 device pixels (Max's page area is 3732 x 1971); the tab menu opens three
+//! - `still-big`: the window at 3840 x 2160 device pixels (Max's page area is 3732 x 1971); the list opens three
 //!   times on a plain page and three on noise. Each still is taken and the page never hides without one; the times
 //!   are printed. A noise still past the app's time-out (a slow runner) is reported, not failed.
 
@@ -80,7 +81,7 @@ fn tip_gone(run: &mut Run, what: &str) -> Result<(), String> {
 
 /// `tip-no-grey`.
 pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
-    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let mut run = crate::tabs::start_with_toolbar_tools(ctx, "/page-a", "fb-e2e page a")?;
     let s = run.wait_for("the page shown and live", WAIT, |s| {
         s["probe"]["visible"] == true && s["overlay"]["phase"] == "live"
     })?;
@@ -98,11 +99,9 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     let y = row_y + 13.0;
-    // The buttons left of the field (back, forward, reload) and the tools at the row's right end.
-    let regions = [
-        ((field_x - 120.0).max(2.0), field_x - 2.0),
-        (row_x + 1.0, right - 1.0),
-    ];
+    // Everything left of the field (back, forward, reload at the window's far left, look pick 17E, and the sidebar's
+    // button beside them) and the tools at the row's right end.
+    let regions = [(2.0, field_x - 2.0), (row_x + 1.0, right - 1.0)];
     let mut seen: Vec<String> = Vec::new();
     let mut over_page: Vec<String> = Vec::new();
     // The reload button, for the other ways a tooltip ends: left of the field, it keeps its place when the window's
@@ -237,24 +236,24 @@ pub fn no_grey(ctx: &Ctx) -> Result<(), String> {
 /// long can be the give-up, not a bug.
 const GIVE_UP: Duration = Duration::from_millis(1400);
 
-/// How a menu's open went: the state with the still drawn (None: the still passed the app's time-out and the open
+/// How an overlay's open went: the state with the still drawn (None: the still passed the app's time-out and the open
 /// was only reported), and whether the click guard was seen over the shown view while it waited.
 struct Open {
     s: Option<Value>,
     guarded: bool,
 }
 
-/// Opens the tab menu and follows the page's view until it hid behind its still, checking at each look that the
+/// Opens the address suggestions and follows the page's view until it hid behind its still, checking at each look that the
 /// page area is never bare: while no still is drawn, the view shows. `report_only`: a still that passes the app's
 /// time-out (a slow machine) is reported, not failed. Each failure prints the stills' times.
-fn menu_never_bare(
+fn list_never_bare(
     run: &mut Run,
     what: &str,
     within: Duration,
     report_only: bool,
 ) -> Result<Open, String> {
     let hides0 = count(&run.state().ok_or("no state")?["overlay"]["hides"]);
-    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.cmd(json!({"do": "keys", "text": "page"}))?;
     let t0 = Instant::now();
     let mut phases: Vec<String> = Vec::new();
     let mut guarded = false;
@@ -318,9 +317,9 @@ fn menu_never_bare(
     }
 }
 
-fn menu_closes(run: &mut Run) -> Result<(), String> {
-    run.cmd(json!({"do": "menu-close"}))?;
-    run.wait_for("the page back after the menu", WAIT, |s| {
+fn list_closes(run: &mut Run) -> Result<(), String> {
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the page back after the list", WAIT, |s| {
         s["overlay"]["phase"] == "live" && s["probe"]["visible"] == true
     })?;
     Ok(())
@@ -331,7 +330,7 @@ pub fn late(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     run.wait_for("the page shown", WAIT, |s| s["probe"]["visible"] == true)?;
     run.cmd(json!({"do": "still-hold", "ms": 700}))?;
-    let open = menu_never_bare(
+    let open = list_never_bare(
         &mut run,
         "a still 700 ms late",
         Duration::from_secs(10),
@@ -353,14 +352,14 @@ pub fn late(ctx: &Ctx) -> Result<(), String> {
         &format!("the late still was taken after its wait ({last})"),
         &s,
     )?;
-    menu_closes(&mut run)?;
-    run.wait_for("the click guard gone with the menu", WAIT, |s| {
+    list_closes(&mut run)?;
+    run.wait_for("the click guard gone with the list", WAIT, |s| {
         s["overlay"]["click_guard"].is_null()
     })?;
     run.cmd(json!({"do": "still-hold", "ms": 0}))?;
-    menu_never_bare(&mut run, "a still on time", Duration::from_secs(10), false)?;
-    menu_closes(&mut run)?;
-    run.wait_for("the click guard gone with the menu", WAIT, |s| {
+    list_never_bare(&mut run, "a still on time", Duration::from_secs(10), false)?;
+    list_closes(&mut run)?;
+    run.wait_for("the click guard gone with the list", WAIT, |s| {
         s["overlay"]["click_guard"].is_null()
     })?;
     run.quit()
@@ -377,13 +376,13 @@ pub fn big(ctx: &Ctx) -> Result<(), String> {
     })?;
     println!("  the page area: {}", s["ui"]["page_rect"]);
     for i in 1..=3 {
-        menu_never_bare(
+        list_never_bare(
             &mut run,
             &format!("plain page, open {i}"),
             Duration::from_secs(10),
             false,
         )?;
-        menu_closes(&mut run)?;
+        list_closes(&mut run)?;
     }
     // A page of photos packs badly: noise over the whole page area is the worst case for the still's PNG.
     let size = run.script(
@@ -412,13 +411,13 @@ pub fn big(ctx: &Ctx) -> Result<(), String> {
     // The noise opens are report-only past the app's time-out: the still's PNG of 3840 x 2160 noise took about
     // 600 ms on the builder's PC, and a runner 2.5 times slower would pass the 1500 ms give-up.
     for i in 1..=3 {
-        menu_never_bare(
+        list_never_bare(
             &mut run,
             &format!("noise page, open {i}"),
             Duration::from_secs(10),
             true,
         )?;
-        menu_closes(&mut run)?;
+        list_closes(&mut run)?;
     }
     let s = run.state().ok_or("no state")?;
     println!(

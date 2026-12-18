@@ -7,6 +7,7 @@
 #[cfg(windows)]
 pub mod advanced_color;
 pub mod atomic;
+pub mod capture_use;
 pub mod child_order;
 pub mod clipboard;
 pub mod debounce;
@@ -15,6 +16,7 @@ pub mod detached;
 #[cfg(windows)]
 pub mod dim_window;
 pub mod dwm;
+pub mod file_dialog;
 pub mod front_key;
 #[cfg(windows)]
 pub mod helper_pipe;
@@ -23,12 +25,14 @@ pub mod keyboard;
 pub mod languages;
 #[cfg(windows)]
 pub mod layered;
+pub mod loop_window;
 pub mod mem;
 pub mod monitors;
 pub mod names;
 pub mod page_key;
 pub mod paths;
 pub mod popup_look;
+pub mod power;
 pub mod private_file;
 #[cfg(windows)]
 pub mod proc_watch;
@@ -36,13 +40,16 @@ pub mod resize_edges;
 pub mod session_end;
 pub mod shell_open;
 pub mod single_instance;
+pub mod sys_stats;
 #[cfg(windows)]
 pub mod system_caret;
+pub mod system_theme;
 /// Process helpers for tests (the `test-util` feature).
 #[cfg(all(windows, any(test, feature = "test-util")))]
 pub mod test_proc;
 #[cfg(target_arch = "x86_64")]
 pub mod thread_stack;
+pub mod time_zone;
 pub mod tip_look;
 pub mod window_app_id;
 pub mod window_edge;

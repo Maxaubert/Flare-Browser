@@ -135,7 +135,7 @@ fn check_box(s: &Value) -> Result<(), String> {
 }
 
 /// The bar with its fullest list (11 rows) in logical px, and the room kept under it (`omni.slint`'s `OmniLook`).
-const FULL_H: f64 = 54.0 + 1.0 + 12.0 + 11.0 * 44.0;
+const FULL_H: f64 = 54.0 + 1.0 + 12.0 + 11.0 * 34.0;
 const BOTTOM_GAP: f64 = 16.0;
 /// The address row's height (`Theme.bar-height`): the bar never goes above 32 px under it.
 const BAR_H: f64 = 36.0;
@@ -203,7 +203,7 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
     let s = settle(&mut run, &path)?;
     check_box(&s)?;
     check(
-        f(&omni(&s)["box"][3]) > 54.0 + 44.0,
+        f(&omni(&s)["box"][3]) > 54.0 + 34.0,
         "the list shows under the field",
         &s,
     )?;
@@ -334,10 +334,10 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
     )?;
     check_park(&s)?;
 
-    // A short window (720 px tall, logical): the bar rises so its fullest list still ends inside the window.
+    // A short window (600 px tall, logical): the bar rises so its fullest list still ends inside the window.
     let scale = f(&s["ui"]["scale"]).max(0.5);
     let w = s["ui"]["window"][0].as_u64().unwrap_or(1600);
-    let h = (720.0 * scale).round() as u64;
+    let h = (600.0 * scale).round() as u64;
     run.cmd(json!({"do": "resize", "w": w, "h": h}))?;
     run.wait_for("the short window", WAIT, |s| {
         s["ui"]["window"] == json!([w, h])
@@ -349,7 +349,7 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
     println!("    shot: {}", path.display());
     check_box(&s)?;
     check(
-        f(&omni(&s)["box"][1]) < 720.0 * 0.35 - 1.0,
+        f(&omni(&s)["box"][1]) < 600.0 * 0.35 - 1.0,
         "the bar rises on a short window",
         &s,
     )?;
@@ -495,7 +495,7 @@ pub fn recents(ctx: &Ctx) -> Result<(), String> {
     println!("    shot: {}", path.display());
     let h = f(&omni(&s)["box"][3]);
     check(
-        h >= 54.0 + 7.0 * 44.0 + 2.0 * 26.0,
+        h >= 54.0 + 7.0 * 34.0 + 2.0 * 26.0,
         &format!("the bar ({h} tall) holds 7 rows and 2 labels"),
         &s,
     )?;

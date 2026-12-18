@@ -492,30 +492,6 @@ fn button_down() -> bool {
         .any(|k| unsafe { GetAsyncKeyState(i32::from(k)) } < 0)
 }
 
-/// The theme comes from the main window (a window has its own globals).
-fn copy_theme(app: &crate::AppWindow, w: &QuickWindow) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
-}
-
 impl Ctl {
     /// The main tick: the window made ahead, out of sight, and styled once winit made its HWND.
     pub(crate) fn quick_win_tick(&mut self) {
@@ -802,7 +778,7 @@ impl Ctl {
         };
         wire(&w);
         if let Some(app) = self.app.upgrade() {
-            copy_theme(&app, &w);
+            crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the quick bar's window could not be made ahead: {e}");
@@ -877,9 +853,13 @@ impl Ctl {
             return false;
         };
         let scale = app.window().scale_factor().max(0.1);
+        // The page area this size is for. Only here: a present (a redraw) can see a new page area before the bar
+        // was sized for it, and marking it seen there left the old width, since the tick then saw no change.
+        let seen = self.page_on_screen(&app);
         let p = crate::page_rect(&app);
         let page_w = p.w as f32 / scale;
         if page_w < MIN_PAGE_W {
+            self.qwin.page_seen = Some(seen);
             return false;
         }
         // An open menu is no taller than the screen above the page's foot (set before its height is read).
@@ -893,6 +873,7 @@ impl Ctl {
             w.get_side(),
             w.get_tallest() + w.get_extra_h(),
         );
+        self.qwin.page_seen = Some(seen);
         if size != self.qwin.size {
             self.qwin.size = size;
             w.window()
@@ -953,7 +934,6 @@ impl Ctl {
         let hash = picture_hash(&px);
         let page = self.page_on_screen(&app);
         let at = place(page, pw, ph);
-        self.qwin.page_seen = Some(page);
         // Only the pill takes the pointer, and nothing once the bar goes.
         let goes = matches!(
             self.qwin.motion,
@@ -1066,7 +1046,7 @@ impl Ctl {
             self.qwin.last_take = None;
             self.qwin.away = false;
             self.qwin.presents_open = 0;
-            self.qwin.dims = self.backdrop.prefs.quick.dims();
+            self.qwin.dims = self.backdrop.quick().dims();
             // The glow's page colour: the last one read on this tab, read again after the first frame.
             self.quick_tone_open();
             // The main window's own focus leaves its controls (the address field, find, a page of ours): the bar's
@@ -1075,7 +1055,7 @@ impl Ctl {
             // The pick for this open (the last one, else what runs) and its menus' rows.
             self.picker_open();
             if let Some(w) = self.qwin.window.as_ref() {
-                copy_theme(&app, w);
+                crate::look::join(w, &app);
                 w.set_sent(false);
                 w.set_hand_off(false);
                 w.set_label("".into());
