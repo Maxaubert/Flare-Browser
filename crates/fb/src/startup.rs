@@ -430,6 +430,8 @@ fn start(
     // After a bad end the start waits on one blank tab and the card (an address given at the start skips it).
     let crash_ask = (url.is_none() && crash::should_ask(unclean, &saved))
         .then(|| crash_glue::CrashAsk::new(saved.clone()));
+    // Before the first layout: a restored split's panes are sized by it.
+    shell.set_ui_scale(app.window().scale_factor());
     if crash_ask.is_some() {
         log::info!("the last run ended badly: the restore card is up");
         shell.restore(&Session::default(), None, page_rect(app));

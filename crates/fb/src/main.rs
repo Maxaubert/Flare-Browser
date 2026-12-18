@@ -1774,6 +1774,8 @@ impl Ctl {
         };
         // This sync shows whatever a later one was owed for.
         SYNC_OWED.take();
+        // The first page area reaches the shell before the controller can hear `page-moved`.
+        self.shell.set_ui_scale(app.window().scale_factor());
         self.sync_popup_frame(app.window().scale_factor());
         self.sync_click_guard(&app);
         let v = self.shell.view();

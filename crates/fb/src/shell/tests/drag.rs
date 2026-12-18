@@ -277,8 +277,8 @@ fn a_gap_resizes_the_views_live_escape_restores_and_a_double_click_evens_them() 
     assert_eq!((pane(&s, "t3"), pane(&s, "t1")), even);
 }
 
-/// At 225 % the pointer comes in logical px and the page area in physical ones: the scale that travels with the
-/// page area maps one to the other (nothing else tells the shell the scale).
+/// At 225 % the pointer comes in logical px and the page area in physical ones: the window's scale maps one to the
+/// other.
 #[test]
 fn at_225_percent_the_pointer_over_the_page_is_over_the_page() {
     let (mut s, _fake, _seen) = three();
@@ -288,7 +288,8 @@ fn at_225_percent_the_pointer_over_the_page_is_over_the_page() {
         w: 1814,
         h: 1125,
     };
-    s.place_at(page, 2.25);
+    s.set_ui_scale(2.25);
+    s.place(page);
     press(&mut s, "t1");
     // Physical (675, 675): on the page, though 300 alone is left of its physical edge.
     s.drag_to(300.0, 300.0);
@@ -304,7 +305,7 @@ fn a_new_scale_on_the_same_page_area_lays_the_panes_out_again() {
     over(&mut s, 0.9, 0.5);
     s.drag_release();
     let before = pane(&s, "t3");
-    s.place_at(PAGE, 1.5);
+    s.set_ui_scale(1.5);
     assert_ne!(pane(&s, "t3"), before);
     assert_eq!(fake.probe("t3").unwrap().bounds, pane(&s, "t3"));
 }

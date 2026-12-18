@@ -7,17 +7,6 @@ impl Shell {
 
     /// The page area moved or changed size: the view in front follows, and the probe's popup with it.
     /// Hidden tabs are placed when they come to the front.
-    /// [`Shell::place`] from the window, with its scale: the panes' gap and smallest size and a drag's pointer are
-    /// in logical px times it. A new scale on the same box lays the panes out again too.
-    pub fn place_at(&mut self, bounds: PhysRect, scale: f32) {
-        let scaled = scale != self.ui_scale;
-        self.ui_scale = scale;
-        if scaled && bounds == self.bounds {
-            self.sync_panes();
-        }
-        self.place(bounds);
-    }
-
     pub fn place(&mut self, bounds: PhysRect) {
         if bounds == self.bounds {
             return;

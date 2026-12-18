@@ -179,7 +179,8 @@ pub(crate) fn wire_window(app: &AppWindow) {
                 let r = page_rect(&app);
                 let scale = app.window().scale_factor();
                 with_ctl(move |c| {
-                    c.shell.place_at(r, scale);
+                    c.shell.set_ui_scale(scale);
+                    c.shell.place(r);
                     // The still's cover (PR 15) covers the old page area.
                     c.end_cover("moved");
                     c.write_state();
