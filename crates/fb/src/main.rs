@@ -95,6 +95,7 @@ mod shield;
 mod side_slide;
 mod site_icons;
 mod sleep_settings;
+mod split_glue;
 mod startup;
 mod still_blur;
 mod still_cover;
@@ -1384,7 +1385,12 @@ impl Ctl {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let p = page_rect(&app);
+        // In a split the glow goes around the focused pane.
+        let p = if self.shell.split_shown().is_some() {
+            self.shell.focused_box()
+        } else {
+            page_rect(&app)
+        };
         let scale = app.window().scale_factor();
         let s = f64::from(scale);
         let host = &mut self.helper;
@@ -1837,7 +1843,10 @@ impl Ctl {
             app.set_menu_pinned(v.rows.get(i).is_some_and(|r| r.pinned));
             app.set_menu_can_sleep(v.rows.get(i).is_some_and(|r| r.can_sleep));
             app.set_menu_keep_awake(v.rows.get(i).is_some_and(|r| r.keep_awake));
+            app.set_menu_can_split(v.rows.get(i).is_some_and(|r| r.can_split));
+            app.set_menu_in_split(v.rows.get(i).is_some_and(|r| r.in_split));
         }
+        self.show_split(&app, v.split.as_ref());
         // A bar set to Blur or Both shows the still blurred (`backdrop_glue`): made once per still on a thread of its
         // own; the view stays up until it comes (the shell waits for it), and the sharp still is decoded only when
         // the blurred one is not wanted, could not be made, or is late after the view hid anyway. While the view still
@@ -1846,15 +1855,16 @@ impl Ctl {
         let covering = self.shell.covering();
         let (png, generation) = self.shell.still();
         let has_png = png.is_some();
+        let no_png = png.is_none();
         let blurred = if blur && has_png {
             self.backdrop.blurred(generation).map(|b| b.cloned())
         } else {
             None
         };
         let blur_waiting = blur && has_png && self.backdrop.waiting(generation);
-        let mut blur_png = None;
-        let mut decode_png = None;
-        if png.is_none() {
+        let mut blur_src = None;
+        let mut decode_src = None;
+        if no_png {
             // No still (the overlay closed): its pixels are let go, here and in the window.
             if self.still.1.is_some() {
                 self.still = (generation, None);
@@ -1863,20 +1873,22 @@ impl Ctl {
             self.backdrop.forget();
         } else {
             if blur && blurred.is_none() && !blur_waiting {
-                blur_png = png.map(<[u8]>::to_vec);
+                blur_src = self.still_src();
             }
             let sharp_needed =
                 !blur || matches!(blurred, Some(None)) || (blur_waiting && covering.is_none());
             if sharp_needed && self.still.0 != generation {
                 if covering.is_some() {
                     // Copied once: not again while its decode runs.
-                    decode_png = png
-                        .filter(|_| !self.backdrop.decoding(generation))
-                        .map(<[u8]>::to_vec);
+                    decode_src = self
+                        .still_src()
+                        .filter(|_| !self.backdrop.decoding(generation));
                 } else {
                     // The view is hidden already: the page area must not stay bare for a thread's answer.
-                    let ready = png
-                        .and_then(|b| still_cover::Ready::decode(b, png_image::STILL_MAX_PIXELS));
+                    let ready = self
+                        .still_src()
+                        .and_then(|s| s.decode(png_image::STILL_MAX_PIXELS))
+                        .and_then(still_cover::Ready::of);
                     self.still = (generation, ready.map(still_cover::Picture::from));
                 }
             }
@@ -1886,11 +1898,11 @@ impl Ctl {
             Some(Some(img)) => Some(img),
             _ => sharp,
         };
-        if let Some(bytes) = blur_png {
-            self.start_blur(generation, &bytes);
+        if let Some(src) = blur_src {
+            self.start_blur(generation, src);
         }
-        if let Some(bytes) = decode_png {
-            self.start_decode(generation, &bytes);
+        if let Some(src) = decode_src {
+            self.start_decode(generation, src);
         }
         let making = (blur && has_png && self.backdrop.waiting(generation))
             || (shown.is_none() && self.backdrop.decoding(generation));
@@ -2650,6 +2662,8 @@ impl Ctl {
             active: r.active,
             pinned: r.pinned,
             loading: r.loading,
+            group: r.group,
+            group_front: r.group_front,
             sleep: r.sleep,
             keep_awake: r.keep_awake,
             offset: r.offset,

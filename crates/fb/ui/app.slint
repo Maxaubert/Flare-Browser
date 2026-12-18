@@ -21,6 +21,13 @@ import { FaceLook } from "faces.slint";
 import { PermissionDrawer } from "permission.slint";
 import { NewTabPage, NewTile, NewThumb } from "newtab.slint";
 
+// One box of split view, in device pixels from the page area's corner; `w` 0 is none.
+export struct PaneBox {
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+}
 export { TabRow, GhostRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { OmniWindow } from "omni.slint";
@@ -338,8 +345,12 @@ export component AppWindow inherits Window {
     out property <bool> settings-any: root.settings-open || root.shield-open || root.extensions-open;
     out property <int> settings-current: root.shield-open ? 5 : root.extensions-open ? 6 : root.settings-sub;
     // The section list along the top when the page area is narrow, else a column at its left.
-    out property <bool> settings-across: page.width < SettingsSections.across-below
-        || page.height < SettingsSections.column-min-h;
+    property <length> set-x: root.pane-settings.w > 0 ? (root.page-x - root.page-l + root.pane-settings.x) * 1phx : 0px;
+    property <length> set-y: root.pane-settings.w > 0 ? (root.page-y - root.page-t + root.pane-settings.y) * 1phx : 0px;
+    property <length> set-w: root.pane-settings.w > 0 ? root.pane-settings.w * 1phx : page.width;
+    property <length> set-h: root.pane-settings.w > 0 ? root.pane-settings.h * 1phx : page.height;
+    out property <bool> settings-across: root.set-w < SettingsSections.across-below
+        || root.set-h < SettingsSections.column-min-h;
     property <length> section-x: root.settings-any && !root.settings-across ? SettingsSections.column-w : 0px;
     property <length> section-y: root.settings-any && root.settings-across ? SettingsSections.row-h : 0px;
     // The list's first item and the step to the next (window coordinates), for the e2e's clicks.
@@ -638,6 +649,15 @@ export component AppWindow inherits Window {
     in property <length> split-box-y;
     in property <length> split-box-w;
     in property <length> split-box-h;
+    // Split view: the focused pane's box (the ring goes around it), every pane's ground, and the boxes of the
+    // browser's own pages that are panes.
+    in property <bool> panes-on;
+    in property <PaneBox> pane-ring;
+    in property <[PaneBox]> pane-grounds;
+    in property <PaneBox> pane-history;
+    in property <PaneBox> pane-downloads;
+    in property <PaneBox> pane-settings;
+    in property <PaneBox> pane-newtab;
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
     // No still's cover is over the page area (`still_cover`): what the window draws there can be seen. The quick bar's
@@ -663,6 +683,8 @@ export component AppWindow inherits Window {
     // The menu's tab may be put to sleep now (a tab behind with a view), and is kept awake.
     in property <bool> menu-can-sleep;
     in property <bool> menu-keep-awake;
+    in property <bool> menu-can-split;
+    in property <bool> menu-in-split;
     // The tooltip's bubble drawn by Slint: only when its own window could not show (PR 23), and never over the page.
     in property <string> tip-text;
     in property <length> tip-x;
@@ -984,9 +1006,27 @@ export component AppWindow inherits Window {
                         y: root.term-docked ? root.page-box-y : 0px;
                         width: root.term-docked ? root.page-box-w : max(0px, parent.width - root.card-m);
                         height: root.term-docked ? root.page-box-h : max(0px, parent.height - root.card-m);
-                        background: Theme.ground;
+                        // In a split the side's colour shows between the panes; each pane has its own ground.
+                        background: root.panes-on ? Theme.side : Theme.ground;
                         border-radius: root.card && !root.term-docked ? 8px : 0px;
                         clip: root.card && !root.term-docked;
+                        // Split view: the panes' grounds, and the focused pane's ring in the room around it.
+                        for p in root.pane-grounds: Rectangle {
+                            x: (root.page-x - root.page-l + p.x) * 1phx;
+                            y: (root.page-y - root.page-t + p.y) * 1phx;
+                            width: p.w * 1phx;
+                            height: p.h * 1phx;
+                            background: Theme.ground;
+                        }
+                        if root.panes-on: Rectangle {
+                            x: (root.page-x - root.page-l + root.pane-ring.x) * 1phx - 3px;
+                            y: (root.page-y - root.page-t + root.pane-ring.y) * 1phx - 3px;
+                            width: root.pane-ring.w * 1phx + 6px;
+                            height: root.pane-ring.h * 1phx + 6px;
+                            border-width: 2px;
+                            border-color: Theme.accent-line();
+                            border-radius: root.card ? 11px : 4px;
+                        }
                         // Where the view was: the page area less the resize band (`page-x` and the rest).
                         if root.show-still && root.has-still: Image {
                             x: (root.page-x - root.page-l) * 1phx;
@@ -1005,8 +1045,10 @@ export component AppWindow inherits Window {
                             background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;
                         }
                         newtab := NewTabPage {
-                            width: parent.width;
-                            height: parent.height;
+                            x: root.pane-newtab.w > 0 ? (root.page-x - root.page-l + root.pane-newtab.x) * 1phx : 0px;
+                            y: root.pane-newtab.w > 0 ? (root.page-y - root.page-t + root.pane-newtab.y) * 1phx : 0px;
+                            width: root.pane-newtab.w > 0 ? root.pane-newtab.w * 1phx : parent.width;
+                            height: root.pane-newtab.w > 0 ? root.pane-newtab.h * 1phx : parent.height;
                             visible: root.newtab-open;
                             look: root.newtab-background;
                             has-picture: root.newtab-has-picture;
@@ -1020,8 +1062,10 @@ export component AppWindow inherits Window {
                             add(a) => { root.newtab-add-tile(a); }
                         }
                         history := HistoryPage {
-                            width: parent.width;
-                            height: parent.height;
+                            x: root.pane-history.w > 0 ? (root.page-x - root.page-l + root.pane-history.x) * 1phx : 0px;
+                            y: root.pane-history.w > 0 ? (root.page-y - root.page-t + root.pane-history.y) * 1phx : 0px;
+                            width: root.pane-history.w > 0 ? root.pane-history.w * 1phx : parent.width;
+                            height: root.pane-history.w > 0 ? root.pane-history.h * 1phx : parent.height;
                             visible: root.history-open;
                             rows: root.history-rows;
                             loaded: root.history-loaded;
@@ -1041,8 +1085,10 @@ export component AppWindow inherits Window {
                             tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                         }
                         downloads := DownloadsPage {
-                            width: parent.width;
-                            height: parent.height;
+                            x: root.pane-downloads.w > 0 ? (root.page-x - root.page-l + root.pane-downloads.x) * 1phx : 0px;
+                            y: root.pane-downloads.w > 0 ? (root.page-y - root.page-t + root.pane-downloads.y) * 1phx : 0px;
+                            width: root.pane-downloads.w > 0 ? root.pane-downloads.w * 1phx : parent.width;
+                            height: root.pane-downloads.w > 0 ? root.pane-downloads.h * 1phx : parent.height;
                             visible: root.downloads-open;
                             rows: root.download-rows;
                             loaded: root.downloads-loaded;
@@ -1057,10 +1103,10 @@ export component AppWindow inherits Window {
                         }
                         // The settings page's sections (PR 28): the list, and beside it (or under it) the section open.
                         settings-nav := SettingsNav {
-                            x: 0px;
-                            y: 0px;
-                            width: root.settings-across ? parent.width : SettingsSections.column-w;
-                            height: root.settings-across ? SettingsSections.row-h : parent.height;
+                            x: root.set-x;
+                            y: root.set-y;
+                            width: root.settings-across ? root.set-w : SettingsSections.column-w;
+                            height: root.settings-across ? SettingsSections.row-h : root.set-h;
                             visible: root.settings-any;
                             across: root.settings-across;
                             current: root.settings-current;
@@ -1068,10 +1114,10 @@ export component AppWindow inherits Window {
                             tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                         }
                         shield := ShieldPage {
-                            x: root.section-x;
-                            y: root.section-y;
-                            width: parent.width - root.section-x;
-                            height: parent.height - root.section-y;
+                            x: root.set-x + root.section-x;
+                            y: root.set-y + root.section-y;
+                            width: root.set-w - root.section-x;
+                            height: root.set-h - root.section-y;
                             visible: root.shield-open;
                             count: root.shield-count;
                             site: root.shield-site;
@@ -1089,10 +1135,10 @@ export component AppWindow inherits Window {
                             tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                         }
                         extensions := ExtensionsPage {
-                            x: root.section-x;
-                            y: root.section-y;
-                            width: parent.width - root.section-x;
-                            height: parent.height - root.section-y;
+                            x: root.set-x + root.section-x;
+                            y: root.set-y + root.section-y;
+                            width: root.set-w - root.section-x;
+                            height: root.set-h - root.section-y;
                             visible: root.extensions-open;
                             rows: root.ext-rows;
                             message: root.ext-message;
@@ -1110,10 +1156,10 @@ export component AppWindow inherits Window {
                             tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                         }
                         settings := SettingsPage {
-                            x: root.section-x;
-                            y: root.section-y;
-                            width: parent.width - root.section-x;
-                            height: parent.height - root.section-y;
+                            x: root.set-x + root.section-x;
+                            y: root.set-y + root.section-y;
+                            width: root.set-w - root.section-x;
+                            height: root.set-h - root.section-y;
                             visible: root.settings-open;
                             section: root.settings-sub;
                             term-key: root.term-key-label;

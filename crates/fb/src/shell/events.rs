@@ -13,12 +13,14 @@ impl Shell {
         }
         self.bounds = bounds;
         // A page tab has no view to place; the web tab in front next is placed when it comes.
-        if let Some(id) = self.active().map(str::to_string)
-            && self.has_view(&id)
-        {
-            self.placed.insert(id.clone(), bounds);
-            self.web.set_bounds(&id, bounds);
+        for (id, area) in self.panes() {
+            if self.has_view(&id) {
+                self.placed.insert(id.clone(), area);
+                self.web.set_bounds(&id, area);
+            }
         }
+        // A window that became too small for the split shows the focused pane alone, and back.
+        self.sync_panes();
         if let Some(tab) = self.ext_tab.clone()
             && self.ext_state.popup_url.is_some()
         {
@@ -65,16 +67,17 @@ impl Shell {
         let Some(r) = self.reveal.take() else {
             return;
         };
-        if self.tabs.active() != Some(r.tab.as_str())
-            || self.overlay_open()
-            || !self.has_view(&r.tab)
-        {
+        if self.overlay_open() {
             return;
         }
-        self.set_shown(&r.tab, true);
-        if r.focus {
-            self.web.focus(&r.tab);
+        if self.tabs.active() == Some(r.tab.as_str()) && self.has_view(&r.tab) {
+            self.set_shown(&r.tab, true);
+            if r.focus {
+                self.web.focus(&r.tab);
+            }
         }
+        // The other panes of a split waited with it.
+        self.sync_panes();
     }
 
     /// The window is ending: every view and the browser go now.
@@ -103,16 +106,18 @@ impl Shell {
         if self.popup_tick(now) {
             changed = true;
         }
+        // The split's other panes: one that waited for the extensions wakes now.
+        if self.front_in_split() {
+            self.sync_panes();
+        }
         if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked) {
             let waited = now.saturating_duration_since(at);
-            if waited >= Duration::from_millis(CAPTURE_TIMEOUT_MS)
-                && let Some(tab) = self.active().map(str::to_string)
-            {
+            if waited >= Duration::from_millis(CAPTURE_TIMEOUT_MS) && self.active().is_some() {
                 log::info!(
                     "the page's still did not come in {} ms: hidden without one",
                     waited.as_millis()
                 );
-                self.take_still(&tab, t, None);
+                self.stills_given_up(t);
                 changed = true;
             } else if waited >= Duration::from_millis(CAPTURE_LATE_MS) && !self.air.late {
                 // Late, not lost (PR 23): the page stays shown until it comes, never the bare page area.
@@ -249,7 +254,7 @@ impl Shell {
                 // after the tab was fronted and left again is old): the engine's answer counts.
                 if ok
                     && self.has_view(&tab)
-                    && self.active() != Some(tab.as_str())
+                    && !self.is_visible(&tab)
                     && self.sleeper.suspend_was_asked(&tab)
                 {
                     self.suspended.insert(tab);
@@ -394,7 +399,11 @@ impl Shell {
             WebEvent::Focus { tab, has: true } if self.active() == Some(tab.as_str()) => {
                 self.close_ext_popup("the page took the keys");
             }
-            WebEvent::Focus { .. } | WebEvent::FullScreen { .. } => {}
+            // A click in another pane of the split: that pane is the front tab now. Losing the keys (to the
+            // address bar, say) never changes the focused pane.
+            WebEvent::Focus { tab, has: true } if self.is_visible(&tab) => self.focus_pane(&tab),
+            WebEvent::Focus { .. } => {}
+            WebEvent::FullScreen { tab, on } => self.full_screen(&tab, on),
             e => return self.on_page_event(e),
         }
         Vec::new()

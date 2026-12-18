@@ -58,7 +58,7 @@ struct Want {
     at: (f32, f32),
     items: Vec<slint::SharedString>,
     /// The tab menu's: pinned, may sleep, kept awake.
-    flags: (bool, bool, bool),
+    flags: (bool, bool, bool, bool, bool),
 }
 
 /// Where the panel goes: at the point asked for, kept inside the window.
@@ -102,6 +102,8 @@ fn wanted(app: &AppWindow) -> Option<Want> {
                 app.get_menu_pinned(),
                 app.get_menu_can_sleep(),
                 app.get_menu_keep_awake(),
+                app.get_menu_can_split(),
+                app.get_menu_in_split(),
             ),
         });
     }
@@ -111,7 +113,7 @@ fn wanted(app: &AppWindow) -> Option<Want> {
             kind: Kind::Bookmark,
             at: (app.get_bookmark_menu_x(), app.get_bookmark_menu_y()),
             items: bookmarks,
-            flags: (false, false, false),
+            flags: (false, false, false, false, false),
         });
     }
     let tool = list(app.get_tool_menu_items());
@@ -119,7 +121,7 @@ fn wanted(app: &AppWindow) -> Option<Want> {
         kind: Kind::Tool,
         at: (app.get_tool_menu_x(), app.get_tool_menu_y()),
         items: tool,
-        flags: (false, false, false),
+        flags: (false, false, false, false, false),
     })
 }
 
@@ -250,6 +252,8 @@ impl Ctl {
         w.set_pinned(want.flags.0);
         w.set_can_sleep(want.flags.1);
         w.set_keep_awake(want.flags.2);
+        w.set_can_split(want.flags.3);
+        w.set_in_split(want.flags.4);
         w.set_items(slint::ModelRc::new(slint::VecModel::from(
             want.items.clone(),
         )));

@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::png_image::{self, Rgba};
+use crate::split_glue::StillSrc;
 use fb_win::layered;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
@@ -136,11 +137,6 @@ impl Ready {
         let pixels = StillPixels::from_rgba(w, h, img.pixels)?;
         Some(Ready { buffer, pixels })
     }
-
-    /// The PNG of at most `max_pixels` pixels, decoded and made ready.
-    pub fn decode(png: &[u8], max_pixels: u64) -> Option<Ready> {
-        Ready::of(png_image::decode_png(png, max_pixels)?)
-    }
 }
 
 /// A still as the window holds it (cheap to clone).
@@ -159,18 +155,18 @@ impl From<Ready> for Picture {
     }
 }
 
-/// Decodes the still `generation` (its PNG) on a thread of its own; `done` gets the generation and the still (None
+/// Decodes the still `generation` on a thread of its own; `done` gets the generation and the still (None
 /// when it could not be decoded) on that thread. False when the thread could not start (`done` is not called).
 pub fn spawn_decode(
     generation: u64,
-    png: Vec<u8>,
+    src: StillSrc,
     done: impl FnOnce(u64, Option<Ready>) + Send + 'static,
 ) -> bool {
     std::thread::Builder::new()
         .name("fb-still".into())
         .spawn(move || {
             let t0 = std::time::Instant::now();
-            let ready = Ready::decode(&png, png_image::STILL_MAX_PIXELS);
+            let ready = src.decode(png_image::STILL_MAX_PIXELS).and_then(Ready::of);
             log::debug!("the still decoded in {} ms", t0.elapsed().as_millis());
             done(generation, ready);
         })
@@ -334,7 +330,9 @@ pub(crate) fn view_shows(owner: isize, area: (i32, i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{COVER_MAX, HOLD_FRAMES, StillPixels, covers_most, spawn_decode, verdict};
+    use super::{
+        COVER_MAX, HOLD_FRAMES, StillPixels, StillSrc, covers_most, spawn_decode, verdict,
+    };
     use crate::png_image::{self, Rgba};
     use std::borrow::Cow;
     use std::time::Duration;
@@ -403,7 +401,7 @@ mod tests {
         })
         .expect("it encodes");
         let (tx, rx) = std::sync::mpsc::channel();
-        assert!(spawn_decode(7, png, move |g, ready| {
+        assert!(spawn_decode(7, StillSrc::One(png), move |g, ready| {
             let _ = tx.send((g, ready.map(|r| r.pixels.bgra)));
         }));
         let got = rx.recv_timeout(Duration::from_secs(10)).expect("an answer");

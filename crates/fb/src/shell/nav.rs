@@ -153,6 +153,10 @@ impl Shell {
     /// The page tab `id` becomes a web tab at `url`: a new tab takes its place (pinned as it was, in front when it
     /// was), and the page tab goes. It is not kept for Ctrl+Shift+T (it was the browser's page, not a site).
     fn page_tab_goes(&mut self, id: &str, url: &str) {
+        // In a split the new tab takes over the page tab's pane.
+        if self.tabs.split_of(id).is_some() {
+            return self.pane_tab_goes(id, url);
+        }
         let front = self.active() == Some(id);
         let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
         let at = self.tabs.index_of(id);
@@ -171,6 +175,25 @@ impl Shell {
         }
         if front {
             self.focus_when_ready = Some(new);
+        }
+    }
+
+    /// [`Shell::page_tab_goes`] for a page tab that is a pane: the new tab takes its box.
+    fn pane_tab_goes(&mut self, id: &str, url: &str) {
+        let front = self.active() == Some(id);
+        if self.menu.as_deref() == Some(id) {
+            self.close_menu();
+        }
+        let new = self.tabs.open(&Place::After(id.to_string()), false);
+        self.tabs.split_hand_over(id, &new);
+        self.app_tabs.forget(id);
+        self.tabs.close(id);
+        self.make_view(&new, url, front);
+        if front {
+            self.focus_when_ready = Some(new);
+            self.front_changed(None);
+        } else {
+            self.sync_panes();
         }
     }
 
@@ -201,10 +224,16 @@ impl Shell {
 
     /// What is saved now: the tabs in order, the tab in front, the sidebar and the closed tabs.
     pub fn session(&self) -> Session {
+        // Where each tab stands in the saved list, for the splits.
+        let mut saved: BTreeMap<&str, usize> = BTreeMap::new();
         let tabs = self
             .tabs
             .tabs()
             .iter()
+            .filter(|t| self.app_page_of(&t.id).is_some() || self.pages.contains_key(&t.id))
+            .inspect(|t| {
+                saved.insert(t.id.as_str(), saved.len());
+            })
             .filter_map(|t| {
                 if let Some(page) = self.app_page_of(&t.id) {
                     return Some(SavedTab {
@@ -250,6 +279,12 @@ impl Shell {
                 })
             })
             .collect();
+        let splits = self
+            .tabs
+            .splits()
+            .iter()
+            .filter_map(|s| s.filter_map(&mut |id: &String| saved.get(id.as_str()).copied()))
+            .collect();
         Session {
             tabs,
             active: self
@@ -258,6 +293,7 @@ impl Shell {
                 .unwrap_or(0),
             sidebar: self.sidebar,
             closed: self.closed.clone(),
+            splits,
         }
     }
 
@@ -306,6 +342,11 @@ impl Shell {
 
     /// The internal page open over the page area, if any.
     pub fn internal_page(&self) -> Option<InternalPage> {
+        // In a split several pages may be up: the focused pane's counts, and a web pane has none.
+        if self.front_in_split() {
+            let section = self.section_of(self.app_page_of(self.active()?)?);
+            return self.page_up(section).then_some(section);
+        }
         if self.lib.history_open() {
             Some(InternalPage::History)
         } else if self.downloads.is_open() {
@@ -342,7 +383,21 @@ impl Shell {
         if self.internal_page() == Some(page) {
             return;
         }
+        if AppPage::of(page) == AppPage::Settings {
+            self.last_section = page;
+        }
+        // A split keeps its other panes' pages up.
+        if self.front_in_split() {
+            self.typed_over_page = false;
+            self.sync_page_flags();
+            return;
+        }
         self.close_pages_quiet();
+        self.raise_page(page);
+    }
+
+    /// Raises the flag of the internal page `page`.
+    pub(super) fn raise_page(&mut self, page: InternalPage) {
         match page {
             InternalPage::History => self.lib.open_history(),
             InternalPage::Downloads => self.downloads.set_open(true),
@@ -351,8 +406,43 @@ impl Shell {
             InternalPage::Settings => self.settings_open = true,
             InternalPage::Setup => self.setup_open = true,
         }
-        if AppPage::of(page) == AppPage::Settings {
-            self.last_section = page;
+    }
+
+    /// Some internal page's flag is up: the window may be drawing it.
+    pub(super) fn any_page_up(&self) -> bool {
+        [
+            InternalPage::History,
+            InternalPage::Downloads,
+            InternalPage::Shield,
+            InternalPage::Extensions,
+            InternalPage::Settings,
+            InternalPage::Setup,
+        ]
+        .into_iter()
+        .any(|p| self.page_up(p))
+    }
+
+    /// The internal page `page`'s flag is up.
+    pub(super) fn page_up(&self, page: InternalPage) -> bool {
+        match page {
+            InternalPage::History => self.lib.history_open(),
+            InternalPage::Downloads => self.downloads.is_open(),
+            InternalPage::Shield => self.shield.is_open(),
+            InternalPage::Extensions => self.exts.is_open(),
+            InternalPage::Settings => self.settings_open,
+            InternalPage::Setup => self.setup_open,
+        }
+    }
+
+    /// Lowers the flag of the internal page `page`.
+    pub(super) fn lower_page(&mut self, page: InternalPage) {
+        match page {
+            InternalPage::History => self.lib.close_history(),
+            InternalPage::Downloads => self.downloads.set_open(false),
+            InternalPage::Shield => self.shield.set_open(false),
+            InternalPage::Extensions => self.exts.set_open(false),
+            InternalPage::Settings => self.settings_open = false,
+            InternalPage::Setup => self.setup_open = false,
         }
     }
 
@@ -443,7 +533,13 @@ impl Shell {
             // The new view starts awake and silent: the old one's sleep and sound go with it.
             self.audio.remove(id);
             self.woke_from_level_1(id);
+            self.shown.remove(id);
+            if self.full.as_deref() == Some(id) {
+                self.full = None;
+            }
             self.make_view(id, &url, front);
+            // A pane beside the focused one is shown again at its box.
+            self.sync_panes();
         } else {
             self.web.go(id, Nav::Reload);
         }

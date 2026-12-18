@@ -9,6 +9,16 @@
 //!  "sidebar":"expanded","closed":[{"url":"https://b/","title":"B","pinned":false,"index":1}]}
 //! ```
 //!
+//! Version 1 may hold `splits`, the split views, only when there are some:
+//!
+//! ```json
+//! "splits":[{"axis":"row","panes":[{"size":500000,"tab":0},{"size":500000,"tab":1}]}]
+//! ```
+//!
+//! A pane names its tab by the place in `tabs`, or holds its own `axis` and `panes`; `size` is its share of its
+//! row or column in millionths. A build from before reads the file and drops the key at its next save. Nothing in
+//! `splits` can make the file unusable: a bad part of it is left out (`read_splits`).
+//!
 //! A file with no `version` is version 0, the first draft: `tabs` was a list of plain addresses (or of
 //! objects with a `url` only) and `active` the place of the tab in front. It is read and migrated.
 //!
@@ -18,10 +28,13 @@
 //! whose top level is not shaped right is broken ([`parse_session`] says why); the store then keeps it aside.
 //! Whether an address may be opened at all is the app's rule (the engine's), checked when it restores.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 use crate::sidebar::SidebarMode;
+use crate::split::{Axis, MAX_PANES, Node, Part, WHOLE};
 
 /// The layout this build writes.
 pub const SESSION_VERSION: u64 = 1;
@@ -101,6 +114,8 @@ pub struct Session {
     pub sidebar: SidebarMode,
     /// Oldest first: Ctrl+Shift+T takes the last one.
     pub closed: Vec<ClosedTab>,
+    /// The split views, each tab named by its place in `tabs`.
+    pub splits: Vec<Node<usize>>,
 }
 
 /// A session read from a file, and the version the file had.
@@ -216,12 +231,15 @@ pub fn parse_session(raw: &str) -> Result<Loaded, String> {
     Ok(Loaded { session, version })
 }
 
+/// The tabs as kept, the place of the tab in front, and where in the file each kept tab stood.
+type ReadTabs = (Vec<SavedTab>, usize, Vec<usize>);
+
 /// The tab list and the place of the tab in front: bad entries dropped, pinned tabs first, at most
 /// [`MAX_TABS`] (the tab in front is kept through the cut). The tab in front follows its tab through the
 /// moves; when it was dropped, the first tab is.
-fn read_tabs(o: &Map<String, Value>) -> Result<(Vec<SavedTab>, usize), String> {
+fn read_tabs(o: &Map<String, Value>) -> Result<ReadTabs, String> {
     let list = match o.get("tabs") {
-        None | Some(Value::Null) => return Ok((Vec::new(), 0)),
+        None | Some(Value::Null) => return Ok((Vec::new(), 0, Vec::new())),
         Some(Value::Array(a)) => a,
         Some(_) => return Err("`tabs` is not a list".into()),
     };
@@ -249,12 +267,94 @@ fn read_tabs(o: &Map<String, Value>) -> Result<(Vec<SavedTab>, usize), String> {
     let active = want
         .and_then(|w| ordered.iter().position(|(i, _)| *i == w))
         .unwrap_or(0);
-    Ok((ordered.into_iter().map(|(_, t)| t).collect(), active))
+    let (places, tabs): (Vec<usize>, Vec<SavedTab>) = ordered.into_iter().unzip();
+    Ok((tabs, active, places))
+}
+
+/// One node of a saved split, its leaves still the file's places. None: not shaped right (or nested deeper than
+/// a split can be); the node is left out alone.
+fn split_node(v: &Value, depth: usize) -> Option<Node<usize>> {
+    let o = v.as_object()?;
+    if let Some(tab) = o.get("tab") {
+        return usize::try_from(tab.as_u64()?).ok().map(Node::Pane);
+    }
+    let axis = match o.get("axis")?.as_str()? {
+        "row" => Axis::Row,
+        "column" => Axis::Column,
+        _ => return None,
+    };
+    let panes = o.get("panes")?.as_array()?;
+    if depth >= MAX_PANES || panes.len() > MAX_PANES {
+        return None;
+    }
+    let equal = WHOLE / (panes.len() as u32).max(1);
+    let parts = panes
+        .iter()
+        .filter_map(|p| {
+            let size = p
+                .get("size")
+                .and_then(Value::as_u64)
+                .filter(|&n| n > 0)
+                .map_or(equal, |n| n.min(u64::from(WHOLE)) as u32);
+            split_node(p, depth + 1).map(|node| Part { size, node })
+        })
+        .collect();
+    Some(Node::Branch { axis, parts })
+}
+
+/// The saved splits over the tabs as kept (`places[i]` is where tab `i` stood in the file). A pane whose tab was
+/// dropped, is pinned, or is in an earlier pane is left out and its neighbours fill the space; a split left with
+/// one tab, or with more than [`MAX_PANES`], is dropped. Tabs that do not stand next to each other are kept: the
+/// app brings them together ([`crate::model::TabModel::adopt_split`]).
+fn read_splits(o: &Map<String, Value>, tabs: &[SavedTab], places: &[usize]) -> Vec<Node<usize>> {
+    let Some(list) = o.get("splits").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let at: BTreeMap<usize, usize> = places.iter().enumerate().map(|(i, &p)| (p, i)).collect();
+    let mut used: BTreeSet<usize> = BTreeSet::new();
+    let mut splits = Vec::new();
+    for raw in list.iter().filter_map(|v| split_node(v, 0)) {
+        if raw.leaves().len() > MAX_PANES {
+            continue;
+        }
+        let mut here = BTreeSet::new();
+        let kept = raw.filter_map(&mut |place: &usize| {
+            let i = *at.get(place)?;
+            (!tabs[i].pinned && !used.contains(&i) && here.insert(i)).then_some(i)
+        });
+        if let Some(tree @ Node::Branch { .. }) = kept {
+            used.append(&mut here);
+            splits.push(tree);
+        }
+    }
+    splits
+}
+
+/// A split's node as written.
+fn split_json(n: &Node<usize>) -> Value {
+    match n {
+        Node::Pane(tab) => json!({"tab": tab}),
+        Node::Branch { axis, parts } => {
+            let panes: Vec<Value> = parts
+                .iter()
+                .map(|p| {
+                    let mut v = split_json(&p.node);
+                    v["size"] = json!(p.size);
+                    v
+                })
+                .collect();
+            let axis = match axis {
+                Axis::Row => "row",
+                Axis::Column => "column",
+            };
+            json!({"axis": axis, "panes": panes})
+        }
+    }
 }
 
 /// Version 0: the tabs and the tab in front only.
 fn migrate_v0(o: &Map<String, Value>) -> Result<Session, String> {
-    let (tabs, active) = read_tabs(o)?;
+    let (tabs, active, _) = read_tabs(o)?;
     Ok(Session {
         tabs,
         active,
@@ -263,7 +363,8 @@ fn migrate_v0(o: &Map<String, Value>) -> Result<Session, String> {
 }
 
 fn read_v1(o: &Map<String, Value>) -> Result<Session, String> {
-    let (tabs, active) = read_tabs(o)?;
+    let (tabs, active, places) = read_tabs(o)?;
+    let splits = read_splits(o, &tabs, &places);
     let sidebar = match o.get("sidebar").and_then(Value::as_str) {
         Some("collapsed") => SidebarMode::Collapsed,
         _ => SidebarMode::Expanded,
@@ -281,6 +382,7 @@ fn read_v1(o: &Map<String, Value>) -> Result<Session, String> {
         active,
         sidebar,
         closed,
+        splits,
     })
 }
 
@@ -318,14 +420,17 @@ pub fn session_json(s: &Session) -> String {
             v
         })
         .collect();
-    json!({
+    let mut v = json!({
         "version": SESSION_VERSION,
         "tabs": s.tabs.iter().map(open_tab_json).collect::<Vec<_>>(),
         "active": s.active,
         "sidebar": s.sidebar.word(),
         "closed": closed,
-    })
-    .to_string()
+    });
+    if !s.splits.is_empty() {
+        v["splits"] = s.splits.iter().map(split_json).collect();
+    }
+    v.to_string()
 }
 
 /// Adds a closed tab to the list, keeping the newest [`MAX_CLOSED`].
@@ -362,6 +467,7 @@ mod tests {
                 tab: tab("https://c.example/", "C", false),
                 index: 2,
             }],
+            splits: Vec::new(),
         }
     }
 
@@ -474,6 +580,7 @@ mod tests {
                 active: 1,
                 sidebar: SidebarMode::Expanded,
                 closed: Vec::new(),
+                splits: Vec::new(),
             }
         );
         // Written again, it is the newest layout.
@@ -597,5 +704,138 @@ mod tests {
         let old =
             r#"{"version":1,"tabs":[{"url":"https://a/","title":"A","pinned":true}],"active":0}"#;
         assert!(!parse_session(old).unwrap().session.tabs[0].awake);
+    }
+
+    // ---- splits ----
+
+    fn pane(tab: usize) -> Node<usize> {
+        Node::Pane(tab)
+    }
+
+    fn branch(axis: Axis, parts: Vec<(u32, Node<usize>)>) -> Node<usize> {
+        Node::Branch {
+            axis,
+            parts: parts
+                .into_iter()
+                .map(|(size, node)| Part { size, node })
+                .collect(),
+        }
+    }
+
+    fn half(a: usize, b: usize) -> Node<usize> {
+        branch(Axis::Row, vec![(500_000, pane(a)), (500_000, pane(b))])
+    }
+
+    /// The splits read from a file of `n` plain tabs with `splits` as given.
+    fn splits_of(n: usize, splits: &str) -> Vec<Node<usize>> {
+        let tabs: Vec<Value> = (0..n).map(|i| json!(format!("https://t{i}/"))).collect();
+        let tabs = Value::from(tabs);
+        let raw = format!(r#"{{"version":1,"tabs":{tabs},"splits":{splits}}}"#);
+        let l = parse_session(&raw).unwrap();
+        assert_eq!(l.session.tabs.len(), n, "a bad split costs no tab");
+        for s in &l.session.splits {
+            crate::split::assert_in_form(s);
+        }
+        l.session.splits
+    }
+
+    /// A row of panes naming these places.
+    fn row(tabs: &[u64]) -> Value {
+        let panes: Vec<Value> = tabs.iter().map(|t| json!({"tab": t})).collect();
+        json!({"axis": "row", "panes": panes})
+    }
+
+    #[test]
+    fn splits_round_trip_and_without_them_the_key_is_left_out() {
+        let mut s = sample();
+        assert!(!session_json(&s).contains("splits"));
+        s.tabs.push(tab("https://d.example/", "D", false));
+        s.splits = vec![branch(
+            Axis::Row,
+            vec![
+                (300_000, pane(1)),
+                (
+                    700_000,
+                    branch(Axis::Column, vec![(1, pane(2)), (999_999, pane(3))]),
+                ),
+            ],
+        )];
+        let text = session_json(&s);
+        assert!(text.contains("\"version\":1"));
+        assert_eq!(parse_session(&text).unwrap().session, s);
+    }
+
+    #[test]
+    fn a_split_follows_its_tabs_when_the_list_is_reordered_or_cut() {
+        // The bad entry goes and the pinned tab moves to the front: places 0 and 3 are now 1 and 2.
+        let raw = r#"{"version":1,"tabs":["https://a/",5,{"url":"https://p/","pinned":true},"https://b/"],
+            "splits":[{"axis":"row","panes":[{"tab":0},{"tab":3}]}]}"#;
+        assert_eq!(parse_session(raw).unwrap().session.splits, [half(1, 2)]);
+        // A dropped or pinned tab leaves the split; its neighbours fill the space.
+        let raw = r#"{"version":1,"tabs":["https://a/",5,{"url":"https://p/","pinned":true},"https://b/"],
+            "splits":[{"axis":"row","panes":[{"tab":0},{"tab":1},{"tab":2},{"tab":3}]}]}"#;
+        assert_eq!(parse_session(raw).unwrap().session.splits, [half(1, 2)]);
+        // Past the cap: the tab is not kept, so its split is down to one and goes.
+        let tabs: Vec<Value> = (0..MAX_TABS + 5)
+            .map(|i| json!(format!("https://t{i}/")))
+            .collect();
+        let raw = json!({"version": 1, "tabs": tabs, "splits": [row(&[0, MAX_TABS as u64 + 1])]});
+        let s = parse_session(&raw.to_string()).unwrap().session;
+        assert!(s.splits.is_empty());
+    }
+
+    #[test]
+    fn a_bad_split_is_left_out_and_never_costs_the_file() {
+        for bad in [
+            "7",
+            "\"row\"",
+            "null",
+            "{}",
+            "[]",
+            "[7,null,{}]",
+            r#"[{"tab":0}]"#,
+            r#"[{"axis":"diagonal","panes":[{"tab":0},{"tab":1}]}]"#,
+            r#"[{"axis":"row","panes":{"tab":0}}]"#,
+            r#"[{"axis":"row","panes":[]}]"#,
+            r#"[{"axis":"row","panes":[{"tab":0}]}]"#,
+            r#"[{"axis":"row","panes":[{"tab":0},{"tab":0}]}]"#,
+            r#"[{"axis":"row","panes":[{"tab":0},{"tab":99}]}]"#,
+            r#"[{"axis":"row","panes":[{"tab":0},{"tab":-1}]}]"#,
+            r#"[{"axis":"row","panes":[{"tab":0},{"tab":"1"}]}]"#,
+        ] {
+            assert!(splits_of(3, bad).is_empty(), "{bad}");
+        }
+        // More than four panes, flat or nested.
+        assert!(splits_of(6, &json!([row(&[0, 1, 2, 3, 4])]).to_string()).is_empty());
+        let nested = json!([{"axis": "column", "panes": [row(&[0, 1, 2]), row(&[3, 4])]}]);
+        assert!(splits_of(6, &nested.to_string()).is_empty());
+        // Far too deep.
+        let mut deep = json!({"tab": 1});
+        for _ in 0..50 {
+            deep = json!({"axis": "row", "panes": [{"tab": 0}, deep]});
+        }
+        assert!(splits_of(3, &json!([deep]).to_string()).is_empty());
+        // A tab is in one split only; a dropped split takes no tab with it.
+        let many = json!([row(&[0, 9]), row(&[0, 1]), row(&[1, 2]), row(&[2, 3])]);
+        assert_eq!(splits_of(4, &many.to_string()), [half(0, 1), half(2, 3)]);
+        // A size that is missing, zero or not a number is an equal share; the sizes are scaled to the whole.
+        for sizes in [
+            r#"[{"axis":"row","panes":[{"tab":0},{"tab":1}]}]"#,
+            r#"[{"axis":"row","panes":[{"tab":0,"size":0},{"tab":1,"size":"big"}]}]"#,
+            r#"[{"axis":"row","panes":[{"tab":0,"size":7},{"tab":1,"size":7}]}]"#,
+        ] {
+            assert_eq!(splits_of(2, sizes), [half(0, 1)], "{sizes}");
+        }
+        let huge = r#"[{"axis":"row","panes":[{"tab":0,"size":18446744073709551615},{"tab":1,"size":1}]}]"#;
+        assert_eq!(splits_of(2, huge).len(), 1);
+        // A row inside a row is flattened.
+        let same = json!([{"axis": "row", "panes": [row(&[0, 1]), {"tab": 2}]}]);
+        assert_eq!(splits_of(3, &same.to_string())[0].leaves(), [&0, &1, &2]);
+    }
+
+    #[test]
+    fn an_old_layout_has_no_splits() {
+        let raw = r#"{"tabs":["https://a/","https://b/"],"splits":[{"axis":"row","panes":[{"tab":0},{"tab":1}]}]}"#;
+        assert!(parse_session(raw).unwrap().session.splits.is_empty());
     }
 }
