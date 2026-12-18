@@ -258,6 +258,8 @@ impl Shell {
                 .unwrap_or(0),
             sidebar: self.sidebar,
             closed: self.closed.clone(),
+            // No split can be made yet: the menu and the views come with split view's window half.
+            splits: Vec::new(),
         }
     }
 

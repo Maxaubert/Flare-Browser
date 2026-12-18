@@ -6,7 +6,7 @@
 //!   engine's `TrySuspend`; the engine keeps the page, its scripts and timers stop).
 //! - Level 2 (discard): after [`SleepConfig::discard_after`] its view is closed. Only the address, title, icon and
 //!   scroll position are kept; a click loads it again.
-//! - Never: the front tab, a tab that plays audio, one with a download under way, one the person keeps awake, a
+//! - Never: the front tab, a tab shown in another pane of its split, a tab that plays audio, one with a download under way, one the person keeps awake, a
 //!   pinned one when [`SleepConfig::pinned_awake`] is on, and one the app says is busy (no view yet, loading, or
 //!   held for the extensions). While one of these holds, the idle clock does not run: it starts again from zero
 //!   when the reason ends, so a tab that played music for an hour does not sleep the moment the music stops.
@@ -76,6 +76,7 @@ impl Level {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Guard {
     Front,
+    Shown,
     Audio,
     Download,
     KeepAwake,
@@ -87,6 +88,7 @@ impl Guard {
     pub fn word(self) -> &'static str {
         match self {
             Guard::Front => "front",
+            Guard::Shown => "shown",
             Guard::Audio => "audio",
             Guard::Download => "download",
             Guard::KeepAwake => "keep-awake",
@@ -100,6 +102,8 @@ impl Guard {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TabFacts {
     pub front: bool,
+    /// Shown in a pane beside the front tab (split view): a visible page never sleeps.
+    pub shown: bool,
     pub audio: bool,
     pub downloading: bool,
     pub keep_awake: bool,
@@ -121,6 +125,8 @@ pub enum Step {
 pub fn guard(cfg: &SleepConfig, f: &TabFacts) -> Option<Guard> {
     if f.front {
         Some(Guard::Front)
+    } else if f.shown {
+        Some(Guard::Shown)
     } else if f.audio {
         Some(Guard::Audio)
     } else if f.downloading {
@@ -301,6 +307,13 @@ mod tests {
                     ..behind()
                 },
                 Guard::Front,
+            ),
+            (
+                TabFacts {
+                    shown: true,
+                    ..behind()
+                },
+                Guard::Shown,
             ),
             (
                 TabFacts {

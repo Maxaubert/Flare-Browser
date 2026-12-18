@@ -71,6 +71,7 @@ impl Shell {
         let page = self.pages.get(id)?;
         Some(TabFacts {
             front: self.active() == Some(id),
+            shown: self.tabs.in_front_split(id),
             audio: self.audio.contains(id),
             downloading: self.downloading(id),
             keep_awake: self.keep_awake.contains(id),

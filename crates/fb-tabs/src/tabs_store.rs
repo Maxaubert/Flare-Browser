@@ -268,6 +268,36 @@ mod tests {
         assert!(!s.is_read_only());
     }
 
+    #[test]
+    fn splits_are_saved_and_a_bad_one_does_not_set_the_file_aside() {
+        use crate::split::{Axis, Node, Part, WHOLE};
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        let mut session = one("https://a/");
+        session.tabs.push(session.tabs[0].clone());
+        session.splits = vec![Node::Branch {
+            axis: Axis::Row,
+            parts: [0, 1]
+                .map(|i| Part {
+                    size: WHOLE / 2,
+                    node: Node::Pane(i),
+                })
+                .into(),
+        }];
+        let s = store(d.path());
+        s.save(&session);
+        s.flush();
+        assert_eq!(store(d.path()).load(), session);
+        assert!(!d.path().join("session.json.v1").exists());
+        std::fs::write(
+            &f,
+            r#"{"version":1,"tabs":["https://a/"],"splits":{"x":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(store(d.path()).load().tabs.len(), 1);
+        assert!(!d.path().join("session.json.bad").exists());
+    }
+
     // Windows-only: the lock is a share_mode(0) handle; Unix has no mandatory locks.
     #[cfg(windows)]
     #[test]

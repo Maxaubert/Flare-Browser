@@ -2,6 +2,7 @@
 //! `flare-tabs/src/model.rs`, with no agents, remote tabs or settings tab). One object the UI thread owns;
 //! the shell calls it. Ids are `t1`, `t2`, ... in the order tabs were made.
 
+use crate::split::{Limits, MAX_PANES, Node, Rect, Refusal, Spot};
 use crate::tab_mru::{Walk, start_walk, step_walk, sync_mru, touch_mru, walk_holds, walk_target};
 use crate::tabs::{self, PageTab, Place, TabState};
 
@@ -20,6 +21,9 @@ pub struct TabModel {
     mru: Vec<String>,
     walk: Option<Walk>,
     seq: u64,
+    /// The split views. Each has 2 to [`MAX_PANES`] tabs; a tab is in one at most, is never pinned, and the
+    /// tabs of one split stand next to each other in the list.
+    splits: Vec<Node<String>>,
 }
 
 impl TabModel {
@@ -84,12 +88,27 @@ impl TabModel {
     /// Opens a tab at `place`; `front` puts it in front. The answer is its id.
     pub fn open(&mut self, place: &Place, front: bool) -> String {
         let id = self.new_id();
-        self.state = tabs::add_tab(&self.state, &id, place, front);
+        // A tab opened beside a member of a split goes after the whole group.
+        let after_group = match place {
+            Place::After(opener) => self
+                .split_at(opener)
+                .and_then(|k| self.group(k))
+                .and_then(|(_, end)| self.state.tabs.get(end - 1))
+                .map(|t| Place::After(t.id.clone())),
+            Place::End => None,
+        };
+        self.state = tabs::add_tab(
+            &self.state,
+            &id,
+            after_group.as_ref().unwrap_or(place),
+            front,
+        );
         self.after_change();
         id
     }
 
-    /// Closes a tab. None when it is unknown. Closing the tab in front hands over to the tab used last before it
+    /// Closes a tab. None when it is unknown. A pane of a split in front hands over to the pane used last (the
+    /// split ends when one tab is left). Else closing the tab in front hands over to the tab used last before it
     /// (pick 9.4E-mru, as Firefox does); with none used before (a restore that has not settled), the right
     /// neighbour, else the left (`tabs::close_tab`).
     pub fn close(&mut self, id: &str) -> Option<Closed> {
@@ -103,6 +122,16 @@ impl TabModel {
                     .cloned()
             })
             .flatten();
+        // The front stays in the split: the other pane used last, else the first one.
+        let used_last = match self.split_of(id) {
+            Some(tree) if before.as_deref() == Some(id) => {
+                let other = |t: &&String| t.as_str() != id && tree.contains(t);
+                let first = tree.leaves().into_iter().find(other);
+                self.mru.iter().find(other).or(first).cloned()
+            }
+            _ => used_last,
+        };
+        self.leave_split(id);
         self.state = tabs::close_tab(&self.state, id);
         if let Some(next) = used_last {
             self.state = tabs::pick_tab(&self.state, &next);
@@ -183,15 +212,263 @@ impl TabModel {
         true
     }
 
-    /// Moves a tab in front of the slot `to` (in the list as it is now), inside its group.
+    /// Moves a tab in front of the slot `to` (in the list as it is now), inside its group. A tab of a split moved
+    /// within the split's rows changes the order only; moved out of them, it leaves the split. A tab from outside
+    /// cannot land between the tabs of a split: it goes to the nearer end of the group.
     pub fn reorder(&mut self, id: &str, to: usize) {
+        let mut to = to;
+        let own = self.split_at(id).and_then(|k| self.group(k));
+        if !own.is_some_and(|(start, end)| (start..=end).contains(&to)) {
+            self.leave_split(id);
+            for k in 0..self.splits.len() {
+                if let Some((start, end)) = self.group(k)
+                    && start < to
+                    && to < end
+                {
+                    to = if to - start <= end - to { start } else { end };
+                }
+            }
+        }
         self.state.tabs = tabs::reorder_tabs(&self.state.tabs, id, to);
         self.after_change();
     }
 
+    /// Pins or unpins a tab. A pinned tab leaves its split.
     pub fn set_pinned(&mut self, id: &str, pinned: bool) {
+        if pinned {
+            self.leave_split(id);
+        }
         self.state = tabs::set_pinned(&self.state, id, pinned);
         self.after_change();
+    }
+
+    // ---- split view ----
+
+    /// The split views, each a tree of tab ids.
+    pub fn splits(&self) -> &[Node<String>] {
+        &self.splits
+    }
+
+    /// The split the tab `id` is in.
+    pub fn split_of(&self, id: &str) -> Option<&Node<String>> {
+        self.split_at(id).map(|k| &self.splits[k])
+    }
+
+    fn split_at(&self, id: &str) -> Option<usize> {
+        let id = id.to_string();
+        self.splits.iter().position(|s| s.contains(&id))
+    }
+
+    /// The tab `id` is shown as a pane: it is in the same split as the tab in front (the front tab of a split
+    /// too). False for a tab shown alone.
+    pub fn in_front_split(&self, id: &str) -> bool {
+        let id = id.to_string();
+        self.active()
+            .and_then(|a| self.split_of(a))
+            .is_some_and(|s| s.contains(&id))
+    }
+
+    /// The places in the list the split `k` covers: the first and one past the last.
+    fn group(&self, k: usize) -> Option<(usize, usize)> {
+        let at: Vec<usize> = self
+            .splits
+            .get(k)?
+            .leaves()
+            .into_iter()
+            .filter_map(|t| self.index_of(t))
+            .collect();
+        Some((*at.iter().min()?, at.iter().max()? + 1))
+    }
+
+    /// Takes `id` out of its split, if it is in one. Its place in the list is not changed.
+    fn leave_split(&mut self, id: &str) {
+        let Some(k) = self.split_at(id) else {
+            return;
+        };
+        match self.splits[k].without(&id.to_string()) {
+            Some(rest @ Node::Branch { .. }) => self.splits[k] = rest,
+            _ => {
+                self.splits.remove(k);
+            }
+        }
+    }
+
+    /// Moves `id` in the list to the place `at` gives, counted in the list without it.
+    fn move_row(&mut self, id: &str, at: impl FnOnce(&Self) -> Option<usize>) {
+        let Some(from) = self.index_of(id) else {
+            return;
+        };
+        let row = self.state.tabs.remove(from);
+        let at = at(self).unwrap_or(from).min(self.state.tabs.len());
+        self.state.tabs.insert(at, row);
+    }
+
+    /// Puts the tab `added` at `spot` of the pane `target`, making a split when `target` is shown alone. `added`
+    /// leaves any other split; in the target's own split it moves. Its row goes beside the target's (before it for
+    /// left and top), or to that end of the group for an edge of the layout. The tab in front is not changed. On a
+    /// refusal nothing changes.
+    pub fn split_add(
+        &mut self,
+        target: &str,
+        added: &str,
+        spot: Spot,
+        area: Rect,
+        limits: Limits,
+    ) -> Result<(), Refusal> {
+        let (Some(a), Some(b)) = (self.get(target), self.get(added)) else {
+            return Err(Refusal::Unknown);
+        };
+        if a.pinned || b.pinned {
+            return Err(Refusal::Pinned);
+        }
+        let (target_id, added_id) = (target.to_string(), added.to_string());
+        let alone = Node::Pane(target_id.clone());
+        let next = self
+            .split_of(target)
+            .unwrap_or(&alone)
+            .joined(&target_id, &added_id, spot, area, limits)?;
+        let others: Vec<String> = next
+            .leaves()
+            .into_iter()
+            .filter(|t| t.as_str() != added)
+            .cloned()
+            .collect();
+        // A tab that moves within the target's split has its tree replaced whole (with `added` as its own
+        // target, on an edge, the split could not be found again after leaving it).
+        let same = self
+            .split_at(target)
+            .filter(|&k| self.splits[k].contains(&added_id));
+        let k = same.or_else(|| {
+            self.leave_split(added);
+            self.split_at(target)
+        });
+        match k {
+            Some(k) => self.splits[k] = next,
+            None => self.splits.push(next),
+        }
+        self.move_row(added, |m| {
+            let rows = others.iter().filter_map(|t| m.index_of(t));
+            match spot {
+                Spot::Beside(side) => m.index_of(target).map(|i| i + usize::from(!side.before())),
+                Spot::Edge(side) if side.before() => rows.min(),
+                Spot::Edge(_) => rows.max().map(|i| i + 1),
+            }
+        });
+        self.after_change();
+        Ok(())
+    }
+
+    /// Puts the tab `added` into the pane of `target`, which leaves the split and moves to just after the group.
+    /// For a split that cannot take one more pane. `target` must be in a split.
+    pub fn split_replace(&mut self, target: &str, added: &str) -> Result<(), Refusal> {
+        let (Some(a), Some(b)) = (self.get(target), self.get(added)) else {
+            return Err(Refusal::Unknown);
+        };
+        if a.pinned || b.pinned {
+            return Err(Refusal::Pinned);
+        }
+        if target == added {
+            return Err(Refusal::Same);
+        }
+        if self.split_at(target).is_none() {
+            return Err(Refusal::Unknown);
+        }
+        self.leave_split(added);
+        // Both were in one split of two: what is left is `added` alone, and no split.
+        let mut rows = vec![added.to_string()];
+        if let Some(k) = self.split_at(target) {
+            self.splits[k].replace(&target.to_string(), &added.to_string());
+            rows = self.splits[k].leaves().into_iter().cloned().collect();
+        }
+        self.move_row(added, |m| m.index_of(target));
+        self.move_after(target, &rows);
+        self.after_change();
+        Ok(())
+    }
+
+    /// Moves `id` to just after the last of `rows`.
+    fn move_after(&mut self, id: &str, rows: &[String]) {
+        self.move_row(id, |m| {
+            rows.iter()
+                .filter_map(|t| m.index_of(t))
+                .max()
+                .map(|i| i + 1)
+        });
+    }
+
+    /// "Remove from split": the tab leaves and moves to just after the group. False when it is in no split.
+    pub fn split_remove(&mut self, id: &str) -> bool {
+        let Some(tree) = self.split_of(id) else {
+            return false;
+        };
+        let rest: Vec<String> = tree
+            .leaves()
+            .into_iter()
+            .filter(|t| t.as_str() != id)
+            .cloned()
+            .collect();
+        self.leave_split(id);
+        self.move_after(id, &rest);
+        self.after_change();
+        true
+    }
+
+    /// "Separate all": the split of `id` ends and its tabs stay as they stand. False when it is in no split.
+    pub fn split_dissolve(&mut self, id: &str) -> bool {
+        let found = self.split_at(id);
+        if let Some(k) = found {
+            self.splits.remove(k);
+        }
+        found.is_some()
+    }
+
+    /// Drags a gap of the split `id` is in ([`Node::resize`]).
+    pub fn split_resize(
+        &mut self,
+        id: &str,
+        path: &[usize],
+        index: usize,
+        delta: i32,
+        area: Rect,
+        limits: Limits,
+    ) -> bool {
+        self.split_at(id)
+            .is_some_and(|k| self.splits[k].resize(path, index, delta, area, limits))
+    }
+
+    /// Equal sizes for one row or column of the split `id` is in ([`Node::equalize`]).
+    pub fn split_equalize(&mut self, id: &str, path: &[usize], area: Rect, limits: Limits) -> bool {
+        self.split_at(id)
+            .is_some_and(|k| self.splits[k].equalize(path, area, limits))
+    }
+
+    /// Brings back a saved split, its leaves already renamed to tab ids. Unknown, pinned and already split tabs
+    /// are left out; the rest are brought together at the first one's place, in list order. False (and nothing
+    /// done) when fewer than two are left or there are more than [`MAX_PANES`].
+    pub fn adopt_split(&mut self, tree: &Node<String>) -> bool {
+        let mut seen: Vec<String> = Vec::new();
+        let kept = tree.filter_map(&mut |id: &String| {
+            let ok = self.get(id).is_some_and(|t| !t.pinned)
+                && self.split_at(id).is_none()
+                && !seen.contains(id);
+            if ok {
+                seen.push(id.clone());
+            }
+            ok.then(|| id.clone())
+        });
+        let Some(kept) = kept else {
+            return false;
+        };
+        if !(2..=MAX_PANES).contains(&seen.len()) {
+            return false;
+        }
+        seen.sort_by_key(|id| self.index_of(id));
+        for i in 1..seen.len() {
+            self.move_after(&seen[i], &seen[i - 1..i]);
+        }
+        self.splits.push(kept);
+        self.after_change();
+        true
     }
 
     /// After every change: a walk that no longer matches the list ends, and outside a walk the tab in front
@@ -216,6 +493,7 @@ impl TabModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::split::Side;
 
     fn three() -> (TabModel, [String; 3]) {
         let mut m = TabModel::new();
@@ -365,5 +643,300 @@ mod tests {
         assert_eq!(m.ids(), [b.as_str(), a.as_str(), c.as_str()]);
         m.set_pinned(&b, false);
         assert_eq!(m.pinned_count(), 0);
+    }
+
+    // ---- split view ----
+
+    const AREA: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 1600,
+        h: 1000,
+    };
+
+    fn n<const N: usize>() -> (TabModel, [String; N]) {
+        let mut m = TabModel::new();
+        let ids = std::array::from_fn(|_| m.open(&Place::End, true));
+        (m, ids)
+    }
+
+    fn add(m: &mut TabModel, target: &str, added: &str, spot: Spot) -> Result<(), Refusal> {
+        let r = m.split_add(target, added, spot, AREA, Limits::default());
+        check(m);
+        r
+    }
+
+    fn right(m: &mut TabModel, target: &str, added: &str) {
+        add(m, target, added, Spot::Beside(Side::Right)).unwrap();
+    }
+
+    /// The model's rules for splits, after any change.
+    fn check(m: &TabModel) {
+        let mut seen: Vec<String> = Vec::new();
+        for (k, s) in m.splits.iter().enumerate() {
+            crate::split::assert_in_form(s);
+            let leaves = s.leaves();
+            assert!((2..=MAX_PANES).contains(&leaves.len()), "{s:?}");
+            for t in &leaves {
+                assert!(!seen.contains(*t), "{t} in two places");
+                seen.push((*t).clone());
+                assert!(!m.get(t).expect("a pane of a closed tab").pinned);
+            }
+            let (start, end) = m.group(k).unwrap();
+            assert_eq!(end - start, leaves.len(), "apart: {:?}", m.ids());
+        }
+    }
+
+    #[test]
+    fn a_split_brings_its_tabs_together() {
+        let (mut m, [a, b, c, d]) = n::<4>();
+        m.pick(&a);
+        right(&mut m, &a, &d);
+        assert_eq!(m.ids(), [a.as_str(), d.as_str(), b.as_str(), c.as_str()]);
+        assert_eq!(m.active(), Some(a.as_str()));
+        add(&mut m, &a, &c, Spot::Beside(Side::Left)).unwrap();
+        assert_eq!(m.ids(), [c.as_str(), a.as_str(), d.as_str(), b.as_str()]);
+        add(&mut m, &a, &b, Spot::Edge(Side::Top)).unwrap();
+        assert_eq!(m.ids(), [b.as_str(), c.as_str(), a.as_str(), d.as_str()]);
+        assert!(m.in_front_split(&a) && m.in_front_split(&b));
+        let e = m.open(&Place::End, false);
+        assert_eq!(
+            add(&mut m, &a, &e, Spot::Beside(Side::Left)),
+            Err(Refusal::Full)
+        );
+        assert_eq!(m.index_of(&e), Some(4));
+        assert!(!m.in_front_split(&e));
+        // Another tab in front: no pane is shown.
+        m.pick(&e);
+        assert!(!m.in_front_split(&a));
+    }
+
+    #[test]
+    fn a_member_moves_to_an_edge_of_its_own_split() {
+        let (mut m, [a, b, c]) = n::<3>();
+        right(&mut m, &a, &b);
+        right(&mut m, &b, &c);
+        add(&mut m, &a, &a, Spot::Edge(Side::Right)).unwrap();
+        assert_eq!(m.splits().len(), 1);
+        assert_eq!(m.split_of(&a).unwrap().leaves(), [&b, &c, &a]);
+        assert_eq!(m.ids(), [&b, &c, &a].map(String::clone));
+    }
+
+    #[test]
+    fn a_tab_from_another_split_leaves_it() {
+        let (mut m, [a, b, c, d]) = n::<4>();
+        right(&mut m, &a, &b);
+        right(&mut m, &c, &d);
+        assert_eq!(m.splits().len(), 2);
+        right(&mut m, &a, &c);
+        assert_eq!(m.splits().len(), 1);
+        assert!(m.split_of(&d).is_none());
+        assert_eq!(m.ids(), [a.as_str(), c.as_str(), b.as_str(), d.as_str()]);
+    }
+
+    #[test]
+    fn pinned_and_unknown_tabs_are_refused_and_pinning_leaves_the_split() {
+        let (mut m, [a, b, c]) = n::<3>();
+        m.set_pinned(&c, true);
+        let edge = Spot::Edge(Side::Left);
+        assert_eq!(add(&mut m, &a, &c, edge), Err(Refusal::Pinned));
+        assert_eq!(add(&mut m, &c, &a, edge), Err(Refusal::Pinned));
+        assert_eq!(add(&mut m, &a, "t99", edge), Err(Refusal::Unknown));
+        assert_eq!(
+            add(&mut m, &a, &a, Spot::Beside(Side::Left)),
+            Err(Refusal::Same)
+        );
+        right(&mut m, &a, &b);
+        m.set_pinned(&b, true);
+        check(&m);
+        assert!(m.splits().is_empty());
+        assert_eq!(m.ids(), [c.as_str(), b.as_str(), a.as_str()]);
+    }
+
+    #[test]
+    fn closing_a_pane_keeps_the_front_in_the_split() {
+        let (mut m, [a, b, c, d]) = n::<4>();
+        right(&mut m, &a, &b);
+        right(&mut m, &b, &c);
+        // Used last: c, then d (outside the split), then b.
+        for t in [&a, &b, &d, &c] {
+            m.pick(t);
+        }
+        assert_eq!(m.close(&c).unwrap().front.as_deref(), Some(b.as_str()));
+        check(&m);
+        assert_eq!(m.split_of(&a).unwrap().leaves(), [&a, &b]);
+        // The last pane but one closes: the split ends, the other pane is in front.
+        assert_eq!(m.close(&b).unwrap().front.as_deref(), Some(a.as_str()));
+        assert!(m.splits().is_empty());
+        // A pane closed from behind leaves the front alone.
+        right(&mut m, &a, &d);
+        let e = m.open(&Place::End, true);
+        assert!(!m.close(&a).unwrap().front_changed);
+        assert!(m.splits().is_empty());
+        assert_eq!(m.active(), Some(e.as_str()));
+    }
+
+    #[test]
+    fn a_new_tab_goes_after_the_group() {
+        let (mut m, [a, b, c]) = n::<3>();
+        right(&mut m, &a, &b);
+        let x = m.open(&Place::After(a.clone()), false);
+        check(&m);
+        assert_eq!(m.ids(), [a.as_str(), b.as_str(), x.as_str(), c.as_str()]);
+    }
+
+    #[test]
+    fn moving_rows_keeps_a_group_together() {
+        let (mut m, [a, b, c, d, e]) = n::<5>();
+        right(&mut m, &b, &c);
+        right(&mut m, &c, &d);
+        let start = [&a, &b, &c, &d, &e].map(String::clone);
+        assert_eq!(m.ids(), start);
+        // From outside: never between the members, the nearer end instead.
+        m.reorder(&a, 2);
+        check(&m);
+        assert_eq!(m.ids(), start);
+        m.reorder(&a, 3);
+        check(&m);
+        assert_eq!(m.ids(), [&b, &c, &d, &a, &e].map(String::clone));
+        m.reorder(&e, 1);
+        check(&m);
+        assert_eq!(m.ids()[0], e);
+        // Inside the group's rows (its end too): the order only.
+        m.reorder(&b, 4);
+        check(&m);
+        assert_eq!(m.ids(), [&e, &c, &d, &b, &a].map(String::clone));
+        assert_eq!(m.split_of(&b).unwrap().leaves().len(), 3);
+        // Past them: the tab leaves the split.
+        m.reorder(&c, 5);
+        check(&m);
+        assert!(m.split_of(&c).is_none());
+        assert_eq!(m.ids().last(), Some(&c));
+        m.reorder(&b, 0);
+        check(&m);
+        assert!(m.splits().is_empty());
+        assert_eq!(m.ids()[0], b);
+    }
+
+    #[test]
+    fn remove_replace_and_separate() {
+        let (mut m, [a, b, c, d]) = n::<4>();
+        right(&mut m, &a, &b);
+        right(&mut m, &b, &c);
+        assert!(m.split_remove(&a));
+        check(&m);
+        assert_eq!(m.ids(), [&b, &c, &a, &d].map(String::clone));
+        assert!(!m.split_remove(&a));
+        // Replace: the new tab takes the pane, the old one goes after the group.
+        m.split_replace(&b, &d).unwrap();
+        check(&m);
+        assert_eq!(m.split_of(&d).unwrap().leaves(), [&d, &c]);
+        assert_eq!(m.ids(), [&d, &c, &b, &a].map(String::clone));
+        assert_eq!(m.split_replace(&b, &a), Err(Refusal::Unknown));
+        assert_eq!(m.split_replace(&d, &d), Err(Refusal::Same));
+        // One pane onto the other of two: the split ends.
+        m.split_replace(&d, &c).unwrap();
+        check(&m);
+        assert!(m.splits().is_empty());
+        assert_eq!(m.ids(), [&c, &d, &b, &a].map(String::clone));
+        right(&mut m, &c, &d);
+        let order = m.ids();
+        assert!(m.split_dissolve(&d));
+        assert!(!m.split_dissolve(&d));
+        assert!(m.splits().is_empty());
+        assert_eq!(m.ids(), order);
+    }
+
+    #[test]
+    fn a_gap_of_a_tabs_split_is_resized() {
+        let (mut m, [a, b]) = n::<2>();
+        assert!(!m.split_resize(&a, &[], 0, 10, AREA, Limits::default()));
+        right(&mut m, &a, &b);
+        assert!(m.split_resize(&b, &[], 0, 10, AREA, Limits::default()));
+        check(&m);
+        assert!(m.split_equalize(&a, &[], AREA, Limits::default()));
+        check(&m);
+    }
+
+    #[test]
+    fn a_saved_split_is_adopted_and_its_tabs_brought_together() {
+        let (mut m, [a, b, c, d]) = n::<4>();
+        m.set_pinned(&d, true);
+        let row = |ids: &[&String]| Node::Branch {
+            axis: crate::split::Axis::Row,
+            parts: ids
+                .iter()
+                .map(|i| crate::split::Part {
+                    size: 1,
+                    node: Node::Pane((*i).clone()),
+                })
+                .collect(),
+        };
+        assert!(!m.adopt_split(&row(&[&a, &d])));
+        assert!(!m.adopt_split(&row(&[&a, &a])));
+        assert!(m.adopt_split(&row(&[&c, &d, &a])));
+        check(&m);
+        assert_eq!(m.ids(), [&d, &a, &c, &b].map(String::clone));
+        // A tab already split is left out.
+        assert!(!m.adopt_split(&row(&[&a, &b])));
+    }
+
+    #[test]
+    fn many_tab_changes_keep_the_splits_in_order() {
+        let mut m = TabModel::new();
+        m.open(&Place::End, true);
+        let mut seed = 11u64;
+        let mut roll = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) as usize % n.max(1)
+        };
+        let sides = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+        let mut most = 0;
+        for _ in 0..5000 {
+            let ids = m.ids();
+            let a = ids[roll(ids.len())].clone();
+            let b = ids[roll(ids.len())].clone();
+            let side = sides[roll(4)];
+            match roll(10) {
+                0 if ids.len() < 9 => {
+                    m.open(&Place::After(a), roll(2) == 0);
+                }
+                1 if ids.len() > 3 => {
+                    m.close(&a);
+                }
+                2 => m.reorder(&a, roll(ids.len() + 1)),
+                3 => {
+                    let pinned = m.get(&a).unwrap().pinned;
+                    m.set_pinned(&a, !pinned);
+                }
+                4 | 5 => {
+                    let spot = if roll(2) == 0 {
+                        Spot::Beside(side)
+                    } else {
+                        Spot::Edge(side)
+                    };
+                    let _ = m.split_add(&a, &b, spot, AREA, Limits::default());
+                }
+                6 => {
+                    let _ = m.split_replace(&a, &b);
+                }
+                7 => {
+                    m.split_remove(&a);
+                }
+                8 => {
+                    m.pick(&a);
+                }
+                _ => {
+                    m.step(1);
+                }
+            }
+            check(&m);
+            most = m
+                .splits()
+                .iter()
+                .map(|s| s.leaves().len())
+                .fold(most, usize::max);
+        }
+        assert_eq!(most, MAX_PANES, "the walk reached a full split");
     }
 }
