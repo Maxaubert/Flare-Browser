@@ -408,6 +408,20 @@ impl Shell {
         }
     }
 
+    /// Some internal page's flag is up: the window may be drawing it.
+    pub(super) fn any_page_up(&self) -> bool {
+        [
+            InternalPage::History,
+            InternalPage::Downloads,
+            InternalPage::Shield,
+            InternalPage::Extensions,
+            InternalPage::Settings,
+            InternalPage::Setup,
+        ]
+        .into_iter()
+        .any(|p| self.page_up(p))
+    }
+
     /// The internal page `page`'s flag is up.
     pub(super) fn page_up(&self, page: InternalPage) -> bool {
         match page {
@@ -519,7 +533,13 @@ impl Shell {
             // The new view starts awake and silent: the old one's sleep and sound go with it.
             self.audio.remove(id);
             self.woke_from_level_1(id);
+            self.shown.remove(id);
+            if self.full.as_deref() == Some(id) {
+                self.full = None;
+            }
             self.make_view(id, &url, front);
+            // A pane beside the focused one is shown again at its box.
+            self.sync_panes();
         } else {
             self.web.go(id, Nav::Reload);
         }

@@ -350,7 +350,7 @@ export component AppWindow inherits Window {
     property <length> set-w: root.pane-settings.w > 0 ? root.pane-settings.w * 1phx : page.width;
     property <length> set-h: root.pane-settings.w > 0 ? root.pane-settings.h * 1phx : page.height;
     out property <bool> settings-across: root.set-w < SettingsSections.across-below
-        || page.height < SettingsSections.column-min-h;
+        || root.set-h < SettingsSections.column-min-h;
     property <length> section-x: root.settings-any && !root.settings-across ? SettingsSections.column-w : 0px;
     property <length> section-y: root.settings-any && root.settings-across ? SettingsSections.row-h : 0px;
     // The list's first item and the step to the next (window coordinates), for the e2e's clicks.

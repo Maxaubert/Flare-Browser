@@ -158,6 +158,7 @@ impl Shell {
                     self.air.still = None;
                     self.air.asked = None;
                     self.air.drawn = None;
+                    self.air.parts.clear();
                 }
             }
         }

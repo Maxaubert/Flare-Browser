@@ -233,6 +233,10 @@ impl Shell {
         }
         self.web.close(id);
         self.shown.remove(id);
+        // Its page goes, and its full screen with it.
+        if self.full.as_deref() == Some(id) {
+            self.full = None;
+        }
         self.placed.remove(id);
         self.asleep.insert(id.to_string());
         self.suspended.remove(id);

@@ -1568,8 +1568,9 @@ impl Shell {
         let before = self.active().map(str::to_string);
         let index = self.tabs.index_of(id);
         let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
-        // A page tab in front hands the front back to the tab it was opened from (Max, 2026-12-12).
-        let back_to = (before.as_deref() == Some(id))
+        // A page tab in front hands the front back to the tab it was opened from (Max, 2026-12-12), unless it is a
+        // pane: the front stays in its split.
+        let back_to = (before.as_deref() == Some(id) && self.tabs.split_of(id).is_none())
             .then(|| self.app_tabs.return_to(&self.tabs, id))
             .flatten();
         let Some(mut closed) = self.tabs.close(id) else {
@@ -1675,11 +1676,15 @@ impl Shell {
         // A page is drawn in the window now, or a view still waits for the window to draw over one.
         // A tab that showed the new tab page leaves it behind too: its pixels stay under a view shown at once.
         let from_newtab = self.newtab_hidden.take().is_some();
+        // In a split a browser page may be drawn in a pane that is not the focused one, so any page up counts, unless
+        // the new front pane's view shows already.
+        let pane_shown =
+            self.front_in_split() && self.active().is_some_and(|a| self.shown.contains(a));
         let over_page =
-            self.internal_page().is_some() || self.reveal.take().is_some() || from_newtab;
-        // The history page, the bookmark menu and the suggestions belonged to the page before: they close, so
-        // the new front page is not left hidden under them.
-        self.lib.close_history();
+            (self.any_page_up() && !pane_shown) || self.reveal.take().is_some() || from_newtab;
+        // The bookmark menu and the suggestions belonged to the page before: they close, so
+        // the new front page is not left hidden under them. (A history pane that stays on show keeps its search:
+        // `close_pages_quiet` and `sync_panes` below close the page only when it goes.)
         self.lib.end_suggest();
         // The centered bar belonged to the page before too (a tab it switched to, Ctrl+T from it), and so did the
         // quick message bar.

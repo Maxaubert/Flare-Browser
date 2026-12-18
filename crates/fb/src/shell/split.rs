@@ -272,6 +272,10 @@ impl Shell {
     /// A left click at `(x, y)` (window client pixels). A pane with no view of its own on show (a browser page, a
     /// blank page) takes the focus by it; a web pane says so itself when its view takes the keys.
     pub fn split_click(&mut self, x: i32, y: i32) -> Vec<UiAct> {
+        // With no web pane nothing is stilled: a list, dialog or bubble over the page area takes its own click.
+        if self.overlay_open() {
+            return Vec::new();
+        }
         let Some(boxes) = self.split_boxes() else {
             return Vec::new();
         };

@@ -294,3 +294,112 @@ fn a_blank_pane_that_is_not_focused_shows_the_plain_ground() {
     let v = s.view();
     assert!(v.newtab && v.split.is_some_and(|p| p.blank_focused));
 }
+
+#[test]
+fn reload_of_a_failed_pane_beside_the_focused_one_shows_it_again() {
+    let (mut s, fake, seen) = split();
+    s.on_event(WebEvent::Failed {
+        tab: "t1".into(),
+        why: "gone".into(),
+        missing_runtime: false,
+    });
+    menu(&mut s, "t1", MenuItem::Reload);
+    drain(&mut s, &seen);
+    assert_eq!(s.active(), Some("t3"));
+    assert!(visible(&fake, "t1") && visible(&fake, "t3"));
+    assert_eq!(bounds_of(&fake, "t1"), right());
+}
+
+#[test]
+fn a_discarded_tab_does_not_come_back_in_full_screen() {
+    let (mut s, fake, seen) = split();
+    loaded_all(&mut s);
+    s.on_event(WebEvent::FullScreen {
+        tab: "t1".into(),
+        on: true,
+    });
+    // Left in full screen for another tab, it sleeps: its page, and its full screen, are gone.
+    s.pick("t2");
+    s.sleep_now("t1", Instant::now());
+    answer(&mut s, &fake, &seen, "t1", "[0,0]");
+    assert!(s.is_asleep("t1"));
+    s.pick("t1");
+    drain(&mut s, &seen);
+    assert!(visible(&fake, "t1") && visible(&fake, "t3"));
+    assert_eq!(bounds_of(&fake, "t1"), right());
+}
+
+#[test]
+fn from_a_browser_page_to_a_split_the_views_wait_for_the_window_to_draw() {
+    let (mut s, fake, seen) = split();
+    s.toggle_history();
+    drain(&mut s, &seen);
+    s.pick("t3");
+    assert!(!visible(&fake, "t3") && !visible(&fake, "t1"));
+    assert!(s.take_reveal_request());
+    s.reveal();
+    assert!(visible(&fake, "t3") && visible(&fake, "t1"));
+}
+
+#[test]
+fn another_pane_picked_keeps_the_history_panes_search() {
+    let (mut s, _fake, _seen) = three();
+    s.toggle_history();
+    let history = s.active().expect("history").to_string();
+    s.pick("t3");
+    s.reveal();
+    menu(&mut s, &history, MenuItem::Split);
+    menu(&mut s, "t1", MenuItem::Split);
+    s.place(rect(1200));
+    menu(&mut s, "t1", MenuItem::Split);
+    assert_eq!(s.tabs().splits()[0].leaves().len(), 3);
+    s.history_search("needle");
+    s.take_store_ops();
+    s.pick("t1");
+    assert!(s.records().history.is_some());
+    assert!(s.take_store_ops().is_empty(), "the history was read again");
+}
+
+#[test]
+fn a_click_on_an_overlay_over_another_pane_is_the_overlays() {
+    let (mut s, _fake, _seen) = three();
+    s.toggle_settings();
+    let settings = s.active().expect("settings").to_string();
+    s.toggle_history();
+    menu(&mut s, &settings, MenuItem::Split);
+    let front = s.active().map(str::to_string);
+    s.bubble = Some(("An extension".into(), Instant::now()));
+    assert!(s.split_click(500, 200).is_empty());
+    assert_eq!(s.active().map(str::to_string), front);
+}
+
+#[test]
+fn closing_a_focused_page_pane_keeps_the_split_in_front() {
+    let (mut s, fake, seen) = three();
+    // History is opened from t2, then put beside t3.
+    s.pick("t2");
+    s.toggle_history();
+    let history = s.active().expect("history").to_string();
+    s.pick("t3");
+    s.reveal();
+    menu(&mut s, &history, MenuItem::Split);
+    drain(&mut s, &seen);
+    s.split_click(500, 200);
+    assert_eq!(s.active(), Some(history.as_str()));
+    s.close_tab(&history);
+    s.reveal();
+    assert_eq!(s.active(), Some("t3"));
+    assert!(visible(&fake, "t3") && !visible(&fake, "t2"));
+}
+
+#[test]
+fn the_stills_of_the_panes_are_let_go_with_the_overlay() {
+    let (mut s, fake, seen) = split();
+    fake.state.borrow_mut().still = Some(vec![9, 9]);
+    s.set_quick_still(true);
+    s.open_quick();
+    drain(&mut s, &seen);
+    assert_eq!(s.still_parts().len(), 2);
+    s.close_quick(false);
+    assert!(s.still_parts().is_empty());
+}
