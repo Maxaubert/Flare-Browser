@@ -730,6 +730,10 @@ pub trait WebBackend {
     /// The window the pages sit in moved (or changed monitor or size): the browser must be told, or the
     /// popups it draws (a select's list, the IME's candidates, its menus) keep the old screen position.
     fn parent_moved(&mut self) {}
+    /// Puts the view of `slot` in another of the app's windows (`parent`, its HWND). The page is not reloaded.
+    /// The window it leaves must still exist: a view whose parent went first is dead. The move gives no focus
+    /// event, and the caller sets the new bounds. A slot with no view does nothing.
+    fn move_view(&mut self, slot: &Slot, parent: isize);
     /// Takes a still of the page; answered by `WebEvent::Still` with the same token.
     fn capture_still(&mut self, tab: &str, token: u64);
     /// Gives the page the keyboard.

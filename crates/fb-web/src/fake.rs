@@ -76,6 +76,8 @@ pub enum Call {
         visible: bool,
     },
     ViewBounds(Slot, PhysRect),
+    /// `move_view`: the slot and its new parent window.
+    MoveView(Slot, isize),
     ViewVisible(Slot, bool),
     CloseView(Slot),
     /// `set_view_zoom` of an overlay (a page's is `Zoom`).
@@ -110,6 +112,8 @@ pub struct FakeView {
 pub struct FakeState {
     pub calls: Vec<Call>,
     pub views: BTreeMap<Slot, FakeView>,
+    /// The window each moved view sits in (`move_view`); a view not here is in the window it was made in.
+    pub parents: BTreeMap<Slot, isize>,
     /// When set, `open` answers `Failed` instead of making a view.
     pub fail: Option<(String, bool)>,
     /// When set, a still answers with this PNG (else None: it could not be taken).
@@ -277,6 +281,14 @@ impl WebBackend for FakeWeb {
 
     fn parent_moved(&mut self) {
         self.state.borrow_mut().calls.push(Call::ParentMoved);
+    }
+
+    fn move_view(&mut self, slot: &Slot, parent: isize) {
+        let mut s = self.state.borrow_mut();
+        s.calls.push(Call::MoveView(slot.clone(), parent));
+        if s.views.contains_key(slot) {
+            s.parents.insert(slot.clone(), parent);
+        }
     }
 
     fn set_view_visible(&mut self, slot: &Slot, visible: bool) {
@@ -614,5 +626,31 @@ impl WebBackend for FakeWeb {
             memory_low: slot.is_page() && v.background,
             ..ControllerProbe::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn move_view_keeps_the_view_and_records_its_new_parent() {
+        let mut web = FakeWeb::new(Arc::new(|_| {}));
+        let slot = Slot::page("t1");
+        web.open("t1", "https://a.example/", PhysRect::default(), true);
+        let before = web.view(&slot);
+        web.move_view(&slot, 7);
+        assert_eq!(web.view(&slot), before, "not made again");
+        assert_eq!(web.state.borrow().parents.get(&slot), Some(&7));
+        assert!(web.calls().contains(&Call::MoveView(slot.clone(), 7)));
+    }
+
+    #[test]
+    fn move_view_of_a_slot_with_no_view_does_nothing() {
+        let mut web = FakeWeb::new(Arc::new(|_| {}));
+        web.move_view(&Slot::page("t9"), 7);
+        assert!(web.state.borrow().parents.is_empty());
+        assert!(web.view(&Slot::page("t9")).is_none());
     }
 }
