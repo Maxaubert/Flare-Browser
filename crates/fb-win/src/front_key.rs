@@ -124,9 +124,12 @@ mod os {
 
     const SUBCLASS_ID: usize = 0x4642_484B;
 
+    /// What the window procedure's events are handed to, with the main window they are for.
+    type Sink = fn(isize, Event);
+
     thread_local! {
         /// The app's function for the window procedure's events, told which of the app's main windows they are for.
-        static SINK: Cell<Option<fn(isize, Event)>> = const { Cell::new(None) };
+        static SINK: Cell<Option<Sink>> = const { Cell::new(None) };
         /// Each main window's one other window that counts as it being in front (its quick message bar's own window,
         /// which takes the keys while it is open).
         static COMPANIONS: RefCell<Vec<(isize, isize)>> = const { RefCell::new(Vec::new()) };
@@ -136,8 +139,7 @@ mod os {
     /// `main`'s key: only `main` or its companion. A null window (another thread's, or none) does not, nor does
     /// another main window of the app, which registers the key for itself.
     fn keeps_key(main: isize, other: isize) -> bool {
-        other != 0
-            && (other == main || COMPANIONS.with(|c| c.borrow().contains(&(main, other))))
+        other != 0 && (other == main || COMPANIONS.with(|c| c.borrow().contains(&(main, other))))
     }
 
     unsafe extern "system" fn proc_(

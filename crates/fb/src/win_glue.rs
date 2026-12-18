@@ -70,13 +70,25 @@ impl Ctl {
     }
 
     /// The new window has its native window: its glue joins the others.
-    fn window_ready(&mut self, id: WinId, app: &AppWindow, hwnd: isize, place: Option<WindowPlace>) {
+    fn window_ready(
+        &mut self,
+        id: WinId,
+        app: &AppWindow,
+        hwnd: isize,
+        place: Option<WindowPlace>,
+    ) {
         startup::set_window_mode(hwnd, &self.args);
         fb_win::window_icon::set(hwnd);
         if self.theme.custom.material == fb_theme::custom::Material::Mica {
             fb_win::dwm::set_mica(hwnd, true);
         }
-        let ui = WinUi::new(app, hwnd, &self.profile, self.e2e, Arc::clone(&self.win.window_store));
+        let ui = WinUi::new(
+            app,
+            hwnd,
+            &self.profile,
+            self.e2e,
+            Arc::clone(&self.win.window_store),
+        );
         self.parked.insert(id, ui);
         if !self.select(id) {
             self.parked.remove(&id);
@@ -127,12 +139,7 @@ impl Ctl {
         };
         let scale = app.window().scale_factor();
         // The tab row ends up under the pointer, about where it was taken.
-        let corner = at.map(|(x, y)| {
-            (
-                x - (100.0 * scale) as i32,
-                y - (20.0 * scale) as i32,
-            )
-        });
+        let corner = at.map(|(x, y)| (x - (100.0 * scale) as i32, y - (20.0 * scale) as i32));
         if self.shell.tabs().len() < 2 {
             if let (Some((x, y)), false) = (corner, self.e2e) {
                 app.window()
@@ -162,11 +169,7 @@ impl Ctl {
             scale_pct: (scale * 100.0).round() as u32,
         };
         let tab = tab.to_string();
-        self.open_window(
-            id,
-            Some(place),
-            Box::new(move |c, id| c.take_tab(&tab, id)),
-        );
+        self.open_window(id, Some(place), Box::new(move |c, id| c.take_tab(&tab, id)));
     }
 
     /// The new window `id` is there: the tab moves in, the window it leaves goes when that was its last.
@@ -347,7 +350,8 @@ fn make_window(id: WinId, place: Option<WindowPlace>, then: Then) {
                 return;
             }
         };
-        app.global::<Motion>().set_reduce(!c.e2e && animations_off());
+        app.global::<Motion>()
+            .set_reduce(!c.e2e && animations_off());
         app.global::<SettingsFind>()
             .on_hit(|text, query| settings_find::hit(&text, &query));
         look::start(&app, &c.theme.look());

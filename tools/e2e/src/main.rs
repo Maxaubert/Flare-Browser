@@ -40,6 +40,7 @@ mod term;
 mod term_ready;
 mod tips;
 mod toolbar_pins;
+mod windows;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -225,6 +226,9 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("drag-split-nested", split::drag_nested, Needs::Nothing),
     ("drag-split-full", split::drag_full, Needs::Nothing),
     ("drag-cancel", split::drag_cancel, Needs::Nothing),
+    ("window-tear-off", windows::tear_off, Needs::Nothing),
+    ("window-menu-move", windows::menu_move, Needs::Nothing),
+    ("window-restore-two", windows::restore_two, Needs::Nothing),
     (
         "drag-reorder-unchanged",
         split::drag_reorder,

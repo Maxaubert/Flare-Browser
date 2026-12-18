@@ -424,7 +424,9 @@ impl Shared {
     fn dirtied(&self) {
         if !self.dirty.swap(true, Ordering::SeqCst) {
             // No event loop in a unit test, or the window has gone: the timer looks anyway.
-            let _ = slint::invoke_from_event_loop(|| crate::with_app(|c| c.each_window(crate::Ctl::term_wake)));
+            let _ = slint::invoke_from_event_loop(|| {
+                crate::with_app(|c| c.each_window(crate::Ctl::term_wake))
+            });
         }
     }
 }

@@ -221,7 +221,6 @@ impl WinUi {
     }
 }
 
-
 impl Ctl {
     /// Makes `id` the window the calls act on, here and in the shell. False: there is no such window (a late
     /// callback of one that is gone), and nothing changes.

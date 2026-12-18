@@ -16,8 +16,8 @@
 //! window moves or resizes, the page area moves, or another tab comes to the front ([`Cover::tab`]).
 
 use std::borrow::Cow;
-use std::rc::Rc;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 

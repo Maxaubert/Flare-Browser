@@ -860,7 +860,11 @@ mod tests {
         let mut s = sample();
         s.tabs[1].awake = true;
         let text = session_json(&s);
-        assert_eq!(text.matches("\"awake\"").count(), 2, "in the window and in the older builds' copy");
+        assert_eq!(
+            text.matches("\"awake\"").count(),
+            2,
+            "in the window and in the older builds' copy"
+        );
         assert_eq!(parse_session(&text).unwrap().session, s);
         // A file from before (no `awake`) reads as awake off.
         let old =

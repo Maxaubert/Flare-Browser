@@ -515,12 +515,13 @@ fn start(
     // Its updates go through the controller, so the thread starts once the controller is there.
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().save_mapped_theme();
-    ctl.borrow_mut().sync();
-    ctl.borrow().sync_custom_page(true);
-    // The other windows of the last run come back, unless the restore card asks first.
+    // The other windows of the last run come back, unless the restore card asks first. Before the first sync:
+    // nothing is saved until they are all there.
     if !ctl.borrow().crash_pending() {
         ctl.borrow_mut().restore_windows(&others);
     }
+    ctl.borrow_mut().sync();
+    ctl.borrow().sync_custom_page(true);
 
     // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
     // so the window and the page come first.

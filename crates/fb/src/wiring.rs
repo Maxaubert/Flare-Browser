@@ -229,11 +229,17 @@ pub(crate) fn wire_window(app: &AppWindow, win: WinId) {
         }
     });
     app.window().on_close_requested(move || {
+        // Beside other windows it stays up until its views are gone: hiding it would destroy the window they sit in.
+        let others = win_now(win, |c| !c.parked.is_empty()) == Some(true);
         with_app(move |c| c.ask_close(win));
         if CTL.with(|c| c.borrow().is_none()) {
             quit::ask();
         }
-        slint::CloseRequestResponse::HideWindow
+        if others {
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
+        }
     });
 }
 

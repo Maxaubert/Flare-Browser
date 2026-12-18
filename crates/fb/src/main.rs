@@ -1882,7 +1882,13 @@ impl Ctl {
                 .map(|p| p.pixels.as_ref())
                 .ok_or("no-picture")
                 .and_then(|px| {
-                    still_cover::Cover::show(self.win.hwnd, self.win_id.0, &tab, (r.x, r.y, r.w, r.h), px)
+                    still_cover::Cover::show(
+                        self.win.hwnd,
+                        self.win_id.0,
+                        &tab,
+                        (r.x, r.y, r.w, r.h),
+                        px,
+                    )
                 });
             self.end_cover("replaced");
             let covered = match cover {

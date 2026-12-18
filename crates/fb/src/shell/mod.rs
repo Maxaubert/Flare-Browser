@@ -63,12 +63,12 @@ use std::time::{Duration, Instant};
 use fb_tabs::app_tabs::AppTabs;
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::{Ids, TabModel};
-use fb_tabs::split::Node;
 use fb_tabs::restore::{
     ClosedTab, ICON_MAX, SavedTab, SavedTint, Session, URL_MAX, clean_title, push_closed,
 };
 use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
 use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
+use fb_tabs::split::Node;
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
 use fb_tabs::tabs::Place;
 use fb_web::backend::PageBridger;
@@ -970,7 +970,12 @@ impl Shell {
     /// One window's saved tabs come back in the selected window.
     pub(super) fn restore_tabs(
         &mut self,
-        (saved_tabs, saved_active, sidebar, splits): (&[SavedTab], usize, SidebarMode, &[Node<usize>]),
+        (saved_tabs, saved_active, sidebar, splits): (
+            &[SavedTab],
+            usize,
+            SidebarMode,
+            &[Node<usize>],
+        ),
         url: Option<&str>,
         bounds: PhysRect,
     ) {
@@ -1543,7 +1548,9 @@ impl Shell {
     /// Closes the tab `id` and its view. The last tab is replaced by a fresh one first, so the window
     /// keeps a page.
     pub fn close_tab(&mut self, id: &str) -> Vec<UiAct> {
-        if self.win.tabs.index_of(id).is_some() && self.win.tabs.len() == 1 && !self.parked.is_empty()
+        if self.win.tabs.index_of(id).is_some()
+            && self.win.tabs.len() == 1
+            && !self.parked.is_empty()
         {
             return vec![UiAct::CloseWindow];
         }
