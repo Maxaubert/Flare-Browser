@@ -496,7 +496,13 @@ fn full() -> DockList {
 /// the pointer and the others give way. With room (three items) the peak is the mockup's 44 px.
 #[test]
 fn three_and_seven_tiles_fit_and_magnify_in_the_row_and_the_rail() {
-    for (name, list, tiles, peak_min) in [("3", three(), 4, 42.0), ("7", full(), 7, 36.0)] {
+    // Five tools and the "+" tile: the six-tile row the dock shipped with keeps its size.
+    let five = list_of(&Item::ALL[..5]);
+    for (name, list, tiles, peak_min) in [
+        ("3", three(), 4, 42.0),
+        ("6", five, 6, 40.0),
+        ("7", full(), 7, 36.0),
+    ] {
         for collapsed in [false, true] {
             let d = Dock::with(&list, collapsed, (900, 560));
             let side = if collapsed { 48.0 } else { 224.0 };
@@ -746,4 +752,47 @@ fn every_dock_style_draws_on_the_real_dock() {
             save(&format!("dock-styles-{}-{rail}", a.word()), &shots);
         }
     }
+}
+
+/// The bookmarks page in the window: a click on a row asks for that bookmark, and Escape closes the page.
+#[test]
+fn the_bookmarks_page_draws_its_rows_and_takes_a_click_and_escape() {
+    let d = Dock::new(false, (900, 560));
+    let row = |title: &str| crate::BookmarkItem {
+        title: title.into(),
+        letter: "A".into(),
+        ..Default::default()
+    };
+    d.app
+        .set_bookmarks(slint::ModelRc::new(slint::VecModel::from(vec![
+            row("First page"),
+            row("Second page"),
+        ])));
+    d.app.set_bookmarks_open(true);
+    let clicked = Rc::new(RefCell::new(Vec::<i32>::new()));
+    let c = clicked.clone();
+    d.app.on_bookmark_clicked(move |i| c.borrow_mut().push(i));
+    let closed = Rc::new(Cell::new(0));
+    let n = closed.clone();
+    d.app.on_bookmarks_close(move || n.set(n.get() + 1));
+    d.run(400);
+    save_sized("bookmarks-page", &[d.corner((900, 560))], (900, 560));
+    // Down the middle of the page: the rows answer in their order.
+    for y in (60..500).step_by(8) {
+        d.click(560.0, y as f32, PointerEventButton::Left);
+        d.run(16);
+    }
+    let mut got = clicked.borrow().clone();
+    got.dedup();
+    assert_eq!(got, [0, 1]);
+    d.app.invoke_focus_bookmarks();
+    let text: slint::SharedString = slint::platform::Key::Escape.into();
+    d.app
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    d.app
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    d.run(32);
+    assert_eq!(closed.get(), 1);
 }

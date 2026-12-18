@@ -463,8 +463,13 @@ export component FootDock inherits Rectangle {
     // the dock, the old one.
     pure function aim(x: length, y: length) -> int {
         if (root.is-far(x, y)) { return root.from; }
-        let along = (root.vertical ? y - root.by(0) : x - root.bx(0)) - root.w[0] / 2;
-        return max(0, min(root.tools - 1, Math.round(along / (root.w[0] + root.gap))));
+        // (Never the live sizes: they still shrink back for a moment after the lift.)
+        let pitch = root.rest-w + root.gap-for(root.rest-sum);
+        let total = root.n * pitch - root.gap-for(root.rest-sum);
+        let pad = root.pad-for(root.rest-sum);
+        let first = root.vertical ? root.height - 4px - (total + 2 * pad + 2px) + 1px + pad : (root.width - total) / 2;
+        let along = (root.vertical ? y : x) - first - root.rest-w / 2;
+        return max(0, min(root.tools - 1, Math.round(along / pitch)));
     }
     pure function is-far(x: length, y: length) -> bool {
         return x < root.panel-x - root.far || x > root.panel-x + root.panel-w + root.far

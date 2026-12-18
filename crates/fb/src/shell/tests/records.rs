@@ -833,6 +833,23 @@ fn the_bookmarks_page_is_a_tab_of_its_own_apart_from_history() {
 }
 
 #[test]
+fn a_bookmark_clicked_on_the_bookmarks_page_opens_in_its_tab() {
+    let (mut s, _, seen) = records();
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    assert_eq!(s.toggle_star(), Some(true));
+    s.toggle_bookmarks();
+    s.bookmark_click(0);
+    drain(&mut s, &seen);
+    assert!(
+        s.app_tab(AppPage::Bookmarks).is_none(),
+        "the tab went there"
+    );
+    assert!(!s.view().bookmarks_open);
+    assert_eq!(s.internal_page(), None);
+}
+
+#[test]
 fn the_history_page_closes_when_another_tab_comes_to_the_front_or_the_page_goes() {
     let (mut s, _, seen) = records();
     s.open("http://127.0.0.1:1/a", rect(800));
