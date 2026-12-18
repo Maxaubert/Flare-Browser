@@ -343,6 +343,16 @@ test('drag: a held card moves nothing else until the drop (the page code)', () =
   for (const name of ['dragMove', 'tileMove']) assert.doesNotMatch(body(name), /place\(|insertBefore\(d\.b|appendChild\(c\.el|commit\(|saveLayout/, name);
 });
 
+test('tiles: a right click opens our own menu, whose Remove asks the app to remove (the page code)', () => {
+  const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  assert.match(app, /addEventListener\('contextmenu', function \(e\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); tileMenu\(b,/);
+  const body = app.slice(app.indexOf('function tileMenu('), app.indexOf('function removeTile('));
+  assert.match(body, /'Remove'/);
+  assert.match(body, /removeTile\(b, 'remove'\)/);
+  assert.doesNotMatch(body, /innerHTML/, 'a tile label never becomes markup');
+  assert.match(app, /op: op \|\| 'hide', url: url, kind: kind/);
+});
+
 test('grid: undo and redo walk a bounded history', () => {
   const h = new G.History(3);
   h.push('1'); h.push('2'); h.push('3'); h.push('4');

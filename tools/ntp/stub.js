@@ -179,6 +179,7 @@
         if (m.k === 'wall') prefs.wall = m.v; if (m.k === 'ui') prefs.ui = m.v;
         if (m.k === 'wall' || m.k === 'ui') { try { localStorage.setItem('stub-prefs', JSON.stringify(prefs)); } catch (e) {} }
         if (m.k === 'layout') { layout = G.cleanLayout(m.v); lsSet('stub-layout', layout); }
+        if (m.k === 'tile_op' && (m.v.op === 'remove' || m.v.op === 'hide')) tiles = tiles.filter(function (t) { return t.url !== m.v.url; });
         if (m.k === 'tile_op' && m.v.op === 'reorder') { var a = tiles.splice(m.v.from, 1)[0]; tiles.splice(m.v.to, 0, a); }
         reply({ id: m.id, ok: true });
         /* as the app: the tiles come back after a change */

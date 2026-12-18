@@ -4693,6 +4693,11 @@ impl Shell {
         &self.lib
     }
 
+    /// The new tab page's Remove: the site's bookmarks go with its tile (`Library::remove_site_bookmarks`).
+    pub fn remove_site_bookmarks(&mut self, url: &str) -> bool {
+        self.lib.remove_site_bookmarks(url)
+    }
+
     /// A Shopping searches widget looks at the history: the store is asked for the newest visits.
     pub fn ntp_ask_shop(&mut self) {
         self.lib.ask_shop();

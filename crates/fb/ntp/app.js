@@ -232,6 +232,7 @@
     b.addEventListener('click', function () { if (S.editing || b.dataset.moved === '1') { b.dataset.moved = ''; return; } send({ t: 'open_url', url: t.url }); });
     b.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !S.editing) send({ t: 'open_url', url: t.url }); });
     b.addEventListener('pointerdown', function (e) { tileDown(e, b); });
+    b.addEventListener('contextmenu', function (e) { e.preventDefault(); e.stopPropagation(); tileMenu(b, e.clientX, e.clientY); });
     return b;
   }
   function addTileEl() {
@@ -267,11 +268,27 @@
     S.tiles.forEach(function (t, i) { var b = tileEl(t, i); b.dataset.sig = want[i]; tilesEl.appendChild(b); });
     if (S.canAdd) tilesEl.appendChild(addTileEl());
   }
-  function removeTile(b) {
+  /* The tile's own menu (a right click, or the menu key on it), in place of the engine's page menu. */
+  function tileMenu(b, x, y) {
+    if (drag && drag.started) return;
+    openPop(b, function (p) {
+      var it = el('button', 'item'); it.type = 'button'; it.setAttribute('role', 'menuitem'); it.appendChild(el('b', null, 'Remove'));
+      it.addEventListener('click', function () { closePop(); removeTile(b, 'remove'); });
+      p.appendChild(it);
+      pop.classList.add('menu');
+    });
+    if (x || y) {
+      pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, x)) + 'px';
+      pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 8, y)) + 'px';
+      pop.style.setProperty('--ox', '0px');
+    }
+    pop.querySelector('.item').focus();
+  }
+  function removeTile(b, op) {
     var url = b.dataset.url, kind = Number(b.dataset.kind);
     b.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.7)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' }).onfinish = function () { b.remove(); };
     S.tiles = S.tiles.filter(function (t) { return t.url !== url; });
-    send({ t: 'set_pref', k: 'tile_op', v: { op: 'hide', url: url, kind: kind } });
+    send({ t: 'set_pref', k: 'tile_op', v: { op: op || 'hide', url: url, kind: kind } });
   }
 
   /* Drag to reorder (edit mode): the tile follows the pointer and a slot shows where it goes. The others stay where
@@ -758,14 +775,15 @@
   }, true);
   var pop = $('pop');
   function openPop(anchor, build) {
-    pop.hidden = false; pop.textContent = ''; build(pop);
+    pop.hidden = false; pop.textContent = ''; pop.classList.remove('menu'); build(pop);
     var r = anchor.getBoundingClientRect(), w = pop.offsetWidth || 260;
     var left = Math.min(window.innerWidth - w - 12, Math.max(12, r.left + r.width / 2 - w / 2));
     pop.style.left = left + 'px'; pop.style.top = Math.min(window.innerHeight - 120, r.bottom + 10) + 'px';
     pop.style.setProperty('--ox', (r.left + r.width / 2 - left) + 'px');
     pop.style.animation = 'none'; void pop.offsetWidth; pop.style.animation = '';
   }
-  function closePop() { pop.hidden = true; pop.textContent = ''; }
+  function closePop() { pop.hidden = true; pop.textContent = ''; pop.classList.remove('menu'); }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pop.classList.contains('menu')) { e.stopPropagation(); closePop(); } }, true);
   document.addEventListener('pointerdown', function (e) { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('.opt') && !e.target.closest('#etools')) closePop(); }, true);
 
   function openOptions(id, anchor) {

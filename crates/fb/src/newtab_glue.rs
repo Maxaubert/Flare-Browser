@@ -247,17 +247,10 @@ impl Ctl {
         }
     }
 
-    /// The x of a tile: a site that was added leaves the added list, any other is hidden (its history stays).
+    /// The x of a tile: a site that was added leaves the added list, and either way its site is hidden (its history
+    /// stays).
     pub(crate) fn newtab_hide_tile(&mut self, url: &str, kind: i32) {
-        let changed = if kind == 1 {
-            self.newtab.prefs.unadd(url)
-        } else if kind == 0 {
-            let host = crate::page_look::host_of(url);
-            self.newtab.prefs.hide(&host)
-        } else {
-            false
-        };
-        if changed {
+        if self.newtab.prefs.remove_tile(url, kind) {
             self.newtab_save();
             self.sync();
         }

@@ -218,10 +218,23 @@ pub enum Pref {
 
 #[derive(Debug, PartialEq)]
 pub enum TileOp {
-    Hide { url: String, kind: i32 },
+    Hide {
+        url: String,
+        kind: i32,
+    },
+    /// The tile's own menu: gone from the page and, when the site is bookmarked, from the bookmarks too.
+    Remove {
+        url: String,
+        kind: i32,
+    },
     Unhide,
-    Add { text: String },
-    Reorder { from: usize, to: usize },
+    Add {
+        text: String,
+    },
+    Reorder {
+        from: usize,
+        to: usize,
+    },
 }
 
 #[derive(Debug, PartialEq)]
@@ -416,14 +429,19 @@ pub fn parse(payload: &str) -> Result<Msg, Bad> {
                     }
                 }
                 "tile_op" => Pref::TileOp(match val.get("op").and_then(Value::as_str) {
-                    Some("hide") => TileOp::Hide {
-                        url: text_of(val, "url", ADDRESS_MAX)?,
-                        kind: match val.get("kind").and_then(Value::as_i64) {
+                    Some(op @ ("hide" | "remove")) => {
+                        let url = text_of(val, "url", ADDRESS_MAX)?;
+                        let kind = match val.get("kind").and_then(Value::as_i64) {
                             Some(0) => 0,
                             Some(1) => 1,
                             _ => return Err(Bad::Shape),
-                        },
-                    },
+                        };
+                        if op == "remove" {
+                            TileOp::Remove { url, kind }
+                        } else {
+                            TileOp::Hide { url, kind }
+                        }
+                    }
                     Some("unhide") => TileOp::Unhide,
                     Some("add") => TileOp::Add {
                         text: text_of(val, "text", 300)?,
@@ -925,6 +943,17 @@ mod tests {
             Req::SetPref(Pref::TileCount(12))
         ));
         assert!(msg(json!({"id":1,"t":"set_pref","k":"tile_count","v":13})).is_err());
+        assert!(matches!(
+            msg(json!({"id":1,"t":"set_pref","k":"tile_op","v":{"op":"remove","url":"https://a.example/","kind":0}}))
+                .unwrap()
+                .req,
+            Req::SetPref(Pref::TileOp(TileOp::Remove { kind: 0, .. }))
+        ));
+        // The plus tile and made-up kinds are no tile to remove.
+        assert!(msg(json!({"id":1,"t":"set_pref","k":"tile_op","v":{"op":"remove","url":"https://a.example/","kind":2}})).is_err());
+        assert!(
+            msg(json!({"id":1,"t":"set_pref","k":"tile_op","v":{"op":"remove","kind":0}})).is_err()
+        );
         assert_eq!(
             msg(json!({"id":1,"t":"set_pref","k":"search","v":1})),
             Err(Bad::Unknown)

@@ -542,14 +542,23 @@ impl Ctl {
             }
             Pref::TileOp(op) => match op {
                 TileOp::Hide { url, kind } => {
-                    let changed = if kind == 1 {
-                        self.newtab.prefs.unadd(&url)
-                    } else {
-                        let host = page_look::host_of(&url);
-                        self.newtab.prefs.hide(&host)
-                    };
-                    if changed {
+                    if self.newtab.prefs.remove_tile(&url, kind) {
                         self.newtab_save();
+                    }
+                }
+                TileOp::Remove { url, kind } => {
+                    // The page is not trusted: only a tile it was given may take a bookmark with it.
+                    let served = self.ntp_tiles().iter().any(|t| {
+                        t.get("url").and_then(Value::as_str) == Some(url.as_str())
+                            && t.get("kind").and_then(Value::as_i64) == Some(i64::from(kind))
+                    });
+                    if served {
+                        self.shell.remove_site_bookmarks(&url);
+                        if self.newtab.prefs.remove_tile(&url, kind) {
+                            self.newtab_save();
+                        }
+                    } else {
+                        ok = false;
                     }
                 }
                 TileOp::Unhide => {

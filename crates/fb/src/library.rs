@@ -892,6 +892,28 @@ impl Library {
         }
     }
 
+    /// A site taken off the new tab page: the bookmarks of the tile's own address and of the site's front page go.
+    /// Deeper pages bookmarked on the same site are kept. False when there was none (or the bookmarks have not come).
+    pub fn remove_site_bookmarks(&mut self, url: &str) -> bool {
+        let host = crate::page_look::host_of(url).to_ascii_lowercase();
+        let Some(b) = self.bookmarks.as_mut() else {
+            return false;
+        };
+        let gone: Vec<String> = b
+            .all()
+            .iter()
+            .filter(|m| !m.folder && !host.is_empty() && is_tile_site(&m.url, url, &host))
+            .map(|m| m.url.clone())
+            .collect();
+        if gone.is_empty() {
+            return false;
+        }
+        let writes: Vec<Write> = gone.iter().flat_map(|u| b.remove_url(u)).collect();
+        self.write(writes);
+        self.changed();
+        true
+    }
+
     /// A new folder at the end of the top.
     pub fn add_folder(&mut self) -> Option<i64> {
         self.changed();
@@ -1031,6 +1053,21 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// Whether the bookmark at `mark` is the tile at `tile` (whose host is `host`): the same address, or the front page
+/// of the same site.
+fn is_tile_site(mark: &str, tile: &str, host: &str) -> bool {
+    if mark == tile {
+        return true;
+    }
+    if !crate::page_look::host_of(mark).eq_ignore_ascii_case(host) {
+        return false;
+    }
+    let after = mark.split_once("://").map_or("", |(_, r)| r);
+    after
+        .split_once('/')
+        .is_none_or(|(_, path)| path.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1060,6 +1097,17 @@ mod tests {
             visits,
             last_visit: 1,
         }
+    }
+
+    #[test]
+    fn a_tiles_bookmarks_are_its_address_and_the_sites_front_page() {
+        let t = "https://a.example/watch?v=1";
+        assert!(is_tile_site(t, t, "a.example"));
+        assert!(is_tile_site("https://a.example/", t, "a.example"));
+        assert!(is_tile_site("https://www.a.example", t, "a.example"));
+        assert!(!is_tile_site("https://a.example/watch?v=2", t, "a.example"));
+        assert!(!is_tile_site("https://a.example/?q=1", t, "a.example"));
+        assert!(!is_tile_site("https://b.example/", t, "a.example"));
     }
 
     #[test]

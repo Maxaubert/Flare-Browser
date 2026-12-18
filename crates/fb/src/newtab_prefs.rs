@@ -223,6 +223,21 @@ impl NewTabPrefs {
         true
     }
 
+    /// A tile taken off the page for good: an added address leaves the added list, and its site is hidden either way
+    /// (else the history would bring an added one straight back). True when something changed.
+    pub fn remove_tile(&mut self, url: &str, kind: i32) -> bool {
+        let unadded = match kind {
+            0 => false,
+            1 => self.unadd(url),
+            _ => return false,
+        };
+        // A kind 1 that is not in the list is a stale or made-up one: nothing is hidden for it.
+        if kind == 1 && !unadded {
+            return false;
+        }
+        self.hide(&crate::page_look::host_of(url)) || unadded
+    }
+
     /// Adds an address typed in the plus tile. Err says why not, in words for the person.
     pub fn add(&mut self, text: &str) -> Result<String, String> {
         use fb_web::url::UrlError;
@@ -314,6 +329,27 @@ pub fn save(file: &std::path::Path, p: &NewTabPrefs) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removed_tile_stays_off_the_page() {
+        let mut p = NewTabPrefs::default();
+        p.add("https://www.added.example/x").unwrap();
+        let url = p.added[0].clone();
+        assert!(p.remove_tile(&url, 1));
+        assert!(p.added.is_empty());
+        assert_eq!(p.hidden, vec!["added.example".to_string()]);
+        assert!(p.remove_tile("https://seen.example/a", 0));
+        assert!(
+            !p.remove_tile("https://seen.example/b", 0),
+            "hidden already"
+        );
+        assert!(
+            !p.remove_tile("https://never.example/", 1),
+            "not an added one"
+        );
+        assert!(!p.remove_tile("https://plus.example/", 2));
+        assert_eq!(p.hidden.len(), 2);
+    }
 
     #[test]
     fn the_default_is_plain_and_a_broken_value_keeps_it() {
