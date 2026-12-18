@@ -37,7 +37,7 @@ pub struct DragUi {
     /// What the card and the chip were drawn for.
     card_key: Option<(String, String, bool, i32)>,
     card: Option<Art>,
-    chip_key: Option<(String, String)>,
+    chip_key: Option<(String, String, bool)>,
     chip_art: Option<Art>,
     /// The preview's way: from, to, since.
     motion: Option<(Boxed, Boxed, Instant)>,
@@ -122,6 +122,15 @@ impl Ctl {
 
     /// The button went up. Safe to hear twice (Slint and the timer both do).
     pub(crate) fn tab_release(&mut self) {
+        let mut p = POINT {
+            x: self.win.drag_ui.pointer.0,
+            y: self.win.drag_ui.pointer.1,
+        };
+        // SAFETY: a plain query on our own window.
+        let on_screen = unsafe {
+            windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.win.hwnd as HWND, &raw mut p)
+        } != 0;
+        self.win.dropped = on_screen.then_some((p.x, p.y));
         let acts = self.shell.drag_release();
         self.apply(acts);
         self.sync();
@@ -339,11 +348,17 @@ impl Ctl {
     }
 
     fn sync_chip(&mut self, d: &DragShown, look: &Look, scale: f32) {
-        let key = (d.id.clone(), d.title.clone());
+        // Outside the window the chip is a small window: that is what a release makes.
+        let window = d.over == Over::Outside;
+        let key = (d.id.clone(), d.title.clone(), window);
         if self.win.drag_ui.chip_key.as_ref() != Some(&key) {
             let icon = self.drag_icon(&d.id, (16.0 * scale).round() as u32);
-            self.win.drag_ui.chip_art =
-                Some(drag_overlay::chip_art(&d.title, icon.as_ref(), look, scale));
+            let art = if window {
+                drag_overlay::window_art
+            } else {
+                drag_overlay::chip_art
+            };
+            self.win.drag_ui.chip_art = Some(art(&d.title, icon.as_ref(), look, scale));
             self.win.drag_ui.chip_key = Some(key);
             self.win.drag_ui.chip.hide();
         }
@@ -371,6 +386,7 @@ impl Ctl {
                 Over::Sidebar => "sidebar",
                 Over::Page => "page",
                 Over::Elsewhere => "elsewhere",
+                Over::Outside => "outside",
             }),
             "kind": shown.as_ref().and_then(|d| d.preview).map(|(_, k)| format!("{k:?}")),
             "box": shown.as_ref().and_then(|d| d.preview).map(|(r, _)| [r.x, r.y, r.w, r.h]),

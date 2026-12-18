@@ -13,7 +13,8 @@
 //!
 //! The quick message bar is a window of its own that takes the keys while it is open ([`install_companion`]): the
 //! main window's deactivation in its favour (`WM_ACTIVATE`'s `lParam` names it) keeps the key, and the bar window's
-//! own deactivation to another app drops it. [`is_ours`] says whether a window in front is one of the two.
+//! own deactivation to another app drops it. [`is_ours`] says whether a window in front is one of the two. Each of the app's
+//! main windows has its own pair.
 
 /// A key as Windows registers it: its `MOD_*` flags (`MOD_NOREPEAT` included) and its virtual-key code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +116,7 @@ pub enum Event {
 #[cfg(windows)]
 mod os {
     use super::{Combo, Event, HOTKEY_ID};
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -124,18 +125,19 @@ mod os {
     const SUBCLASS_ID: usize = 0x4642_484B;
 
     thread_local! {
-        /// The app's function for the window procedure's events (one main window per process).
-        static SINK: Cell<Option<fn(Event)>> = const { Cell::new(None) };
-        /// The window the key is registered on (the main window), and the one other window of the app that counts as
-        /// it being in front (the quick message bar's own window, which takes the keys while it is open).
-        static MAIN: Cell<isize> = const { Cell::new(0) };
-        static COMPANION: Cell<isize> = const { Cell::new(0) };
+        /// The app's function for the window procedure's events, told which of the app's main windows they are for.
+        static SINK: Cell<Option<fn(isize, Event)>> = const { Cell::new(None) };
+        /// Each main window's one other window that counts as it being in front (its quick message bar's own window,
+        /// which takes the keys while it is open).
+        static COMPANIONS: RefCell<Vec<(isize, isize)>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// Whether the window `other` (the one being activated as one of ours stops being active) keeps the key: the main
-    /// window or its companion. A null window (another thread's, or none) does not.
-    fn keeps_key(other: isize) -> bool {
-        other != 0 && (other == MAIN.with(Cell::get) || other == COMPANION.with(Cell::get))
+    /// Whether the window `other` (the one being activated as `main` or its companion stops being active) keeps
+    /// `main`'s key: only `main` or its companion. A null window (another thread's, or none) does not, nor does
+    /// another main window of the app, which registers the key for itself.
+    fn keeps_key(main: isize, other: isize) -> bool {
+        other != 0
+            && (other == main || COMPANIONS.with(|c| c.borrow().contains(&(main, other))))
     }
 
     unsafe extern "system" fn proc_(
@@ -149,14 +151,14 @@ mod os {
         let sink = SINK.with(Cell::get);
         if msg == WM_HOTKEY && w as i32 == HOTKEY_ID {
             if let Some(f) = sink {
-                f(Event::Pressed);
+                f(data as isize, Event::Pressed);
             }
             return 0;
         }
         if msg == WM_ACTIVATE {
             let active = (w & 0xFFFF) as u32 != WA_INACTIVE;
             // The window going inactive is told which one comes (`l`, null when it is another thread's).
-            let ours = active || keeps_key(l);
+            let ours = active || keeps_key(data as isize, l);
             if !ours {
                 // At once, here: another app is in front now and must get the key. `data` is the main window, where
                 // the key is registered (this procedure runs on it and on its companion).
@@ -164,35 +166,37 @@ mod os {
                 unsafe { UnregisterHotKey(data as HWND, HOTKEY_ID) };
             }
             if let Some(f) = sink {
-                f(Event::Active(ours));
+                f(data as isize, Event::Active(ours));
             }
         }
         // SAFETY: the next procedure in the chain, with the same arguments.
         unsafe { DefSubclassProc(h, msg, w, l) }
     }
 
-    /// Listens on the main window for the hot key and its activation, passing them to `sink` (from the window
+    /// Listens on a main window for the hot key and its activation, passing them to `sink` (from the window
     /// procedure: `sink` must not call back into the window synchronously).
-    pub fn install(hwnd: isize, sink: fn(Event)) -> bool {
+    pub fn install(hwnd: isize, sink: fn(isize, Event)) -> bool {
         SINK.with(|s| s.set(Some(sink)));
-        MAIN.with(|m| m.set(hwnd));
         // SAFETY: subclasses a window of this process from its own thread; the procedure is a plain function.
         unsafe { SetWindowSubclass(hwnd as HWND, Some(proc_), SUBCLASS_ID, hwnd as usize) != 0 }
     }
 
-    /// Names the app's one other window that counts as the app in front (the quick message bar's), and listens on it
-    /// too: while it or the main window is the active window the key stays registered, and when it loses the front to
-    /// another app the key is dropped at once, as for the main window. Call after [`install`].
-    pub fn install_companion(hwnd: isize) -> bool {
-        COMPANION.with(|c| c.set(hwnd));
-        let main = MAIN.with(Cell::get);
+    /// Names the main window `main`'s other window that counts as it in front (the quick message bar's), and listens
+    /// on it too: while it or `main` is the active window the key stays registered, and when it loses the front the
+    /// key is dropped at once, as for the main window.
+    pub fn install_companion(main: isize, hwnd: isize) -> bool {
+        COMPANIONS.with(|c| {
+            let mut c = c.borrow_mut();
+            c.retain(|(m, _)| *m != main);
+            c.push((main, hwnd));
+        });
         // SAFETY: as in `install`; the procedure's data is the main window, where the key is registered.
         unsafe { SetWindowSubclass(hwnd as HWND, Some(proc_), SUBCLASS_ID, main as usize) != 0 }
     }
 
-    /// Whether `front` (the foreground window) is the app in front for the key: the main window or its companion.
-    pub fn is_ours(front: isize) -> bool {
-        keeps_key(front)
+    /// Whether `front` (the foreground window) is the main window `main` or its companion.
+    pub fn is_ours(main: isize, front: isize) -> bool {
+        keeps_key(main, front)
     }
 
     /// Registers the key on the window: false when Windows refused it (another program holds it).
@@ -247,7 +251,7 @@ mod os_tests {
         static SEEN: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
     }
 
-    fn sink(e: Event) {
+    fn sink(_window: isize, e: Event) {
         SEEN.with(|s| s.borrow_mut().push(e));
     }
 
@@ -331,8 +335,12 @@ mod os_tests {
         // key; the bar's window losing the front to another app (no window of this thread) drops it.
         let bar = message_window();
         assert!(!bar.is_null(), "no second test window");
-        assert!(install_companion(bar as isize), "the bar window's listener");
-        assert!(is_ours(hwnd) && is_ours(bar as isize) && !is_ours(0) && !is_ours(12345));
+        assert!(
+            install_companion(hwnd, bar as isize),
+            "the bar window's listener"
+        );
+        assert!(is_ours(hwnd, hwnd) && is_ours(hwnd, bar as isize));
+        assert!(!is_ours(hwnd, 0) && !is_ours(hwnd, 12345) && !is_ours(12345, hwnd));
         assert!(register(hwnd, combo), "registered again");
         // SAFETY: sends to our own windows on their own thread.
         unsafe { SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, bar as isize) };

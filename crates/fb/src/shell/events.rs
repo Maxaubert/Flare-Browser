@@ -86,18 +86,10 @@ impl Shell {
         self.web.close_all();
     }
 
-    /// Called now and then by the window's timer: a still that did not come in time is given up on, and an
-    /// extension the engine has not answered for within [`EXT_TIMEOUT`] lets the page go to its address.
-    /// True when something changed.
-    pub fn tick(&mut self, now: Instant) -> bool {
-        let ids = self.win.tabs.ids();
-        // Pictures made since the last look come in; those of closed tabs go.
-        self.thumbs.drain(&ids, self.win.tabs.mru());
+    /// The selected window's part of [`Shell::tick`].
+    fn tick_window(&mut self, now: Instant) -> bool {
+        let mut changed = false;
         self.refresh_front_thumb(now);
-        let mut changed = self.sleep_tick(now);
-        if self.capture_tick(now) {
-            changed = true;
-        }
         if self.ntp_sync(now) {
             changed = true;
         }
@@ -106,6 +98,15 @@ impl Shell {
         }
         if self.popup_tick(now) {
             changed = true;
+        }
+        if self.win.wake_due && self.hold_tab.is_none() {
+            self.win.wake_due = false;
+            if let Some(front) = self.active().map(str::to_string)
+                && self.wake(&front, !self.overlay_open())
+            {
+                self.win.focus_when_ready = Some(front);
+                changed = true;
+            }
         }
         // The split's other panes: one that waited for the extensions wakes now.
         if self.front_in_split() {
@@ -142,6 +143,32 @@ impl Shell {
                 changed = true;
             }
         }
+        changed
+    }
+
+    /// Called now and then by the window's timer: a still that did not come in time is given up on, and an
+    /// extension the engine has not answered for within [`EXT_TIMEOUT`] lets the page go to its address.
+    /// True when something changed.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        // Pictures made since the last look come in; those of closed tabs go.
+        let mut ids = self.win.tabs.ids();
+        let mut used = self.win.tabs.mru().to_vec();
+        for w in self.parked.values() {
+            ids.extend(w.tabs.ids());
+            used.extend_from_slice(w.tabs.mru());
+        }
+        self.thumbs.drain(&ids, &used);
+        let back = self.win_id;
+        let mut changed = self.sleep_tick(now);
+        if self.capture_tick(now) {
+            changed = true;
+        }
+        for id in self.windows() {
+            if self.select(id) {
+                changed |= self.tick_window(now);
+            }
+        }
+        self.select(back);
         if let Some(at) = self.asked_at
             && now.saturating_duration_since(at) >= EXT_TIMEOUT
         {

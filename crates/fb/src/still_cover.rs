@@ -17,7 +17,8 @@
 
 use std::borrow::Cow;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::png_image::{self, Rgba};
@@ -41,16 +42,22 @@ pub const COVER_MAX: Duration = Duration::from_millis(150);
 /// frame is on the window. One is enough; more only keep the cover over the overlay for longer.
 pub const HOLD_FRAMES: u64 = 1;
 
-/// The frames the main window began since the start (the window's event hook counts them, see [`frame_began`]).
-static FRAMES: AtomicU64 = AtomicU64::new(0);
+/// The frames each main window began since the start (its event hook counts them, see [`frame_began`]).
+static FRAMES: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
 
-/// A frame of the main window begins (called from its `RedrawRequested` hook; never borrows the app's state).
-pub fn frame_began() {
-    FRAMES.fetch_add(1, Ordering::Relaxed);
+/// A frame of the main window `win` begins (called from its `RedrawRequested` hook; never borrows the app's state).
+pub fn frame_began(win: u32) {
+    if let Ok(mut f) = FRAMES.lock() {
+        *f.entry(win).or_default() += 1;
+    }
 }
 
-fn frames() -> u64 {
-    FRAMES.load(Ordering::Relaxed)
+fn frames(win: u32) -> u64 {
+    FRAMES
+        .lock()
+        .ok()
+        .and_then(|f| f.get(&win).copied())
+        .unwrap_or(0)
 }
 
 /// Why a cover goes, or None while it should stay. `hidden_from`: the frame count when the view was first seen
@@ -177,6 +184,8 @@ pub fn spawn_decode(
 /// A shown cover.
 pub struct Cover {
     hwnd: HWND,
+    /// The main window it covers (its frames end it).
+    win: u32,
     pub shown_at: Instant,
     /// The tab whose still it shows: another tab in front ends it.
     pub tab: String,
@@ -218,6 +227,7 @@ impl Cover {
     /// as before).
     pub fn show(
         owner: isize,
+        win: u32,
         tab: &str,
         (x, y, w, h): (i32, i32, i32, i32),
         still: &StillPixels,
@@ -241,6 +251,7 @@ impl Cover {
         unsafe {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(Cover {
+                win,
                 hwnd,
                 shown_at: Instant::now(),
                 tab: tab.to_string(),
@@ -256,11 +267,11 @@ impl Cover {
     /// should go now ([`verdict`]), or None.
     pub fn look(&mut self, owner: isize) -> Option<&'static str> {
         if self.hidden_from.is_none() && !view_shows(owner, self.area) {
-            self.hidden_from = Some(frames());
+            self.hidden_from = Some(frames(self.win));
             self.hidden_after =
                 Some(u64::try_from(self.shown_at.elapsed().as_millis()).unwrap_or(0));
         }
-        verdict(self.shown_at.elapsed(), self.hidden_from, frames())
+        verdict(self.shown_at.elapsed(), self.hidden_from, frames(self.win))
     }
 
     pub fn close(self) {

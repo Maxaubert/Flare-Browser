@@ -1,5 +1,7 @@
 //! Addresses, the session and the closed tabs, and the pages that open as tabs.
 
+use fb_tabs::restore::SavedWindow;
+
 use super::*;
 
 /// The address without its `#fragment`: two that differ only there are the same page.
@@ -222,21 +224,42 @@ impl Shell {
         }
     }
 
-    /// What is saved now: the tabs in order, the tab in front, the sidebar and the closed tabs.
+    /// What is saved now: every window's tabs, tab in front, sidebar and place, the window used last first, and
+    /// the closed tabs.
     pub fn session(&self) -> Session {
+        let mut ids = self.windows();
+        ids.sort_by_key(|id| *id != self.front);
+        let mut windows = ids
+            .into_iter()
+            .filter_map(|id| self.state_of(id))
+            .map(|w| self.saved_window(w))
+            .filter(|w| !w.tabs.is_empty());
+        let first = windows.next().unwrap_or_default();
+        Session {
+            tabs: first.tabs,
+            active: first.active,
+            sidebar: first.sidebar,
+            splits: first.splits,
+            place: first.place,
+            others: windows.collect(),
+            closed: self.closed.clone(),
+        }
+    }
+
+    /// One window as it is saved.
+    fn saved_window(&self, w: &WinState) -> SavedWindow {
         // Where each tab stands in the saved list, for the splits.
         let mut saved: BTreeMap<&str, usize> = BTreeMap::new();
-        let tabs = self
-            .win
+        let tabs = w
             .tabs
             .tabs()
             .iter()
-            .filter(|t| self.app_page_of(&t.id).is_some() || self.pages.contains_key(&t.id))
+            .filter(|t| w.app_tabs.kind_of(&t.id).is_some() || self.pages.contains_key(&t.id))
             .inspect(|t| {
                 saved.insert(t.id.as_str(), saved.len());
             })
             .filter_map(|t| {
-                if let Some(page) = self.app_page_of(&t.id) {
+                if let Some(page) = w.app_tabs.kind_of(&t.id) {
                     return Some(SavedTab {
                         url: page.saved_url().to_string(),
                         title: page.title().to_string(),
@@ -280,22 +303,22 @@ impl Shell {
                 })
             })
             .collect();
-        let splits = self
-            .win
+        let splits = w
             .tabs
             .splits()
             .iter()
             .filter_map(|s| s.filter_map(&mut |id: &String| saved.get(id.as_str()).copied()))
             .collect();
-        Session {
+        SavedWindow {
             tabs,
-            active: self
+            active: w
+                .tabs
                 .active()
-                .and_then(|a| self.win.tabs.index_of(a))
+                .and_then(|a| w.tabs.index_of(a))
                 .unwrap_or(0),
-            sidebar: self.win.sidebar,
-            closed: self.closed.clone(),
+            sidebar: w.sidebar,
             splits,
+            place: w.place,
         }
     }
 
@@ -349,23 +372,17 @@ impl Shell {
             let section = self.section_of(self.app_page_of(self.active()?)?);
             return self.page_up(section).then_some(section);
         }
-        if self.lib.history_open() {
-            Some(InternalPage::History)
-        } else if self.win.bookmarks_open {
-            Some(InternalPage::Bookmarks)
-        } else if self.downloads.is_open() {
-            Some(InternalPage::Downloads)
-        } else if self.shield.is_open() {
-            Some(InternalPage::Shield)
-        } else if self.exts.is_open() {
-            Some(InternalPage::Extensions)
-        } else if self.win.settings_open {
-            Some(InternalPage::Settings)
-        } else if self.win.setup_open {
-            Some(InternalPage::Setup)
-        } else {
-            None
-        }
+        [
+            InternalPage::History,
+            InternalPage::Bookmarks,
+            InternalPage::Downloads,
+            InternalPage::Shield,
+            InternalPage::Extensions,
+            InternalPage::Settings,
+            InternalPage::Setup,
+        ]
+        .into_iter()
+        .find(|p| self.page_up(*p))
     }
 
     /// Every internal page flag goes down (the front tab changed, or another page shows in its tab). The answer is
@@ -373,10 +390,9 @@ impl Shell {
     pub(super) fn close_pages_quiet(&mut self) -> Option<InternalPage> {
         let was = self.internal_page();
         self.win.typed_over_page = false;
-        self.lib.close_history();
-        self.downloads.set_open(false);
-        self.shield.set_open(false);
-        self.exts.set_open(false);
+        for page in std::mem::take(&mut self.win.pages_up) {
+            self.shut_page(page);
+        }
         self.win.settings_open = false;
         self.win.setup_open = false;
         self.win.bookmarks_open = false;
@@ -403,6 +419,16 @@ impl Shell {
 
     /// Raises the flag of the internal page `page`.
     pub(super) fn raise_page(&mut self, page: InternalPage) {
+        if matches!(
+            page,
+            InternalPage::History
+                | InternalPage::Downloads
+                | InternalPage::Shield
+                | InternalPage::Extensions
+        ) && !self.page_up(page)
+        {
+            self.win.pages_up.push(page);
+        }
         match page {
             InternalPage::History => self.lib.open_history(),
             InternalPage::Bookmarks => self.win.bookmarks_open = true,
@@ -432,11 +458,11 @@ impl Shell {
     /// The internal page `page`'s flag is up.
     pub(super) fn page_up(&self, page: InternalPage) -> bool {
         match page {
-            InternalPage::History => self.lib.history_open(),
+            InternalPage::History
+            | InternalPage::Downloads
+            | InternalPage::Shield
+            | InternalPage::Extensions => self.win.pages_up.contains(&page),
             InternalPage::Bookmarks => self.win.bookmarks_open,
-            InternalPage::Downloads => self.downloads.is_open(),
-            InternalPage::Shield => self.shield.is_open(),
-            InternalPage::Extensions => self.exts.is_open(),
             InternalPage::Settings => self.win.settings_open,
             InternalPage::Setup => self.win.setup_open,
         }
@@ -445,13 +471,27 @@ impl Shell {
     /// Lowers the flag of the internal page `page`.
     pub(super) fn lower_page(&mut self, page: InternalPage) {
         match page {
-            InternalPage::History => self.lib.close_history(),
             InternalPage::Bookmarks => self.win.bookmarks_open = false,
+            InternalPage::Settings => self.win.settings_open = false,
+            InternalPage::Setup => self.win.setup_open = false,
+            _ => {
+                self.win.pages_up.retain(|p| *p != page);
+                self.shut_page(page);
+            }
+        }
+    }
+
+    /// The app-wide object behind `page` closes, unless another window has the page up.
+    pub(super) fn shut_page(&mut self, page: InternalPage) {
+        if self.parked.values().any(|w| w.pages_up.contains(&page)) {
+            return;
+        }
+        match page {
+            InternalPage::History => self.lib.close_history(),
             InternalPage::Downloads => self.downloads.set_open(false),
             InternalPage::Shield => self.shield.set_open(false),
             InternalPage::Extensions => self.exts.set_open(false),
-            InternalPage::Settings => self.win.settings_open = false,
-            InternalPage::Setup => self.win.setup_open = false,
+            InternalPage::Bookmarks | InternalPage::Settings | InternalPage::Setup => {}
         }
     }
 

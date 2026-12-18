@@ -2,10 +2,18 @@
 //! terminal. [`Ctl`] keeps one [`WinUi`] per window, beside the shell's [`crate::shell::WinId`] state, and every
 //! call acts on the selected one.
 
+use std::path::Path;
+
 use super::*;
 
 pub(crate) struct WinUi {
     pub(crate) app: slint::Weak<AppWindow>,
+    /// The window has Mica behind it.
+    pub(crate) mica: bool,
+    /// Where the pointer was at the last drag's release, screen pixels.
+    pub(crate) dropped: Option<(i32, i32)>,
+    /// Where the window stood at the last look.
+    pub(crate) moved_to: Option<slint::PhysicalPosition>,
     pub(crate) hwnd: isize,
     /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
     pub(crate) rows: Rc<slint::VecModel<TabRow>>,
@@ -118,6 +126,101 @@ pub(crate) struct WinUi {
     /// width strictly between the two rests.
     pub(crate) slide_steps: SlideSteps,
 }
+
+impl WinUi {
+    /// The glue of one window: its models are set on `app`.
+    pub(crate) fn new(
+        app: &AppWindow,
+        hwnd: isize,
+        profile: &Path,
+        e2e: bool,
+        window_store: Arc<WindowStateStore>,
+    ) -> Self {
+        let rows = Rc::new(slint::VecModel::<TabRow>::default());
+        app.set_rows(slint::ModelRc::from(Rc::clone(&rows)));
+        let tab_ghosts = Rc::new(slint::VecModel::<GhostRow>::default());
+        app.set_tab_ghosts(slint::ModelRc::from(Rc::clone(&tab_ghosts)));
+        let download_model = Rc::new(slint::VecModel::<DownloadItem>::default());
+        app.set_download_rows(slint::ModelRc::from(Rc::clone(&download_model)));
+        let ext_model = Rc::new(slint::VecModel::<ExtRowItem>::default());
+        app.set_ext_rows(slint::ModelRc::from(Rc::clone(&ext_model)));
+        let ext_button_model = Rc::new(slint::VecModel::<ExtButtonItem>::default());
+        app.set_ext_buttons(slint::ModelRc::from(Rc::clone(&ext_button_model)));
+        let history_model = Rc::new(slint::VecModel::<HistRow>::default());
+        app.set_history_rows(slint::ModelRc::from(Rc::clone(&history_model)));
+        let bookmark_model = Rc::new(slint::VecModel::<BookmarkItem>::default());
+        app.set_bookmarks(slint::ModelRc::from(Rc::clone(&bookmark_model)));
+        let quick_keys = quick_key_glue::QuickKeyUi::new(profile);
+        Self {
+            app: app.as_weak(),
+            mica: false,
+            dropped: None,
+            moved_to: None,
+            hwnd,
+            rows,
+            download_model,
+            ext_model,
+            ext_button_model,
+            history_model,
+            bookmark_model,
+            still: (0, None),
+            tip_want: None,
+            tip_timer: slint::Timer::default(),
+            tip_window: None,
+            click_guard: None,
+            glow_win: None,
+            glow_timer: slint::Timer::default(),
+            glow_failed: false,
+            glow_frames: 0,
+            owin: omni_window::OmniWin::new(),
+            dpop: downloads_popup::DlPop::new(),
+            cwin: crash_window::CrashWin::new(),
+            sw: switcher_glue::Switcher::new(),
+            menu_win: menu_window::MenuWin::default(),
+            quick: quick_glue::QuickUi::new(),
+            quick_keys,
+            card: card_glue::CardUi::new(),
+            qwin: quick_window::QuickWin::new(),
+            picker: quick_picker::Picker::new(profile, e2e),
+            qdot: quick_dot::DotUi::new(),
+            front: None,
+            window_store,
+            normal: NormalBounds::new(),
+            window_saved: None,
+            shown: Shown::default(),
+            bookmark_menu_at: (0.0, 0.0),
+            downloads_shown: None,
+            cover: None,
+            cover_timer: Rc::new(slint::Timer::default()),
+            cover_log: Vec::new(),
+            popup_frame: None,
+            shield_lists: String::new(),
+            term: term_glue::TermUi::new(profile),
+            backdrop: backdrop_glue::BackdropUi::new(profile),
+            newtab: newtab_glue::NewTabUi::new(profile, e2e),
+            setup_art: setup_glue::SetupArt::new(e2e),
+            window_look: window_look::WindowLookUi::new(profile),
+            toolbar: toolbar_glue::ToolbarUi::new(profile),
+            dock: foot_dock_glue::DockUi::new(profile),
+            ext_shown: None,
+            tab_motion: tab_motion::TabMotion::default(),
+            drag_ui: crate::drag_glue::DragUi::new(),
+            tab_ghosts,
+            tab_ins: Vec::new(),
+            tab_cache: HashMap::new(),
+            tab_timer: slint::Timer::default(),
+            tab_slide: None,
+            tab_slide_timer: slint::Timer::default(),
+            tab_slide_last: String::new(),
+            slide: side_slide::SideSlide::default(),
+            slide_t0: Instant::now(),
+            slide_timer: slint::Timer::default(),
+            slide_held: false,
+            slide_steps: SlideSteps::default(),
+        }
+    }
+}
+
 
 impl Ctl {
     /// Makes `id` the window the calls act on, here and in the shell. False: there is no such window (a late

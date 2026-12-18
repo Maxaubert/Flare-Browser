@@ -10,6 +10,14 @@ pub struct WinId(pub u32);
 pub const MAIN_WINDOW: WinId = WinId(1);
 
 pub(super) struct WinState {
+    /// The window's HWND (0 until the glue says it): new views are made in it, moved ones put there.
+    pub(super) hwnd: isize,
+    /// Where the window stands, for the saved session.
+    pub(super) place: Option<fb_tabs::restore::WindowPlace>,
+    /// The browser's own pages whose data and search live in app-wide objects, up in this window.
+    pub(super) pages_up: Vec<InternalPage>,
+    /// The restored front tab waits for another window's extensions before it wakes.
+    pub(super) wake_due: bool,
     /// A switch of the front tab that the window may show as a slide (look 9.14C): from, to. Set when the new tab's
     /// view was shown at once on a live page; taken by the window ([`Shell::take_switch`]).
     pub(super) switch: Option<(String, String)>,
@@ -84,6 +92,10 @@ impl WinState {
     /// A window with no tabs; its tab ids come from the app's counter.
     pub(super) fn new(ids: &Ids) -> Self {
         Self {
+            hwnd: 0,
+            place: None,
+            pages_up: Vec::new(),
+            wake_due: false,
             find: FindBar::default(),
             tabs: TabModel::with_ids(ids.clone()),
             bounds: PhysRect::default(),
@@ -151,6 +163,9 @@ impl Shell {
         let last = std::mem::replace(&mut self.win, next);
         self.parked
             .insert(std::mem::replace(&mut self.win_id, id), last);
+        if self.win.hwnd != 0 {
+            self.web.set_parent(self.win.hwnd);
+        }
         true
     }
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use fb_tabs::keymap::{self, Key};
 use fb_win::front_key::{self, Combo, Op, Plan};
 
-use crate::{AppWindow, Ctl, quick_prefs, with_app};
+use crate::{AppWindow, Ctl, quick_prefs, with_hwnd};
 
 /// The settings page's part for the key, and the key registered with Windows.
 pub struct QuickKeyUi {
@@ -71,9 +71,9 @@ fn combo_of(k: &Key) -> Combo {
 
 /// The window procedure's events, on the UI thread a moment later (the procedure can run inside a call of the
 /// controller's, which then holds it).
-fn on_front_event(e: front_key::Event) {
+fn on_front_event(window: isize, e: front_key::Event) {
     let _ = slint::invoke_from_event_loop(move || {
-        with_app(move |c| match e {
+        with_hwnd(window, move |c| match e {
             front_key::Event::Pressed => c.quick_key_pressed(),
             front_key::Event::Active(active) => {
                 if !active {
@@ -90,7 +90,7 @@ fn on_front_event(e: front_key::Event) {
     });
 }
 
-/// Listens on the main window for the key and the window's activation (every run: the e2e posts the key's message).
+/// Listens on a main window for the key and the window's activation (every run: the e2e posts the key's message).
 pub fn install(hwnd: isize) {
     #[cfg(windows)]
     if !front_key::install(hwnd, on_front_event) {
@@ -127,7 +127,7 @@ impl Ctl {
             let front =
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
             // The main window, or the quick bar's own window (it holds the keys while it is open).
-            let in_front = front_key::is_ours(front as isize);
+            let in_front = front_key::is_ours(self.win.hwnd, front as isize);
             for op in self.win.quick_keys.plan.step(want.filter(|_| in_front)) {
                 match op {
                     Op::Register(c) => {
@@ -158,7 +158,7 @@ impl Ctl {
             // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
             let front =
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-            if !front_key::is_ours(front as isize) {
+            if !front_key::is_ours(self.win.hwnd, front as isize) {
                 self.sync_quick_key();
                 return;
             }

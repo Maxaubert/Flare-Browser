@@ -117,6 +117,7 @@ mod thumbs;
 mod tip_window;
 mod toolbar;
 mod toolbar_glue;
+mod win_glue;
 mod window_look;
 mod wiring;
 
@@ -142,6 +143,7 @@ use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 
 use fb_tabs::keymap::{self, Key};
+use fb_tabs::restore::WindowPlace;
 use fb_tabs::restore::{SavedTint, Session};
 use fb_tabs::sidebar::{ROW_PITCH, SidebarMode};
 use fb_tabs::tabs_store::{SAVE_DELAY, SessionStore};
@@ -528,8 +530,18 @@ struct Ctl {
     /// What the selected window has of its own ([`Ctl::select`]).
     win: WinUi,
     win_id: WinId,
-    /// The other windows' glue (none until a second window can be opened).
+    /// The other windows' glue.
     parked: BTreeMap<WinId, WinUi>,
+    /// What a new window is made with.
+    args: Args,
+    profile: std::path::PathBuf,
+    /// Windows asked for and not there yet: nothing is saved meanwhile (a restore would lose them).
+    opening: usize,
+    /// The closes asked for and not yet done (`win_glue`).
+    closing: std::collections::BTreeSet<WinId>,
+    syncing_all: bool,
+    /// The window the e2e's commands act on and its state describes.
+    e2e_window: WinId,
     shell: Shell,
     hook: Option<e2e::Hook>,
     e2e: bool,
@@ -839,6 +851,12 @@ impl Ctl {
                 UiAct::OpenFile(id, path) => self.launch("open", id, path),
                 UiAct::ShowInFolder(id, path) => self.launch("show", id, path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
+                UiAct::CloseWindow => self.ask_close(self.win_id),
+                UiAct::TearOff(tab) => {
+                    // Where the pointer let go, on the screen (a drag's; the menu's has none).
+                    let at = self.win.dropped.take();
+                    self.tear_off(&tab, at);
+                }
                 UiAct::FocusPopup => {
                     if self.real_focus {
                         self.shell.focus_popup();
@@ -1715,7 +1733,8 @@ impl Ctl {
         } else {
             self.win.rows.set_vec(rows);
         }
-        let live: std::collections::HashSet<&str> = v.rows.iter().map(|r| r.id.as_str()).collect();
+        let ids = self.shell.all_tab_ids();
+        let live: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
         self.icons.retain(|id, _| live.contains(id.as_str()));
         let collapsed = v.sidebar == SidebarMode::Collapsed;
         app.set_collapsed(collapsed);
@@ -1774,6 +1793,7 @@ impl Ctl {
             app.set_menu_keep_awake(v.rows.get(i).is_some_and(|r| r.keep_awake));
             app.set_menu_can_split(v.rows.get(i).is_some_and(|r| r.can_split));
             app.set_menu_in_split(v.rows.get(i).is_some_and(|r| r.in_split));
+            app.set_menu_can_move(v.rows.len() > 1);
         }
         self.show_split(&app, v.split.as_ref());
         self.sync_drag(&app);
@@ -1862,7 +1882,7 @@ impl Ctl {
                 .map(|p| p.pixels.as_ref())
                 .ok_or("no-picture")
                 .and_then(|px| {
-                    still_cover::Cover::show(self.win.hwnd, &tab, (r.x, r.y, r.w, r.h), px)
+                    still_cover::Cover::show(self.win.hwnd, self.win_id.0, &tab, (r.x, r.y, r.w, r.h), px)
                 });
             self.end_cover("replaced");
             let covered = match cover {
@@ -1933,6 +1953,7 @@ impl Ctl {
         self.write_state();
         // A Ctrl+Tab press starts the switcher's wait (or steps a bar already up) at once, not on the next tick.
         self.switcher_tick();
+        self.sync_others_soon();
     }
 
     // ---- the tab switch's slide (look G2, 9.14C) ----
@@ -2332,7 +2353,7 @@ impl Ctl {
 
     /// Hands the session to its store when it changed since the last save (written on a short delay).
     fn persist(&mut self) {
-        if self.ending {
+        if self.ending || self.opening > 0 {
             return;
         }
         if self.crash_pending() {
@@ -2377,7 +2398,12 @@ impl Ctl {
             st.x = None;
             st.y = None;
         }
-        if self.win.window_saved.as_ref() != Some(&st) {
+        self.shell
+            .set_window_place(self.win_id, win_glue::place_of(&st));
+        // `window.json` is the window used last's.
+        if (self.parked.is_empty() || self.shell.front() == self.win_id)
+            && self.win.window_saved.as_ref() != Some(&st)
+        {
             self.win.window_store.save(&st);
             self.win.window_saved = Some(st);
         }
@@ -2834,8 +2860,8 @@ impl Ctl {
         // must not change the saved tabs.
         if !self.ending {
             let t0 = Instant::now();
+            self.each_window(Ctl::observe_window);
             self.persist();
-            self.observe_window();
             self.shell.flush_records();
             self.dispatch_store();
             // The last switches go to the ad blocker's writer, which is waited for a little (it never waits on a
@@ -2888,6 +2914,7 @@ impl Ctl {
         if let Some(s) = server {
             s.stop();
         }
+        self.each_window(Ctl::close_window_terminal);
         self.close_terminal();
         // The settings asked for reach the file before the process goes (never longer than the limit).
         if !settings_writer::flush_within(settings_writer::CLOSE_WITHIN) {
@@ -2914,7 +2941,14 @@ fn with_app(f: impl FnOnce(&mut Ctl) + 'static) {
     let ctl = CTL.with(|c| c.borrow().clone());
     let Some(ctl) = ctl else { return };
     match ctl.try_borrow_mut() {
-        Ok(mut c) => f(&mut c),
+        Ok(mut c) => {
+            // What belongs to the app acts on the window used last.
+            if !c.parked.is_empty() {
+                let front = c.shell.front();
+                c.select(front);
+            }
+            f(&mut c);
+        }
         Err(_) => {
             slint::Timer::single_shot(Duration::ZERO, move || with_app(f));
         }
@@ -2925,6 +2959,23 @@ fn with_app(f: impl FnOnce(&mut Ctl) + 'static) {
 fn with_win(win: WinId, f: impl FnOnce(&mut Ctl) + 'static) {
     with_app(move |c| {
         if c.select(win) {
+            f(c);
+        }
+    });
+}
+
+/// [`with_app`] on the window with the native window `hwnd`.
+fn with_hwnd(hwnd: isize, f: impl FnOnce(&mut Ctl) + 'static) {
+    with_app(move |c| {
+        let mut found = None;
+        c.each_window(|c| {
+            if c.win.hwnd == hwnd {
+                found = Some(c.win_id);
+            }
+        });
+        if let Some(id) = found
+            && c.select(id)
+        {
             f(c);
         }
     });
@@ -2950,6 +3001,7 @@ impl Owed {
 }
 
 static SYNC_OWED: Owed = Owed::new();
+static OTHERS_OWED: Owed = Owed::new();
 /// How long a count may wait for its sync.
 const SYNC_SOON: Duration = Duration::from_millis(50);
 

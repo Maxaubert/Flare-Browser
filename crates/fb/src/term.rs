@@ -424,7 +424,7 @@ impl Shared {
     fn dirtied(&self) {
         if !self.dirty.swap(true, Ordering::SeqCst) {
             // No event loop in a unit test, or the window has gone: the timer looks anyway.
-            let _ = slint::invoke_from_event_loop(|| crate::with_app(crate::Ctl::term_wake));
+            let _ = slint::invoke_from_event_loop(|| crate::with_app(|c| c.each_window(crate::Ctl::term_wake)));
         }
     }
 }
@@ -1014,6 +1014,11 @@ impl Panel {
             repaint: false,
             mouse_log: VecDeque::new(),
         }
+    }
+
+    /// Numbers this panel's tabs from `base` + 1.
+    pub fn set_id_base(&mut self, base: u64) {
+        self.next_id = self.next_id.max(base + 1);
     }
 
     /// The program in the tab in front asked for mouse reports.

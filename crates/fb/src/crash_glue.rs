@@ -38,6 +38,7 @@ impl Ctl {
         };
         let rect = crate::page_rect(&app);
         self.shell.restore_over_blank(&ask.saved, rect);
+        self.restore_windows(&ask.saved.others);
         log::info!("crash card: restore, {} tabs", ask.count);
         self.sync();
     }
