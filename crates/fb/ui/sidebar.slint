@@ -24,7 +24,7 @@ export struct TabRow {
     // The carry's offset of the row along the list.
     offset: length,
     // The browser's own page the tab shows (2026-12-12: pages open as tabs): 0 a web page, 1 Settings, 2 History,
-    // 3 Downloads. Its icon is the page's glyph.
+    // 3 Downloads, 4 Setup, 5 Bookmarks. Its icon is the page's glyph.
     page: int,
     // The page's own colour (pick 9.1E: the front row's fill takes it), and the lines under the title in the row's hover
     // card (pick 9.8A: the site, the ads blocked; empty for a browser page).
@@ -168,7 +168,7 @@ export struct DockTile {
 export global DockGlyphs {
     pure public function path-of(kind: int) -> string {
         return kind == 0 ? Glyphs.cog : kind == 1 ? Glyphs.clock : kind == 2 ? Glyphs.download : kind == 3 ? Glyphs.shield
-            : kind == 4 ? Glyphs.terminal : kind == 5 ? Glyphs.puzzle : Glyphs.plus-sidebar;
+            : kind == 4 ? Glyphs.terminal : kind == 5 ? Glyphs.puzzle : kind == 6 ? Glyphs.bookmark : Glyphs.plus-sidebar;
     }
 }
 
@@ -248,7 +248,7 @@ export component DockButton inherits Rectangle {
 // listens), and the sizes are a plain function of the pointer: first from the rest middles, then once more from the
 // middles those sizes give, which lands where the mockup's own reflow does. `amount` eases the growth in and out.
 //
-// The dock under the pointer (about 247 px long for six tiles) must fit its room: the sidebar's 224 px for the row,
+// The dock under the pointer (about 247 px long for six tiles, more for seven) must fit its room: the sidebar's 224 px for the row,
 // and the same for the column, so a short window keeps its tabs and the permission chip stays clear. The padding goes
 // from 7 to 3 and the gaps from 4 to 2 first, then every tile gives up a little (the peak is then about 42.5 px for six
 // tiles, less for seven). The arithmetic is unrolled for seven slots (Slint has no loops in a binding); a slot past the
@@ -258,16 +258,17 @@ export component FootDock inherits Rectangle {
     in property <bool> vertical;
     in property <bool> settings-open;
     in property <bool> history-open;
+    in property <bool> bookmarks-open;
     in property <bool> downloads-open;
     in property <bool> shield-open;
     in property <bool> extensions-open;
     in property <bool> term-open;
-    in property <string> term-key;
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
     in property <bool> dl-done;
     callback settings();
     callback history();
+    callback bookmarks();
     callback downloads();
     callback shield();
     callback terminal();
@@ -332,10 +333,6 @@ export component FootDock inherits Rectangle {
 
     height: root.vertical ? 228px : 54px;
 
-    // Where the first tile starts on that axis when the tiles and gaps are `total` long.
-    pure function off(total: length) -> length {
-        return root.vertical ? -8px - total : -total / 2;
-    }
     pure function size(middle: length) -> length {
         let x = (middle - root.at) / 1px;
         return 30px + 14px * root.amount * exp(-x * x / 1800);
@@ -345,16 +342,41 @@ export component FootDock inherits Rectangle {
         return (k > 0 ? a[0] : 0px) + (k > 1 ? a[1] : 0px) + (k > 2 ? a[2] : 0px) + (k > 3 ? a[3] : 0px)
             + (k > 4 ? a[4] : 0px) + (k > 5 ? a[5] : 0px) + (k > 6 ? a[6] : 0px);
     }
-    // Pass one: each tile's size from the rest middles (30 px tiles, 4 px apart).
+    // What the dock gives up when tiles `sum` long do not fit: the padding first, then the gaps, then every tile.
+    pure function excess-for(sum: length) -> length {
+        return max(0px, sum + 4px * root.gaps + 16px - root.room);
+    }
+    pure function pad-for(sum: length) -> length {
+        return 7px - min(4px, root.excess-for(sum) / 2);
+    }
+    pure function gap-for(sum: length) -> length {
+        return 4px - min(2px, max(0px, root.excess-for(sum) - 8px) / root.gaps);
+    }
+    pure function fit-for(sum: length) -> float {
+        return 1.0 - max(0px, root.excess-for(sum) - 8px - 2px * root.gaps) / max(1px, sum);
+    }
+    // Where the first tile is drawn when the tiles are `sum` long before the fit.
+    pure function start(sum: length) -> length {
+        let total = sum * root.fit-for(sum) + root.gap-for(sum) * max(0, root.n - 1);
+        return root.vertical ? -1px - root.pad-for(sum) - total : -total / 2;
+    }
+    // The row at rest (30 px tiles; seven are drawn a little smaller).
+    property <length> rest-sum: root.n * 30px;
+    property <length> rest-w: 30px * root.fit-for(root.rest-sum);
+    // Pass one: each tile's size from the rest middles, as drawn.
     pure function f1(k: int) -> length {
-        return k < root.n ? root.size(root.off(root.n * 34px - 4px) + 15px + 34px * k) : 0px;
+        return k < root.n
+            ? root.size(root.start(root.rest-sum) + root.rest-w / 2 + (root.rest-w + root.gap-for(root.rest-sum)) * k)
+            : 0px;
     }
     property <[length]> first: [root.f1(0), root.f1(1), root.f1(2), root.f1(3), root.f1(4), root.f1(5), root.f1(6)];
-    property <length> f-all: root.pref(root.first, 7) + 4px * max(0, root.n - 1);
-    property <length> f-off: root.off(root.f-all);
-    // Pass two: from the middles those sizes give.
+    property <length> f-sum: root.pref(root.first, 7);
+    // Pass two: from the middles those sizes give, fitted as they would be drawn.
     pure function g1(k: int) -> length {
-        return k < root.n ? root.size(root.f-off + root.pref(root.first, k) + 4px * k + root.first[k] / 2) : 0px;
+        return k < root.n
+            ? root.size(root.start(root.f-sum) + (root.pref(root.first, k) + root.first[k] / 2) * root.fit-for(root.f-sum)
+                + root.gap-for(root.f-sum) * k)
+            : 0px;
     }
     property <[length]> grown: [root.g1(0), root.g1(1), root.g1(2), root.g1(3), root.g1(4), root.g1(5), root.g1(6)];
     property <length> g-sum: root.pref(root.grown, 7);
@@ -362,10 +384,9 @@ export component FootDock inherits Rectangle {
     // it slides (it is then cut at the sidebar's edge, not squeezed).
     property <length> room: root.vertical ? 224px : max(root.width, 224px) - 2px;
     property <int> gaps: max(1, root.n - 1);
-    property <length> excess: max(0px, root.g-sum + 4px * root.gaps + 16px - root.room);
-    property <length> pad: 7px - min(4px, root.excess / 2);
-    property <length> gap: 4px - min(2px, max(0px, root.excess - 8px) / root.gaps);
-    property <float> fit: 1.0 - max(0px, root.excess - 8px - 2px * root.gaps) / max(1px, root.g-sum);
+    property <length> pad: root.pad-for(root.g-sum);
+    property <length> gap: root.gap-for(root.g-sum);
+    property <float> fit: root.fit-for(root.g-sum);
     pure function w1(k: int) -> length {
         return Px.snap(root.grown[k] * root.fit);
     }
@@ -395,20 +416,16 @@ export component FootDock inherits Rectangle {
         return root.inside(0, x, y) ? 0 : root.inside(1, x, y) ? 1 : root.inside(2, x, y) ? 2
             : root.inside(3, x, y) ? 3 : root.inside(4, x, y) ? 4 : root.inside(5, x, y) ? 5 : root.inside(6, x, y) ? 6 : -1;
     }
-    pure function tip-of(kind: int) -> string {
-        return kind == 0 ? "Settings (Ctrl+,)" : kind == 1 ? "History and bookmarks (Ctrl+H)" : kind == 2 ? "Downloads (Ctrl+J)"
-            : kind == 3 ? "Ad blocking" : kind == 4 ? "Terminal (" + root.term-key + ")" : kind == 5 ? "Extensions"
-            : "Add to the dock (or right click a tile)";
-    }
+    // The short name: the tile's tooltip and its accessible name (`foot_dock::Item::name`).
     pure function label-of(kind: int) -> string {
-        return kind == 0 ? "Settings" : kind == 1 ? "History" : kind == 2 ? "Downloads" : kind == 3 ? "Ad blocking"
-            : kind == 4 ? "Terminal" : kind == 5 ? "Extensions"
-            : "Add to the dock";
+        return kind == 0 ? "Settings" : kind == 1 ? "History" : kind == 2 ? "Downloads" : kind == 3 ? "Shield"
+            : kind == 4 ? "Terminal" : kind == 5 ? "Extensions" : kind == 6 ? "Bookmarks"
+            : "Add";
     }
     pure function active-of(kind: int) -> bool {
         return kind == 0 ? root.settings-open && !root.shield-open && !root.extensions-open : kind == 1 ? root.history-open
             : kind == 2 ? root.downloads-open : kind == 3 ? root.shield-open : kind == 4 ? root.term-open
-            : kind == 5 ? root.extensions-open : false;
+            : kind == 5 ? root.extensions-open : kind == 6 ? root.bookmarks-open : false;
     }
     function run(i: int) {
         let kind = root.kind-of(i);
@@ -418,6 +435,7 @@ export component FootDock inherits Rectangle {
         else if (kind == 3) { root.shield(); }
         else if (kind == 4) { root.terminal(); }
         else if (kind == 5) { root.extensions(); }
+        else if (kind == 6) { root.bookmarks(); }
         else if (kind == -1) { root.open-menu(i); }
     }
     // The menu of tile `i`, with its box in the window.
@@ -441,13 +459,17 @@ export component FootDock inherits Rectangle {
     pure function ring-at(i: int) -> color {
         return root.tiles[root.slot(i)].ring;
     }
-    // The place the pointer aims at, from the rest places (30 px tiles, 4 px apart); far off the dock, the old one.
+    // The place the pointer aims at, from the rest places as drawn (seven tiles rest a little under 30 px); far off
+    // the dock, the old one.
     pure function aim(x: length, y: length) -> int {
         if (root.is-far(x, y)) { return root.from; }
-        let total = root.n * 34px - 4px;
-        let first = root.vertical ? root.height - 4px - (total + 16px) + 8px : (root.width - total - 16px) / 2 + 8px;
-        let along = (root.vertical ? y : x) - first - 15px;
-        return max(0, min(root.tools - 1, Math.round(along / 34px)));
+        // (Never the live sizes: they still shrink back for a moment after the lift.)
+        let pitch = root.rest-w + root.gap-for(root.rest-sum);
+        let total = root.n * pitch - root.gap-for(root.rest-sum);
+        let pad = root.pad-for(root.rest-sum);
+        let first = root.vertical ? root.height - 4px - (total + 2 * pad + 2px) + 1px + pad : (root.width - total) / 2;
+        let along = (root.vertical ? y : x) - first - root.rest-w / 2;
+        return max(0, min(root.tools - 1, Math.round(along / pitch)));
     }
     pure function is-far(x: length, y: length) -> bool {
         return x < root.panel-x - root.far || x > root.panel-x + root.panel-w + root.far
@@ -509,7 +531,7 @@ export component FootDock inherits Rectangle {
             } else {
                 // The tooltip stands by the tile's rest size: in the row above the size it grows to, in the rail beside.
                 let room = root.vertical ? 0px : 14px;
-                root.tip(root.tip-of(root.kind-of(i)), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i) - room,
+                root.tip(root.label-of(root.kind-of(i)), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i) - room,
                     root.w[i], root.w[i] + room);
             }
         }
@@ -616,8 +638,8 @@ component SideRow inherits Rectangle {
     // A ghost (G1) takes no pointer; `shrink` is its height factor.
     in property <bool> inert: false;
     in property <float> shrink: 1.0;
-    callback press(length /* pointer y, window */);
-    callback drag-moved(length);
+    callback press(length /* pointer x, window */, length /* pointer y, window */);
+    callback drag-moved(length, length);
     callback drag-released();
     // The press ended without a release reaching the row (Slint's `cancel`: the grab lost to Alt+Tab or the Win key).
     callback drag-cancelled();
@@ -633,6 +655,7 @@ component SideRow inherits Rectangle {
     callback held(bool);
 
     property <bool> left-held: false;
+    property <bool> right-cancel: false;
     property <bool> hov: ta.has-hover || close-btn.over;
     // The front row's fill (also the carried row's): the site's colour when the tabs are coloured, else the plain wash.
     property <color> front-fill: root.tinted && root.tab.coloured ? root.tab.tint : Theme.text.with-alpha(0.09);
@@ -679,13 +702,23 @@ component SideRow inherits Rectangle {
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                     root.left-held = true;
                     root.tip("", 0px, 0px, 0px, 0px);
-                    root.press(self.mouse-y + card.absolute-position.y);
+                    root.press(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && root.left-held) {
+                    // A right click while the row is held cancels the drag (and opens no menu).
+                    root.left-held = false;
+                    root.right-cancel = true;
+                    root.drag-cancelled();
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                    // A cancel whose right button went up elsewhere must not eat this click's menu.
+                    root.right-cancel = false;
                 } else if (e.kind == PointerEventKind.up) {
                     if (e.button == PointerEventButton.left) {
                         root.left-held = false;
                         root.drag-released();
                     } else if (e.button == PointerEventButton.middle) {
                         root.closed();
+                    } else if (e.button == PointerEventButton.right && root.right-cancel) {
+                        root.right-cancel = false;
                     } else if (e.button == PointerEventButton.right) {
                         root.tab-menu(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
                     }
@@ -700,7 +733,7 @@ component SideRow inherits Rectangle {
                     root.lean(max(-1.0, min(1.0, (self.mouse-x - parent.width / 2) / max(1px, parent.width / 2))));
                 }
                 if (root.left-held) {
-                    root.drag-moved(self.mouse-y + card.absolute-position.y);
+                    root.drag-moved(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
                 }
             }
             // Collapsed, a row is an icon only: its title is its tooltip.
@@ -721,7 +754,7 @@ component SideRow inherits Rectangle {
             y: (parent.height - 16px) / 2;
             icon: root.tab.icon;
             has-icon: root.tab.has-icon;
-            glyph: root.tab.page == 1 ? Glyphs.cog : root.tab.page == 2 ? Glyphs.clock : root.tab.page == 3 ? Glyphs.download : root.tab.page == 4 ? Glyphs.moon : "";
+            glyph: root.tab.page == 1 ? Glyphs.cog : root.tab.page == 2 ? Glyphs.clock : root.tab.page == 3 ? Glyphs.download : root.tab.page == 4 ? Glyphs.moon : root.tab.page == 5 ? Glyphs.bookmark : "";
             // No loading or sleep marks on the row (Max, 2026-12-12: "remove the dot and moon that shows in the tab
             // bar to indicate loading or sleeping and other stuff if there's that too"): the icon and title stay as is.
             dim: false;
@@ -776,8 +809,8 @@ export component Sidebar inherits Rectangle {
     in property <bool> carrying;
     // Where the first row starts in the window, for the drag's lanes (the list scrolled in).
     out property <length> list-top: list.absolute-position.y + list.content-y;
-    callback tab-pressed(int, length);
-    callback tab-moved(length);
+    callback tab-pressed(int, length, length);
+    callback tab-moved(length, length);
     callback tab-released();
     callback tab-cancelled();
     callback tab-close(int);
@@ -792,9 +825,9 @@ export component Sidebar inherits Rectangle {
     // The dock's other buttons (9.16D): History, Downloads with the progress of the files, Ad blocking and the
     // terminal. `history-open`: the History tab is in front.
     in property <bool> history-open;
+    in property <bool> bookmarks-open;
     in property <bool> shield-open;
     in property <bool> term-open;
-    in property <string> term-key;
     callback shield();
     callback terminal();
     out property <[length]> dock-boxes: dock.boxes;
@@ -816,6 +849,7 @@ export component Sidebar inherits Rectangle {
     in property <float> dl-fraction: -1;
     in property <bool> dl-done;
     callback history();
+    callback bookmarks();
     callback downloads();
     // The permission chip above the foot (16A): what the page in front was allowed or denied ("": none).
     in property <string> perm-chip;
@@ -923,6 +957,8 @@ export component Sidebar inherits Rectangle {
                 height: max(0px, body.height);
                 content-height: max(self.height, root.rows.length * 32px + root.tab-tail + 32px + 4px);
                 interactive: !root.carrying;
+                // A held row is picked up at once: a press is not kept back to see whether it pans the list.
+                mouse-drag-pan-enabled: false;
                 // Split view (3A): one shared ground behind a group's rows and a thin bar at their left, accent when
                 // the group is the one shown.
                 for row[i] in root.rows: Rectangle {
@@ -1001,8 +1037,8 @@ export component Sidebar inherits Rectangle {
                     collapsed: root.collapsed;
                     carrying: root.carrying;
                     tinted: root.tinted;
-                    press(y) => { root.tab-pressed(i, y); }
-                    drag-moved(y) => { root.tab-moved(y); }
+                    press(x, y) => { root.tab-pressed(i, x, y); }
+                    drag-moved(x, y) => { root.tab-moved(x, y); }
                     drag-released => { root.tab-released(); }
                     drag-cancelled => { root.tab-cancelled(); }
                     closed => { root.tab-close(i); }
@@ -1096,11 +1132,11 @@ export component Sidebar inherits Rectangle {
                 tiles: root.dock-tiles;
                 settings-open: root.settings-open;
                 history-open: root.history-open;
+                bookmarks-open: root.bookmarks-open;
                 downloads-open: root.downloads-open;
                 shield-open: root.shield-open;
                 extensions-open: root.extensions-open;
                 term-open: root.term-open;
-                term-key: root.term-key;
                 dl-active: root.dl-active;
                 dl-fraction: root.dl-fraction;
                 dl-done: root.dl-done;
@@ -1109,6 +1145,7 @@ export component Sidebar inherits Rectangle {
                 menu(k, x, y, w, h) => { root.dock-menu(k, x, y, w, h); }
                 reorder(k, to) => { root.dock-reorder(k, to); }
                 history => { root.history(); }
+                bookmarks => { root.bookmarks(); }
                 downloads => { root.downloads(); }
                 shield => { root.shield(); }
                 terminal => { root.terminal(); }

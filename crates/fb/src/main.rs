@@ -28,6 +28,8 @@ mod crash_window;
 mod dock;
 mod downloads;
 mod downloads_popup;
+mod drag_glue;
+mod drag_overlay;
 mod e2e;
 mod ext_worker;
 mod extensions;
@@ -534,6 +536,7 @@ struct Ctl {
     /// Tab row motion (look G1): the state, the ghost rows' model, the rows as the last sync gave them (a frame
     /// steps on those), each row's last data by id (a closed tab's ghost is drawn from it) and the frame timer.
     tab_motion: tab_motion::TabMotion,
+    drag_ui: drag_glue::DragUi,
     tab_ghosts: Rc<slint::VecModel<GhostRow>>,
     tab_ins: Vec<tab_motion::RowIn>,
     tab_cache: HashMap<String, TabRow>,
@@ -827,6 +830,21 @@ impl Ctl {
                         app.invoke_focus_history();
                     }
                 }
+                UiAct::FocusBookmarks => {
+                    if let Some(app) = self.app.upgrade() {
+                        if self.real_focus {
+                            // SAFETY: SetFocus on our own live window, from its own thread.
+                            unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                                    self.hwnd as *mut _,
+                                );
+                            }
+                        }
+                        // The page shows first, so it can take the keys.
+                        app.set_bookmarks_open(true);
+                        app.invoke_focus_bookmarks();
+                    }
+                }
                 UiAct::FocusFind => {
                     if let Some(app) = self.app.upgrade() {
                         if self.real_focus {
@@ -1011,6 +1029,7 @@ impl Ctl {
         app.set_find_readout(v.find.readout().as_str().into());
         app.set_find_can_step(v.find.can_step());
         app.set_downloads_open(v.downloads_open);
+        app.set_bookmarks_open(v.bookmarks_open);
         app.set_dl_active(i32::try_from(v.downloads_mark.active).unwrap_or(i32::MAX));
         app.set_dl_fraction(v.downloads_mark.fraction.unwrap_or(-1.0));
         app.set_dl_done(v.downloads_mark.done);
@@ -1771,6 +1790,8 @@ impl Ctl {
         };
         // This sync shows whatever a later one was owed for.
         SYNC_OWED.take();
+        // The first page area reaches the shell before the controller can hear `page-moved`.
+        self.shell.set_ui_scale(app.window().scale_factor());
         self.sync_popup_frame(app.window().scale_factor());
         self.sync_click_guard(&app);
         let v = self.shell.view();
@@ -1847,6 +1868,7 @@ impl Ctl {
             app.set_menu_in_split(v.rows.get(i).is_some_and(|r| r.in_split));
         }
         self.show_split(&app, v.split.as_ref());
+        self.sync_drag(&app);
         // A bar set to Blur or Both shows the still blurred (`backdrop_glue`): made once per still on a thread of its
         // own; the view stays up until it comes (the shell waits for it), and the sharp still is decoded only when
         // the blurred one is not wanted, could not be made, or is late after the view hid anyway. While the view still
@@ -2785,7 +2807,7 @@ impl Ctl {
         };
         // No tooltip over an open toolbar popup: the pointer is on its way into the popup (PR 14), and the popup's
         // view would sit over the bubble.
-        if self.shell.dragging() || self.menu_is_up() || self.shell.ext_popup_open() {
+        if self.shell.dragging_any() || self.menu_is_up() || self.shell.ext_popup_open() {
             return;
         }
         // No tooltip while another app is in front (its rest may end after an Alt+Tab).

@@ -808,6 +808,48 @@ fn ctrl_h_opens_the_history_tab_and_a_row_opens_in_its_place() {
 }
 
 #[test]
+fn the_bookmarks_page_is_a_tab_of_its_own_apart_from_history() {
+    let (mut s, _, seen) = records();
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    let ctrl_shift_o = Key::new(vk::O, true, true, false);
+    assert_eq!(s.on_key(&ctrl_shift_o, false), [UiAct::FocusBookmarks]);
+    let tab = s.app_tab(AppPage::Bookmarks).expect("its tab").to_string();
+    assert_eq!(s.internal_page(), Some(InternalPage::Bookmarks));
+    assert!(s.view().bookmarks_open);
+    assert!(s.records().history.is_none(), "history stays shut");
+    // History is another tab; going back to the bookmarks switches, never a second one.
+    s.toggle_history();
+    assert!(!s.view().bookmarks_open);
+    assert_eq!(s.toggle_bookmarks(), [UiAct::FocusBookmarks]);
+    assert_eq!(s.active(), Some(tab.as_str()));
+    assert!(s.records().history.is_none());
+    s.close_bookmarks();
+    assert!(s.app_tab(AppPage::Bookmarks).is_none());
+    assert_eq!(
+        AppPage::from_saved("fb:bookmarks"),
+        Some(AppPage::Bookmarks)
+    );
+}
+
+#[test]
+fn a_bookmark_clicked_on_the_bookmarks_page_opens_in_its_tab() {
+    let (mut s, _, seen) = records();
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    assert_eq!(s.toggle_star(), Some(true));
+    s.toggle_bookmarks();
+    s.bookmark_click(0);
+    drain(&mut s, &seen);
+    assert!(
+        s.app_tab(AppPage::Bookmarks).is_none(),
+        "the tab went there"
+    );
+    assert!(!s.view().bookmarks_open);
+    assert_eq!(s.internal_page(), None);
+}
+
+#[test]
 fn the_history_page_closes_when_another_tab_comes_to_the_front_or_the_page_goes() {
     let (mut s, _, seen) = records();
     s.open("http://127.0.0.1:1/a", rect(800));

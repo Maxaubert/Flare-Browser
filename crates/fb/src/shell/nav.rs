@@ -324,7 +324,7 @@ impl Shell {
         vec![UiAct::FocusPage]
     }
 
-    /// Back, forward, reload and stop of the tab in front. A page tab (Settings, History, Downloads) has none of
+    /// Back, forward, reload and stop of the tab in front. A page tab (Settings, History, Bookmarks, Downloads) has none of
     /// them: its page is the browser's own. The answer says who takes the keys.
     pub fn go(&mut self, nav: Nav) -> Vec<UiAct> {
         let Some(id) = self.active().map(str::to_string) else {
@@ -349,6 +349,8 @@ impl Shell {
         }
         if self.lib.history_open() {
             Some(InternalPage::History)
+        } else if self.bookmarks_open {
+            Some(InternalPage::Bookmarks)
         } else if self.downloads.is_open() {
             Some(InternalPage::Downloads)
         } else if self.shield.is_open() {
@@ -375,6 +377,7 @@ impl Shell {
         self.exts.set_open(false);
         self.settings_open = false;
         self.setup_open = false;
+        self.bookmarks_open = false;
         was
     }
 
@@ -400,6 +403,7 @@ impl Shell {
     pub(super) fn raise_page(&mut self, page: InternalPage) {
         match page {
             InternalPage::History => self.lib.open_history(),
+            InternalPage::Bookmarks => self.bookmarks_open = true,
             InternalPage::Downloads => self.downloads.set_open(true),
             InternalPage::Shield => self.shield.set_open(true),
             InternalPage::Extensions => self.exts.set_open(true),
@@ -412,6 +416,7 @@ impl Shell {
     pub(super) fn any_page_up(&self) -> bool {
         [
             InternalPage::History,
+            InternalPage::Bookmarks,
             InternalPage::Downloads,
             InternalPage::Shield,
             InternalPage::Extensions,
@@ -426,6 +431,7 @@ impl Shell {
     pub(super) fn page_up(&self, page: InternalPage) -> bool {
         match page {
             InternalPage::History => self.lib.history_open(),
+            InternalPage::Bookmarks => self.bookmarks_open,
             InternalPage::Downloads => self.downloads.is_open(),
             InternalPage::Shield => self.shield.is_open(),
             InternalPage::Extensions => self.exts.is_open(),
@@ -438,6 +444,7 @@ impl Shell {
     pub(super) fn lower_page(&mut self, page: InternalPage) {
         match page {
             InternalPage::History => self.lib.close_history(),
+            InternalPage::Bookmarks => self.bookmarks_open = false,
             InternalPage::Downloads => self.downloads.set_open(false),
             InternalPage::Shield => self.shield.set_open(false),
             InternalPage::Extensions => self.exts.set_open(false),
@@ -460,6 +467,7 @@ impl Shell {
     pub(super) fn section_of(&self, page: AppPage) -> InternalPage {
         match page {
             AppPage::History => InternalPage::History,
+            AppPage::Bookmarks => InternalPage::Bookmarks,
             AppPage::Downloads => InternalPage::Downloads,
             AppPage::Settings => self.last_section,
             AppPage::Setup => InternalPage::Setup,

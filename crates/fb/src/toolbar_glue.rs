@@ -53,6 +53,7 @@ impl Ctl {
             3 => Some(Tool::Bar(Item::History)),
             4 => Some(Tool::Bar(Item::Shield)),
             5 => Some(Tool::Bar(Item::Extensions)),
+            6 => Some(Tool::Bar(Item::Bookmarks)),
             i if i >= 100 => usize::try_from(i - 100)
                 .ok()
                 .and_then(|i| self.shell.ext_button_tool(i)),

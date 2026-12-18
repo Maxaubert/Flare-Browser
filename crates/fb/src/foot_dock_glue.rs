@@ -155,6 +155,7 @@ impl Ctl {
         app.set_show_downloads(bar(Item::Downloads, pins.downloads));
         app.set_show_terminal(bar(Item::Terminal, pins.terminal));
         app.set_show_history(bar(Item::History, true));
+        app.set_show_bookmarks(bar(Item::Bookmarks, true));
         app.set_show_shield(bar(Item::Shield, true));
         app.set_show_extensions(bar(Item::Extensions, true));
         app.set_show_settings(bar(Item::Settings, true));
@@ -187,6 +188,7 @@ impl Ctl {
                 "downloads": app.get_show_downloads(),
                 "terminal": app.get_show_terminal(),
                 "history": app.get_show_history(),
+                "bookmarks": app.get_show_bookmarks(),
                 "shield": app.get_show_shield(),
                 "extensions": app.get_show_extensions(),
                 "settings": app.get_show_settings(),

@@ -267,8 +267,8 @@ fn check_dock_saved(run: &crate::Run, want: &[&str], s: &Value) -> Result<(), St
 }
 
 /// `foot-dock-edit` (Max, 2026-12-17: the dock's tiles are rainbow, can be added and removed, and a tool is in the dock
-/// or in the toolbar, never both): by default the dock holds Settings, History, Downloads, Ad blocking, Terminal and
-/// Extensions and the toolbar has none of their buttons. A right click on the Downloads tile removes it: the
+/// or in the toolbar, never both): by default the dock holds Settings, History, Bookmarks, Downloads, Shield,
+/// Terminal and Extensions and the toolbar has none of their buttons. A right click on the Downloads tile removes it: the
 /// toolbar has its button, the list is saved. A right click on a tile adds it back: the toolbar's button goes.
 pub fn dock_scenario(ctx: &Ctx) -> Result<(), String> {
     let mut run = crate::term::start(ctx)?;
@@ -279,15 +279,13 @@ pub fn dock_scenario(ctx: &Ctx) -> Result<(), String> {
             == [
                 "settings",
                 "history",
+                "bookmarks",
                 "downloads",
                 "shield",
                 "terminal",
                 "extensions",
             ],
-        &format!(
-            "the dock holds today's six by default ({:?})",
-            dock_items(&s)
-        ),
+        &format!("the dock holds all seven by default ({:?})", dock_items(&s)),
         &s,
     )?;
     let bar = &dock(&s)["toolbar"];
@@ -295,6 +293,7 @@ pub fn dock_scenario(ctx: &Ctx) -> Result<(), String> {
         bar["downloads"] == false
             && bar["terminal"] == false
             && bar["history"] == false
+            && bar["bookmarks"] == false
             && bar["shield"] == false
             && bar["settings"] == false
             && bar["extensions"] == false
@@ -305,12 +304,12 @@ pub fn dock_scenario(ctx: &Ctx) -> Result<(), String> {
     )?;
     let boxes = dock(&s)["boxes"].clone();
     check(
-        boxes.as_array().map(Vec::len) == Some(6),
-        &format!("six tiles are drawn ({boxes})"),
+        boxes.as_array().map(Vec::len) == Some(7),
+        &format!("seven tiles are drawn ({boxes})"),
         &s,
     )?;
-    // A right click on the Downloads tile (the third): its menu.
-    right_click(&mut run, &boxes[2])?;
+    // A right click on the Downloads tile (the fourth): its menu.
+    right_click(&mut run, &boxes[3])?;
     let s = run.wait_for("the Downloads tile's menu", WAIT, |s| {
         menu(s) == ["Move left", "Move right", "Remove from the dock"]
     })?;
@@ -323,7 +322,15 @@ pub fn dock_scenario(ctx: &Ctx) -> Result<(), String> {
             && s["overlay"]["phase"] == "live"
     })?;
     check(
-        dock_items(&s) == ["settings", "history", "shield", "terminal", "extensions"],
+        dock_items(&s)
+            == [
+                "settings",
+                "history",
+                "bookmarks",
+                "shield",
+                "terminal",
+                "extensions",
+            ],
         &format!("the other tiles keep their order ({:?})", dock_items(&s)),
         &s,
     )?;
@@ -334,18 +341,25 @@ pub fn dock_scenario(ctx: &Ctx) -> Result<(), String> {
     )?;
     check_dock_saved(
         &run,
-        &["settings", "history", "shield", "terminal", "extensions"],
+        &[
+            "settings",
+            "history",
+            "bookmarks",
+            "shield",
+            "terminal",
+            "extensions",
+        ],
         &s,
     )?;
     // A right click on the first tile (Settings): Add Downloads puts it back at the end, and the toolbar's button goes.
     let boxes = dock(&s)["boxes"].clone();
     right_click(&mut run, &boxes[0])?;
     let s = run.wait_for("Settings' tile menu", WAIT, |s| {
-        menu(s).iter().any(|w| w == "Add Downloads to the dock")
+        menu(s).iter().any(|w| w == "Add Downloads")
     })?;
     let at = menu(&s)
         .iter()
-        .position(|w| w == "Add Downloads to the dock")
+        .position(|w| w == "Add Downloads")
         .ok_or("no Add Downloads row")?;
     pick(&mut run, &s, at)?;
     let s = run.wait_for("Downloads back in the dock", WAIT, |s| {
@@ -359,6 +373,7 @@ pub fn dock_scenario(ctx: &Ctx) -> Result<(), String> {
         &[
             "settings",
             "history",
+            "bookmarks",
             "shield",
             "terminal",
             "extensions",

@@ -2620,3 +2620,87 @@ fn the_focused_panes_ring_draws_in_the_line_colour() {
         );
     }
 }
+
+/// The .slint side of the drag: a held row reports the pointer's window coordinates, also past the sidebar, and a gap's
+/// handle stands where the gap is drawn in the page area.
+#[test]
+fn a_held_row_and_a_gap_report_where_the_pointer_is() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let app = window(0, 1200, 800, false, 0, false);
+    app.set_panes_on(true);
+    app.set_pane_gaps(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::GapBox {
+            x: 300,
+            y: 10,
+            w: 8,
+            h: 400,
+            row: true,
+        },
+    ])));
+    type Heard = Vec<(&'static str, i32, f32, f32)>;
+    let heard: std::rc::Rc<std::cell::RefCell<Heard>> = Default::default();
+    let keep = heard.clone();
+    app.on_tab_pressed(move |i, x, y| keep.borrow_mut().push(("press", i, x, y)));
+    let keep = heard.clone();
+    app.on_tab_moved(move |x, y| keep.borrow_mut().push(("move", 0, x, y)));
+    let keep = heard.clone();
+    app.on_gap_pressed(move |i, x, y| keep.borrow_mut().push(("gap", i, x, y)));
+    let send = |e: WindowEvent| app.window().dispatch_event(e);
+    let at = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    let drag = |from: slint::LogicalPosition, to: slint::LogicalPosition| {
+        send(WindowEvent::PointerMoved { position: from });
+        send(WindowEvent::PointerPressed {
+            position: from,
+            button,
+        });
+        send(WindowEvent::PointerMoved { position: to });
+        send(WindowEvent::PointerReleased {
+            position: to,
+            button,
+        });
+    };
+    let row = at(60.0, app.get_list_top() + 32.0 + 15.0);
+    drag(row, at(700.0, 420.0));
+    let gap = at(
+        app.get_page_x() as f32 + 304.0,
+        app.get_page_y() as f32 + 200.0,
+    );
+    drag(gap, gap);
+    let heard = heard.borrow();
+    assert_eq!(heard[0], ("press", 1, row.x, row.y), "{heard:?}");
+    assert!(heard.contains(&("move", 0, 700.0, 420.0)), "{heard:?}");
+    assert_eq!(heard.last(), Some(&("gap", 0, gap.x, gap.y)), "{heard:?}");
+}
+
+/// A right click cancels a held row. When its right button then goes up somewhere else, the next right click still
+/// opens the row's menu.
+#[test]
+fn a_cancelled_drag_does_not_swallow_the_next_menu() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let app = window(0, 1200, 800, false, 0, false);
+    let menus: std::rc::Rc<std::cell::Cell<u32>> = Default::default();
+    let cancels: std::rc::Rc<std::cell::Cell<u32>> = Default::default();
+    let keep = menus.clone();
+    app.on_tab_menu(move |_, _, _| keep.set(keep.get() + 1));
+    let keep = cancels.clone();
+    app.on_tab_cancelled(move || keep.set(keep.get() + 1));
+    let position = slint::LogicalPosition::new(60.0, app.get_list_top() + 15.0);
+    let press = |button| {
+        app.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+    };
+    let release = |button| {
+        app.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    press(PointerEventButton::Left);
+    press(PointerEventButton::Right);
+    release(PointerEventButton::Left);
+    assert_eq!((cancels.get(), menus.get()), (1, 0));
+    press(PointerEventButton::Right);
+    release(PointerEventButton::Right);
+    assert_eq!(menus.get(), 1);
+}

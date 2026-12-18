@@ -177,7 +177,9 @@ pub(crate) fn wire_window(app: &AppWindow) {
         move || {
             if let Some(app) = weak.upgrade() {
                 let r = page_rect(&app);
+                let scale = app.window().scale_factor();
                 with_ctl(move |c| {
+                    c.shell.set_ui_scale(scale);
                     c.shell.place(r);
                     // The still's cover (PR 15) covers the old page area.
                     c.end_cover("moved");
@@ -229,36 +231,15 @@ pub(crate) fn wire_window(app: &AppWindow) {
 
 /// The sidebar, the address row, the menu, the tooltips and the keys.
 fn wire_tabs(app: &AppWindow) {
-    app.on_tab_pressed(|i, y| {
-        with_ctl(move |c| {
-            c.hide_tip();
-            let top = c.app.upgrade().map_or(0.0, |a| a.get_list_top());
-            let acts = c
-                .shell
-                .drag_press(row_index(i), f64::from(y), f64::from(top));
-            c.apply(acts);
-        })
-    });
-    app.on_tab_moved(|y| {
-        with_ctl(move |c| {
-            let now = c.slide_now();
-            c.tab_motion.note_pointer(now, f64::from(y));
-            c.shell.drag_move(f64::from(y));
-            c.sync();
-        })
-    });
-    app.on_tab_released(|| {
-        with_ctl(|c| {
-            c.shell.drag_release();
-            c.sync();
-        })
-    });
-    app.on_tab_cancelled(|| {
-        with_ctl(|c| {
-            c.shell.drag_cancel();
-            c.sync();
-        })
-    });
+    app.on_tab_pressed(|i, x, y| with_ctl(move |c| c.tab_press(row_index(i), x, y)));
+    app.on_tab_moved(|x, y| with_ctl(move |c| c.tab_drag(x, y)));
+    app.on_tab_released(|| with_ctl(Ctl::tab_release));
+    app.on_tab_cancelled(|| with_ctl(Ctl::tab_cancel));
+    app.on_gap_pressed(|i, x, y| with_ctl(move |c| c.gap_pressed(row_index(i), x, y)));
+    app.on_gap_moved(|x, y| with_ctl(move |c| c.gap_moved(x, y)));
+    app.on_gap_released(|| with_ctl(Ctl::gap_released));
+    app.on_gap_cancelled(|| with_ctl(Ctl::gap_cancelled));
+    app.on_gap_doubled(|i| with_ctl(move |c| c.gap_doubled(row_index(i))));
     app.on_tab_close(|i| {
         with_ctl(move |c| {
             c.hide_tip();
@@ -333,6 +314,11 @@ fn wire_tabs(app: &AppWindow) {
             let Some(vk) = slint_vk(&text, ctrl) else {
                 return false;
             };
+            // Escape while a tab or a gap is held: the drag is cancelled.
+            if vk == keymap::vk::ESCAPE && weak.upgrade().is_some_and(|a| a.get_drag_held()) {
+                with_ctl(Ctl::drag_escape);
+                return true;
+            }
             // Escape while a toolbar popup is open (the keys stayed in the window after the button's click).
             if vk == keymap::vk::ESCAPE
                 && !(ctrl || shift || alt)
@@ -516,6 +502,13 @@ fn wire_records(app: &AppWindow) {
             c.apply(acts);
         })
     });
+    app.on_bookmarks_close(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.close_bookmarks();
+            c.apply(acts);
+        })
+    });
     app.on_bookmark_clicked(|i| {
         with_ctl(move |c| {
             c.hide_tip();
@@ -692,6 +685,13 @@ fn wire_settings(app: &AppWindow) {
         with_ctl(|c| {
             c.hide_tip();
             let acts = c.shell.toggle_history();
+            c.apply(acts);
+        })
+    });
+    app.on_foot_bookmarks(|| {
+        with_ctl(|c| {
+            c.hide_tip();
+            let acts = c.shell.toggle_bookmarks();
             c.apply(acts);
         })
     });

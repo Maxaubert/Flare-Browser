@@ -11,12 +11,16 @@ use serde_json::{Value, json};
 /// The `settings.json` key: `{"items": ["settings", "history", ...]}`.
 pub const KEY: &str = "foot_dock";
 
+/// Written with the list (`"v"`). A saved list from before Bookmarks had its own tile (no mark) gets it once; a
+/// marked one is taken as it is, so a removed tile stays removed.
+const VERSION: u64 = 2;
+
 /// The most tiles the dock draws: the tools, none of them twice.
 #[cfg(test)]
 pub const MAX_TILES: usize = Item::ALL.len();
 
 /// With fewer items than this (and a tool left out) the dock ends with a "+" tile.
-pub const PLUS_BELOW: usize = 6;
+pub const PLUS_BELOW: usize = Item::ALL.len();
 
 /// A tool the dock can hold. The number (`kind`) is what the Slint side knows it by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,13 +31,16 @@ pub enum Item {
     Shield,
     Terminal,
     Extensions,
+    /// Declared last so the other tools keep their numbers (the Slint side knows them by those).
+    Bookmarks,
 }
 
 impl Item {
     /// Every tool, in the order the Add menu lists them.
-    pub const ALL: [Item; 6] = [
+    pub const ALL: [Item; 7] = [
         Item::Settings,
         Item::History,
+        Item::Bookmarks,
         Item::Downloads,
         Item::Shield,
         Item::Terminal,
@@ -41,9 +48,10 @@ impl Item {
     ];
 
     /// The dock's first list. Extensions stands where Collapse sidebar stood until 2026-12-18 (Max).
-    pub const DEFAULT: [Item; 6] = [
+    pub const DEFAULT: [Item; 7] = [
         Item::Settings,
         Item::History,
+        Item::Bookmarks,
         Item::Downloads,
         Item::Shield,
         Item::Terminal,
@@ -59,6 +67,7 @@ impl Item {
             Item::Shield => "shield",
             Item::Terminal => "terminal",
             Item::Extensions => "extensions",
+            Item::Bookmarks => "bookmarks",
         }
     }
 
@@ -71,26 +80,31 @@ impl Item {
         Item::ALL.into_iter().find(|i| i.id() == id)
     }
 
-    /// The number the window knows it by (its place in [`Item::ALL`]).
+    /// The number the window knows it by (its place in the declaration, not in [`Item::ALL`]).
     pub fn kind(self) -> i32 {
-        Item::ALL.iter().position(|i| *i == self).unwrap_or(0) as i32
+        self as i32
     }
 
     pub fn from_kind(kind: i32) -> Option<Item> {
-        usize::try_from(kind)
-            .ok()
-            .and_then(|k| Item::ALL.get(k).copied())
+        Item::ALL.into_iter().find(|i| i.kind() == kind)
+    }
+
+    /// The tool's short name: its tooltip in the dock (`FootDock.label-of` says the same).
+    #[cfg(test)]
+    pub fn name(self) -> &'static str {
+        &self.add_label()["Add ".len()..]
     }
 
     /// The row of the Add menu.
     pub fn add_label(self) -> &'static str {
         match self {
-            Item::Settings => "Add Settings to the dock",
-            Item::History => "Add History to the dock",
-            Item::Downloads => "Add Downloads to the dock",
-            Item::Shield => "Add Ad blocking to the dock",
-            Item::Terminal => "Add Terminal to the dock",
-            Item::Extensions => "Add Extensions to the dock",
+            Item::Settings => "Add Settings",
+            Item::History => "Add History",
+            Item::Downloads => "Add Downloads",
+            Item::Shield => "Add Shield",
+            Item::Terminal => "Add Terminal",
+            Item::Extensions => "Add Extensions",
+            Item::Bookmarks => "Add Bookmarks",
         }
     }
 }
@@ -142,11 +156,17 @@ impl DockList {
         if known.is_empty() && !list.is_empty() {
             return Self::default();
         }
-        Self::new(&known)
+        let mut out = Self::new(&known);
+        if v["v"].as_u64().unwrap_or(0) < VERSION && !out.has(Item::Bookmarks) {
+            // Beside History, else at the end.
+            let at = out.position(Item::History).map_or(out.0.len(), |h| h + 1);
+            out.0.insert(at, Item::Bookmarks);
+        }
+        out
     }
 
     pub fn to_json(&self) -> Value {
-        json!({"items": self.0.iter().map(|i| i.id()).collect::<Vec<_>>()})
+        json!({"items": self.0.iter().map(|i| i.id()).collect::<Vec<_>>(), "v": VERSION})
     }
 
     /// Puts `item` at the end. False when it is there already.
@@ -225,7 +245,9 @@ pub fn in_toolbar(item: Item, list: &DockList, pinned: bool) -> bool {
         // Pinnable tools: the toolbar's pin counts (the dock holding the tool hides its button).
         Item::Downloads | Item::Terminal => pinned && !docked,
         // Tools only the dock and the toolbar show.
-        Item::Settings | Item::History | Item::Shield | Item::Extensions => !docked,
+        Item::Settings | Item::History | Item::Bookmarks | Item::Shield | Item::Extensions => {
+            !docked
+        }
     }
 }
 
@@ -511,13 +533,15 @@ mod tests {
         assert_eq!(DockList::default().items(), Item::DEFAULT);
         // Unknown and repeated ids are dropped, the order of the rest kept.
         assert_eq!(
-            DockList::from_json(&json!({"items": ["history", "bogus", 7, "history", "shield"]}))
-                .items(),
+            DockList::from_json(
+                &json!({"v": 2, "items": ["history", "bogus", 7, "history", "shield"]})
+            )
+            .items(),
             [Item::History, Item::Shield]
         );
         // Empty stays empty (only the "+" tile); none known is the default.
         assert!(
-            DockList::from_json(&json!({"items": []}))
+            DockList::from_json(&json!({"items": [], "v": 2}))
                 .items()
                 .is_empty()
         );
@@ -535,7 +559,14 @@ mod tests {
 
     #[test]
     fn a_dragged_tool_takes_its_new_place() {
-        let mut l = DockList::default();
+        let mut l = DockList::new(&[
+            Item::Settings,
+            Item::History,
+            Item::Downloads,
+            Item::Shield,
+            Item::Terminal,
+            Item::Extensions,
+        ]);
         assert!(l.move_to(Item::Settings, 2));
         assert_eq!(
             l.items()[..3],
@@ -553,7 +584,11 @@ mod tests {
 
     #[test]
     fn a_saved_collapse_tile_becomes_extensions_in_its_place() {
-        let read = |v: &[&str]| DockList::from_json(&json!({ "items": v })).items().to_vec();
+        let read = |v: &[&str]| {
+            DockList::from_json(&json!({ "items": v, "v": 2 }))
+                .items()
+                .to_vec()
+        };
         assert_eq!(
             read(&["settings", "collapse", "history"]),
             [Item::Settings, Item::Extensions, Item::History]
@@ -565,7 +600,27 @@ mod tests {
         );
         assert_eq!(read(&["collapse"]), [Item::Extensions]);
         assert!(Item::ALL.iter().all(|i| i.id() != "collapse"));
-        assert_eq!(DockList::default().items()[5], Item::Extensions);
+        assert_eq!(DockList::default().items()[6], Item::Extensions);
+    }
+
+    #[test]
+    fn an_older_saved_dock_gets_bookmarks_once() {
+        let read = |v: Value| DockList::from_json(&v).items().to_vec();
+        assert_eq!(
+            read(json!({"items": ["settings", "history", "shield"]})),
+            [Item::Settings, Item::History, Item::Bookmarks, Item::Shield]
+        );
+        assert_eq!(
+            read(json!({"items": ["shield"]})),
+            [Item::Shield, Item::Bookmarks]
+        );
+        assert_eq!(read(json!({"items": []})), [Item::Bookmarks]);
+        // Removed by the person: the saved list says so, and it stays out.
+        let mut l = DockList::from_json(&json!({"items": ["history"]}));
+        assert!(l.remove(Item::Bookmarks));
+        assert_eq!(DockList::from_json(&l.to_json()), l);
+        assert_eq!(DockList::default().items()[2], Item::Bookmarks);
+        assert_eq!(Item::Bookmarks.name(), "Bookmarks");
     }
 
     #[test]
@@ -588,10 +643,10 @@ mod tests {
 
     #[test]
     fn add_remove_and_move_keep_each_tool_once() {
-        let mut l = DockList::new(&Item::DEFAULT[..5]);
+        let mut l = DockList::new(&Item::DEFAULT[..6]);
         assert!(!l.add(Item::Shield));
         assert!(l.add(Item::Extensions));
-        assert_eq!(l.items().len(), 6);
+        assert_eq!(l.items().len(), 7);
         assert!(l.addable().is_empty() && !l.plus_tile());
         assert!(l.remove(Item::History));
         assert!(!l.remove(Item::History));
@@ -599,7 +654,7 @@ mod tests {
         assert!(l.plus_tile() == (l.items().len() < PLUS_BELOW));
         assert!(!l.shift(Item::Settings, -1), "the first stays first");
         assert!(l.shift(Item::Settings, 1));
-        assert_eq!(l.items()[0], Item::Downloads);
+        assert_eq!(l.items()[0], Item::Bookmarks);
         assert_eq!(l.items()[1], Item::Settings);
         assert!(!l.shift(Item::Extensions, 1), "the last stays last");
         assert!(!l.shift(Item::History, 1), "a tool that is not there");
@@ -611,8 +666,8 @@ mod tests {
         let empty = tiles(&DockList::new(&[]));
         assert_eq!(empty.len(), 1);
         assert_eq!(empty[0].kind, -1);
-        // Six items: no "+" tile (the row is as it was).
-        assert_eq!(tiles(&DockList::default()).len(), 6);
+        // Every tool: no "+" tile.
+        assert_eq!(tiles(&DockList::default()).len(), 7);
         assert!(tiles(&DockList::default()).iter().all(|t| t.kind >= 0));
     }
 

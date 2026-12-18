@@ -55,7 +55,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Brave's `dist/resources.json` (checked 2026-12-05) holds 34 Brave-only resources (consent rejecters, YouTube
   fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
-- Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
+- Pages as tabs (2026-12-12): Settings, History, Bookmarks and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
   `shell/mod.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
 - Theme (look P2): `fb-theme/src/look.rs` has `Palette::dark/light` and `Appearance` (Dark, OLED, Light, Cream, Noctua; Liquid glass is removed and a saved `glass` reads as Dark); `theme_glue.rs` saves it as `appearance` in `settings.json`, follows Windows (`ThemeChanged`) and calls `look::apply_theme` (all windows, DWM frames, a 150 ms cross-fade stepped in Rust) and `WebBackend::set_page_look`. Tooltips stay dark (`tip-*` tokens).
 - Look P3 (2026-12-15): the new controls are in `ui/controls.slint` (toggle, button face, slider, segmented, floating-label field), the settings accordion in `ui/accordion.slint`, its search match in `settings_find.rs`; `look_demo.rs` draws them headless (`FB_LOOK_SHOT_DIR` keeps PNGs).
@@ -124,6 +124,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   slot and shrinks, an opening row's slot grows, neighbours slide aside, a release settles with the pointer's speed, a pin flies
   as a ghost along an arc and bumps. `Ctl::sync_tab_motion` feeds it and sets `TabRow.offset/unborn/bump`, `ghosts`, `tab-tail`;
   frames from the `RedrawRequested` hook plus a 16 ms timer. Off under `--e2e` and `Motion.reduce` (plain rows).
+- Split view: the tree `fb-tabs/src/split.rs`, the drag's zones `drag_zone.rs` (the preview box is always the drop's own
+  `joined` and `panes`, never a second geometry), `shell/split.rs`, `shell/drag.rs`, `drag_glue.rs` (the 16 ms timer
+  reads the real mouse, never under `--e2e`; e2e `drag-start`, `drag-to`, `drag-drop`), `drag_overlay.rs` (preview and
+  chip, layered click-through windows). e2e `split-*`, `drag-*`.
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan: `docs/arch-split-plan.md` (`main.rs` and `shell/` done; `url.rs`
