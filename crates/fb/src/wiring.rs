@@ -177,8 +177,9 @@ pub(crate) fn wire_window(app: &AppWindow) {
         move || {
             if let Some(app) = weak.upgrade() {
                 let r = page_rect(&app);
+                let scale = app.window().scale_factor();
                 with_ctl(move |c| {
-                    c.shell.place(r);
+                    c.shell.place_at(r, scale);
                     // The still's cover (PR 15) covers the old page area.
                     c.end_cover("moved");
                     c.write_state();

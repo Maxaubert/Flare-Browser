@@ -399,6 +399,10 @@ impl Shell {
     /// The live carry, for the preview and the chip.
     pub fn drag_shown(&self) -> Option<DragShown> {
         let carry = self.drag.carry().filter(|c| c.live)?;
+        // The tabs changed under it: no preview of a drop that will not happen, though the pointer is still.
+        if self.drag_stale() {
+            return None;
+        }
         let c = self.carried.as_ref()?;
         let title = match self.app_page_of(&carry.id) {
             Some(page) => page.title().to_string(),

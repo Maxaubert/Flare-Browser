@@ -276,3 +276,45 @@ fn a_gap_resizes_the_views_live_escape_restores_and_a_double_click_evens_them() 
     s.gap_equalize(0);
     assert_eq!((pane(&s, "t3"), pane(&s, "t1")), even);
 }
+
+/// At 225 % the pointer comes in logical px and the page area in physical ones: the scale that travels with the
+/// page area maps one to the other (nothing else tells the shell the scale).
+#[test]
+fn at_225_percent_the_pointer_over_the_page_is_over_the_page() {
+    let (mut s, _fake, _seen) = three();
+    let page = PhysRect {
+        x: 450,
+        y: 81,
+        w: 1814,
+        h: 1125,
+    };
+    s.place_at(page, 2.25);
+    press(&mut s, "t1");
+    // Physical (675, 675): on the page, though 300 alone is left of its physical edge.
+    s.drag_to(300.0, 300.0);
+    assert_eq!(s.drag_shown().unwrap().over, Over::Page);
+    let (at, _) = preview(&s);
+    assert!(at.x <= 675 && 675 < at.x + at.w, "{at:?}");
+}
+
+#[test]
+fn a_new_scale_on_the_same_page_area_lays_the_panes_out_again() {
+    let (mut s, fake, _seen) = three_tabs();
+    press(&mut s, "t1");
+    over(&mut s, 0.9, 0.5);
+    s.drag_release();
+    let before = pane(&s, "t3");
+    s.place_at(PAGE, 1.5);
+    assert_ne!(pane(&s, "t3"), before);
+    assert_eq!(fake.probe("t3").unwrap().bounds, pane(&s, "t3"));
+}
+
+#[test]
+fn a_tab_closed_mid_drag_takes_the_preview_down_though_the_pointer_is_still() {
+    let (mut s, _fake, _seen) = three_tabs();
+    press(&mut s, "t1");
+    over(&mut s, 0.9, 0.5);
+    assert!(s.drag_shown().is_some());
+    s.close_tab("t2");
+    assert_eq!(s.drag_shown(), None);
+}

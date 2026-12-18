@@ -2672,3 +2672,35 @@ fn a_held_row_and_a_gap_report_where_the_pointer_is() {
     assert!(heard.contains(&("move", 0, 700.0, 420.0)), "{heard:?}");
     assert_eq!(heard.last(), Some(&("gap", 0, gap.x, gap.y)), "{heard:?}");
 }
+
+/// A right click cancels a held row. When its right button then goes up somewhere else, the next right click still
+/// opens the row's menu.
+#[test]
+fn a_cancelled_drag_does_not_swallow_the_next_menu() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let app = window(0, 1200, 800, false, 0, false);
+    let menus: std::rc::Rc<std::cell::Cell<u32>> = Default::default();
+    let cancels: std::rc::Rc<std::cell::Cell<u32>> = Default::default();
+    let keep = menus.clone();
+    app.on_tab_menu(move |_, _, _| keep.set(keep.get() + 1));
+    let keep = cancels.clone();
+    app.on_tab_cancelled(move || keep.set(keep.get() + 1));
+    let position = slint::LogicalPosition::new(60.0, app.get_list_top() + 15.0);
+    let press = |button| {
+        app.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+    };
+    let release = |button| {
+        app.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    press(PointerEventButton::Left);
+    press(PointerEventButton::Right);
+    release(PointerEventButton::Left);
+    assert_eq!((cancels.get(), menus.get()), (1, 0));
+    press(PointerEventButton::Right);
+    release(PointerEventButton::Right);
+    assert_eq!(menus.get(), 1);
+}

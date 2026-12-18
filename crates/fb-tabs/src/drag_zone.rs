@@ -187,6 +187,16 @@ pub fn zone<T: Clone + PartialEq>(
     }
     match tree.joined(&target, dragged, Spot::Beside(side), a.split, a.limits) {
         Ok(next) => box_of(&next, dragged, a).and_then(beside),
+        // A pane moved inside its own split: its old box closes first, so the box it takes is not the target's now.
+        Err(Refusal::Full | Refusal::TooSmall) if tree.contains(dragged) => {
+            let mut next = tree.without(dragged)?;
+            next.replace(&target, dragged);
+            let preview = match next {
+                Node::Pane(_) => a.page,
+                Node::Branch { .. } => box_of(&next, dragged, a)?,
+            };
+            Some(Zone { preview, ..replace })
+        }
         Err(Refusal::Full | Refusal::TooSmall) => Some(replace),
         Err(_) => None,
     }
@@ -363,6 +373,21 @@ mod tests {
         let z = zone(&tree, &2, at(other, 0.3, 0.5), &a, None).unwrap();
         assert_eq!((z.target, z.kind), (1, Kind::Beside(Side::Left)));
         assert_eq!(z.preview.x, SPLIT.x);
+    }
+
+    #[test]
+    fn a_pane_moved_where_it_is_too_small_previews_the_box_it_will_have() {
+        let a = areas();
+        let short = Areas {
+            page: Rect { h: 206, ..PAGE },
+            split: Rect { h: 200, ..SPLIT },
+            ..a
+        };
+        let tree = two();
+        let other = box_of(&tree, &1, &short).unwrap();
+        let z = zone(&tree, &2, at(other, 0.5, 0.05), &short, None).unwrap();
+        // It takes the other's place and the split of two is gone: the whole page, not the other's half.
+        assert_eq!((z.kind, z.preview), (Kind::Replace, short.page));
     }
 
     #[test]

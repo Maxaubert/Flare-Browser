@@ -686,6 +686,9 @@ component SideRow inherits Rectangle {
                     root.left-held = false;
                     root.right-cancel = true;
                     root.drag-cancelled();
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                    // A cancel whose right button went up elsewhere must not eat this click's menu.
+                    root.right-cancel = false;
                 } else if (e.kind == PointerEventKind.up) {
                     if (e.button == PointerEventButton.left) {
                         root.left-held = false;

@@ -189,7 +189,9 @@ impl Ctl {
 
     fn carry_tick(&mut self) {
         if !self.shell.holding() {
+            // The carry may have ended where nothing drew since: the sync takes the windows down and stops us.
             self.drag_ui.timer.stop();
+            self.sync();
             return;
         }
         let mut p = POINT { x: 0, y: 0 };
