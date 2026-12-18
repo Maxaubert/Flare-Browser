@@ -1,0 +1,192 @@
+//! Tests of `shell/switch.rs`.
+
+use super::*;
+
+#[test]
+fn a_switch_between_two_loaded_live_tabs_is_noted_once_for_the_slide() {
+    let (mut s, _fake, seen) = three();
+    loaded_all(&mut s);
+    assert!(s.take_switch().is_none());
+    s.pick("t2");
+    drain(&mut s, &seen);
+    assert_eq!(s.take_switch(), Some(("t3".to_string(), "t2".to_string())));
+    // Taken once.
+    assert!(s.take_switch().is_none());
+    // Picking the tab already in front is no switch.
+    s.pick("t2");
+    assert!(s.take_switch().is_none());
+}
+
+#[test]
+fn a_switch_is_noted_into_a_tab_still_loading_but_not_into_a_failed_one() {
+    let (mut s, _fake, seen) = three();
+    loaded_all(&mut s);
+    // A tab still loading its page moves too (it used to be instant: most pages in use are loading).
+    s.pages.get_mut("t2").expect("page").loading = true;
+    s.pick("t2");
+    drain(&mut s, &seen);
+    assert!(s.take_switch().is_some());
+    // A page that failed shows its error at once.
+    s.pages.get_mut("t1").expect("page").failed = Some("gone".into());
+    s.pick("t1");
+    drain(&mut s, &seen);
+    assert!(s.take_switch().is_none());
+}
+
+#[test]
+fn a_new_blank_tab_on_the_web_page_slides_in_though_its_view_is_not_ready_yet() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    loaded_all(&mut s);
+    let front = s.active().unwrap().to_string();
+    let blank = on_ntp_page(&mut s, &seen, &fake);
+    // Ctrl+T: the view was just made (no Ready yet), yet the switch is noted and waits for the page.
+    assert_eq!(s.take_switch(), Some((front.clone(), blank.clone())));
+    assert!(s.ntp_waiting(&blank));
+    // The page says ready: it no longer waits, and a picture of it is wanted soon.
+    s.ntp_ready(&blank);
+    assert!(!s.ntp_waiting(&blank));
+    // And back to the web page, and again to the page (it is ready now): both are noted.
+    s.pick(&front);
+    drain(&mut s, &seen);
+    assert_eq!(s.take_switch(), Some((blank.clone(), front.clone())));
+    s.pick(&blank);
+    drain(&mut s, &seen);
+    assert_eq!(s.take_switch(), Some((front, blank)));
+}
+
+#[test]
+fn a_new_ordinary_tab_is_still_instant() {
+    let (mut s, _fake, seen) = three();
+    loaded_all(&mut s);
+    s.new_tab("http://127.0.0.1:1/z", Place::End, true);
+    drain(&mut s, &seen);
+    assert!(s.take_switch().is_none());
+}
+
+#[test]
+fn a_switch_into_a_sleeping_tab_is_noted_too() {
+    let (mut s, _fake, seen) = three();
+    loaded_all(&mut s);
+    // As a restored tab is: no view until first picked.
+    s.asleep.insert("t1".to_string());
+    s.pages.get_mut("t1").expect("page").ready = false;
+    s.pick("t1");
+    drain(&mut s, &seen);
+    assert_eq!(s.take_switch(), Some(("t3".to_string(), "t1".to_string())));
+}
+
+#[test]
+fn an_ordinary_switch_has_no_picture_of_the_page_left_so_the_stand_in_must_carry_it() {
+    // Why Max never saw the slide: the picture of the tab left is made only while the tab is in front (every
+    // few seconds) or as it is left (it arrives after the switch). Two tabs that were just opened and are
+    // switched between at once have none: the old rule then made the switch instant.
+    let (mut s, _fake, seen) = three();
+    loaded_all(&mut s);
+    s.pick("t2");
+    drain(&mut s, &seen);
+    assert_eq!(s.take_switch(), Some(("t3".to_string(), "t2".to_string())));
+    assert!(
+        s.slide_picture("t3", Instant::now()).is_none(),
+        "no picture yet: the slide must not depend on one"
+    );
+}
+
+#[test]
+fn a_page_that_finished_loading_gets_its_picture_taken_soon_in_front_of_the_interval() {
+    let (mut s, fake, _seen) = three();
+    let front = s.active().expect("front").to_string();
+    let t0 = Instant::now();
+    // The first tick takes one (the interval had not started); the next, a second later, does not.
+    s.tick(t0);
+    let n = |f: &FakeWeb| {
+        f.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Capture(..)))
+            .count()
+    };
+    let first = n(&fake);
+    s.tick(t0 + Duration::from_secs(1));
+    assert_eq!(n(&fake), first);
+    // A load that ends pokes it: a tick a settle later asks again (the first ask must be answered or it waits).
+    assert!(first > 0, "the first tick took one");
+    // Its answer comes (nothing in it), so a new ask may go.
+    let token = fake
+        .calls()
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            Call::Capture(t, token) if *t == front => Some(*token),
+            _ => None,
+        })
+        .expect("a capture of the front tab");
+    s.on_event(WebEvent::Still {
+        tab: front.clone(),
+        token,
+        png: None,
+    });
+    let asked = n(&fake);
+    s.on_event(loaded_in(&front, "https://example.com/"));
+    s.tick(t0 + Duration::from_secs(1) + crate::thumbs::SETTLE + Duration::from_millis(10));
+    assert!(
+        n(&fake) > asked,
+        "a load end took a picture inside the interval"
+    );
+}
+
+/// Pick 9.15: a tab's picture is asked for when it is left, once per Ctrl walk (a tab only passed through has
+/// not drawn), and the walk's list and place are there for the switcher to show.
+#[test]
+fn a_tab_is_pictured_when_left_and_the_walk_is_shown() {
+    let (mut s, fake, seen) = three();
+    let png = crate::png_image::encode_png(&crate::png_image::Rgba {
+        width: 8,
+        height: 4,
+        pixels: (0..8 * 4 * 4).map(|i| (i * 7 % 251) as u8).collect(),
+    })
+    .unwrap();
+    fake.state.borrow_mut().still = Some(png);
+    let asks = |fake: &FakeWeb| -> Vec<(String, u64)> {
+        fake.calls()
+            .iter()
+            .filter_map(|c| match c {
+                Call::Capture(t, token) if crate::thumbs::Thumbs::owns(*token) => {
+                    Some((t.clone(), *token))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(s.walk_view(), None);
+    // The first tick takes the front tab's picture (the refresh); the next one comes seconds later.
+    s.tick(Instant::now());
+    drain(&mut s, &seen);
+    // Opening the tabs left t1 and t2 (their pictures were asked for before the still was set).
+    let base = asks(&fake).len();
+    s.on_key(&ctrl(vk::TAB), false);
+    assert_eq!(
+        s.walk_view(),
+        Some((order(&s).iter().rev().cloned().collect(), 1))
+    );
+    // t3 was left; a second step passes through t2 and asks for nothing more.
+    s.on_key(&ctrl(vk::TAB), true);
+    assert_eq!(s.walk_view().unwrap().1, 2);
+    assert_eq!(asks(&fake).len(), base + 1);
+    assert_eq!(asks(&fake)[base].0, "t3");
+    s.ctrl_released();
+    assert_eq!(s.walk_view(), None);
+    drain(&mut s, &seen);
+    let end = Instant::now() + Duration::from_secs(5);
+    while s.thumb_of("t3").is_none() && Instant::now() < end {
+        s.tick(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (_, img) = s.thumb_of("t3").expect("t3 has a picture");
+    assert_eq!((img.width, img.height), (8, 4));
+    assert!(s.thumb_of("t2").is_none());
+    // A click on another tab leaves t1 (in front after the walk) with a new ask; a closed tab's picture goes.
+    s.pick("t3");
+    assert_eq!(asks(&fake).len(), base + 2);
+    s.close_tab("t3");
+    s.tick(Instant::now());
+    assert!(s.thumb_of("t3").is_none());
+}
