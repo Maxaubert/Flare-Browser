@@ -6,11 +6,11 @@ use super::*;
 pub const SCROLL_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The script that reads a page's scroll position (its answer: `[x, y]`).
-const SCROLL_READ: &str = "[window.scrollX, window.scrollY]";
+pub(super) const SCROLL_READ: &str = "[window.scrollX, window.scrollY]";
 
 /// A scroll read under way before a step of a tab's sleep.
 #[derive(Clone, Debug)]
-struct ScrollRead {
+pub(super) struct ScrollRead {
     tab: String,
     step: Step,
     at: Instant,
@@ -19,7 +19,7 @@ struct ScrollRead {
 }
 
 /// A scroll read's answer (`[x, y]`, the engine's JSON) as two finite numbers that are not both 0.
-fn scroll_of(json: &str) -> Option<(f64, f64)> {
+pub(super) fn scroll_of(json: &str) -> Option<(f64, f64)> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let (x, y) = (v.get(0)?.as_f64()?, v.get(1)?.as_f64()?);
     (x.is_finite() && y.is_finite() && (x != 0.0 || y != 0.0)).then_some((x, y))
@@ -94,7 +94,7 @@ impl Shell {
 
     /// Nothing to put to sleep now: no ready view yet (a page whose process ended is not waited for: level 2
     /// frees its dead view), loading, or held for the extensions or (`menu`) by the tab menu open on it.
-    fn busy(&self, id: &str, page: &PageState, menu: bool) -> bool {
+    pub(super) fn busy(&self, id: &str, page: &PageState, menu: bool) -> bool {
         let held = self.hold_tab.as_deref() == Some(id)
             || self.ext_tab.as_deref() == Some(id)
             || self.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id)
@@ -105,7 +105,7 @@ impl Shell {
     }
 
     /// The tab menu's "Sleep now" can act on the tab `id` now (see [`Shell::sleep_now`]).
-    fn can_sleep_now(&self, id: &str) -> bool {
+    pub(super) fn can_sleep_now(&self, id: &str) -> bool {
         self.active() != Some(id)
             && self.has_view(id)
             && !self.downloading(id)
@@ -114,7 +114,7 @@ impl Shell {
 
     /// Looks at the idle clocks: tabs that are due go a level deeper. Reads that did not come back in time go
     /// on without the scroll position. True when what the window shows changed.
-    fn sleep_tick(&mut self, now: Instant) -> bool {
+    pub(super) fn sleep_tick(&mut self, now: Instant) -> bool {
         let mut changed = false;
         let late: Vec<u64> = self
             .scroll_reads
@@ -180,7 +180,7 @@ impl Shell {
     }
 
     /// The answer of one of the shell's own scripts: a scroll read goes on to its step.
-    fn own_answer(&mut self, id: u64, result: &Result<String, String>) {
+    pub(super) fn own_answer(&mut self, id: u64, result: &Result<String, String>) {
         let Some(r) = self.scroll_reads.remove(&id) else {
             // A scroll put back answers too: nothing to do.
             return;
@@ -254,7 +254,7 @@ impl Shell {
     /// The tab `id` is awake now (fronted, kept awake, loading, its page woken by a call, gone or made again): it
     /// leaves level 1, the position read for it goes, and its idle clock starts again. True when it was at level 1
     /// (the caller wakes the page when that is still to do).
-    fn woke_from_level_1(&mut self, id: &str) -> bool {
+    pub(super) fn woke_from_level_1(&mut self, id: &str) -> bool {
         self.scroll.remove(id);
         self.sleeper.woke(id);
         self.suspended.remove(id)
@@ -285,7 +285,7 @@ impl Shell {
     }
 
     /// A closed tab's sleep state goes.
-    fn forget_sleep(&mut self, id: &str) {
+    pub(super) fn forget_sleep(&mut self, id: &str) {
         self.suspended.remove(id);
         self.keep_awake.remove(id);
         self.audio.remove(id);

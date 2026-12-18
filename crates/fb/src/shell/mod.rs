@@ -90,6 +90,10 @@ use crate::shield::{AdblockOp, Shield, ShieldView};
 mod air;
 mod shield;
 mod sleep;
+use air::Airspace;
+use sleep::ScrollRead;
+#[cfg(test)]
+use sleep::{SCROLL_READ, scroll_of};
 
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";

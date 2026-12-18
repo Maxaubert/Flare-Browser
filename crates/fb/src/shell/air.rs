@@ -4,33 +4,33 @@ use super::*;
 
 /// The front tab's life with the overlays (spec section 3).
 #[derive(Clone, Debug)]
-struct Airspace {
-    phase: Phase,
-    token: u64,
+pub(super) struct Airspace {
+    pub(super) phase: Phase,
+    pub(super) token: u64,
     /// When the still was asked for (for the time-out).
-    asked: Option<Instant>,
+    pub(super) asked: Option<Instant>,
     /// The last still asked for and when, kept after a give-up, so the log can say how late a still came (PR 23).
-    last_ask: Option<(u64, Instant)>,
+    pub(super) last_ask: Option<(u64, Instant)>,
     /// The ask is past [`CAPTURE_LATE_MS`] and the log said so.
-    late: bool,
+    pub(super) late: bool,
     /// The last stills' times (see [`Shell::still_times`]).
-    times: Vec<(u64, Option<usize>)>,
+    pub(super) times: Vec<(u64, Option<usize>)>,
     /// The e2e holds each still back this long ([`Shell::hold_stills`]), and the stills held: when each goes on.
-    hold: Option<Duration>,
-    held: Vec<(Instant, String, u64, Option<Vec<u8>>)>,
+    pub(super) hold: Option<Duration>,
+    pub(super) held: Vec<(Instant, String, u64, Option<Vec<u8>>)>,
     /// When the still was given to the window to draw under the view (for its time-out, PR 15).
-    drawn: Option<Instant>,
+    pub(super) drawn: Option<Instant>,
     /// The window needs longer than [`COVER_TIMEOUT_MS`] to take this still (it blurs it first,
     /// [`Shell::cover_wait`]).
-    cover_wait: Option<Duration>,
-    still: Option<Vec<u8>>,
+    pub(super) cover_wait: Option<Duration>,
+    pub(super) still: Option<Vec<u8>>,
     /// Counts the stills, so the window decodes each once.
-    still_gen: u64,
+    pub(super) still_gen: u64,
 }
 
 impl Shell {
     /// Shows or hides the view of the tab `id`, and keeps it in the log of what was shown.
-    fn set_shown(&mut self, id: &str, on: bool) {
+    pub(super) fn set_shown(&mut self, id: &str, on: bool) {
         let on = self.newtab_gate(id, on);
         self.web.set_visible(id, on);
         self.log_shown(id, on);
@@ -38,7 +38,7 @@ impl Shell {
 
     /// Keeps the last [`SHOWN_LOG`] shows and hides of the tabs' views, in order (the e2e reads it: "Get
     /// extensions" never shows another tab on its way to the store's, PR 14).
-    fn log_shown(&mut self, id: &str, on: bool) {
+    pub(super) fn log_shown(&mut self, id: &str, on: bool) {
         if self.shown_log.len() >= SHOWN_LOG {
             self.shown_log.remove(0);
         }
@@ -54,12 +54,12 @@ impl Shell {
     /// An overlay is open over the page: the menu, the suggestions, the history page or the bookmark menu. A
     /// tooltip is not one (PR 23): it shows in a small window of its own above the page's view
     /// (`tip_window.rs`), so the page stays live under it.
-    fn overlay_open(&self) -> bool {
+    pub(super) fn overlay_open(&self) -> bool {
         self.other_overlay_open() || self.bubble.is_some()
     }
 
     /// The overlays open now, by name (the popup log says which one closed a popup).
-    fn overlay_names(&self) -> Vec<&'static str> {
+    pub(super) fn overlay_names(&self) -> Vec<&'static str> {
         [
             (self.omni != Omni::Closed, "centered bar"),
             (self.quick_covers(), "quick message bar"),
@@ -83,7 +83,7 @@ impl Shell {
     }
 
     /// A menu opened: a toolbar popup gives way to it (one thing over the page at a time).
-    fn menu_opens(&mut self) {
+    pub(super) fn menu_opens(&mut self) {
         // The added bubble gives way too (it covers the page with its still).
         self.bubble = None;
         if self.ext_popup.is_some() {
@@ -92,7 +92,7 @@ impl Shell {
     }
 
     /// Moves the front tab's view toward what the overlays want (spec section 3).
-    fn follow_overlay(&mut self, now: Instant) {
+    pub(super) fn follow_overlay(&mut self, now: Instant) {
         // Another overlay ends the added bubble: the bubble's catch of clicks on the page area must never sit over
         // the extensions page, a menu or the dialog.
         if self.bubble.is_some() && self.other_overlay_open() {
@@ -157,7 +157,7 @@ impl Shell {
     /// The still arrived (or could not be taken). A picture is decoded in the window first, the view still shown;
     /// the window then covers the page area with it and hides the view ([`Shell::hide_behind_still`]). With none
     /// the view hides now.
-    fn still_arrived(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
+    pub(super) fn still_arrived(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
         self.log_still_time(token, png.as_ref().map(Vec::len));
         self.take_still(tab, token, png);
     }
@@ -201,7 +201,7 @@ impl Shell {
     }
 
     /// The held stills whose time came go on (see [`Shell::hold_stills`]). True when one did.
-    fn release_stills(&mut self, now: Instant) -> bool {
+    pub(super) fn release_stills(&mut self, now: Instant) -> bool {
         let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.air.held)
             .into_iter()
             .partition(|h| h.0 <= now);
@@ -218,7 +218,7 @@ impl Shell {
         &self.air.times
     }
 
-    fn take_still(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
+    pub(super) fn take_still(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
         if self.active() != Some(tab) {
             return;
         }
@@ -264,7 +264,7 @@ impl Shell {
         self.hide_over_still(token, if covered { "covered" } else { "uncovered" })
     }
 
-    fn hide_over_still(&mut self, token: u64, how: &'static str) -> bool {
+    pub(super) fn hide_over_still(&mut self, token: u64, how: &'static str) -> bool {
         let Some((phase, acts)) = fb_web::url::painted(self.air.phase, token) else {
             return false;
         };
