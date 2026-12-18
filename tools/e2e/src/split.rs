@@ -234,13 +234,13 @@ pub fn pages(ctx: &Ctx) -> Result<(), String> {
     })?;
     menu(&mut run, &s, &history, SPLIT)?;
     let s = run.wait_for("a page pane beside the web pane", WAIT, |s| {
-        panes(s).len() == 2 && panes(s)[1]["page"] == "History" && placed(s)
+        s["overlay"]["phase"] == "live"
+            && panes(s).len() == 2
+            && panes(s)[1]["page"] == "History"
+            && placed(s)
+            && visible(s) == ["t1"]
     })?;
-    check(
-        visible(&s) == ["t1"] && active(&s) == "t1",
-        "the web pane is shown and focused",
-        &s,
-    )?;
+    check(active(&s) == "t1", "the web pane is shown and focused", &s)?;
     let at = panes(&s)[1]["box"].clone();
     let n = |i: usize| at[i].as_i64().unwrap_or(0);
     run.cmd(json!({"do": "pane-click", "x": n(0) + n(2) / 2, "y": n(1) + n(3) / 2}))?;
