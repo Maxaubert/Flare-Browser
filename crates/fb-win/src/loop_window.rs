@@ -107,11 +107,14 @@ pub fn destroy() {
     }
 }
 
-/// Ends this process at once, with code 0. For a quit that did not end by itself, after its files are written:
+/// The exit code of a process ended by [`end_process`]: not 0, so that the e2e sees it in any scenario's quit.
+const ENDED_CODE: u32 = 3;
+
+/// Ends this process at once, with [`ENDED_CODE`]. For a quit that did not end by itself, after its files are written:
 /// no other thread runs on, and no DLL's unload code can hold the end up.
 pub fn end_process() {
     // SAFETY: the current process's own pseudo handle.
-    unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    unsafe { TerminateProcess(GetCurrentProcess(), ENDED_CODE) };
 }
 
 #[cfg(test)]
