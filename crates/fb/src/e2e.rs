@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::shell::{InternalPage, ExtPlan, ExtState, Omni, PageState, Shell};
+use crate::shell::{ExtPlan, ExtState, InternalPage, Omni, PageState, Shell};
 use fb_tabs::keymap::{Key, vk};
 use fb_web::url::Phase;
 use fb_web::{ControllerProbe, Slot};

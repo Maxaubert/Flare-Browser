@@ -120,9 +120,9 @@ use popup::{MIN_POPUP_ZOOM, POPUP_SETTLE, POPUP_SIZED_WAIT, POPUP_WAIT};
 pub use popup::{POPUP_H, POPUP_W, PopupFit, popup_place, popup_rect, waiting_box};
 pub use records::FindBar;
 use sleep::ScrollRead;
-pub use split::SplitShown;
 #[cfg(test)]
 use sleep::{SCROLL_READ, scroll_of};
+pub use split::SplitShown;
 
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";

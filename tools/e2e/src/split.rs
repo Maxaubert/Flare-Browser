@@ -187,11 +187,7 @@ pub fn restore(ctx: &Ctx) -> Result<(), String> {
     })?;
     check_park(&s)?;
     check(active(&s) == "t2", "the same pane is in front", &s)?;
-    check(
-        tab(&s, "t3")["title"] == A,
-        "the other pane is page a",
-        &s,
-    )?;
+    check(tab(&s, "t3")["title"] == A, "the other pane is page a", &s)?;
     check(
         tab(&s, "t1")["asleep"] == true,
         "the tab behind waits asleep",
@@ -201,14 +197,9 @@ pub fn restore(ctx: &Ctx) -> Result<(), String> {
 }
 
 pub fn sleep(ctx: &Ctx) -> Result<(), String> {
-    let flags: Vec<OsString> = [
-        "--sleep-after-ms",
-        "1500",
-        "--discard-after-ms",
-        "4000",
-    ]
-    .map(OsString::from)
-    .to_vec();
+    let flags: Vec<OsString> = ["--sleep-after-ms", "1500", "--discard-after-ms", "4000"]
+        .map(OsString::from)
+        .to_vec();
     let url = format!("{}/page-a", ctx.base);
     let mut run = Run::start_with(ctx, &url, &flags, |_| Ok(()))?;
     run.wait_for("page a", Duration::from_secs(45), |s| s["title"] == A)?;

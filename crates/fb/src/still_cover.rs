@@ -20,8 +20,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::split_glue::StillSrc;
 use crate::png_image::{self, Rgba};
+use crate::split_glue::StillSrc;
 use fb_win::layered;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
@@ -137,7 +137,6 @@ impl Ready {
         let pixels = StillPixels::from_rgba(w, h, img.pixels)?;
         Some(Ready { buffer, pixels })
     }
-
 }
 
 /// A still as the window holds it (cheap to clone).
@@ -331,7 +330,9 @@ pub(crate) fn view_shows(owner: isize, area: (i32, i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{COVER_MAX, HOLD_FRAMES, StillPixels, StillSrc, covers_most, spawn_decode, verdict};
+    use super::{
+        COVER_MAX, HOLD_FRAMES, StillPixels, StillSrc, covers_most, spawn_decode, verdict,
+    };
     use crate::png_image::{self, Rgba};
     use std::borrow::Cow;
     use std::time::Duration;

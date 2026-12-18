@@ -15,8 +15,8 @@ mod popup;
 mod quick;
 mod records;
 mod shield;
-mod split;
 mod sleep;
+mod split;
 mod switch;
 
 type Seen = Arc<Mutex<Vec<WebEvent>>>;

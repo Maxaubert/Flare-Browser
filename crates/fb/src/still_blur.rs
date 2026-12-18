@@ -7,8 +7,8 @@
 //! window keeps one blurred still (by the still's count) and gives the same pixels to the still's cover and to the
 //! window's image, so nothing changes when the cover goes.
 
-use crate::split_glue::StillSrc;
 use crate::png_image::{self, Rgba};
+use crate::split_glue::StillSrc;
 
 /// The factor the still is made smaller by before the blur.
 pub const SCALE: usize = 4;

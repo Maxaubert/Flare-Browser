@@ -14,9 +14,10 @@ impl Shell {
 
     /// The drawer's button (0 Allow once, 1 Allow always, 2 Block) for the question of the tab in front.
     pub fn permission_choose(&mut self, button: i32) {
-        let (Some(choice), Some(tab)) =
-            (Choice::from_index(button), self.perm_tab().map(String::from))
-        else {
+        let (Some(choice), Some(tab)) = (
+            Choice::from_index(button),
+            self.perm_tab().map(String::from),
+        ) else {
             return;
         };
         if let Some(id) = self.perms.front_request(&tab).map(|r| r.id) {

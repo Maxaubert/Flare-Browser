@@ -112,9 +112,7 @@ impl Shell {
         }
         if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked) {
             let waited = now.saturating_duration_since(at);
-            if waited >= Duration::from_millis(CAPTURE_TIMEOUT_MS)
-                && self.active().is_some()
-            {
+            if waited >= Duration::from_millis(CAPTURE_TIMEOUT_MS) && self.active().is_some() {
                 log::info!(
                     "the page's still did not come in {} ms: hidden without one",
                     waited.as_millis()

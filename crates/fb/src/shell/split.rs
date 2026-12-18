@@ -174,15 +174,8 @@ impl Shell {
         if !split && !was {
             return;
         }
-        if split {
-            self.sync_page_flags();
-        } else {
-            // The split is gone from the window: only the front tab's page stays up.
-            self.close_pages_quiet();
-            if let Some(kind) = self.active().and_then(|a| self.app_page_of(a)) {
-                self.raise_page(self.section_of(kind));
-            }
-        }
+        // The panes' pages are up, the others down (also once the split is gone).
+        self.sync_page_flags();
         // Views stay shown while their stills are on the way, and hidden once the stills are drawn.
         let may_show = self.air.phase != Phase::Still && self.reveal.is_none();
         for (id, area) in panes {
@@ -317,7 +310,8 @@ impl Shell {
             return false;
         };
         let plain = |t: &str| {
-            self.tabs.get(t).is_some_and(|t| !t.pinned) && self.app_page_of(t) != Some(AppPage::Setup)
+            self.tabs.get(t).is_some_and(|t| !t.pinned)
+                && self.app_page_of(t) != Some(AppPage::Setup)
         };
         if target == id || !plain(target) || !plain(id) {
             return false;
@@ -346,9 +340,9 @@ impl Shell {
             return Vec::new();
         };
         let (area, limits) = (self.split_area(), self.split_limits());
-        if let Err(why) =
-            self.tabs
-                .split_add(&target, id, Spot::Beside(Side::Right), area, limits)
+        if let Err(why) = self
+            .tabs
+            .split_add(&target, id, Spot::Beside(Side::Right), area, limits)
         {
             log::info!("no split: {why:?}");
             return Vec::new();
