@@ -78,7 +78,7 @@ fn on_front_event(e: front_key::Event) {
             front_key::Event::Active(active) => {
                 if !active {
                     // The procedure unregistered the key already.
-                    c.quick_keys.plan.dropped();
+                    c.win.quick_keys.plan.dropped();
                 }
                 c.sync_quick_key();
                 if active {
@@ -105,7 +105,7 @@ impl Ctl {
     /// Ctrl+Space types NUL there) or the settings page waits for a key (the key is what it waits for).
     fn quick_key_wanted(&self, app: &AppWindow) -> Option<Combo> {
         let blocked =
-            app.get_term_focused() || app.get_key_recording() || self.quick_keys.recording;
+            app.get_term_focused() || app.get_key_recording() || self.win.quick_keys.recording;
         (!blocked).then(|| combo_of(&keymap::quick_key()))
     }
 
@@ -113,11 +113,11 @@ impl Ctl {
     /// the e2e: a registered key belongs to the whole session, and the e2e's window is in front only on its own desktop
     /// (it posts the key's message instead, and reads what would be registered).
     pub(crate) fn sync_quick_key(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let want = self.quick_key_wanted(&app);
-        self.quick_keys.want = want;
+        self.win.quick_keys.want = want;
         if self.e2e {
             return;
         }
@@ -128,18 +128,18 @@ impl Ctl {
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
             // The main window, or the quick bar's own window (it holds the keys while it is open).
             let in_front = front_key::is_ours(front as isize);
-            for op in self.quick_keys.plan.step(want.filter(|_| in_front)) {
+            for op in self.win.quick_keys.plan.step(want.filter(|_| in_front)) {
                 match op {
                     Op::Register(c) => {
-                        let ok = front_key::register(self.hwnd, c);
+                        let ok = front_key::register(self.win.hwnd, c);
                         if !ok {
                             log::warn!(
                                 "the quick message key: Windows refused {c:?} (another program holds it); pages may keep it"
                             );
                         }
-                        self.quick_keys.plan.registered(c, ok);
+                        self.win.quick_keys.plan.registered(c, ok);
                     }
-                    Op::Unregister => front_key::unregister(self.hwnd),
+                    Op::Unregister => front_key::unregister(self.win.hwnd),
                 }
             }
         }
@@ -147,7 +147,7 @@ impl Ctl {
 
     /// The key came from Windows: the bar opens (or closes, when it is open), as the key does from a page.
     fn quick_key_pressed(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         // The key is registered only while the window is in front, but it stays registered until this thread handles
@@ -171,7 +171,7 @@ impl Ctl {
             self.sync_quick_key();
             return;
         }
-        self.quick_keys.presses += 1;
+        self.win.quick_keys.presses += 1;
         log::info!("the quick message key came from Windows");
         self.slint_key(k.vk, (k.ctrl, k.shift, k.alt), false);
     }
@@ -185,10 +185,10 @@ impl Ctl {
         };
         if app.get_key_recording() {
             self.term_key_recorded(&text, k.ctrl, k.shift, k.alt);
-        } else if self.quick_keys.recording {
+        } else if self.win.quick_keys.recording {
             self.quick_key_recorded(&text, k.ctrl, k.shift, k.alt);
         } else if app.get_term_body_focused() {
-            self.quick_keys.handed += 1;
+            self.win.quick_keys.handed += 1;
             self.term_key(&text, k.ctrl, k.shift, k.alt);
         }
     }
@@ -196,19 +196,19 @@ impl Ctl {
     /// The terminal took the keys or gave them up (`changed term-focused` in `app.slint`): the key Windows hands the
     /// window follows at once, so the first press in the terminal is the terminal's.
     pub(crate) fn quick_key_term_focus(&mut self) {
-        self.quick_keys.term_syncs += 1;
+        self.win.quick_keys.term_syncs += 1;
         self.sync_quick_key();
     }
 
     /// The settings page's "Change" on the quick message key: the next key pressed in the window is the new key
     /// (Escape cancels); Cancel (`on` false) stops waiting. The terminal's key stops waiting (one wait at a time).
     pub(crate) fn quick_key_record(&mut self, on: bool) {
-        self.quick_keys.recording = on;
-        self.quick_keys.key_note =
+        self.win.quick_keys.recording = on;
+        self.win.quick_keys.key_note =
             on.then(|| ("Press the new keys. Esc cancels.".to_string(), false));
         if on {
-            self.term.recording = false;
-            self.term.key_note = None;
+            self.win.term.recording = false;
+            self.win.term.key_note = None;
         }
         self.sync();
     }
@@ -216,7 +216,7 @@ impl Ctl {
     /// A key pressed while the page waits for the quick message key: as the terminal's (`term_key_recorded`), with
     /// the quick message key's rules.
     pub(crate) fn quick_key_recorded(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) {
-        if !self.quick_keys.recording {
+        if !self.win.quick_keys.recording {
             return;
         }
         // Slint's own modifier keys (Shift U+0010 to MetaR U+0018) come as keys of their own.
@@ -229,25 +229,25 @@ impl Ctl {
         }
         let vk = crate::slint_vk(text, ctrl);
         if vk == Some(keymap::vk::ESCAPE) && !(ctrl || shift || alt) {
-            self.quick_keys.recording = false;
-            self.quick_keys.key_note = None;
+            self.win.quick_keys.recording = false;
+            self.win.quick_keys.key_note = None;
             self.sync();
             return;
         }
         let key = Key::new(vk.unwrap_or(0), ctrl, shift, alt);
         match keymap::check_quick_key(&key) {
             Ok(()) => {
-                self.quick_keys.recording = false;
+                self.win.quick_keys.recording = false;
                 self.set_quick_key(key);
             }
-            Err(why) => self.quick_keys.key_note = Some((why.message(&key), true)),
+            Err(why) => self.win.quick_keys.key_note = Some((why.message(&key), true)),
         }
         self.sync();
     }
 
     /// The settings page's "Reset": Ctrl+Space again.
     pub(crate) fn quick_key_reset(&mut self) {
-        self.quick_keys.recording = false;
+        self.win.quick_keys.recording = false;
         self.set_quick_key(keymap::DEFAULT_QUICK_KEY);
         self.sync();
     }
@@ -256,16 +256,16 @@ impl Ctl {
     /// saved.
     fn set_quick_key(&mut self, key: Key) {
         keymap::set_quick_key(key);
-        self.quick_keys.key_note = Some((
+        self.win.quick_keys.key_note = Some((
             format!("{} opens the quick message bar.", quick_prefs::label(&key)),
             false,
         ));
-        let file = self.quick_keys.settings_file.clone();
+        let file = self.win.quick_keys.settings_file.clone();
         crate::settings_writer::later(
             "the quick message key",
             move || quick_prefs::save(&file, &key),
             |c, e| {
-                c.quick_keys.key_note = Some((format!("Not saved: {e}"), true));
+                c.win.quick_keys.key_note = Some((format!("Not saved: {e}"), true));
                 c.sync();
             },
         );
@@ -275,16 +275,16 @@ impl Ctl {
     /// page or its Terminal section goes, as the terminal key's do.
     pub(crate) fn show_quick_key(&mut self, app: &AppWindow, settings_open: bool) {
         if !crate::settings_nav::keys_shown(settings_open, app.get_settings_sub()) {
-            self.quick_keys.recording = false;
-            self.quick_keys.key_note = None;
-        } else if let Some(note) = self.quick_keys.refused_note.take() {
-            self.quick_keys.key_note = Some((note, true));
+            self.win.quick_keys.recording = false;
+            self.win.quick_keys.key_note = None;
+        } else if let Some(note) = self.win.quick_keys.refused_note.take() {
+            self.win.quick_keys.key_note = Some((note, true));
         }
         let k = keymap::quick_key();
         app.set_quick_key_label(quick_prefs::label(&k).into());
         app.set_quick_key_default(k == keymap::DEFAULT_QUICK_KEY);
-        app.set_quick_key_recording(self.quick_keys.recording);
-        let (note, error) = self.quick_keys.key_note.clone().unwrap_or_default();
+        app.set_quick_key_recording(self.win.quick_keys.recording);
+        let (note, error) = self.win.quick_keys.key_note.clone().unwrap_or_default();
         app.set_quick_key_note(note.into());
         app.set_quick_key_note_error(error);
         self.sync_quick_key();
@@ -304,10 +304,10 @@ impl Ctl {
                 app.get_quick_change_w(),
                 app.get_quick_change_h()
             ],
-            "front_key": self.quick_keys.want.map(|c| serde_json::json!({"mods": c.mods, "vk": c.vk})),
-            "front_presses": self.quick_keys.presses,
-            "front_handed": self.quick_keys.handed,
-            "term_syncs": self.quick_keys.term_syncs,
+            "front_key": self.win.quick_keys.want.map(|c| serde_json::json!({"mods": c.mods, "vk": c.vk})),
+            "front_presses": self.win.quick_keys.presses,
+            "front_handed": self.win.quick_keys.handed,
+            "term_syncs": self.win.quick_keys.term_syncs,
         })
     }
 
@@ -315,7 +315,7 @@ impl Ctl {
     pub(crate) fn post_quick_key(&self) -> bool {
         #[cfg(windows)]
         {
-            front_key::post_pressed(self.hwnd)
+            front_key::post_pressed(self.win.hwnd)
         }
         #[cfg(not(windows))]
         {

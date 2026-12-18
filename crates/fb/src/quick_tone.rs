@@ -390,13 +390,14 @@ impl Ctl {
         let tab = self.shell.active().unwrap_or_default().to_string();
         let page = self.tone_page_key(&tab);
         let known = self
+            .win
             .qwin
             .tone
             .seen
             .get(&tab)
             .filter(|(k, _)| Some(*k) == page)
             .map(|(_, c)| *c);
-        let t = &mut self.qwin.tone;
+        let t = &mut self.win.qwin.tone;
         t.used = true;
         let start = known.unwrap_or(FALLBACK.map(f32::from));
         let k = if known.is_some() { 1.0 } else { 0.0 };
@@ -425,7 +426,7 @@ impl Ctl {
         let this_open = t.opened;
         slint::Timer::single_shot(first, move || {
             with_ctl(move |c| {
-                if c.qwin.tone.opened == this_open {
+                if c.win.qwin.tone.opened == this_open {
                     c.quick_tone_read();
                 }
             })
@@ -435,7 +436,7 @@ impl Ctl {
     /// Reads how the screen the bar is on blends, now, on this thread (when the bar's window is made, before its
     /// first frame).
     pub(crate) fn quick_blend_now(&mut self) {
-        if let Some(h) = self.qwin.hwnd {
+        if let Some(h) = self.win.qwin.hwnd {
             let t0 = Instant::now();
             let on = fb_win::advanced_color::on_for_window(h);
             self.quick_blend_got(on, t0.elapsed().as_secs_f64() * 1000.0);
@@ -445,13 +446,13 @@ impl Ctl {
     /// Reads again how the screen the bar is on blends, on a worker thread (the display queries ask the driver and
     /// must not hold up the open's motion); an open bar is drawn again when it changed.
     pub(crate) fn quick_blend_check(&mut self) {
-        let Some(h) = self.qwin.hwnd else {
+        let Some(h) = self.win.qwin.hwnd else {
             return;
         };
-        if self.qwin.tone.checking {
+        if self.win.qwin.tone.checking {
             return;
         }
-        self.qwin.tone.checking = true;
+        self.win.qwin.tone.checking = true;
         let spawned = std::thread::Builder::new()
             .name("quick-blend".into())
             .spawn(move || {
@@ -460,26 +461,26 @@ impl Ctl {
                 let ms = t0.elapsed().as_secs_f64() * 1000.0;
                 let _ = slint::invoke_from_event_loop(move || {
                     with_ctl(move |c| {
-                        c.qwin.tone.checking = false;
+                        c.win.qwin.tone.checking = false;
                         c.quick_blend_got(on, ms);
                     });
                 });
             });
         if spawned.is_err() {
-            self.qwin.tone.checking = false;
+            self.win.qwin.tone.checking = false;
         }
     }
 
     /// How the screen blends, as read (None: Windows could not say, the blend stays), and how long it took (ms).
     fn quick_blend_got(&mut self, on: Option<bool>, ms: f64) {
-        self.qwin.tone.check_ms = Some(ms);
+        self.win.qwin.tone.check_ms = Some(ms);
         let Some(linear) = on else {
             return;
         };
         let b = if linear { Blend::Linear } else { Blend::Srgb };
-        if b != self.qwin.tone.blend {
-            self.qwin.tone.blend = b;
-            if self.qwin.shown && self.qwin.motion == crate::quick_window::Motion::Still {
+        if b != self.win.qwin.tone.blend {
+            self.win.qwin.tone.blend = b;
+            if self.win.qwin.shown && self.win.qwin.motion == crate::quick_window::Motion::Still {
                 self.present_quick();
             }
         }
@@ -497,7 +498,7 @@ impl Ctl {
     pub(crate) fn quick_tone_tick(&mut self) {
         self.quick_tone_drain();
         let now = Instant::now();
-        let t = &mut self.qwin.tone;
+        let t = &mut self.win.qwin.tone;
         if let Some(a) = t
             .ask
             .take_if(|a| now.saturating_duration_since(a.at) > ASK_TIMEOUT)
@@ -508,16 +509,16 @@ impl Ctl {
         let late = t.to_k <= 0.0
             && t.opened
                 .is_some_and(|o| now.saturating_duration_since(o) >= FADE_IN_BY);
-        if self.qwin.shown && late {
-            self.qwin.tone.ease_to(FALLBACK.map(f32::from), now);
+        if self.win.qwin.shown && late {
+            self.win.qwin.tone.ease_to(FALLBACK.map(f32::from), now);
             self.quick_tone_ease();
         }
-        let t = &self.qwin.tone;
+        let t = &self.win.qwin.tone;
         if t.ask.is_none()
             && t.last_read
                 .is_none_or(|r| now.saturating_duration_since(r) >= EVERY)
         {
-            if self.qwin.shown {
+            if self.win.qwin.shown {
                 self.quick_tone_read();
             } else {
                 self.quick_tone_warm();
@@ -540,6 +541,7 @@ impl Ctl {
         let page = self.tone_page_key(tab);
         page.is_some()
             && self
+                .win
                 .qwin
                 .tone
                 .seen
@@ -550,7 +552,7 @@ impl Ctl {
     /// While the bar is closed: the page in front, once it has loaded, is read if its colour is not known yet.
     /// Nothing before the bar's first open of the run.
     fn quick_tone_warm(&mut self) {
-        if !self.qwin.tone.used {
+        if !self.win.qwin.tone.used {
             return;
         }
         let Some(tab) = self.shell.active().map(str::to_string) else {
@@ -560,6 +562,7 @@ impl Ctl {
             return;
         };
         if self
+            .win
             .qwin
             .tone
             .seen
@@ -569,7 +572,7 @@ impl Ctl {
             return;
         }
         let now = Instant::now();
-        let t = &mut self.qwin.tone;
+        let t = &mut self.win.qwin.tone;
         match &t.warm_since {
             Some((wt, wp, since)) if *wt == tab && *wp == page => {
                 if now.saturating_duration_since(*since) < WARM_AFTER {
@@ -599,12 +602,12 @@ impl Ctl {
                 | fb_web::url::Phase::Capturing(_)
                 | fb_web::url::Phase::Covering(_)
         );
-        if self.qwin.shown != open
-            || self.qwin.tucked
+        if self.win.qwin.shown != open
+            || self.win.qwin.tucked
             || !live
-            || self.qwin.hwnd.is_none()
-            || self.qwin.tone.ask.is_some()
-            || self.qwin.tone.decoding.load(Ordering::Acquire)
+            || self.win.qwin.hwnd.is_none()
+            || self.win.qwin.tone.ask.is_some()
+            || self.win.qwin.tone.decoding.load(Ordering::Acquire)
         {
             return;
         }
@@ -613,19 +616,19 @@ impl Ctl {
         };
         let page = self.tone_page_key(&tab).unwrap_or_default();
         let now = Instant::now();
-        if self.qwin.tone.holds_off(&tab, page, open, now) {
+        if self.win.qwin.tone.holds_off(&tab, page, open, now) {
             return;
         }
         let Some(f) = self.quick_tone_area() else {
             return;
         };
-        let id = self.qwin.tone.next_id();
-        self.qwin.tone.last_read = Some(now);
+        let id = self.win.qwin.tone.next_id();
+        self.win.qwin.tone.last_read = Some(now);
         if let Some(tab) = self
             .shell
             .tone_cdp(id, "Page.captureScreenshot", &shot_params())
         {
-            self.qwin.tone.ask = Some(Ask {
+            self.win.qwin.tone.ask = Some(Ask {
                 id,
                 step: Step::Shot(f),
                 tab,
@@ -637,8 +640,8 @@ impl Ctl {
 
     /// The stretch of the page area under the bar and its glow, in fractions of the page area (x, y, w, h).
     fn quick_tone_area(&self) -> Option<[f64; 4]> {
-        let app = self.app.upgrade()?;
-        let w = self.qwin.window.as_ref()?;
+        let app = self.win.app.upgrade()?;
+        let w = self.win.qwin.window.as_ref()?;
         let page = self.page_on_screen(&app);
         if page.2 <= 0 || page.3 <= 0 {
             return None;
@@ -647,8 +650,8 @@ impl Ctl {
         // Where the window is (or goes, while hidden): on the page area's foot, in its middle.
         let at = crate::quick_window::place(
             page,
-            (f64::from(self.qwin.size.0) * s).round() as i32,
-            (f64::from(self.qwin.size.1) * s).round() as i32,
+            (f64::from(self.win.qwin.size.0) * s).round() as i32,
+            (f64::from(self.win.qwin.size.1) * s).round() as i32,
         );
         let reach = f64::from(quick_glow::REACH) * s;
         let (bx, by, bw) = (
@@ -667,14 +670,14 @@ impl Ctl {
     }
 
     fn quick_tone_answer(&mut self, id: u64, result: Result<String, String>, now: Instant) {
-        let Some(ask) = self.qwin.tone.ask.take_if(|a| a.id == id) else {
+        let Some(ask) = self.win.qwin.tone.ask.take_if(|a| a.id == id) else {
             // An old read's answer (given up, or the bar closed): dropped.
             return;
         };
         let json = match result {
             Ok(j) => j,
             Err(e) => {
-                self.qwin.tone.failed(&ask.tab, ask.page, e, now);
+                self.win.qwin.tone.failed(&ask.tab, ask.page, e, now);
                 return;
             }
         };
@@ -683,12 +686,12 @@ impl Ctl {
                 // Decoded on a worker: the base64 and the JPEG of a whole 4K page take some ms. The read stays under
                 // way (no other read starts) until its colour comes back.
                 let id = ask.id;
-                self.qwin.tone.last_bytes = json.len();
-                self.qwin.tone.ask = Some(Ask {
+                self.win.qwin.tone.last_bytes = json.len();
+                self.win.qwin.tone.ask = Some(Ask {
                     step: Step::Decode,
                     ..ask
                 });
-                let busy = Arc::clone(&self.qwin.tone.decoding);
+                let busy = Arc::clone(&self.win.qwin.tone.decoding);
                 busy.store(true, Ordering::Release);
                 let guard = Decoding(Arc::clone(&busy));
                 let spawned =
@@ -712,13 +715,14 @@ impl Ctl {
                 }
             }
             // A decode's answer comes through `quick_tone_decoded`, never here.
-            Step::Decode => self.qwin.tone.ask = Some(ask),
+            Step::Decode => self.win.qwin.tone.ask = Some(ask),
         }
     }
 
     /// The colour of a read's picture came back from its worker (None: it did not decode).
     fn quick_tone_decoded(&mut self, id: u64, c: Option<[f32; 3]>, now: Instant) {
         let Some(ask) = self
+            .win
             .qwin
             .tone
             .ask
@@ -729,24 +733,24 @@ impl Ctl {
         };
         let Some(c) = c else {
             let why = "the page's picture did not decode".into();
-            self.qwin.tone.failed(&ask.tab, ask.page, why, now);
+            self.win.qwin.tone.failed(&ask.tab, ask.page, why, now);
             return;
         };
-        let t = &mut self.qwin.tone;
+        let t = &mut self.win.qwin.tone;
         t.reads += 1;
         t.last_ms = now.saturating_duration_since(ask.at).as_secs_f64() * 1000.0;
         t.last_error = None;
         t.streak = None;
         t.retry_at = None;
         t.seen.insert(ask.tab, (ask.page, c));
-        if !self.qwin.shown {
+        if !self.win.qwin.shown {
             // Read ahead of an open: kept for it, and the glow's colour table is made for it now, so the
             // open's first frame finds it ready.
-            let dims = self.backdrop.quick().dims();
-            self.qwin.prepare_glow(c, dims);
+            let dims = self.win.backdrop.quick().dims();
+            self.win.qwin.prepare_glow(c, dims);
             return;
         }
-        let t = &mut self.qwin.tone;
+        let t = &mut self.win.qwin.tone;
         if t.first_ms.is_none() {
             t.first_ms = t
                 .opened
@@ -760,23 +764,23 @@ impl Ctl {
 
     /// Draws the bar again every 16 ms while the colour eases (a motion's steps draw it anyway).
     fn quick_tone_ease(&mut self) {
-        self.qwin.tone.ease_timer.start(
+        self.win.qwin.tone.ease_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
             || {
                 with_ctl(|c| {
                     let now = Instant::now();
-                    if !c.qwin.shown {
-                        c.qwin.tone.ease_timer.stop();
+                    if !c.win.qwin.shown {
+                        c.win.qwin.tone.ease_timer.stop();
                         return;
                     }
-                    if c.qwin.motion == crate::quick_window::Motion::Still {
+                    if c.win.qwin.motion == crate::quick_window::Motion::Still {
                         c.present_quick();
                     }
-                    if !c.qwin.tone.easing(now) {
-                        c.qwin.tone.since = None;
-                        c.qwin.tone.ease_timer.stop();
-                        if c.qwin.motion == crate::quick_window::Motion::Still {
+                    if !c.win.qwin.tone.easing(now) {
+                        c.win.qwin.tone.since = None;
+                        c.win.qwin.tone.ease_timer.stop();
+                        if c.win.qwin.motion == crate::quick_window::Motion::Still {
                             c.present_quick();
                         }
                     }

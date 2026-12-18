@@ -100,7 +100,7 @@ impl Shell {
         // Enter on the internal page's own name, untouched (the field shows it while the page is up), keeps the page.
         // Typed text is a search even when it is the name ("history" on the History page).
         if picked.is_none()
-            && !self.typed_over_page
+            && !self.win.typed_over_page
             && self
                 .internal_page()
                 .is_some_and(|p| text.trim() == p.label())
@@ -154,43 +154,43 @@ impl Shell {
     /// was), and the page tab goes. It is not kept for Ctrl+Shift+T (it was the browser's page, not a site).
     fn page_tab_goes(&mut self, id: &str, url: &str) {
         // In a split the new tab takes over the page tab's pane.
-        if self.tabs.split_of(id).is_some() {
+        if self.win.tabs.split_of(id).is_some() {
             return self.pane_tab_goes(id, url);
         }
         let front = self.active() == Some(id);
-        let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
-        let at = self.tabs.index_of(id);
+        let pinned = self.win.tabs.get(id).is_some_and(|t| t.pinned);
+        let at = self.win.tabs.index_of(id);
         let new = self.new_tab(url, Place::After(id.to_string()), front);
-        self.app_tabs.forget(id);
-        self.tabs.close(id);
+        self.win.app_tabs.forget(id);
+        self.win.tabs.close(id);
         if pinned {
             // Pinning puts it at the end of the pinned group: it goes back to the page tab's place among them.
-            self.tabs.set_pinned(&new, true);
+            self.win.tabs.set_pinned(&new, true);
             if let Some(at) = at {
-                self.tabs.reorder(&new, at);
+                self.win.tabs.reorder(&new, at);
             }
         }
-        if self.menu.as_deref() == Some(id) {
+        if self.win.menu.as_deref() == Some(id) {
             self.close_menu();
         }
         if front {
-            self.focus_when_ready = Some(new);
+            self.win.focus_when_ready = Some(new);
         }
     }
 
     /// [`Shell::page_tab_goes`] for a page tab that is a pane: the new tab takes its box.
     fn pane_tab_goes(&mut self, id: &str, url: &str) {
         let front = self.active() == Some(id);
-        if self.menu.as_deref() == Some(id) {
+        if self.win.menu.as_deref() == Some(id) {
             self.close_menu();
         }
-        let new = self.tabs.open(&Place::After(id.to_string()), false);
-        self.tabs.split_hand_over(id, &new);
-        self.app_tabs.forget(id);
-        self.tabs.close(id);
+        let new = self.win.tabs.open(&Place::After(id.to_string()), false);
+        self.win.tabs.split_hand_over(id, &new);
+        self.win.app_tabs.forget(id);
+        self.win.tabs.close(id);
         self.make_view(&new, url, front);
         if front {
-            self.focus_when_ready = Some(new);
+            self.win.focus_when_ready = Some(new);
             self.front_changed(None);
         } else {
             self.sync_panes();
@@ -201,7 +201,7 @@ impl Shell {
     pub fn open_handed(&mut self, url: &str) -> Vec<UiAct> {
         self.close_menu();
         let id = self.new_tab(url, Place::End, true);
-        self.focus_when_ready = Some(id);
+        self.win.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
     }
 
@@ -227,6 +227,7 @@ impl Shell {
         // Where each tab stands in the saved list, for the splits.
         let mut saved: BTreeMap<&str, usize> = BTreeMap::new();
         let tabs = self
+            .win
             .tabs
             .tabs()
             .iter()
@@ -280,6 +281,7 @@ impl Shell {
             })
             .collect();
         let splits = self
+            .win
             .tabs
             .splits()
             .iter()
@@ -289,9 +291,9 @@ impl Shell {
             tabs,
             active: self
                 .active()
-                .and_then(|a| self.tabs.index_of(a))
+                .and_then(|a| self.win.tabs.index_of(a))
                 .unwrap_or(0),
-            sidebar: self.sidebar,
+            sidebar: self.win.sidebar,
             closed: self.closed.clone(),
             splits,
         }
@@ -311,16 +313,16 @@ impl Shell {
         self.close_menu();
         let id = self.new_tab(&c.tab.url, Place::End, true);
         if c.tab.pinned {
-            self.tabs.set_pinned(&id, true);
+            self.win.tabs.set_pinned(&id, true);
         }
         if c.tab.awake {
             self.keep_awake.insert(id.clone());
         }
-        self.tabs.reorder(&id, c.index);
+        self.win.tabs.reorder(&id, c.index);
         if let Some(p) = self.pages.get_mut(&id) {
             p.title = c.tab.title;
         }
-        self.focus_when_ready = Some(id);
+        self.win.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
     }
 
@@ -349,7 +351,7 @@ impl Shell {
         }
         if self.lib.history_open() {
             Some(InternalPage::History)
-        } else if self.bookmarks_open {
+        } else if self.win.bookmarks_open {
             Some(InternalPage::Bookmarks)
         } else if self.downloads.is_open() {
             Some(InternalPage::Downloads)
@@ -357,9 +359,9 @@ impl Shell {
             Some(InternalPage::Shield)
         } else if self.exts.is_open() {
             Some(InternalPage::Extensions)
-        } else if self.settings_open {
+        } else if self.win.settings_open {
             Some(InternalPage::Settings)
-        } else if self.setup_open {
+        } else if self.win.setup_open {
             Some(InternalPage::Setup)
         } else {
             None
@@ -370,14 +372,14 @@ impl Shell {
     /// the one that was up.
     pub(super) fn close_pages_quiet(&mut self) -> Option<InternalPage> {
         let was = self.internal_page();
-        self.typed_over_page = false;
+        self.win.typed_over_page = false;
         self.lib.close_history();
         self.downloads.set_open(false);
         self.shield.set_open(false);
         self.exts.set_open(false);
-        self.settings_open = false;
-        self.setup_open = false;
-        self.bookmarks_open = false;
+        self.win.settings_open = false;
+        self.win.setup_open = false;
+        self.win.bookmarks_open = false;
         was
     }
 
@@ -391,7 +393,7 @@ impl Shell {
         }
         // A split keeps its other panes' pages up.
         if self.front_in_split() {
-            self.typed_over_page = false;
+            self.win.typed_over_page = false;
             self.sync_page_flags();
             return;
         }
@@ -403,12 +405,12 @@ impl Shell {
     pub(super) fn raise_page(&mut self, page: InternalPage) {
         match page {
             InternalPage::History => self.lib.open_history(),
-            InternalPage::Bookmarks => self.bookmarks_open = true,
+            InternalPage::Bookmarks => self.win.bookmarks_open = true,
             InternalPage::Downloads => self.downloads.set_open(true),
             InternalPage::Shield => self.shield.set_open(true),
             InternalPage::Extensions => self.exts.set_open(true),
-            InternalPage::Settings => self.settings_open = true,
-            InternalPage::Setup => self.setup_open = true,
+            InternalPage::Settings => self.win.settings_open = true,
+            InternalPage::Setup => self.win.setup_open = true,
         }
     }
 
@@ -431,12 +433,12 @@ impl Shell {
     pub(super) fn page_up(&self, page: InternalPage) -> bool {
         match page {
             InternalPage::History => self.lib.history_open(),
-            InternalPage::Bookmarks => self.bookmarks_open,
+            InternalPage::Bookmarks => self.win.bookmarks_open,
             InternalPage::Downloads => self.downloads.is_open(),
             InternalPage::Shield => self.shield.is_open(),
             InternalPage::Extensions => self.exts.is_open(),
-            InternalPage::Settings => self.settings_open,
-            InternalPage::Setup => self.setup_open,
+            InternalPage::Settings => self.win.settings_open,
+            InternalPage::Setup => self.win.setup_open,
         }
     }
 
@@ -444,23 +446,23 @@ impl Shell {
     pub(super) fn lower_page(&mut self, page: InternalPage) {
         match page {
             InternalPage::History => self.lib.close_history(),
-            InternalPage::Bookmarks => self.bookmarks_open = false,
+            InternalPage::Bookmarks => self.win.bookmarks_open = false,
             InternalPage::Downloads => self.downloads.set_open(false),
             InternalPage::Shield => self.shield.set_open(false),
             InternalPage::Extensions => self.exts.set_open(false),
-            InternalPage::Settings => self.settings_open = false,
-            InternalPage::Setup => self.setup_open = false,
+            InternalPage::Settings => self.win.settings_open = false,
+            InternalPage::Setup => self.win.setup_open = false,
         }
     }
 
     /// The browser's own page the tab `id` shows (a page tab); None for a web tab.
     pub fn app_page_of(&self, id: &str) -> Option<AppPage> {
-        self.app_tabs.kind_of(id)
+        self.win.app_tabs.kind_of(id)
     }
 
     /// The tab of the browser's page `page`, when it is open.
     pub fn app_tab(&self, page: AppPage) -> Option<&str> {
-        self.app_tabs.id_of(page)
+        self.win.app_tabs.id_of(page)
     }
 
     /// The internal page a page tab shows when it comes to the front: the settings tab its section shown last.
@@ -486,8 +488,9 @@ impl Shell {
         }
         let before = self.active().map(str::to_string);
         let opened = self
+            .win
             .app_tabs
-            .open_or_switch(&mut self.tabs, AppPage::of(page));
+            .open_or_switch(&mut self.win.tabs, AppPage::of(page));
         if opened.front_changed {
             self.front_changed(before.as_deref());
         } else {
@@ -511,10 +514,11 @@ impl Shell {
         if self.app_page_of(active).is_none() {
             return Some(active.to_string());
         }
-        self.tabs
+        self.win
+            .tabs
             .mru()
             .iter()
-            .find(|id| self.app_page_of(id).is_none() && self.tabs.index_of(id).is_some())
+            .find(|id| self.app_page_of(id).is_none() && self.win.tabs.index_of(id).is_some())
             .cloned()
     }
 
@@ -541,9 +545,9 @@ impl Shell {
             // The new view starts awake and silent: the old one's sleep and sound go with it.
             self.audio.remove(id);
             self.woke_from_level_1(id);
-            self.shown.remove(id);
-            if self.full.as_deref() == Some(id) {
-                self.full = None;
+            self.win.shown.remove(id);
+            if self.win.full.as_deref() == Some(id) {
+                self.win.full = None;
             }
             self.make_view(id, &url, front);
             // A pane beside the focused one is shown again at its box.

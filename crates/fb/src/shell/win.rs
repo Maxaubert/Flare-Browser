@@ -1,0 +1,167 @@
+//! What one window has of its own (step 3 of the tab drag plan): its tabs, page boxes and what is open over them.
+//! [`Shell`] keeps one [`WinState`] per window, and every call acts on the selected one.
+
+use super::*;
+
+/// A window's number in the app. The first window is [`MAIN_WINDOW`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WinId(pub u32);
+
+pub const MAIN_WINDOW: WinId = WinId(1);
+
+pub(super) struct WinState {
+    /// A switch of the front tab that the window may show as a slide (look 9.14C): from, to. Set when the new tab's
+    /// view was shown at once on a live page; taken by the window ([`Shell::take_switch`]).
+    pub(super) switch: Option<(String, String)>,
+    /// The tab the walk started from was left (and its picture asked for); the tabs a walk only passes through
+    /// are not (their view had no time to draw).
+    pub(super) walk_left: bool,
+    pub(super) find: FindBar,
+    pub(super) tabs: TabModel,
+    /// The page area (device pixels).
+    pub(super) bounds: PhysRect,
+    pub(super) sidebar: SidebarMode,
+    pub(super) drag: TabDrag,
+    /// The tab ids in order when the carry was pressed: the carry's lanes and slot are in terms of that list.
+    pub(super) drag_ids: Vec<String>,
+    /// The held row's drag beside the carry, and the held gap of a split.
+    pub(super) carried: Option<drag::Carried>,
+    pub(super) gap_drag: Option<drag::GapDrag>,
+    /// The tab the menu is open for.
+    pub(super) menu: Option<String>,
+    /// The tabs whose views are shown now.
+    pub(super) shown: BTreeSet<String>,
+    /// The last [`Shell::sync_panes`] showed more than one pane.
+    pub(super) split_up: bool,
+    /// The tab whose page is in full screen: in a split it covers the page area and the other panes hide.
+    pub(super) full: Option<String>,
+    /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
+    pub(super) focus_when_ready: Option<String>,
+    /// A web tab that took the front from a page tab: its view shows once the window has drawn the page area
+    /// without that page ([`Shell::reveal`]).
+    pub(super) reveal: Option<Reveal>,
+    pub(super) air: Airspace,
+    pub(super) popup: PageState,
+    /// The bookmark the menu is open for.
+    pub(super) bookmark_menu: Option<i64>,
+    /// The toolbar tool whose right-click menu is open (PR 30).
+    pub(super) tool_menu: Option<crate::toolbar::Tool>,
+    /// The settings page is open over the page area (PR 24).
+    pub(super) settings_open: bool,
+    /// The first-run setup page is open over the page area (look H4).
+    pub(super) setup_open: bool,
+    pub(super) bookmarks_open: bool,
+    /// The toolbar popup: its tab, its entry and the button it hangs under.
+    pub(super) ext_popup: Option<(String, String, PhysRect)>,
+    /// The open toolbar popup's size, zoom and whether it shows yet (PR 17).
+    pub(super) popup_fit: Option<PopupFit>,
+    /// The popup just showed and is to take the keys (the window hands them over, [`Shell::take_popup_focus`]).
+    pub(super) popup_focus_due: bool,
+    /// The centered address bar (PR 13).
+    pub(super) omni: Omni,
+    /// The quick message bar (Ctrl+Space, docs/quick-message.md): open, closed, or fading out (or pinching to a dot
+    /// after a send), as the centered bar. It is drawn in a window of its own over the live page
+    /// (`quick_window.rs`): only a background set to Blur or Both needs the page's still (`quick_still`).
+    pub(super) quick: Omni,
+    pub(super) quick_still: bool,
+    /// The view hid with no cover since the window last asked ([`Shell::take_uncovered_hide`]).
+    pub(super) uncovered_hide: bool,
+    /// The bubble for an extension just added, and when it showed (PR 14).
+    pub(super) bubble: Option<(String, Instant)>,
+    /// The window's scale (device pixels per logical pixel), for the popup's size.
+    pub(super) ui_scale: f32,
+    /// The browser's own pages open as tabs, one tab per page (Max, 2026-12-12).
+    pub(super) app_tabs: AppTabs<AppPage>,
+    /// The person typed in the address field while an internal page was up: Enter on the page's name is then a
+    /// search, not the page's own name (cleared when a page closes or opens, and on Escape).
+    pub(super) typed_over_page: bool,
+    /// The blank tab whose view is hidden under the new tab page, or that was kept from showing by it (the view
+    /// shows again, through [`Shell::reveal`], once the tab leaves the blank page).
+    pub(super) newtab_hidden: Option<String>,
+}
+
+impl WinState {
+    /// A window with no tabs; its tab ids come from the app's counter.
+    pub(super) fn new(ids: &Ids) -> Self {
+        Self {
+            find: FindBar::default(),
+            tabs: TabModel::with_ids(ids.clone()),
+            bounds: PhysRect::default(),
+            sidebar: SidebarMode::default(),
+            drag: TabDrag::new(Axis::Y),
+            drag_ids: Vec::new(),
+            carried: None,
+            gap_drag: None,
+            menu: None,
+            shown: BTreeSet::new(),
+            split_up: false,
+            full: None,
+            focus_when_ready: None,
+            reveal: None,
+            air: Airspace {
+                phase: Phase::Live,
+                token: 0,
+                asked: None,
+                last_ask: None,
+                late: false,
+                times: Vec::new(),
+                hold: None,
+                held: Vec::new(),
+                drawn: None,
+                cover_wait: None,
+                asked_tabs: Vec::new(),
+                parts: BTreeMap::new(),
+                still: None,
+                still_gen: 0,
+            },
+            popup: PageState::default(),
+            bookmark_menu: None,
+            tool_menu: None,
+            settings_open: false,
+            setup_open: false,
+            bookmarks_open: false,
+            ext_popup: None,
+            popup_fit: None,
+            popup_focus_due: false,
+            switch: None,
+            walk_left: false,
+            omni: Omni::Closed,
+            quick: Omni::Closed,
+            quick_still: false,
+            uncovered_hide: false,
+            bubble: None,
+            ui_scale: 1.0,
+            app_tabs: AppTabs::new(),
+            typed_over_page: false,
+            newtab_hidden: None,
+        }
+    }
+}
+
+impl Shell {
+    /// Makes `id` the window the calls act on. False: there is no such window (a late callback of one that is
+    /// gone), and nothing changes.
+    pub fn select(&mut self, id: WinId) -> bool {
+        if id == self.win_id {
+            return true;
+        }
+        let Some(next) = self.parked.remove(&id) else {
+            return false;
+        };
+        let last = std::mem::replace(&mut self.win, next);
+        self.parked
+            .insert(std::mem::replace(&mut self.win_id, id), last);
+        true
+    }
+
+    /// The window that has the tab `tab` (None: no window's list has it).
+    pub fn window_of(&self, tab: &str) -> Option<WinId> {
+        if self.win.tabs.get(tab).is_some() {
+            return Some(self.win_id);
+        }
+        self.parked
+            .iter()
+            .find(|(_, w)| w.tabs.get(tab).is_some())
+            .map(|(id, _)| *id)
+    }
+}

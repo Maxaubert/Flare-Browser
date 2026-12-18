@@ -143,7 +143,7 @@ impl Ctl {
         ambient::Gate {
             on,
             reduce: app.global::<Motion>().get_reduce(),
-            e2e: self.setup_art.e2e,
+            e2e: self.win.setup_art.e2e,
             saver: on && ambient::battery_saver(),
             hidden: !w.is_visible() || w.is_minimized(),
         }
@@ -153,32 +153,32 @@ impl Ctl {
     /// slow); when it shuts the timer stops and the screen keeps one still frame. A slow watch timer (no repaints)
     /// opens the gate again when a minimised window comes back.
     pub(crate) fn show_setup_art(&mut self, app: &AppWindow, on: bool) {
-        if !on || self.setup_art.e2e {
-            self.setup_art.timer.stop();
-            self.setup_art.watch.stop();
-            self.setup_art.started = None;
+        if !on || self.win.setup_art.e2e {
+            self.win.setup_art.timer.stop();
+            self.win.setup_art.watch.stop();
+            self.win.setup_art.started = None;
             return;
         }
         let gate = self.setup_gate(app, on);
-        if !self.setup_art.watch.running() {
-            self.setup_art.watch.start(
+        if !self.win.setup_art.watch.running() {
+            self.win.setup_art.watch.start(
                 slint::TimerMode::Repeated,
                 std::time::Duration::from_millis(WATCH_MS),
                 || with_ctl(Ctl::setup_art_watch),
             );
         }
         if gate.runs() {
-            if self.setup_art.started.is_none() {
-                self.setup_art.started = Some(std::time::Instant::now());
+            if self.win.setup_art.started.is_none() {
+                self.win.setup_art.started = Some(std::time::Instant::now());
             }
-            let gap = self.setup_art.pacer.interval();
+            let gap = self.win.setup_art.pacer.interval();
             self.set_art_timer(gap);
-            if self.setup_art.frame.is_none() {
+            if self.win.setup_art.frame.is_none() {
                 self.setup_art_tick();
             }
         } else {
-            self.setup_art.timer.stop();
-            self.setup_art.started = None;
+            self.win.setup_art.timer.stop();
+            self.win.setup_art.started = None;
             if gate.hidden {
                 return;
             }
@@ -189,10 +189,11 @@ impl Ctl {
     /// (Re)starts the frame timer at `gap` ms when it is not running at that pace.
     fn set_art_timer(&mut self, gap: u64) {
         let want = std::time::Duration::from_millis(gap);
-        if self.setup_art.timer.running() && self.setup_art.timer.interval() == want {
+        if self.win.setup_art.timer.running() && self.win.setup_art.timer.interval() == want {
             return;
         }
-        self.setup_art
+        self.win
+            .setup_art
             .timer
             .start(slint::TimerMode::Repeated, want, || {
                 with_ctl(Ctl::setup_art_tick)
@@ -206,19 +207,20 @@ impl Ctl {
             return;
         };
         let pal = crate::newtab_glue::palette(app);
-        if still && self.setup_art.frame == Some((w, h, pal, true)) {
+        if still && self.win.setup_art.frame == Some((w, h, pal, true)) {
             return;
         }
-        if self.setup_art.making {
+        if self.win.setup_art.making {
             return;
         }
-        if self.setup_art.tx.is_none() {
-            self.setup_art.tx = spawn_worker();
+        if self.win.setup_art.tx.is_none() {
+            self.win.setup_art.tx = spawn_worker();
         }
         let t_ms = if still {
             ambient::STILL_T_MS
         } else {
-            self.setup_art
+            self.win
+                .setup_art
                 .started
                 .map_or(0, |s| s.elapsed().as_millis() as u64)
         };
@@ -230,10 +232,10 @@ impl Ctl {
             still,
             sent: std::time::Instant::now(),
         };
-        if let Some(tx) = &self.setup_art.tx
+        if let Some(tx) = &self.win.setup_art.tx
             && tx.send(req).is_ok()
         {
-            self.setup_art.making = true;
+            self.win.setup_art.making = true;
         }
     }
 
@@ -243,23 +245,24 @@ impl Ctl {
         req: &Req,
         buf: Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
     ) {
-        self.setup_art.making = false;
-        let (Some(b), Some(app)) = (buf, self.app.upgrade()) else {
+        self.win.setup_art.making = false;
+        let (Some(b), Some(app)) = (buf, self.win.app.upgrade()) else {
             return;
         };
         if !app.get_setup_open() {
             return;
         }
-        self.setup_art.frame = Some((req.w, req.h, req.pal, req.still));
+        self.win.setup_art.frame = Some((req.w, req.h, req.pal, req.still));
         app.set_setup_art(slint::Image::from_rgba8(b));
         app.set_setup_has_art(true);
-        self.setup_art.shown += 1;
+        self.win.setup_art.shown += 1;
         if req.still {
             // The size or colours may have moved on while it was made.
             let on = app.get_setup_open();
             self.show_setup_art(&app, on);
         } else {
             let gap = self
+                .win
                 .setup_art
                 .pacer
                 .note(req.sent.elapsed().as_secs_f32() * 1000.0);
@@ -269,7 +272,7 @@ impl Ctl {
 
     /// One frame of the drift.
     fn setup_art_tick(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let on = app.get_setup_open();
@@ -282,7 +285,7 @@ impl Ctl {
 
     /// The slow look at the gate.
     fn setup_art_watch(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let on = app.get_setup_open();

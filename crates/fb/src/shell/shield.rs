@@ -47,7 +47,7 @@ impl Shell {
     /// page (`front_changed`), as "Get extensions" does.
     pub fn open_slint_site(&mut self) -> Vec<UiAct> {
         let id = self.new_tab(crate::shield::SLINT_URL, Place::End, true);
-        self.focus_when_ready = Some(id);
+        self.win.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
     }
 

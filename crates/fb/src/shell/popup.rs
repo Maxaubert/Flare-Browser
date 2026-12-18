@@ -123,62 +123,64 @@ impl Shell {
     /// The window's scale (device pixels per logical pixel): a split's gap and smallest pane, and a drag's pointer,
     /// are in logical px times it. A new one lays the panes out again.
     pub fn set_ui_scale(&mut self, scale: f32) {
-        if scale != self.ui_scale {
-            self.ui_scale = scale;
+        if scale != self.win.ui_scale {
+            self.win.ui_scale = scale;
             self.sync_panes();
         }
     }
 
     /// A toolbar popup is open.
     pub fn ext_popup_open(&self) -> bool {
-        self.ext_popup.is_some()
+        self.win.ext_popup.is_some()
     }
 
     /// The toolbar popup closes (its view goes), for the reason `why` (logged, and kept for the e2e).
     pub fn close_ext_popup(&mut self, why: &str) {
-        if let Some((tab, _, _)) = self.ext_popup.take() {
+        if let Some((tab, _, _)) = self.win.ext_popup.take() {
             self.note_popup(format!("close: {why}"));
             self.web.close_view(&Slot::overlay(&tab));
-            self.popup = PageState::default();
+            self.win.popup = PageState::default();
         }
-        self.popup_fit = None;
-        self.popup_focus_due = false;
+        self.win.popup_fit = None;
+        self.win.popup_focus_due = false;
     }
 
     /// The open toolbar popup's size and place (PR 17), for the window's frame around it and the e2e.
     pub fn popup_fit(&self) -> Option<&PopupFit> {
-        self.popup_fit.as_ref()
+        self.win.popup_fit.as_ref()
     }
 
     /// The open toolbar popup shows on screen now (its size is known): the window draws its frame.
     pub fn popup_shown(&self) -> Option<PhysRect> {
-        self.popup_fit
+        self.win
+            .popup_fit
             .as_ref()
-            .filter(|f| f.shown && self.ext_popup.is_some())
+            .filter(|f| f.shown && self.win.ext_popup.is_some())
             .map(|f| f.place.rect)
     }
 
     /// The rounded region on the open toolbar popup's view (its window's pixels), for the e2e.
     pub fn popup_view_region(&self) -> Option<[i32; 4]> {
-        let (tab, _, _) = self.ext_popup.as_ref()?;
+        let (tab, _, _) = self.win.ext_popup.as_ref()?;
         self.web.view_region(&Slot::overlay(tab))
     }
 
     /// True once after the popup showed: the window gives it the keys then.
     pub fn take_popup_focus(&mut self) -> bool {
-        std::mem::take(&mut self.popup_focus_due)
+        std::mem::take(&mut self.win.popup_focus_due)
     }
 
     /// The popup's page said its size (CSS pixels, in Chrome's limits): the popup takes it, under its button.
     fn popup_sized(&mut self, w: u32, h: u32, dpr_milli: u32) {
-        let (Some((tab, _, anchor)), Some(fit)) = (self.ext_popup.clone(), self.popup_fit.as_mut())
+        let (Some((tab, _, anchor)), Some(fit)) =
+            (self.win.ext_popup.clone(), self.win.popup_fit.as_mut())
         else {
             return;
         };
         if fit.wish == Some((w, h, dpr_milli)) {
             return;
         }
-        let place = popup_place(anchor, self.bounds, (w, h), self.ui_scale);
+        let place = popup_place(anchor, self.win.bounds, (w, h), self.win.ui_scale);
         fit.wish = Some((w, h, dpr_milli));
         fit.changed = Instant::now();
         let old = std::mem::replace(&mut fit.place, place);
@@ -192,17 +194,17 @@ impl Shell {
             // largest popup (800 x 600 CSS px) at the new zoom.
             if !fit.shown {
                 self.web
-                    .set_view_bounds(&slot, waiting_box(self.ui_scale, place.zoom));
+                    .set_view_bounds(&slot, waiting_box(self.win.ui_scale, place.zoom));
             }
         }
         // The page lays out at its own scale: one unlike the window's (and the zoom) is worth a line.
         let raster = f64::from(dpr_milli) / 1000.0 / old.zoom.max(MIN_POPUP_ZOOM);
-        let odd = (raster - f64::from(self.ui_scale)).abs() > 0.02;
+        let odd = (raster - f64::from(self.win.ui_scale)).abs() > 0.02;
         self.note_popup(format!(
             "size {w}x{h} css at {:.3} device px per css px{}: {},{} {}x{}, zoom {:.3}",
             f64::from(dpr_milli) / 1000.0,
             if odd {
-                format!(" (window scale {})", self.ui_scale)
+                format!(" (window scale {})", self.win.ui_scale)
             } else {
                 String::new()
             },
@@ -216,7 +218,8 @@ impl Shell {
 
     /// Shows the popup once its size has settled (or it waited long enough). True when it showed now.
     pub(super) fn popup_tick(&mut self, now: Instant) -> bool {
-        let (Some((tab, _, _)), Some(fit)) = (self.ext_popup.clone(), self.popup_fit.as_mut())
+        let (Some((tab, _, _)), Some(fit)) =
+            (self.win.ext_popup.clone(), self.win.popup_fit.as_mut())
         else {
             return false;
         };
@@ -236,9 +239,9 @@ impl Shell {
         let r = fit.place.rect;
         self.web.set_view_bounds(&Slot::overlay(&tab), r);
         // The view's corners are rounded as its frame's (the window draws the frame's border and shadow around it).
-        let radius = f64::from(fb_win::popup_look::geometry(self.ui_scale).0);
+        let radius = f64::from(fb_win::popup_look::geometry(self.win.ui_scale).0);
         self.web.set_view_corners(&Slot::overlay(&tab), radius);
-        self.popup_focus_due = self.popup.ready;
+        self.win.popup_focus_due = self.win.popup.ready;
         self.note_popup(format!(
             "shown at {},{} {}x{} after {} ms ({why})",
             r.x,
@@ -267,7 +270,7 @@ impl Shell {
     /// Escape while the window holds the keys (after a click on the button, the keys stay in the window): an open
     /// toolbar popup closes and the page takes the keys. Nothing when no popup is open.
     pub fn escape_popup(&mut self) -> Vec<UiAct> {
-        if self.ext_popup.is_none() {
+        if self.win.ext_popup.is_none() {
             return Vec::new();
         }
         self.close_ext_popup("Escape in the window");
@@ -276,7 +279,7 @@ impl Shell {
 
     /// Gives the open toolbar popup the keys.
     pub fn focus_popup(&mut self) {
-        if let Some((tab, _, _)) = &self.ext_popup {
+        if let Some((tab, _, _)) = &self.win.ext_popup {
             let slot = Slot::overlay(tab);
             self.web.focus_view(&slot);
         }
@@ -284,7 +287,7 @@ impl Shell {
 
     /// The toolbar popup: its tab, entry and anchor.
     pub fn ext_popup(&self) -> Option<&(String, String, PhysRect)> {
-        self.ext_popup.as_ref()
+        self.win.ext_popup.as_ref()
     }
 
     /// The probe tab loaded after the extension's answer: the popup opens, once, when it was asked for.
@@ -307,37 +310,41 @@ impl Shell {
         let url = extension_url(&ext.id, page);
         let slot = Slot::overlay(tab);
         self.ext_state.popup_url = Some(url.clone());
-        self.popup.url = url.clone();
+        self.win.popup.url = url.clone();
         self.web
-            .open_view(&slot, &url, popup_rect(self.bounds), true);
+            .open_view(&slot, &url, popup_rect(self.win.bounds), true);
     }
 
     /// An event of the popup view. A key or a close may ask the window for something.
     pub(super) fn on_popup_event(&mut self, e: WebEvent) -> Vec<UiAct> {
         match e {
             WebEvent::Ready { .. } => {
-                self.popup.ready = true;
-                self.popup.failed = None;
+                self.win.popup.ready = true;
+                self.win.popup.failed = None;
                 // A click on the button leaves the keys where they were (often the page): the popup takes them,
                 // so Escape reaches its key hook and it can be typed in at once. A popup that does not show yet (its
                 // size is not known) takes them when it shows.
-                if self.ext_popup.is_some() && self.popup_fit.as_ref().is_none_or(|f| f.shown) {
+                if self.win.ext_popup.is_some()
+                    && self.win.popup_fit.as_ref().is_none_or(|f| f.shown)
+                {
                     return vec![UiAct::FocusPopup];
                 }
             }
             WebEvent::Failed { why, .. } | WebEvent::Gone { why, .. } => {
                 log::warn!("the extension popup: {why}");
-                self.popup.ready = false;
-                self.popup.failed = Some(why);
+                self.win.popup.ready = false;
+                self.win.popup.failed = Some(why);
             }
-            WebEvent::Url { url, .. } | WebEvent::SameDocument { url, .. } => self.popup.url = url,
-            WebEvent::Title { title, .. } => self.popup.title = title,
+            WebEvent::Url { url, .. } | WebEvent::SameDocument { url, .. } => {
+                self.win.popup.url = url
+            }
+            WebEvent::Title { title, .. } => self.win.popup.title = title,
             WebEvent::Loaded { ok, .. } => {
                 if ok {
-                    self.popup.loaded += 1;
+                    self.win.popup.loaded += 1;
                 }
                 // A failed load shows too (the page says why): the wait ends either way.
-                if let Some(fit) = self.popup_fit.as_mut() {
+                if let Some(fit) = self.win.popup_fit.as_mut() {
                     fit.loaded = true;
                 }
             }
@@ -346,11 +353,11 @@ impl Shell {
             } => self.popup_sized(w, h, dpr_milli),
             WebEvent::Refused { url, .. } => {
                 log::warn!("the popup's navigation was refused");
-                self.popup.failed = Some(format!("refused: {url}"));
+                self.win.popup.failed = Some(format!("refused: {url}"));
             }
             // Escape in a toolbar popup closes it; a chord acts as from the page.
             WebEvent::Key { key, .. } => {
-                if key.vk == fb_tabs::keymap::vk::ESCAPE && self.ext_popup.is_some() {
+                if key.vk == fb_tabs::keymap::vk::ESCAPE && self.win.ext_popup.is_some() {
                     self.close_ext_popup("Escape in the popup");
                     return vec![UiAct::FocusPage];
                 }
@@ -361,7 +368,7 @@ impl Shell {
             }
             // The popup's own `window.close()`.
             WebEvent::Note { note, .. } if note.kind() == fb_web::NoteKind::CloseIgnored => {
-                if self.ext_popup.is_some() {
+                if self.win.ext_popup.is_some() {
                     self.close_ext_popup("the popup's window.close()");
                     return vec![UiAct::FocusPage];
                 }

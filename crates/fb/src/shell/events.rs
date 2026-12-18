@@ -8,10 +8,10 @@ impl Shell {
     /// The page area moved or changed size: the view in front follows, and the probe's popup with it.
     /// Hidden tabs are placed when they come to the front.
     pub fn place(&mut self, bounds: PhysRect) {
-        if bounds == self.bounds {
+        if bounds == self.win.bounds {
             return;
         }
-        self.bounds = bounds;
+        self.win.bounds = bounds;
         // A page tab has no view to place; the web tab in front next is placed when it comes.
         for (id, area) in self.panes() {
             if self.has_view(&id) {
@@ -42,8 +42,8 @@ impl Shell {
     /// Gives the page in front the keys.
     pub fn focus_page(&mut self) {
         // A view that does not show yet takes the keys when it does.
-        if let Some(r) = &mut self.reveal
-            && self.tabs.active() == Some(r.tab.as_str())
+        if let Some(r) = &mut self.win.reveal
+            && self.win.tabs.active() == Some(r.tab.as_str())
         {
             r.focus = true;
             return;
@@ -57,20 +57,21 @@ impl Shell {
 
     /// True once for each view waiting to show: the window draws, then calls [`Shell::reveal`].
     pub fn take_reveal_request(&mut self) -> bool {
-        self.reveal
+        self.win
+            .reveal
             .as_mut()
             .is_some_and(|r| !std::mem::replace(&mut r.asked, true))
     }
 
     /// The window has drawn the page area without the page tab's page: the front tab's view shows.
     pub fn reveal(&mut self) {
-        let Some(r) = self.reveal.take() else {
+        let Some(r) = self.win.reveal.take() else {
             return;
         };
         if self.overlay_open() {
             return;
         }
-        if self.tabs.active() == Some(r.tab.as_str()) && self.has_view(&r.tab) {
+        if self.win.tabs.active() == Some(r.tab.as_str()) && self.has_view(&r.tab) {
             self.set_shown(&r.tab, true);
             if r.focus {
                 self.web.focus(&r.tab);
@@ -89,9 +90,9 @@ impl Shell {
     /// extension the engine has not answered for within [`EXT_TIMEOUT`] lets the page go to its address.
     /// True when something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
-        let ids = self.tabs.ids();
+        let ids = self.win.tabs.ids();
         // Pictures made since the last look come in; those of closed tabs go.
-        self.thumbs.drain(&ids, self.tabs.mru());
+        self.thumbs.drain(&ids, self.win.tabs.mru());
         self.refresh_front_thumb(now);
         let mut changed = self.sleep_tick(now);
         if self.capture_tick(now) {
@@ -110,7 +111,7 @@ impl Shell {
         if self.front_in_split() {
             self.sync_panes();
         }
-        if let (Phase::Capturing(t), Some(at)) = (self.air.phase, self.air.asked) {
+        if let (Phase::Capturing(t), Some(at)) = (self.win.air.phase, self.win.air.asked) {
             let waited = now.saturating_duration_since(at);
             if waited >= Duration::from_millis(CAPTURE_TIMEOUT_MS) && self.active().is_some() {
                 log::info!(
@@ -119,24 +120,25 @@ impl Shell {
                 );
                 self.stills_given_up(t);
                 changed = true;
-            } else if waited >= Duration::from_millis(CAPTURE_LATE_MS) && !self.air.late {
+            } else if waited >= Duration::from_millis(CAPTURE_LATE_MS) && !self.win.air.late {
                 // Late, not lost (PR 23): the page stays shown until it comes, never the bare page area.
-                self.air.late = true;
+                self.win.air.late = true;
                 log::info!(
                     "the page's still is late ({} ms, {} x {} px): the page stays shown until it comes",
                     waited.as_millis(),
-                    self.bounds.w,
-                    self.bounds.h
+                    self.win.bounds.w,
+                    self.win.bounds.h
                 );
             }
         }
-        let cover_wait = (self.air.cover_wait).unwrap_or(Duration::from_millis(COVER_TIMEOUT_MS));
-        if let (Phase::Covering(t), Some(at)) = (self.air.phase, self.air.drawn)
+        let cover_wait =
+            (self.win.air.cover_wait).unwrap_or(Duration::from_millis(COVER_TIMEOUT_MS));
+        if let (Phase::Covering(t), Some(at)) = (self.win.air.phase, self.win.air.drawn)
             && now.saturating_duration_since(at) >= cover_wait
         {
             log::info!("the window did not take the still in time: the page hidden anyway");
             if self.hide_over_still(t, "timeout") {
-                self.uncovered_hide = true;
+                self.win.uncovered_hide = true;
                 changed = true;
             }
         }
@@ -149,10 +151,10 @@ impl Shell {
             self.release_held();
             changed = true;
         }
-        if let Some((_, at)) = &self.bubble
+        if let Some((_, at)) = &self.win.bubble
             && now.saturating_duration_since(*at) >= BUBBLE_TIME
         {
-            self.bubble = None;
+            self.win.bubble = None;
             self.follow_overlay(now);
             changed = true;
         }
@@ -203,7 +205,7 @@ impl Shell {
                 // A popup of an extension that is off or gone closes.
                 if result.is_ok()
                     && change != fb_web::ExtChange::Enabled(true)
-                    && let Some((_, entry, _)) = &self.ext_popup
+                    && let Some((_, entry, _)) = &self.win.ext_popup
                     && self
                         .exts
                         .registry()
@@ -284,16 +286,17 @@ impl Shell {
             WebEvent::Still { token, png, .. } if token >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Still(token, png));
             }
-            WebEvent::Still { tab, token, png } => match self.air.hold {
+            WebEvent::Still { tab, token, png } => match self.win.air.hold {
                 // The e2e's late still (PR 23): kept back as a slow engine would.
                 // Due `d` after its ask, on the clock the shell was given (the tick's `now`, a test's too).
                 Some(d) => {
                     let asked = self
+                        .win
                         .air
                         .last_ask
                         .filter(|a| a.0 == token)
                         .map_or_else(Instant::now, |a| a.1);
-                    self.air.held.push((asked + d, tab, token, png));
+                    self.win.air.held.push((asked + d, tab, token, png));
                 }
                 None => self.still_arrived(&tab, token, png),
             },
@@ -310,7 +313,7 @@ impl Shell {
                 // The tab opens beside its page, in front, as Chrome does for a click on a `target=_blank` link.
                 // Its page takes the keys once its view exists; the address field lets them go now.
                 let id = self.new_tab_by_page(&url, tab);
-                self.focus_when_ready = Some(id);
+                self.win.focus_when_ready = Some(id);
                 return vec![UiAct::FocusPage];
             }
             WebEvent::Permission {
@@ -351,20 +354,20 @@ impl Shell {
             WebEvent::Found { tab, seq, result } => {
                 // Only the front page's find is shown; an answer that comes after the bar closed, or for an older
                 // text, is dropped.
-                if self.find.open
+                if self.win.find.open
                     && seq == self.find_seq
                     && self.active() == Some(tab.as_str())
-                    && !self.find.query.is_empty()
+                    && !self.win.find.query.is_empty()
                 {
                     match result {
                         Ok(m) => {
-                            self.find.matches = Some(m);
-                            self.find.error = None;
+                            self.win.find.matches = Some(m);
+                            self.win.find.error = None;
                         }
                         Err(why) => {
                             log::info!("find: {why}");
-                            self.find.matches = None;
-                            self.find.error = Some(why);
+                            self.win.find.matches = None;
+                            self.win.find.error = Some(why);
                         }
                     }
                 }
@@ -498,8 +501,8 @@ impl Shell {
                     self.settle_at.get_or_insert_with(Instant::now);
                     self.flush_ext();
                 }
-                if self.focus_when_ready.as_deref() == Some(tab.as_str()) {
-                    self.focus_when_ready = None;
+                if self.win.focus_when_ready.as_deref() == Some(tab.as_str()) {
+                    self.win.focus_when_ready = None;
                     if self.active() == Some(tab.as_str()) {
                         return vec![self.focus_front()];
                     }
@@ -632,11 +635,11 @@ impl Shell {
                         self.thumbs.poke(Instant::now());
                     }
                     // A front page that loaded (anew, or a woken one) is searched for the open bar's text.
-                    if self.find.open
-                        && !self.find.query.is_empty()
+                    if self.win.find.open
+                        && !self.win.find.query.is_empty()
                         && self.active() == Some(tab.as_str())
                     {
-                        self.find.matches = None;
+                        self.win.find.matches = None;
                         self.start_find(&tab);
                     }
                 }

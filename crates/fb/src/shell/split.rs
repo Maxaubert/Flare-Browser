@@ -29,31 +29,31 @@ impl Shell {
     // ---- what is visible ----
 
     pub(super) fn split_limits(&self) -> Limits {
-        Limits::at(f64::from(self.ui_scale))
+        Limits::at(f64::from(self.win.ui_scale))
     }
 
     /// Where the panes of a split go: the page area less the ring's room.
     pub(super) fn split_area(&self) -> Rect {
-        let inset = (f64::from(RING_INSET) * f64::from(self.ui_scale)).round() as i32;
+        let inset = (f64::from(RING_INSET) * f64::from(self.win.ui_scale)).round() as i32;
         Rect {
-            x: self.bounds.x + inset,
-            y: self.bounds.y + inset,
-            w: (self.bounds.w - 2 * inset).max(0),
-            h: (self.bounds.h - 2 * inset).max(0),
+            x: self.win.bounds.x + inset,
+            y: self.win.bounds.y + inset,
+            w: (self.win.bounds.w - 2 * inset).max(0),
+            h: (self.win.bounds.h - 2 * inset).max(0),
         }
     }
 
     /// The boxes of the split in front. None when the front tab is shown alone: it is in no split, its video is in
     /// full screen, or the window is too small for every pane (the split is kept and comes back when it fits).
     fn split_boxes(&self) -> Option<Vec<(String, PhysRect)>> {
-        let active = self.tabs.active()?;
-        if self.full.as_deref() == Some(active) {
+        let active = self.win.tabs.active()?;
+        if self.win.full.as_deref() == Some(active) {
             return None;
         }
-        let tree = self.tabs.split_of(active)?;
+        let tree = self.win.tabs.split_of(active)?;
         let limits = self.split_limits();
         let boxes = tree.panes(self.split_area(), limits.gap);
-        let sized = self.bounds.w > 0 && self.bounds.h > 0;
+        let sized = self.win.bounds.w > 0 && self.win.bounds.h > 0;
         if sized
             && boxes
                 .iter()
@@ -85,9 +85,10 @@ impl Shell {
     /// The panes shown now and their boxes: one (the front tab over the whole page area) with no split.
     pub fn panes(&self) -> Vec<(String, PhysRect)> {
         self.split_boxes().unwrap_or_else(|| {
-            self.tabs
+            self.win
+                .tabs
                 .active()
-                .map(|a| (a.to_string(), self.bounds))
+                .map(|a| (a.to_string(), self.win.bounds))
                 .into_iter()
                 .collect()
         })
@@ -110,7 +111,7 @@ impl Shell {
     pub fn focused_box(&self) -> PhysRect {
         self.active()
             .and_then(|a| self.pane_of(a))
-            .unwrap_or(self.bounds)
+            .unwrap_or(self.win.bounds)
     }
 
     /// The visible panes that are web pages with a view: what an overlay stills and hides.
@@ -129,7 +130,7 @@ impl Shell {
 
     /// The gaps of the split shown, in window client pixels; none without one.
     pub(super) fn split_gaps(&self) -> Vec<Gap> {
-        match self.active().and_then(|a| self.tabs.split_of(a)) {
+        match self.active().and_then(|a| self.win.tabs.split_of(a)) {
             Some(tree) if self.front_in_split() => {
                 tree.gaps(self.split_area(), self.split_limits().gap)
             }
@@ -140,10 +141,10 @@ impl Shell {
     /// The split as the window draws it.
     pub fn split_shown(&self) -> Option<SplitShown> {
         let boxes = self.split_boxes()?;
-        let active = self.tabs.active()?;
+        let active = self.win.tabs.active()?;
         let local = |r: PhysRect| PhysRect {
-            x: r.x - self.bounds.x,
-            y: r.y - self.bounds.y,
+            x: r.x - self.win.bounds.x,
+            y: r.y - self.win.bounds.y,
             ..r
         };
         let focused = boxes.iter().find(|(id, _)| id == active).map(|(_, r)| *r)?;
@@ -181,8 +182,9 @@ impl Shell {
     pub(super) fn sync_panes(&mut self) {
         let panes = self.panes();
         let split = panes.len() > 1;
-        let was = std::mem::replace(&mut self.split_up, split);
+        let was = std::mem::replace(&mut self.win.split_up, split);
         let stale: Vec<String> = self
+            .win
             .shown
             .iter()
             .filter(|id| !panes.iter().any(|(p, _)| p == *id))
@@ -193,7 +195,7 @@ impl Shell {
                 self.set_shown(&id, false);
                 self.web.set_background(&id, true);
             } else {
-                self.shown.remove(&id);
+                self.win.shown.remove(&id);
             }
         }
         if !split && !was {
@@ -202,7 +204,7 @@ impl Shell {
         // The panes' pages are up, the others down (also once the split is gone).
         self.sync_page_flags();
         // Views stay shown while their stills are on the way, and hidden once the stills are drawn.
-        let may_show = self.air.phase != Phase::Still && self.reveal.is_none();
+        let may_show = self.win.air.phase != Phase::Still && self.win.reveal.is_none();
         for (id, area) in panes {
             if self.app_page_of(&id).is_some() {
                 continue;
@@ -225,7 +227,7 @@ impl Shell {
                 self.web.resume(&id);
             }
             if may_show
-                && !self.shown.contains(&id)
+                && !self.win.shown.contains(&id)
                 && !self.newtab_covers(&id)
                 && !self.blank_pane(&id)
             {
@@ -267,28 +269,28 @@ impl Shell {
             return;
         }
         let before = self.active().map(str::to_string);
-        if !self.tabs.pick(id) {
+        if !self.win.tabs.pick(id) {
             return;
         }
-        self.switch = None;
+        self.win.switch = None;
         self.lib.end_suggest();
-        self.omni = Omni::Closed;
-        self.quick = Omni::Closed;
-        self.bookmark_menu = None;
-        self.tool_menu = None;
-        self.typed_over_page = false;
+        self.win.omni = Omni::Closed;
+        self.win.quick = Omni::Closed;
+        self.win.bookmark_menu = None;
+        self.win.tool_menu = None;
+        self.win.typed_over_page = false;
         self.close_ext_popup("another pane took the keys");
         if let Some(b) = before.as_deref()
             && self.has_view(b)
         {
             self.ask_thumb(b);
-            if self.find.open && !self.find.query.is_empty() {
+            if self.win.find.open && !self.win.find.query.is_empty() {
                 self.web.find(b, FindAsk::Stop);
             }
         }
-        self.find.matches = None;
-        self.find.error = None;
-        if self.find.open && !self.find.query.is_empty() && self.has_view(id) {
+        self.win.find.matches = None;
+        self.win.find.error = None;
+        if self.win.find.open && !self.win.find.query.is_empty() && self.has_view(id) {
             self.start_find(id);
         }
         self.sync_panes();
@@ -310,7 +312,7 @@ impl Shell {
             .find(|(_, r)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
             .map(|(id, _)| id);
         match hit {
-            Some(id) if self.active() != Some(id.as_str()) && !self.shown.contains(&id) => {
+            Some(id) if self.active() != Some(id.as_str()) && !self.win.shown.contains(&id) => {
                 self.focus_pane(&id);
                 vec![self.keys_to_front()]
             }
@@ -322,9 +324,9 @@ impl Shell {
     pub(super) fn full_screen(&mut self, id: &str, on: bool) {
         if on && self.is_visible(id) && self.front_in_split() {
             self.focus_pane(id);
-            self.full = Some(id.to_string());
-        } else if !on && self.full.as_deref() == Some(id) {
-            self.full = None;
+            self.win.full = Some(id.to_string());
+        } else if !on && self.win.full.as_deref() == Some(id) {
+            self.win.full = None;
         } else {
             return;
         }
@@ -340,7 +342,7 @@ impl Shell {
             return false;
         };
         let plain = |t: &str| {
-            self.tabs.get(t).is_some_and(|t| !t.pinned)
+            self.win.tabs.get(t).is_some_and(|t| !t.pinned)
                 && self.app_page_of(t) != Some(AppPage::Setup)
         };
         if target == id || !plain(target) || !plain(id) {
@@ -348,7 +350,7 @@ impl Shell {
         }
         let (target, id) = (target.to_string(), id.to_string());
         let alone = Node::Pane(target.clone());
-        let tree = self.tabs.split_of(&target).unwrap_or(&alone);
+        let tree = self.win.tabs.split_of(&target).unwrap_or(&alone);
         !tree.contains(&id)
             && tree
                 .joined(
@@ -370,22 +372,23 @@ impl Shell {
             return Vec::new();
         };
         let (area, limits) = (self.split_area(), self.split_limits());
-        if let Err(why) = self
-            .tabs
-            .split_add(&target, id, Spot::Beside(Side::Right), area, limits)
+        if let Err(why) =
+            self.win
+                .tabs
+                .split_add(&target, id, Spot::Beside(Side::Right), area, limits)
         {
             log::info!("no split: {why:?}");
             return Vec::new();
         }
-        self.full = None;
-        self.switch = None;
+        self.win.full = None;
+        self.win.switch = None;
         self.sync_panes();
         vec![self.keys_to_front()]
     }
 
     /// The menu's "Remove from split": the tab `id` leaves and moves to just after the group.
     pub(super) fn split_remove(&mut self, id: &str) -> Vec<UiAct> {
-        if !self.tabs.split_remove(id) {
+        if !self.win.tabs.split_remove(id) {
             return Vec::new();
         }
         self.sync_panes();
@@ -394,7 +397,7 @@ impl Shell {
 
     /// The menu's "Separate all": the split of the tab `id` ends.
     pub(super) fn split_separate(&mut self, id: &str) -> Vec<UiAct> {
-        if !self.tabs.split_dissolve(id) {
+        if !self.win.tabs.split_dissolve(id) {
             return Vec::new();
         }
         self.sync_panes();
@@ -403,8 +406,8 @@ impl Shell {
 
     /// The row at `index`'s place in a split's group (`RowView::group`), and whether that group is shown.
     pub(super) fn group_of(&self, index: usize) -> (i32, bool) {
-        let tabs = self.tabs.tabs();
-        let Some(tree) = tabs.get(index).and_then(|t| self.tabs.split_of(&t.id)) else {
+        let tabs = self.win.tabs.tabs();
+        let Some(tree) = tabs.get(index).and_then(|t| self.win.tabs.split_of(&t.id)) else {
             return (0, false);
         };
         let same = |i: usize| tabs.get(i).is_some_and(|t| tree.contains(&t.id));
@@ -414,6 +417,6 @@ impl Shell {
             (true, true) => 2,
             (true, false) => 3,
         };
-        (group, self.tabs.in_front_split(&tabs[index].id))
+        (group, self.win.tabs.in_front_split(&tabs[index].id))
     }
 }

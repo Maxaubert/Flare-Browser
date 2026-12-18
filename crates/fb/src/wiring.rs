@@ -115,14 +115,14 @@ pub(crate) fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2
                 // An owned pop-up does not move with its owner: the still's cover (PR 15) and the tooltip's window
                 // (PR 23) would stay behind.
                 with_ctl(|c| {
-                    if c.cover.is_some() {
+                    if c.win.cover.is_some() {
                         c.end_cover("moved");
                         c.write_state();
                     }
                     c.end_tab_slide("moved");
                     // A menu does not move with its owner.
                     c.close_menus();
-                    if c.tip_window.is_some() {
+                    if c.win.tip_window.is_some() {
                         c.hide_tip();
                     }
                     // The corner card and the quick bar follow the page area.
@@ -133,7 +133,7 @@ pub(crate) fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2
             WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
                 // The window went behind another or out of sight: its tooltip's window must not stay on top.
                 with_ctl(|c| {
-                    if c.tip_window.is_some() {
+                    if c.win.tip_window.is_some() {
                         c.hide_tip();
                     }
                 });
@@ -145,7 +145,7 @@ pub(crate) fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 with_ctl(|c| {
-                    if c.tip_window.is_some() {
+                    if c.win.tip_window.is_some() {
                         c.hide_tip();
                     }
                     // The quick bar's window (hidden or open) goes with the page area to its monitor.
@@ -439,7 +439,7 @@ fn wire_records(app: &AppWindow) {
             if c.real_focus {
                 // SAFETY: SetFocus on our own live window, from its own thread.
                 unsafe {
-                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(c.hwnd as *mut _);
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(c.win.hwnd as *mut _);
                 }
             }
         })
@@ -519,7 +519,7 @@ fn wire_records(app: &AppWindow) {
     app.on_bookmark_menu(|i, x, y| {
         with_ctl(move |c| {
             c.hide_tip();
-            c.bookmark_menu_at = (x, y);
+            c.win.bookmark_menu_at = (x, y);
             c.shell.open_bookmark_menu(row_index(i));
             c.sync();
         })

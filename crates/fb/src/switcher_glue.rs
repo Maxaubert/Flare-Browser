@@ -150,36 +150,40 @@ impl Ctl {
         if self.e2e {
             return;
         }
-        if self.sw.window.is_none() && self.hwnd != 0 && self.sw.born.elapsed() >= MAKE_AFTER {
+        if self.win.sw.window.is_none()
+            && self.win.hwnd != 0
+            && self.win.sw.born.elapsed() >= MAKE_AFTER
+        {
             self.make_switcher();
         }
         self.style_switcher();
         let walk = self.shell.walk_view();
         if walk.is_none() {
-            self.sw.walk_since = None;
-            self.sw.due_timer.stop();
-        } else if self.sw.walk_since.is_none() {
-            self.sw.walk_since = Some(Instant::now());
-            self.sw
+            self.win.sw.walk_since = None;
+            self.win.sw.due_timer.stop();
+        } else if self.win.sw.walk_since.is_none() {
+            self.win.sw.walk_since = Some(Instant::now());
+            self.win
+                .sw
                 .due_timer
                 .start(slint::TimerMode::SingleShot, SHOW_AFTER, || {
                     crate::with_ctl(Ctl::switcher_tick)
                 });
         }
         let due = self
-            .sw
+            .win.sw
             .walk_since
             .is_some_and(|t| due(t, Instant::now()))
             // Let go just now, the walk not ended yet (that is the next tick's): no bar for a tap.
             && crate::ctrl_held();
         match walk {
-            Some((list, at)) if self.sw.hwnd.is_some() && list.len() >= 2 => {
-                if due || self.sw.shown {
+            Some((list, at)) if self.win.sw.hwnd.is_some() && list.len() >= 2 => {
+                if due || self.win.sw.shown {
                     self.show_switcher(&list, at);
                 }
             }
             _ => {
-                if self.sw.shown && up_long_enough(self.sw.shown_at, Instant::now()) {
+                if self.win.sw.shown && up_long_enough(self.win.sw.shown_at, Instant::now()) {
                     self.hide_switcher();
                 }
             }
@@ -187,7 +191,7 @@ impl Ctl {
     }
 
     fn make_switcher(&mut self) {
-        crate::set_window_owner(self.hwnd);
+        crate::set_window_owner(self.win.hwnd);
         NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
         let made = TabSwitcher::new();
         NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -198,23 +202,24 @@ impl Ctl {
                 return;
             }
         };
-        w.set_items(slint::ModelRc::from(self.sw.model.clone()));
-        if let Some(app) = self.app.upgrade() {
+        w.set_items(slint::ModelRc::from(self.win.sw.model.clone()));
+        if let Some(app) = self.win.app.upgrade() {
             crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the tab switcher could not be made ahead: {e}");
         }
-        self.sw.window = Some(w);
+        self.win.sw.window = Some(w);
         self.style_switcher();
     }
 
     /// Once winit made its HWND: layered, click-through, never active, off the taskbar, hidden.
     fn style_switcher(&mut self) {
-        if self.sw.hwnd.is_some() {
+        if self.win.sw.hwnd.is_some() {
             return;
         }
         let Some(h) = self
+            .win
             .sw
             .window
             .as_ref()
@@ -235,18 +240,18 @@ impl Ctl {
             ShowWindow(h as HWND, SW_HIDE);
         }
         let (x, y) = fb_win::window_park::parked_origin();
-        self.sw.pixels =
+        self.win.sw.pixels =
             fb_win::layered::create_overlay(crate::quick_window::PIXELS_CLASS, h, (x, y, 1, 1))
                 .map(|p| p as isize);
-        if self.sw.pixels.is_none() {
+        if self.win.sw.pixels.is_none() {
             log::warn!("the tab switcher's picture window could not be made");
         }
-        self.sw.hwnd = Some(h);
+        self.win.sw.hwnd = Some(h);
     }
 
     /// The bar for the walk `list` (used order) at `at`: built when something changed, placed, drawn, shown.
     fn show_switcher(&mut self, list: &[String], at: usize) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let main_scale = app.window().scale_factor().max(0.1);
@@ -255,7 +260,7 @@ impl Ctl {
         let range = visible(list.len(), at, fit_count(win_w));
         let ids = list[range.clone()].to_vec();
         let marked = at - range.start;
-        let Some(w) = self.sw.window.as_ref() else {
+        let Some(w) = self.win.sw.window.as_ref() else {
             return;
         };
         let scale = w.window().scale_factor().max(0.1);
@@ -270,7 +275,7 @@ impl Ctl {
             gens,
             scale: target_w,
         };
-        let changed = self.sw.key.as_ref() != Some(&key);
+        let changed = self.win.sw.key.as_ref() != Some(&key);
         if changed {
             let rows = self.shell.view().rows;
             let items: Vec<SwitchItem> = ids
@@ -282,41 +287,41 @@ impl Ctl {
                 })
                 .collect();
             let alive: Vec<&String> = ids.iter().collect();
-            self.sw.images.retain(|t, _| alive.contains(&t));
-            self.sw.model.set_vec(items);
-            self.sw.key = Some(key);
-            self.sw.settle = SETTLE;
+            self.win.sw.images.retain(|t, _| alive.contains(&t));
+            self.win.sw.model.set_vec(items);
+            self.win.sw.key = Some(key);
+            self.win.sw.settle = SETTLE;
         }
-        let Some(w) = self.sw.window.as_ref() else {
+        let Some(w) = self.win.sw.window.as_ref() else {
             return;
         };
-        let (bw, bh) = size_for(self.sw.model.row_count());
-        if (bw, bh) != self.sw.size {
-            self.sw.size = (bw, bh);
+        let (bw, bh) = size_for(self.win.sw.model.row_count());
+        if (bw, bh) != self.win.sw.size {
+            self.win.sw.size = (bw, bh);
             w.window()
                 .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(bw, bh)));
-            self.sw.at = None;
-            self.sw.settle = SETTLE;
+            self.win.sw.at = None;
+            self.win.sw.settle = SETTLE;
         }
-        if !self.sw.shown || self.sw.at.is_none() {
+        if !self.win.sw.shown || self.win.sw.at.is_none() {
             self.place_switcher(win_w, win_h, main_scale);
         }
-        if self.sw.settle > 0 || !self.sw.shown {
-            self.sw.settle = self.sw.settle.saturating_sub(1);
+        if self.win.sw.settle > 0 || !self.win.sw.shown {
+            self.win.sw.settle = self.win.sw.settle.saturating_sub(1);
             self.present_switcher();
         }
-        if !self.sw.shown {
-            if let Some(h) = self.sw.hwnd {
+        if !self.win.sw.shown {
+            if let Some(h) = self.win.sw.hwnd {
                 // SAFETY: our own windows, shown without activation (the picture window is owned by the bar's).
                 unsafe {
                     ShowWindow(h as HWND, SW_SHOWNOACTIVATE);
-                    if let Some(p) = self.sw.pixels {
+                    if let Some(p) = self.win.sw.pixels {
                         ShowWindow(p as HWND, SW_SHOWNOACTIVATE);
                     }
                 }
             }
-            self.sw.shown = true;
-            self.sw.shown_at = Some(Instant::now());
+            self.win.sw.shown = true;
+            self.win.sw.shown_at = Some(Instant::now());
         }
     }
 
@@ -335,7 +340,7 @@ impl Ctl {
         };
         let thumb = self.shell.thumb_of(&r.id).map(|(g, img)| {
             let side = side_for(img.width, img.height, target_w);
-            if let Some((cg, cs, im)) = self.sw.images.get(&r.id)
+            if let Some((cg, cs, im)) = self.win.sw.images.get(&r.id)
                 && *cg == g
                 && *cs == side
             {
@@ -348,7 +353,10 @@ impl Ctl {
                 fitted.height,
             );
             let im = slint::Image::from_rgba8(buf);
-            self.sw.images.insert(r.id.clone(), (g, side, im.clone()));
+            self.win
+                .sw
+                .images
+                .insert(r.id.clone(), (g, side, im.clone()));
             im
         });
         SwitchItem {
@@ -369,18 +377,18 @@ impl Ctl {
 
     /// The bar's place: the middle of the main window.
     fn place_switcher(&mut self, win_w: f32, win_h: f32, main_scale: f32) {
-        let Some(h) = self.sw.hwnd else {
+        let Some(h) = self.win.sw.hwnd else {
             return;
         };
-        let (bw, bh) = self.sw.size;
+        let (bw, bh) = self.win.sw.size;
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: a plain query on our own window.
-        unsafe { ClientToScreen(self.hwnd as HWND, &raw mut origin) };
+        unsafe { ClientToScreen(self.win.hwnd as HWND, &raw mut origin) };
         let at = (
             origin.x + (((win_w - bw) / 2.0).max(0.0) * main_scale) as i32,
             origin.y + (((win_h - bh) / 2.0).max(0.0) * main_scale) as i32,
         );
-        if self.sw.at != Some(at) {
+        if self.win.sw.at != Some(at) {
             // SAFETY: our own window, moved without activation or a change of order.
             unsafe {
                 SetWindowPos(
@@ -393,15 +401,17 @@ impl Ctl {
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
-            self.sw.at = Some(at);
+            self.win.sw.at = Some(at);
         }
     }
 
     /// The window's snapshot on the picture window.
     pub(crate) fn present_switcher(&mut self) {
-        let (Some(w), Some(pixels), Some(at)) =
-            (self.sw.window.as_ref(), self.sw.pixels, self.sw.at)
-        else {
+        let (Some(w), Some(pixels), Some(at)) = (
+            self.win.sw.window.as_ref(),
+            self.win.sw.pixels,
+            self.win.sw.at,
+        ) else {
             return;
         };
         let Ok(shot) = w.window().take_snapshot() else {
@@ -415,18 +425,18 @@ impl Ctl {
     fn hide_switcher(&mut self) {
         // SAFETY: our own windows.
         unsafe {
-            if let Some(p) = self.sw.pixels {
+            if let Some(p) = self.win.sw.pixels {
                 ShowWindow(p as HWND, SW_HIDE);
             }
-            if let Some(h) = self.sw.hwnd {
+            if let Some(h) = self.win.sw.hwnd {
                 ShowWindow(h as HWND, SW_HIDE);
             }
         }
-        self.sw.shown = false;
-        self.sw.shown_at = None;
-        self.sw.key = None;
-        self.sw.at = None;
-        self.sw.size = (0.0, 0.0);
+        self.win.sw.shown = false;
+        self.win.sw.shown_at = None;
+        self.win.sw.key = None;
+        self.win.sw.at = None;
+        self.win.sw.size = (0.0, 0.0);
     }
 }
 

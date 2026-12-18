@@ -61,7 +61,7 @@ impl Ctl {
         };
         let Some(tool) = tool else { return };
         self.hide_tip();
-        self.toolbar.menu_at = ((x + w - MENU_W).max(4.0), y + h + 4.0);
+        self.win.toolbar.menu_at = ((x + w - MENU_W).max(4.0), y + h + 4.0);
         self.shell.open_tool_menu(tool);
         self.sync();
     }
@@ -69,7 +69,7 @@ impl Ctl {
     /// Opens `tool`'s menu with its top left at `at` (the foot dock's menus stand above or beside the dock).
     pub(crate) fn open_menu_at(&mut self, tool: Tool, at: (f32, f32)) {
         self.hide_tip();
-        self.toolbar.menu_at = at;
+        self.win.toolbar.menu_at = at;
         self.shell.open_tool_menu(tool);
         self.sync();
     }
@@ -115,15 +115,15 @@ impl Ctl {
             Tool::Ext(id) => self.shell.set_ext_pinned(id, on),
             Tool::Settings => {}
             _ => {
-                if self.toolbar.pins.set(tool, on) {
-                    self.toolbar.error = None;
-                    let file = self.toolbar.file.clone();
-                    let pins = self.toolbar.pins;
+                if self.win.toolbar.pins.set(tool, on) {
+                    self.win.toolbar.error = None;
+                    let file = self.win.toolbar.file.clone();
+                    let pins = self.win.toolbar.pins;
                     crate::settings_writer::later(
                         "the toolbar's pins",
                         move || toolbar::save(&file, pins),
                         |c, e| {
-                            c.toolbar.error = Some(e);
+                            c.win.toolbar.error = Some(e);
                             c.sync();
                         },
                     );
@@ -135,9 +135,9 @@ impl Ctl {
     /// The Toolbar section's rows now.
     fn toolbar_rows(&self) -> Vec<toolbar::Row> {
         toolbar::rows(
-            self.toolbar.pins,
+            self.win.toolbar.pins,
             &self.shell.exts().toolbar_tools(),
-            &self.term.prefs.key_label(),
+            &self.win.term.prefs.key_label(),
         )
     }
 
@@ -155,14 +155,14 @@ impl Ctl {
                     .collect()
             })
             .unwrap_or_default();
-        if menu != self.toolbar.menu_shown
-            || (app.get_tool_menu_x(), app.get_tool_menu_y()) != self.toolbar.menu_at
+        if menu != self.win.toolbar.menu_shown
+            || (app.get_tool_menu_x(), app.get_tool_menu_y()) != self.win.toolbar.menu_at
                 && !menu.is_empty()
         {
-            app.set_tool_menu_x(self.toolbar.menu_at.0);
-            app.set_tool_menu_y(self.toolbar.menu_at.1);
+            app.set_tool_menu_x(self.win.toolbar.menu_at.0);
+            app.set_tool_menu_y(self.win.toolbar.menu_at.1);
             app.set_tool_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
-            self.toolbar.menu_shown = menu;
+            self.win.toolbar.menu_shown = menu;
         }
         let rows = self.toolbar_rows();
         let items: Vec<ToolbarItem> = rows
@@ -189,20 +189,20 @@ impl Ctl {
                 }
             })
             .collect();
-        set_rows(&self.toolbar.model, items, |a, b| a.title == b.title);
-        if !self.toolbar.model_set {
-            app.set_toolbar_items(slint::ModelRc::from(Rc::clone(&self.toolbar.model)));
-            self.toolbar.model_set = true;
+        set_rows(&self.win.toolbar.model, items, |a, b| a.title == b.title);
+        if !self.win.toolbar.model_set {
+            app.set_toolbar_items(slint::ModelRc::from(Rc::clone(&self.win.toolbar.model)));
+            self.win.toolbar.model_set = true;
         }
     }
 
     /// The e2e's view of the toolbar's pins.
     pub(crate) fn toolbar_json(&self, app: &AppWindow) -> serde_json::Value {
         serde_json::json!({
-            "pins": self.toolbar.pins.to_json(),
-            "error": self.toolbar.error,
-            "menu": self.toolbar.menu_shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            "menu_at": [self.toolbar.menu_at.0, self.toolbar.menu_at.1],
+            "pins": self.win.toolbar.pins.to_json(),
+            "error": self.win.toolbar.error,
+            "menu": self.win.toolbar.menu_shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "menu_at": [self.win.toolbar.menu_at.0, self.win.toolbar.menu_at.1],
             "downloads": [app.get_dl_btn_x(), app.get_dl_btn_y(), app.get_dl_btn_w()],
             "terminal": [app.get_term_btn_x(), app.get_term_btn_y(), app.get_term_btn_w()],
             "rows": self.toolbar_rows().iter().map(|r| serde_json::json!({

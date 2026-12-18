@@ -156,13 +156,13 @@ fn wire(w: &PopupMenu, app: &AppWindow) {
 
 impl Ctl {
     fn make_menu_window(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        if self.menu_win.window.is_some() || self.hwnd == 0 {
+        if self.win.menu_win.window.is_some() || self.win.hwnd == 0 {
             return;
         }
-        crate::set_window_owner(self.hwnd);
+        crate::set_window_owner(self.win.hwnd);
         NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
         let made = PopupMenu::new();
         NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -178,16 +178,17 @@ impl Ctl {
         if let Err(e) = w.show() {
             log::warn!("the menu's window could not be made ahead: {e}");
         }
-        self.menu_win.window = Some(w);
+        self.win.menu_win.window = Some(w);
         self.style_menu_window();
     }
 
     /// Once winit made its HWND: layered, never active, off the taskbar, hidden.
     fn style_menu_window(&mut self) {
-        if self.menu_win.hwnd.is_some() {
+        if self.win.menu_win.hwnd.is_some() {
             return;
         }
         let Some(h) = self
+            .win
             .menu_win
             .window
             .as_ref()
@@ -211,22 +212,22 @@ impl Ctl {
             fb_win::window_park::make_unfocusable(h);
         }
         let (x, y) = fb_win::window_park::parked_origin();
-        self.menu_win.pixels =
+        self.win.menu_win.pixels =
             fb_win::layered::create_overlay(crate::quick_window::PIXELS_CLASS, h, (x, y, 1, 1))
                 .map(|p| p as isize);
-        if self.menu_win.pixels.is_none() {
+        if self.win.menu_win.pixels.is_none() {
             log::warn!("the menu's picture window could not be made");
         }
-        self.menu_win.hwnd = Some(h);
+        self.win.menu_win.hwnd = Some(h);
     }
 
     /// Shows, redraws or hides the menu's window as the main window's properties say.
     pub(crate) fn sync_menu_window(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let want = wanted(&app);
-        if want == self.menu_win.want {
+        if want == self.win.menu_win.want {
             return;
         }
         let Some(want) = want else {
@@ -235,7 +236,7 @@ impl Ctl {
         };
         self.make_menu_window();
         self.style_menu_window();
-        let (Some(w), Some(h)) = (self.menu_win.window.as_ref(), self.menu_win.hwnd) else {
+        let (Some(w), Some(h)) = (self.win.menu_win.window.as_ref(), self.win.menu_win.hwnd) else {
             // Not ready yet (a click in the first moment): the next sync or tick tries again.
             return;
         };
@@ -272,7 +273,7 @@ impl Ctl {
         // SAFETY: a plain query on our own window, then our own windows moved and shaped without activation; the
         // region is handed to the window, which owns it from then on.
         unsafe {
-            ClientToScreen(self.hwnd as HWND, &raw mut origin);
+            ClientToScreen(self.win.hwnd as HWND, &raw mut origin);
             SetWindowPos(
                 h as HWND,
                 std::ptr::null_mut(),
@@ -296,17 +297,17 @@ impl Ctl {
             app.set_bmenu_fact_rows_h(w.get_rows_content_h());
             app.set_bmenu_fact_view_h(w.get_rows_view_h());
         }
-        self.menu_win.rect = Some((left, top, width, height));
-        self.menu_win.want = Some(want);
-        self.menu_win.settle = SETTLE;
+        self.win.menu_win.rect = Some((left, top, width, height));
+        self.win.menu_win.want = Some(want);
+        self.win.menu_win.settle = SETTLE;
         // The press that asked for it may still be held: it is not a press outside.
-        self.menu_win.was_down = true;
-        self.menu_win.was_esc = true;
+        self.win.menu_win.was_down = true;
+        self.win.menu_win.was_esc = true;
         self.present_menu();
         // SAFETY: our own windows, shown without activation (the picture window is owned by the menu's: above it).
         unsafe {
             ShowWindow(h as HWND, SW_SHOWNOACTIVATE);
-            if let Some(p) = self.menu_win.pixels {
+            if let Some(p) = self.win.menu_win.pixels {
                 ShowWindow(p as HWND, SW_SHOWNOACTIVATE);
             }
         }
@@ -314,11 +315,11 @@ impl Ctl {
 
     /// The window's snapshot on the picture window.
     fn present_menu(&mut self) {
-        self.menu_win.redraw_due = false;
+        self.win.menu_win.redraw_due = false;
         let (Some(w), Some(h), Some(pixels)) = (
-            self.menu_win.window.as_ref(),
-            self.menu_win.hwnd,
-            self.menu_win.pixels,
+            self.win.menu_win.window.as_ref(),
+            self.win.menu_win.hwnd,
+            self.win.menu_win.pixels,
         ) else {
             return;
         };
@@ -347,13 +348,13 @@ impl Ctl {
     }
 
     fn menu_redraw_asked(&mut self) {
-        if self.menu_win.want.is_none() || self.menu_win.redraw_due {
+        if self.win.menu_win.want.is_none() || self.win.menu_win.redraw_due {
             return;
         }
-        self.menu_win.redraw_due = true;
+        self.win.menu_win.redraw_due = true;
         slint::Timer::single_shot(std::time::Duration::ZERO, || {
             with_ctl(|c| {
-                if c.menu_win.want.is_some() {
+                if c.win.menu_win.want.is_some() {
                     c.present_menu();
                 }
             })
@@ -361,22 +362,22 @@ impl Ctl {
     }
 
     fn hide_menu_window(&mut self) {
-        if let Some(h) = self.menu_win.hwnd {
+        if let Some(h) = self.win.menu_win.hwnd {
             // SAFETY: our own windows.
             unsafe {
-                if let Some(p) = self.menu_win.pixels {
+                if let Some(p) = self.win.menu_win.pixels {
                     ShowWindow(p as HWND, SW_HIDE);
                 }
                 ShowWindow(h as HWND, SW_HIDE);
             }
         }
-        self.menu_win.want = None;
-        self.menu_win.rect = None;
+        self.win.menu_win.want = None;
+        self.win.menu_win.rect = None;
     }
 
     /// A menu shows now.
     pub(crate) fn menu_is_up(&self) -> bool {
-        self.menu_win.want.is_some()
+        self.win.menu_win.want.is_some()
     }
 
     /// Every menu closes with no pick.
@@ -392,14 +393,14 @@ impl Ctl {
     /// The main tick: the window made ahead; an open menu closes on a press or Escape elsewhere and when another app
     /// comes to the front.
     pub(crate) fn menu_window_tick(&mut self) {
-        let born = *self.menu_win.born.get_or_insert_with(Instant::now);
-        if self.menu_win.window.is_none() && born.elapsed() >= MAKE_AFTER {
+        let born = *self.win.menu_win.born.get_or_insert_with(Instant::now);
+        if self.win.menu_win.window.is_none() && born.elapsed() >= MAKE_AFTER {
             self.make_menu_window();
         }
         self.style_menu_window();
         if !self.menu_is_up() {
             // One asked for before the window was ready.
-            if self.menu_win.hwnd.is_some() {
+            if self.win.menu_win.hwnd.is_some() {
                 self.sync_menu_window();
                 if self.menu_is_up() {
                     self.write_state();
@@ -407,8 +408,8 @@ impl Ctl {
             }
             return;
         }
-        if self.menu_win.settle > 0 {
-            self.menu_win.settle -= 1;
+        if self.win.menu_win.settle > 0 {
+            self.win.menu_win.settle -= 1;
             self.present_menu();
         }
         if self.e2e {
@@ -417,18 +418,18 @@ impl Ctl {
         let down = button_down();
         // SAFETY: a plain query of a key's state.
         let esc = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } < 0;
-        let pressed = down && !self.menu_win.was_down;
-        let esc_pressed = esc && !self.menu_win.was_esc;
-        self.menu_win.was_down = down;
-        self.menu_win.was_esc = esc;
-        let gone = !tip_window::may_show(false, self.hwnd, tip_window::foreground_root());
+        let pressed = down && !self.win.menu_win.was_down;
+        let esc_pressed = esc && !self.win.menu_win.was_esc;
+        self.win.menu_win.was_down = down;
+        self.win.menu_win.was_esc = esc;
+        let gone = !tip_window::may_show(false, self.win.hwnd, tip_window::foreground_root());
         if esc_pressed || gone || (pressed && !self.cursor_on_menu()) {
             self.close_menus();
         }
     }
 
     fn cursor_on_menu(&self) -> bool {
-        let Some(h) = self.menu_win.hwnd else {
+        let Some(h) = self.win.menu_win.hwnd else {
             return false;
         };
         let mut p = POINT { x: 0, y: 0 };
@@ -449,9 +450,9 @@ impl Ctl {
     /// The e2e's click at (`x`, `y`) of the main window: on an open menu, the menu's window and the point in it;
     /// beside it, the menu closes as for the person's press and none is answered (the click goes on).
     pub(crate) fn menu_click_e2e(&mut self, x: f32, y: f32) -> Option<(PopupMenu, f32, f32)> {
-        let (left, top, w, h) = self.menu_win.rect?;
+        let (left, top, w, h) = self.win.menu_win.rect?;
         if x >= left && x < left + w && y >= top && y < top + h {
-            let menu = self.menu_win.window.as_ref()?.clone_strong();
+            let menu = self.win.menu_win.window.as_ref()?.clone_strong();
             return Some((menu, x - left, y - top));
         }
         self.close_menus();

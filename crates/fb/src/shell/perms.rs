@@ -39,7 +39,8 @@ impl Shell {
         if self.perms.front_request(active).is_some() || !self.front_in_split() {
             return Some(active);
         }
-        self.tabs
+        self.win
+            .tabs
             .tabs()
             .iter()
             .map(|t| t.id.as_str())
