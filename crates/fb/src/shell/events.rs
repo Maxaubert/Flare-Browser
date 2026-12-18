@@ -143,6 +143,17 @@ impl Shell {
                 changed = true;
             }
         }
+        if let Some((_, at)) = &self.win.bubble
+            && now.saturating_duration_since(*at) >= BUBBLE_TIME
+        {
+            self.win.bubble = None;
+            self.follow_overlay(now);
+            changed = true;
+        }
+        // Last: a still held back by the e2e that goes on now is taken by the window before its own time-out runs.
+        if self.release_stills(now) {
+            changed = true;
+        }
         changed
     }
 
@@ -178,23 +189,12 @@ impl Shell {
             self.release_held();
             changed = true;
         }
-        if let Some((_, at)) = &self.win.bubble
-            && now.saturating_duration_since(*at) >= BUBBLE_TIME
-        {
-            self.win.bubble = None;
-            self.follow_overlay(now);
-            changed = true;
-        }
         if let Some(at) = self.settle_at
             && now.saturating_duration_since(at) >= EXT_TIMEOUT
         {
             self.settle_at = None;
             self.exts.give_up();
             self.settled();
-            changed = true;
-        }
-        // Last: a still held back by the e2e that goes on now is taken by the window before its own time-out runs.
-        if self.release_stills(now) {
             changed = true;
         }
         changed

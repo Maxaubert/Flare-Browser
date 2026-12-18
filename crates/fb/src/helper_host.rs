@@ -732,7 +732,7 @@ impl Ctl {
                 self.glow_kick();
                 if params["phase"] == "stop" {
                     // The quick message bar's turn ends: its card from Claude's last message when none came.
-                    self.quick_turn_stop(params);
+                    self.in_sender(params, |c| c.quick_turn_stop(params));
                 }
                 helper::answer_ok(json!({ "glow": on }))
             }

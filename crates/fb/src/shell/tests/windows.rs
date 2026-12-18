@@ -205,3 +205,14 @@ fn the_extensions_dialog_of_a_closed_window_shows_in_one_that_stays() {
         "not left open where no window shows it"
     );
 }
+
+#[test]
+fn the_added_bubble_of_a_window_behind_still_goes() {
+    let (mut s, _fake, _seen, two) = two_windows();
+    assert!(s.select(two));
+    s.win.bubble = Some(("x".into(), Instant::now()));
+    assert!(s.select(MAIN_WINDOW));
+    s.tick(Instant::now() + Duration::from_secs(3600));
+    assert!(s.select(two));
+    assert_eq!(s.view().ext_bubble, None);
+}
