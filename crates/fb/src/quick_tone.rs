@@ -63,7 +63,7 @@ use slint::ComponentHandle as _;
 
 use crate::quick_glow::{self, Blend, FALLBACK};
 use crate::shell::{HELPER_IDS, TONE_IDS};
-use crate::{Ctl, with_ctl};
+use crate::{Ctl, with_win};
 
 /// How often the colour is read again while the bar is open, and how long a new colour takes to come in.
 pub const EVERY: Duration = Duration::from_millis(400);
@@ -387,6 +387,7 @@ impl Ctl {
     /// read. That read is asked for in the turn after the first frame; with a colour known, the next read waits for
     /// the open's motion to end. How the screen blends is read again in the turn after the first frame.
     pub(crate) fn quick_tone_open(&mut self) {
+        let win = self.win_id;
         let tab = self.shell.active().unwrap_or_default().to_string();
         let page = self.tone_page_key(&tab);
         let known = self
@@ -421,11 +422,13 @@ impl Ctl {
             Duration::ZERO
         };
         t.last_read = known.map(|_| Instant::now());
-        slint::Timer::single_shot(Duration::ZERO, || with_ctl(Ctl::quick_blend_check));
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_win(win, Ctl::quick_blend_check)
+        });
         // Only for this open: a close and a quick reopen do not get a read in the middle of the new motion.
         let this_open = t.opened;
         slint::Timer::single_shot(first, move || {
-            with_ctl(move |c| {
+            with_win(win, move |c| {
                 if c.win.qwin.tone.opened == this_open {
                     c.quick_tone_read();
                 }
@@ -446,6 +449,7 @@ impl Ctl {
     /// Reads again how the screen the bar is on blends, on a worker thread (the display queries ask the driver and
     /// must not hold up the open's motion); an open bar is drawn again when it changed.
     pub(crate) fn quick_blend_check(&mut self) {
+        let win = self.win_id;
         let Some(h) = self.win.qwin.hwnd else {
             return;
         };
@@ -460,7 +464,7 @@ impl Ctl {
                 let on = fb_win::advanced_color::on_for_window(h);
                 let ms = t0.elapsed().as_secs_f64() * 1000.0;
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| {
+                    with_win(win, move |c| {
                         c.win.qwin.tone.checking = false;
                         c.quick_blend_got(on, ms);
                     });
@@ -670,6 +674,7 @@ impl Ctl {
     }
 
     fn quick_tone_answer(&mut self, id: u64, result: Result<String, String>, now: Instant) {
+        let win = self.win_id;
         let Some(ask) = self.win.qwin.tone.ask.take_if(|a| a.id == id) else {
             // An old read's answer (given up, or the bar closed): dropped.
             return;
@@ -702,7 +707,7 @@ impl Ctl {
                             // Free before the answer is handled, so the tick after it may read again.
                             drop(guard);
                             let _ = slint::invoke_from_event_loop(move || {
-                                with_ctl(move |ctl| {
+                                with_win(win, move |ctl| {
                                     ctl.quick_tone_decoded(id, c, Instant::now());
                                     // The e2e's state (as an engine event's answer writes it).
                                     ctl.write_state();
@@ -764,11 +769,12 @@ impl Ctl {
 
     /// Draws the bar again every 16 ms while the colour eases (a motion's steps draw it anyway).
     fn quick_tone_ease(&mut self) {
+        let win = self.win_id;
         self.win.qwin.tone.ease_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
-            || {
-                with_ctl(|c| {
+            move || {
+                with_win(win, |c| {
                     let now = Instant::now();
                     if !c.win.qwin.shown {
                         c.win.qwin.tone.ease_timer.stop();

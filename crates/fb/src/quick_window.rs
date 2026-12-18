@@ -54,7 +54,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::term_glue::hwnd_of_window;
-use crate::{Ctl, QuickWindow, shell, with_ctl};
+use crate::{Ctl, QuickWindow, shell, shell::WinId, with_win};
 
 /// How long the open takes ("Slit", Max's pick of 2026-12-12: "4. Slit260 ms open, 180 ms close"), a cancel (the
 /// same backward) and a send's pinch (its 360 ms motion; with "Queued" under the dot, the label's 1 s beat).
@@ -746,14 +746,15 @@ impl Ctl {
     /// The picker's menu opened or closed, or the restart line came or went: the window takes the height they need
     /// (it grows upward: its foot stays on the page area's foot) and its shape takes them in; the picture follows.
     pub(crate) fn quick_window_reshape(&mut self) {
+        let win = self.win_id;
         if !self.win.qwin.shown {
             return;
         }
         self.size_quick_window();
         self.present_quick();
         // The size is taken by the window at the loop's next turn: placed and drawn again then.
-        slint::Timer::single_shot(Duration::from_millis(16), || {
-            with_ctl(|c| {
+        slint::Timer::single_shot(Duration::from_millis(16), move || {
+            with_win(win, |c| {
                 if c.win.qwin.shown && c.win.qwin.motion == Motion::Still {
                     c.present_quick();
                 }
@@ -778,7 +779,7 @@ impl Ctl {
                 return false;
             }
         };
-        wire(&w);
+        wire(&w, self.win_id);
         if let Some(app) = self.win.app.upgrade() {
             crate::look::join(&w, &app);
         }
@@ -827,7 +828,7 @@ impl Ctl {
         if !fb_win::front_key::install_companion(h) {
             log::warn!("the quick message key: the bar window's listener could not be set");
         }
-        if !listen_focus(h) {
+        if !listen_focus(h, self.win_id) {
             log::warn!("the quick bar's window: its focus listener could not be set");
         }
         let (x, y) = fb_win::window_park::parked_origin();
@@ -985,13 +986,14 @@ impl Ctl {
     /// The window asked to be drawn (its caret blinks, its text changed): its picture is put on the screen at the
     /// next turn of the loop, once (a motion's step draws it anyway).
     pub(crate) fn quick_redraw_asked(&mut self) {
+        let win = self.win_id;
         if !self.win.qwin.shown || self.win.qwin.redraw_due || self.win.qwin.motion != Motion::Still
         {
             return;
         }
         self.win.qwin.redraw_due = true;
-        slint::Timer::single_shot(Duration::ZERO, || {
-            with_ctl(|c| {
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_win(win, |c| {
                 if c.win.qwin.redraw_due && c.win.qwin.shown {
                     c.present_quick();
                 }
@@ -1188,11 +1190,12 @@ impl Ctl {
 
     /// Steps the bar's motion every 16 ms until it ends.
     fn start_quick_motion(&mut self) {
+        let win = self.win_id;
         self.win
             .qwin
             .motion_timer
-            .start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::quick_motion_step)
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::quick_motion_step)
             });
     }
 
@@ -1436,6 +1439,7 @@ impl Ctl {
     /// The bar's window took or lost the keys (winit's focus). Lost while the bar is open: a mouse button down then
     /// (`clicked`) is a click outside it; what happened is read a moment later ([`Ctl::quick_blur_settled`]).
     pub(crate) fn quick_window_focus(&mut self, has: bool, clicked: bool) {
+        let win = self.win_id;
         if has {
             // Back in front (Windows may give the bar's window the keys straight away on a return from another
             // app): a later activation of the main window is a click on it, not a return.
@@ -1451,8 +1455,8 @@ impl Ctl {
         self.win
             .qwin
             .blur_timer
-            .start(slint::TimerMode::SingleShot, BLUR_SETTLE, || {
-                with_ctl(Ctl::quick_blur_settled)
+            .start(slint::TimerMode::SingleShot, BLUR_SETTLE, move || {
+                with_win(win, Ctl::quick_blur_settled)
             });
     }
 
@@ -1897,7 +1901,7 @@ fn write_png(
 /// `Focused` never came for this window (seen 2026-12-09 on the hidden desktop: its `Moved` and `Resized` came, no
 /// `Focused`), so the blur guard listens here. The button is read at once: a quick click is over by the time the
 /// controller looks.
-fn listen_focus(h: isize) -> bool {
+fn listen_focus(h: isize, win: WinId) -> bool {
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{WM_KILLFOCUS, WM_SETFOCUS};
@@ -1908,21 +1912,22 @@ fn listen_focus(h: isize) -> bool {
         w: WPARAM,
         l: LPARAM,
         _id: usize,
-        _data: usize,
+        data: usize,
     ) -> LRESULT {
         if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
             let has = msg == WM_SETFOCUS;
             let clicked = !has && button_down();
             // Never into the controller from inside a window procedure: at the loop's next turn.
+            let win = WinId(u32::try_from(data).unwrap_or(0));
             slint::Timer::single_shot(Duration::ZERO, move || {
-                with_ctl(move |c| c.quick_window_focus(has, clicked));
+                with_win(win, move |c| c.quick_window_focus(has, clicked));
             });
         }
         // SAFETY: the next procedure in the chain, with the same arguments.
         unsafe { DefSubclassProc(h, msg, w, l) }
     }
     // SAFETY: subclasses our own window from its own thread; the procedure is a plain function.
-    unsafe { SetWindowSubclass(h as HWND, Some(proc_), ID, 0) != 0 }
+    unsafe { SetWindowSubclass(h as HWND, Some(proc_), ID, win.0 as usize) != 0 }
 }
 
 /// A click on the dim (from its window procedure): the bar closes, on the UI thread a moment later.
@@ -1932,27 +1937,31 @@ fn dim_clicked() {
 }
 
 /// The bar window's callbacks, and its frames and scale from winit.
-fn wire(w: &QuickWindow) {
-    w.on_submit(|text| {
+fn wire(w: &QuickWindow, win: WinId) {
+    w.on_submit(move |text| {
         let text = text.to_string();
-        with_ctl(move |c| c.quick_submit(&text))
+        with_win(win, move |c| c.quick_submit(&text))
     });
-    w.on_escape(|| with_ctl(Ctl::quick_close));
-    w.on_dismissed(|| with_ctl(Ctl::quick_close_outside));
-    w.on_key(|text, ctrl, shift, alt, repeat| crate::window_chord(&text, ctrl, shift, alt, repeat));
+    w.on_escape(move || with_win(win, Ctl::quick_close));
+    w.on_dismissed(move || with_win(win, Ctl::quick_close_outside));
+    w.on_key(move |text, ctrl, shift, alt, repeat| {
+        crate::window_chord(&text, ctrl, shift, alt, repeat, win)
+    });
     // The pickers (`quick_picker.rs`).
-    w.on_agent_picked(|i| with_ctl(move |c| c.picker_agent(i)));
-    w.on_model_picked(|i| with_ctl(move |c| c.picker_model(i)));
-    w.on_undo(|| with_ctl(Ctl::picker_undo));
-    w.on_menu_changed(|m| with_ctl(move |c| c.picker_menu(m)));
+    w.on_agent_picked(move |i| with_win(win, move |c| c.picker_agent(i)));
+    w.on_model_picked(move |i| with_win(win, move |c| c.picker_model(i)));
+    w.on_undo(move || with_win(win, Ctl::picker_undo));
+    w.on_menu_changed(move |m| with_win(win, move |c| c.picker_menu(m)));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         match ev {
-            WindowEvent::RedrawRequested => with_ctl(Ctl::quick_redraw_asked),
+            WindowEvent::RedrawRequested => with_win(win, Ctl::quick_redraw_asked),
             WindowEvent::ScaleFactorChanged { .. } => {
                 // After Slint took the new scale (this runs again at the loop's next turn).
-                slint::Timer::single_shot(Duration::ZERO, || with_ctl(Ctl::quick_scale_changed));
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    with_win(win, Ctl::quick_scale_changed)
+                });
             }
             // Its focus comes from its own window procedure ([`listen_focus`]).
             _ => {}

@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::term_glue::hwnd_of_window;
-use crate::{AppWindow, Ctl, PopupMenu, tip_window, with_ctl};
+use crate::{AppWindow, Ctl, PopupMenu, shell::WinId, tip_window, with_win};
 
 /// How long after the start the window is made, out of sight.
 const MAKE_AFTER: std::time::Duration = std::time::Duration::from_millis(1300);
@@ -126,7 +126,7 @@ fn wanted(app: &AppWindow) -> Option<Want> {
 }
 
 /// The rows' callbacks go to the main window's own, outside the controller (those take it themselves).
-fn wire(w: &PopupMenu, app: &AppWindow) {
+fn wire(w: &PopupMenu, app: &AppWindow, win: WinId) {
     let weak = app.as_weak();
     w.on_tab_picked(move |i| {
         if let Some(app) = weak.upgrade() {
@@ -146,9 +146,9 @@ fn wire(w: &PopupMenu, app: &AppWindow) {
     });
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         if let WindowEvent::RedrawRequested = ev {
-            with_ctl(Ctl::menu_redraw_asked);
+            with_win(win, Ctl::menu_redraw_asked);
         }
         slint::winit_030::EventResult::Propagate
     });
@@ -173,7 +173,7 @@ impl Ctl {
                 return;
             }
         };
-        wire(&w, &app);
+        wire(&w, &app, self.win_id);
         crate::look::join(&w, &app);
         if let Err(e) = w.show() {
             log::warn!("the menu's window could not be made ahead: {e}");
@@ -348,12 +348,13 @@ impl Ctl {
     }
 
     fn menu_redraw_asked(&mut self) {
+        let win = self.win_id;
         if self.win.menu_win.want.is_none() || self.win.menu_win.redraw_due {
             return;
         }
         self.win.menu_win.redraw_due = true;
-        slint::Timer::single_shot(std::time::Duration::ZERO, || {
-            with_ctl(|c| {
+        slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+            with_win(win, |c| {
                 if c.win.menu_win.want.is_some() {
                     c.present_menu();
                 }

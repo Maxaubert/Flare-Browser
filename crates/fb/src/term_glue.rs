@@ -14,7 +14,7 @@ use crate::dock::{self, Dock, Place, Side};
 use crate::settings_file::{self, Settings};
 use crate::settings_writer;
 use crate::term::{Panel, PointerKind};
-use crate::{AppWindow, Ctl, TermWindow, with_ctl};
+use crate::{AppWindow, Ctl, TermWindow, shell::WinId, with_win};
 use fb_term::mouse_report::{MouseButton, MouseMods};
 
 /// How often the panel looks for output while it is open.
@@ -208,16 +208,16 @@ impl Ctl {
     /// The settings page's command field (PR 28): in force as typed (one line), written a moment after the last
     /// keystroke ([`CUSTOM_SAVE_WAIT`]).
     pub(crate) fn set_term_custom(&mut self, text: &str) {
+        let win = self.win_id;
         let clean = crate::term_prefs::clean_command(text);
         if clean != self.win.term.prefs.custom {
             self.win.term.prefs.custom = clean;
             self.win.term.custom_unsaved = true;
-            self.win
-                .term
-                .custom_save
-                .start(slint::TimerMode::SingleShot, CUSTOM_SAVE_WAIT, || {
-                    with_ctl(Ctl::flush_term_custom)
-                });
+            self.win.term.custom_save.start(
+                slint::TimerMode::SingleShot,
+                CUSTOM_SAVE_WAIT,
+                move || with_win(win, Ctl::flush_term_custom),
+            );
         }
         self.sync();
     }
@@ -352,6 +352,7 @@ impl Ctl {
         body: Option<(u32, u32)>,
         start: Option<crate::term::StartCmd>,
     ) {
+        let win = self.win_id;
         let t0 = Instant::now();
         // The helper first: the first shell gets its environment.
         self.helper.start();
@@ -365,8 +366,8 @@ impl Ctl {
         self.win.term.panel = Some(panel);
         log::info!("the terminal panel was made in {:?}", t0.elapsed());
         let timer = slint::Timer::default();
-        timer.start(slint::TimerMode::Repeated, TICK, || {
-            with_ctl(Ctl::term_tick);
+        timer.start(slint::TimerMode::Repeated, TICK, move || {
+            with_win(win, Ctl::term_tick);
         });
         self.win.term.timer = Some(timer);
     }
@@ -663,7 +664,7 @@ impl Ctl {
         let (lw, lh) = self.win.term.dock.detached;
         w.window()
             .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(lw, lh)));
-        wire_term_window(&w);
+        wire_term_window(&w, self.win_id);
         if let Err(e) = w.show() {
             log::warn!("the terminal window could not show: {e}");
             self.win.term.dock.detached_closed();
@@ -765,6 +766,7 @@ impl Ctl {
     }
 
     fn term_tick_inner(&mut self) {
+        let win = self.win_id;
         let now = Instant::now();
         self.win.term.ticked = Some(now);
         self.style_term_window();
@@ -784,8 +786,8 @@ impl Ctl {
             // An open bar shows what runs now: its icon and its restart line (at the next turn of the loop: the panel
             // is borrowed).
             if self.win.qwin.shown {
-                slint::Timer::single_shot(std::time::Duration::ZERO, || {
-                    with_ctl(Ctl::sync_picker);
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    with_win(win, Ctl::sync_picker);
                 });
             }
         }
@@ -794,8 +796,8 @@ impl Ctl {
             self.helper.turn_on = false;
             self.win.quick.session_ended();
             // A send dot that waits for that session fades (at the next turn of the loop: the panel is borrowed).
-            slint::Timer::single_shot(std::time::Duration::ZERO, || {
-                with_ctl(Ctl::quick_dot_turn_over);
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                with_win(win, Ctl::quick_dot_turn_over);
             });
         }
         // A tab waiting for its tool (PR 30): its cover goes once the tool drew (looked at hidden too, at the slow rate).
@@ -924,6 +926,7 @@ impl Ctl {
 
     /// A key on the panel's body. True when the panel took it.
     pub(crate) fn term_key(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+        let win = self.win_id;
         // The terminal's key (Ctrl+` unless the settings page set another) hides the panel from inside it too.
         if is_terminal_key(text, ctrl, shift, alt) {
             self.toggle_terminal();
@@ -958,8 +961,8 @@ impl Ctl {
                 // Nor is a send after it "Queued" behind a turn that no longer runs.
                 self.helper.turn_on = false;
                 // A send dot that waits for that turn fades (at the next turn of the loop: the panel is borrowed).
-                slint::Timer::single_shot(std::time::Duration::ZERO, || {
-                    crate::with_ctl(Ctl::quick_dot_turn_over);
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    crate::with_win(win, Ctl::quick_dot_turn_over);
                 });
             }
         }
@@ -1317,6 +1320,7 @@ impl Ctl {
     /// TouchArea and its kind, button and modifier wiring run (`term.slint`). (x, y) are device pixels from the
     /// body's corner.
     pub(crate) fn term_body_events(&mut self, events: Vec<crate::e2e::BodyEv>) {
+        let id = self.win_id;
         use crate::e2e::BodyEv;
         let Some((win, origin)) = self.body_at() else {
             return;
@@ -1360,7 +1364,7 @@ impl Ctl {
                 w.request_redraw();
             });
             // The state shows the reports (nothing else writes it after events that came from no command).
-            with_ctl(|c| c.write_state());
+            with_win(id, |c| c.write_state());
         });
     }
 
@@ -1389,6 +1393,7 @@ impl Ctl {
 
     /// The e2e: the pointer comes onto the close button (`on`), so its tooltip shows, or leaves the window.
     pub(crate) fn term_close_hover(&mut self, on: bool) {
+        let id = self.win_id;
         let Some((win, position)) = self.close_button_at() else {
             return;
         };
@@ -1402,7 +1407,7 @@ impl Ctl {
                 w.request_redraw();
             });
             // The state shows the hover (the detached window's bubble changes nothing else that writes it).
-            with_ctl(|c| c.write_state());
+            with_win(id, |c| c.write_state());
         });
     }
 
@@ -1512,26 +1517,26 @@ impl PanelWindow {
 }
 
 /// The docked panel's callbacks.
-pub fn wire_term(app: &AppWindow) {
-    app.on_content_moved(|| with_ctl(Ctl::layout_terminal));
-    app.on_terminal_clicked(|| {
-        with_ctl(|c| {
+pub fn wire_term(app: &AppWindow, win: WinId) {
+    app.on_content_moved(move || with_win(win, Ctl::layout_terminal));
+    app.on_terminal_clicked(move || {
+        with_win(win, |c| {
             c.hide_tip();
             c.toggle_terminal();
         })
     });
-    app.on_split_press(|x, y| with_ctl(move |c| c.split_press(x, y)));
-    app.on_split_drag(|x, y| with_ctl(move |c| c.split_drag(x, y)));
-    app.on_term_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
-    app.on_term_dock(|i| with_ctl(move |c| c.term_dock(i)));
-    app.on_term_menu_shown(|_| with_ctl(|c| c.write_state()));
-    app.on_term_hide(|| with_ctl(Ctl::toggle_terminal));
-    app.on_term_pointer(|k, b, x, y, m| with_ctl(move |c| c.term_pointer(k, b, x, y, m)));
-    app.on_term_wheel(|d, x, y, m| with_ctl(move |c| c.term_wheel(d, x, y, m)));
+    app.on_split_press(move |x, y| with_win(win, move |c| c.split_press(x, y)));
+    app.on_split_drag(move |x, y| with_win(win, move |c| c.split_drag(x, y)));
+    app.on_term_key(move |text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt, win));
+    app.on_term_dock(move |i| with_win(win, move |c| c.term_dock(i)));
+    app.on_term_menu_shown(move |_| with_win(win, |c| c.write_state()));
+    app.on_term_hide(move || with_win(win, Ctl::toggle_terminal));
+    app.on_term_pointer(move |k, b, x, y, m| with_win(win, move |c| c.term_pointer(k, b, x, y, m)));
+    app.on_term_wheel(move |d, x, y, m| with_win(win, move |c| c.term_wheel(d, x, y, m)));
     app.on_term_body_resized(|| {});
-    app.on_term_find_edited(|t| {
+    app.on_term_find_edited(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| c.term_find(&t, None))
+        with_win(win, move |c| c.term_find(&t, None))
     });
     app.on_term_find_step({
         let weak = app.as_weak();
@@ -1540,37 +1545,42 @@ pub fn wire_term(app: &AppWindow) {
                 .upgrade()
                 .map(|a| a.get_term_find_query().to_string())
                 .unwrap_or_default();
-            with_ctl(move |c| c.term_find(&q, Some(fwd)))
+            with_win(win, move |c| c.term_find(&q, Some(fwd)))
         }
     });
-    app.on_term_find_close(|| with_ctl(Ctl::term_find_close));
+    app.on_term_find_close(move || with_win(win, Ctl::term_find_close));
 }
 
 /// A key on a panel: answered at once (Slint asks whether it was taken), so the controller is borrowed here.
 /// While it is busy (an e2e command dispatching keys through the window) the key waits in [`PENDING`] behind it,
 /// in order, and counts as taken: every key on the terminal's body is the terminal's.
-fn term_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+fn term_key(text: &str, ctrl: bool, shift: bool, alt: bool, win: WinId) -> bool {
     // The terminal's key; Ctrl+` by its physical key (read now, while it is down): on a layout whose key left of 1
     // types another character it still hides the panel, as it opens it from the page.
     if is_terminal_key(text, ctrl, shift, alt) {
-        with_ctl(Ctl::toggle_terminal);
+        with_win(win, Ctl::toggle_terminal);
         return true;
     }
     let ctl = crate::CTL.with(|c| c.borrow().clone());
     let Some(ctl) = ctl else { return false };
     match ctl.try_borrow_mut() {
         Ok(mut c) => {
+            if !c.select(win) {
+                return false;
+            }
             c.drain_keys();
             c.term_key(text, ctrl, shift, alt)
         }
         Err(_) => {
             let first = PENDING.with(|q| {
                 let mut q = q.borrow_mut();
-                q.push_back((text.to_string(), ctrl, shift, alt));
-                q.len() == 1
+                // The first of its window's: that one asks for the drain.
+                let first = !q.iter().any(|k| k.0 == win);
+                q.push_back((win, text.to_string(), ctrl, shift, alt));
+                first
             });
             if first {
-                with_ctl(Ctl::drain_keys);
+                with_win(win, Ctl::drain_keys);
             }
             true
         }
@@ -1584,8 +1594,8 @@ fn is_terminal_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     })
 }
 
-/// A pending key: its text and Ctrl, Shift, Alt.
-type PendingKey = (String, bool, bool, bool);
+/// A pending key: its window, text and Ctrl, Shift, Alt.
+type PendingKey = (WinId, String, bool, bool, bool);
 
 thread_local! {
     /// Keys that came while the controller was busy, in the order they came.
@@ -1596,24 +1606,29 @@ thread_local! {
 impl Ctl {
     /// The keys that waited, in order.
     fn drain_keys(&mut self) {
-        while let Some((text, ctrl, shift, alt)) = PENDING.with(|q| q.borrow_mut().pop_front()) {
+        let win = self.win_id;
+        while let Some((_, text, ctrl, shift, alt)) = PENDING.with(|q| {
+            let mut q = q.borrow_mut();
+            let at = q.iter().position(|k| k.0 == win)?;
+            q.remove(at)
+        }) {
             self.term_key(&text, ctrl, shift, alt);
         }
     }
 }
 
 /// The detached window's callbacks: the same as the docked panel's, and its own close.
-fn wire_term_window(w: &TermWindow) {
-    w.on_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
-    w.on_dock(|i| with_ctl(move |c| c.term_dock(i)));
-    w.on_menu_shown(|_| with_ctl(|c| c.write_state()));
-    w.on_hide_panel(|| with_ctl(Ctl::toggle_terminal));
-    w.on_pointer(|k, b, x, y, m| with_ctl(move |c| c.term_pointer(k, b, x, y, m)));
-    w.on_wheel(|d, x, y, m| with_ctl(move |c| c.term_wheel(d, x, y, m)));
+fn wire_term_window(w: &TermWindow, win: WinId) {
+    w.on_key(move |text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt, win));
+    w.on_dock(move |i| with_win(win, move |c| c.term_dock(i)));
+    w.on_menu_shown(move |_| with_win(win, |c| c.write_state()));
+    w.on_hide_panel(move || with_win(win, Ctl::toggle_terminal));
+    w.on_pointer(move |k, b, x, y, m| with_win(win, move |c| c.term_pointer(k, b, x, y, m)));
+    w.on_wheel(move |d, x, y, m| with_win(win, move |c| c.term_wheel(d, x, y, m)));
     w.on_body_resized(|| {});
-    w.on_find_edited(|t| {
+    w.on_find_edited(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| c.term_find(&t, None))
+        with_win(win, move |c| c.term_find(&t, None))
     });
     w.on_find_step({
         let weak = w.as_weak();
@@ -1622,12 +1637,12 @@ fn wire_term_window(w: &TermWindow) {
                 .upgrade()
                 .map(|w| w.get_find_query().to_string())
                 .unwrap_or_default();
-            with_ctl(move |c| c.term_find(&q, Some(fwd)))
+            with_win(win, move |c| c.term_find(&q, Some(fwd)))
         }
     });
-    w.on_find_close(|| with_ctl(Ctl::term_find_close));
-    w.window().on_close_requested(|| {
-        with_ctl(Ctl::term_window_closed);
+    w.on_find_close(move || with_win(win, Ctl::term_find_close));
+    w.window().on_close_requested(move || {
+        with_win(win, Ctl::term_window_closed);
         slint::CloseRequestResponse::HideWindow
     });
 }

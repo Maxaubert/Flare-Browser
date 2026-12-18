@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::crash;
 use crate::omni_window::{fade, progress};
 use crate::term_glue::hwnd_of_window;
-use crate::{CrashDot, CrashWindow, Ctl, with_ctl};
+use crate::{CrashDot, CrashWindow, Ctl, shell::WinId, with_win};
 
 /// The fade in and the fade out (both under `Motion.d`'s 150 ms cap).
 pub const IN_FOR: Duration = Duration::from_millis(120);
@@ -108,17 +108,17 @@ impl CrashWin {
     }
 }
 
-fn wire(w: &CrashWindow) {
-    w.on_restore(|| with_ctl(Ctl::crash_restore));
-    w.on_fresh(|| with_ctl(Ctl::crash_fresh));
+fn wire(w: &CrashWindow, win: WinId) {
+    w.on_restore(move || with_win(win, Ctl::crash_restore));
+    w.on_fresh(move || with_win(win, Ctl::crash_fresh));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         match ev {
-            WindowEvent::RedrawRequested => with_ctl(Ctl::crash_win_redraw_asked),
+            WindowEvent::RedrawRequested => with_win(win, Ctl::crash_win_redraw_asked),
             WindowEvent::ScaleFactorChanged { .. } => {
-                slint::Timer::single_shot(Duration::ZERO, || {
-                    with_ctl(|c| {
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    with_win(win, |c| {
                         c.win.cwin.size = None;
                         c.win.cwin.at = None;
                         c.win.cwin.rgn = None;
@@ -185,7 +185,7 @@ impl Ctl {
                 return false;
             }
         };
-        wire(&w);
+        wire(&w, self.win_id);
         if let Some(app) = self.win.app.upgrade() {
             crate::look::join(&w, &app);
         }
@@ -252,6 +252,7 @@ impl Ctl {
 
     /// Opens the card: its place, its first frame, then its fade in.
     fn begin_crash_win(&mut self) {
+        let win = self.win_id;
         let Some(app) = self.win.app.upgrade() else {
             return;
         };
@@ -278,8 +279,8 @@ impl Ctl {
             self.win
                 .cwin
                 .timer
-                .start(slint::TimerMode::Repeated, STEP, || {
-                    with_ctl(Ctl::crash_win_step)
+                .start(slint::TimerMode::Repeated, STEP, move || {
+                    with_win(win, Ctl::crash_win_step)
                 });
         }
     }
@@ -365,13 +366,14 @@ impl Ctl {
     }
 
     fn crash_win_redraw_asked(&mut self) {
+        let win = self.win_id;
         if !self.win.cwin.shown || self.win.cwin.redraw_due || self.win.cwin.motion != Motion::Still
         {
             return;
         }
         self.win.cwin.redraw_due = true;
-        slint::Timer::single_shot(Duration::ZERO, || {
-            with_ctl(|c| {
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_win(win, |c| {
                 if c.win.cwin.shown {
                     c.present_crash_win();
                 }
@@ -421,6 +423,7 @@ impl Ctl {
 
     /// The card leaves by its fade (at once without motion).
     fn crash_win_out(&mut self) {
+        let win = self.win_id;
         if self.win.cwin.going_out() || !self.win.cwin.shown {
             return;
         }
@@ -440,8 +443,8 @@ impl Ctl {
         self.win
             .cwin
             .timer
-            .start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::crash_win_step)
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::crash_win_step)
             });
         self.crash_win_step();
     }

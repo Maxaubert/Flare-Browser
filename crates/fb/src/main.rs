@@ -641,6 +641,10 @@ fn set_rows<T: Clone + PartialEq + 'static>(
 
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
+        // An event of a tab is handled in the window that has the tab.
+        if let Some(win) = e.tab().and_then(|t| self.shell.window_of(t)) {
+            self.select(win);
+        }
         // A chord from the page ends a tooltip, as a key in the window does.
         if matches!(e, WebEvent::Key { .. }) {
             self.hide_tip();
@@ -883,7 +887,7 @@ impl Ctl {
                 if !there || e2e {
                     let note = format!("{what} {}", path.to_string_lossy());
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| {
+                        with_app(move |c| {
                             if there {
                                 c.launched.push(note);
                             } else {
@@ -1159,6 +1163,7 @@ impl Ctl {
 
     /// An extension's button, at its box in the window (logical pixels): its popup opens under it.
     fn ext_action(&mut self, index: usize, x: f32, y: f32, w: f32, h: f32) {
+        let win = self.win_id;
         self.hide_tip();
         let scale = self
             .win
@@ -1186,7 +1191,7 @@ impl Ctl {
                 order()
             );
             slint::Timer::single_shot(Duration::from_millis(600), move || {
-                with_ctl(move |c| {
+                with_win(win, move |c| {
                     let state = if c.shell.ext_popup_open() {
                         "open"
                     } else {
@@ -1263,6 +1268,7 @@ impl Ctl {
     /// The glow's frames run while it shows (PR 25): started by a turn or a request, stopped by the frame that finds
     /// it gone.
     pub(crate) fn glow_kick(&mut self) {
+        let win = self.win_id;
         if self.win.glow_timer.running() || !self.helper.glow.visible() {
             return;
         }
@@ -1271,7 +1277,7 @@ impl Ctl {
         self.win.glow_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
-            || with_ctl(Ctl::glow_frame),
+            move || with_win(win, Ctl::glow_frame),
         );
         self.write_state();
     }
@@ -1405,7 +1411,7 @@ impl Ctl {
                     read,
                     Box::new(move |answer| {
                         let _ = slint::invoke_from_event_loop(move || {
-                            with_ctl(move |c| {
+                            with_app(move |c| {
                                 if c.shell.on_store(token, answer) {
                                     c.sync();
                                 }
@@ -1640,11 +1646,12 @@ impl Ctl {
     /// ([`still_cover::Cover::look`]): then, or after [`still_cover::COVER_MAX`], the cover goes. Until then the
     /// page area is drawn again each tick, as a frame drawn before the view was really gone may have been lost.
     fn watch_cover(&mut self) {
+        let win = self.win_id;
         self.win.cover_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
-            || {
-                with_ctl(|c| {
+            move || {
+                with_win(win, |c| {
                     let hwnd = c.win.hwnd;
                     let Some(cover) = &mut c.win.cover else {
                         c.win.cover_timer.stop();
@@ -1888,7 +1895,7 @@ impl Ctl {
             }
         }
         if self.shell.take_reveal_request() {
-            reveal_after_draw(&app);
+            reveal_after_draw(&app, self.win_id);
         }
         if self.shell.take_uncovered_hide() {
             // The view hid by the shell's time-out, with no cover: the page area is drawn again as after any hide.
@@ -2047,10 +2054,11 @@ impl Ctl {
     }
 
     fn start_tab_slide_timer(&mut self) {
+        let win = self.win_id;
         self.win.tab_slide_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(SLIDE_STEP_MS),
-            || with_ctl(Ctl::on_tab_slide_frame),
+            move || with_win(win, Ctl::on_tab_slide_frame),
         );
     }
 
@@ -2197,20 +2205,13 @@ impl Ctl {
         if self.win.tab_timer.running() {
             return;
         }
+        let win = self.win_id;
         self.win.tab_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(SLIDE_STEP_MS),
-            || {
-                if step_tabs() {
-                    CTL.with(|c| {
-                        if let Some(app) = c
-                            .borrow()
-                            .as_ref()
-                            .and_then(|c| c.try_borrow().ok().and_then(|c| c.win.app.upgrade()))
-                        {
-                            ask_frame(&app);
-                        }
-                    });
+            move || {
+                if step_tabs(win) {
+                    ask_frame_of(win);
                 }
             },
         );
@@ -2317,20 +2318,13 @@ impl Ctl {
         if self.win.slide_timer.running() {
             return;
         }
+        let win = self.win_id;
         self.win.slide_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(SLIDE_STEP_MS),
-            || {
-                if step_slide(true) {
-                    CTL.with(|c| {
-                        if let Some(app) = c
-                            .borrow()
-                            .as_ref()
-                            .and_then(|c| c.try_borrow().ok().and_then(|c| c.win.app.upgrade()))
-                        {
-                            ask_frame(&app);
-                        }
-                    });
+            move || {
+                if step_slide(win, true) {
+                    ask_frame_of(win);
                 }
             },
         );
@@ -2707,6 +2701,7 @@ impl Ctl {
     /// A tooltip is asked for (`text` empty: the pointer left). It shows after a short rest, in its own window above
     /// the page (PR 23): the page is never hidden or stilled for a tooltip.
     fn tip(&mut self, text: String, b: (f32, f32, f32, f32)) {
+        let win = self.win_id;
         if text.is_empty() {
             self.hide_tip();
             return;
@@ -2714,8 +2709,8 @@ impl Ctl {
         self.win.tip_want = Some((text, b.0, b.1, b.2, b.3));
         self.win
             .tip_timer
-            .start(slint::TimerMode::SingleShot, TIP_WAIT, || {
-                with_ctl(Ctl::show_tip)
+            .start(slint::TimerMode::SingleShot, TIP_WAIT, move || {
+                with_win(win, Ctl::show_tip)
             });
     }
 
@@ -2912,17 +2907,27 @@ thread_local! {
     static CTL: RefCell<Option<Rc<RefCell<Ctl>>>> = const { RefCell::new(None) };
 }
 
-/// Runs `f` on the controller (on the UI thread). A call that arrives while it is busy (a COM call
-/// that pumped messages) is queued again behind the current one.
-fn with_ctl(f: impl FnOnce(&mut Ctl) + 'static) {
+/// Runs `f` on the controller (on the UI thread), for what belongs to the app: an answer of a worker or the engine.
+/// It acts on the window selected then. A call that arrives while it is busy (a COM call that pumped messages) is
+/// queued again behind the current one.
+fn with_app(f: impl FnOnce(&mut Ctl) + 'static) {
     let ctl = CTL.with(|c| c.borrow().clone());
     let Some(ctl) = ctl else { return };
     match ctl.try_borrow_mut() {
         Ok(mut c) => f(&mut c),
         Err(_) => {
-            slint::Timer::single_shot(Duration::ZERO, move || with_ctl(f));
+            slint::Timer::single_shot(Duration::ZERO, move || with_app(f));
         }
     }
+}
+
+/// [`with_app`] on the window `win`: it is selected first. A late call of a window that is gone does nothing.
+fn with_win(win: WinId, f: impl FnOnce(&mut Ctl) + 'static) {
+    with_app(move |c| {
+        if c.select(win) {
+            f(c);
+        }
+    });
 }
 
 /// A sync owed for events that only move a count: many of them ask, one sync pays.
@@ -2952,7 +2957,7 @@ const SYNC_SOON: Duration = Duration::from_millis(50);
 fn sync_soon() {
     if SYNC_OWED.ask() {
         slint::Timer::single_shot(SYNC_SOON, || {
-            with_ctl(|c| {
+            with_app(|c| {
                 if SYNC_OWED.take() {
                     c.sync();
                 }
@@ -2964,25 +2969,30 @@ fn sync_soon() {
 /// The slide's fallback step when no frame comes (Flare's `SLIDE_STEP_MS`).
 const SLIDE_STEP_MS: u64 = 16;
 
+/// Runs `f` on the window `win` at once, for a caller that needs the answer. None: the controller is busy, gone or
+/// has no such window.
+fn win_now<R>(win: WinId, f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
+    let ctl = CTL.with(|c| c.borrow().clone())?;
+    let mut c = ctl.try_borrow_mut().ok()?;
+    c.select(win).then(|| f(&mut c))
+}
+
 /// A frame begins (or the fallback timer ticks): the sidebar's slide takes its place. True while it owes more
 /// frames. A busy controller skips this one; the next frame or tick steps it.
-fn step_slide(tick: bool) -> bool {
-    CTL.with(|c| {
-        c.borrow()
-            .as_ref()
-            .and_then(|c| c.try_borrow_mut().ok().map(|mut c| c.on_frame(tick)))
-            .unwrap_or(false)
-    })
+fn step_slide(win: WinId, tick: bool) -> bool {
+    win_now(win, |c| c.on_frame(tick)).unwrap_or(false)
 }
 
 /// A frame begins (or the timer ticks): the tab rows' motion takes its place. True while it owes more frames.
-fn step_tabs() -> bool {
-    CTL.with(|c| {
-        c.borrow()
-            .as_ref()
-            .and_then(|c| c.try_borrow_mut().ok().map(|mut c| c.on_tab_frame()))
-            .unwrap_or(false)
-    })
+fn step_tabs(win: WinId) -> bool {
+    win_now(win, Ctl::on_tab_frame).unwrap_or(false)
+}
+
+/// Asks for a frame of the window `win` ([`ask_frame`]).
+fn ask_frame_of(win: WinId) {
+    if let Some(app) = win_now(win, |c| c.win.app.upgrade()).flatten() {
+        ask_frame(&app);
+    }
 }
 
 /// Wall clock, ms since 1970 (the e2e's recorder uses the same clock).
@@ -3017,10 +3027,10 @@ fn repaint_page_area(app: &AppWindow) {
 const REVEAL_AFTER_MS: u64 = 40;
 
 /// Draws the window now, then shows the view that waits for it ([`shell::Shell::reveal`]).
-fn reveal_after_draw(app: &AppWindow) {
+fn reveal_after_draw(app: &AppWindow, win: WinId) {
     ask_frame(app);
-    slint::Timer::single_shot(Duration::from_millis(REVEAL_AFTER_MS), || {
-        with_ctl(|c| {
+    slint::Timer::single_shot(Duration::from_millis(REVEAL_AFTER_MS), move || {
+        with_win(win, |c| {
             c.shell.reveal();
             c.sync();
         });

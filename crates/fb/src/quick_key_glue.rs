@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use fb_tabs::keymap::{self, Key};
 use fb_win::front_key::{self, Combo, Op, Plan};
 
-use crate::{AppWindow, Ctl, quick_prefs, with_ctl};
+use crate::{AppWindow, Ctl, quick_prefs, with_app};
 
 /// The settings page's part for the key, and the key registered with Windows.
 pub struct QuickKeyUi {
@@ -73,7 +73,7 @@ fn combo_of(k: &Key) -> Combo {
 /// controller's, which then holds it).
 fn on_front_event(e: front_key::Event) {
     let _ = slint::invoke_from_event_loop(move || {
-        with_ctl(move |c| match e {
+        with_app(move |c| match e {
             front_key::Event::Pressed => c.quick_key_pressed(),
             front_key::Event::Active(active) => {
                 if !active {

@@ -328,7 +328,7 @@ impl Ctl {
         self.theme
             .save_timer
             .start(slint::TimerMode::SingleShot, SAVE_AFTER, || {
-                crate::with_ctl(|c| {
+                crate::with_app(|c| {
                     let file = c.theme.settings_file.clone();
                     let v = f64::from(c.theme.custom.strength);
                     settings_writer::later(

@@ -147,6 +147,7 @@ impl Switcher {
 impl Ctl {
     /// Each turn of the main tick: the window made ahead; the bar shows while a walk is under way and goes with it.
     pub(crate) fn switcher_tick(&mut self) {
+        let win = self.win_id;
         if self.e2e {
             return;
         }
@@ -166,8 +167,8 @@ impl Ctl {
             self.win
                 .sw
                 .due_timer
-                .start(slint::TimerMode::SingleShot, SHOW_AFTER, || {
-                    crate::with_ctl(Ctl::switcher_tick)
+                .start(slint::TimerMode::SingleShot, SHOW_AFTER, move || {
+                    crate::with_win(win, Ctl::switcher_tick)
                 });
         }
         let due = self

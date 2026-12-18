@@ -32,7 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::term_glue::hwnd_of_window;
-use crate::{Ctl, OmniWindow, shell, with_ctl};
+use crate::{Ctl, OmniWindow, shell, shell::WinId, with_app, with_win};
 
 /// The entrance and the exit.
 pub const IN_FOR: Duration = Duration::from_millis(200);
@@ -226,7 +226,7 @@ impl OmniWin {
 /// UI thread a moment later.
 pub fn dim_clicked() {
     let _ = slint::invoke_from_event_loop(|| {
-        with_ctl(|c| {
+        with_app(|c| {
             if c.shell.omni() == shell::Omni::Open {
                 c.omni_close_outside();
             } else {
@@ -236,48 +236,48 @@ pub fn dim_clicked() {
     });
 }
 
-fn wire(w: &OmniWindow) {
-    w.on_submit(|text| {
+fn wire(w: &OmniWindow, win: WinId) {
+    w.on_submit(move |text| {
         let text = text.to_string();
-        with_ctl(move |c| c.omni_submit(&text))
+        with_win(win, move |c| c.omni_submit(&text))
     });
-    w.on_escape(|| with_ctl(Ctl::omni_close_outside));
-    w.on_typed(|t| {
+    w.on_escape(move || with_win(win, Ctl::omni_close_outside));
+    w.on_typed(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| {
+        with_win(win, move |c| {
             if let Some(app) = c.win.app.upgrade() {
                 app.invoke_typed(t.as_str().into());
             }
         })
     });
-    w.on_move(|d| {
-        with_ctl(move |c| {
+    w.on_move(move |d| {
+        with_win(win, move |c| {
             if let Some(app) = c.win.app.upgrade() {
                 app.invoke_suggest_move(d);
             }
         })
     });
-    w.on_picked(|i| {
-        with_ctl(move |c| {
+    w.on_picked(move |i| {
+        with_win(win, move |c| {
             if let Some(app) = c.win.app.upgrade() {
                 app.invoke_omni_picked(i);
             }
         })
     });
-    w.on_blurred(|| with_ctl(Ctl::omni_blurred));
-    w.on_chord(|text, ctrl, shift, alt, repeat| {
-        crate::window_chord(&text, ctrl, shift, alt, repeat)
+    w.on_blurred(move || with_win(win, Ctl::omni_blurred));
+    w.on_chord(move |text, ctrl, shift, alt, repeat| {
+        crate::window_chord(&text, ctrl, shift, alt, repeat, win)
     });
-    w.on_box_changed(|_| with_ctl(Ctl::place_omni_window));
+    w.on_box_changed(move |_| with_win(win, Ctl::place_omni_window));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         match ev {
-            WindowEvent::RedrawRequested => with_ctl(Ctl::omni_redraw_asked),
+            WindowEvent::RedrawRequested => with_win(win, Ctl::omni_redraw_asked),
             WindowEvent::ScaleFactorChanged { .. } => {
                 // After Slint took the new scale (this runs again at the loop's next turn).
-                slint::Timer::single_shot(Duration::ZERO, || {
-                    with_ctl(|c| {
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    with_win(win, |c| {
                         c.win.owin.size = (0.0, 0.0);
                         c.win.owin.at = None;
                         c.win.owin.rgn = None;
@@ -341,7 +341,7 @@ impl Ctl {
                 return false;
             }
         };
-        wire(&w);
+        wire(&w, self.win_id);
         if let Some(app) = self.win.app.upgrade() {
             crate::look::join(&w, &app);
         }
@@ -427,6 +427,7 @@ impl Ctl {
 
     /// The open's motion and first frame, once the window has its handle.
     fn begin_omni_open(&mut self) {
+        let win = self.win_id;
         self.win.owin.pending = false;
         let Some(app) = self.win.app.upgrade() else {
             return;
@@ -448,8 +449,8 @@ impl Ctl {
             self.win
                 .owin
                 .timer
-                .start(slint::TimerMode::Repeated, STEP, || {
-                    with_ctl(Ctl::omni_step)
+                .start(slint::TimerMode::Repeated, STEP, move || {
+                    with_win(win, Ctl::omni_step)
                 });
         }
         self.omni_window_keys();
@@ -600,13 +601,14 @@ impl Ctl {
 
     /// The window asked to be drawn (its caret, its text, a new list): its picture goes on the screen at the next turn.
     pub(crate) fn omni_redraw_asked(&mut self) {
+        let win = self.win_id;
         if !self.win.owin.shown || self.win.owin.redraw_due || self.win.owin.motion != Motion::Still
         {
             return;
         }
         self.win.owin.redraw_due = true;
-        slint::Timer::single_shot(Duration::ZERO, || {
-            with_ctl(|c| {
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_win(win, |c| {
                 if c.win.owin.shown {
                     c.present_omni();
                 }
@@ -688,6 +690,7 @@ impl Ctl {
     /// The bar was closed (`Shell::close_omni`): it leaves by its motion, then the page takes the keys
     /// ([`Ctl::omni_window_gone`]); with no motion (or not shown) at once.
     fn omni_window_out(&mut self) {
+        let win = self.win_id;
         if self.win.owin.going_out() {
             return;
         }
@@ -710,8 +713,8 @@ impl Ctl {
         self.win
             .owin
             .timer
-            .start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::omni_step)
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::omni_step)
             });
         self.omni_step();
     }

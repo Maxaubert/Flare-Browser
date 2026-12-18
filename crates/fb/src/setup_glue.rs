@@ -15,7 +15,7 @@ use crate::ambient;
 use crate::newtab_art::Palette;
 use crate::settings_file::Settings;
 use crate::settings_writer;
-use crate::{AppWindow, Ctl, Motion, with_ctl};
+use crate::{AppWindow, Ctl, Motion, shell::WinId, with_win};
 
 /// The `settings.json` key: true once the setup was finished or skipped.
 pub const DONE_KEY: &str = "setup_done";
@@ -115,7 +115,7 @@ pub fn art_size(w: u32, h: u32) -> Option<(u32, u32)> {
 
 /// The thread that draws: it keeps its buffers, takes the newest request and hands the picture over through the
 /// event loop.
-fn spawn_worker() -> Option<std::sync::mpsc::Sender<Req>> {
+fn spawn_worker(win: WinId) -> Option<std::sync::mpsc::Sender<Req>> {
     let (tx, rx) = std::sync::mpsc::channel::<Req>();
     std::thread::Builder::new()
         .name("fb-setup-art".into())
@@ -128,7 +128,7 @@ fn spawn_worker() -> Option<std::sync::mpsc::Sender<Req>> {
                 let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(req.w, req.h);
                 let ok = mesh.draw(req.w, req.h, req.t_ms, &req.pal, buf.make_mut_bytes());
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.setup_art_made(&req, ok.then_some(buf)));
+                    with_win(win, move |c| c.setup_art_made(&req, ok.then_some(buf)));
                 });
             }
         })
@@ -153,6 +153,7 @@ impl Ctl {
     /// slow); when it shuts the timer stops and the screen keeps one still frame. A slow watch timer (no repaints)
     /// opens the gate again when a minimised window comes back.
     pub(crate) fn show_setup_art(&mut self, app: &AppWindow, on: bool) {
+        let win = self.win_id;
         if !on || self.win.setup_art.e2e {
             self.win.setup_art.timer.stop();
             self.win.setup_art.watch.stop();
@@ -164,7 +165,7 @@ impl Ctl {
             self.win.setup_art.watch.start(
                 slint::TimerMode::Repeated,
                 std::time::Duration::from_millis(WATCH_MS),
-                || with_ctl(Ctl::setup_art_watch),
+                move || with_win(win, Ctl::setup_art_watch),
             );
         }
         if gate.runs() {
@@ -188,6 +189,7 @@ impl Ctl {
 
     /// (Re)starts the frame timer at `gap` ms when it is not running at that pace.
     fn set_art_timer(&mut self, gap: u64) {
+        let win = self.win_id;
         let want = std::time::Duration::from_millis(gap);
         if self.win.setup_art.timer.running() && self.win.setup_art.timer.interval() == want {
             return;
@@ -195,8 +197,8 @@ impl Ctl {
         self.win
             .setup_art
             .timer
-            .start(slint::TimerMode::Repeated, want, || {
-                with_ctl(Ctl::setup_art_tick)
+            .start(slint::TimerMode::Repeated, want, move || {
+                with_win(win, Ctl::setup_art_tick)
             });
     }
 
@@ -214,7 +216,7 @@ impl Ctl {
             return;
         }
         if self.win.setup_art.tx.is_none() {
-            self.win.setup_art.tx = spawn_worker();
+            self.win.setup_art.tx = spawn_worker(self.win_id);
         }
         let t_ms = if still {
             ambient::STILL_T_MS

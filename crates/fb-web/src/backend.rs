@@ -400,6 +400,50 @@ pub enum WebEvent {
     },
 }
 
+impl WebEvent {
+    /// The tab the event is of (an overlay view's: the tab that owns it); None for an event of the app's.
+    pub fn tab(&self) -> Option<&str> {
+        match self {
+            WebEvent::Ready { tab, .. }
+            | WebEvent::Failed { tab, .. }
+            | WebEvent::Loading { tab, .. }
+            | WebEvent::Loaded { tab, .. }
+            | WebEvent::Url { tab, .. }
+            | WebEvent::SameDocument { tab, .. }
+            | WebEvent::Download { tab, .. }
+            | WebEvent::Permission { tab, .. }
+            | WebEvent::Found { tab, .. }
+            | WebEvent::Title { tab, .. }
+            | WebEvent::History { tab, .. }
+            | WebEvent::NewTab { tab, .. }
+            | WebEvent::Favicon { tab, .. }
+            | WebEvent::Refused { tab, .. }
+            | WebEvent::AppLink { tab, .. }
+            | WebEvent::Still { tab, .. }
+            | WebEvent::Blocked { tab, .. }
+            | WebEvent::Key { tab, .. }
+            | WebEvent::Focus { tab, .. }
+            | WebEvent::FullScreen { tab, .. }
+            | WebEvent::Suspended { tab, .. }
+            | WebEvent::Resumed { tab, .. }
+            | WebEvent::Audio { tab, .. }
+            | WebEvent::Gone { tab, .. }
+            | WebEvent::Bridge { tab, .. }
+            | WebEvent::Cdp { tab, .. }
+            | WebEvent::ContentSize { tab, .. }
+            | WebEvent::Note { tab, .. } => Some(tab),
+            WebEvent::View { slot, .. } => Some(&slot.owner),
+            WebEvent::Pump
+            | WebEvent::Runtime(_)
+            | WebEvent::DownloadProgress { .. }
+            | WebEvent::Script { .. }
+            | WebEvent::Extension { .. }
+            | WebEvent::Extensions(_)
+            | WebEvent::ExtensionChanged { .. } => None,
+        }
+    }
+}
+
 /// The event of the view in `slot`: as it is for a tab's page, wrapped in `WebEvent::View` for any other slot.
 pub fn addressed(slot: &Slot, event: WebEvent) -> WebEvent {
     if slot.is_page() {

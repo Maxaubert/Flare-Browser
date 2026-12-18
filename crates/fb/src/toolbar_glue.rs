@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use crate::foot_dock::Item;
 use crate::toolbar::{self, MenuAct, Tool};
-use crate::{AppWindow, Ctl, ToolbarItem, set_rows, with_ctl};
+use crate::{AppWindow, Ctl, ToolbarItem, set_rows, shell::WinId, with_win};
 
 /// The menu's width in `menus.slint` (`ListMenu`), to put its right end under a button at the window's right.
 const MENU_W: f32 = 208.0;
@@ -217,9 +217,11 @@ impl Ctl {
 }
 
 /// The toolbar's callbacks.
-pub fn wire_toolbar(app: &AppWindow) {
-    app.on_tool_menu(|i, x, y, w, h| with_ctl(move |c| c.open_tool_menu(i, x, y, w, h)));
-    app.on_tool_menu_picked(|i| with_ctl(move |c| c.tool_menu_picked(crate::row_index(i))));
-    app.on_tool_menu_dismissed(|| with_ctl(Ctl::tool_menu_dismissed));
-    app.on_toolbar_toggled(|i| with_ctl(move |c| c.toolbar_toggled(crate::row_index(i))));
+pub fn wire_toolbar(app: &AppWindow, win: WinId) {
+    app.on_tool_menu(move |i, x, y, w, h| with_win(win, move |c| c.open_tool_menu(i, x, y, w, h)));
+    app.on_tool_menu_picked(move |i| {
+        with_win(win, move |c| c.tool_menu_picked(crate::row_index(i)))
+    });
+    app.on_tool_menu_dismissed(move || with_win(win, Ctl::tool_menu_dismissed));
+    app.on_toolbar_toggled(move |i| with_win(win, move |c| c.toolbar_toggled(crate::row_index(i))));
 }

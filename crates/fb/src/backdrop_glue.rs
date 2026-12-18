@@ -16,7 +16,7 @@ use std::time::Duration;
 use crate::backdrop_prefs::{self, Backdrop, BackdropPrefs};
 use crate::settings_writer;
 use crate::still_cover::{self, Picture, Ready};
-use crate::{AppWindow, Ctl, shell, with_ctl};
+use crate::{AppWindow, Ctl, shell, with_win};
 
 /// The longest the view waits for the blurred still before it hides anyway (the sharp still is then drawn until
 /// the blur comes). A 4K still blurs in well under this in a release build.
@@ -138,16 +138,17 @@ impl Ctl {
 
     /// Starts the blur of the still `generation` unless it is made or running.
     pub(crate) fn start_blur(&mut self, generation: u64, src: StillSrc) {
+        let win = self.win_id;
         if self.win.backdrop.blurred(generation).is_some() || self.win.backdrop.waiting(generation)
         {
             return;
         }
-        let started = crate::still_blur::spawn(generation, src, |g, img| {
+        let started = crate::still_blur::spawn(generation, src, move |g, img| {
             // Still on the blur's thread: the cover's pixels are made here too.
             let ready = img.and_then(Ready::of);
             // Back on the UI thread; a still that went since is dropped there.
             let posted = slint::invoke_from_event_loop(move || {
-                with_ctl(move |c| c.still_blurred(g, ready));
+                with_win(win, move |c| c.still_blurred(g, ready));
             });
             if let Err(e) = posted {
                 log::warn!("the still's blur: {e}");
@@ -176,12 +177,13 @@ impl Ctl {
 
     /// Starts the decode of the sharp still `generation` on a thread of its own, unless one runs.
     pub(crate) fn start_decode(&mut self, generation: u64, src: StillSrc) {
+        let win = self.win_id;
         if self.win.backdrop.decoding(generation) {
             return;
         }
-        let started = still_cover::spawn_decode(generation, src, |g, ready| {
+        let started = still_cover::spawn_decode(generation, src, move |g, ready| {
             let posted = slint::invoke_from_event_loop(move || {
-                with_ctl(move |c| c.still_decoded(g, ready));
+                with_win(win, move |c| c.still_decoded(g, ready));
             });
             if let Err(e) = posted {
                 log::warn!("the still: {e}");

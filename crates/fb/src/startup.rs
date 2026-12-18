@@ -34,14 +34,19 @@ pub(crate) fn run(
         .on_hit(|text, query| settings_find::hit(&text, &query));
     look::start(&app, &theme_glue::ThemeUi::new(profile, e2e).look());
     let placed = place_window(&app, profile, e2e);
-    wire_winit_events(&app, placed.clone().filter(|w| !w.maximised), e2e);
+    wire_winit_events(
+        &app,
+        placed.clone().filter(|w| !w.maximised),
+        e2e,
+        MAIN_WINDOW,
+    );
     app.show()
         .map_err(|e| format!("the window could not show: {e}"))?;
     // Maximised once it exists (never under --e2e: that would show and activate the parked window).
     if !e2e && placed.is_some_and(|w| w.maximised) {
         app.window().set_maximized(true);
     }
-    wire_window(&app);
+    wire_window(&app, MAIN_WINDOW);
 
     // winit makes the native window once the event loop runs: the rest starts when it exists (looked
     // for every 10 ms, for up to 10 s).
@@ -172,7 +177,7 @@ fn start_extensions(
         });
     let worker = ext_worker::ExtWorker::start(root, store, |done| {
         let _ = slint::invoke_from_event_loop(move || {
-            with_ctl(move |c| {
+            with_app(move |c| {
                 let acts = c.shell.ext_done(done);
                 c.apply(acts);
             })
@@ -221,7 +226,7 @@ fn adblock_config(args: &Args, profile: &Path) -> (fb_adblock::Config, Vec<Strin
 fn start_adblock(config: fb_adblock::Config) -> Option<fb_adblock::Worker> {
     let started = fb_adblock::worker::start(config, |u| {
         let _ = slint::invoke_from_event_loop(move || {
-            with_ctl(move |c| {
+            with_app(move |c| {
                 c.shell.adblock_update(u);
                 c.sync();
             })
@@ -296,7 +301,7 @@ fn start(
 
     // The engine's events are queued to the UI thread; they never run inside a WebView2 callback.
     let sink: Sink = Arc::new(|e: WebEvent| {
-        let _ = slint::invoke_from_event_loop(move || with_ctl(move |c| c.on_event(e)));
+        let _ = slint::invoke_from_event_loop(move || with_app(move |c| c.on_event(e)));
     });
     // Downloads go to the person's Downloads folder; a test's only ever to its own profile (never a fallback).
     let downloads_folder = downloads::downloads_folder_for(e2e, profile, paths::downloads_folder);
@@ -581,7 +586,9 @@ fn start(
 
     // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
     // so the window and the page come first.
-    slint::Timer::single_shot(PRESTART_AFTER, || with_ctl(Ctl::prestart_terminal));
+    slint::Timer::single_shot(PRESTART_AFTER, || {
+        with_win(MAIN_WINDOW, Ctl::prestart_terminal)
+    });
     let timers = start_timers(app, e2e);
     let server = serve_hand_off(instance);
     Ok(Live {
@@ -667,7 +674,7 @@ fn serve_hand_off(
     let server = single_instance::serve(instance, |h: Handoff| {
         let a = Args::parse(h.args.into_iter().skip(1));
         let url = a.url.as_deref().and_then(args::given_url);
-        let _ = slint::invoke_from_event_loop(move || with_ctl(move |c| c.handed_off(url)));
+        let _ = slint::invoke_from_event_loop(move || with_app(move |c| c.handed_off(url)));
     });
     match server {
         Ok(s) => Some(s),
@@ -697,12 +704,12 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 if *last.borrow() != now {
                     *last.borrow_mut() = now;
                     // A moved window closes its popup: the frame goes at once with it.
-                    with_ctl(|c| {
+                    with_app(|c| {
                         c.shell.parent_moved();
                         c.sync();
                     });
                 }
-                with_ctl(Ctl::observe_window);
+                with_app(Ctl::observe_window);
             },
         );
     }
@@ -710,7 +717,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
     // "Switch with the sun": looked at once a minute whether the sun has set or risen (a no-op unless the switch is on).
     let sun = slint::Timer::default();
     sun.start(slint::TimerMode::Repeated, Duration::from_secs(60), || {
-        with_ctl(|c| c.sun_tick())
+        with_app(|c| c.sun_tick())
     });
     timers.push(sun);
     // The still of a page under a menu may never come (a hung page), nor the engine's answer for an
@@ -720,7 +727,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
         slint::TimerMode::Repeated,
         Duration::from_millis(50),
         move || {
-            with_ctl(move |c| {
+            with_app(move |c| {
                 // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
                 c.helper_tick();
                 // The corner card: its place, its time, a click on the page.
@@ -770,7 +777,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
             slint::TimerMode::Repeated,
             Duration::from_millis(50),
             || {
-                with_ctl(|c| {
+                with_app(|c| {
                     if c.hook.as_ref().is_some_and(e2e::Hook::quit_asked) {
                         log::info!("e2e: quit asked");
                         c.shut_down();

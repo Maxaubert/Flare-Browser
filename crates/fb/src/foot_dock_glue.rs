@@ -9,7 +9,7 @@ use slint::Model;
 
 use crate::foot_dock::{self, DockList, Item};
 use crate::toolbar::{self, MenuAct, Tool};
-use crate::{AppWindow, Ctl, DockTile, set_rows};
+use crate::{AppWindow, Ctl, DockTile, set_rows, shell::WinId};
 
 /// The menu's width in `menus.slint` (`ListMenu`).
 const MENU_W: f32 = 208.0;
@@ -199,7 +199,9 @@ impl Ctl {
 }
 
 /// The dock's callbacks.
-pub fn wire_dock(app: &AppWindow) {
-    app.on_dock_menu(|k, x, y, w, h| crate::with_ctl(move |c| c.open_dock_menu(k, x, y, w, h)));
-    app.on_dock_reorder(|k, to| crate::with_ctl(move |c| c.dock_reorder(k, to)));
+pub fn wire_dock(app: &AppWindow, win: WinId) {
+    app.on_dock_menu(move |k, x, y, w, h| {
+        crate::with_win(win, move |c| c.open_dock_menu(k, x, y, w, h))
+    });
+    app.on_dock_reorder(move |k, to| crate::with_win(win, move |c| c.dock_reorder(k, to)));
 }

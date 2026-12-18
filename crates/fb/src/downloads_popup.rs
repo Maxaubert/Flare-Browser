@@ -27,7 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::downloads::{self, Item, Status};
 use crate::omni_window::{fade, progress, scaled};
 use crate::term_glue::hwnd_of_window;
-use crate::{Ctl, DownloadItem, DownloadsPopup, with_ctl};
+use crate::{Ctl, DownloadItem, DownloadsPopup, shell::WinId, with_win};
 
 /// How long the toast stays, and how long it stays after the pointer left it.
 pub const TOAST_FOR: Duration = Duration::from_millis(4000);
@@ -176,10 +176,10 @@ impl DlPop {
     }
 }
 
-fn wire(w: &DownloadsPopup) {
+fn wire(w: &DownloadsPopup, win: WinId) {
     let control = |control: fb_web::DownloadControl| {
         move |id: slint::SharedString| {
-            with_ctl(move |c| {
+            with_win(win, move |c| {
                 if let Some(id) = crate::row_id(&id) {
                     c.shell.download_control(id, control);
                 }
@@ -190,27 +190,27 @@ fn wire(w: &DownloadsPopup) {
     w.on_pause(control(fb_web::DownloadControl::Pause));
     w.on_resume(control(fb_web::DownloadControl::Resume));
     w.on_cancel(control(fb_web::DownloadControl::Cancel));
-    w.on_open(|id| {
-        with_ctl(move |c| {
+    w.on_open(move |id| {
+        with_win(win, move |c| {
             let acts = crate::row_id(&id).map_or(Vec::new(), |id| c.shell.download_open(id));
             c.apply(acts);
         })
     });
-    w.on_show(|id| {
-        with_ctl(move |c| {
+    w.on_show(move |id| {
+        with_win(win, move |c| {
             let acts = crate::row_id(&id).map_or(Vec::new(), |id| c.shell.download_show(id));
             c.apply(acts);
         })
     });
-    w.on_all(|| with_ctl(Ctl::dl_popup_all));
+    w.on_all(move || with_win(win, Ctl::dl_popup_all));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         match ev {
-            WindowEvent::RedrawRequested => with_ctl(Ctl::dl_popup_redraw_asked),
+            WindowEvent::RedrawRequested => with_win(win, Ctl::dl_popup_redraw_asked),
             WindowEvent::ScaleFactorChanged { .. } => {
-                slint::Timer::single_shot(Duration::ZERO, || {
-                    with_ctl(|c| {
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    with_win(win, |c| {
                         c.win.dpop.size = (0.0, 0.0);
                         c.win.dpop.at = None;
                         c.win.dpop.rgn = None;
@@ -348,7 +348,7 @@ impl Ctl {
                 return false;
             }
         };
-        wire(&w);
+        wire(&w, self.win_id);
         w.set_rows(slint::ModelRc::from(self.win.dpop.model.clone()));
         if let Some(app) = self.win.app.upgrade() {
             crate::look::join(&w, &app);
@@ -439,6 +439,7 @@ impl Ctl {
 
     /// Opens the card in `mode`: its rows, its place, its first frame, then its entrance.
     fn begin_dl_popup(&mut self, mode: Mode) {
+        let win = self.win_id;
         let Some(app) = self.win.app.upgrade() else {
             return;
         };
@@ -479,8 +480,8 @@ impl Ctl {
             self.win
                 .dpop
                 .timer
-                .start(slint::TimerMode::Repeated, STEP, || {
-                    with_ctl(Ctl::dl_popup_step)
+                .start(slint::TimerMode::Repeated, STEP, move || {
+                    with_win(win, Ctl::dl_popup_step)
                 });
         }
     }
@@ -659,13 +660,14 @@ impl Ctl {
     }
 
     fn dl_popup_redraw_asked(&mut self) {
+        let win = self.win_id;
         if !self.win.dpop.shown || self.win.dpop.redraw_due || self.win.dpop.motion != Motion::Still
         {
             return;
         }
         self.win.dpop.redraw_due = true;
-        slint::Timer::single_shot(Duration::ZERO, || {
-            with_ctl(|c| {
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_win(win, |c| {
                 if c.win.dpop.shown {
                     c.present_dl_popup();
                 }
@@ -717,6 +719,7 @@ impl Ctl {
 
     /// The card leaves by its motion (at once without one).
     pub(crate) fn dl_popup_out(&mut self) {
+        let win = self.win_id;
         if self.win.dpop.going_out() || !self.win.dpop.shown {
             return;
         }
@@ -736,8 +739,8 @@ impl Ctl {
         self.win
             .dpop
             .timer
-            .start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::dl_popup_step)
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::dl_popup_step)
             });
         self.dl_popup_step();
     }

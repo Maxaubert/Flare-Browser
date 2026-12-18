@@ -16,7 +16,7 @@ use crate::newtab_prefs::{self, Background, NewTabPrefs};
 use crate::png_image::Rgba;
 use crate::settings_writer;
 use crate::shell::ShellView;
-use crate::{AppWindow, Ctl, MARK_LARGE, Motion, NewThumb, NewTile, Theme, with_ctl};
+use crate::{AppWindow, Ctl, MARK_LARGE, Motion, NewThumb, NewTile, Theme, with_win};
 
 /// What the picture row says when nothing is wrong.
 const HINT: &str = "PNG or JPEG, up to 24 MB. A copy is kept in your profile folder; the file you pick is not changed.";
@@ -294,6 +294,7 @@ impl Ctl {
 
     /// The settings page's "Choose picture": the system's dialog on a thread, then the import on it.
     pub(crate) fn newtab_choose(&mut self) {
+        let win = self.win_id;
         if self.win.newtab.busy {
             return;
         }
@@ -311,7 +312,7 @@ impl Ctl {
                 let result = pick_and_keep(|| fb_win::file_dialog::pick_picture(owner), &profile);
                 // The event loop may be gone (a quit): then nobody is waiting for the answer.
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.newtab_picked(result));
+                    with_win(win, move |c| c.newtab_picked(result));
                 });
             });
         if let Err(e) = started {
@@ -414,6 +415,7 @@ impl Ctl {
     /// Starts the thread that draws the settings' swatches and the mini window's page, when the settings show and
     /// what they show changed.
     fn show_newtab_thumbs(&mut self, app: &AppWindow, settings_open: bool) {
+        let win = self.win_id;
         if !settings_open || self.win.newtab.thumbs.making.is_some() {
             return;
         }
@@ -456,7 +458,7 @@ impl Ctl {
                     _ => None,
                 };
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.newtab_thumbs_made(key, swatches, preview));
+                    with_win(win, move |c| c.newtab_thumbs_made(key, swatches, preview));
                 });
             });
         if started.is_err() {
@@ -468,6 +470,7 @@ impl Ctl {
     /// wants when it is not the one on show. The drift runs only while the new tab page shows, a drawn background
     /// is chosen, Static is not, Windows' animation effects are on, and it is not an e2e run.
     fn show_newtab_art(&mut self, app: &AppWindow, on: bool) {
+        let win = self.win_id;
         // The drawn drift is the fallback's only: while the web page is the new tab it never runs (no timer, no frames).
         let on = on && !self.shell.web_ntp_active();
         let kind = self.win.newtab.prefs.background.art();
@@ -479,7 +482,7 @@ impl Ctl {
                 self.win.newtab.art.timer.start(
                     slint::TimerMode::Repeated,
                     std::time::Duration::from_millis(newtab_art::STEP_MS),
-                    || with_ctl(Ctl::newtab_tick),
+                    move || with_win(win, Ctl::newtab_tick),
                 );
             }
         } else if self.win.newtab.art.timer.running() {
@@ -504,7 +507,7 @@ impl Ctl {
                     let buf =
                         newtab_art::render(key.0, key.1, key.2, key.4, &key.3).map(|f| pix(&f));
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.newtab_art_made(key, buf));
+                        with_win(win, move |c| c.newtab_art_made(key, buf));
                     });
                 });
             if started.is_err() {
@@ -524,6 +527,7 @@ impl Ctl {
     /// Shows the new tab page and its settings rows: the background, the tiles, the picture (read and cut on threads
     /// when the page needs it).
     pub(crate) fn show_newtab(&mut self, app: &AppWindow, v: &ShellView) {
+        let win = self.win_id;
         let (line, error) = self.win.newtab.line();
         let prefs = self.win.newtab.prefs.clone();
         app.set_newtab_open(v.newtab);
@@ -561,7 +565,7 @@ impl Ctl {
                 .spawn(move || {
                     let img = newtab_picture::load(&profile);
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.newtab_loaded(img));
+                        with_win(win, move |c| c.newtab_loaded(img));
                     });
                 });
             if started.is_err() {
@@ -584,7 +588,7 @@ impl Ctl {
                 .spawn(move || {
                     let buf = newtab_picture::cover(&src, size.0, size.1).map(|c| pix(&c));
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.newtab_cut(size, buf));
+                        with_win(win, move |c| c.newtab_cut(size, buf));
                     });
                 });
             if started.is_err() {

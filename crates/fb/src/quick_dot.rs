@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, ShowWindow,
 };
 
-use crate::{Ctl, with_ctl};
+use crate::{Ctl, with_win};
 
 /// How long the dot waits for Claude to start, from the send or from when its own turn began.
 pub const WAIT_MAX: Duration = Duration::from_secs(60);
@@ -798,13 +798,14 @@ impl Ctl {
 
     /// The dot's step timer runs while it moves (not for a still dot: its wait is looked at on the main tick).
     fn quick_dot_run(&mut self) {
+        let win = self.win_id;
         let moving = self.win.qdot.dot.phase != Phase::Idle && !self.win.qdot.dot.reduce;
         if moving && !self.win.qdot.timer.running() {
             self.win
                 .qdot
                 .timer
-                .start(slint::TimerMode::Repeated, STEP, || {
-                    with_ctl(Ctl::quick_dot_step)
+                .start(slint::TimerMode::Repeated, STEP, move || {
+                    with_win(win, Ctl::quick_dot_step)
                 });
         } else if !moving {
             self.win.qdot.timer.stop();

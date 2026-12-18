@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics
 use crate::drag_overlay::{self, Art, Look, Overlay};
 use crate::png_image::{self, Rgba};
 use crate::shell::{DragShown, Over};
-use crate::{AppWindow, Ctl, Theme, with_ctl};
+use crate::{AppWindow, Ctl, Theme, with_win};
 
 const STEP: Duration = Duration::from_millis(16);
 /// How long the preview takes to move to a new box.
@@ -176,6 +176,7 @@ impl Ctl {
     /// The timer of a held row or gap. A page may hold the keys and no event may come from outside the window, so it
     /// reads them itself. Never under `--e2e`: that would be the person's own mouse.
     fn start_carry_timer(&mut self) {
+        let win = self.win_id;
         self.win.drag_ui.was_other = true;
         self.win.drag_ui.was_esc = true;
         if self.e2e {
@@ -184,8 +185,8 @@ impl Ctl {
         self.win
             .drag_ui
             .timer
-            .start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::carry_tick)
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::carry_tick)
             });
     }
 

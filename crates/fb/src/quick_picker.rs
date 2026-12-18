@@ -11,7 +11,7 @@ use slint::{ComponentHandle as _, ModelRc, VecModel};
 use crate::quick_agent::{
     self, Agent, AgentPrefs, CustomAgent, DEFAULT, How, Model, Pick, Running,
 };
-use crate::{Ctl, PickRow, quick_prefs, with_ctl};
+use crate::{Ctl, PickRow, quick_prefs, with_win};
 
 /// The longest `agy models` may take, and the most of its output read.
 const AGY_WAIT: Duration = Duration::from_secs(20);
@@ -235,20 +235,21 @@ impl Ctl {
     /// Reads Codex's and Antigravity's models once, on a thread of its own (not under the e2e: its lists are the
     /// fallback ones, nothing of the person's is read and no agent is run).
     pub(crate) fn picker_load(&mut self) {
+        let win = self.win_id;
         if self.win.picker.load_started || self.win.picker.e2e {
             return;
         }
         self.win.picker.load_started = true;
         let spawned = std::thread::Builder::new()
             .name("fb-agent-models".into())
-            .spawn(|| {
+            .spawn(move || {
                 let codex = read_codex();
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.picker_loaded(Agent::Codex, codex));
+                    with_win(win, move |c| c.picker_loaded(Agent::Codex, codex));
                 });
                 let agy = run_agy();
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.picker_loaded(Agent::Agy, agy));
+                    with_win(win, move |c| c.picker_loaded(Agent::Agy, agy));
                 });
             });
         if let Err(e) = spawned {
@@ -552,17 +553,17 @@ impl Ctl {
     }
 
     fn set_custom(&mut self, c: CustomAgent) {
+        let win = self.win_id;
         if c == self.win.picker.prefs.custom {
             return;
         }
         self.win.picker.prefs.custom = c;
         self.win.picker.custom_unsaved = true;
-        self.win
-            .picker
-            .custom_save
-            .start(slint::TimerMode::SingleShot, CUSTOM_SAVE_WAIT, || {
-                with_ctl(Ctl::flush_custom_agent)
-            });
+        self.win.picker.custom_save.start(
+            slint::TimerMode::SingleShot,
+            CUSTOM_SAVE_WAIT,
+            move || with_win(win, Ctl::flush_custom_agent),
+        );
         self.sync_custom_page(false);
         self.sync_picker();
         self.write_state();

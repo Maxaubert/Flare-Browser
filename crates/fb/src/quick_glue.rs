@@ -11,7 +11,7 @@ use crate::quick_agent::Running;
 use crate::quick_send::{self, Refusal, SessionFacts, Verdict};
 use crate::shell::{self, UiAct};
 use crate::term::StartCmd;
-use crate::{AppWindow, Ctl, with_ctl};
+use crate::{AppWindow, Ctl, with_win};
 
 /// The texts written the e2e state keeps.
 const SENT_KEPT: usize = 8;
@@ -1120,6 +1120,7 @@ impl Ctl {
     /// after that Enter, once the session took the line. The tab runs `p`'s pick from now on. The line is not one of
     /// the bar's sends (no card waits for it). False when the tab could not take it.
     fn quick_write_prelude(&mut self, p: &Prelude, text: &str) -> bool {
+        let win = self.win_id;
         self.quick_flush_enter();
         let Some(id) = self
             .win
@@ -1145,28 +1146,34 @@ impl Ctl {
         self.win.quick.enter_timer.start(
             slint::TimerMode::SingleShot,
             quick_send::ENTER_AFTER,
-            || with_ctl(Ctl::quick_enter_due),
+            move || with_win(win, Ctl::quick_enter_due),
         );
         true
     }
 
     /// The Enter after a paste is due: into its tab, and after a line's Enter the text behind it a moment later.
     fn quick_enter_due(&mut self) {
+        let win = self.win_id;
         if let Some(id) = self.win.quick.enter_for.take() {
             self.quick_enter(id);
             if std::mem::take(&mut self.win.quick.enter_then_text) {
-                slint::Timer::single_shot(PRELUDE_GAP, || with_ctl(Ctl::quick_after_prelude));
+                slint::Timer::single_shot(PRELUDE_GAP, move || {
+                    with_win(win, Ctl::quick_after_prelude)
+                });
             }
         }
     }
 
     /// An Enter still due goes now (before another paste, so two inputs never run together).
     fn quick_flush_enter(&mut self) {
+        let win = self.win_id;
         if let Some(id) = self.win.quick.enter_for.take() {
             self.win.quick.enter_timer.stop();
             if std::mem::take(&mut self.win.quick.enter_then_text) {
                 // The text behind the line still waits its gap.
-                slint::Timer::single_shot(PRELUDE_GAP, || with_ctl(Ctl::quick_after_prelude));
+                slint::Timer::single_shot(PRELUDE_GAP, move || {
+                    with_win(win, Ctl::quick_after_prelude)
+                });
             }
             self.quick_enter(id);
         }
@@ -1203,6 +1210,7 @@ impl Ctl {
     /// here). False when the tab could not take it. A text that waits behind a line typed first (`/model opus`) is
     /// joined by this one: both go after the line, in their order.
     fn quick_write(&mut self, text: &str) -> bool {
+        let win = self.win_id;
         if let Some(first) = self.win.quick.after_prelude.as_mut() {
             *first = join_held(first, text);
             return true;
@@ -1225,7 +1233,7 @@ impl Ctl {
         if let Some(name) = hookless {
             // After the send dot came (the bar's motion out).
             slint::Timer::single_shot(HOOKLESS_FADE, move || {
-                with_ctl(move |c| c.quick_hookless_sent(id, &name));
+                with_win(win, move |c| c.quick_hookless_sent(id, &name));
             });
         }
         // Its prompt hook will say the turn came from the bar (the note asks for the card).
@@ -1242,7 +1250,7 @@ impl Ctl {
         self.win.quick.enter_timer.start(
             slint::TimerMode::SingleShot,
             quick_send::ENTER_AFTER,
-            || with_ctl(Ctl::quick_enter_due),
+            move || with_win(win, Ctl::quick_enter_due),
         );
         true
     }

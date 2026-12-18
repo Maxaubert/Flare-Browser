@@ -48,7 +48,7 @@ use crate::card_body::{self, Block};
 use crate::quick_glue::{CardKind, CardModel, Mood, Sent};
 use crate::quick_send;
 use crate::term_glue::hwnd_of_window;
-use crate::{CardBlock, CardCell, CardOption, CardRow, CardWindow, Ctl, with_ctl};
+use crate::{CardBlock, CardCell, CardOption, CardRow, CardWindow, Ctl, shell::WinId, with_win};
 
 /// How far in from the page area's right and bottom edges the card sits (logical px).
 const INSET: f32 = 16.0;
@@ -595,7 +595,7 @@ impl Ctl {
         CARD_NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
         match made {
             Ok(w) => {
-                wire_card(&w);
+                wire_card(&w, self.win_id);
                 self.win.card.window = Some(w);
                 self.win.card.hwnd = None;
                 self.win.card.shown = false;
@@ -660,10 +660,11 @@ impl Ctl {
 
     /// Steps the card's motion each 16 ms until it ends.
     fn start_card_motion(&mut self) {
+        let win = self.win_id;
         self.win.card.motion_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
-            || with_ctl(Ctl::card_motion_step),
+            move || with_win(win, Ctl::card_motion_step),
         );
         self.card_motion_step();
     }
@@ -1147,6 +1148,7 @@ impl Ctl {
     /// Other's text: its number opens the picker's own field, then the text goes as one paste and Enter apart (only
     /// once the picker's keys are confirmed, [`quick_send::PICKER_KEYS_CONFIRMED`]).
     fn card_other(&mut self, text: &str) {
+        let win = self.win_id;
         let Some(n) = self.win.quick.card.as_ref().and_then(other_number) else {
             return;
         };
@@ -1164,7 +1166,7 @@ impl Ctl {
             quick_send::OTHER_AFTER,
             move || {
                 let text = text.clone();
-                with_ctl(move |c| {
+                with_win(win, move |c| {
                     let Some(id) = c.win.term.panel.as_mut().and_then(|p| p.send_text(&text))
                     else {
                         log::info!("the card's Other text found no ready tab");
@@ -1174,7 +1176,7 @@ impl Ctl {
                         slint::TimerMode::SingleShot,
                         quick_send::ENTER_AFTER,
                         move || {
-                            with_ctl(move |c| {
+                            with_win(win, move |c| {
                                 if !c.win.term.panel.as_ref().is_some_and(|p| p.send_enter(id)) {
                                     log::info!("the card's Other Enter found no tab {id}");
                                 }
@@ -1405,46 +1407,46 @@ fn fill(w: &CardWindow, card: &CardModel) {
 
 /// The card's callbacks and its window's focus. Each callback of a click claims it at once (`claim`), so the release
 /// it came from does not close the card as well.
-fn wire_card(w: &CardWindow) {
-    w.on_dismiss(|| with_ctl(|c| c.close_card(true)));
-    w.on_clicked(|| {
+fn wire_card(w: &CardWindow, win: WinId) {
+    w.on_dismiss(move || with_win(win, |c| c.close_card(true)));
+    w.on_clicked(move || {
         claim();
-        with_ctl(Ctl::card_clicked);
+        with_win(win, Ctl::card_clicked);
     });
-    w.on_read_all(|| {
+    w.on_read_all(move || {
         claim();
-        with_ctl(Ctl::card_read_all);
+        with_win(win, Ctl::card_read_all);
     });
-    w.on_act(|| {
+    w.on_act(move || {
         claim();
-        with_ctl(Ctl::card_act);
+        with_win(win, Ctl::card_act);
     });
-    w.on_pick(|n| {
+    w.on_pick(move |n| {
         claim();
-        with_ctl(move |c| c.card_pick(usize::try_from(n).unwrap_or(0)));
+        with_win(win, move |c| c.card_pick(usize::try_from(n).unwrap_or(0)));
     });
     // An option takes its click even while picks are off.
     w.on_option_touched(claim);
-    w.on_other_chosen(|| {
+    w.on_other_chosen(move || {
         claim();
-        with_ctl(Ctl::card_other_chosen);
+        with_win(win, Ctl::card_other_chosen);
     });
-    w.on_link(|url| {
+    w.on_link(move |url| {
         claim();
         let url = url.to_string();
-        with_ctl(move |c| c.card_link(&url));
+        with_win(win, move |c| c.card_link(&url));
     });
-    w.on_send_reply(|t| {
+    w.on_send_reply(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| c.card_reply(&t))
+        with_win(win, move |c| c.card_reply(&t))
     });
-    w.on_send_other(|t| {
+    w.on_send_other(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| c.card_other(&t))
+        with_win(win, move |c| c.card_other(&t))
     });
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         if let WindowEvent::RedrawRequested = ev {
             crate::quick_stamps::card_frame();
         }
@@ -1461,8 +1463,8 @@ fn wire_card(w: &CardWindow) {
                 ElementState::Released => {
                     if PRESSED.with(|p| p.replace(false)) {
                         click_begins();
-                        slint::Timer::single_shot(Duration::ZERO, || {
-                            with_ctl(Ctl::card_release_done);
+                        slint::Timer::single_shot(Duration::ZERO, move || {
+                            with_win(win, Ctl::card_release_done);
                         });
                     }
                 }
@@ -1473,7 +1475,7 @@ fn wire_card(w: &CardWindow) {
         }
         if let WindowEvent::Focused(has) = ev {
             let has = *has;
-            with_ctl(move |c| c.card_focused(has));
+            with_win(win, move |c| c.card_focused(has));
         }
         slint::winit_030::EventResult::Propagate
     });

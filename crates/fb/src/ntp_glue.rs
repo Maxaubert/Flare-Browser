@@ -20,7 +20,7 @@ use crate::ntp_fetch::{self, Cache, Fetched, Rates, Refused};
 use crate::ntp_page::{self, Data, Limiter, Media, Msg, Open, PageState, Pref, Req, TileOp};
 use crate::ntp_read::{self, PriceGate};
 use crate::ntp_widgets::{self, WStore, Widgets};
-use crate::{Ctl, Motion, newtab_prefs, page_look, settings_writer, with_ctl};
+use crate::{Ctl, Motion, newtab_prefs, page_look, settings_writer, with_app};
 
 /// Messages a tab may send in a second (a slider sends a few, the page waits a moment between saves).
 const RATE: u32 = 60;
@@ -727,7 +727,7 @@ impl Ctl {
                 move || {
                     let v = work();
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| {
+                        with_app(move |c| {
                             c.ntp.fetching = c.ntp.fetching.saturating_sub(1);
                             after(c, &v);
                             c.ntp_send(&tab_s, &v);
@@ -1081,7 +1081,7 @@ impl Ctl {
                 move || {
                     let result = ntp_fetch::fetch(&url_s, &hosts);
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| {
+                        with_app(move |c| {
                             c.ntp_fetched(&tab_s, id, &wid_s, &url_s, result, deliver)
                         });
                     });
@@ -1228,7 +1228,7 @@ impl Ctl {
                     let result = picked.map(|p| ntp_page::import_media(&p, kind, &profile));
                     // The event loop may be gone (a quit): then nobody is waiting for the answer.
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.ntp_picked(&tab, id, result));
+                        with_app(move |c| c.ntp_picked(&tab, id, result));
                     });
                 }
             });
