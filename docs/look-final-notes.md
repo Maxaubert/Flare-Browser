@@ -301,8 +301,7 @@ it, and things then should auto save".
   page card, Quiet Pro the same row with the page edge to edge and thin lines. Tab tints (`tint_prefs`) apply in all looks.
   The dock and toolbar rule (a tool is in one place) now holds in every look: `foot_dock::in_toolbar` lost its
   `dock_visible` argument. Settings (look descriptions in Settings and in the setup) say so. In Classic the top row has
-  no Collapse button (only Inset and Quiet Pro have it beside Back and Forward), so Collapse there is the dock's tile
-  or the sidebar key: keep Collapse in the dock if you use Classic.
+  no Collapse button (changed 2026-12-18, see the round below).
 - **Dock colours.** The first set was HSL at S 0.82, L 0.52: saturated neon. Three candidates were drawn with the
   headless Slint harness (3, 6 and 7 tiles on Dark, Light and Cream; the pictures were temporary, the other two are not in
   the code): A, an even hue step in OKLCH (L 0.66, C 0.13), which gave a muddy olive and dull tones; B, keyframes in OKLCH
@@ -328,3 +327,25 @@ it, and things then should auto save".
   layout kept; Done still works), headless Edge.
 - Not seen on screen: the Slint pictures of the dock were looked at (headless frames); the whole window and the e2e run
   only in CI.
+
+## Round of 2026-12-18
+
+- **Ctrl+Tab bar** shows only once Ctrl has been held 200 ms (`switcher_glue::SHOW_AFTER`). A quick tap switches with no
+  popup; more Tab presses keep walking.
+- **Quick message, Ctrl+Space twice** no longer opens the address field. Cause: on a blank tab and the web new tab page
+  closing the bar asked for address focus. It now gives the keys back to what is in front.
+- **Dock and Collapse.** Collapse sidebar is no longer a dock item; Extensions has its place (6 items, all in the
+  default list; a saved "collapse" reads as Extensions, once). Every window look has the Collapse button in the top row.
+  This replaces the item list and the "+" tile numbers of the 2026-12-17 section above.
+- **Dock, drag to reorder.** Press a tile and move 4 px: it lifts and the others slide aside. Release saves. Escape, or
+  a release more than 48 px off the dock, leaves the row as it was. A plain click still activates. Row and rail.
+- **New tab page:** a right click on a site tile offers Remove. It takes the tile off the page and deletes the bookmark
+  of that address and of that site's front page (deeper bookmarked pages stay). "Show N hidden sites" or adding the site
+  again brings it back.
+- **Tab, bookmark and tool menus** are windows over the live page (`ui/menus.slint` `PopupMenu`, `menu_window.rs`): no
+  still, so an animated page keeps running. A press elsewhere closes the menu and also does what it does there, so a
+  right click on another row opens that row's menu at once.
+- **Dock colours** are not changed. Options per theme for Max to pick:
+  `Documents\Claude\research\flare-browser\2026-12-18-dock-colour-options.html`.
+- Not checked on screen: the menus with a real mouse (outside press is polled, not under `--e2e`), a real tile drag, the
+  Ctrl+Tab delay by hand, Classic's Collapse button.

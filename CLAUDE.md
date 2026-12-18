@@ -52,7 +52,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Look P4 (2026-12-15, [docs/window-look.md](docs/window-look.md)): the setting `window_look` (Classic, Inset, Quiet Pro; `window_look.rs`, `fb_theme::look::WindowLook`) lays the window out (row across the window, pill, inset card, flat buttons); `layout_test.rs` checks the layout facts headless; the foot icon bar and row tint/card come with any look but Classic.
 - Site permissions (look pick 16A, [docs/permissions.md](docs/permissions.md)): `WebEvent::Permission` and `answer_permission` on `WebBackend`, the saved answers in `browser.db`, `crates/fb/src/permissions.rs`, `ui/permission.slint`.
 - Ctrl+Tab switcher (look pick 9.15): `switcher_glue.rs` + `ui/switcher.slint` draw a bar of the walk (`TabModel::walk_view`) in a
-  window of their own while Ctrl is held; `thumbs.rs` keeps small page pictures (stills asked in `Shell::ask_thumb` when a tab is
+  window of their own once Ctrl has been held 200 ms (`switcher_glue::SHOW_AFTER`); `thumbs.rs` keeps small page pictures (stills asked in `Shell::ask_thumb` when a tab is
   left, tokens from `THUMB_IDS`, decoded off-thread, memory only). Never shown under `--e2e`.
 - Restore card after a crash (look pick window.p): `crash.rs` (`running.marker` in the profile, written at start, removed at
   a clean quit or log-off; not used under `--e2e`), `crash_glue.rs`, `ui/crash_card.slint`. After a bad end the start opens
