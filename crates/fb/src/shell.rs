@@ -4949,15 +4949,22 @@ impl Shell {
         self.finish_quick()
     }
 
-    /// The quick message bar's motion out is over: the page comes back live and what is in front takes the keys
-    /// (as after the centered bar). Nothing when it was opened again (or closed another way) in the meantime.
+    /// The quick message bar's motion out is over: the page comes back live and takes the keys (see
+    /// `focus_behind_quick`). Nothing when it was opened again (or closed another way) in the meantime.
     pub fn finish_quick(&mut self) -> Vec<UiAct> {
         if self.quick != Omni::Closing {
             return Vec::new();
         }
         self.quick = Omni::Closed;
         self.follow_overlay(Instant::now());
-        vec![self.focus_under_omni()]
+        vec![self.focus_behind_quick()]
+    }
+
+    /// Where the keys go after the quick message bar: the front tab's page, or the browser's own page open over it.
+    /// Never the address field, not even on a blank tab or the new tab page (Max, 2026-12-18: closing the bar with
+    /// Ctrl+Space opened the URL bar there).
+    fn focus_behind_quick(&self) -> UiAct {
+        self.keys_to_front()
     }
 
     /// Enter in the quick message bar: a text with more than blanks in it goes to the terminal's AI session
@@ -7509,6 +7516,22 @@ mod tests {
         s.tick(Instant::now());
         assert!(!s.view().newtab);
         assert!(visible(&fake, &opened));
+    }
+
+    #[test]
+    fn closing_the_quick_bar_never_opens_the_address_field() {
+        // A blank tab with no web new tab page, and one with it (Ctrl+T): Ctrl+Space twice, at once and faded.
+        for web_ntp in [false, true] {
+            let (mut s, _fake, _seen) = if web_ntp { web_ntp_shell() } else { shell() };
+            s.new_blank_tab();
+            assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::FocusQuick]);
+            assert_eq!(s.on_key(&ctrl(vk::SPACE), false), [UiAct::CloseQuick]);
+            assert_eq!(s.close_quick(false), [UiAct::FocusPage], "{web_ntp}");
+            assert!(!s.lib.suggesting());
+            s.open_quick();
+            assert!(s.close_quick(true).is_empty());
+            assert_eq!(s.finish_quick(), [UiAct::FocusPage], "{web_ntp}");
+        }
     }
 
     /// A shell that serves the new tab as a web page (look N1), with one web tab open.
