@@ -59,13 +59,14 @@ impl Shell {
         }
     }
 
-    /// Where the window `id` stands now, for the saved session.
-    pub fn set_window_place(&mut self, id: WinId, place: WindowPlace) {
-        if id == self.win_id {
-            self.win.place = Some(place);
-        } else if let Some(w) = self.parked.get_mut(&id) {
-            w.place = Some(place);
-        }
+    /// Where the window `id` stands now, for the saved session. True when that changed.
+    pub fn set_window_place(&mut self, id: WinId, place: WindowPlace) -> bool {
+        let w = if id == self.win_id {
+            Some(&mut self.win)
+        } else {
+            self.parked.get_mut(&id)
+        };
+        w.is_some_and(|w| w.place.replace(place) != Some(place))
     }
 
     /// A new window with no tabs, not selected. None: there are as many as a session keeps.

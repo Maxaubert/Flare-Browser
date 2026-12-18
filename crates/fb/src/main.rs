@@ -2404,7 +2404,8 @@ impl Ctl {
             st.x = None;
             st.y = None;
         }
-        self.shell
+        let moved = self
+            .shell
             .set_window_place(self.win_id, win_glue::place_of(&st));
         // `window.json` is the window used last's.
         if (self.parked.is_empty() || self.shell.front() == self.win_id)
@@ -2412,6 +2413,10 @@ impl Ctl {
         {
             self.win.window_store.save(&st);
             self.win.window_saved = Some(st);
+        }
+        // The session keeps each window's place.
+        if moved {
+            self.persist();
         }
     }
 

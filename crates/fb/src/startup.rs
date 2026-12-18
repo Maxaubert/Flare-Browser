@@ -760,7 +760,6 @@ impl Ctl {
             }
             c.observe_window();
         });
-        self.persist();
     }
 
     /// The last run's windows beside the front one come back, one each.
