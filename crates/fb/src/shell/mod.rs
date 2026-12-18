@@ -115,6 +115,15 @@ mod perms;
 mod quick;
 mod records;
 mod switch;
+#[cfg(test)]
+use nav::icon_site_matches;
+pub use nav::{from_records, recordable, restorable, savable, tab_title};
+use nav::{saved_icon_ok, saved_title, without_fragment};
+pub use omni::Omni;
+pub use records::FindBar;
+
+#[cfg(test)]
+use ntp::NTP_READY_MS;
 
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";

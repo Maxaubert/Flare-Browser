@@ -23,7 +23,7 @@ impl Shell {
     }
 
     /// The quick message bar is open (or on its way out) with a background that needs the page's still.
-    fn quick_covers(&self) -> bool {
+    pub(super) fn quick_covers(&self) -> bool {
         self.quick != Omni::Closed && self.quick_still
     }
 

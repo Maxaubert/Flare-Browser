@@ -3,7 +3,7 @@
 use super::*;
 
 /// The address without its `#fragment`: two that differ only there are the same page.
-fn without_fragment(url: &str) -> &str {
+pub(super) fn without_fragment(url: &str) -> &str {
     url.split_once('#').map_or(url, |(page, _)| page)
 }
 
@@ -51,7 +51,7 @@ pub fn savable(url: &str) -> Option<String> {
 /// The title a tab is saved with: none for a page that failed (its title is then the error, not the
 /// page's).
 /// Does an icon read at `icon_url` belong to the site a tab is saved at? Same host name, else it is dropped.
-fn icon_site_matches(icon_url: &str, tab_url: &str) -> bool {
+pub(super) fn icon_site_matches(icon_url: &str, tab_url: &str) -> bool {
     let site = |u: &str| {
         let h = fb_web::url::host_label(u).to_ascii_lowercase();
         h.strip_prefix("www.").map(str::to_string).unwrap_or(h)
@@ -60,12 +60,12 @@ fn icon_site_matches(icon_url: &str, tab_url: &str) -> bool {
 }
 
 /// May a saved icon be taken back for a tab at `tab_url`? Its address is http(s), and on the tab's own site.
-fn saved_icon_ok(icon_url: &str, tab_url: &str) -> bool {
+pub(super) fn saved_icon_ok(icon_url: &str, tab_url: &str) -> bool {
     (icon_url.starts_with("https://") || icon_url.starts_with("http://"))
         && icon_site_matches(icon_url, tab_url)
 }
 
-fn saved_title(p: &PageState) -> String {
+pub(super) fn saved_title(p: &PageState) -> String {
     if p.failed.is_some() {
         String::new()
     } else {
@@ -131,7 +131,7 @@ impl Shell {
 
     /// Sends the tab `id` to `url`. While the probe tab waits for the extension, the new address replaces
     /// the held one, so the engine's answer does not overwrite it.
-    fn go_to(&mut self, id: &str, url: &str) {
+    pub(super) fn go_to(&mut self, id: &str, url: &str) {
         // A page tab that goes somewhere (its address field, a bookmark, a history row) becomes a web tab in its
         // place: the browser's page has no view to send.
         if self.app_page_of(id).is_some() {
@@ -186,7 +186,7 @@ impl Shell {
 
     /// The address a tab is saved with: the one its page is at (not one still loading), else the one asked
     /// for; the probe tab's held address while it waits.
-    fn saved_url(&self, id: &str, p: &PageState) -> String {
+    pub(super) fn saved_url(&self, id: &str, p: &PageState) -> String {
         if self.hold_tab.as_deref() == Some(id)
             && let Some(held) = &self.held_url
         {
@@ -325,7 +325,7 @@ impl Shell {
 
     /// Every internal page flag goes down (the front tab changed, or another page shows in its tab). The answer is
     /// the one that was up.
-    fn close_pages_quiet(&mut self) -> Option<InternalPage> {
+    pub(super) fn close_pages_quiet(&mut self) -> Option<InternalPage> {
         let was = self.internal_page();
         self.typed_over_page = false;
         self.lib.close_history();
@@ -338,7 +338,7 @@ impl Shell {
     }
 
     /// The internal page `page` shows in the page area (its tab is in front): its flag goes up, the others down.
-    fn show_page(&mut self, page: InternalPage) {
+    pub(super) fn show_page(&mut self, page: InternalPage) {
         if self.internal_page() == Some(page) {
             return;
         }
@@ -367,7 +367,7 @@ impl Shell {
     }
 
     /// The internal page a page tab shows when it comes to the front: the settings tab its section shown last.
-    fn section_of(&self, page: AppPage) -> InternalPage {
+    pub(super) fn section_of(&self, page: AppPage) -> InternalPage {
         match page {
             AppPage::History => InternalPage::History,
             AppPage::Downloads => InternalPage::Downloads,
@@ -379,7 +379,7 @@ impl Shell {
     /// Opens the internal page `page` in its tab (Max, 2026-12-12): the tab is made after the tab in front, or
     /// switched to when it is open (one tab per page). The settings tab shows the section asked for. Its button, its
     /// key and the settings page's list all come here.
-    fn open_page(&mut self, page: InternalPage) -> Vec<UiAct> {
+    pub(super) fn open_page(&mut self, page: InternalPage) -> Vec<UiAct> {
         self.close_menu();
         self.close_bookmark_menu();
         self.end_suggest();
@@ -400,7 +400,7 @@ impl Shell {
 
     /// The page's own close (its X, Escape on it): its tab closes, and the front goes back to the tab it was opened
     /// from.
-    fn close_page(&mut self, page: AppPage) -> Vec<UiAct> {
+    pub(super) fn close_page(&mut self, page: AppPage) -> Vec<UiAct> {
         match self.app_tab(page).map(str::to_string) {
             Some(id) => self.close_tab(&id),
             None => Vec::new(),
@@ -408,7 +408,7 @@ impl Shell {
     }
 
     /// The tab whose site the ad blocking is about: the tab in front, or under a page tab the web tab used last.
-    fn site_tab(&self) -> Option<String> {
+    pub(super) fn site_tab(&self) -> Option<String> {
         let active = self.active()?;
         if self.app_page_of(active).is_none() {
             return Some(active.to_string());
@@ -421,7 +421,7 @@ impl Shell {
     }
 
     /// The page of [`Shell::site_tab`] (an empty one when there is none).
-    fn site_page(&self) -> &PageState {
+    pub(super) fn site_page(&self) -> &PageState {
         match self.site_tab().and_then(|id| self.pages.get(&id)) {
             Some(p) => p,
             None => self.page(),
@@ -429,7 +429,7 @@ impl Shell {
     }
 
     /// Reloads the tab `id`. A tab whose page stopped working gets a new view at the same address.
-    fn reload(&mut self, id: &str) {
+    pub(super) fn reload(&mut self, id: &str) {
         // A sleeping tab (the menu's Reload on a tab behind) loads its saved address, still behind.
         if self.wake(id, false) {
             return;

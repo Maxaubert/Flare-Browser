@@ -6,7 +6,7 @@ impl Shell {
     // ---- site permissions (look pick 16A) ----
 
     /// The permission answers decided so far go to the engine.
-    fn flush_perms(&mut self) {
+    pub(super) fn flush_perms(&mut self) {
         for (id, allow) in self.perms.take_answers() {
             self.web.answer_permission(id, allow);
         }
@@ -33,7 +33,7 @@ impl Shell {
     }
 
     /// Notes which question the drawer shows now (called as the view is built): a new question starts the clock.
-    fn note_perm_shown(&self, open: bool) {
+    pub(super) fn note_perm_shown(&self, open: bool) {
         let front = if open {
             self.active()
                 .and_then(|t| self.perms.front_request(t))
@@ -56,7 +56,7 @@ impl Shell {
 
     /// Reads Windows' answer once a second, only while a tab holds a camera or microphone grant; with none held
     /// nothing is read and the sign is off. True when the chip changed.
-    fn capture_tick(&mut self, now: Instant) -> bool {
+    pub(super) fn capture_tick(&mut self, now: Instant) -> bool {
         use fb_win::capture_use::Device;
         if !self.perms.holds_live() {
             self.capture_at = None;

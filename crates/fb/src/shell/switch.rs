@@ -6,7 +6,7 @@ impl Shell {
     /// The picture of a tab being left is asked for, before its view hides. Not for a page that is not drawn live
     /// (an overlay has it hidden behind its still, a suspended page would wake), and in a Ctrl walk only for the tab
     /// the walk started from.
-    fn ask_thumb(&mut self, tab: &str) {
+    pub(super) fn ask_thumb(&mut self, tab: &str) {
         if !self.tabs.walking() {
             self.walk_left = false;
         } else if std::mem::replace(&mut self.walk_left, true) {
@@ -33,7 +33,7 @@ impl Shell {
 
     /// While a tab stays in front its picture is taken again now and then, so a good one is kept for when it is
     /// left (the picture taken just before the view hides may come out blank; a blank one is dropped).
-    fn refresh_front_thumb(&mut self, now: Instant) {
+    pub(super) fn refresh_front_thumb(&mut self, now: Instant) {
         if self.tabs.walking() || self.air.phase != Phase::Live {
             return;
         }
@@ -79,7 +79,7 @@ impl Shell {
 
     /// A switch from `before` to `now` whose new view was just shown (or made, `woke`): noted for the window's slide
     /// when both are web pages with views, the new one not failed, and no Ctrl walk is under way.
-    fn note_switch(&mut self, before: Option<&str>, now: &str, woke: bool) {
+    pub(super) fn note_switch(&mut self, before: Option<&str>, now: &str, woke: bool) {
         self.switch = None;
         let Some(b) = before else {
             return;

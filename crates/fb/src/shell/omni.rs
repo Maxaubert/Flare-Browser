@@ -95,7 +95,7 @@ impl Shell {
 
     /// Where the keys go once the centered bar is gone: the page open over the page area (history, shield,
     /// extensions, downloads), else the tab in front's page, or the toolbar field for a blank tab.
-    fn focus_under_omni(&self) -> UiAct {
+    pub(super) fn focus_under_omni(&self) -> UiAct {
         self.focus_front()
     }
 

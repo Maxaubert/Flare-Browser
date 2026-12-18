@@ -3,7 +3,7 @@
 use super::*;
 
 /// How long the page may take after its load to say it is ready, and in all to load, before the Slint page is used.
-const NTP_READY_MS: u64 = 2000;
+pub(super) const NTP_READY_MS: u64 = 2000;
 
 const NTP_LOAD_MS: u64 = 10_000;
 
@@ -28,7 +28,7 @@ impl Shell {
     }
 
     /// The address a view is first opened at: the page itself for a blank tab that shows the new tab page.
-    fn ntp_first<'a>(&mut self, id: &str, first: &'a str) -> &'a str {
+    pub(super) fn ntp_first<'a>(&mut self, id: &str, first: &'a str) -> &'a str {
         if self.web_ntp_on() && first.eq_ignore_ascii_case(START_PAGE) && self.ntp_eligible(id) {
             self.ntp_nav.insert(id.to_string(), Instant::now());
             return crate::ntp_page::URL;
@@ -38,7 +38,7 @@ impl Shell {
 
     /// Renames the engine's events for the new tab page's address to the blank page (the rest of the shell knows
     /// one blank page, as before), and keeps which tabs are on the page now.
-    fn alias_ntp(&mut self, e: WebEvent) -> WebEvent {
+    pub(super) fn alias_ntp(&mut self, e: WebEvent) -> WebEvent {
         use crate::ntp_page::is_page;
         if !self.web_ntp {
             return e;
@@ -97,7 +97,7 @@ impl Shell {
 
     /// The new tab page's keeping: a blank tab in front that is not on the page yet goes there, and a page that does
     /// not become ready makes the Slint page the fallback. True when something changed.
-    fn ntp_sync(&mut self, now: Instant) -> bool {
+    pub(super) fn ntp_sync(&mut self, now: Instant) -> bool {
         if self.ntp_failed && !self.ntp_on.is_empty() {
             for tab in std::mem::take(&mut self.ntp_on).into_keys() {
                 if self.has_view(&tab) {
@@ -228,7 +228,7 @@ impl Shell {
 
     /// The tab `id` shows the new tab page: it is in front, a web tab at the blank page, not held for the start's
     /// extensions and not opened by a page. Its view stays hidden; the Slint page is drawn instead.
-    fn newtab_covers(&self, id: &str) -> bool {
+    pub(super) fn newtab_covers(&self, id: &str) -> bool {
         !self.web_ntp_on()
             && self.active() == Some(id)
             && self.app_page_of(id).is_none()
@@ -243,7 +243,7 @@ impl Shell {
 
     /// A view made for `id` at `first` (the address its first load opens) is kept from showing: `first` is the
     /// blank page of a tab not held and not opened by a page, and it is to be in front (`front`).
-    fn newtab_blocks(&mut self, id: &str, first: &str, front: bool) -> bool {
+    pub(super) fn newtab_blocks(&mut self, id: &str, first: &str, front: bool) -> bool {
         let blocks = front
             && !self.web_ntp_on()
             && first.eq_ignore_ascii_case(START_PAGE)
@@ -278,7 +278,7 @@ impl Shell {
     }
 
     /// A show of the view of `id` is turned into a hide while the new tab page covers it (the page is Slint's).
-    fn newtab_gate(&mut self, id: &str, on: bool) -> bool {
+    pub(super) fn newtab_gate(&mut self, id: &str, on: bool) -> bool {
         if on && self.newtab_covers(id) {
             self.set_newtab_hidden(id);
             return false;
@@ -288,7 +288,7 @@ impl Shell {
 
     /// Keeps the front blank tab's view hidden under the new tab page, and gives the view back (through the reveal,
     /// once the window has drawn the page area without the new tab page) when the tab left the blank page.
-    fn newtab_sync(&mut self) -> bool {
+    pub(super) fn newtab_sync(&mut self) -> bool {
         self.page_opened.retain(|id| self.pages.contains_key(id));
         let want = self
             .active()

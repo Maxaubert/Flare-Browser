@@ -98,7 +98,7 @@ impl Shell {
     }
 
     /// The address the star is for: the page in front's, when it is an `http` or `https` page.
-    fn star_url(&self) -> Option<String> {
+    pub(super) fn star_url(&self) -> Option<String> {
         let p = self.page();
         let url = if p.committed.is_empty() {
             &p.url
@@ -252,7 +252,7 @@ impl Shell {
 
     /// The engine asks about a download (`file` is the name it proposes): it is saved under a clean, unique
     /// name in the downloads folder, or refused when there is none.
-    fn begin_download(&mut self, id: u64, file: &str, url: &str) {
+    pub(super) fn begin_download(&mut self, id: u64, file: &str, url: &str) {
         let now = (self.clock)();
         // The folder was made at the start, on a worker; it is made here only when it is gone (a download in the
         // first moment, or the folder was deleted), and a folder that cannot be made refuses the download. The free
@@ -368,7 +368,7 @@ impl Shell {
 
     /// Searches the tab's page for the bar's text, as a new find with a number of its own. A tab whose page is not
     /// made yet is searched once its page has loaded (`WebEvent::Nav`'s arm), not now.
-    fn start_find(&mut self, id: &str) {
+    pub(super) fn start_find(&mut self, id: &str) {
         self.find_seq += 1;
         if !self.has_view(id) || !self.pages.get(id).is_some_and(|p| p.ready) {
             return;
