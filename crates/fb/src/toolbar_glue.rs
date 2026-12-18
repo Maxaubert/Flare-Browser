@@ -154,7 +154,10 @@ impl Ctl {
                     .collect()
             })
             .unwrap_or_default();
-        if menu != self.toolbar.menu_shown {
+        if menu != self.toolbar.menu_shown
+            || (app.get_tool_menu_x(), app.get_tool_menu_y()) != self.toolbar.menu_at
+                && !menu.is_empty()
+        {
             app.set_tool_menu_x(self.toolbar.menu_at.0);
             app.set_tool_menu_y(self.toolbar.menu_at.1);
             app.set_tool_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));

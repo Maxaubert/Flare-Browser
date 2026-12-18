@@ -79,6 +79,7 @@ mod foot_dock_test;
 #[cfg(test)]
 mod layout_test;
 mod look_demo;
+mod menu_window;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
@@ -354,6 +355,7 @@ fn window_attributes(
     let attributes = if card_glue::take_card_next()
         || quick_window::take_quick_next()
         || omni_window::take_omni_next()
+        || menu_window::take_next()
         || downloads_popup::take_next()
         || crash_window::take_next()
         || switcher_glue::take_next()
@@ -691,6 +693,8 @@ struct Ctl {
     cwin: crash_window::CrashWin,
     /// The Ctrl+Tab switcher (`switcher_glue.rs`).
     sw: switcher_glue::Switcher,
+    /// The tab, bookmark and tool menus' own window over the live page (`menu_window.rs`).
+    menu_win: menu_window::MenuWin,
     /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
     quick: quick_glue::QuickUi,
     /// The quick message key: its row on the settings page and the key Windows hands the window in front.
@@ -1750,7 +1754,10 @@ impl Ctl {
         });
         let menu: Vec<slint::SharedString> =
             v.bookmark_menu.iter().map(|m| m.as_str().into()).collect();
-        if menu != self.shown.menu {
+        if menu != self.shown.menu
+            || (app.get_bookmark_menu_x(), app.get_bookmark_menu_y()) != self.bookmark_menu_at
+                && !menu.is_empty()
+        {
             app.set_bookmark_menu_x(self.bookmark_menu_at.0);
             app.set_bookmark_menu_y(self.bookmark_menu_at.1);
             app.set_bookmark_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
@@ -2062,6 +2069,7 @@ impl Ctl {
         self.dispatch_ext();
         self.dispatch_store();
         self.dispatch_adblock();
+        self.sync_menu_window();
         self.persist();
         self.write_state();
         // A Ctrl+Tab press starts the switcher's wait (or steps a bar already up) at once, not on the next tick.
@@ -3127,7 +3135,7 @@ impl Ctl {
         };
         // No tooltip over an open toolbar popup: the pointer is on its way into the popup (PR 14), and the popup's
         // view would sit over the bubble.
-        if self.shell.dragging() || app.get_menu_open() || self.shell.ext_popup_open() {
+        if self.shell.dragging() || self.menu_is_up() || self.shell.ext_popup_open() {
             return;
         }
         // No tooltip while another app is in front (its rest may end after an Alt+Tab).
@@ -3609,7 +3617,15 @@ impl Ctl {
                 }
             }
             Cmd::ClickAt { x, y, stay, right } => {
-                if right {
+                // An open menu is a window of its own: a click on it goes to it, one beside it closes it first.
+                if let Some((menu, mx, my)) = self.menu_click_e2e(x as f32, y as f32) {
+                    click_in(
+                        menu.window(),
+                        mx,
+                        my,
+                        slint::platform::PointerEventButton::Left,
+                    );
+                } else if right {
                     click_at_with(
                         &app,
                         x as f32,
@@ -4066,9 +4082,13 @@ fn click_at(app: &AppWindow, x: f32, y: f32) {
 
 /// A click of `button` through the window at (x, y), logical (PR 30: a right click for the toolbar's menu).
 fn click_at_with(app: &AppWindow, x: f32, y: f32, button: slint::platform::PointerEventButton) {
+    click_in(app.window(), x, y, button);
+}
+
+/// The same in any of the app's windows.
+fn click_in(w: &slint::Window, x: f32, y: f32, button: slint::platform::PointerEventButton) {
     use slint::platform::WindowEvent;
     let position = slint::LogicalPosition::new(x, y);
-    let w = app.window();
     w.dispatch_event(WindowEvent::PointerMoved { position });
     w.dispatch_event(WindowEvent::PointerPressed { position, button });
     w.dispatch_event(WindowEvent::PointerReleased { position, button });
@@ -4512,8 +4532,10 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                     ..
                 } = ev
                 {
-                    // A press on the window's own parts (sidebar, rows) closes the downloads list.
+                    // A press on the window's own parts (sidebar, rows) closes the downloads list and an open menu;
+                    // then it does what it does there (a right click on another item opens that item's menu).
                     with_ctl(Ctl::dl_popup_press_outside);
+                    with_ctl(Ctl::close_menus);
                 }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
@@ -4525,6 +4547,8 @@ fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2e: bool) {
                         c.write_state();
                     }
                     c.end_tab_slide("moved");
+                    // A menu does not move with its owner.
+                    c.close_menus();
                     if c.tip_window.is_some() {
                         c.hide_tip();
                     }
@@ -4759,6 +4783,10 @@ fn wire_tabs(app: &AppWindow) {
                 }
                 if a.get_tool_menu_items().row_count() > 0 {
                     a.invoke_tool_menu_dismissed();
+                    return true;
+                }
+                if a.get_bookmark_menu_items().row_count() > 0 {
+                    a.invoke_bookmark_menu_dismissed();
                     return true;
                 }
             }
@@ -5620,6 +5648,7 @@ fn start(
         dpop: downloads_popup::DlPop::new(),
         cwin: crash_window::CrashWin::new(),
         sw: switcher_glue::Switcher::new(),
+        menu_win: menu_window::MenuWin::default(),
         quick: quick_glue::QuickUi::new(),
         quick_keys,
         card: card_glue::CardUi::new(),
@@ -5840,6 +5869,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
                 c.crash_win_tick();
                 c.switcher_tick();
                 c.dock_drag_tick();
+                c.menu_window_tick();
                 c.quick_dot_tick();
                 c.stamp_bar();
                 c.ntp_tick();

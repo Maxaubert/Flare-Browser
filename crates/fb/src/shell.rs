@@ -2442,11 +2442,12 @@ impl Shell {
 
     // ---- the menu over the page ----
 
-    /// Opens the tab menu for the tab `id`: the page in front is covered by its still.
+    /// Opens the tab menu for the tab `id`, over the live page.
     pub fn open_menu(&mut self, id: &str, now: Instant) {
         if self.tabs.index_of(id).is_none() {
             return;
         }
+        self.menu_opens();
         self.menu = Some(id.to_string());
         self.tool_menu = None;
         self.follow_overlay(now);
@@ -2517,11 +2518,8 @@ impl Shell {
         [
             (self.omni != Omni::Closed, "centered bar"),
             (self.quick_covers(), "quick message bar"),
-            (self.menu.is_some(), "menu"),
             (self.lib.suggesting(), "suggestions"),
             (self.exts.dialog_open(), "dialog"),
-            (self.bookmark_menu.is_some(), "bookmark menu"),
-            (self.tool_menu.is_some(), "toolbar menu"),
             (self.bubble.is_some(), "bubble"),
         ]
         .into_iter()
@@ -2532,13 +2530,20 @@ impl Shell {
     /// An overlay other than the added bubble is open.
     fn other_overlay_open(&self) -> bool {
         // The centered bar is a window of its own over the live page (`omni_window.rs`): it covers nothing, and the list
-        // it shows is its own, not the toolbar field's.
+        // it shows is its own, not the toolbar field's. The menus are too (`menu_window.rs`): the page stays live
+        // and keeps moving under them.
         self.quick_covers()
-            || self.menu.is_some()
             || (self.lib.suggesting() && self.omni == Omni::Closed)
             || self.exts.dialog_open()
-            || self.bookmark_menu.is_some()
-            || self.tool_menu.is_some()
+    }
+
+    /// A menu opened: a toolbar popup gives way to it (one thing over the page at a time).
+    fn menu_opens(&mut self) {
+        // The added bubble gives way too (it covers the page with its still).
+        self.bubble = None;
+        if self.ext_popup.is_some() {
+            self.close_ext_popup("a menu opened");
+        }
     }
 
     /// Moves the front tab's view toward what the overlays want (spec section 3).
@@ -5113,12 +5118,13 @@ impl Shell {
         self.lib.add_folder();
     }
 
-    /// A right click on the bookmark row at `index`: its menu covers the page.
+    /// A right click on the bookmark row at `index`: its menu, over the live page.
     pub fn open_bookmark_menu(&mut self, index: usize) {
         let Some(row) = self.lib.bookmark_rows().into_iter().nth(index) else {
             return;
         };
         self.close_menu();
+        self.menu_opens();
         self.bookmark_menu = Some(row.id);
         self.follow_overlay(Instant::now());
     }
@@ -5133,11 +5139,12 @@ impl Shell {
         }
     }
 
-    /// A right click on a toolbar tool (PR 30): its menu covers the page (it reaches over the page area).
+    /// A right click on a toolbar tool (PR 30): its menu, over the live page.
     pub fn open_tool_menu(&mut self, tool: crate::toolbar::Tool) {
         self.close_menu();
         self.bookmark_menu = None;
         self.end_suggest();
+        self.menu_opens();
         self.tool_menu = Some(tool);
         self.follow_overlay(Instant::now());
     }
@@ -6607,10 +6614,10 @@ mod tests {
         assert!(r.view().downloads_open);
     }
 
-    /// PR 30: a right click on a toolbar tool opens its menu over the page (the page under its still); a pick closes
+    /// PR 30: a right click on a toolbar tool opens its menu over the live page; a pick closes
     /// it and hands back the tool and what to do; the settings page or another menu closes it too.
     #[test]
-    fn the_toolbar_menu_covers_the_page_and_hands_back_its_pick() {
+    fn the_toolbar_menu_leaves_the_page_live_and_hands_back_its_pick() {
         use crate::toolbar::{MenuAct, Tool};
         let (mut s, _fake, seen) = shell();
         s.open("http://127.0.0.1:1/a", rect(800));
@@ -6618,7 +6625,7 @@ mod tests {
         assert_eq!(s.phase(), Phase::Live);
         s.open_tool_menu(Tool::Downloads);
         assert_eq!(s.tool_menu(), Some(&Tool::Downloads));
-        assert!(matches!(s.phase(), Phase::Capturing(_) | Phase::Still));
+        assert_eq!(s.phase(), Phase::Live);
         assert_eq!(s.tool_menu_pick(0), Some((Tool::Downloads, MenuAct::Unpin)));
         assert_eq!(s.tool_menu(), None);
         // The cog's menu has no Unpin: its one row leads to the Toolbar section.
@@ -7448,10 +7455,10 @@ mod tests {
         assert!(s.view().newtab);
         assert!(!visible(&fake, &blank));
         // An overlay over it has no still to draw: the Slint overlays draw over the Slint page.
-        s.open_menu(&blank, Instant::now());
+        cover(&mut s, Instant::now());
         assert_eq!(s.phase(), Phase::Live);
         assert!(s.view().show_still);
-        s.close_menu();
+        uncover(&mut s);
         // Enter in the address field: the page leaves the new tab page, the view shows once the window drew.
         assert!(s.submit_address("http://127.0.0.1:1/x"));
         assert!(!s.view().newtab);
@@ -8181,13 +8188,45 @@ mod tests {
         assert_eq!(order(&s), ["t2", "t3", "t1"]);
     }
 
+    /// An overlay that hides the page behind its still (the quick message bar with a blurred background), asked for
+    /// at `now`. The menus are windows of their own and cover nothing.
+    fn cover(s: &mut Shell, now: Instant) {
+        s.quick_still = true;
+        s.quick = Omni::Open;
+        s.follow_overlay(now);
+    }
+
+    fn uncover(s: &mut Shell) {
+        s.quick = Omni::Closed;
+        s.follow_overlay(Instant::now());
+    }
+
+    /// Max, 2026-12-18: a right click on a tab stopped the page's animation. No menu hides the page or takes a
+    /// still, and another menu takes the place of the open one.
     #[test]
-    fn the_menu_covers_the_page_with_its_still_and_gives_it_back() {
+    fn a_menu_leaves_the_page_live() {
+        let (mut s, fake, seen) = three();
+        fake.state.borrow_mut().still = Some(vec![9, 9]);
+        s.open_menu("t3", Instant::now());
+        assert_eq!(s.view().menu, Some(2));
+        drain(&mut s, &seen);
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3") && !s.view().show_still);
+        // A right click on another row in the same gesture.
+        s.open_menu("t1", Instant::now());
+        assert_eq!(s.view().menu, Some(0));
+        s.open_tool_menu(crate::toolbar::Tool::Downloads);
+        assert_eq!(s.view().menu, None, "one menu at a time");
+        assert_eq!(s.phase(), Phase::Live);
+        assert!(visible(&fake, "t3") && s.still().0.is_none());
+    }
+
+    #[test]
+    fn an_overlay_covers_the_page_with_its_still_and_gives_it_back() {
         let (mut s, fake, seen) = three();
         fake.state.borrow_mut().still = Some(vec![9, 9]);
         let now = Instant::now();
-        s.open_menu("t3", now);
-        assert_eq!(s.view().menu, Some(2));
+        cover(&mut s, now);
         // The still is asked for while the page still shows.
         assert!(matches!(s.phase(), Phase::Capturing(_)));
         assert!(visible(&fake, "t3"));
@@ -8196,7 +8235,7 @@ mod tests {
         assert!(!visible(&fake, "t3"));
         assert_eq!(s.still().0, Some(&[9u8, 9][..]));
         assert!(s.view().show_still);
-        s.close_menu();
+        uncover(&mut s);
         assert_eq!(s.phase(), Phase::Live);
         assert!(visible(&fake, "t3"));
         assert!(s.still().0.is_none());
@@ -8204,7 +8243,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_front_tab_shows_its_page_and_the_menu_keeps_its_cover() {
+    fn a_new_front_tab_shows_its_page_live() {
         // PR 23: a tooltip is no overlay (it has a window of its own), so nothing a tooltip does reaches the shell.
         // Closing the tab in front, a new tab and a key that switches leave the page in front live and shown.
         let (mut s, fake, seen) = three();
@@ -8225,12 +8264,6 @@ mod tests {
         s.reveal();
         assert!(visible(&fake, "t1"));
         assert!(s.hide_log().is_empty(), "no view hid behind a still");
-        // The menu stays a cover of its own: a new front tab under it waits behind the still.
-        s.open_menu("t1", Instant::now());
-        s.pick("t2");
-        assert_eq!(s.phase(), Phase::Still);
-        s.close_menu();
-        assert!(visible(&fake, "t2"));
     }
 
     #[test]
@@ -8378,14 +8411,14 @@ mod tests {
         let (mut s, fake, _) = three();
         fake.state.borrow_mut().still_silent = true;
         let now = Instant::now();
-        s.open_menu("t1", now);
+        cover(&mut s, now);
         assert!(!s.tick(now));
         assert!(visible(&fake, "t3"));
         assert!(s.tick(now + Duration::from_millis(CAPTURE_TIMEOUT_MS)));
         assert_eq!(s.phase(), Phase::Still);
         assert!(!visible(&fake, "t3"));
         assert!(s.still().0.is_none());
-        s.close_menu();
+        uncover(&mut s);
         assert!(visible(&fake, "t3"));
     }
 
@@ -8397,7 +8430,7 @@ mod tests {
         fake.state.borrow_mut().still = Some(vec![9, 9]);
         s.hold_stills(400);
         let now = Instant::now();
-        s.open_menu("t1", now);
+        cover(&mut s, now);
         drain(&mut s, &seen);
         assert!(matches!(s.phase(), Phase::Capturing(_)), "held back");
         s.tick(now + Duration::from_millis(CAPTURE_LATE_MS + 50));
@@ -8419,7 +8452,7 @@ mod tests {
         assert_eq!(hides, vec!["covered"]);
         assert_eq!(s.still_times().len(), 1);
         assert!(s.still_times()[0].1.is_some());
-        s.close_menu();
+        uncover(&mut s);
         assert!(visible(&fake, "t3"));
         const {
             assert!(
@@ -10249,7 +10282,7 @@ mod tests {
         install_to_bubble(&mut s, &seen);
         s.open_menu("t1", Instant::now());
         assert_eq!(s.view().ext_bubble, None);
-        assert!(s.overlay_open());
+        assert!(!s.overlay_open(), "the menu covers nothing");
     }
 
     #[test]
@@ -11233,10 +11266,10 @@ mod tests {
             navigations(&fake).last().map(String::as_str),
             Some("http://127.0.0.1:1/c")
         );
-        // The menu covers the page; Open in a new tab opens one in front.
+        // The menu leaves the page live; Open in a new tab opens one in front.
         s.open_bookmark_menu(0);
         assert_eq!(s.records().bookmark_menu[0], "Open in a new tab");
-        assert!(matches!(s.phase(), Phase::Capturing(_) | Phase::Still));
+        assert_eq!(s.phase(), Phase::Live);
         s.bookmark_menu_pick(0);
         assert!(s.records().bookmark_menu.is_empty());
         assert_eq!(s.tabs().len(), 2);
@@ -11834,11 +11867,11 @@ mod tests {
         let now = Instant::now();
         assert!(!fake.probe("t3").unwrap().memory_low);
         assert!(fake.probe("t1").unwrap().memory_low && fake.probe("t2").unwrap().memory_low);
-        s.open_menu("t1", now);
+        cover(&mut s, now);
         drain(&mut s, &seen);
         assert!(!visible(&fake, "t3"), "the overlay hides the page");
         assert!(!fake.probe("t3").unwrap().memory_low);
-        s.close_menu();
+        uncover(&mut s);
         // A new front tab gets the normal target and the old one goes Low.
         s.pick("t1");
         drain(&mut s, &seen);

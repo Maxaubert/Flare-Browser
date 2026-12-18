@@ -7,7 +7,6 @@ import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile } from "sidebar.slint";
 import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton } from "bar.slint";
-import { TabMenu, ListMenu } from "menus.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
@@ -25,6 +24,7 @@ import { NewTabPage, NewTile, NewThumb } from "newtab.slint";
 export { TabRow, GhostRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { OmniWindow } from "omni.slint";
+export { PopupMenu } from "menus.slint";
 export { DownloadsPopup } from "downloads_popup.slint";
 export { CrashWindow, CrashDot } from "crash_card.slint";
 export { TabSwitcher, SwitchItem } from "switcher.slint";
@@ -524,10 +524,10 @@ export component AppWindow inherits Window {
     out property <length> toolbar-check-w: settings.check-w;
     out property <length> toolbar-row-step: settings.row-step;
     // The bookmark menu's real panel, written by the menu while it is open (review of PR 31, 4).
-    property <length> bmenu-fact-y;
-    property <length> bmenu-fact-h;
-    property <length> bmenu-fact-rows-h;
-    property <length> bmenu-fact-view-h;
+    in property <length> bmenu-fact-y;
+    in property <length> bmenu-fact-h;
+    in property <length> bmenu-fact-rows-h;
+    in property <length> bmenu-fact-view-h;
     out property <LayoutFacts> layout-facts: {
         side-right: side.width,
         tab-list-h: side.list-h,
@@ -1470,48 +1470,6 @@ export component AppWindow inherits Window {
         picked(i) => { root.suggest-picked(i); }
     }
 
-    if root.bookmark-menu-items.length > 0: ListMenu {
-        width: root.width;
-        height: root.height;
-        at-x: root.bookmark-menu-x;
-        at-y: root.bookmark-menu-y;
-        items: root.bookmark-menu-items;
-        init => {
-            root.bmenu-fact-y = self.panel-top;
-            root.bmenu-fact-h = self.panel-height;
-            root.bmenu-fact-rows-h = self.rows-content-h;
-            root.bmenu-fact-view-h = self.rows-view-h;
-        }
-        changed panel-top => { root.bmenu-fact-y = self.panel-top; }
-        changed panel-height => { root.bmenu-fact-h = self.panel-height; }
-        changed rows-content-h => { root.bmenu-fact-rows-h = self.rows-content-h; }
-        changed rows-view-h => { root.bmenu-fact-view-h = self.rows-view-h; }
-        picked(i) => { root.bookmark-menu-picked(i); }
-        dismissed => { root.bookmark-menu-dismissed(); }
-    }
-
-    // The toolbar's menu (PR 30): a right click on a tool. It reaches over the page, so the page is under its still.
-    if root.tool-menu-items.length > 0: ListMenu {
-        width: root.width;
-        height: root.height;
-        at-x: root.tool-menu-x;
-        at-y: root.tool-menu-y;
-        items: root.tool-menu-items;
-        picked(i) => { root.tool-menu-picked(i); }
-        dismissed => { root.tool-menu-dismissed(); }
-    }
-
-    if root.menu-open: TabMenu {
-        width: root.width;
-        height: root.height;
-        at-x: root.menu-x;
-        at-y: root.menu-y;
-        pinned: root.menu-pinned;
-        can-sleep: root.menu-can-sleep;
-        keep-awake: root.menu-keep-awake;
-        picked(i) => { root.menu-picked(i); }
-        dismissed => { root.menu-dismissed(); }
-    }
 
     // The extensions' dialog and the added bubble, over the page's still (PR 14).
     ext-dialog := ExtDialog {

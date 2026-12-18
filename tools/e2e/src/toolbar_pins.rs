@@ -2,7 +2,7 @@
 //! there should always be a way to pin them back in maybe a toolbar tab in settings for example where i can check off
 //! things").
 //!
-//! - `toolbar-pins`: a right click on the Terminal button opens its menu over the page (the page under its still);
+//! - `toolbar-pins`: a right click on the Terminal button opens its menu over the live page (a window of its own);
 //!   Unpin takes the button away and saves it; the page is live again. A right click on Downloads, then "Toolbar
 //!   settings", opens the settings page's Toolbar section, which lists Downloads, Terminal (unchecked) and Settings
 //!   (checked, locked). A click on Terminal's box pins it back (saved); a click on the cog's box changes nothing. The
@@ -88,15 +88,17 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     let (cog_x, left_x) = (f(&s["toolbar"]["cog"][0]), f(&s["toolbar"]["ext_x"]));
-    // A right click on Terminal: its menu, over the page's still.
+    // A right click on Terminal: its menu, over the live page.
     let b = pins(&s)["terminal"].clone();
     right_click(&mut run, &b)?;
     let s = run.wait_for("the Terminal button's menu", WAIT, |s| {
         menu(s) == ["Unpin from the toolbar", "Toolbar settings"]
     })?;
-    run.wait_for("the page under its still", WAIT, |s| {
-        s["overlay"]["phase"] != "live"
-    })?;
+    check(
+        s["overlay"]["phase"] == "live" && s["overlay"]["still_shown"] == false,
+        "the page stays live under the menu",
+        &s,
+    )?;
     crate::pages::shot(&mut run, &dir, "toolbar-menu", "colours", true)?;
     // Unpin: the button goes (the tools keep their right end at the cog, so their left end moves right by its width),
     // the choice is saved, the page is live.

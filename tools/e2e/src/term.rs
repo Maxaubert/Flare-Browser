@@ -2517,12 +2517,13 @@ fn glow_hidden_and_back(run: &mut Run, dir: &std::path::Path, ctx: &Ctx) -> Resu
     );
 
     run.cmd(json!({"do": "menu", "index": 0}))?;
-    glow_shown(run, "the glow hidden under a menu", false, |s| {
-        s["overlay"]["phase"] == "still"
+    // The menu is a window of its own: the page stays live under it, the glow with it.
+    glow_shown(run, "the glow kept under a menu", true, |s| {
+        s["overlay"]["menu_shown"] == true && s["overlay"]["phase"] == "live"
     })?;
     run.cmd(json!({"do": "menu-close"}))?;
-    let s = glow_shown(run, "the glow back after the menu", true, |s| {
-        s["overlay"]["phase"] == "live"
+    let s = glow_shown(run, "the glow still there after the menu", true, |s| {
+        s["overlay"]["menu_shown"] == false && s["overlay"]["phase"] == "live"
     })?;
     glow_windows_ok(&s, false)?;
 

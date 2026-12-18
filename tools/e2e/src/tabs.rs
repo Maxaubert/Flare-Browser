@@ -7,7 +7,7 @@
 //! - `tabs-nav`: type an address, go back, forward, reload. The address and title are checked each time.
 //! - `tabs-popup`: a `target=_blank` click and a `window.open` with a gesture open a tab beside the page; a
 //!   `window.open` no click started opens nothing.
-//! - `tabs-menu-still`: the tab menu hides the page behind its still and the page comes back when it closes.
+//! - `tabs-menu-live`: the tab menu shows over the live page (never a still) and its rows act.
 //! - `tabs-layout`: the page view follows the page area after a sidebar collapse and a window resize, and a
 //!   hidden tab is placed when it comes to the front.
 //! - `tabs-drag-pin`: a drag in the sidebar reorders the tabs; a pinned tab leads and stays in its group.
@@ -315,40 +315,33 @@ pub fn popup(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// `tabs-menu-still`.
-pub fn menu_still(ctx: &Ctx) -> Result<(), String> {
+/// `tabs-menu-live`.
+pub fn menu_live(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     run.wait_for("the page shown", WAIT, |s| s["probe"]["visible"] == true)?;
     run.cmd(json!({"do": "menu", "index": 0}))?;
-    let s = run.wait_for("the page hidden under the menu", WAIT, |s| {
-        s["overlay"]["phase"] == "still"
-            && s["overlay"]["menu_shown"] == true
-            && s["overlay"]["still_shown"] == true
-            && s["probe"]["visible"] == false
+    let s = run.wait_for("the menu over the live page", WAIT, |s| {
+        s["overlay"]["menu_shown"] == true
     })?;
-    println!(
-        "  the still: {} bytes, drawn: {}",
-        s["overlay"]["still_bytes"], s["overlay"]["still_picture"]
-    );
     check(
-        s["overlay"]["still_bytes"].as_u64().unwrap_or(0) > 0
-            && s["overlay"]["still_picture"] == true,
-        "the page's still was taken and drawn",
+        s["overlay"]["phase"] == "live"
+            && s["overlay"]["still_shown"] == false
+            && s["probe"]["visible"] == true,
+        "the page is not hidden or stilled under the menu",
         &s,
     )?;
     check_park(&s)?;
     run.cmd(json!({"do": "menu-close"}))?;
-    let s = run.wait_for("the page back after the menu", WAIT, |s| {
-        s["overlay"]["phase"] == "live"
-            && s["overlay"]["menu_shown"] == false
-            && s["overlay"]["still_shown"] == false
-            && s["probe"]["visible"] == true
+    let s = run.wait_for("the menu gone", WAIT, |s| {
+        s["overlay"]["menu_shown"] == false
     })?;
-    check(s["title"] == "fb-e2e page a", "the same page is back", &s)?;
+    check(s["title"] == "fb-e2e page a", "the same page is there", &s)?;
     // A row of the menu: the menu closes, then it acts (Reload).
     let loaded = s["loaded"].as_u64().unwrap_or(0);
     run.cmd(json!({"do": "menu", "index": 0}))?;
-    run.wait_for("the menu again", WAIT, |s| s["overlay"]["phase"] == "still")?;
+    run.wait_for("the menu again", WAIT, |s| {
+        s["overlay"]["menu_shown"] == true
+    })?;
     run.cmd(json!({"do": "menu-pick", "item": 1}))?;
     run.wait_for("the reload from the menu", WAIT, |s| {
         s["overlay"]["phase"] == "live"
@@ -659,7 +652,7 @@ pub fn drag_pin(ctx: &Ctx) -> Result<(), String> {
     check(active(&s) == "t1", "the dragged tab is in front", &s)?;
     // Pin t1 from its menu: it leads.
     run.cmd(json!({"do": "menu", "index": 2}))?;
-    run.wait_for("the menu", WAIT, |s| s["overlay"]["phase"] == "still")?;
+    run.wait_for("the menu", WAIT, |s| s["overlay"]["menu_shown"] == true)?;
     run.cmd(json!({"do": "menu-pick", "item": 2}))?;
     let s = run.wait_for("t1 pinned first", WAIT, |s| {
         ids(s) == ["t1", "t2", "t3"]

@@ -1538,20 +1538,16 @@ fn h5_every_theme_pictures() {
             app.set_perm_stop(true);
             save_png(&format!("h5-{tone}-{w}x{h}-permission"), &app);
         }
-        // A tab's context menu and a tooltip.
+        // A tooltip (the tab's menu is a window of its own, below).
         let app = window(1, 1280, 800, false, 2, true);
         crate::look::join(&app, &app);
         app.global::<crate::Motion>().set_reduce(true);
-        app.set_menu_x(60.0);
-        app.set_menu_y(70.0);
-        app.set_menu_can_sleep(true);
-        app.set_menu_open(true);
         app.set_tip_text("Back (Alt+Left)".into());
         app.set_tip_x(40.0);
         app.set_tip_y(44.0);
         app.set_tip_side(0);
         app.set_tip_shown(true);
-        save_png(&format!("h5-{tone}-menu-tooltip"), &app);
+        save_png(&format!("h5-{tone}-tooltip"), &app);
         // Settings, Look and the other sections.
         let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
         t.appearance = a;
@@ -1639,6 +1635,14 @@ fn h5_every_theme_pictures() {
         d.window().set_size(slint::PhysicalSize::new(380, 280));
         d.show().expect("shown");
         assert!(save_win(&format!("h5-{tone}-downloads-popup"), d.window()) > 1000);
+        let menu = crate::PopupMenu::new().expect("menu");
+        crate::look::set_all(&menu, &l.palette);
+        menu.set_tab(true);
+        menu.set_can_sleep(true);
+        assert_eq!((menu.get_want_w(), menu.get_want_h()), (188.0, 185.0));
+        menu.window().set_size(slint::PhysicalSize::new(188, 185));
+        menu.show().expect("shown");
+        assert!(save_win(&format!("h5-{tone}-menu"), menu.window()) > 1000);
         let sw = crate::TabSwitcher::new().expect("switcher");
         crate::look::set_all(&sw, &l.palette);
         let item = |title: &str, marked: bool, r: u8| crate::SwitchItem {
