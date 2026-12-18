@@ -2064,7 +2064,7 @@ impl Ctl {
         self.dispatch_adblock();
         self.persist();
         self.write_state();
-        // A Ctrl+Tab press shows the switcher bar at once, not on the next 50 ms tick.
+        // A Ctrl+Tab press starts the switcher's wait (or steps a bar already up) at once, not on the next tick.
         self.switcher_tick();
     }
 

@@ -1,8 +1,8 @@
-//! The Ctrl+Tab switcher (look pick 9.15, checklist tabs.b; `ui/switcher.slint`): while Ctrl is held after a Ctrl+Tab or
-//! Ctrl+Shift+Tab, a bar of the tabs in the order of the used list (most recent first), each with the small picture of
+//! The Ctrl+Tab switcher (look pick 9.15, checklist tabs.b; `ui/switcher.slint`): once Ctrl has been held for
+//! [`SHOW_AFTER`] after a Ctrl+Tab or Ctrl+Shift+Tab (a quick tap switches with no bar), a bar of the tabs in the order of the used list (most recent first), each with the small picture of
 //! its page taken when it was left (`thumbs.rs`; a tab with none shows its icon and colour), the tab the walk is on
-//! marked. Letting go of Ctrl ends the walk (`main.rs`' 50 ms tick), and the bar goes with it, after it has been up for at least 150 ms. The bar shows at the
-//! key press itself (`sync` calls `switcher_tick`), not on the next tick.
+//! marked. Letting go of Ctrl ends the walk (`main.rs`' 50 ms tick), and the bar goes with it, after it has been up for at least 150 ms. The wait is counted
+//! from the walk's first press; later Tab presses redraw the bar at once (`sync` calls `switcher_tick`).
 //!
 //! The walk itself is `fb-tabs`' (it fronts each tab as the keys step); this is only the picture of it. The bar is
 //! shown as the downloads card is: the Slint window's snapshot on a layered window of ours over the live page. It
@@ -38,7 +38,9 @@ const PIC_W: f32 = 152.0;
 /// The room kept at the window's sides, and the most tabs the bar shows.
 const EDGE: f32 = 24.0;
 const MAX_ITEMS: usize = 8;
-/// The bar stays up at least this long, so a quick tap on Ctrl+Tab is seen.
+/// Ctrl is held this long after the walk's first Tab before the bar shows (Max, 2026-12-18).
+pub const SHOW_AFTER: Duration = Duration::from_millis(200);
+/// The bar stays up at least this long, so it never only flashes.
 const MIN_UP: Duration = Duration::from_millis(150);
 /// The bar is drawn again this many ticks after a change (the window's first frame may come after the snapshot).
 const SETTLE: u8 = 2;
@@ -81,6 +83,11 @@ pub fn side_for(w: u32, h: u32, target_w: u32) -> u32 {
     u32::try_from(u64::from(target_w) * u64::from(h) / u64::from(w)).unwrap_or(target_w)
 }
 
+/// Whether a walk that began at `since` has lasted long enough for the bar to show.
+pub fn due(since: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(since) >= SHOW_AFTER
+}
+
 /// Whether the bar, shown at `at`, has been up for [`MIN_UP`] (no time known counts as long enough).
 pub fn up_long_enough(at: Option<Instant>, now: Instant) -> bool {
     at.is_none_or(|t| now.saturating_duration_since(t) >= MIN_UP)
@@ -103,6 +110,10 @@ pub struct Switcher {
     born: Instant,
     pub shown: bool,
     shown_at: Option<Instant>,
+    /// When the walk now under way began (None: no walk).
+    walk_since: Option<Instant>,
+    /// Fires when the wait is over, so the bar does not wait for the next tick.
+    due_timer: slint::Timer,
     model: Rc<slint::VecModel<SwitchItem>>,
     key: Option<Key>,
     /// The pictures at the size they are drawn: tab, (picture's count, side, image).
@@ -121,6 +132,8 @@ impl Switcher {
             born: Instant::now(),
             shown: false,
             shown_at: None,
+            walk_since: None,
+            due_timer: slint::Timer::default(),
             model: Rc::new(slint::VecModel::default()),
             key: None,
             images: HashMap::new(),
@@ -142,9 +155,28 @@ impl Ctl {
         }
         self.style_switcher();
         let walk = self.shell.walk_view();
+        if walk.is_none() {
+            self.sw.walk_since = None;
+            self.sw.due_timer.stop();
+        } else if self.sw.walk_since.is_none() {
+            self.sw.walk_since = Some(Instant::now());
+            self.sw
+                .due_timer
+                .start(slint::TimerMode::SingleShot, SHOW_AFTER, || {
+                    crate::with_ctl(Ctl::switcher_tick)
+                });
+        }
+        let due = self
+            .sw
+            .walk_since
+            .is_some_and(|t| due(t, Instant::now()))
+            // Let go just now, the walk not ended yet (that is the next tick's): no bar for a tap.
+            && crate::ctrl_held();
         match walk {
             Some((list, at)) if self.sw.hwnd.is_some() && list.len() >= 2 => {
-                self.show_switcher(&list, at);
+                if due || self.sw.shown {
+                    self.show_switcher(&list, at);
+                }
             }
             _ => {
                 if self.sw.shown && up_long_enough(self.sw.shown_at, Instant::now()) {
@@ -401,6 +433,15 @@ impl Ctl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_waits_for_ctrl_to_be_held() {
+        let t = Instant::now();
+        assert!(!due(t, t));
+        assert!(!due(t, t + Duration::from_millis(199)));
+        assert!(due(t, t + SHOW_AFTER));
+        assert_eq!(SHOW_AFTER, Duration::from_millis(200));
+    }
 
     #[test]
     fn a_short_list_shows_whole() {

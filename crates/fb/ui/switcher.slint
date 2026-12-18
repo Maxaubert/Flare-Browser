@@ -1,6 +1,7 @@
 // The Ctrl+Tab switcher (look pick 9.15, checklist tabs.b): a bar of the tabs, most recently used first, each with a
 // small picture of its page taken when it was left (or its icon and colour while it has none), the one the walk is
-// on marked. It shows while Ctrl is held and goes when Ctrl is let go (`switcher_glue.rs`: its snapshot on a layered
+// on marked. It shows once Ctrl has been held a moment (a tap
+// switches with no bar) and goes when Ctrl is let go (`switcher_glue.rs`: its snapshot on a layered
 // window of ours over the live page, as the downloads card is shown). It takes no clicks and no keys. No motion.
 import { Theme, Px } from "theme.slint";
 
