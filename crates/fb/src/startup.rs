@@ -547,6 +547,7 @@ fn start(
         ext_shown: None,
         ext_icons: HashMap::new(),
         tab_motion: tab_motion::TabMotion::default(),
+        drag_ui: crate::drag_glue::DragUi::new(),
         tab_ghosts,
         tab_ins: Vec::new(),
         tab_cache: HashMap::new(),

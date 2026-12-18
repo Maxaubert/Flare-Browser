@@ -616,8 +616,8 @@ component SideRow inherits Rectangle {
     // A ghost (G1) takes no pointer; `shrink` is its height factor.
     in property <bool> inert: false;
     in property <float> shrink: 1.0;
-    callback press(length /* pointer y, window */);
-    callback drag-moved(length);
+    callback press(length /* pointer x, window */, length /* pointer y, window */);
+    callback drag-moved(length, length);
     callback drag-released();
     // The press ended without a release reaching the row (Slint's `cancel`: the grab lost to Alt+Tab or the Win key).
     callback drag-cancelled();
@@ -633,6 +633,7 @@ component SideRow inherits Rectangle {
     callback held(bool);
 
     property <bool> left-held: false;
+    property <bool> right-cancel: false;
     property <bool> hov: ta.has-hover || close-btn.over;
     // The front row's fill (also the carried row's): the site's colour when the tabs are coloured, else the plain wash.
     property <color> front-fill: root.tinted && root.tab.coloured ? root.tab.tint : Theme.text.with-alpha(0.09);
@@ -679,13 +680,20 @@ component SideRow inherits Rectangle {
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                     root.left-held = true;
                     root.tip("", 0px, 0px, 0px, 0px);
-                    root.press(self.mouse-y + card.absolute-position.y);
+                    root.press(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && root.left-held) {
+                    // A right click while the row is held cancels the drag (and opens no menu).
+                    root.left-held = false;
+                    root.right-cancel = true;
+                    root.drag-cancelled();
                 } else if (e.kind == PointerEventKind.up) {
                     if (e.button == PointerEventButton.left) {
                         root.left-held = false;
                         root.drag-released();
                     } else if (e.button == PointerEventButton.middle) {
                         root.closed();
+                    } else if (e.button == PointerEventButton.right && root.right-cancel) {
+                        root.right-cancel = false;
                     } else if (e.button == PointerEventButton.right) {
                         root.tab-menu(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
                     }
@@ -700,7 +708,7 @@ component SideRow inherits Rectangle {
                     root.lean(max(-1.0, min(1.0, (self.mouse-x - parent.width / 2) / max(1px, parent.width / 2))));
                 }
                 if (root.left-held) {
-                    root.drag-moved(self.mouse-y + card.absolute-position.y);
+                    root.drag-moved(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
                 }
             }
             // Collapsed, a row is an icon only: its title is its tooltip.
@@ -776,8 +784,8 @@ export component Sidebar inherits Rectangle {
     in property <bool> carrying;
     // Where the first row starts in the window, for the drag's lanes (the list scrolled in).
     out property <length> list-top: list.absolute-position.y + list.content-y;
-    callback tab-pressed(int, length);
-    callback tab-moved(length);
+    callback tab-pressed(int, length, length);
+    callback tab-moved(length, length);
     callback tab-released();
     callback tab-cancelled();
     callback tab-close(int);
@@ -923,6 +931,8 @@ export component Sidebar inherits Rectangle {
                 height: max(0px, body.height);
                 content-height: max(self.height, root.rows.length * 32px + root.tab-tail + 32px + 4px);
                 interactive: !root.carrying;
+                // A held row is picked up at once: a press is not kept back to see whether it pans the list.
+                mouse-drag-pan-enabled: false;
                 // Split view (3A): one shared ground behind a group's rows and a thin bar at their left, accent when
                 // the group is the one shown.
                 for row[i] in root.rows: Rectangle {
@@ -1001,8 +1011,8 @@ export component Sidebar inherits Rectangle {
                     collapsed: root.collapsed;
                     carrying: root.carrying;
                     tinted: root.tinted;
-                    press(y) => { root.tab-pressed(i, y); }
-                    drag-moved(y) => { root.tab-moved(y); }
+                    press(x, y) => { root.tab-pressed(i, x, y); }
+                    drag-moved(x, y) => { root.tab-moved(x, y); }
                     drag-released => { root.tab-released(); }
                     drag-cancelled => { root.tab-cancelled(); }
                     closed => { root.tab-close(i); }

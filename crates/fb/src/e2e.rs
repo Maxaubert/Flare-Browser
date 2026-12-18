@@ -75,6 +75,22 @@ pub enum Cmd {
     PaneFocus(String),
     /// A left press at a point of the window (client pixels), as the split's pane click.
     PaneClick(i32, i32),
+    /// A press on the tab row at `index` that stays held (split view's drag).
+    DragStart(usize),
+    /// The held row's pointer at a point of the window (client pixels).
+    DragTo(i32, i32),
+    /// The held button goes up.
+    DragDrop,
+    /// The held drag is cancelled, as by a right click or a lost grab.
+    DragCancel,
+    /// The gap at `gap` (in the state's order) dragged by `(dx, dy)` client pixels and let go.
+    GapDrag {
+        gap: usize,
+        dx: i32,
+        dy: i32,
+    },
+    /// The double click on the gap at `gap`.
+    GapDouble(usize),
     /// A right click on the row at `index`: the tab menu.
     Menu(usize),
     /// A row of the open menu (its place).
@@ -541,6 +557,19 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             i32::try_from(v["x"].as_i64()?).ok()?,
             i32::try_from(v["y"].as_i64()?).ok()?,
         ),
+        "drag-start" => Cmd::DragStart(index("index")?),
+        "drag-to" => Cmd::DragTo(
+            i32::try_from(v["x"].as_i64()?).ok()?,
+            i32::try_from(v["y"].as_i64()?).ok()?,
+        ),
+        "drag-drop" => Cmd::DragDrop,
+        "drag-cancel" => Cmd::DragCancel,
+        "gap-drag" => Cmd::GapDrag {
+            gap: index("gap")?,
+            dx: i32::try_from(v["dx"].as_i64().unwrap_or(0)).ok()?,
+            dy: i32::try_from(v["dy"].as_i64().unwrap_or(0)).ok()?,
+        },
+        "gap-double" => Cmd::GapDouble(index("gap")?),
         "menu" => Cmd::Menu(index("index")?),
         "menu-pick" => Cmd::MenuPick(i32::try_from(v["item"].as_i64()?).ok()?),
         "menu-close" => Cmd::MenuClose,
@@ -1387,7 +1416,12 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
                 })
             })
             .collect();
-        json!({ "panes": panes })
+        let gaps: Vec<Value> = split
+            .gaps
+            .iter()
+            .map(|(r, row)| json!({"box": [area.x + r.x, area.y + r.y, r.w, r.h], "row": row}))
+            .collect();
+        json!({ "panes": panes, "gaps": gaps })
     });
     // The shows and hides of the tabs' views, in order (PR 14: no other tab shows on the way to a new one).
     v["shown_log"] = json!(

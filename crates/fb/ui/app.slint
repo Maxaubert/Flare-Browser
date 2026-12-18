@@ -21,6 +21,15 @@ import { FaceLook } from "faces.slint";
 import { PermissionDrawer } from "permission.slint";
 import { NewTabPage, NewTile, NewThumb } from "newtab.slint";
 
+// A gap of split view, in device pixels from the page area's corner; `row` stands between panes side by side.
+export struct GapBox {
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    row: bool,
+}
+
 // One box of split view, in device pixels from the page area's corner; `w` 0 is none.
 export struct PaneBox {
     x: int,
@@ -658,6 +667,14 @@ export component AppWindow inherits Window {
     in property <PaneBox> pane-downloads;
     in property <PaneBox> pane-settings;
     in property <PaneBox> pane-newtab;
+    // The gaps between the panes, to drag them by; a tab or a gap is held (Escape cancels).
+    in property <[GapBox]> pane-gaps;
+    in property <bool> drag-held;
+    callback gap-pressed(int, length, length);
+    callback gap-moved(length, length);
+    callback gap-released();
+    callback gap-cancelled();
+    callback gap-doubled(int);
     // The page's still, drawn in the page area while the page's own window is hidden under an overlay.
     in property <bool> show-still;
     // No still's cover is over the page area (`still_cover`): what the window draws there can be seen. The quick bar's
@@ -765,8 +782,8 @@ export component AppWindow inherits Window {
     // The page area changed size or place: Rust moves the web view.
     callback page-moved();
     // The sidebar.
-    callback tab-pressed(int, length);
-    callback tab-moved(length);
+    callback tab-pressed(int, length, length);
+    callback tab-moved(length, length);
     callback tab-released();
     callback tab-cancelled();
     callback tab-close(int);
@@ -930,8 +947,8 @@ export component AppWindow inherits Window {
                     top-h: root.row-across ? 0px : Theme.bar-height;
                     tinted: true;
                     carrying: root.carrying;
-                    tab-pressed(i, y) => { root.tab-pressed(i, y); }
-                    tab-moved(y) => { root.tab-moved(y); }
+                    tab-pressed(i, x, y) => { root.tab-pressed(i, x, y); }
+                    tab-moved(x, y) => { root.tab-moved(x, y); }
                     tab-released => { root.tab-released(); }
                     tab-cancelled => { root.tab-cancelled(); }
                     tab-close(i) => { root.tab-close(i); }
@@ -1256,6 +1273,25 @@ export component AppWindow inherits Window {
                             height: parent.height;
                             clicked => { root.suggest-dismissed(); }
                         }
+                    }
+                    // Split view: each gap is dragged to resize, and clicked twice for equal sizes.
+                    for g[i] in root.pane-gaps: TouchArea {
+                        x: (root.page-x + g.x) * 1phx;
+                        y: (root.page-y + g.y) * 1phx;
+                        width: g.w * 1phx;
+                        height: g.h * 1phx;
+                        mouse-cursor: g.row ? MouseCursor.col-resize : MouseCursor.row-resize;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                root.gap-pressed(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                                root.gap-released();
+                            } else if (e.kind == PointerEventKind.cancel) {
+                                root.gap-cancelled();
+                            }
+                        }
+                        moved => { root.gap-moved(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                        double-clicked => { root.gap-doubled(i); }
                     }
                     // The splitter between the page and a docked terminal.
                     if root.term-docked: Rectangle {

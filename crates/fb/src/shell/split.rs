@@ -5,7 +5,7 @@
 //! "Front tab" means "focused pane" everywhere: [`Shell::active`]. What may be asked of the others is whether
 //! they are visible ([`Shell::is_visible`]).
 
-use fb_tabs::split::{Limits, Node, Rect, Side, Spot};
+use fb_tabs::split::{Axis as SplitAxis, Gap, Limits, Node, Rect, Side, Spot};
 
 use super::*;
 
@@ -17,6 +17,8 @@ pub const RING_INSET: i32 = 3;
 pub struct SplitShown {
     /// Each pane: its tab, its box, and the browser's own page it draws (none for a web page).
     pub panes: Vec<(String, PhysRect, Option<InternalPage>)>,
+    /// The gaps between the panes, and whether each stands between panes side by side.
+    pub gaps: Vec<(PhysRect, bool)>,
     /// The focused pane's box (the ring goes around it).
     pub focused: PhysRect,
     /// The focused pane is a blank one: the built-in new tab page is drawn in its box.
@@ -26,12 +28,12 @@ pub struct SplitShown {
 impl Shell {
     // ---- what is visible ----
 
-    fn split_limits(&self) -> Limits {
+    pub(super) fn split_limits(&self) -> Limits {
         Limits::at(f64::from(self.ui_scale))
     }
 
     /// Where the panes of a split go: the page area less the ring's room.
-    fn split_area(&self) -> Rect {
+    pub(super) fn split_area(&self) -> Rect {
         let inset = (f64::from(RING_INSET) * f64::from(self.ui_scale)).round() as i32;
         Rect {
             x: self.bounds.x + inset,
@@ -125,6 +127,16 @@ impl Shell {
             .collect()
     }
 
+    /// The gaps of the split shown, in window client pixels; none without one.
+    pub(super) fn split_gaps(&self) -> Vec<Gap> {
+        match self.active().and_then(|a| self.tabs.split_of(a)) {
+            Some(tree) if self.front_in_split() => {
+                tree.gaps(self.split_area(), self.split_limits().gap)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The split as the window draws it.
     pub fn split_shown(&self) -> Option<SplitShown> {
         let boxes = self.split_boxes()?;
@@ -141,6 +153,19 @@ impl Shell {
                 .map(|(id, r)| {
                     let page = self.app_page_of(&id).map(|p| self.section_of(p));
                     (id, local(r), page)
+                })
+                .collect(),
+            gaps: self
+                .split_gaps()
+                .into_iter()
+                .map(|g| {
+                    let r = PhysRect {
+                        x: g.rect.x,
+                        y: g.rect.y,
+                        w: g.rect.w,
+                        h: g.rect.h,
+                    };
+                    (local(r), g.axis == SplitAxis::Row)
                 })
                 .collect(),
             focused: local(focused),

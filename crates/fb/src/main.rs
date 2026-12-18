@@ -28,6 +28,8 @@ mod crash_window;
 mod dock;
 mod downloads;
 mod downloads_popup;
+mod drag_glue;
+mod drag_overlay;
 mod e2e;
 mod ext_worker;
 mod extensions;
@@ -534,6 +536,7 @@ struct Ctl {
     /// Tab row motion (look G1): the state, the ghost rows' model, the rows as the last sync gave them (a frame
     /// steps on those), each row's last data by id (a closed tab's ghost is drawn from it) and the frame timer.
     tab_motion: tab_motion::TabMotion,
+    drag_ui: drag_glue::DragUi,
     tab_ghosts: Rc<slint::VecModel<GhostRow>>,
     tab_ins: Vec<tab_motion::RowIn>,
     tab_cache: HashMap<String, TabRow>,
@@ -1847,6 +1850,7 @@ impl Ctl {
             app.set_menu_in_split(v.rows.get(i).is_some_and(|r| r.in_split));
         }
         self.show_split(&app, v.split.as_ref());
+        self.sync_drag(&app);
         // A bar set to Blur or Both shows the still blurred (`backdrop_glue`): made once per still on a thread of its
         // own; the view stays up until it comes (the shell waits for it), and the sharp still is decoded only when
         // the blurred one is not wanted, could not be made, or is late after the view hid anyway. While the view still
@@ -2785,7 +2789,7 @@ impl Ctl {
         };
         // No tooltip over an open toolbar popup: the pointer is on its way into the popup (PR 14), and the popup's
         // view would sit over the bubble.
-        if self.shell.dragging() || self.menu_is_up() || self.shell.ext_popup_open() {
+        if self.shell.dragging_any() || self.menu_is_up() || self.shell.ext_popup_open() {
             return;
         }
         // No tooltip while another app is in front (its rest may end after an Alt+Tab).

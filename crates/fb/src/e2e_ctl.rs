@@ -451,6 +451,7 @@ impl Ctl {
         state["launched"] = serde_json::json!(self.launched);
         state["omni"]["window"] = self.omni_window_json();
         state["dl_popup"] = self.dl_popup_json();
+        state["drag"] = self.drag_json();
         // The old keys, from the bar's window (the e2e's scenarios read them).
         let ow = state["omni"]["window"].clone();
         state["omni"]["drawn"] = ow["shown"].clone();
@@ -626,6 +627,27 @@ impl Ctl {
                 self.apply(acts);
             }
             Cmd::PaneClick(x, y) => self.pane_press_at(x, y),
+            Cmd::DragStart(i) => {
+                let scale = app.window().scale_factor().max(0.1);
+                let x = app.get_sidebar_w() as f32 / scale / 2.0;
+                let y = app.get_list_top() + ROW_PITCH * i as f32 + 15.0;
+                self.tab_press(i, x, y);
+            }
+            Cmd::DragTo(x, y) => self.tab_drag_at(x, y),
+            Cmd::DragDrop => self.tab_release(),
+            Cmd::DragCancel => self.tab_cancel(),
+            Cmd::GapDrag { gap, dx, dy } => {
+                if let Some((r, _)) = self.shell.split_shown().and_then(|s| s.gaps.get(gap).copied())
+                {
+                    let area = self.shell.bounds();
+                    let (x, y) = (area.x + r.x + r.w / 2, area.y + r.y + r.h / 2);
+                    let scale = app.window().scale_factor().max(0.1);
+                    self.gap_pressed(gap, x as f32 / scale, y as f32 / scale);
+                    self.gap_moved_at(x + dx, y + dy);
+                    self.gap_released();
+                }
+            }
+            Cmd::GapDouble(i) => self.gap_doubled(i),
             Cmd::NewTab => {
                 let acts = self.shell.new_blank_tab();
                 self.apply(acts);

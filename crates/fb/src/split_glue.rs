@@ -10,7 +10,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::png_image::{self, Rgba};
 use crate::shell::{InternalPage, SplitShown};
-use crate::{AppWindow, Ctl, PaneBox, Theme};
+use crate::{AppWindow, Ctl, GapBox, PaneBox, Theme};
 use fb_web::url::PhysRect;
 
 /// What the page area's still is made from.
@@ -135,6 +135,31 @@ impl Ctl {
                     Some(InternalPage::Setup) | None => {}
                 }
             }
+        }
+        let gaps: Vec<GapBox> = split
+            .map(|s| {
+                s.gaps
+                    .iter()
+                    .map(|(r, row)| GapBox {
+                        x: r.x,
+                        y: r.y,
+                        w: r.w,
+                        h: r.h,
+                        row: *row,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let held = app.get_pane_gaps();
+        // Set in place: a held gap's area must stay the one that was pressed.
+        if slint::Model::row_count(&held) == gaps.len() {
+            for (i, g) in gaps.into_iter().enumerate() {
+                if slint::Model::row_data(&held, i).as_ref() != Some(&g) {
+                    slint::Model::set_row_data(&held, i, g);
+                }
+            }
+        } else {
+            app.set_pane_gaps(slint::ModelRc::from(Rc::new(slint::VecModel::from(gaps))));
         }
         app.set_panes_on(split.is_some());
         app.set_pane_ring(ring);

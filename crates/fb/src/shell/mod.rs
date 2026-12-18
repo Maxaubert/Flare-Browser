@@ -88,6 +88,7 @@ use crate::permissions::{ChipView, Choice, DrawerView, PERMISSIONS_TOKEN, Permis
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
 mod air;
+mod drag;
 mod events;
 mod ext;
 mod keys;
@@ -104,6 +105,7 @@ mod split;
 mod switch;
 
 use air::Airspace;
+pub use drag::{DragShown, Over};
 pub use ext::{EXT_TIMEOUT, EXT_TIMEOUT_ERROR, ExtPlan, ExtState, extension_url};
 use keys::page_vk;
 #[cfg(test)]
@@ -649,6 +651,9 @@ pub struct Shell {
     drag: TabDrag,
     /// The tab ids in order when the carry was pressed: the carry's lanes and slot are in terms of that list.
     drag_ids: Vec<String>,
+    /// The held row's drag beside the carry, and the held gap of a split.
+    carried: Option<drag::Carried>,
+    gap_drag: Option<drag::GapDrag>,
     /// The tab the menu is open for.
     menu: Option<String>,
     /// The tabs whose views are shown now.
@@ -836,6 +841,8 @@ impl Shell {
             sidebar: SidebarMode::default(),
             drag: TabDrag::new(Axis::Y),
             drag_ids: Vec::new(),
+            carried: None,
+            gap_drag: None,
             menu: None,
             shown: BTreeSet::new(),
             split_up: false,
@@ -1339,7 +1346,7 @@ impl Shell {
                     active: Some(t.id.as_str()) == active,
                     pinned: t.pinned,
                     loading: page.is_some_and(|p| p.loading),
-                    offset: if drag_stale {
+                    offset: if drag_stale || !self.dragging() {
                         0.0
                     } else {
                         self.drag.offset(&t.id, i) as f32
@@ -1794,83 +1801,6 @@ impl Shell {
 
     fn has_view(&self, id: &str) -> bool {
         self.pages.contains_key(id) && !self.asleep.contains(id)
-    }
-
-    // ---- the drag in the sidebar ----
-
-    /// A press on the row at `index`, the pointer at `y` along the sidebar; `top` is where the first row
-    /// starts. The tab comes to the front at once; a move past the slop carries it.
-    pub fn drag_press(&mut self, index: usize, y: f64, top: f64) -> Vec<UiAct> {
-        let Some(tab) = self.tabs.tabs().get(index).cloned() else {
-            return Vec::new();
-        };
-        let pinned = self.tabs.pinned_count();
-        let (first, count) = if tab.pinned {
-            (0, pinned)
-        } else {
-            (pinned, self.tabs.len() - pinned)
-        };
-        let lanes = row_lanes(self.tabs.len(), top);
-        self.drag
-            .press(&tab.id, index, y, lanes, row_span(first, count, top), false);
-        self.drag_ids = self.tab_ids();
-        self.pick(&tab.id)
-    }
-
-    pub fn drag_move(&mut self, y: f64) {
-        if self.drag_stale() {
-            self.drag.cancel();
-            return;
-        }
-        self.drag.moved(y);
-    }
-
-    /// The press ended: a carried tab lands at its slot.
-    pub fn drag_release(&mut self) {
-        if self.drag_stale() {
-            self.drag.cancel();
-            return;
-        }
-        if let Release::Drop { id, slot } = self.drag.release() {
-            self.tabs.reorder(&id, slot);
-            // A row carried out of its split's rows left the split.
-            self.sync_panes();
-        }
-    }
-
-    /// The press ended with no release (the grab was lost, audit 2026-12-07, finding 20): nothing moves and the
-    /// carry ends.
-    pub fn drag_cancel(&mut self) {
-        self.drag.cancel();
-    }
-
-    /// The tab ids in the sidebar's order.
-    fn tab_ids(&self) -> Vec<String> {
-        self.tabs.tabs().iter().map(|t| t.id.clone()).collect()
-    }
-
-    /// A tab opened, closed or moved while a tab was pressed (a page's `window.open`, a script's `window.close`, an
-    /// extension's `tabs.create`): the carry's lanes and slot are in terms of the old list, so it is cancelled
-    /// rather than dropping the tab one slot off (audit 2026-12-06, 46).
-    fn drag_stale(&self) -> bool {
-        self.drag.carry().is_some()
-            && (self.drag_ids.len() != self.tabs.len()
-                || self
-                    .tabs
-                    .tabs()
-                    .iter()
-                    .zip(&self.drag_ids)
-                    .any(|(t, id)| t.id != *id))
-    }
-
-    /// The id of the tab being carried (a live carry), for the rows' motion.
-    pub fn carry_id(&self) -> Option<&str> {
-        self.drag.carry().filter(|c| c.live).map(|c| c.id.as_str())
-    }
-
-    /// A tab is being carried.
-    pub fn dragging(&self) -> bool {
-        self.drag.carry().is_some_and(|c| c.live)
     }
 
     // ---- the menu over the page ----
