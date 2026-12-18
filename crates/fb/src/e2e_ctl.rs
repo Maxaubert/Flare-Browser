@@ -188,7 +188,7 @@ fn pointer_in(w: &slint::Window, x: f32, y: f32, hover: bool, off: bool) {
 }
 
 /// Any window as Slint draws it, written as a PNG to `path` (e2e, PR 28): the file and its size.
-fn window_snapshot(w: &slint::Window, path: &Path) -> serde_json::Value {
+pub(crate) fn window_snapshot(w: &slint::Window, path: &Path) -> serde_json::Value {
     let shot = match write_shot(w, path) {
         Ok(shot) => shot,
         Err(e) => return e,
@@ -317,7 +317,7 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
 }
 
 impl Ctl {
-    fn write_state(&self) {
+    pub(crate) fn write_state(&self) {
         let Some(hook) = &self.hook else { return };
         let Some(app) = self.app.upgrade() else {
             return;
@@ -592,7 +592,7 @@ impl Ctl {
     }
 
     /// One of the e2e runner's commands, through the same paths as the person's keys and clicks.
-    fn run_cmd(&mut self, id: u64, cmd: e2e::Cmd) {
+    pub(crate) fn run_cmd(&mut self, id: u64, cmd: e2e::Cmd) {
         use e2e::Cmd;
         let Some(app) = self.app.upgrade() else {
             return;

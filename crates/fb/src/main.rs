@@ -4798,3 +4798,4 @@ mod tests {
 }
 
 mod e2e_ctl;
+pub(crate) use e2e_ctl::window_snapshot;
