@@ -1,0 +1,352 @@
+//! The airspace and the still cover over the page, and the helper's use of the view.
+
+use super::*;
+
+/// The front tab's life with the overlays (spec section 3).
+#[derive(Clone, Debug)]
+struct Airspace {
+    phase: Phase,
+    token: u64,
+    /// When the still was asked for (for the time-out).
+    asked: Option<Instant>,
+    /// The last still asked for and when, kept after a give-up, so the log can say how late a still came (PR 23).
+    last_ask: Option<(u64, Instant)>,
+    /// The ask is past [`CAPTURE_LATE_MS`] and the log said so.
+    late: bool,
+    /// The last stills' times (see [`Shell::still_times`]).
+    times: Vec<(u64, Option<usize>)>,
+    /// The e2e holds each still back this long ([`Shell::hold_stills`]), and the stills held: when each goes on.
+    hold: Option<Duration>,
+    held: Vec<(Instant, String, u64, Option<Vec<u8>>)>,
+    /// When the still was given to the window to draw under the view (for its time-out, PR 15).
+    drawn: Option<Instant>,
+    /// The window needs longer than [`COVER_TIMEOUT_MS`] to take this still (it blurs it first,
+    /// [`Shell::cover_wait`]).
+    cover_wait: Option<Duration>,
+    still: Option<Vec<u8>>,
+    /// Counts the stills, so the window decodes each once.
+    still_gen: u64,
+}
+
+impl Shell {
+    /// Shows or hides the view of the tab `id`, and keeps it in the log of what was shown.
+    fn set_shown(&mut self, id: &str, on: bool) {
+        let on = self.newtab_gate(id, on);
+        self.web.set_visible(id, on);
+        self.log_shown(id, on);
+    }
+
+    /// Keeps the last [`SHOWN_LOG`] shows and hides of the tabs' views, in order (the e2e reads it: "Get
+    /// extensions" never shows another tab on its way to the store's, PR 14).
+    fn log_shown(&mut self, id: &str, on: bool) {
+        if self.shown_log.len() >= SHOWN_LOG {
+            self.shown_log.remove(0);
+        }
+        self.shown_seq += 1;
+        self.shown_log.push((self.shown_seq, id.to_string(), on));
+    }
+
+    /// The log of shows and hides: (its number in the run, the tab, shown).
+    pub fn shown_log(&self) -> &[(u64, String, bool)] {
+        &self.shown_log
+    }
+
+    /// An overlay is open over the page: the menu, the suggestions, the history page or the bookmark menu. A
+    /// tooltip is not one (PR 23): it shows in a small window of its own above the page's view
+    /// (`tip_window.rs`), so the page stays live under it.
+    fn overlay_open(&self) -> bool {
+        self.other_overlay_open() || self.bubble.is_some()
+    }
+
+    /// The overlays open now, by name (the popup log says which one closed a popup).
+    fn overlay_names(&self) -> Vec<&'static str> {
+        [
+            (self.omni != Omni::Closed, "centered bar"),
+            (self.quick_covers(), "quick message bar"),
+            (self.lib.suggesting(), "suggestions"),
+            (self.exts.dialog_open(), "dialog"),
+            (self.bubble.is_some(), "bubble"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect()
+    }
+
+    /// An overlay other than the added bubble is open.
+    fn other_overlay_open(&self) -> bool {
+        // The centered bar is a window of its own over the live page (`omni_window.rs`): it covers nothing, and the list
+        // it shows is its own, not the toolbar field's. The menus are too (`menu_window.rs`): the page stays live
+        // and keeps moving under them.
+        self.quick_covers()
+            || (self.lib.suggesting() && self.omni == Omni::Closed)
+            || self.exts.dialog_open()
+    }
+
+    /// A menu opened: a toolbar popup gives way to it (one thing over the page at a time).
+    fn menu_opens(&mut self) {
+        // The added bubble gives way too (it covers the page with its still).
+        self.bubble = None;
+        if self.ext_popup.is_some() {
+            self.close_ext_popup("a menu opened");
+        }
+    }
+
+    /// Moves the front tab's view toward what the overlays want (spec section 3).
+    fn follow_overlay(&mut self, now: Instant) {
+        // Another overlay ends the added bubble: the bubble's catch of clicks on the page area must never sit over
+        // the extensions page, a menu or the dialog.
+        if self.bubble.is_some() && self.other_overlay_open() {
+            self.bubble = None;
+        }
+        let Some(active) = self.active().map(str::to_string) else {
+            return;
+        };
+        // A page tab has no view to cover: the Slint overlays draw over its Slint page as they are.
+        if self.app_page_of(&active).is_some() {
+            self.air.phase = Phase::Live;
+            self.air.still = None;
+            self.air.asked = None;
+            self.air.drawn = None;
+            return;
+        }
+        // The new tab page has no view to cover either: the overlays draw over it as they are.
+        if self.newtab_covers(&active) {
+            self.air.phase = Phase::Live;
+            self.air.still = None;
+            self.air.asked = None;
+            self.air.drawn = None;
+            return;
+        }
+        let want = if self.overlay_open() {
+            // A popup is a view of its own above the page: it would stay over the Slint overlay.
+            if self.ext_popup.is_some() {
+                let why = format!("an overlay opened ({})", self.overlay_names().join(", "));
+                self.close_ext_popup(&why);
+            }
+            WebShow::Still
+        } else {
+            WebShow::Live
+        };
+        self.air.token += 1;
+        let (phase, acts) = step(self.air.phase, want, self.air.token);
+        self.air.phase = phase;
+        self.apply_air(&active, &acts, now);
+    }
+
+    fn apply_air(&mut self, tab: &str, acts: &[fb_web::url::Act], now: Instant) {
+        use fb_web::url::Act;
+        for a in acts {
+            match a {
+                Act::Show => self.set_shown(tab, true),
+                Act::Hide => self.set_shown(tab, false),
+                Act::Capture(t) => {
+                    self.air.asked = Some(now);
+                    self.air.last_ask = Some((*t, now));
+                    self.air.late = false;
+                    self.web.capture_still(tab, *t);
+                }
+                Act::DropStill => {
+                    self.air.still = None;
+                    self.air.asked = None;
+                    self.air.drawn = None;
+                }
+            }
+        }
+    }
+
+    /// The still arrived (or could not be taken). A picture is decoded in the window first, the view still shown;
+    /// the window then covers the page area with it and hides the view ([`Shell::hide_behind_still`]). With none
+    /// the view hides now.
+    fn still_arrived(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
+        self.log_still_time(token, png.as_ref().map(Vec::len));
+        self.take_still(tab, token, png);
+    }
+
+    /// How long the still `token` took (ms since its ask), for the log and the e2e (PR 23): Max's 4K screen gave up
+    /// on every still at the old 250 ms time-out, and nothing said how long they took.
+    fn log_still_time(&mut self, token: u64, bytes: Option<usize>) {
+        let Some((t, at)) = self.air.last_ask else {
+            return;
+        };
+        if t != token {
+            return;
+        }
+        let ms = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let b = self.bounds;
+        match bytes {
+            Some(n) if ms >= CAPTURE_LATE_MS => log::info!(
+                "the page's still came after {ms} ms ({} x {} px, {} KiB)",
+                b.w,
+                b.h,
+                n / 1024
+            ),
+            Some(n) => log::debug!("the page's still came after {ms} ms ({} KiB)", n / 1024),
+            None => log::info!("the engine gave no still after {ms} ms"),
+        }
+        if self.air.times.len() >= STILL_TIMES_KEPT {
+            self.air.times.remove(0);
+        }
+        self.air.times.push((ms, bytes));
+    }
+
+    /// The token of the last still asked for (None before the first): the e2e checks that a tooltip asks for none.
+    pub fn last_still_ask(&self) -> Option<u64> {
+        self.air.last_ask.map(|a| a.0)
+    }
+
+    /// The e2e's late still (PR 23): each still the engine gives is held back `ms` before the shell takes it, as on
+    /// a screen where the capture is slow (0: as it comes).
+    pub fn hold_stills(&mut self, ms: u64) {
+        self.air.hold = (ms > 0).then(|| Duration::from_millis(ms));
+    }
+
+    /// The held stills whose time came go on (see [`Shell::hold_stills`]). True when one did.
+    fn release_stills(&mut self, now: Instant) -> bool {
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.air.held)
+            .into_iter()
+            .partition(|h| h.0 <= now);
+        self.air.held = kept;
+        let any = !due.is_empty();
+        for (_, tab, token, png) in due {
+            self.still_arrived(&tab, token, png);
+        }
+        any
+    }
+
+    /// The last stills' times: (ms from the ask, bytes or None when the engine gave none), oldest first.
+    pub fn still_times(&self) -> &[(u64, Option<usize>)] {
+        &self.air.times
+    }
+
+    fn take_still(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
+        if self.active() != Some(tab) {
+            return;
+        }
+        if let Some((phase, acts)) = fb_web::url::captured(self.air.phase, token, png.is_some()) {
+            let now = Instant::now();
+            self.air.phase = phase;
+            self.air.asked = None;
+            self.air.drawn = matches!(phase, Phase::Covering(_)).then_some(now);
+            self.air.cover_wait = None;
+            self.air.still = png;
+            self.air.still_gen += 1;
+            if phase == Phase::Still {
+                self.log_hide("no-picture");
+                self.uncovered_hide = true;
+            }
+            let tab = tab.to_string();
+            self.apply_air(&tab, &acts, now);
+        }
+    }
+
+    /// The still decoded and waiting under the view, by its token: the window covers the page area with it and
+    /// hides the view ([`Shell::hide_behind_still`]).
+    pub fn covering(&self) -> Option<u64> {
+        match self.air.phase {
+            Phase::Covering(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The window is still making the still `token`'s picture (a blurred background, `still_blur.rs`): the view waits
+    /// up to `wait` from the still's arrival, not [`COVER_TIMEOUT_MS`], before it hides anyway. An older still, or
+    /// none in wait, changes nothing.
+    pub fn cover_wait(&mut self, token: u64, wait: Duration) {
+        if self.air.phase == Phase::Covering(token) {
+            self.air.cover_wait = Some(wait);
+        }
+    }
+
+    /// The window has the still `token` decoded and (when `covered`) shown in its cover over the page area: the
+    /// view is told to hide now, and the window draws the still in its place in the frames that follow. True when
+    /// the view hid (an older still, or one after the overlay closed, is ignored).
+    pub fn hide_behind_still(&mut self, token: u64, covered: bool) -> bool {
+        self.hide_over_still(token, if covered { "covered" } else { "uncovered" })
+    }
+
+    fn hide_over_still(&mut self, token: u64, how: &'static str) -> bool {
+        let Some((phase, acts)) = fb_web::url::painted(self.air.phase, token) else {
+            return false;
+        };
+        let Some(tab) = self.active().map(str::to_string) else {
+            return false;
+        };
+        self.air.phase = phase;
+        self.air.drawn = None;
+        self.log_hide(how);
+        self.apply_air(&tab, &acts, Instant::now());
+        true
+    }
+
+    /// The view hid with no cover and no window pass that draws the page area again (the time-out in
+    /// [`Shell::tick`], or no picture) since the last ask: the window draws it again now. Cleared by the ask.
+    pub fn take_uncovered_hide(&mut self) -> bool {
+        std::mem::take(&mut self.uncovered_hide)
+    }
+
+    /// Notes when (wall clock, ms) and how the front view hid behind its still, for the e2e (PR 15): "covered"
+    /// (the still decoded and its cover shown first), "uncovered" (decoded, but no cover could be shown),
+    /// "timeout" (the window did not take the still in time) or "no-picture".
+    fn log_hide(&mut self, how: &'static str) {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        if self.hide_log.len() >= HIDE_LOG {
+            self.hide_log.remove(0);
+        }
+        self.hide_log.push((ms, how));
+    }
+
+    /// The last hides of the front view behind its still: (wall clock ms, how), see [`Shell::log_hide`].
+    pub fn hide_log(&self) -> &[(u64, &'static str)] {
+        &self.hide_log
+    }
+
+    // ---- the browsing helper (PR 18) ----
+
+    /// Runs the helper's fixed script `js` in the page of the tab `tab`; the answer comes back by `id` (from
+    /// [`HELPER_IDS`] up) through [`Shell::take_helper`].
+    pub fn helper_script(&mut self, tab: &str, id: u64, js: &str) {
+        self.web.run_view_script(&Slot::page(tab), id, js);
+    }
+
+    /// Asks for a picture of the page of the tab `tab`; it comes back by `token` (from [`HELPER_IDS`] up). The
+    /// view and the still's phases are not touched.
+    pub fn helper_still(&mut self, tab: &str, token: u64) {
+        self.web.capture_still(tab, token);
+    }
+
+    /// Calls a DevTools Protocol method of the page of the tab `tab` for the helper's actions (PR 24); the answer comes
+    /// back by `id` (from [`HELPER_IDS`] up) through [`Shell::take_helper`].
+    pub fn helper_cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
+        self.web.cdp(tab, id, method, params);
+    }
+
+    /// Calls a DevTools Protocol method of the front tab's page for the quick bar's page colour (`quick_tone.rs`); the
+    /// answer comes back by `id` (from [`TONE_IDS`] up) through [`Shell::take_tone`]. The tab asked, or None with no
+    /// tab.
+    pub fn tone_cdp(&mut self, id: u64, method: &str, params: &str) -> Option<String> {
+        let tab = self.active()?.to_string();
+        self.web.cdp(&tab, id, method, params);
+        Some(tab)
+    }
+
+    /// The quick bar's page colour answers that came since the last call.
+    pub fn take_tone(&mut self) -> Vec<(u64, Result<String, String>)> {
+        std::mem::take(&mut self.tone_done)
+    }
+
+    /// The helper's answers that came since the last call.
+    pub fn take_helper(&mut self) -> Vec<HelperDone> {
+        std::mem::take(&mut self.helper_done)
+    }
+
+    /// Sends the tab in front to `url` (an address the caller checked). False with no tab.
+    pub fn helper_navigate(&mut self, url: &str) -> bool {
+        let Some(id) = self.active().map(str::to_string) else {
+            return false;
+        };
+        self.go_to(&id, url);
+        true
+    }
+}
