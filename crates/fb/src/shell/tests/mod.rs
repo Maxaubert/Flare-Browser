@@ -4,20 +4,18 @@ use fb_web::fake::{Call, FakeWeb};
 use std::sync::{Arc, Mutex};
 
 mod air;
-mod shield;
-mod sleep;
-
+mod events;
 mod ext;
 mod keys;
-mod popup;
-
-mod events;
 mod nav;
 mod ntp;
 mod omni;
 mod perms;
+mod popup;
 mod quick;
 mod records;
+mod shield;
+mod sleep;
 mod switch;
 
 type Seen = Arc<Mutex<Vec<WebEvent>>>;

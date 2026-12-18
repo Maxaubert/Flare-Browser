@@ -518,8 +518,9 @@ mod tests {
         let me = include_str!("tab_colour.rs");
         let code = me.split("mod tests {").next().unwrap();
         assert!(!code.contains("write_atomic") && !code.contains("fs::write"));
-        let main = include_str!("main.rs");
-        assert!(!main.contains("tint_cache_file") && !main.contains("tint_cache.encode"));
+        for glue in [include_str!("main.rs"), include_str!("startup.rs")] {
+            assert!(!glue.contains("tint_cache_file") && !glue.contains("tint_cache.encode"));
+        }
     }
 
     #[test]

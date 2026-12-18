@@ -88,42 +88,39 @@ use crate::permissions::{ChipView, Choice, DrawerView, PERMISSIONS_TOKEN, Permis
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
 mod air;
-mod shield;
-mod sleep;
-use air::Airspace;
-use sleep::ScrollRead;
-#[cfg(test)]
-use sleep::{SCROLL_READ, scroll_of};
-
+mod events;
 mod ext;
 mod keys;
-mod popup;
-pub use ext::{EXT_TIMEOUT, EXT_TIMEOUT_ERROR, ExtPlan, ExtState, extension_url};
-#[cfg(test)]
-use popup::{MIN_POPUP_ZOOM, POPUP_SETTLE, POPUP_SIZED_WAIT, POPUP_WAIT};
-pub use popup::{POPUP_H, POPUP_W, PopupFit, popup_place, popup_rect, waiting_box};
-
-use keys::page_vk;
-#[cfg(test)]
-use popup::POPUP_GAP;
-
-mod events;
 mod nav;
 mod ntp;
 mod omni;
 mod perms;
+mod popup;
 mod quick;
 mod records;
+mod shield;
+mod sleep;
 mod switch;
+
+use air::Airspace;
+pub use ext::{EXT_TIMEOUT, EXT_TIMEOUT_ERROR, ExtPlan, ExtState, extension_url};
+use keys::page_vk;
 #[cfg(test)]
 use nav::icon_site_matches;
 pub use nav::{from_records, recordable, restorable, savable, tab_title};
 use nav::{saved_icon_ok, saved_title, without_fragment};
-pub use omni::Omni;
-pub use records::FindBar;
-
 #[cfg(test)]
 use ntp::NTP_READY_MS;
+pub use omni::Omni;
+#[cfg(test)]
+use popup::POPUP_GAP;
+#[cfg(test)]
+use popup::{MIN_POPUP_ZOOM, POPUP_SETTLE, POPUP_SIZED_WAIT, POPUP_WAIT};
+pub use popup::{POPUP_H, POPUP_W, PopupFit, popup_place, popup_rect, waiting_box};
+pub use records::FindBar;
+use sleep::ScrollRead;
+#[cfg(test)]
+use sleep::{SCROLL_READ, scroll_of};
 
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";

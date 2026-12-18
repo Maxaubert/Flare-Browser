@@ -1,6 +1,6 @@
 //! Flare Browser: the app. One Slint window: the tab sidebar, the address row merged with the title bar, and
 //! the page area, where the tab in front's WebView2 view sits. The first tab opens the address from the
-//! command line, or the start page. The logic is in `shell.rs`; this file is the glue.
+//! command line, or the start page. The logic is in `shell/`; this file is the controller.
 //!
 //! Start order: the profile folder and its log, the Job Object (before any child exists), the
 //! single-instance lock (a second launch hands its address to the first and exits), then the window
