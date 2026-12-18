@@ -55,6 +55,11 @@ fn checked(place: &WindowPlace) -> WindowState {
     fb_win::window_state::parse_window_state(&text, &areas)
 }
 
+/// The closes asked for take every window there is. A window that went since it was asked does not count.
+fn closes_all(asked: &std::collections::BTreeSet<WinId>, open: &[WinId]) -> bool {
+    open.iter().all(|w| asked.contains(w))
+}
+
 impl Ctl {
     /// Makes the window `id` (already the shell's) at `place`, on the loop's next turns; `then` runs once it has
     /// its native window and its glue, selected.
@@ -214,7 +219,9 @@ impl Ctl {
 
     fn close_asked(&mut self) {
         let asked = std::mem::take(&mut self.closing);
-        if asked.len() > self.parked.len() {
+        let mut open: Vec<WinId> = self.parked.keys().copied().collect();
+        open.push(self.win_id);
+        if closes_all(&asked, &open) {
             self.shut_down();
             return;
         }
@@ -250,12 +257,15 @@ impl Ctl {
         let gone = std::mem::replace(&mut self.win, ui);
         self.win_id = next;
         let app = gone.app.upgrade();
+        let closed_hwnd = gone.hwnd;
         // Its overlay windows are owned by it: they go first.
         set_window_owner(0);
         drop(gone);
         if let Some(app) = app {
             let _ = app.hide();
         }
+        // Hiding a window leaves what it owns on the screen (a card, the search bar and its dim).
+        fb_win::owned::hide_owned(closed_hwnd);
         if id != MAIN_WINDOW {
             slint::Timer::single_shot(LET_GO_AFTER, move || {
                 let held = WINDOWS.with(|w| w.borrow_mut().remove(&id.0));
@@ -414,4 +424,18 @@ fn await_hwnd(
             None => c.open_failed(id),
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_close_of_a_window_that_is_gone_does_not_quit_the_others() {
+        let set = |ids: &[u32]| ids.iter().map(|&i| WinId(i)).collect();
+        let open = [WinId(2)];
+        assert!(!closes_all(&set(&[1]), &open), "window 1 went meanwhile");
+        assert!(closes_all(&set(&[1, 2]), &open));
+        assert!(!closes_all(&set(&[1]), &[WinId(1), WinId(2)]));
+    }
 }

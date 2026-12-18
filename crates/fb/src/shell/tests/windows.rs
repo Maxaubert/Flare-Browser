@@ -162,7 +162,11 @@ fn a_tab_let_go_outside_the_window_asks_for_one_of_its_own() {
     s.drag_to(1200.0, 100.0);
     assert_eq!(s.drag_shown().map(|d| d.over), Some(Over::Outside));
     let acts = s.drag_release();
-    assert_eq!(acts.last(), Some(&UiAct::TearOff("t2".into())));
+    let tear = UiAct::TearOff {
+        tab: "t2".into(),
+        dragged: true,
+    };
+    assert_eq!(acts.last(), Some(&tear));
     assert_eq!(s.active(), Some("t1"), "the window keeps its front tab");
 }
 
@@ -182,4 +186,22 @@ fn a_tab_behind_in_another_window_still_sleeps() {
     drain(&mut s, &seen);
     assert!(s.is_asleep("t1"), "{:?}", fake.calls());
     assert_eq!(s.selected(), MAIN_WINDOW);
+}
+
+#[test]
+fn the_extensions_dialog_of_a_closed_window_shows_in_one_that_stays() {
+    let (s, _fake, _seen) = shell();
+    let mut s = s.with_store(Some(StoreSite::real()));
+    s.set_window_handle(ONE);
+    s.restore(&saved(&[A], 0), None, rect(800));
+    let two = s.new_window().expect("a second window");
+    assert!(s.select(two));
+    s.set_window_handle(TWO);
+    s.ext_install("C:\\x\\ext");
+    assert!(s.view().ext_dialog.is_some());
+    assert!(s.close_window(two));
+    assert!(
+        s.view().ext_dialog.is_some(),
+        "not left open where no window shows it"
+    );
 }

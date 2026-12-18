@@ -208,8 +208,8 @@ pub enum UiAct {
     CloseQuick,
     /// The window's last tab was closed while other windows are open: it closes ([`Shell::close_window`]).
     CloseWindow,
-    /// The tab goes to a window of its own (the tab menu, or dragged outside the window).
-    TearOff(String),
+    /// The tab goes to a window of its own (the tab menu, or `dragged` outside the window).
+    TearOff { tab: String, dragged: bool },
     /// Enter in the quick message bar: the text goes to the AI session in the terminal panel, which stays closed
     /// (`quick_glue.rs`).
     QuickSend(String),
@@ -1845,7 +1845,10 @@ impl Shell {
                 Vec::new()
             }
             MenuItem::Close => self.close_tab(&id),
-            MenuItem::NewWindow => vec![UiAct::TearOff(id)],
+            MenuItem::NewWindow => vec![UiAct::TearOff {
+                tab: id,
+                dragged: false,
+            }],
             MenuItem::Sleep => {
                 self.sleep_now(&id, Instant::now());
                 Vec::new()

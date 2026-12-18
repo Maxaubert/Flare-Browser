@@ -172,6 +172,10 @@ impl Shell {
         if self.front == id {
             self.front = next;
         }
+        // The extensions' dialog is the app's: it shows in a window that stays.
+        if self.dialog_win == id {
+            self.dialog_win = next;
+        }
         true
     }
 

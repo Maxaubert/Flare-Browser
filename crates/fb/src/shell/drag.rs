@@ -252,7 +252,7 @@ impl Shell {
         if live && over == Over::Outside {
             let id = self.win.drag.carry().map(|c| c.id.clone());
             let mut acts = self.drag_cancel();
-            acts.extend(id.map(UiAct::TearOff));
+            acts.extend(id.map(|tab| UiAct::TearOff { tab, dragged: true }));
             return acts;
         }
         if live && (over == Over::Elsewhere || (over == Over::Page && zone.is_none())) {

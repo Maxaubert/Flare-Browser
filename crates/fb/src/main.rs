@@ -852,9 +852,10 @@ impl Ctl {
                 UiAct::ShowInFolder(id, path) => self.launch("show", id, path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
                 UiAct::CloseWindow => self.ask_close(self.win_id),
-                UiAct::TearOff(tab) => {
-                    // Where the pointer let go, on the screen (a drag's; the menu's has none).
-                    let at = self.win.dropped.take();
+                UiAct::TearOff { tab, dragged } => {
+                    // Where the pointer let go, on the screen. The menu's move has none: an older release's
+                    // place is not it.
+                    let at = self.win.dropped.take().filter(|_| dragged);
                     self.tear_off(&tab, at);
                 }
                 UiAct::FocusPopup => {
@@ -2408,11 +2409,9 @@ impl Ctl {
             .shell
             .set_window_place(self.win_id, win_glue::place_of(&st));
         // `window.json` is the window used last's.
-        if (self.parked.is_empty() || self.shell.front() == self.win_id)
-            && self.win.window_saved.as_ref() != Some(&st)
-        {
+        let front = self.parked.is_empty() || self.shell.front() == self.win_id;
+        if to_save(&mut self.win.window_saved, &st, front) {
             self.win.window_store.save(&st);
-            self.win.window_saved = Some(st);
         }
         // The session keeps each window's place.
         if moved {
@@ -2938,6 +2937,34 @@ impl Ctl {
         );
         // Everything is written: from here the process ends within seconds, whatever becomes of the loop.
         quit::ask();
+    }
+}
+
+/// Whether the window's state goes to `window.json` now: the window used last, when it changed. Another window
+/// forgets what it saved, so it saves again when it is used again (the file then holds another's).
+fn to_save<T: Clone + PartialEq>(saved: &mut Option<T>, now: &T, front: bool) -> bool {
+    if !front {
+        *saved = None;
+        return false;
+    }
+    if saved.as_ref() == Some(now) {
+        return false;
+    }
+    *saved = Some(now.clone());
+    true
+}
+
+#[cfg(test)]
+mod window_save_tests {
+    use super::to_save;
+
+    #[test]
+    fn a_window_used_again_saves_its_place_again() {
+        let mut a = None;
+        assert!(to_save(&mut a, &1, true));
+        assert!(!to_save(&mut a, &1, true));
+        assert!(!to_save(&mut a, &1, false), "another window is in front");
+        assert!(to_save(&mut a, &1, true), "back in front, unmoved");
     }
 }
 
