@@ -126,19 +126,31 @@ impl Shell {
         for id in late {
             if let Some(r) = self.scroll_reads.remove(&id) {
                 log::info!("a sleeping tab's scroll position did not come: it sleeps without it");
-                changed |= self.sleep_step(&r, None);
+                changed |= self
+                    .in_window_of(&r.tab, |s| s.sleep_step(&r, None))
+                    .unwrap_or(false);
             }
         }
-        let ids: Vec<String> = self.win.tabs.tabs().iter().map(|t| t.id.clone()).collect();
-        let facts: Vec<(String, TabFacts)> = ids
-            .into_iter()
-            .filter_map(|id| self.sleep_facts(&id).map(|f| (id, f)))
-            .collect();
+        // Every window's tabs: the clocks are the app's.
+        let back = self.win_id;
+        let mut facts: Vec<(String, TabFacts)> = Vec::new();
+        for win in self.windows() {
+            if self.select(win) {
+                for id in self.win.tabs.ids() {
+                    if let Some(f) = self.sleep_facts(&id) {
+                        facts.push((id, f));
+                    }
+                }
+            }
+        }
+        self.select(back);
         let steps = self
             .sleeper
             .tick(now, facts.iter().map(|(id, f)| (id.as_str(), *f)));
         for (id, step) in steps {
-            changed |= self.begin_sleep(&id, step, now, false);
+            changed |= self
+                .in_window_of(&id, |s| s.begin_sleep(&id, step, now, false))
+                .unwrap_or(false);
         }
         changed
     }
@@ -187,7 +199,7 @@ impl Shell {
             return;
         };
         let xy = result.as_ref().ok().and_then(|j| scroll_of(j));
-        self.sleep_step(&r, xy);
+        self.in_window_of(&r.tab, |s| s.sleep_step(&r, xy));
     }
 
     /// Takes the tab a level deeper now, with the scroll position `xy` just read (None: at the top, or not known),

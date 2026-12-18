@@ -356,7 +356,7 @@ impl Ctl {
         let t0 = Instant::now();
         // The helper first: the first shell gets its environment.
         self.helper.start();
-        let mut panel = Panel::new(app.window().scale_factor(), self.e2e);
+        let mut panel = Panel::for_window(app.window().scale_factor(), self.e2e, self.win_id.0);
         if let Some((w, h)) = body {
             panel.set_body(w, h);
         }
@@ -1078,7 +1078,7 @@ impl Ctl {
     }
 
     /// The quit: every shell ends (within a limit), the detached window goes, the dock is written.
-    pub(crate) fn close_terminal(&mut self) {
+    pub(crate) fn close_window_terminal(&mut self) {
         // The quick message bar's custom agent, if its last edit waits to be written.
         self.flush_custom_agent();
         if self.win.term.custom_unsaved {
@@ -1107,6 +1107,11 @@ impl Ctl {
         }
         c.cell = None;
         c.rect = None;
+    }
+
+    /// The selected window's terminal and the browsing helper (the quit).
+    pub(crate) fn close_terminal(&mut self) {
+        self.close_window_terminal();
         self.helper.stop();
     }
 

@@ -2214,12 +2214,13 @@ Acceptance checks:
 
 Spec and plan: `research/flare-browser/2026-12-18-tab-drag-spec-plan.md` (outside the repo). Step 1 (`feat/split-view`,
 split view from the tab menu), 2 (`feat/split-drag`, drag to split, resize) and 3 (`refactor/window-state`, state
-split into app-wide and per window, no visible change) are built; 4 (new windows) and 5 (polish) follow.
+split into app-wide and per window, no visible change) and 4 (`feat/windows-tear-off`, new windows) are built; 5
+(polish) follows.
 
-Left for step 4, because one window does not need it: making a window (`WinState`, `WinUi`), the `OWNER` global,
-what walks only the selected window (tab sleeping, quit and session save, the 16 ms to 1 s timers, `sync_soon`,
-terminal wake, the helper), settings held beside window models in `WinUi` (toolbar pins, foot dock, backdrop, new
-tab, window look, quick key, terminal prefs), the dim click and quick key callbacks, and `ntp`'s dialog answer.
+Step 4: the quick message's turn, card, question and notice go to the window whose terminal the session runs in
+(each window numbers its terminal tabs apart). Known limits: the browsing helper's tools act on the window used last;
+a tab dropped onto another window's sidebar makes a new window (no drop between windows); `fb-ram` and an upgrade
+run from an older build (`--old-exe`) were not run for it.
 
 ## Open decisions for Max
 

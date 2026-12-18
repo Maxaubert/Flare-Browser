@@ -76,6 +76,8 @@ impl Shell {
 
     /// The extensions' thread answered.
     pub fn ext_done(&mut self, done: ExtDone) -> Vec<UiAct> {
+        let back = self.win_id;
+        self.select(self.dialog_win);
         let before = self.exts.dialog();
         self.exts.on_done(done);
         self.flush_ext();
@@ -83,7 +85,9 @@ impl Shell {
         self.follow_overlay(Instant::now());
         // A dialog that changed (getting ready to the prompt, or to why it failed) keeps the keys: Escape cancels.
         let after = self.exts.dialog();
-        if after.is_some() && after != before {
+        let changed = after.is_some() && after != before;
+        self.select(back);
+        if changed {
             vec![UiAct::FocusDialog]
         } else {
             Vec::new()
@@ -122,6 +126,7 @@ impl Shell {
 
     /// The page's install field. The dialog it opens takes the keys, as for the store's button (Escape cancels).
     pub fn ext_install(&mut self, text: &str) -> Vec<UiAct> {
+        self.dialog_win = self.win_id;
         self.exts.install(text);
         self.flush_ext();
         self.follow_overlay(Instant::now());
@@ -200,8 +205,10 @@ impl Shell {
                 };
                 self.close_ext_popup("the store's button");
                 if self.exts.has(&id) {
+                    self.dialog_win = self.win_id;
                     self.exts.ask_remove(&id);
                 } else {
+                    self.dialog_win = self.win_id;
                     self.exts.install_store(&id);
                 }
                 self.flush_ext();

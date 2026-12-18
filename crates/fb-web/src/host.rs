@@ -1174,7 +1174,12 @@ impl WebHost {
                 if std::mem::take(&mut view.moved) {
                     // SAFETY: the controller is a live COM object; `parent` is one of the app's live windows.
                     if let Err(e) = unsafe { live.controller.SetParentWindow(view.parent) } {
+                        // Its first window may be gone by now: the view counts as failed, a reload makes it again.
                         log::warn!("a view could not be moved: {}", e.message());
+                        // SAFETY: closing a controller we own.
+                        let _ = unsafe { live.controller.Close() };
+                        self.fail(slot, &e.message(), false);
+                        return;
                     }
                 }
                 Self::go_live(
@@ -2504,13 +2509,17 @@ impl WebBackend for WebHost {
         }
     }
 
-    fn move_view(&mut self, slot: &Slot, parent: isize) {
+    fn set_parent(&mut self, parent: isize) {
+        self.parent = HWND(parent as *mut std::ffi::c_void);
+    }
+
+    fn move_view(&mut self, slot: &Slot, parent: isize) -> bool {
         let parent = HWND(parent as *mut std::ffi::c_void);
         let Some(v) = self.state.views.get_mut(slot) else {
-            return;
+            return true;
         };
         if v.parent == parent {
-            return;
+            return true;
         }
         let Some(live) = v.live.clone() else {
             v.parent = parent;
@@ -2521,7 +2530,7 @@ impl WebBackend for WebHost {
                     .map(|(h, _, _)| h)
                     .collect();
             }
-            return;
+            return true;
         };
         // A window not found yet is told apart from the new parent's children as they are before the move.
         if v.window.is_none() {
@@ -2531,11 +2540,18 @@ impl WebBackend for WebHost {
                 .collect();
         }
         // SAFETY: `controller` is a live COM object; `parent` is one of the app's live windows.
-        match unsafe { live.controller.SetParentWindow(parent) } {
-            Ok(()) => v.parent = parent,
-            Err(e) => log::warn!("a view could not be moved: {}", e.message()),
-        }
+        let moved = match unsafe { live.controller.SetParentWindow(parent) } {
+            Ok(()) => {
+                v.parent = parent;
+                true
+            }
+            Err(e) => {
+                log::warn!("a view could not be moved: {}", e.message());
+                false
+            }
+        };
         self.raise_overlays();
+        moved
     }
 
     fn set_view_visible(&mut self, slot: &Slot, visible: bool) {

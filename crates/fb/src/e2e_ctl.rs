@@ -319,6 +319,11 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
 impl Ctl {
     pub(crate) fn write_state(&self) {
         let Some(hook) = &self.hook else { return };
+        // The state is one window's: another's turn writes nothing (the e2e's is synced after it).
+        let there = self.e2e_window == self.win_id || self.parked.contains_key(&self.e2e_window);
+        if there && self.e2e_window != self.win_id {
+            return;
+        }
         let Some(app) = self.win.app.upgrade() else {
             return;
         };
@@ -592,6 +597,9 @@ impl Ctl {
             app.get_cog_w(),
             app.get_cog_h()
         ]);
+        let mut state = state;
+        state["window"] = self.win_id.0.into();
+        state["windows"] = self.shell.windows_json();
         hook.write(&state);
     }
 
@@ -934,6 +942,13 @@ impl Ctl {
                 alt,
             } => {
                 self.term_key(&text, ctrl, shift, alt);
+            }
+            Cmd::FocusWindow(i) => {
+                if let Some(&id) = self.shell.windows().get(i) {
+                    self.e2e_window = id;
+                    self.shell.set_front(id);
+                    self.select(id);
+                }
             }
             Cmd::CloseWindow => {
                 if let Some(hwnd) = hwnd_of(&app) {

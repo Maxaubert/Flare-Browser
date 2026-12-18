@@ -825,7 +825,7 @@ impl Ctl {
         if self.e2e && !self.real_focus {
             fb_win::window_park::make_unfocusable(h);
         }
-        if !fb_win::front_key::install_companion(h) {
+        if !fb_win::front_key::install_companion(self.win.hwnd, h) {
             log::warn!("the quick message key: the bar window's listener could not be set");
         }
         if !listen_focus(h, self.win_id) {

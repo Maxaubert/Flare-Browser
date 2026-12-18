@@ -71,13 +71,23 @@ impl Shell {
         [
             (self.win.omni != Omni::Closed, "centered bar"),
             (self.quick_covers(), "quick message bar"),
-            (self.lib.suggesting(), "suggestions"),
-            (self.exts.dialog_open(), "dialog"),
+            (self.suggesting_here(), "suggestions"),
+            (self.dialog_here(), "dialog"),
             (self.win.bubble.is_some(), "bubble"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
         .collect()
+    }
+
+    /// The suggestions are open under this window's field.
+    fn suggesting_here(&self) -> bool {
+        self.lib.suggesting() && self.lib_win == self.win_id
+    }
+
+    /// The extensions' dialog is open in this window.
+    fn dialog_here(&self) -> bool {
+        self.exts.dialog_open() && self.dialog_win == self.win_id
     }
 
     /// An overlay other than the added bubble is open.
@@ -86,8 +96,8 @@ impl Shell {
         // it shows is its own, not the toolbar field's. The menus are too (`menu_window.rs`): the page stays live
         // and keeps moving under them.
         self.quick_covers()
-            || (self.lib.suggesting() && self.win.omni == Omni::Closed)
-            || self.exts.dialog_open()
+            || (self.suggesting_here() && self.win.omni == Omni::Closed)
+            || self.dialog_here()
     }
 
     /// A menu opened: a toolbar popup gives way to it (one thing over the page at a time).

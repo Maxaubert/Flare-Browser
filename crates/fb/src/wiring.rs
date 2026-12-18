@@ -90,7 +90,7 @@ pub(crate) fn wire_winit_events(
     app.window().on_winit_window_event(move |w, ev| {
         match ev {
             WindowEvent::RedrawRequested => {
-                still_cover::frame_began();
+                still_cover::frame_began(win.0);
                 let slid = step_slide(win, false);
                 if step_tabs(win) || slid {
                     w.with_winit_window(|ww| ww.request_redraw());
@@ -134,6 +134,9 @@ pub(crate) fn wire_winit_events(
                     c.place_card();
                     c.place_quick_window();
                 });
+            }
+            WindowEvent::Focused(true) => {
+                with_win(win, move |c| c.shell.set_front(win));
             }
             WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
                 // The window went behind another or out of sight: its tooltip's window must not stay on top.
@@ -220,17 +223,23 @@ pub(crate) fn wire_window(app: &AppWindow, win: WinId) {
     wire_settings(app, win);
     term_glue::wire_term(app, win);
     app.on_close_clicked(move || {
-        with_win(win, Ctl::shut_down);
+        with_app(move |c| c.ask_close(win));
         if CTL.with(|c| c.borrow().is_none()) {
             quit::ask();
         }
     });
     app.window().on_close_requested(move || {
-        with_win(win, Ctl::shut_down);
+        // Beside other windows it stays up until its views are gone: hiding it would destroy the window they sit in.
+        let others = win_now(win, |c| !c.parked.is_empty()) == Some(true);
+        with_app(move |c| c.ask_close(win));
         if CTL.with(|c| c.borrow().is_none()) {
             quit::ask();
         }
-        slint::CloseRequestResponse::HideWindow
+        if others {
+            slint::CloseRequestResponse::KeepWindowShown
+        } else {
+            slint::CloseRequestResponse::HideWindow
+        }
     });
 }
 

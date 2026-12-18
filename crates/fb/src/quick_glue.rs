@@ -1441,18 +1441,21 @@ impl Ctl {
     /// (its `FB_TERM_ID`), runs. The bar sends to that tab for as long as the process runs.
     pub(crate) fn helper_session(&mut self, params: &serde_json::Value) -> Result<(), String> {
         let (term, pid) = crate::helper::session_params(params).ok_or("give term and pid")?;
-        let known = self
-            .win
-            .term
-            .panel
-            .as_mut()
-            .is_some_and(|p| p.ai_started(term, pid));
+        let mut known = false;
+        self.each_window(|c| {
+            known |= c
+                .win
+                .term
+                .panel
+                .as_mut()
+                .is_some_and(|p| p.ai_started(term, pid));
+        });
         if !known {
             return Err("no such terminal tab or process".to_string());
         }
         log::info!("an AI session runs in terminal tab {term}");
         // A text held for this session may go now.
-        self.quick_hold_tick();
+        self.each_window(Ctl::quick_hold_tick);
         self.write_state();
         Ok(())
     }
