@@ -1,0 +1,138 @@
+//! Keys and chords.
+
+use super::*;
+
+/// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
+fn page_vk(k: &fb_web::KeyPress) -> u32 {
+    fb_tabs::keymap::layout_free_vk(k.vk, k.scan, k.extended)
+}
+
+impl Shell {
+    /// The tab held on `about:blank`, and the address it waits to open.
+    pub fn held(&self) -> Option<(&str, &str)> {
+        Some((self.hold_tab.as_deref()?, self.held_url.as_deref()?))
+    }
+
+    // ---- keys ----
+
+    /// Hands the page's key hook the chord table: a chord never reaches the page.
+    pub fn take_keys(&mut self) {
+        self.web
+            .set_key_filter(std::rc::Rc::new(|k: &fb_web::KeyPress| {
+                Shell::takes_key(&Key::new(page_vk(k), k.ctrl, k.shift, k.alt))
+                    || Shell::popup_takes(k)
+            }));
+    }
+
+    /// Whether the app takes this key from an extension popup beyond the chords: Escape, which closes it.
+    pub fn popup_takes(k: &fb_web::KeyPress) -> bool {
+        k.overlay && k.vk == fb_tabs::keymap::vk::ESCAPE
+    }
+
+    /// Whether the app takes this key from the page (the page's key hook asks, and must be answered at
+    /// once).
+    pub fn takes_key(k: &Key) -> bool {
+        chord_of(k).is_some()
+    }
+
+    /// A key the app took, from the page's hook or the window's own handler. `repeat`: an autorepeat of a
+    /// key already held.
+    pub fn on_key(&mut self, k: &Key, repeat: bool) -> Vec<UiAct> {
+        let Some(chord) = chord_of(k) else {
+            return Vec::new();
+        };
+        if repeat && !repeats(chord) {
+            return Vec::new();
+        }
+        // A key ends the added bubble, so the page it covers comes back.
+        self.dismiss_bubble();
+        // Another chord from the centered bar or the quick message bar closes it at once (no fade: the chord's own
+        // result shows), and the page takes the keys unless the chord gives them to something else. A bar's own key
+        // gives it the keys again.
+        let own = (chord == Chord::Address && self.omni != Omni::Closed)
+            || (chord == Chord::QuickMessage && self.quick != Omni::Closed);
+        if own || (self.omni == Omni::Closed && self.quick == Omni::Closed) {
+            return self.on_chord(chord);
+        }
+        self.omni = Omni::Closed;
+        self.quick = Omni::Closed;
+        self.lib.end_suggest();
+        let mut acts = self.on_chord(chord);
+        self.follow_overlay(Instant::now());
+        if acts.is_empty() {
+            acts.push(self.focus_under_omni());
+        }
+        acts
+    }
+
+    fn on_chord(&mut self, chord: Chord) -> Vec<UiAct> {
+        self.close_menu();
+        self.close_bookmark_menu();
+        let before = self.active().map(str::to_string);
+        match chord {
+            Chord::NewTab => return self.new_blank_tab(),
+            Chord::ReopenTab => return self.reopen_closed(),
+            Chord::CloseTab => {
+                return match before {
+                    Some(id) => self.close_tab(&id),
+                    None => Vec::new(),
+                };
+            }
+            Chord::Address => return self.open_omni(),
+            Chord::Reload => {
+                self.go(Nav::Reload);
+            }
+            Chord::Back => return self.go(Nav::Back),
+            Chord::Forward => return self.go(Nav::Forward),
+            Chord::Bookmark => {
+                self.toggle_star();
+            }
+            Chord::History => return self.toggle_history(),
+            Chord::Downloads => return self.toggle_downloads(),
+            Chord::Terminal => return vec![UiAct::ToggleTerminal],
+            Chord::Settings => return self.toggle_settings(),
+            Chord::QuickMessage => return self.open_quick(),
+            Chord::Find => return self.open_find(),
+            Chord::FindNext | Chord::FindPrevious => {
+                if !self.find.open || self.find.query.is_empty() {
+                    return self.open_find();
+                }
+                self.find_step(chord == Chord::FindNext);
+            }
+            Chord::NextTab | Chord::PrevTab => {
+                let dir = if chord == Chord::NextTab { 1 } else { -1 };
+                if self.tabs.step(dir) {
+                    return self.fronted_by_key(before.as_deref());
+                }
+            }
+            Chord::NextInOrder | Chord::PrevInOrder => {
+                let dir = if chord == Chord::NextInOrder { 1 } else { -1 };
+                if self.tabs.step_in_order(dir) {
+                    return self.fronted_by_key(before.as_deref());
+                }
+            }
+            Chord::Jump(n) => {
+                let changed = self.tabs.jump(usize::from(n)) && self.active() != before.as_deref();
+                if changed {
+                    return self.fronted_by_key(before.as_deref());
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// A key brought another tab to the front: its page (or the address field, for a blank page) takes the
+    /// keys, so they never go on to the hidden page.
+    fn fronted_by_key(&mut self, before: Option<&str>) -> Vec<UiAct> {
+        if self.active() == before {
+            return Vec::new();
+        }
+        self.front_changed(before);
+        vec![self.focus_front()]
+    }
+
+    /// Ctrl was let go: a Ctrl+Tab walk ends where it landed.
+    pub fn ctrl_released(&mut self) {
+        self.tabs.commit_walk();
+    }
+}
