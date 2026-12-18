@@ -50,7 +50,7 @@ impl Shell {
     }
 
     /// Hands the engine what the extensions asked of it.
-    fn flush_ext(&mut self) {
+    pub(super) fn flush_ext(&mut self) {
         for op in self.exts.take_engine_ops() {
             match op {
                 EngineOp::List => self.web.list_extensions(),
@@ -62,7 +62,7 @@ impl Shell {
     }
 
     /// The start's extensions are in step with the engine (or it gave up): a held first tab loads now.
-    fn settled(&mut self) {
+    pub(super) fn settled(&mut self) {
         self.settle_at = None;
         if self.ext.is_none() {
             self.release_held();
@@ -92,7 +92,7 @@ impl Shell {
 
     /// An install or a remove ended in the engine: the bubble shows for a new extension, and the store's pages
     /// read Add or Remove again.
-    fn exts_changed(&mut self) {
+    pub(super) fn exts_changed(&mut self) {
         if let Some(added) = self.exts.take_added() {
             self.bubble = Some((added.name, Instant::now()));
         }
@@ -177,7 +177,7 @@ impl Shell {
     /// The store page's bridge spoke (PR 14): `{"kind":"page"}` when it starts or its address changed (it is told
     /// what is installed), `{"kind":"click"}` when the person pressed the store's own Add or Remove button. The id
     /// is the one of the tab's address as the shell knows it, never one the page names.
-    fn on_store_bridge(&mut self, tab: &str, context: i64, payload: &str) -> Vec<UiAct> {
+    pub(super) fn on_store_bridge(&mut self, tab: &str, context: i64, payload: &str) -> Vec<UiAct> {
         let kind = serde_json::from_str::<serde_json::Value>(payload)
             .ok()
             .and_then(|v| v.get("kind")?.as_str().map(str::to_string))
@@ -214,7 +214,7 @@ impl Shell {
     }
 
     /// Whether `url` is a store page with the bridge (the store is on).
-    fn is_store_url(&self, url: &str) -> bool {
+    pub(super) fn is_store_url(&self, url: &str) -> bool {
         self.store
             .as_ref()
             .is_some_and(|s| crate::store_page::is_store_page(s, url))
@@ -258,7 +258,7 @@ impl Shell {
     }
 
     /// Every store page is told what is installed now (an install or a remove ended).
-    fn tell_store_pages(&mut self) {
+    pub(super) fn tell_store_pages(&mut self) {
         let tabs: Vec<String> = self.store_tabs.keys().cloned().collect();
         for tab in tabs {
             if self.tabs.index_of(&tab).is_some() {
@@ -464,7 +464,7 @@ impl Shell {
         self.web.cdp(&tab, id, method, params);
     }
 
-    fn keep_answer(&mut self, id: u64, result: Result<String, String>) {
+    pub(super) fn keep_answer(&mut self, id: u64, result: Result<String, String>) {
         self.scripts.insert(id, result);
         // Only the newest answers are kept: the state is written on every event.
         while self.scripts.len() > SCRIPTS_KEPT {
@@ -473,7 +473,7 @@ impl Shell {
     }
 
     /// The probe tab's view exists: the extension is added now, if there is one.
-    fn ask_extension(&mut self) {
+    pub(super) fn ask_extension(&mut self) {
         if let Some(plan) = &self.ext
             && !self.ext_state.asked
         {
@@ -486,7 +486,7 @@ impl Shell {
 
     /// The held page goes to its address now, and the tab is held no more (audit 2026-12-07, finding 5: a
     /// `hold_tab` left set kept the start tab from ever sleeping).
-    fn release_held(&mut self) {
+    pub(super) fn release_held(&mut self) {
         if let (Some(url), Some(tab)) = (self.held_url.take(), self.hold_tab.take()) {
             if let Some(p) = self.pages.get_mut(&tab) {
                 p.url = url.clone();
@@ -497,7 +497,7 @@ impl Shell {
 
     /// The engine answered for the extension: the page goes to its address. A late answer (after the
     /// time-out) still says what became of the extension.
-    fn extension_answered(&mut self, result: Result<LoadedExtension, String>) {
+    pub(super) fn extension_answered(&mut self, result: Result<LoadedExtension, String>) {
         self.asked_at = None;
         match result {
             Ok(ext) => {

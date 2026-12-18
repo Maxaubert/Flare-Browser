@@ -98,6 +98,14 @@ use sleep::{SCROLL_READ, scroll_of};
 mod ext;
 mod keys;
 mod popup;
+pub use ext::{EXT_TIMEOUT, EXT_TIMEOUT_ERROR, ExtPlan, ExtState, extension_url};
+#[cfg(test)]
+use popup::{MIN_POPUP_ZOOM, POPUP_SETTLE, POPUP_SIZED_WAIT, POPUP_WAIT};
+pub use popup::{POPUP_H, POPUP_W, PopupFit, popup_place, popup_rect, waiting_box};
+
+use keys::page_vk;
+#[cfg(test)]
+use popup::POPUP_GAP;
 
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";

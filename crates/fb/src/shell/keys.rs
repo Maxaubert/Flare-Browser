@@ -3,7 +3,7 @@
 use super::*;
 
 /// The chord table's key code for a key the page saw: by its physical key where the layout matters (Ctrl+`).
-fn page_vk(k: &fb_web::KeyPress) -> u32 {
+pub(super) fn page_vk(k: &fb_web::KeyPress) -> u32 {
     fb_tabs::keymap::layout_free_vk(k.vk, k.scan, k.extended)
 }
 

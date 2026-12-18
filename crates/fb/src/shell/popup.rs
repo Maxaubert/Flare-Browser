@@ -8,7 +8,7 @@ pub const POPUP_W: i32 = 360;
 
 pub const POPUP_H: i32 = 480;
 
-const POPUP_GAP: i32 = 8;
+pub(super) const POPUP_GAP: i32 = 8;
 
 /// How many opens and closes of the toolbar popup the log keeps.
 const POPUP_LOG: usize = 32;
@@ -115,8 +115,8 @@ pub struct PopupFit {
     pub place: PopupPlace,
     pub shown: bool,
     pub loaded: bool,
-    opened: Instant,
-    changed: Instant,
+    pub(super) opened: Instant,
+    pub(super) changed: Instant,
 }
 
 impl Shell {
@@ -211,7 +211,7 @@ impl Shell {
     }
 
     /// Shows the popup once its size has settled (or it waited long enough). True when it showed now.
-    fn popup_tick(&mut self, now: Instant) -> bool {
+    pub(super) fn popup_tick(&mut self, now: Instant) -> bool {
         let (Some((tab, _, _)), Some(fit)) = (self.ext_popup.clone(), self.popup_fit.as_mut())
         else {
             return false;
@@ -247,7 +247,7 @@ impl Shell {
     }
 
     /// Notes an open, a close or a refusal of the toolbar popup: in the log, and in [Shell::popup_log].
-    fn note_popup(&mut self, what: String) {
+    pub(super) fn note_popup(&mut self, what: String) {
         log::info!("extensions: the toolbar popup: {what}");
         if self.popup_log.len() >= POPUP_LOG {
             self.popup_log.remove(0);
@@ -284,7 +284,7 @@ impl Shell {
     }
 
     /// The probe tab loaded after the extension's answer: the popup opens, once, when it was asked for.
-    fn maybe_open_popup(&mut self) {
+    pub(super) fn maybe_open_popup(&mut self) {
         let (Some(plan), Some(ext), Some(tab)) = (&self.ext, &self.ext_state.loaded, &self.ext_tab)
         else {
             return;
@@ -309,7 +309,7 @@ impl Shell {
     }
 
     /// An event of the popup view. A key or a close may ask the window for something.
-    fn on_popup_event(&mut self, e: WebEvent) -> Vec<UiAct> {
+    pub(super) fn on_popup_event(&mut self, e: WebEvent) -> Vec<UiAct> {
         match e {
             WebEvent::Ready { .. } => {
                 self.popup.ready = true;
