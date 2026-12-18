@@ -269,7 +269,7 @@ fn lch_at(t: f32) -> (f32, f32, f32) {
     )
 }
 
-fn place(i: usize, n: usize) -> f32 {
+pub(crate) fn place(i: usize, n: usize) -> f32 {
     if n <= 1 {
         0.0
     } else {
@@ -284,7 +284,7 @@ pub fn hue(i: usize, n: usize) -> f32 {
 }
 
 /// Linear sRGB of an OKLCH colour (not clipped).
-fn oklch_linear(l: f32, c: f32, h: f32) -> [f32; 3] {
+pub(crate) fn oklch_linear(l: f32, c: f32, h: f32) -> [f32; 3] {
     let (a, b) = (c * h.to_radians().cos(), c * h.to_radians().sin());
     let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
     let m_ = l - 0.105_561_346 * a - 0.063_854_17 * b;
@@ -297,7 +297,7 @@ fn oklch_linear(l: f32, c: f32, h: f32) -> [f32; 3] {
     ]
 }
 
-fn srgb8(v: f32) -> u8 {
+pub(crate) fn srgb8(v: f32) -> u8 {
     let v = v.clamp(0.0, 1.0);
     let e = if v <= 0.003_130_8 {
         12.92 * v
@@ -395,6 +395,7 @@ pub fn slint_tiles(list: &DockList) -> Vec<crate::DockTile> {
             kind: t.kind,
             colour: c(t.rgb),
             ink: c(t.ink),
+            ring: slint::Color::default(),
         })
         .collect()
 }

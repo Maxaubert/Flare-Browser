@@ -345,7 +345,17 @@ it, and things then should auto save".
 - **Tab, bookmark and tool menus** are windows over the live page (`ui/menus.slint` `PopupMenu`, `menu_window.rs`): no
   still, so an animated page keeps running. A press elsewhere closes the menu and also does what it does there, so a
   right click on another row opens that row's menu at once.
-- **Dock colours** are not changed. Options per theme for Max to pick:
+- **Dock colours** (superseded below: all options are now pickable). Options page:
   `Documents\Claude\research\flare-browser\2026-12-18-dock-colour-options.html`.
 - Not checked on screen: the menus with a real mouse (outside press is polled, not under `--e2e`), a real tile drag, the
   Ctrl+Tab delay by hand, Classic's Collapse button.
+
+## Dock colour styles (2026-12-18)
+
+- Five dock styles per theme (`dock_style.rs`): 1 to 4 are the options page's -1 to -4, 5 is the shipped rainbow ("Now",
+  the default). Picked in Settings > Look and on the setup's theme step; saved per theme in `settings.json` under
+  `foot_dock_style`.
+- Derived, not on the page: a row with fewer than six tiles takes colours between the six stops by place; in styles 1 to
+  4 the "+" tile is a ring and glyph in the theme's icon grey; a lifted see-through tile gets the panel colour behind it.
+  Hover (magnify), active (ring in the glyph colour) and drag work as before.
+- Headless tests only (pickers, pictures of every style, row and rail). Not seen on the real screen.

@@ -7,7 +7,8 @@
 // Motion: a step slides 36 px and fades in 150 ms; each part of a step then rises 12 px in a short stagger. Nothing
 // here blurs, scales or casts a shadow; the depth is cards, hairlines and the mesh behind.
 import { Theme, Px, Motion } from "theme.slint";
-import { Appear } from "appearance.slint";
+import { Appear, DockStyleChips } from "appearance.slint";
+import { DockTile, FootDock } from "sidebar.slint";
 import { SettingsSections } from "settings.slint";
 
 // A part of a step: it fades in and rises 12 px, after `delay` (0 to 40 ms), when its step is the one in front.
@@ -549,6 +550,8 @@ export component SetupPage inherits Rectangle {
     in property <int> appearance;
     in property <int> window-look;
     in property <string> window-look-note;
+    // The window's dock tiles, for the live dock beside the theme step's dock styles.
+    in property <[DockTile]> dock-tiles;
     // The drawn ground (`setup_glue.rs`), when its first frame is made.
     in property <image> art;
     in property <bool> has-art;
@@ -576,6 +579,8 @@ export component SetupPage inherits Rectangle {
     property <length> body-h: root.height - 64px - 96px;
     property <length> big: root.compact ? 40px : 58px;
     property <int> cols: root.cw >= 640px ? 4 : 2;
+    // The theme step's own columns: three on a narrow window, so the dock styles fit under two rows.
+    property <int> theme-cols: root.cw >= 640px ? 4 : 3;
     // The tile's height: a drawing, then the name and the line.
     property <length> shot-h: root.compact ? 78px : 128px;
     property <length> tile-h: root.shot-h + 72px;
@@ -608,7 +613,7 @@ export component SetupPage inherits Rectangle {
                 return accept;
             }
             if (event.text == Key.RightArrow || event.text == Key.DownArrow || event.text == Key.LeftArrow || event.text == Key.UpArrow) {
-                root.arrow(event.text == Key.RightArrow ? 1 : event.text == Key.LeftArrow ? -1 : event.text == Key.DownArrow ? root.cols : -root.cols,
+                root.arrow(event.text == Key.RightArrow ? 1 : event.text == Key.LeftArrow ? -1 : event.text == Key.DownArrow ? root.theme-cols : -root.theme-cols,
                     event.text == Key.RightArrow || event.text == Key.LeftArrow);
                 return accept;
             }
@@ -879,8 +884,16 @@ export component SetupPage inherits Rectangle {
         y: root.body-y;
         width: parent.width;
         height: root.body-h;
-        property <length> block-h: (root.compact ? 40px * 1.15 + 30px : 58px * 1.15 + 30px) + 18px + ceil(Appear.themes.length / root.cols) * (root.tile-h + root.gap) - root.gap;
+        // The dock styles under the cards: the cards give up height first, so both fit above the foot.
+        property <length> head-h: root.big * 1.15 + 30px;
+        property <length> dock-h: 76px;
+        property <int> rows: ceil(Appear.themes.length / root.theme-cols);
+        property <length> card-w: (root.cw - (root.theme-cols - 1) * root.gap) / root.theme-cols;
+        property <length> card-h: min(root.tile-h, max(92px, (self.height - self.head-h - 18px - 14px - self.dock-h - (self.rows - 1) * root.gap) / self.rows));
+        property <length> cards-h: self.rows * (self.card-h + root.gap) - root.gap;
+        property <length> block-h: self.head-h + 18px + self.cards-h + 14px + self.dock-h;
         property <length> top: max(0px, (self.height - self.block-h) / 2 - 6px);
+        property <bool> live-dock: root.cw >= 900px;
         Rev {
             on: root.step == 1;
             x: root.cx;
@@ -897,10 +910,10 @@ export component SetupPage inherits Rectangle {
         for t[i] in Appear.themes: Rev {
             on: root.step == 1;
             delay: 10ms + min(i, 6) * 5ms;
-            x: root.cx + mod(i, root.cols) * (root.tile-w + root.gap);
-            y: parent.top + root.big * 1.15 + 30px + 18px + floor(i / root.cols) * (root.tile-h + root.gap);
-            width: root.tile-w;
-            height: root.tile-h;
+            x: root.cx + mod(i, root.theme-cols) * (parent.card-w + root.gap);
+            y: parent.top + parent.head-h + 18px + floor(i / root.theme-cols) * (parent.card-h + root.gap);
+            width: parent.card-w;
+            height: parent.card-h;
             ThemeCard {
                 width: parent.width;
                 height: parent.height;
@@ -910,9 +923,42 @@ export component SetupPage inherits Rectangle {
                 side: t.side;
                 text: t.text;
                 accent: t.accent;
-                shot-h: root.shot-h;
+                shot-h: parent.height - 72px;
                 on: root.appearance == i;
                 clicked => { root.appearance-picked(i); }
+            }
+        }
+        dock-pick := Rev {
+            on: root.step == 1;
+            delay: 40ms;
+            x: root.cx;
+            y: min(parent.top + parent.head-h + 18px + parent.cards-h + 14px, parent.height - parent.dock-h);
+            width: root.cw;
+            height: parent.dock-h;
+            property <bool> beside: parent.live-dock;
+            Text {
+                x: 0px;
+                y: 0px;
+                height: 18px;
+                text: "Dock style, for this theme";
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                font-weight: 650;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            // The real dock, in the chosen style.
+            if dock-pick.beside: FootDock {
+                x: 0px;
+                y: 22px;
+                width: 240px;
+                height: 54px;
+                tiles: root.dock-tiles;
+            }
+            DockStyleChips {
+                x: dock-pick.beside ? 256px : 0px;
+                y: 23px;
+                width: parent.width - self.x;
             }
         }
     }

@@ -2506,3 +2506,72 @@ fn the_extensions_switch_stays_on_the_narrowest_page() {
         f.ext_switch_right
     );
 }
+
+/// Clicks a grid over the window and notes what the dock style picker sends.
+fn scan_dock_styles(window: &slint::Window, picked: &std::cell::RefCell<Vec<i32>>, w: u32, h: u32) {
+    use slint::LogicalPosition;
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let button = PointerEventButton::Left;
+    for y in (10..h).step_by(20) {
+        for x in (10..w).step_by(24) {
+            if picked.borrow().len() >= 5 && (0..5).all(|i| picked.borrow().contains(&i)) {
+                return;
+            }
+            let position = LogicalPosition::new(x as f32, y as f32);
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        }
+    }
+}
+
+/// Max, 2026-12-18: Settings > Look and the setup's theme step both pick each of the five dock styles.
+#[test]
+fn the_dock_style_pickers_send_all_five_styles() {
+    use fb_theme::look::Appearance;
+    use slint::ComponentHandle;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let dir = tempfile::tempdir().unwrap();
+    for setup in [false, true] {
+        for (w, h) in [(1280u32, 800u32), (760, 640)] {
+            let app = if setup {
+                let a = m3_window(Appearance::Cream, w, h, dir.path());
+                a.set_setup_step(1);
+                a.set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
+                    crate::dock_style::slint_tiles(&Default::default(), Appearance::Cream, 4),
+                )));
+                a
+            } else {
+                let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+                t.appearance = Appearance::Cream;
+                h3_settings_window(&t, w, h, 0)
+            };
+            let picked = Rc::new(RefCell::new(Vec::new()));
+            let p = picked.clone();
+            app.global::<crate::Appear>()
+                .on_dock_style_picked(move |i| p.borrow_mut().push(i));
+            app.show().expect("shown");
+            settle();
+            let shot = app.window().take_snapshot().expect("a snapshot");
+            if let Ok(d) = std::env::var("FB_LOOK_SHOT_DIR") {
+                let name = if setup { "setup" } else { "settings" };
+                let path = std::path::Path::new(&d).join(format!("dock-{name}-{w}x{h}.png"));
+                let file = std::fs::File::create(path).expect("png file");
+                let mut enc =
+                    png::Encoder::new(std::io::BufWriter::new(file), shot.width(), shot.height());
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.write_header()
+                    .unwrap()
+                    .write_image_data(shot.as_bytes())
+                    .unwrap();
+            }
+            scan_dock_styles(app.window(), &picked, w, h);
+            let mut got = picked.borrow().clone();
+            got.sort_unstable();
+            got.dedup();
+            assert_eq!(got, [0, 1, 2, 3, 4], "setup {setup} at {w}x{h}");
+        }
+    }
+}

@@ -17,6 +17,7 @@ use fb_web::{ColorScheme, PageLook};
 use serde_json::{Value, json};
 use slint::ComponentHandle;
 
+use crate::dock_style::{self, Styles};
 use crate::{AppWindow, Ctl, settings_writer};
 
 /// The `settings.json` key.
@@ -116,6 +117,8 @@ pub struct ThemeUi {
     pub sun_dark: bool,
     /// The accent, tint and material the person picked.
     pub custom: Custom,
+    /// The dock's colour style of each theme (`dock_style`).
+    pub dock_styles: Styles,
     /// The accent field's text (what is typed, or the swatch's hex) and what is wrong with it.
     pub accent_text: String,
     pub accent_note: String,
@@ -167,6 +170,7 @@ impl ThemeUi {
             accent_text: custom.accent.map(custom::to_hex).unwrap_or_default(),
             accent_note: String::new(),
             custom,
+            dock_styles: Styles::from_json(&saved.get(dock_style::KEY)),
             save_timer: slint::Timer::default(),
             system_dark: windows_dark.unwrap_or(true),
             sun: saved.get(SUN_KEY).as_bool().unwrap_or(false),
@@ -217,6 +221,24 @@ impl Ctl {
             settings_writer::later(
                 "the theme",
                 move || save(&file, a),
+                |c, e| {
+                    c.theme.note = Some(format!("Not saved: {e}"));
+                    c.sync();
+                },
+            );
+        }
+        self.sync();
+    }
+
+    /// The dock style picker: style `i` + 1 for the theme in force, on the dock at once and saved.
+    pub(crate) fn set_dock_style(&mut self, i: i32) {
+        let style = u8::try_from(i.saturating_add(1)).unwrap_or(0);
+        if self.theme.dock_styles.set(self.theme.appearance, style) {
+            let file = self.theme.settings_file.clone();
+            let styles = self.theme.dock_styles;
+            settings_writer::later(
+                "the dock style",
+                move || crate::settings_file::update(&file, dock_style::KEY, styles.to_json()),
                 |c, e| {
                     c.theme.note = Some(format!("Not saved: {e}"));
                     c.sync();
@@ -511,6 +533,14 @@ pub fn show_pickers(g: &crate::Appear<'_>, t: &ThemeUi) {
                 .collect::<Vec<_>>(),
         )));
     }
+    // The previews depend on the theme alone: made again only when it changes.
+    if g.get_dock_styles_for() != t.appearance.index() {
+        g.set_dock_styles_for(t.appearance.index());
+        g.set_dock_styles(ModelRc::new(VecModel::from(dock_style::swatches(
+            t.appearance,
+        ))));
+    }
+    g.set_dock_style(i32::from(t.dock_styles.get(t.appearance)) - 1);
     let c = t.custom;
     g.set_accent_pick(
         c.accent

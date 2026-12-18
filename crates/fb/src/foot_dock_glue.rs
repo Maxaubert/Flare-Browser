@@ -158,9 +158,13 @@ impl Ctl {
         app.set_show_shield(bar(Item::Shield, true));
         app.set_show_extensions(bar(Item::Extensions, true));
         app.set_show_settings(bar(Item::Settings, true));
-        set_rows(&self.dock.model, foot_dock::slint_tiles(list), |a, b| {
-            a.kind == b.kind
-        });
+        let theme = self.theme.appearance;
+        let style = self.theme.dock_styles.get(theme);
+        set_rows(
+            &self.dock.model,
+            crate::dock_style::slint_tiles(list, theme, style),
+            |a, b| a.kind == b.kind,
+        );
         if !self.dock.model_set {
             app.set_dock_tiles(slint::ModelRc::from(Rc::clone(&self.dock.model)));
             self.dock.model_set = true;

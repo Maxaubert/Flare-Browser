@@ -157,6 +157,15 @@ export struct DockTile {
     kind: int,
     colour: color,
     ink: color,
+    // The 1.3 px ring inside the edge (clear: none), for the outline dock styles (`dock_style`).
+    ring: color,
+}
+
+export global DockGlyphs {
+    pure public function path-of(kind: int) -> string {
+        return kind == 0 ? Glyphs.cog : kind == 1 ? Glyphs.clock : kind == 2 ? Glyphs.download : kind == 3 ? Glyphs.shield
+            : kind == 4 ? Glyphs.terminal : kind == 5 ? Glyphs.puzzle : Glyphs.plus-sidebar;
+    }
 }
 
 // One tile of the foot's dock (pick 9.16D): drawn only, the dock takes the pointer. The icon is 55 % of the tile
@@ -164,8 +173,10 @@ export struct DockTile {
 // rainbow by place); the glyph is its `ink` (white or black, by contrast). Downloads shows its progress as a ring round
 // the icon (`ring-mode` 1) and a ring with a check when a download ended well and nobody looked (2). A tile whose page
 // is in front has a ring of ink at its edge.
-component DockButton inherits Rectangle {
+export component DockButton inherits Rectangle {
     in property <string> path;
+    in property <color> ring: transparent;
+    in property <length> radius: 9px;
     in property <string> label;
     in property <color> ink: white;
     in property <bool> active;
@@ -174,7 +185,9 @@ component DockButton inherits Rectangle {
     callback activate();
     property <length> glyph: self.ring-mode == 2 ? self.width * 0.45 : self.width * 0.55;
     height: self.width;
-    border-radius: 9px;
+    border-radius: root.radius;
+    border-width: root.ring.alpha > 0 ? 1.3px : 0px;
+    border-color: root.ring;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.activate(); }
@@ -236,7 +249,7 @@ component DockButton inherits Rectangle {
 // from 7 to 3 and the gaps from 4 to 2 first, then every tile gives up a little (the peak is then about 42.5 px for six
 // tiles, less for seven). The arithmetic is unrolled for seven slots (Slint has no loops in a binding); a slot past the
 // count is 0 px wide.
-component FootDock inherits Rectangle {
+export component FootDock inherits Rectangle {
     in property <[DockTile]> tiles;
     in property <bool> vertical;
     in property <bool> settings-open;
@@ -383,10 +396,6 @@ component FootDock inherits Rectangle {
             : kind == 3 ? "Ad blocking" : kind == 4 ? "Terminal (" + root.term-key + ")" : kind == 5 ? "Extensions"
             : "Add to the dock (or right click a tile)";
     }
-    pure function path-of(kind: int) -> string {
-        return kind == 0 ? Glyphs.cog : kind == 1 ? Glyphs.clock : kind == 2 ? Glyphs.download : kind == 3 ? Glyphs.shield
-            : kind == 4 ? Glyphs.terminal : kind == 5 ? Glyphs.puzzle : Glyphs.plus-sidebar;
-    }
     pure function label-of(kind: int) -> string {
         return kind == 0 ? "Settings" : kind == 1 ? "History" : kind == 2 ? "Downloads" : kind == 3 ? "Ad blocking"
             : kind == 4 ? "Terminal" : kind == 5 ? "Extensions"
@@ -424,6 +433,9 @@ component FootDock inherits Rectangle {
     }
     pure function ink-at(i: int) -> color {
         return root.tiles[root.slot(i)].ink;
+    }
+    pure function ring-at(i: int) -> color {
+        return root.tiles[root.slot(i)].ring;
     }
     // The place the pointer aims at, from the rest places (30 px tiles, 4 px apart); far off the dock, the old one.
     pure function aim(x: length, y: length) -> int {
@@ -543,6 +555,16 @@ component FootDock inherits Rectangle {
         border-width: 1px;
         border-color: Theme.wash-14;
     }
+    // Some styles' tiles are see-through: the lifted one carries the panel's colour, so no neighbour shows under it.
+    if root.lifted: Rectangle {
+        x: root.tx(root.from);
+        y: root.ty(root.from);
+        z: 1;
+        width: root.w[root.from];
+        height: self.width;
+        border-radius: 9px;
+        background: Theme.side-flat;
+    }
     for t[i] in root.tiles: DockButton {
         visible: i < 7;
         x: root.tx(i);
@@ -553,7 +575,8 @@ component FootDock inherits Rectangle {
         width: root.w[i];
         background: root.colour-at(i);
         ink: root.ink-at(i);
-        path: root.path-of(t.kind);
+        ring: root.ring-at(i);
+        path: DockGlyphs.path-of(t.kind);
         label: root.label-of(t.kind);
         active: root.active-of(t.kind);
         ring-mode: t.kind == 2 ? (root.dl-active > 0 ? 1 : root.dl-done ? 2 : 0) : 0;

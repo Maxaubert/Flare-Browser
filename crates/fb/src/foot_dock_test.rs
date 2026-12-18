@@ -721,3 +721,29 @@ fn a_tile_is_dragged_to_a_new_place_in_the_row_and_the_rail() {
         assert_eq!(*clicks.borrow(), 1);
     }
 }
+
+/// Max, 2026-12-18: every theme's styles on the real dock, row and rail: each draws differently from the other four.
+#[test]
+fn every_dock_style_draws_on_the_real_dock() {
+    for a in Appearance::ALL {
+        for collapsed in [false, true] {
+            let d = Dock::new(collapsed, (900, 600));
+            let l = a.resolve();
+            crate::look::join(&d.app, &d.app);
+            crate::look::apply_theme(&l.palette, l.dark, false);
+            let mut shots: Vec<Vec<u8>> = Vec::new();
+            for style in 1..=crate::dock_style::COUNT {
+                d.app
+                    .set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
+                        crate::dock_style::slint_tiles(&DockList::default(), a, style),
+                    )));
+                d.run(300);
+                let s = d.crop();
+                assert!(!shots.contains(&s), "{a:?}-{style} rail {collapsed}");
+                shots.push(s);
+            }
+            let rail = if collapsed { "rail" } else { "row" };
+            save(&format!("dock-styles-{}-{rail}", a.word()), &shots);
+        }
+    }
+}

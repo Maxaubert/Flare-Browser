@@ -72,6 +72,7 @@ mod tab_slide;
 #[cfg(test)]
 mod chip_test;
 mod click_guard;
+mod dock_style;
 mod foot_dock;
 mod foot_dock_glue;
 #[cfg(test)]
@@ -5175,6 +5176,8 @@ fn wire_settings(app: &AppWindow) {
         g.on_tint_strength_edited(|v| with_ctl(move |c| c.set_tint_strength(v)));
         g.on_material_picked(|i| with_ctl(move |c| c.set_material(i)));
     }
+    app.global::<Appear>()
+        .on_dock_style_picked(|i| with_ctl(move |c| c.set_dock_style(i)));
     app.on_window_look_picked(|i| with_ctl(move |c| c.set_window_look(i)));
     app.on_search_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(false, i)));
     app.on_quick_backdrop_picked(|i| with_ctl(move |c| c.set_backdrop(true, i)));

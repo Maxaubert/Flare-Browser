@@ -33,7 +33,7 @@ export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
 export { SettingsFind, SettingsSections } from "settings.slint";
-export { Appear, ThemeSwatch } from "appearance.slint";
+export { Appear, ThemeSwatch, DockStyleSwatch } from "appearance.slint";
 export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
 // Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
@@ -1517,6 +1517,7 @@ export component AppWindow inherits Window {
         appearance: root.appearance;
         window-look: root.window-look;
         window-look-note: root.window-look-note;
+        dock-tiles: root.dock-tiles;
         art: root.setup-art;
         has-art: root.setup-has-art;
         step <=> root.setup-step;
