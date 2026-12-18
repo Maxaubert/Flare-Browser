@@ -20,7 +20,7 @@ use crate::ntp_fetch::{self, Cache, Fetched, Rates, Refused};
 use crate::ntp_page::{self, Data, Limiter, Media, Msg, Open, PageState, Pref, Req, TileOp};
 use crate::ntp_read::{self, PriceGate};
 use crate::ntp_widgets::{self, WStore, Widgets};
-use crate::{Ctl, Motion, newtab_prefs, page_look, settings_writer, with_ctl};
+use crate::{Ctl, Motion, newtab_prefs, page_look, settings_writer, with_app};
 
 /// Messages a tab may send in a second (a slider sends a few, the page waits a moment between saves).
 const RATE: u32 = 60;
@@ -197,6 +197,7 @@ impl Ctl {
     /// Windows' animation effects are off, or battery saver is on: the page holds still.
     fn ntp_motion(&self) -> Value {
         let reduce = self
+            .win
             .app
             .upgrade()
             .is_some_and(|a| a.global::<Motion>().get_reduce());
@@ -206,7 +207,7 @@ impl Ctl {
     /// The tiles on show, in the person's order: the sites added first, the most visited after, as the Slint page makes
     /// them. Icons are PNG data addresses the page never fetches.
     fn ntp_tiles(&self) -> Vec<Value> {
-        let prefs = &self.newtab.prefs;
+        let prefs = &self.win.newtab.prefs;
         let make = |url: &str, title: &str, host: &str, kind: i32| {
             let icon_host = page_look::host_of(url);
             let key = if icon_host.is_empty() {
@@ -253,9 +254,9 @@ impl Ctl {
     fn ntp_tiles_msg(&self, note: &str) -> Value {
         json!({
             "tiles": self.ntp_tiles(),
-            "hidden": self.newtab.prefs.hidden.len(),
-            "count": self.newtab.prefs.count,
-            "canAdd": self.newtab.prefs.added.len() < newtab_prefs::ADDED_MAX,
+            "hidden": self.win.newtab.prefs.hidden.len(),
+            "count": self.win.newtab.prefs.count,
+            "canAdd": self.win.newtab.prefs.added.len() < newtab_prefs::ADDED_MAX,
             "note": note,
         })
     }
@@ -537,12 +538,12 @@ impl Ctl {
                 self.ntp_push("state", body, Some(tab));
             }
             Pref::TileCount(n) => {
-                self.newtab.prefs.count = n;
+                self.win.newtab.prefs.count = n;
                 self.newtab_save();
             }
             Pref::TileOp(op) => match op {
                 TileOp::Hide { url, kind } => {
-                    if self.newtab.prefs.remove_tile(&url, kind) {
+                    if self.win.newtab.prefs.remove_tile(&url, kind) {
                         self.newtab_save();
                     }
                 }
@@ -554,7 +555,7 @@ impl Ctl {
                     });
                     if served {
                         self.shell.remove_site_bookmarks(&url);
-                        if self.newtab.prefs.remove_tile(&url, kind) {
+                        if self.win.newtab.prefs.remove_tile(&url, kind) {
                             self.newtab_save();
                         }
                     } else {
@@ -562,12 +563,12 @@ impl Ctl {
                     }
                 }
                 TileOp::Unhide => {
-                    if !self.newtab.prefs.hidden.is_empty() {
-                        self.newtab.prefs.hidden.clear();
+                    if !self.win.newtab.prefs.hidden.is_empty() {
+                        self.win.newtab.prefs.hidden.clear();
                         self.newtab_save();
                     }
                 }
-                TileOp::Add { text } => match self.newtab.prefs.add(&text) {
+                TileOp::Add { text } => match self.win.newtab.prefs.add(&text) {
                     Ok(_) => self.newtab_save(),
                     Err(why) => {
                         ok = false;
@@ -580,7 +581,7 @@ impl Ctl {
                         .iter()
                         .filter_map(|t| t.get("host").and_then(Value::as_str).map(str::to_string))
                         .collect();
-                    if self.newtab.prefs.reorder(&shown, from, to) {
+                    if self.win.newtab.prefs.reorder(&shown, from, to) {
                         self.newtab_save();
                     }
                 }
@@ -726,7 +727,7 @@ impl Ctl {
                 move || {
                     let v = work();
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| {
+                        with_app(move |c| {
                             c.ntp.fetching = c.ntp.fetching.saturating_sub(1);
                             after(c, &v);
                             c.ntp_send(&tab_s, &v);
@@ -1080,7 +1081,7 @@ impl Ctl {
                 move || {
                     let result = ntp_fetch::fetch(&url_s, &hosts);
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| {
+                        with_app(move |c| {
                             c.ntp_fetched(&tab_s, id, &wid_s, &url_s, result, deliver)
                         });
                     });
@@ -1180,7 +1181,7 @@ impl Ctl {
         (
             self.shell.library().generation(),
             self.site_icons_gen,
-            self.newtab.prefs_gen,
+            self.win.newtab.prefs_gen,
         )
     }
 
@@ -1214,7 +1215,7 @@ impl Ctl {
             return;
         }
         self.ntp.picking = true;
-        let (owner, profile, tab) = (self.hwnd, self.ntp.profile.clone(), tab.to_string());
+        let (owner, profile, tab) = (self.win.hwnd, self.ntp.profile.clone(), tab.to_string());
         let started = std::thread::Builder::new()
             .name("fb-ntp-pick".into())
             .spawn({
@@ -1227,7 +1228,7 @@ impl Ctl {
                     let result = picked.map(|p| ntp_page::import_media(&p, kind, &profile));
                     // The event loop may be gone (a quit): then nobody is waiting for the answer.
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.ntp_picked(&tab, id, result));
+                        with_app(move |c| c.ntp_picked(&tab, id, result));
                     });
                 }
             });

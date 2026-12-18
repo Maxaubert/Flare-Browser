@@ -215,7 +215,7 @@ fn get_extensions_never_shows_the_tab_under_the_page_on_its_way_to_the_store() {
     drain(&mut s, &seen);
     let first = s.active().unwrap().to_string();
     s.toggle_extensions();
-    s.still_arrived(&first, s.air.token, Some(vec![1]));
+    s.still_arrived(&first, s.win.air.token, Some(vec![1]));
     let before = fake.calls().len();
     let seq = s.shown_log().last().map_or(0, |(n, _, _)| *n);
     s.ext_get();

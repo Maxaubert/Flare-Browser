@@ -812,7 +812,7 @@ fn the_page_commands_on_a_page_tab_reach_no_view() {
         let (mut s, fake, seen) = with_page(page);
         let id = s.active().unwrap().to_string();
         // The find bar opened on the web tab stays up on the page tab, and does nothing there.
-        let web_tab = s.tabs.ids()[0].clone();
+        let web_tab = s.win.tabs.ids()[0].clone();
         s.pick(&web_tab);
         s.open_find();
         s.pick(&id);

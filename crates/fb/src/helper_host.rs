@@ -3,7 +3,7 @@
 //! pure parts are `helper.rs`, `act_web.rs` and `act_job.rs`; the pipe is `fb_win::helper_pipe`.
 //!
 //! A request comes in on a pipe thread. Its token is checked there; the method then runs on the UI thread (through
-//! `with_ctl`), and the pipe thread waits for its answer ([`helper::answer_wait`]). A page's text, a picture of the
+//! `with_app`), and the pipe thread waits for its answer ([`helper::answer_wait`]). A page's text, a picture of the
 //! page and the DevTools Protocol answers of an action come back later, as the engine's answers
 //! (`Shell::take_helper`); they are matched to the waiting request or the running action by id. The actions' clock
 //! is the window's 50 ms tick ([`Ctl::helper_tick`]).
@@ -22,7 +22,7 @@ use crate::act_web::{self, Button, WaitFor};
 use crate::glow;
 use crate::helper;
 use crate::shell::{HELPER_IDS, HelperDone};
-use crate::{Ctl, with_ctl};
+use crate::{Ctl, with_app};
 use fb_web::url::Phase;
 use fb_win::helper_pipe::{Handler, HelperServer};
 use fb_win::names;
@@ -566,7 +566,7 @@ fn serve(line: &str, token: &str) -> String {
     let wait = helper::answer_wait(&method, &params);
     let (tx, rx) = channel::<String>();
     let posted = slint::invoke_from_event_loop(move || {
-        with_ctl(move |c| c.helper_request(&method, &params, tx));
+        with_app(move |c| c.helper_request(&method, &params, tx));
     });
     if posted.is_err() {
         return helper::answer_err("the browser is closing");

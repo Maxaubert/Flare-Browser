@@ -62,7 +62,7 @@ use std::time::{Duration, Instant};
 
 use fb_tabs::app_tabs::AppTabs;
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
-use fb_tabs::model::TabModel;
+use fb_tabs::model::{Ids, TabModel};
 use fb_tabs::restore::{
     ClosedTab, ICON_MAX, SavedTab, SavedTint, Session, URL_MAX, clean_title, push_closed,
 };
@@ -103,6 +103,7 @@ mod shield;
 mod sleep;
 mod split;
 mod switch;
+mod win;
 
 use air::Airspace;
 pub use drag::{DragShown, Over};
@@ -125,6 +126,9 @@ use sleep::ScrollRead;
 #[cfg(test)]
 use sleep::{SCROLL_READ, scroll_of};
 pub use split::SplitShown;
+
+use win::WinState;
+pub use win::{MAIN_WINDOW, WinId};
 
 /// The page a new tab opens.
 pub const START_PAGE: &str = "about:blank";
@@ -633,15 +637,14 @@ impl MenuItem {
 }
 
 pub struct Shell {
+    /// The window the calls act on ([`Shell::select`]).
+    win: WinState,
+    win_id: WinId,
+    /// The other windows' state (none until a second window can be opened).
+    parked: BTreeMap<WinId, WinState>,
     web: Box<dyn WebBackend>,
     /// Pictures of the tabs for the Ctrl+Tab switcher (pick 9.15).
     thumbs: crate::thumbs::Thumbs,
-    /// A switch of the front tab that the window may show as a slide (look 9.14C): from, to. Set when the new tab's
-    /// view was shown at once on a live page; taken by the window ([`Shell::take_switch`]).
-    switch: Option<(String, String)>,
-    /// The tab the walk started from was left (and its picture asked for); the tabs a walk only passes through
-    /// are not (their view had no time to draw).
-    walk_left: bool,
     /// The downloads and their list.
     downloads: Downloads,
     /// Site permission questions, answers and grants (look pick 16A).
@@ -650,40 +653,15 @@ pub struct Shell {
     /// aimed at the page below cannot answer it).
     perm_shown: std::cell::Cell<Option<(u64, Instant)>>,
     perm_guard: Duration,
-    find: FindBar,
     /// The number of the last find started: an answer for an older one is dropped.
     find_seq: u64,
-    tabs: TabModel,
     pages: BTreeMap<String, PageState>,
-    /// The page area (device pixels).
-    bounds: PhysRect,
     /// Where each tab's view was last placed.
     placed: BTreeMap<String, PhysRect>,
-    sidebar: SidebarMode,
-    drag: TabDrag,
-    /// The tab ids in order when the carry was pressed: the carry's lanes and slot are in terms of that list.
-    drag_ids: Vec<String>,
-    /// The held row's drag beside the carry, and the held gap of a split.
-    carried: Option<drag::Carried>,
-    gap_drag: Option<drag::GapDrag>,
-    /// The tab the menu is open for.
-    menu: Option<String>,
-    /// The tabs whose views are shown now.
-    shown: BTreeSet<String>,
-    /// The last [`Shell::sync_panes`] showed more than one pane.
-    split_up: bool,
-    /// The tab whose page is in full screen: in a split it covers the page area and the other panes hide.
-    full: Option<String>,
-    /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
-    focus_when_ready: Option<String>,
-    /// A web tab that took the front from a page tab: its view shows once the window has drawn the page area
-    /// without that page ([`Shell::reveal`]).
-    reveal: Option<Reveal>,
     /// The last [`PageState::doc_gen`] handed out.
     doc_seq: u64,
     /// Sites whose server certificate the engine refused in this run.
     cert_errors: BTreeSet<String>,
-    air: Airspace,
     ext: Option<ExtPlan>,
     ext_state: ExtState,
     /// The tab the extension probe runs in (the first tab).
@@ -692,7 +670,6 @@ pub struct Shell {
     held_url: Option<String>,
     /// When the engine was asked to add the extension (for the time-out).
     asked_at: Option<Instant>,
-    popup: PageState,
     /// The engine's version, once checked.
     runtime: Option<String>,
     /// The answers of the e2e's scripts and DevTools calls, by id.
@@ -710,21 +687,12 @@ pub struct Shell {
     capture: Box<dyn fb_win::capture_use::CaptureSource>,
     /// When the consent store was read last (once a second, and only while a tab holds a grant).
     capture_at: Option<Instant>,
-    /// The bookmark the menu is open for.
-    bookmark_menu: Option<i64>,
-    /// The toolbar tool whose right-click menu is open (PR 30).
-    tool_menu: Option<crate::toolbar::Tool>,
     /// The ad blocker and the shield page.
     shield: Shield,
     /// The engine was handed the ad blocker's requests (`take_requests`; not under `--no-request-filter`).
     filtering: bool,
     /// The installed extensions, their page and their buttons.
     exts: Extensions,
-    /// The settings page is open over the page area (PR 24).
-    settings_open: bool,
-    /// The first-run setup page is open over the page area (look H4).
-    setup_open: bool,
-    bookmarks_open: bool,
     /// The settings section shown last (PR 28: Settings, Extensions or Shield), where the cog and Ctrl+, open it.
     last_section: InternalPage,
     /// The Chrome Web Store, when install by store id is on (PR 11).
@@ -735,12 +703,6 @@ pub struct Shell {
     hold_next: bool,
     /// When the start began to bring the engine in step (for the time-out).
     settle_at: Option<Instant>,
-    /// The toolbar popup: its tab, its entry and the button it hangs under.
-    ext_popup: Option<(String, String, PhysRect)>,
-    /// The open toolbar popup's size, zoom and whether it shows yet (PR 17).
-    popup_fit: Option<PopupFit>,
-    /// The popup just showed and is to take the keys (the window hands them over, [`Shell::take_popup_focus`]).
-    popup_focus_due: bool,
     /// Tab sleeping: the idle clocks.
     sleeper: Sleeper,
     /// Tabs the engine says are suspended (level 1).
@@ -765,36 +727,15 @@ pub struct Shell {
     helper_done: Vec<HelperDone>,
     /// The quick bar's page colour reads that came back (id, the DevTools answer).
     tone_done: Vec<(u64, Result<String, String>)>,
-    /// The centered address bar (PR 13).
-    omni: Omni,
-    /// The quick message bar (Ctrl+Space, docs/quick-message.md): open, closed, or fading out (or pinching to a dot
-    /// after a send), as the centered bar. It is drawn in a window of its own over the live page
-    /// (`quick_window.rs`): only a background set to Blur or Both needs the page's still (`quick_still`).
-    quick: Omni,
-    quick_still: bool,
     /// The last shows and hides of the tabs' views (see [Shell::shown_log]), and their count in the run.
     shown_log: Vec<(u64, String, bool)>,
     shown_seq: u64,
     /// The last hides of the front view behind its still (see [Shell::hide_log]).
     hide_log: Vec<(u64, &'static str)>,
-    /// The view hid with no cover since the window last asked ([`Shell::take_uncovered_hide`]).
-    uncovered_hide: bool,
-    /// The bubble for an extension just added, and when it showed (PR 14).
-    bubble: Option<(String, Instant)>,
     /// The store pages whose bridge has spoken: the tab and the bridge's world there (PR 14).
     store_tabs: BTreeMap<String, i64>,
-    /// The window's scale (device pixels per logical pixel), for the popup's size.
-    ui_scale: f32,
     /// The last opens and closes of the toolbar popup, each with its reason (see [Shell::popup_log]).
     popup_log: Vec<String>,
-    /// The browser's own pages open as tabs, one tab per page (Max, 2026-12-12).
-    app_tabs: AppTabs<AppPage>,
-    /// The person typed in the address field while an internal page was up: Enter on the page's name is then a
-    /// search, not the page's own name (cleared when a page closes or opens, and on Escape).
-    typed_over_page: bool,
-    /// The blank tab whose view is hidden under the new tab page, or that was kept from showing by it (the view
-    /// shows again, through [`Shell::reveal`], once the tab leaves the blank page).
-    newtab_hidden: Option<String>,
     /// Tabs a page opened (`window.open`): a blank one of them is live, its opener writes into it, so it never shows
     /// the new tab page.
     page_opened: BTreeSet<String>,
@@ -835,6 +776,9 @@ impl Shell {
     /// The shell over `web`. Downloads are saved in `downloads_folder` (None: they are refused).
     pub fn new(web: Box<dyn WebBackend>, downloads_folder: Option<PathBuf>) -> Self {
         Self {
+            win: WinState::new(&Ids::default()),
+            win_id: MAIN_WINDOW,
+            parked: BTreeMap::new(),
             web,
             downloads: Downloads::new(downloads_folder),
             perms: Permissions::new(),
@@ -845,47 +789,16 @@ impl Shell {
             } else {
                 Duration::from_millis(500)
             },
-            find: FindBar::default(),
             find_seq: 0,
-            tabs: TabModel::new(),
             pages: BTreeMap::new(),
-            bounds: PhysRect::default(),
             placed: BTreeMap::new(),
-            sidebar: SidebarMode::default(),
-            drag: TabDrag::new(Axis::Y),
-            drag_ids: Vec::new(),
-            carried: None,
-            gap_drag: None,
-            menu: None,
-            shown: BTreeSet::new(),
-            split_up: false,
-            full: None,
-            focus_when_ready: None,
-            reveal: None,
             doc_seq: 0,
             cert_errors: BTreeSet::new(),
-            air: Airspace {
-                phase: Phase::Live,
-                token: 0,
-                asked: None,
-                last_ask: None,
-                late: false,
-                times: Vec::new(),
-                hold: None,
-                held: Vec::new(),
-                drawn: None,
-                cover_wait: None,
-                asked_tabs: Vec::new(),
-                parts: BTreeMap::new(),
-                still: None,
-                still_gen: 0,
-            },
             ext: None,
             ext_state: ExtState::default(),
             ext_tab: None,
             held_url: None,
             asked_at: None,
-            popup: PageState::default(),
             runtime: None,
             scripts: BTreeMap::new(),
             asleep: BTreeSet::new(),
@@ -898,26 +811,16 @@ impl Shell {
             clock: now_ms,
             capture: Box::new(fb_win::capture_use::NoCapture),
             capture_at: None,
-            bookmark_menu: None,
-            tool_menu: None,
             shield: Shield::default(),
             filtering: false,
             exts: Extensions::none(),
-            settings_open: false,
-            setup_open: false,
-            bookmarks_open: false,
             last_section: InternalPage::Settings,
             store: None,
             hold_tab: None,
             hold_next: false,
             settle_at: None,
-            ext_popup: None,
-            popup_fit: None,
-            popup_focus_due: false,
             sleeper: Sleeper::new(SleepConfig::default()),
             thumbs: crate::thumbs::Thumbs::new(),
-            switch: None,
-            walk_left: false,
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
             audio: BTreeSet::new(),
@@ -928,20 +831,11 @@ impl Shell {
             own_seq: OWN_SCRIPTS,
             helper_done: Vec::new(),
             tone_done: Vec::new(),
-            omni: Omni::Closed,
-            quick: Omni::Closed,
-            quick_still: false,
             shown_log: Vec::new(),
             hide_log: Vec::new(),
-            uncovered_hide: false,
             shown_seq: 0,
-            bubble: None,
             store_tabs: BTreeMap::new(),
-            ui_scale: 1.0,
             popup_log: Vec::new(),
-            app_tabs: AppTabs::new(),
-            typed_over_page: false,
-            newtab_hidden: None,
             page_opened: BTreeSet::new(),
             opening_by_page: false,
             web_ntp: false,
@@ -1015,8 +909,8 @@ impl Shell {
     /// Opens the first tab at `url`, in the page area `bounds`. With an extension to add, the page waits on
     /// `about:blank` until the engine has answered.
     pub fn open(&mut self, url: &str, bounds: PhysRect) {
-        self.bounds = bounds;
-        let id = self.tabs.open(&Place::End, true);
+        self.win.bounds = bounds;
+        let id = self.win.tabs.open(&Place::End, true);
         let first = if self.ext.is_some() {
             self.held_url = Some(url.to_string());
             self.ext_tab = Some(id.clone());
@@ -1027,7 +921,7 @@ impl Shell {
             url
         };
         self.make_view(&id, first, true);
-        self.focus_when_ready = Some(id);
+        self.win.focus_when_ready = Some(id);
     }
 
     /// The start with a saved session: its tabs come back in order with their pinned flags, the sidebar's
@@ -1036,7 +930,7 @@ impl Shell {
     /// Addresses the engine may not open are dropped. With nothing to restore, or with the extension probe
     /// (its tab must be the first), this is [`Shell::open`].
     pub fn restore(&mut self, saved: &Session, url: Option<&str>, bounds: PhysRect) {
-        self.sidebar = saved.sidebar;
+        self.win.sidebar = saved.sidebar;
         self.closed = saved
             .closed
             .iter()
@@ -1063,24 +957,24 @@ impl Shell {
             self.open(url.unwrap_or(START_PAGE), bounds);
             return;
         }
-        self.bounds = bounds;
+        self.win.bounds = bounds;
         self.hold_next = self.exts.must_hold();
         let mut front = None;
         // The saved tab's place in the file to its new id, for the saved splits.
         let mut ids: BTreeMap<usize, String> = BTreeMap::new();
         for (i, t) in &tabs {
             if let Some(p) = AppPage::from_saved(&t.url)
-                && self.app_tabs.id_of(p).is_some()
+                && self.win.app_tabs.id_of(p).is_some()
             {
                 continue;
             }
-            let id = self.tabs.open(&Place::End, false);
+            let id = self.win.tabs.open(&Place::End, false);
             ids.insert(*i, id.clone());
             if t.pinned {
-                self.tabs.set_pinned(&id, true);
+                self.win.tabs.set_pinned(&id, true);
             }
             if let Some(p) = AppPage::from_saved(&t.url) {
-                self.app_tabs.adopt(&id, p);
+                self.win.app_tabs.adopt(&id, p);
                 if *i == saved.active || front.is_none() {
                     front = Some(id);
                 }
@@ -1117,16 +1011,16 @@ impl Shell {
             }
         }
         if let Some(f) = &front {
-            self.tabs.pick(f);
+            self.win.tabs.pick(f);
         }
         for tree in &saved.splits {
             if let Some(tree) = tree.filter_map(&mut |i| ids.get(i).cloned()) {
-                self.tabs.adopt_split(&tree);
+                self.win.tabs.adopt_split(&tree);
             }
         }
         let id = match url {
             Some(u) => {
-                let id = self.tabs.open(&Place::End, true);
+                let id = self.win.tabs.open(&Place::End, true);
                 self.make_view(&id, u, true);
                 id
             }
@@ -1143,13 +1037,13 @@ impl Shell {
             }
         };
         self.sync_panes();
-        self.focus_when_ready = Some(id);
+        self.win.focus_when_ready = Some(id);
     }
 
     /// The restore card's Restore (look pick window.p): the saved session comes back as at a normal start, and the
     /// blank tabs that were open under the card go. Tabs the person made another page of stay.
     pub fn restore_over_blank(&mut self, saved: &Session, bounds: PhysRect) {
-        let before = self.tabs.ids();
+        let before = self.win.tabs.ids();
         self.restore(saved, None, bounds);
         for id in before {
             let blank = self.app_page_of(&id).is_none()
@@ -1177,7 +1071,7 @@ impl Shell {
         p.ready = false;
         p.failed = None;
         let url = p.url.clone();
-        let area = self.pane_of(id).unwrap_or(self.bounds);
+        let area = self.pane_of(id).unwrap_or(self.win.bounds);
         self.placed.insert(id.to_string(), area);
         let first = self.first_address(id, &url);
         let first = self.ntp_first(id, first);
@@ -1186,7 +1080,7 @@ impl Shell {
         let visible = visible && !self.newtab_blocks(id, first, front) && !self.blank_pane(id);
         self.web.open(id, first, area, visible);
         if visible {
-            self.shown.insert(id.to_string());
+            self.win.shown.insert(id.to_string());
             self.log_shown(id, true);
         }
         let behind = !self.is_visible(id);
@@ -1216,15 +1110,15 @@ impl Shell {
                 ..PageState::default()
             },
         );
-        let visible = front && self.air.phase == Phase::Live;
-        let area = self.pane_of(id).unwrap_or(self.bounds);
+        let visible = front && self.win.air.phase == Phase::Live;
+        let area = self.pane_of(id).unwrap_or(self.win.bounds);
         self.placed.insert(id.to_string(), area);
         let first = self.first_address(id, url);
         let first = self.ntp_first(id, first);
         let visible = visible && !self.newtab_blocks(id, first, front);
         self.web.open(id, first, area, visible);
         if visible {
-            self.shown.insert(id.to_string());
+            self.win.shown.insert(id.to_string());
             self.log_shown(id, true);
         }
         // Behind the front tab or not, whether an overlay hides it now or not.
@@ -1234,11 +1128,11 @@ impl Shell {
     // ---- reading ----
 
     pub fn tabs(&self) -> &TabModel {
-        &self.tabs
+        &self.win.tabs
     }
 
     pub fn active(&self) -> Option<&str> {
-        self.tabs.active()
+        self.win.tabs.active()
     }
 
     /// Notes the colour the site gave tab `id`'s row, so the session keeps it with the tab's entry. Returns true when
@@ -1287,25 +1181,25 @@ impl Shell {
     }
 
     pub fn bounds(&self) -> PhysRect {
-        self.bounds
+        self.win.bounds
     }
 
     pub fn sidebar(&self) -> SidebarMode {
-        self.sidebar
+        self.win.sidebar
     }
 
     pub fn menu_tab(&self) -> Option<&str> {
-        self.menu.as_deref()
+        self.win.menu.as_deref()
     }
 
     /// The front tab's phase with the overlays.
     pub fn phase(&self) -> Phase {
-        self.air.phase
+        self.win.air.phase
     }
 
     /// The still under the overlay, and its count.
     pub fn still(&self) -> (Option<&[u8]>, u64) {
-        (self.air.still.as_deref(), self.air.still_gen)
+        (self.win.air.still.as_deref(), self.win.air.still_gen)
     }
 
     pub fn ext_plan(&self) -> Option<&ExtPlan> {
@@ -1322,7 +1216,7 @@ impl Shell {
     }
 
     pub fn popup(&self) -> &PageState {
-        &self.popup
+        &self.win.popup
     }
 
     pub fn runtime(&self) -> Option<&str> {
@@ -1342,6 +1236,7 @@ impl Shell {
         let active = self.active();
         let drag_stale = self.drag_stale();
         let rows = self
+            .win
             .tabs
             .tabs()
             .iter()
@@ -1363,7 +1258,7 @@ impl Shell {
                     offset: if drag_stale || !self.dragging() {
                         0.0
                     } else {
-                        self.drag.offset(&t.id, i) as f32
+                        self.win.drag.offset(&t.id, i) as f32
                     },
                     favicon_gen: page.map_or(0, |p| p.favicon_gen),
                     has_favicon: page.is_some_and(|p| p.favicon.is_some()),
@@ -1376,7 +1271,7 @@ impl Shell {
                     group,
                     group_front,
                     can_split: self.can_split(&t.id),
-                    in_split: self.tabs.split_of(&t.id).is_some(),
+                    in_split: self.win.tabs.split_of(&t.id).is_some(),
                 }
             })
             .collect();
@@ -1396,7 +1291,7 @@ impl Shell {
         let newtab = internal.is_none() && active.is_some_and(|a| self.newtab_covers(a));
         ShellView {
             rows,
-            active: active.and_then(|a| self.tabs.index_of(a)),
+            active: active.and_then(|a| self.win.tabs.index_of(a)),
             address: match internal {
                 Some(p) => p.label().to_string(),
                 None => shown_address(&page.url).to_string(),
@@ -1409,11 +1304,15 @@ impl Shell {
             can_back,
             can_forward: page.can_forward,
             window_title,
-            sidebar: self.sidebar,
-            menu: self.menu.as_deref().and_then(|m| self.tabs.index_of(m)),
+            sidebar: self.win.sidebar,
+            menu: self
+                .win
+                .menu
+                .as_deref()
+                .and_then(|m| self.win.tabs.index_of(m)),
             // A page tab has no view to hide: an overlay over it counts as covered at once (the centered bar shows
             // once the page is covered), with no still drawn.
-            show_still: matches!(self.air.phase, Phase::Still)
+            show_still: matches!(self.win.air.phase, Phase::Still)
                 || ((internal.is_some() || newtab)
                     && self.overlay_open()
                     && self.web_panes().is_empty()),
@@ -1422,11 +1321,11 @@ impl Shell {
             starred: star.is_some_and(|u| self.lib.is_bookmarked(&u)),
             // A page tab has no find: the bar left open on a web tab hides while it is in front (review, 2026-12-12).
             find: FindBar {
-                open: self.find.open && self.internal_page().is_none(),
-                ..self.find.clone()
+                open: self.win.find.open && self.internal_page().is_none(),
+                ..self.win.find.clone()
             },
             downloads_open: self.downloads.is_open(),
-            bookmarks_open: self.bookmarks_open,
+            bookmarks_open: self.win.bookmarks_open,
             downloads_mark: self.downloads.mark(),
             perm_drawer: {
                 let d = self
@@ -1443,13 +1342,13 @@ impl Shell {
                 self.shield.view(&site.url, site.blocked)
             },
             extensions_open: self.exts.is_open(),
-            settings_open: self.settings_open,
-            setup_open: self.setup_open,
-            ext_popup: self.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
+            settings_open: self.win.settings_open,
+            setup_open: self.win.setup_open,
+            ext_popup: self.win.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
             ext_dialog: self.exts.dialog(),
-            ext_bubble: self.bubble.as_ref().map(|(name, _)| name.clone()),
-            omni: self.omni == Omni::Open,
-            quick: self.quick == Omni::Open,
+            ext_bubble: self.win.bubble.as_ref().map(|(name, _)| name.clone()),
+            omni: self.win.omni == Omni::Open,
+            quick: self.win.quick == Omni::Open,
             split: self.split_shown(),
         }
     }
@@ -1466,7 +1365,7 @@ impl Shell {
 
     /// Changes whenever what [`Shell::records`] gives changes.
     pub fn records_key(&self) -> (u64, Option<i64>) {
-        (self.lib.generation(), self.bookmark_menu)
+        (self.lib.generation(), self.win.bookmark_menu)
     }
 
     /// The records the window shows (see [`RecordsView`]).
@@ -1480,6 +1379,7 @@ impl Shell {
             history: self.lib.history().cloned(),
             bookmarks: self.lib.bookmark_rows(),
             bookmark_menu: self
+                .win
                 .bookmark_menu
                 .map(|id| {
                     self.lib
@@ -1497,7 +1397,7 @@ impl Shell {
     /// Opens a new tab at `url`; `front` brings it to the front. The answer is its id.
     pub fn new_tab(&mut self, url: &str, place: Place, front: bool) -> String {
         let before = self.active().map(str::to_string);
-        let id = self.tabs.open(&place, front);
+        let id = self.win.tabs.open(&place, front);
         self.make_view(&id, url, front);
         if front {
             self.front_changed(before.as_deref());
@@ -1525,7 +1425,7 @@ impl Shell {
     /// Fronts the tab `id` (a click on its row).
     pub fn pick(&mut self, id: &str) -> Vec<UiAct> {
         let before = self.active().map(str::to_string);
-        if self.tabs.pick(id) {
+        if self.win.tabs.pick(id) {
             self.front_changed(before.as_deref());
             return vec![self.keys_to_front()];
         }
@@ -1541,10 +1441,10 @@ impl Shell {
     /// Runs `f` for the browsing helper: what it does never hands the keys to the page (a sleeping tab it fronts
     /// would take them once its view is ready). The terminal keeps them (PR 24).
     fn quietly<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let before = self.focus_when_ready.clone();
+        let before = self.win.focus_when_ready.clone();
         let r = f(self);
-        if self.focus_when_ready != before {
-            self.focus_when_ready = before;
+        if self.win.focus_when_ready != before {
+            self.win.focus_when_ready = before;
         }
         r
     }
@@ -1576,42 +1476,42 @@ impl Shell {
     /// Closes the tab `id` and its view. The last tab is replaced by a fresh one first, so the window
     /// keeps a page.
     pub fn close_tab(&mut self, id: &str) -> Vec<UiAct> {
-        if self.tabs.index_of(id).is_none() {
+        if self.win.tabs.index_of(id).is_none() {
             return Vec::new();
         }
-        if self.menu.as_deref() == Some(id) {
+        if self.win.menu.as_deref() == Some(id) {
             self.close_menu();
         }
         let mut acts = Vec::new();
-        if self.tabs.len() == 1 {
+        if self.win.tabs.len() == 1 {
             self.new_tab(START_PAGE, Place::End, true);
             acts.push(UiAct::FocusAddress);
         }
         let before = self.active().map(str::to_string);
-        let index = self.tabs.index_of(id);
-        let pinned = self.tabs.get(id).is_some_and(|t| t.pinned);
+        let index = self.win.tabs.index_of(id);
+        let pinned = self.win.tabs.get(id).is_some_and(|t| t.pinned);
         // A page tab in front hands the front back to the tab it was opened from (Max, 2026-12-12), unless it is a
         // pane: the front stays in its split.
-        let back_to = (before.as_deref() == Some(id) && self.tabs.split_of(id).is_none())
-            .then(|| self.app_tabs.return_to(&self.tabs, id))
+        let back_to = (before.as_deref() == Some(id) && self.win.tabs.split_of(id).is_none())
+            .then(|| self.win.app_tabs.return_to(&self.win.tabs, id))
             .flatten();
-        let Some(mut closed) = self.tabs.close(id) else {
+        let Some(mut closed) = self.win.tabs.close(id) else {
             return acts;
         };
-        self.app_tabs.forget(id);
+        self.win.app_tabs.forget(id);
         if let Some(b) = back_to
             && closed.front.as_deref() != Some(b.as_str())
         {
-            self.tabs.pick(&b);
+            self.win.tabs.pick(&b);
             closed.front = Some(b);
         }
         // Closed at the end, once the next front tab has its view: the engine lets the browser go with its
         // last view, and waking a sleeping tab after that would start a whole new one (audit 2026-12-13, 1).
         let had_view = self.has_view(id);
         self.asleep.remove(id);
-        self.shown.remove(id);
-        if self.full.as_deref() == Some(id) {
-            self.full = None;
+        self.win.shown.remove(id);
+        if self.win.full.as_deref() == Some(id) {
+            self.win.full = None;
         }
         if let (Some(index), Some(page)) = (index, self.pages.remove(id)) {
             // A blank tab is not worth bringing back, nor one the engine may not open again (the list
@@ -1646,7 +1546,7 @@ impl Shell {
             self.hold_tab = None;
             self.held_url = None;
         }
-        if self.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id) {
+        if self.win.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id) {
             self.close_ext_popup("its tab closed");
         }
         if closed.front_changed {
@@ -1666,7 +1566,7 @@ impl Shell {
 
     /// Closes the tab at `index`.
     pub fn close_index(&mut self, index: usize) -> Vec<UiAct> {
-        match self.tabs.tabs().get(index).map(|t| t.id.clone()) {
+        match self.win.tabs.tabs().get(index).map(|t| t.id.clone()) {
             Some(id) => self.close_tab(&id),
             None => Vec::new(),
         }
@@ -1674,9 +1574,9 @@ impl Shell {
 
     /// Pins or unpins the tab `id`.
     pub fn toggle_pin(&mut self, id: &str) {
-        if let Some(t) = self.tabs.get(id) {
+        if let Some(t) = self.win.tabs.get(id) {
             let pinned = !t.pinned;
-            self.tabs.set_pinned(id, pinned);
+            self.win.tabs.set_pinned(id, pinned);
             // Pinned tabs never sleep (when the setting says so): a suspended one wakes.
             if pinned && self.sleeper.config().pinned_awake && self.woke_from_level_1(id) {
                 self.web.resume(id);
@@ -1688,30 +1588,30 @@ impl Shell {
 
     /// The sidebar's collapse button.
     pub fn toggle_sidebar(&mut self) {
-        self.sidebar = self.sidebar.toggled();
+        self.win.sidebar = self.win.sidebar.toggled();
     }
 
     /// The tab in front changed from `before`: the old view hides, the new one is placed and shown (or
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
-        self.switch = None;
+        self.win.switch = None;
         // A page is drawn in the window now, or a view still waits for the window to draw over one.
         // A tab that showed the new tab page leaves it behind too: its pixels stay under a view shown at once.
-        let from_newtab = self.newtab_hidden.take().is_some();
+        let from_newtab = self.win.newtab_hidden.take().is_some();
         // In a split a browser page may be drawn in a pane that is not the focused one, so any page up counts, unless
         // the new front pane's view shows already.
         let pane_shown =
-            self.front_in_split() && self.active().is_some_and(|a| self.shown.contains(a));
+            self.front_in_split() && self.active().is_some_and(|a| self.win.shown.contains(a));
         let over_page =
-            (self.any_page_up() && !pane_shown) || self.reveal.take().is_some() || from_newtab;
+            (self.any_page_up() && !pane_shown) || self.win.reveal.take().is_some() || from_newtab;
         // The bookmark menu and the suggestions belonged to the page before: they close, so
         // the new front page is not left hidden under them. (A history pane that stays on show keeps its search:
         // `close_pages_quiet` and `sync_panes` below close the page only when it goes.)
         self.lib.end_suggest();
         // The centered bar belonged to the page before too (a tab it switched to, Ctrl+T from it), and so did the
         // quick message bar.
-        self.omni = Omni::Closed;
-        self.quick = Omni::Closed;
+        self.win.omni = Omni::Closed;
+        self.win.quick = Omni::Closed;
         // The internal pages are pages of the tab before (PR 16): another tab shows its own page. The pages of a
         // split's panes are kept in step by `sync_panes`.
         if !self.front_in_split() {
@@ -1720,9 +1620,9 @@ impl Shell {
         // The dialog belonged to the page before (its store page): it is cancelled. The added bubble goes too: it
         // covers the page with its still, and the new front page (often the extension's welcome page) must show.
         self.exts.dialog_cancel();
-        self.bubble = None;
-        self.bookmark_menu = None;
-        self.tool_menu = None;
+        self.win.bubble = None;
+        self.win.bookmark_menu = None;
+        self.win.tool_menu = None;
         self.close_ext_popup("another tab in front");
         if let Some(b) = before
             && self.has_view(b)
@@ -1734,7 +1634,7 @@ impl Shell {
                 self.web.set_background(b, true);
             }
             // The find's marks stay with nobody: the old page's go, and the new front page is searched below.
-            if self.find.open && !self.find.query.is_empty() {
+            if self.win.find.open && !self.win.find.query.is_empty() {
                 self.web.find(b, FindAsk::Stop);
             }
         }
@@ -1746,17 +1646,17 @@ impl Shell {
         if let Some(page) = self.app_page_of(&now) {
             // Its close goes back to the tab it came from, however it came to the front (review, 2026-12-12).
             if let Some(b) = before {
-                self.app_tabs.came_from(&now, b);
+                self.win.app_tabs.came_from(&now, b);
             }
             if !self.front_in_split() {
                 self.show_page(self.section_of(page));
             }
-            self.air.asked = None;
-            self.air.drawn = None;
-            self.air.still = None;
-            self.air.phase = Phase::Live;
-            self.find.matches = None;
-            self.find.error = None;
+            self.win.air.asked = None;
+            self.win.air.drawn = None;
+            self.win.air.still = None;
+            self.win.air.phase = Phase::Live;
+            self.win.find.matches = None;
+            self.win.find.error = None;
             self.sync_panes();
             return;
         }
@@ -1768,29 +1668,29 @@ impl Shell {
         // page takes the keys once the view exists.
         let woke = self.wake(&now, !self.overlay_open());
         if woke {
-            self.focus_when_ready = Some(now.clone());
+            self.win.focus_when_ready = Some(now.clone());
         } else {
             // The front page gets the normal memory target, even while an overlay hides it.
             self.web.set_background(&now, false);
-            let area = self.pane_of(&now).unwrap_or(self.bounds);
+            let area = self.pane_of(&now).unwrap_or(self.win.bounds);
             if self.placed.get(&now) != Some(&area) {
                 self.placed.insert(now.clone(), area);
                 self.web.set_bounds(&now, area);
             }
         }
         // A new front tab starts its own life with the overlays: no still of it exists yet.
-        self.air.asked = None;
-        self.air.drawn = None;
-        self.air.still = None;
+        self.win.air.asked = None;
+        self.win.air.drawn = None;
+        self.win.air.still = None;
         if self.overlay_open() {
-            self.air.phase = Phase::Still;
+            self.win.air.phase = Phase::Still;
         } else {
-            self.air.phase = Phase::Live;
+            self.win.air.phase = Phase::Live;
             if !woke {
                 // The window draws nothing under a view that shows: shown now, the page tab's pixels would stay
                 // under it, and the next tab to open would flash them (Max, 2026-12-12).
                 if over_page {
-                    self.reveal = Some(Reveal {
+                    self.win.reveal = Some(Reveal {
                         tab: now.clone(),
                         focus: false,
                         asked: false,
@@ -1805,9 +1705,9 @@ impl Shell {
             }
         }
         // The find bar stays open and searches the new front page (a woken one once its page has loaded).
-        self.find.matches = None;
-        self.find.error = None;
-        if self.find.open && !self.find.query.is_empty() && !woke {
+        self.win.find.matches = None;
+        self.win.find.error = None;
+        if self.win.find.open && !self.win.find.query.is_empty() && !woke {
             self.start_find(&now);
         }
         // The other panes of a split, and any view left shown.
@@ -1822,25 +1722,25 @@ impl Shell {
 
     /// Opens the tab menu for the tab `id`, over the live page.
     pub fn open_menu(&mut self, id: &str, now: Instant) {
-        if self.tabs.index_of(id).is_none() {
+        if self.win.tabs.index_of(id).is_none() {
             return;
         }
         self.menu_opens();
-        self.menu = Some(id.to_string());
-        self.tool_menu = None;
+        self.win.menu = Some(id.to_string());
+        self.win.tool_menu = None;
         self.follow_overlay(now);
     }
 
     /// Closes the menu: the page comes back live.
     pub fn close_menu(&mut self) {
-        if self.menu.take().is_some() {
+        if self.win.menu.take().is_some() {
             self.follow_overlay(Instant::now());
         }
     }
 
     /// A row of the menu was picked: the menu closes, then the row acts on its tab.
     pub fn menu_pick(&mut self, item: MenuItem) -> Vec<UiAct> {
-        let Some(id) = self.menu.clone() else {
+        let Some(id) = self.win.menu.clone() else {
             return Vec::new();
         };
         self.close_menu();

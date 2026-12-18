@@ -9,6 +9,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   (`mod.rs`: the `Shell` struct and tab basics; an `impl Shell` file per area: `air`, `sleep`, `shield`, `ext`,
   `popup`, `keys`, `nav`, `records`, `omni`, `quick`, `ntp`, `perms`, `switch`, `events`), tested with the fake backend
   in `shell/tests/`. `ui/*.slint` is the window (sidebar, address row, menu).
+- Windows (tab drag step 3): per-window state is `shell/win.rs` `WinState` and `win_ui.rs` `WinUi`, picked by `WinId`
+  (one window so far). A window's callback or timer uses `with_win(id, ..)`; only app-wide answers use `with_app`.
+  Tab ids come from one counter (`fb_tabs::model::Ids`); `WebBackend::move_view` puts a view in another window.
 - `crates/fb-tabs`: tab logic (tab list with pinned group, used list and Ctrl walk, drag, chord table) and the
   saved session (`restore.rs` reads and writes `session.json`, `tabs_store.rs` keeps the file).
 - Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs), `window.json` (normal size,

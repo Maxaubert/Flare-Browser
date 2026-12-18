@@ -368,7 +368,7 @@ fn a_click_on_an_overlay_over_another_pane_is_the_overlays() {
     s.toggle_history();
     menu(&mut s, &settings, MenuItem::Split);
     let front = s.active().map(str::to_string);
-    s.bubble = Some(("An extension".into(), Instant::now()));
+    s.win.bubble = Some(("An extension".into(), Instant::now()));
     assert!(s.split_click(500, 200).is_empty());
     assert_eq!(s.active().map(str::to_string), front);
 }

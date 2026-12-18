@@ -14,7 +14,7 @@ use crate::dock::{self, Dock, Place, Side};
 use crate::settings_file::{self, Settings};
 use crate::settings_writer;
 use crate::term::{Panel, PointerKind};
-use crate::{AppWindow, Ctl, TermWindow, with_ctl};
+use crate::{AppWindow, Ctl, TermWindow, shell::WinId, with_win};
 use fb_term::mouse_report::{MouseButton, MouseMods};
 
 /// How often the panel looks for output while it is open.
@@ -199,7 +199,7 @@ impl Ctl {
     /// (PR 30), 4 a command of the person's own. Saved at once; tabs already open are left as they are.
     pub(crate) fn set_term_start(&mut self, which: i32) {
         if let Some(s) = crate::term_prefs::StartWith::from_index(which) {
-            self.term.prefs.start = s;
+            self.win.term.prefs.start = s;
             self.save_start();
         }
         self.sync();
@@ -208,15 +208,16 @@ impl Ctl {
     /// The settings page's command field (PR 28): in force as typed (one line), written a moment after the last
     /// keystroke ([`CUSTOM_SAVE_WAIT`]).
     pub(crate) fn set_term_custom(&mut self, text: &str) {
+        let win = self.win_id;
         let clean = crate::term_prefs::clean_command(text);
-        if clean != self.term.prefs.custom {
-            self.term.prefs.custom = clean;
-            self.term.custom_unsaved = true;
-            self.term
-                .custom_save
-                .start(slint::TimerMode::SingleShot, CUSTOM_SAVE_WAIT, || {
-                    with_ctl(Ctl::flush_term_custom)
-                });
+        if clean != self.win.term.prefs.custom {
+            self.win.term.prefs.custom = clean;
+            self.win.term.custom_unsaved = true;
+            self.win.term.custom_save.start(
+                slint::TimerMode::SingleShot,
+                CUSTOM_SAVE_WAIT,
+                move || with_win(win, Ctl::flush_term_custom),
+            );
         }
         self.sync();
     }
@@ -229,7 +230,7 @@ impl Ctl {
 
     /// Writes the command field's text if it is not written yet (its wait ended, Enter, the quit).
     pub(crate) fn flush_term_custom(&mut self) {
-        if self.term.custom_unsaved {
+        if self.win.term.custom_unsaved {
             self.save_start();
             self.sync();
         }
@@ -237,19 +238,19 @@ impl Ctl {
 
     /// Writes the start choice and its command; a failure is said under "Start with".
     fn save_start(&mut self) {
-        self.term.start_note = None;
+        self.win.term.start_note = None;
         self.save_term_prefs(|c, e| {
-            c.term.start_note = Some(format!("Not saved: {e}"));
+            c.win.term.start_note = Some(format!("Not saved: {e}"));
             c.sync();
         });
     }
 
     /// The terminal's settings, written off the window's thread; `failed` is told why they were not.
     fn save_term_prefs(&mut self, failed: impl FnOnce(&mut Ctl, String) + Send + 'static) {
-        self.term.custom_unsaved = false;
-        self.term.custom_save.stop();
-        let file = self.term.settings_file.clone();
-        let prefs = self.term.prefs.clone();
+        self.win.term.custom_unsaved = false;
+        self.win.term.custom_save.stop();
+        let file = self.win.term.settings_file.clone();
+        let prefs = self.win.term.prefs.clone();
         settings_writer::later(
             "the terminal's settings",
             move || crate::term_prefs::save(&file, &prefs),
@@ -261,15 +262,16 @@ impl Ctl {
     /// key (Escape cancels). Its Cancel (`on` false) stops waiting. Not a toggle: the button does what its label
     /// says, even when a second click arrives before the page shows the first.
     pub(crate) fn term_key_record(&mut self, on: bool) {
-        self.term.recording = on;
-        self.term.key_note = self
+        self.win.term.recording = on;
+        self.win.term.key_note = self
+            .win
             .term
             .recording
             .then(|| ("Press the new keys. Esc cancels.".to_string(), false));
         if on {
             // One wait at a time: the quick message key's stops.
-            self.quick_keys.recording = false;
-            self.quick_keys.key_note = None;
+            self.win.quick_keys.recording = false;
+            self.win.quick_keys.key_note = None;
         }
         self.sync();
     }
@@ -278,7 +280,7 @@ impl Ctl {
     /// cancels; a refused key says why and waits on; an allowed one is saved and in force at once (the page, the
     /// window, the terminal and the detached window all read it from the keymap).
     pub(crate) fn term_key_recorded(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) {
-        if !self.term.recording {
+        if !self.win.term.recording {
             return;
         }
         // Slint's own modifier keys (Shift U+0010 to MetaR U+0018) come as keys of their own. Ctrl+P to Ctrl+X never
@@ -293,48 +295,48 @@ impl Ctl {
         }
         let vk = crate::slint_vk(text, ctrl);
         if vk == Some(fb_tabs::keymap::vk::ESCAPE) && !(ctrl || shift || alt) {
-            self.term.recording = false;
-            self.term.key_note = None;
+            self.win.term.recording = false;
+            self.win.term.key_note = None;
             self.sync();
             return;
         }
         let key = fb_tabs::keymap::Key::new(vk.unwrap_or(0), ctrl, shift, alt);
         match fb_tabs::keymap::check_terminal_key(&key) {
             Ok(()) => {
-                self.term.recording = false;
+                self.win.term.recording = false;
                 self.set_terminal_key(key);
             }
-            Err(why) => self.term.key_note = Some((why.message(&key), true)),
+            Err(why) => self.win.term.key_note = Some((why.message(&key), true)),
         }
         self.sync();
     }
 
     /// The settings page's "Reset": Ctrl+` again.
     pub(crate) fn term_key_reset(&mut self) {
-        self.term.recording = false;
+        self.win.term.recording = false;
         self.set_terminal_key(fb_tabs::keymap::DEFAULT_TERMINAL_KEY);
         self.sync();
     }
 
     fn set_terminal_key(&mut self, key: fb_tabs::keymap::Key) {
-        self.term.prefs.key = key;
+        self.win.term.prefs.key = key;
         fb_tabs::keymap::set_terminal_key(key);
-        self.term.key_note = Some((
+        self.win.term.key_note = Some((
             format!(
                 "{} opens and hides the terminal.",
-                self.term.prefs.key_label()
+                self.win.term.prefs.key_label()
             ),
             false,
         ));
         self.save_term_prefs(|c, e| {
-            c.term.key_note = Some((format!("Not saved: {e}"), true));
+            c.win.term.key_note = Some((format!("Not saved: {e}"), true));
             c.sync();
         });
     }
 
     /// Ctrl+`: the panel opens (made at the first open, with one tab), or hides.
     pub(crate) fn toggle_terminal(&mut self) {
-        if self.term.panel.is_some() && self.term.dock.open {
+        if self.win.term.panel.is_some() && self.win.term.dock.open {
             self.hide_terminal();
         } else {
             self.show_terminal();
@@ -350,6 +352,7 @@ impl Ctl {
         body: Option<(u32, u32)>,
         start: Option<crate::term::StartCmd>,
     ) {
+        let win = self.win_id;
         let t0 = Instant::now();
         // The helper first: the first shell gets its environment.
         self.helper.start();
@@ -360,13 +363,13 @@ impl Ctl {
         if let Err(e) = panel.new_tab(start) {
             log::warn!("the terminal: {e}");
         }
-        self.term.panel = Some(panel);
+        self.win.term.panel = Some(panel);
         log::info!("the terminal panel was made in {:?}", t0.elapsed());
         let timer = slint::Timer::default();
-        timer.start(slint::TimerMode::Repeated, TICK, || {
-            with_ctl(Ctl::term_tick);
+        timer.start(slint::TimerMode::Repeated, TICK, move || {
+            with_win(win, Ctl::term_tick);
         });
-        self.term.timer = Some(timer);
+        self.win.term.timer = Some(timer);
     }
 
     /// At launch (PR 30; Max, 2026-12-07: "maybe open it in the background immediately on browser launch"): when new
@@ -374,14 +377,14 @@ impl Ctl {
     /// hidden, so the tool is up when the panel first opens. The shell only starts nothing (spec 10.1, lever 5). The
     /// panel stays closed: nothing is placed, nothing takes the keys, no window is made.
     pub(crate) fn prestart_terminal(&mut self) {
-        if self.term.panel.is_some() || self.ending {
+        if self.win.term.panel.is_some() || self.ending {
             return;
         }
-        let Some(start) = self.term.prefs.start_cmd() else {
+        let Some(start) = self.win.term.prefs.start_cmd() else {
             return;
         };
         if self.start_terminal_hidden(start) {
-            self.term.prestarted = true;
+            self.win.term.prestarted = true;
             self.write_state();
         }
     }
@@ -393,7 +396,7 @@ impl Ctl {
         if self.ending {
             return false;
         }
-        if let Some(panel) = self.term.panel.as_mut() {
+        if let Some(panel) = self.win.term.panel.as_mut() {
             if let Err(e) = panel.new_tab(Some(start)) {
                 log::warn!("the terminal: {e}");
                 return false;
@@ -401,11 +404,11 @@ impl Ctl {
             self.set_tick_rate();
             return true;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return false;
         };
         let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
-        let (lw, lh) = self.term.dock.body_when_open(area);
+        let (lw, lh) = self.win.term.dock.body_when_open(area);
         let scale = app.window().scale_factor().max(0.1);
         let body = (
             (lw * scale).round().max(0.0) as u32,
@@ -414,24 +417,33 @@ impl Ctl {
         log::info!("the terminal starts in the background ({body:?} device px)");
         self.make_terminal(&app, Some(body), Some(start));
         self.set_tick_rate();
-        self.term.panel.as_ref().is_some_and(|p| !p.tabs.is_empty())
+        self.win
+            .term
+            .panel
+            .as_ref()
+            .is_some_and(|p| !p.tabs.is_empty())
     }
 
     fn show_terminal(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        if self.term.panel.is_none() {
-            let start = self.term.prefs.start_cmd();
+        if self.win.term.panel.is_none() {
+            let start = self.win.term.prefs.start_cmd();
             self.make_terminal(&app, None, start);
-        } else if self.term.panel.as_ref().is_some_and(|p| p.tabs.is_empty())
-            && let Some(p) = self.term.panel.as_mut()
-            && let Err(e) = p.new_tab(self.term.prefs.start_cmd())
+        } else if self
+            .win
+            .term
+            .panel
+            .as_ref()
+            .is_some_and(|p| p.tabs.is_empty())
+            && let Some(p) = self.win.term.panel.as_mut()
+            && let Err(e) = p.new_tab(self.win.term.prefs.start_cmd())
         {
             log::warn!("the terminal: {e}");
         }
-        let place = self.term.dock.place;
-        self.term.dock.move_to(place);
+        let place = self.win.term.dock.place;
+        self.win.term.dock.move_to(place);
         self.place_terminal();
         // The tab row and the loading cover as they are now, before the first frame (a cover that ended while the
         // panel was hidden is not shown for a tick).
@@ -445,23 +457,24 @@ impl Ctl {
     /// tool loading, a search, the sidebar's slide). A quiet open panel is looked at less often, a hidden one
     /// seldom.
     pub(crate) fn set_tick_rate(&self) {
-        let Some(timer) = self.term.timer.as_ref() else {
+        let Some(timer) = self.win.term.timer.as_ref() else {
             return;
         };
-        let open = self.term.dock.open;
+        let open = self.win.term.dock.open;
         let moving = open
-            && (self.term.busy_until.is_some_and(|t| Instant::now() < t)
-                || self.slide.running()
+            && (self.win.term.busy_until.is_some_and(|t| Instant::now() < t)
+                || self.win.slide.running()
                 || self
+                    .win
                     .term
                     .panel
                     .as_ref()
                     .is_some_and(|p| p.any_loading() || p.find_pending()));
         let fast = moving
-            || self.term.settings_due.is_some()
-            || self.term.state_owed
-            || self.quick.holding()
-            || (self.term.window.is_some() && !self.term.window_styled);
+            || self.win.term.settings_due.is_some()
+            || self.win.term.state_owed
+            || self.win.quick.holding()
+            || (self.win.term.window.is_some() && !self.win.term.window_styled);
         let want = match (fast, open) {
             (true, _) => TICK,
             (false, true) => QUIET_TICK,
@@ -475,15 +488,15 @@ impl Ctl {
     /// The e2e sees the panel's rate (`tick_ms`). Written from the tick only: a state written in the middle of an
     /// event (a dock change, before its boxes are set) would send the runner's clicks to where things were.
     fn report_term_tick(&mut self) {
-        let now = self.term.timer.as_ref().map(slint::Timer::interval);
-        if self.term.tick_reported != now {
-            self.term.tick_reported = now;
+        let now = self.win.term.timer.as_ref().map(slint::Timer::interval);
+        if self.win.term.tick_reported != now {
+            self.win.term.tick_reported = now;
             self.write_state();
         }
     }
 
     fn hide_terminal(&mut self) {
-        self.term.dock.open = false;
+        self.win.term.dock.open = false;
         self.place_terminal();
         // The page takes the keys back.
         self.apply(vec![crate::shell::UiAct::FocusPage]);
@@ -495,10 +508,12 @@ impl Ctl {
             0 => Place::Docked(Side::Right),
             1 => Place::Docked(Side::Bottom),
             2 => Place::Docked(Side::Left),
-            _ if self.term.dock.place == Place::Detached => Place::Docked(self.term.dock.last_side),
+            _ if self.win.term.dock.place == Place::Detached => {
+                Place::Docked(self.win.term.dock.last_side)
+            }
             _ => Place::Detached,
         };
-        self.term.dock.move_to(place);
+        self.win.term.dock.move_to(place);
         self.settings_changed();
         self.place_terminal();
         self.focus_terminal();
@@ -506,45 +521,45 @@ impl Ctl {
 
     /// The detached window was closed by its own X: the panel docks again, hidden (spec section 11).
     pub(crate) fn term_window_closed(&mut self) {
-        self.term.dock.detached_closed();
+        self.win.term.dock.detached_closed();
         self.settings_changed();
         self.place_terminal();
     }
 
     /// Puts the panel where the dock says: the window's boxes, the detached window made or let go.
     pub(crate) fn place_terminal(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        let detached = self.term.dock.open && self.term.dock.place == Place::Detached;
-        if detached && self.term.window.is_none() {
+        let detached = self.win.term.dock.open && self.win.term.dock.place == Place::Detached;
+        if detached && self.win.term.window.is_none() {
             // The hidden docked body lets go of the main window's focus: its keys are the browser's again.
             app.invoke_blur_address();
             self.open_term_window();
-        } else if !detached && let Some(w) = self.term.window.take() {
+        } else if !detached && let Some(w) = self.win.term.window.take() {
             self.save_detached_size(&w);
             let _ = w.hide();
         }
-        let side = self.term.dock.docked_side();
-        app.set_term_open(self.term.dock.open);
+        let side = self.win.term.dock.docked_side();
+        app.set_term_open(self.win.term.dock.open);
         app.set_term_docked(side.is_some());
         app.set_term_side(match (side, detached) {
             (Some(s), _) => s.index(),
             (None, true) => 3,
-            (None, false) => self.term.dock.last_side.index(),
+            (None, false) => self.win.term.dock.last_side.index(),
         });
-        if !self.term.dock.open || detached {
+        if !self.win.term.dock.open || detached {
             // The docked body's cover is only kept up to date while it shows (review of PR 30): a hidden or detached
             // panel drops it, so its ring's timer stops; the next show sets it again.
             app.set_term_loading("".into());
         }
         self.layout_terminal();
-        if let Some(p) = self.term.panel.as_ref()
+        if let Some(p) = self.win.term.panel.as_ref()
             && let Some(t) = p.active_tab()
         {
             t.mark_dirty();
         }
-        self.term.painted_detached = None;
+        self.win.term.painted_detached = None;
         // A hidden panel lets go of the caret now; a moved one takes it to its new window.
         self.sync_caret();
         self.write_state();
@@ -552,14 +567,14 @@ impl Ctl {
 
     /// Shares the content area between the page and a docked panel (`dock::layout`).
     pub(crate) fn layout_terminal(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         // The body's new size is taken by the next ticks.
-        self.term.busy_until = Some(Instant::now() + BUSY_FOR);
+        self.win.term.busy_until = Some(Instant::now() + BUSY_FOR);
         self.set_tick_rate();
         let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
-        let l = self.term.dock.layout(area);
+        let l = self.win.term.dock.layout(area);
         app.set_page_box_x(l.page.x);
         app.set_page_box_y(l.page.y);
         app.set_page_box_w(l.page.w);
@@ -578,45 +593,45 @@ impl Ctl {
 
     /// The splitter was pressed at (x, y) in the window.
     pub(crate) fn split_press(&mut self, x: f32, y: f32) {
-        if let Some(side) = self.term.dock.docked_side()
-            && let Some(app) = self.app.upgrade()
+        if let Some(side) = self.win.term.dock.docked_side()
+            && let Some(app) = self.win.app.upgrade()
         {
             let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
-            self.term.split = Some((x, y, self.term.dock.shown_size(side, area)));
+            self.win.term.split = Some((x, y, self.win.term.dock.shown_size(side, area)));
         }
     }
 
     /// The splitter is dragged to (x, y): the panel's size follows, inside its limits.
     pub(crate) fn split_drag(&mut self, x: f32, y: f32) {
         let (Some((x0, y0, start)), Some(side), Some(app)) = (
-            self.term.split,
-            self.term.dock.docked_side(),
-            self.app.upgrade(),
+            self.win.term.split,
+            self.win.term.dock.docked_side(),
+            self.win.app.upgrade(),
         ) else {
             return;
         };
         let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
         let delta = if side.horizontal() { x - x0 } else { y - y0 };
         let size = dock::dragged_size(side, area, start, delta);
-        self.term.dock.set_size(side, size);
+        self.win.term.dock.set_size(side, size);
         self.settings_changed();
         self.layout_terminal();
     }
 
     fn settings_changed(&mut self) {
-        self.term.settings_due = Some(Instant::now() + SETTINGS_DELAY);
+        self.win.term.settings_due = Some(Instant::now() + SETTINGS_DELAY);
         self.set_tick_rate();
     }
 
     /// Writes `settings.json` now (the dock as it stands), keeping any other key the file holds.
     pub(crate) fn save_settings(&mut self) {
-        self.term.settings_due = None;
-        if let Some(w) = self.term.window.as_ref() {
+        self.win.term.settings_due = None;
+        if let Some(w) = self.win.term.window.as_ref() {
             let w = w.clone_strong();
             self.save_detached_size(&w);
         }
-        let file = self.term.settings_file.clone();
-        let dock = self.term.dock.to_json();
+        let file = self.win.term.settings_file.clone();
+        let dock = self.win.term.dock.to_json();
         settings_writer::later(
             "the dock's settings",
             move || settings_file::update(&file, "terminal", dock),
@@ -629,7 +644,7 @@ impl Ctl {
         let scale = w.window().scale_factor().max(0.1);
         let (lw, lh) = (s.width as f32 / scale, s.height as f32 / scale);
         if lw >= 200.0 && lh >= 120.0 {
-            self.term.dock.detached = (lw, lh);
+            self.win.term.dock.detached = (lw, lh);
         }
     }
 
@@ -637,36 +652,37 @@ impl Ctl {
     /// unfocusable, like the main window).
     fn open_term_window(&mut self) {
         // Owned by the main window from birth (the attributes hook): no taskbar button, minimised with it.
-        crate::set_window_owner(self.hwnd);
+        crate::set_window_owner(self.win.hwnd);
         let w = match TermWindow::new() {
             Ok(w) => w,
             Err(e) => {
                 log::warn!("the terminal window: {e}");
-                self.term.dock.detached_closed();
+                self.win.term.dock.detached_closed();
                 return;
             }
         };
-        let (lw, lh) = self.term.dock.detached;
+        let (lw, lh) = self.win.term.dock.detached;
         w.window()
             .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(lw, lh)));
-        wire_term_window(&w);
+        wire_term_window(&w, self.win_id);
         if let Err(e) = w.show() {
             log::warn!("the terminal window could not show: {e}");
-            self.term.dock.detached_closed();
+            self.win.term.dock.detached_closed();
             return;
         }
-        self.term.window = Some(w);
-        self.term.window_styled = false;
+        self.win.term.window = Some(w);
+        self.win.term.window_styled = false;
         self.style_term_window();
     }
 
     /// The detached window's styles, once its native window exists (winit makes it a moment after `show`, so the
     /// tick tries again until it is there): under the e2e parked off-screen and unfocusable, else dark.
     fn style_term_window(&mut self) {
-        if self.term.window_styled {
+        if self.win.term.window_styled {
             return;
         }
         let Some(hwnd) = self
+            .win
             .term
             .window
             .as_ref()
@@ -685,16 +701,16 @@ impl Ctl {
         }
         // The app icon, as the main window has (its title bar and Alt+Tab).
         fb_win::window_icon::set(hwnd);
-        self.term.window_styled = true;
-        self.term.state_owed = self.hook.is_some();
+        self.win.term.window_styled = true;
+        self.win.term.state_owed = self.hook.is_some();
     }
 
     /// The terminal takes the keys (the docked panel's body, or the detached window's).
     pub(crate) fn focus_terminal(&mut self) {
-        if !self.term.dock.open {
+        if !self.win.term.dock.open {
             return;
         }
-        if let Some(w) = self.term.window.as_ref() {
+        if let Some(w) = self.win.term.window.as_ref() {
             if self.real_focus
                 && let Some(h) = hwnd_of_window(w.window())
             {
@@ -706,11 +722,13 @@ impl Ctl {
             w.invoke_focus_term();
             return;
         }
-        if let Some(app) = self.app.upgrade() {
+        if let Some(app) = self.win.app.upgrade() {
             if self.real_focus {
                 // SAFETY: SetFocus on our own live window, from its own thread.
                 unsafe {
-                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.hwnd as *mut _);
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
+                        self.win.hwnd as *mut _,
+                    );
                 }
             }
             app.invoke_focus_term();
@@ -730,12 +748,13 @@ impl Ctl {
     /// A tab's screen changed (its reader thread, or the window's own marks): painted at once when the last tick
     /// is a frame old or more, else by the fast timer, so a flood of output still paints once a frame at most.
     pub(crate) fn term_wake(&mut self) {
-        if self.term.timer.is_none() {
+        if self.win.term.timer.is_none() {
             return;
         }
         let now = Instant::now();
-        self.term.busy_until = Some(now + BUSY_FOR);
+        self.win.term.busy_until = Some(now + BUSY_FOR);
         if self
+            .win
             .term
             .ticked
             .is_none_or(|t| now.saturating_duration_since(t) >= TICK)
@@ -747,52 +766,53 @@ impl Ctl {
     }
 
     fn term_tick_inner(&mut self) {
+        let win = self.win_id;
         let now = Instant::now();
-        self.term.ticked = Some(now);
+        self.win.term.ticked = Some(now);
         self.style_term_window();
-        if self.term.settings_due.is_some_and(|t| now >= t) {
+        if self.win.term.settings_due.is_some_and(|t| now >= t) {
             self.save_settings();
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        let Some(panel) = self.term.panel.as_mut() else {
+        let Some(panel) = self.win.term.panel.as_mut() else {
             return;
         };
         let mut changed = panel.drop_ended();
         // The quick message bar's agents with no hooks: found once up, forgotten once ended.
-        if panel.watch_agents(&self.picker.prefs.custom, now) {
+        if panel.watch_agents(&self.win.picker.prefs.custom, now) {
             changed = true;
             // An open bar shows what runs now: its icon and its restart line (at the next turn of the loop: the panel
             // is borrowed).
-            if self.qwin.shown {
-                slint::Timer::single_shot(std::time::Duration::ZERO, || {
-                    with_ctl(Ctl::sync_picker);
+            if self.win.qwin.shown {
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    with_win(win, Ctl::sync_picker);
                 });
             }
         }
         if changed && panel.tabs.is_empty() {
             // The session ended with its shell: no turn of it runs any more, and no menu of it waits.
             self.helper.turn_on = false;
-            self.quick.session_ended();
+            self.win.quick.session_ended();
             // A send dot that waits for that session fades (at the next turn of the loop: the panel is borrowed).
-            slint::Timer::single_shot(std::time::Duration::ZERO, || {
-                with_ctl(Ctl::quick_dot_turn_over);
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                with_win(win, Ctl::quick_dot_turn_over);
             });
         }
         // A tab waiting for its tool (PR 30): its cover goes once the tool drew (looked at hidden too, at the slow rate).
         if panel.any_loading() && panel.loading_tick(now) {
             changed = true;
         }
-        if panel.tabs.is_empty() && self.term.dock.open {
+        if panel.tabs.is_empty() && self.win.term.dock.open {
             // The last shell was ended (`exit`): the panel hides; the next open starts a new one.
-            self.term.dock.open = false;
+            self.win.term.dock.open = false;
             self.place_terminal();
             self.apply(vec![crate::shell::UiAct::FocusPage]);
             return;
         }
-        let detached = self.term.window.is_some();
-        let (w, h, scale, focused) = match self.term.window.as_ref() {
+        let detached = self.win.term.window.is_some();
+        let (w, h, scale, focused) = match self.win.term.window.as_ref() {
             Some(win) => (
                 win.get_body_w(),
                 win.get_body_h(),
@@ -806,13 +826,13 @@ impl Ctl {
                 app.get_term_focused(),
             ),
         };
-        let showing = self.term.dock.open;
+        let showing = self.win.term.dock.open;
         // Nothing paints a hidden panel, so under the e2e its tab's change (a hidden session's output, the quick
         // message's send) is looked for here: the state the runner reads follows it.
         if !showing && self.hook.is_some() {
             let key = panel.state_key();
-            if self.term.hidden_key != key {
-                self.term.hidden_key = key;
+            if self.win.term.hidden_key != key {
+                self.win.term.hidden_key = key;
                 changed = true;
             }
         }
@@ -821,19 +841,19 @@ impl Ctl {
         }
         // While the sidebar slides (PR 11) a docked grid keeps its size: it fits once, at the slide's end (Flare's
         // fit hold), not at every frame.
-        let hold = !detached && self.slide.running();
+        let hold = !detached && self.win.slide.running();
         if showing && w > 0 && h > 0 {
             panel.set_scale(scale);
             if !hold {
                 panel.set_body(u32::try_from(w).unwrap_or(0), u32::try_from(h).unwrap_or(0));
             }
-            let force = self.term.painted_detached != Some(detached);
+            let force = self.win.term.painted_detached != Some(detached);
             if let Some(img) = panel.frame(focused || self.e2e, force) {
-                match self.term.window.as_ref() {
+                match self.win.term.window.as_ref() {
                     Some(win) => win.set_frame(img),
                     None => app.set_term_frame(img),
                 }
-                self.term.painted_detached = Some(detached);
+                self.win.term.painted_detached = Some(detached);
                 changed = true;
             }
         }
@@ -841,7 +861,7 @@ impl Ctl {
             self.term_rows();
         }
         if changed {
-            self.term.busy_until = Some(now + BUSY_FOR);
+            self.win.term.busy_until = Some(now + BUSY_FOR);
         }
         self.term_state_due(changed, now);
         self.set_tick_rate();
@@ -849,10 +869,10 @@ impl Ctl {
 
     /// The status line and the find readout, from the panel.
     fn term_rows(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        let Some(panel) = self.term.panel.as_ref() else {
+        let Some(panel) = self.win.term.panel.as_ref() else {
             return;
         };
         let status = match panel.active_tab() {
@@ -867,7 +887,7 @@ impl Ctl {
         let find_open = panel.find_open;
         let owned = panel.mouse_owned();
         let loading = panel.loading_label();
-        match self.term.window.as_ref() {
+        match self.win.term.window.as_ref() {
             Some(win) => {
                 win.set_mouse_owned(owned);
                 win.set_loading(loading.into());
@@ -889,22 +909,24 @@ impl Ctl {
     /// lost: it is written on a later tick.
     fn term_state_due(&mut self, changed: bool, now: Instant) {
         if changed && self.hook.is_some() {
-            self.term.state_owed = true;
+            self.win.term.state_owed = true;
         }
-        if self.term.state_owed
+        if self.win.term.state_owed
             && self
+                .win
                 .term
                 .last_state
                 .is_none_or(|t| t.elapsed() >= STATE_GAP)
         {
-            self.term.state_owed = false;
-            self.term.last_state = Some(now);
+            self.win.term.state_owed = false;
+            self.win.term.last_state = Some(now);
             self.write_state();
         }
     }
 
     /// A key on the panel's body. True when the panel took it.
     pub(crate) fn term_key(&mut self, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+        let win = self.win_id;
         // The terminal's key (Ctrl+` unless the settings page set another) hides the panel from inside it too.
         if is_terminal_key(text, ctrl, shift, alt) {
             self.toggle_terminal();
@@ -921,33 +943,37 @@ impl Ctl {
             self.apply(acts);
             return true;
         }
-        let Some(panel) = self.term.panel.as_mut() else {
+        let Some(panel) = self.win.term.panel.as_mut() else {
             return false;
         };
         let was_find = panel.find_open;
         let taken = panel.key(text, ctrl, shift, alt);
         if taken {
             // A key opens the caret hold's window: its echo holds the caret on the line being typed.
-            self.term.caret.follower.on_key(crate::term_caret::now_ms());
+            self.win
+                .term
+                .caret
+                .follower
+                .on_key(crate::term_caret::now_ms());
             if text == "\u{1b}" && !ctrl && !shift && !alt {
                 // Escape closes the AI's menu or stops its turn (no stop hook comes then): the quick bar sends again.
-                self.quick.escaped();
+                self.win.quick.escaped();
                 // Nor is a send after it "Queued" behind a turn that no longer runs.
                 self.helper.turn_on = false;
                 // A send dot that waits for that turn fades (at the next turn of the loop: the panel is borrowed).
-                slint::Timer::single_shot(std::time::Duration::ZERO, || {
-                    crate::with_ctl(Ctl::quick_dot_turn_over);
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    crate::with_win(win, Ctl::quick_dot_turn_over);
                 });
             }
         }
         if panel.find_open && !was_find {
-            match self.term.window.as_ref() {
+            match self.win.term.window.as_ref() {
                 Some(w) => {
                     w.set_find_open(true);
                     w.invoke_focus_find();
                 }
                 None => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         app.set_term_find_open(true);
                         app.invoke_focus_term_find();
                     }
@@ -972,7 +998,7 @@ impl Ctl {
         // (another button's release ended the grab, then the left one came up outside the body). The press ends.
         if kind == PointerKind::Move
             && mods & 8 != 0
-            && let Some(panel) = self.term.panel.as_mut()
+            && let Some(panel) = self.win.term.panel.as_mut()
             && panel.mouse_holds(MouseButton::Left)
         {
             panel.pointer(
@@ -999,7 +1025,7 @@ impl Ctl {
             // page's WebView2 child.
             self.focus_terminal();
         }
-        let Some(panel) = self.term.panel.as_mut() else {
+        let Some(panel) = self.win.term.panel.as_mut() else {
             return;
         };
         // A Ctrl+click on a web address opens it as a browser tab.
@@ -1011,14 +1037,14 @@ impl Ctl {
 
     /// The wheel on the panel's body: `dy` logical pixels (up positive) at (x, y) device pixels, `mods` as above.
     pub(crate) fn term_wheel(&mut self, dy: f32, x: f32, y: f32, mods: i32) {
-        if let Some(panel) = self.term.panel.as_mut() {
+        if let Some(panel) = self.win.term.panel.as_mut() {
             panel.wheel(dy, f64::from(x), f64::from(y), mods & 1 != 0);
         }
     }
 
     pub(crate) fn term_new_tab(&mut self) {
-        let start = self.term.prefs.start_cmd();
-        if let Some(panel) = self.term.panel.as_mut()
+        let start = self.win.term.prefs.start_cmd();
+        if let Some(panel) = self.win.term.panel.as_mut()
             && let Err(e) = panel.new_tab(start)
         {
             log::warn!("the terminal: {e}");
@@ -1026,27 +1052,27 @@ impl Ctl {
     }
 
     pub(crate) fn term_close_tab(&mut self, index: usize) {
-        if let Some(panel) = self.term.panel.as_mut() {
+        if let Some(panel) = self.win.term.panel.as_mut() {
             panel.close_tab(index);
         }
     }
 
     pub(crate) fn term_pick_tab(&mut self, index: usize) {
-        if let Some(panel) = self.term.panel.as_mut() {
+        if let Some(panel) = self.win.term.panel.as_mut() {
             panel.pick(index);
         }
         self.focus_terminal();
     }
 
     pub(crate) fn term_find(&mut self, text: &str, step: Option<bool>) {
-        if let Some(panel) = self.term.panel.as_mut() {
+        if let Some(panel) = self.win.term.panel.as_mut() {
             panel.find_open = true;
             panel.find(text, step);
         }
     }
 
     pub(crate) fn term_find_close(&mut self) {
-        if let Some(panel) = self.term.panel.as_mut() {
+        if let Some(panel) = self.win.term.panel.as_mut() {
             panel.find_close();
         }
     }
@@ -1055,14 +1081,14 @@ impl Ctl {
     pub(crate) fn close_terminal(&mut self) {
         // The quick message bar's custom agent, if its last edit waits to be written.
         self.flush_custom_agent();
-        if self.term.custom_unsaved {
+        if self.win.term.custom_unsaved {
             self.save_term_prefs(|_, _| {});
         }
-        if self.term.settings_due.is_some() || self.term.window.is_some() {
+        if self.win.term.settings_due.is_some() || self.win.term.window.is_some() {
             self.save_settings();
         }
-        self.term.timer = None;
-        if let Some(mut p) = self.term.panel.take() {
+        self.win.term.timer = None;
+        if let Some(mut p) = self.win.term.panel.take() {
             let t = Instant::now();
             let ended = p.close_within(TERM_CLOSE_WITHIN);
             log::info!(
@@ -1071,11 +1097,11 @@ impl Ctl {
                 t.elapsed()
             );
         }
-        if let Some(w) = self.term.window.take() {
+        if let Some(w) = self.win.term.window.take() {
             let _ = w.hide();
         }
         // The caret goes (not synced: with the detached window gone a sync would make one in the main window).
-        let c = &mut self.term.caret;
+        let c = &mut self.win.term.caret;
         if let Some(old) = c.hwnd.take() {
             fb_win::system_caret::apply(old, &c.plan.focus(false));
         }
@@ -1097,12 +1123,12 @@ impl Ctl {
         let want = self.caret_want();
         // The e2e state is written again when the caret moved or went (a focus change prints nothing).
         if self.hook.is_some()
-            && want.map(|w| (w.0, w.1)) != self.term.caret.hwnd.zip(self.term.caret.last)
+            && want.map(|w| (w.0, w.1)) != self.win.term.caret.hwnd.zip(self.win.term.caret.last)
         {
-            self.term.state_owed = true;
+            self.win.term.state_owed = true;
         }
-        self.term.caret.last = want.map(|w| w.1);
-        let c = &mut self.term.caret;
+        self.win.term.caret.last = want.map(|w| w.1);
+        let c = &mut self.win.term.caret;
         if let Some(old) = c.hwnd
             && want.map(|w| w.0) != Some(old)
         {
@@ -1165,7 +1191,7 @@ impl Ctl {
     /// cursor stops every tick, shown or not.
     fn caret_want(&mut self) -> Option<(isize, (i32, i32, i32))> {
         use crate::term_caret::{body_origin, caret_rect, hold_stops, now_ms, view_row};
-        let term = &mut self.term;
+        let term = &mut self.win.term;
         let panel = term.panel.as_ref()?;
         let tab = panel.active_tab()?;
         let stops = tab.take_cursor_stops();
@@ -1204,9 +1230,9 @@ impl Ctl {
                 w.window().scale_factor(),
             ),
             None => {
-                let app = self.app.upgrade()?;
+                let app = self.win.app.upgrade()?;
                 (
-                    self.hwnd,
+                    self.win.hwnd,
                     app.get_term_focused(),
                     (app.get_term_body_x(), app.get_term_body_y()),
                     app.window().scale_factor(),
@@ -1231,8 +1257,9 @@ impl Ctl {
     /// The e2e's view of the caret: the window it is in, the cell and its place, and the cursor as the emulator
     /// has it (view row, column, shown).
     fn caret_json(&self) -> serde_json::Value {
-        let c = &self.term.caret;
+        let c = &self.win.term.caret;
         let cursor = self
+            .win
             .term
             .panel
             .as_ref()
@@ -1263,14 +1290,14 @@ impl Ctl {
     /// The window that shows the panel now (the detached one, else the main one), and the close button's centre in
     /// its logical pixels.
     fn close_button_at(&self) -> Option<(PanelWindow, slint::LogicalPosition)> {
-        if let Some(w) = self.term.window.as_ref() {
+        if let Some(w) = self.win.term.window.as_ref() {
             let p = slint::LogicalPosition::new(
                 w.get_close_x() + w.get_close_w() / 2.0,
                 w.get_close_y() + w.get_close_h() / 2.0,
             );
             return Some((PanelWindow::Detached(w.as_weak()), p));
         }
-        let app = self.app.upgrade()?;
+        let app = self.win.app.upgrade()?;
         let p = slint::LogicalPosition::new(
             app.get_term_close_x() + app.get_term_close_w() / 2.0,
             app.get_term_close_y() + app.get_term_close_h() / 2.0,
@@ -1280,11 +1307,11 @@ impl Ctl {
 
     /// The window that shows the panel now and the body's corner in its logical pixels.
     fn body_at(&self) -> Option<(PanelWindow, slint::LogicalPosition)> {
-        if let Some(w) = self.term.window.as_ref() {
+        if let Some(w) = self.win.term.window.as_ref() {
             let p = slint::LogicalPosition::new(w.get_body_x(), w.get_body_y());
             return Some((PanelWindow::Detached(w.as_weak()), p));
         }
-        let app = self.app.upgrade()?;
+        let app = self.win.app.upgrade()?;
         let p = slint::LogicalPosition::new(app.get_term_body_x(), app.get_term_body_y());
         Some((PanelWindow::Main(app.as_weak()), p))
     }
@@ -1293,6 +1320,7 @@ impl Ctl {
     /// TouchArea and its kind, button and modifier wiring run (`term.slint`). (x, y) are device pixels from the
     /// body's corner.
     pub(crate) fn term_body_events(&mut self, events: Vec<crate::e2e::BodyEv>) {
+        let id = self.win_id;
         use crate::e2e::BodyEv;
         let Some((win, origin)) = self.body_at() else {
             return;
@@ -1336,7 +1364,7 @@ impl Ctl {
                 w.request_redraw();
             });
             // The state shows the reports (nothing else writes it after events that came from no command).
-            with_ctl(|c| c.write_state());
+            with_win(id, |c| c.write_state());
         });
     }
 
@@ -1365,6 +1393,7 @@ impl Ctl {
 
     /// The e2e: the pointer comes onto the close button (`on`), so its tooltip shows, or leaves the window.
     pub(crate) fn term_close_hover(&mut self, on: bool) {
+        let id = self.win_id;
         let Some((win, position)) = self.close_button_at() else {
             return;
         };
@@ -1378,14 +1407,14 @@ impl Ctl {
                 w.request_redraw();
             });
             // The state shows the hover (the detached window's bubble changes nothing else that writes it).
-            with_ctl(|c| c.write_state());
+            with_win(id, |c| c.write_state());
         });
     }
 
     /// The close button's box and the header's right end (logical pixels) in the window that shows the panel, and
     /// its tooltip there (the detached window's own bubble, or the main window's).
     fn close_json(&self, app: &AppWindow) -> serde_json::Value {
-        match self.term.window.as_ref() {
+        match self.win.term.window.as_ref() {
             Some(w) => serde_json::json!({
                 "box": [w.get_close_x(), w.get_close_y(), w.get_close_w(), w.get_close_h()],
                 "header_right": w.get_header_right(),
@@ -1406,7 +1435,7 @@ impl Ctl {
 
     /// The e2e's view of the terminal: the dock, the panel's box, the detached window's park check, the tabs.
     pub(crate) fn term_json(&self, app: &AppWindow) -> serde_json::Value {
-        let window = self.term.window.as_ref().map(|w| {
+        let window = self.win.term.window.as_ref().map(|w| {
             let hwnd = hwnd_of_window(w.window()).unwrap_or(0);
             let r = fb_win::window_park::report(hwnd);
             // SAFETY: GetWindow takes a plain handle and only reads; a stale handle gives null.
@@ -1424,7 +1453,7 @@ impl Ctl {
                 "problems": r.problems(),
                 "body": [w.get_body_w(), w.get_body_h()],
                 "focused": w.get_term_focused(),
-                "styled": self.term.window_styled,
+                "styled": self.win.term.window_styled,
                 // The dock button and its list (PR 28), logical pixels of this window; the list is 0 wide while closed.
                 "dock": [w.get_dock_x(), w.get_dock_y(), w.get_dock_w(), w.get_dock_h()],
                 "menu": [w.get_menu_x(), w.get_menu_y(), w.get_menu_w(), w.get_menu_h()],
@@ -1433,31 +1462,31 @@ impl Ctl {
             })
         });
         serde_json::json!({
-            "made": self.term.panel.is_some(),
+            "made": self.win.term.panel.is_some(),
             // Made at launch in the background (PR 30), and the loading cover's text as the window shows it.
-            "prestarted": self.term.prestarted,
-            "cover": match self.term.window.as_ref() {
+            "prestarted": self.win.term.prestarted,
+            "cover": match self.win.term.window.as_ref() {
                 Some(w) => w.get_loading().to_string(),
                 None => app.get_term_loading().to_string(),
             },
             "helper": self.helper.json(),
-            "open": self.term.dock.open,
-            "place": self.term.dock.place.word(),
+            "open": self.win.term.dock.open,
+            "place": self.win.term.dock.place.word(),
             "docked": app.get_term_docked(),
             "panel_rect": [app.get_panel_x(), app.get_panel_y(), app.get_panel_w(), app.get_panel_h()],
             "focused": app.get_term_focused(),
             "sizes": {
-                "right": self.term.dock.right,
-                "bottom": self.term.dock.bottom,
-                "left": self.term.dock.left,
+                "right": self.win.term.dock.right,
+                "bottom": self.win.term.dock.bottom,
+                "left": self.win.term.dock.left,
             },
             "window": window,
             "close": self.close_json(app),
             // The panel timer's period in ms (16 while it shows, 500 while hidden and idle), none before the first open.
-            "tick_ms": self.term.timer.as_ref().map(|t| t.interval().as_millis()),
+            "tick_ms": self.win.term.timer.as_ref().map(|t| t.interval().as_millis()),
             // Which ConPTY this process has loaded (none before the first open).
             "conpty": fb_term::conpty::loaded_module_path().map(|p| p.to_string_lossy().into_owned()),
-            "panel": self.term.panel.as_ref().map(Panel::state_json),
+            "panel": self.win.term.panel.as_ref().map(Panel::state_json),
             // The hidden system caret magnifiers follow (PR 27).
             "caret": self.caret_json(),
         })
@@ -1488,26 +1517,26 @@ impl PanelWindow {
 }
 
 /// The docked panel's callbacks.
-pub fn wire_term(app: &AppWindow) {
-    app.on_content_moved(|| with_ctl(Ctl::layout_terminal));
-    app.on_terminal_clicked(|| {
-        with_ctl(|c| {
+pub fn wire_term(app: &AppWindow, win: WinId) {
+    app.on_content_moved(move || with_win(win, Ctl::layout_terminal));
+    app.on_terminal_clicked(move || {
+        with_win(win, |c| {
             c.hide_tip();
             c.toggle_terminal();
         })
     });
-    app.on_split_press(|x, y| with_ctl(move |c| c.split_press(x, y)));
-    app.on_split_drag(|x, y| with_ctl(move |c| c.split_drag(x, y)));
-    app.on_term_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
-    app.on_term_dock(|i| with_ctl(move |c| c.term_dock(i)));
-    app.on_term_menu_shown(|_| with_ctl(|c| c.write_state()));
-    app.on_term_hide(|| with_ctl(Ctl::toggle_terminal));
-    app.on_term_pointer(|k, b, x, y, m| with_ctl(move |c| c.term_pointer(k, b, x, y, m)));
-    app.on_term_wheel(|d, x, y, m| with_ctl(move |c| c.term_wheel(d, x, y, m)));
+    app.on_split_press(move |x, y| with_win(win, move |c| c.split_press(x, y)));
+    app.on_split_drag(move |x, y| with_win(win, move |c| c.split_drag(x, y)));
+    app.on_term_key(move |text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt, win));
+    app.on_term_dock(move |i| with_win(win, move |c| c.term_dock(i)));
+    app.on_term_menu_shown(move |_| with_win(win, |c| c.write_state()));
+    app.on_term_hide(move || with_win(win, Ctl::toggle_terminal));
+    app.on_term_pointer(move |k, b, x, y, m| with_win(win, move |c| c.term_pointer(k, b, x, y, m)));
+    app.on_term_wheel(move |d, x, y, m| with_win(win, move |c| c.term_wheel(d, x, y, m)));
     app.on_term_body_resized(|| {});
-    app.on_term_find_edited(|t| {
+    app.on_term_find_edited(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| c.term_find(&t, None))
+        with_win(win, move |c| c.term_find(&t, None))
     });
     app.on_term_find_step({
         let weak = app.as_weak();
@@ -1516,37 +1545,42 @@ pub fn wire_term(app: &AppWindow) {
                 .upgrade()
                 .map(|a| a.get_term_find_query().to_string())
                 .unwrap_or_default();
-            with_ctl(move |c| c.term_find(&q, Some(fwd)))
+            with_win(win, move |c| c.term_find(&q, Some(fwd)))
         }
     });
-    app.on_term_find_close(|| with_ctl(Ctl::term_find_close));
+    app.on_term_find_close(move || with_win(win, Ctl::term_find_close));
 }
 
 /// A key on a panel: answered at once (Slint asks whether it was taken), so the controller is borrowed here.
 /// While it is busy (an e2e command dispatching keys through the window) the key waits in [`PENDING`] behind it,
 /// in order, and counts as taken: every key on the terminal's body is the terminal's.
-fn term_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+fn term_key(text: &str, ctrl: bool, shift: bool, alt: bool, win: WinId) -> bool {
     // The terminal's key; Ctrl+` by its physical key (read now, while it is down): on a layout whose key left of 1
     // types another character it still hides the panel, as it opens it from the page.
     if is_terminal_key(text, ctrl, shift, alt) {
-        with_ctl(Ctl::toggle_terminal);
+        with_win(win, Ctl::toggle_terminal);
         return true;
     }
     let ctl = crate::CTL.with(|c| c.borrow().clone());
     let Some(ctl) = ctl else { return false };
     match ctl.try_borrow_mut() {
         Ok(mut c) => {
+            if !c.select(win) {
+                return false;
+            }
             c.drain_keys();
             c.term_key(text, ctrl, shift, alt)
         }
         Err(_) => {
             let first = PENDING.with(|q| {
                 let mut q = q.borrow_mut();
-                q.push_back((text.to_string(), ctrl, shift, alt));
-                q.len() == 1
+                // The first of its window's: that one asks for the drain.
+                let first = !q.iter().any(|k| k.0 == win);
+                q.push_back((win, text.to_string(), ctrl, shift, alt));
+                first
             });
             if first {
-                with_ctl(Ctl::drain_keys);
+                with_win(win, Ctl::drain_keys);
             }
             true
         }
@@ -1560,8 +1594,8 @@ fn is_terminal_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     })
 }
 
-/// A pending key: its text and Ctrl, Shift, Alt.
-type PendingKey = (String, bool, bool, bool);
+/// A pending key: its window, text and Ctrl, Shift, Alt.
+type PendingKey = (WinId, String, bool, bool, bool);
 
 thread_local! {
     /// Keys that came while the controller was busy, in the order they came.
@@ -1572,24 +1606,29 @@ thread_local! {
 impl Ctl {
     /// The keys that waited, in order.
     fn drain_keys(&mut self) {
-        while let Some((text, ctrl, shift, alt)) = PENDING.with(|q| q.borrow_mut().pop_front()) {
+        let win = self.win_id;
+        while let Some((_, text, ctrl, shift, alt)) = PENDING.with(|q| {
+            let mut q = q.borrow_mut();
+            let at = q.iter().position(|k| k.0 == win)?;
+            q.remove(at)
+        }) {
             self.term_key(&text, ctrl, shift, alt);
         }
     }
 }
 
 /// The detached window's callbacks: the same as the docked panel's, and its own close.
-fn wire_term_window(w: &TermWindow) {
-    w.on_key(|text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt));
-    w.on_dock(|i| with_ctl(move |c| c.term_dock(i)));
-    w.on_menu_shown(|_| with_ctl(|c| c.write_state()));
-    w.on_hide_panel(|| with_ctl(Ctl::toggle_terminal));
-    w.on_pointer(|k, b, x, y, m| with_ctl(move |c| c.term_pointer(k, b, x, y, m)));
-    w.on_wheel(|d, x, y, m| with_ctl(move |c| c.term_wheel(d, x, y, m)));
+fn wire_term_window(w: &TermWindow, win: WinId) {
+    w.on_key(move |text, ctrl, shift, alt| term_key(text.as_str(), ctrl, shift, alt, win));
+    w.on_dock(move |i| with_win(win, move |c| c.term_dock(i)));
+    w.on_menu_shown(move |_| with_win(win, |c| c.write_state()));
+    w.on_hide_panel(move || with_win(win, Ctl::toggle_terminal));
+    w.on_pointer(move |k, b, x, y, m| with_win(win, move |c| c.term_pointer(k, b, x, y, m)));
+    w.on_wheel(move |d, x, y, m| with_win(win, move |c| c.term_wheel(d, x, y, m)));
     w.on_body_resized(|| {});
-    w.on_find_edited(|t| {
+    w.on_find_edited(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| c.term_find(&t, None))
+        with_win(win, move |c| c.term_find(&t, None))
     });
     w.on_find_step({
         let weak = w.as_weak();
@@ -1598,12 +1637,12 @@ fn wire_term_window(w: &TermWindow) {
                 .upgrade()
                 .map(|w| w.get_find_query().to_string())
                 .unwrap_or_default();
-            with_ctl(move |c| c.term_find(&q, Some(fwd)))
+            with_win(win, move |c| c.term_find(&q, Some(fwd)))
         }
     });
-    w.on_find_close(|| with_ctl(Ctl::term_find_close));
-    w.window().on_close_requested(|| {
-        with_ctl(Ctl::term_window_closed);
+    w.on_find_close(move || with_win(win, Ctl::term_find_close));
+    w.window().on_close_requested(move || {
+        with_win(win, Ctl::term_window_closed);
         slint::CloseRequestResponse::HideWindow
     });
 }

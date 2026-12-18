@@ -36,9 +36,9 @@ impl Shell {
     pub(super) fn set_shown(&mut self, id: &str, on: bool) {
         let on = self.newtab_gate(id, on);
         if on {
-            self.shown.insert(id.to_string());
+            self.win.shown.insert(id.to_string());
         } else {
-            self.shown.remove(id);
+            self.win.shown.remove(id);
         }
         self.web.set_visible(id, on);
         self.log_shown(id, on);
@@ -63,17 +63,17 @@ impl Shell {
     /// tooltip is not one (PR 23): it shows in a small window of its own above the page's view
     /// (`tip_window.rs`), so the page stays live under it.
     pub(super) fn overlay_open(&self) -> bool {
-        self.other_overlay_open() || self.bubble.is_some()
+        self.other_overlay_open() || self.win.bubble.is_some()
     }
 
     /// The overlays open now, by name (the popup log says which one closed a popup).
     pub(super) fn overlay_names(&self) -> Vec<&'static str> {
         [
-            (self.omni != Omni::Closed, "centered bar"),
+            (self.win.omni != Omni::Closed, "centered bar"),
             (self.quick_covers(), "quick message bar"),
             (self.lib.suggesting(), "suggestions"),
             (self.exts.dialog_open(), "dialog"),
-            (self.bubble.is_some(), "bubble"),
+            (self.win.bubble.is_some(), "bubble"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -86,15 +86,15 @@ impl Shell {
         // it shows is its own, not the toolbar field's. The menus are too (`menu_window.rs`): the page stays live
         // and keeps moving under them.
         self.quick_covers()
-            || (self.lib.suggesting() && self.omni == Omni::Closed)
+            || (self.lib.suggesting() && self.win.omni == Omni::Closed)
             || self.exts.dialog_open()
     }
 
     /// A menu opened: a toolbar popup gives way to it (one thing over the page at a time).
     pub(super) fn menu_opens(&mut self) {
         // The added bubble gives way too (it covers the page with its still).
-        self.bubble = None;
-        if self.ext_popup.is_some() {
+        self.win.bubble = None;
+        if self.win.ext_popup.is_some() {
             self.close_ext_popup("a menu opened");
         }
     }
@@ -103,8 +103,8 @@ impl Shell {
     pub(super) fn follow_overlay(&mut self, now: Instant) {
         // Another overlay ends the added bubble: the bubble's catch of clicks on the page area must never sit over
         // the extensions page, a menu or the dialog.
-        if self.bubble.is_some() && self.other_overlay_open() {
-            self.bubble = None;
+        if self.win.bubble.is_some() && self.other_overlay_open() {
+            self.win.bubble = None;
         }
         let Some(active) = self.active().map(str::to_string) else {
             return;
@@ -114,15 +114,15 @@ impl Shell {
         if self.web_panes().is_empty()
             && (self.app_page_of(&active).is_some() || self.newtab_covers(&active))
         {
-            self.air.phase = Phase::Live;
-            self.air.still = None;
-            self.air.asked = None;
-            self.air.drawn = None;
+            self.win.air.phase = Phase::Live;
+            self.win.air.still = None;
+            self.win.air.asked = None;
+            self.win.air.drawn = None;
             return;
         }
         let want = if self.overlay_open() {
             // A popup is a view of its own above the page: it would stay over the Slint overlay.
-            if self.ext_popup.is_some() {
+            if self.win.ext_popup.is_some() {
                 let why = format!("an overlay opened ({})", self.overlay_names().join(", "));
                 self.close_ext_popup(&why);
             }
@@ -130,9 +130,9 @@ impl Shell {
         } else {
             WebShow::Live
         };
-        self.air.token += 1;
-        let (phase, acts) = step(self.air.phase, want, self.air.token);
-        self.air.phase = phase;
+        self.win.air.token += 1;
+        let (phase, acts) = step(self.win.air.phase, want, self.win.air.token);
+        self.win.air.phase = phase;
         self.apply_air(&acts, now);
     }
 
@@ -145,20 +145,20 @@ impl Shell {
                 Act::Show => panes.iter().for_each(|t| self.set_shown(t, true)),
                 Act::Hide => panes.iter().for_each(|t| self.set_shown(t, false)),
                 Act::Capture(t) => {
-                    self.air.asked = Some(now);
-                    self.air.last_ask = Some((*t, now));
-                    self.air.late = false;
-                    self.air.parts.clear();
+                    self.win.air.asked = Some(now);
+                    self.win.air.last_ask = Some((*t, now));
+                    self.win.air.late = false;
+                    self.win.air.parts.clear();
                     for tab in &panes {
                         self.web.capture_still(tab, *t);
                     }
-                    self.air.asked_tabs = panes;
+                    self.win.air.asked_tabs = panes;
                 }
                 Act::DropStill => {
-                    self.air.still = None;
-                    self.air.asked = None;
-                    self.air.drawn = None;
-                    self.air.parts.clear();
+                    self.win.air.still = None;
+                    self.win.air.asked = None;
+                    self.win.air.drawn = None;
+                    self.win.air.parts.clear();
                 }
             }
         }
@@ -175,14 +175,14 @@ impl Shell {
     /// How long the still `token` took (ms since its ask), for the log and the e2e (PR 23): Max's 4K screen gave up
     /// on every still at the old 250 ms time-out, and nothing said how long they took.
     fn log_still_time(&mut self, token: u64, bytes: Option<usize>) {
-        let Some((t, at)) = self.air.last_ask else {
+        let Some((t, at)) = self.win.air.last_ask else {
             return;
         };
         if t != token {
             return;
         }
         let ms = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let b = self.bounds;
+        let b = self.win.bounds;
         match bytes {
             Some(n) if ms >= CAPTURE_LATE_MS => log::info!(
                 "the page's still came after {ms} ms ({} x {} px, {} KiB)",
@@ -193,29 +193,29 @@ impl Shell {
             Some(n) => log::debug!("the page's still came after {ms} ms ({} KiB)", n / 1024),
             None => log::info!("the engine gave no still after {ms} ms"),
         }
-        if self.air.times.len() >= STILL_TIMES_KEPT {
-            self.air.times.remove(0);
+        if self.win.air.times.len() >= STILL_TIMES_KEPT {
+            self.win.air.times.remove(0);
         }
-        self.air.times.push((ms, bytes));
+        self.win.air.times.push((ms, bytes));
     }
 
     /// The token of the last still asked for (None before the first): the e2e checks that a tooltip asks for none.
     pub fn last_still_ask(&self) -> Option<u64> {
-        self.air.last_ask.map(|a| a.0)
+        self.win.air.last_ask.map(|a| a.0)
     }
 
     /// The e2e's late still (PR 23): each still the engine gives is held back `ms` before the shell takes it, as on
     /// a screen where the capture is slow (0: as it comes).
     pub fn hold_stills(&mut self, ms: u64) {
-        self.air.hold = (ms > 0).then(|| Duration::from_millis(ms));
+        self.win.air.hold = (ms > 0).then(|| Duration::from_millis(ms));
     }
 
     /// The held stills whose time came go on (see [`Shell::hold_stills`]). True when one did.
     pub(super) fn release_stills(&mut self, now: Instant) -> bool {
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.air.held)
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.win.air.held)
             .into_iter()
             .partition(|h| h.0 <= now);
-        self.air.held = kept;
+        self.win.air.held = kept;
         let any = !due.is_empty();
         for (_, tab, token, png) in due {
             self.still_arrived(&tab, token, png);
@@ -225,21 +225,22 @@ impl Shell {
 
     /// The last stills' times: (ms from the ask, bytes or None when the engine gave none), oldest first.
     pub fn still_times(&self) -> &[(u64, Option<usize>)] {
-        &self.air.times
+        &self.win.air.times
     }
 
     pub(super) fn take_still(&mut self, tab: &str, token: u64, png: Option<Vec<u8>>) {
         if !self.is_visible(tab) {
             return;
         }
-        if self.air.phase == Phase::Capturing(token) {
-            self.air.parts.insert(tab.to_string(), png);
+        if self.win.air.phase == Phase::Capturing(token) {
+            self.win.air.parts.insert(tab.to_string(), png);
         }
         let waiting = self
+            .win
             .air
             .asked_tabs
             .iter()
-            .any(|t| self.is_visible(t) && !self.air.parts.contains_key(t));
+            .any(|t| self.is_visible(t) && !self.win.air.parts.contains_key(t));
         if !waiting {
             self.finish_still(token);
         }
@@ -252,18 +253,19 @@ impl Shell {
 
     /// Every still asked for is in (or given up on): the views go under them.
     fn finish_still(&mut self, token: u64) {
-        let png = self.air.parts.values().flatten().next().cloned();
-        if let Some((phase, acts)) = fb_web::url::captured(self.air.phase, token, png.is_some()) {
+        let png = self.win.air.parts.values().flatten().next().cloned();
+        if let Some((phase, acts)) = fb_web::url::captured(self.win.air.phase, token, png.is_some())
+        {
             let now = Instant::now();
-            self.air.phase = phase;
-            self.air.asked = None;
-            self.air.drawn = matches!(phase, Phase::Covering(_)).then_some(now);
-            self.air.cover_wait = None;
-            self.air.still = png;
-            self.air.still_gen += 1;
+            self.win.air.phase = phase;
+            self.win.air.asked = None;
+            self.win.air.drawn = matches!(phase, Phase::Covering(_)).then_some(now);
+            self.win.air.cover_wait = None;
+            self.win.air.still = png;
+            self.win.air.still_gen += 1;
             if phase == Phase::Still {
                 self.log_hide("no-picture");
-                self.uncovered_hide = true;
+                self.win.uncovered_hide = true;
             }
             self.apply_air(&acts, now);
         }
@@ -278,10 +280,10 @@ impl Shell {
         self.panes()
             .into_iter()
             .filter_map(|(id, r)| {
-                let png = self.air.parts.get(&id)?.as_deref()?;
+                let png = self.win.air.parts.get(&id)?.as_deref()?;
                 let at = PhysRect {
-                    x: r.x - self.bounds.x,
-                    y: r.y - self.bounds.y,
+                    x: r.x - self.win.bounds.x,
+                    y: r.y - self.win.bounds.y,
                     ..r
                 };
                 Some((at, png))
@@ -292,7 +294,7 @@ impl Shell {
     /// The still decoded and waiting under the view, by its token: the window covers the page area with it and
     /// hides the view ([`Shell::hide_behind_still`]).
     pub fn covering(&self) -> Option<u64> {
-        match self.air.phase {
+        match self.win.air.phase {
             Phase::Covering(t) => Some(t),
             _ => None,
         }
@@ -302,8 +304,8 @@ impl Shell {
     /// up to `wait` from the still's arrival, not [`COVER_TIMEOUT_MS`], before it hides anyway. An older still, or
     /// none in wait, changes nothing.
     pub fn cover_wait(&mut self, token: u64, wait: Duration) {
-        if self.air.phase == Phase::Covering(token) {
-            self.air.cover_wait = Some(wait);
+        if self.win.air.phase == Phase::Covering(token) {
+            self.win.air.cover_wait = Some(wait);
         }
     }
 
@@ -315,14 +317,14 @@ impl Shell {
     }
 
     pub(super) fn hide_over_still(&mut self, token: u64, how: &'static str) -> bool {
-        let Some((phase, acts)) = fb_web::url::painted(self.air.phase, token) else {
+        let Some((phase, acts)) = fb_web::url::painted(self.win.air.phase, token) else {
             return false;
         };
         if self.active().is_none() {
             return false;
         }
-        self.air.phase = phase;
-        self.air.drawn = None;
+        self.win.air.phase = phase;
+        self.win.air.drawn = None;
         self.log_hide(how);
         self.apply_air(&acts, Instant::now());
         true
@@ -331,7 +333,7 @@ impl Shell {
     /// The view hid with no cover and no window pass that draws the page area again (the time-out in
     /// [`Shell::tick`], or no picture) since the last ask: the window draws it again now. Cleared by the ask.
     pub fn take_uncovered_hide(&mut self) -> bool {
-        std::mem::take(&mut self.uncovered_hide)
+        std::mem::take(&mut self.win.uncovered_hide)
     }
 
     /// Notes when (wall clock, ms) and how the front view hid behind its still, for the e2e (PR 15): "covered"

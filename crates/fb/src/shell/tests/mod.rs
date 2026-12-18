@@ -401,13 +401,13 @@ fn a_tab_that_opens_or_closes_during_a_carry_cancels_it() {
 /// An overlay that hides the page behind its still (the quick message bar with a blurred background), asked for
 /// at `now`. The menus are windows of their own and cover nothing.
 fn cover(s: &mut Shell, now: Instant) {
-    s.quick_still = true;
-    s.quick = Omni::Open;
+    s.win.quick_still = true;
+    s.win.quick = Omni::Open;
     s.follow_overlay(now);
 }
 
 fn uncover(s: &mut Shell) {
-    s.quick = Omni::Closed;
+    s.win.quick = Omni::Closed;
     s.follow_overlay(Instant::now());
 }
 

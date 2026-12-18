@@ -11,7 +11,7 @@ use slint::{ComponentHandle as _, ModelRc, VecModel};
 use crate::quick_agent::{
     self, Agent, AgentPrefs, CustomAgent, DEFAULT, How, Model, Pick, Running,
 };
-use crate::{Ctl, PickRow, quick_prefs, with_ctl};
+use crate::{Ctl, PickRow, quick_prefs, with_win};
 
 /// The longest `agy models` may take, and the most of its output read.
 const AGY_WAIT: Duration = Duration::from_secs(20);
@@ -235,20 +235,21 @@ impl Ctl {
     /// Reads Codex's and Antigravity's models once, on a thread of its own (not under the e2e: its lists are the
     /// fallback ones, nothing of the person's is read and no agent is run).
     pub(crate) fn picker_load(&mut self) {
-        if self.picker.load_started || self.picker.e2e {
+        let win = self.win_id;
+        if self.win.picker.load_started || self.win.picker.e2e {
             return;
         }
-        self.picker.load_started = true;
+        self.win.picker.load_started = true;
         let spawned = std::thread::Builder::new()
             .name("fb-agent-models".into())
-            .spawn(|| {
+            .spawn(move || {
                 let codex = read_codex();
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.picker_loaded(Agent::Codex, codex));
+                    with_win(win, move |c| c.picker_loaded(Agent::Codex, codex));
                 });
                 let agy = run_agy();
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.picker_loaded(Agent::Agy, agy));
+                    with_win(win, move |c| c.picker_loaded(Agent::Agy, agy));
                 });
             });
         if let Err(e) = spawned {
@@ -267,8 +268,8 @@ impl Ctl {
             )
         );
         match agent {
-            Agent::Codex => self.picker.codex = list,
-            Agent::Agy => self.picker.agy = list,
+            Agent::Codex => self.win.picker.codex = list,
+            Agent::Agy => self.win.picker.agy = list,
             _ => {}
         }
         self.sync_picker();
@@ -278,14 +279,14 @@ impl Ctl {
     /// started there or the tab's start line names, while it starts, or after while its process runs
     /// (`term::agent_live`). None: no tab, an ended one, or a shell only.
     pub(crate) fn quick_running(&self) -> Option<Running> {
-        let t = self.term.panel.as_ref()?.active_tab()?;
+        let t = self.win.term.panel.as_ref()?.active_tab()?;
         if t.ended() {
             return None;
         }
         let known = t.agent.clone().or_else(|| {
             t.start_line
                 .as_deref()
-                .and_then(|l| quick_agent::agent_of_command(l, &self.picker.prefs.custom))
+                .and_then(|l| quick_agent::agent_of_command(l, &self.win.picker.prefs.custom))
         });
         if t.hooked() {
             let model = known
@@ -309,15 +310,15 @@ impl Ctl {
     pub(crate) fn picker_open(&mut self) {
         self.picker_load();
         let running = self.quick_running();
-        self.picker.pick = self.picker.pick_for_open(running.as_ref());
-        self.picker.menu = 0;
+        self.win.picker.pick = self.win.picker.pick_for_open(running.as_ref());
+        self.win.picker.menu = 0;
         self.sync_picker();
     }
 
     /// The bar's window shows the pick: the icon, the names, the chip, the restart line and the menus' rows.
     pub(crate) fn sync_picker(&mut self) {
         let running = self.quick_running();
-        let p = &self.picker;
+        let p = &self.win.picker;
         let custom = &p.prefs.custom;
         let pick = &p.pick;
         let models = p.models(pick.agent);
@@ -359,7 +360,7 @@ impl Ctl {
             ),
             _ => format!("Restarts the terminal with {}", pick.agent.name(custom)),
         };
-        let Some(w) = self.qwin.component() else {
+        let Some(w) = self.win.qwin.component() else {
             return;
         };
         w.set_agent_icon(pick.agent.index());
@@ -386,20 +387,20 @@ impl Ctl {
         let Some(agent) = Agent::from_index(i) else {
             return;
         };
-        if agent == Agent::Custom && !self.picker.prefs.custom.defined() {
+        if agent == Agent::Custom && !self.win.picker.prefs.custom.defined() {
             self.sync_picker();
             return;
         }
-        if agent != self.picker.pick.agent {
+        if agent != self.win.picker.pick.agent {
             let running = self.quick_running();
-            self.picker.pick = Pick {
+            self.win.picker.pick = Pick {
                 agent,
                 model: running
                     .filter(|r| r.agent == agent)
                     .map_or_else(|| DEFAULT.to_string(), |r| r.model),
             };
         }
-        self.picker.picks += 1;
+        self.win.picker.picks += 1;
         self.save_pick();
         self.sync_picker();
         self.write_state();
@@ -407,12 +408,12 @@ impl Ctl {
 
     /// A pick in the model menu (its row `i`).
     pub(crate) fn picker_model(&mut self, i: i32) {
-        let models = self.picker.models(self.picker.pick.agent);
+        let models = self.win.picker.models(self.win.picker.pick.agent);
         let Some(m) = usize::try_from(i).ok().and_then(|i| models.get(i)) else {
             return;
         };
-        self.picker.pick.model = m.id.clone();
-        self.picker.picks += 1;
+        self.win.picker.pick.model = m.id.clone();
+        self.win.picker.picks += 1;
         self.save_pick();
         self.sync_picker();
         self.write_state();
@@ -421,7 +422,7 @@ impl Ctl {
     /// Undo on the restart line (or Escape): the agent that runs, and its model, are the pick again.
     pub(crate) fn picker_undo(&mut self) {
         if let Some(r) = self.quick_running() {
-            self.picker.pick = Pick {
+            self.win.picker.pick = Pick {
                 agent: r.agent,
                 model: r.model,
             };
@@ -433,16 +434,16 @@ impl Ctl {
 
     /// A menu opened or closed (0 none, 1 agent, 2 model): the window grows for it and its shape takes it in.
     pub(crate) fn picker_menu(&mut self, m: i32) {
-        self.picker.menu = m;
+        self.win.picker.menu = m;
         self.quick_window_reshape();
         self.write_state();
     }
 
     /// The pick is remembered across starts (`settings.json` `quick_message.agent` and `.model`).
     pub(crate) fn save_pick(&mut self) {
-        let p = self.picker.pick.clone();
-        self.picker.prefs.pick = Some(p.clone());
-        let file = self.picker.settings_file.clone();
+        let p = self.win.picker.pick.clone();
+        self.win.picker.prefs.pick = Some(p.clone());
+        let file = self.win.picker.settings_file.clone();
         crate::settings_writer::later(
             "the quick message's pick",
             move || {
@@ -456,8 +457,8 @@ impl Ctl {
     /// The pick has run (the message went, or the terminal restarted with it): the tab's agent and model are the pick.
     pub(crate) fn picker_ran(&mut self, tab: Option<u64>) {
         let run = Running {
-            agent: self.picker.pick.agent,
-            model: self.picker.pick.model.clone(),
+            agent: self.win.picker.pick.agent,
+            model: self.win.picker.pick.model.clone(),
         };
         self.picker_ran_as(tab, run);
         self.save_pick();
@@ -466,7 +467,7 @@ impl Ctl {
     /// Tab `tab` (None: the one in front) runs `run` now ([`DEFAULT`]: the model it ran with stays when it is the same
     /// agent).
     pub(crate) fn picker_ran_as(&mut self, tab: Option<u64>, run: Running) {
-        if let Some(panel) = self.term.panel.as_mut() {
+        if let Some(panel) = self.win.term.panel.as_mut() {
             let id = tab.unwrap_or_else(|| panel.active_tab().map_or(0, |t| t.id));
             // Default changes nothing: the model it ran with stays.
             let model = if run.model == DEFAULT {
@@ -498,15 +499,16 @@ impl Ctl {
         agent: Agent,
         line: &str,
     ) -> Option<crate::term::StartCmd> {
-        let name = Some(agent.name(&self.picker.prefs.custom));
+        let name = Some(agent.name(&self.win.picker.prefs.custom));
         let line = if self.e2e && agent != Agent::Custom {
-            match self.picker.e2e_cmds.get(&agent) {
+            match self.win.picker.e2e_cmds.get(&agent) {
                 Some(cmd) => {
                     let flags = line.split_once(' ').map(|(_, f)| f).unwrap_or_default();
                     format!("{cmd} {flags}").trim().to_string()
                 }
                 None if agent == Agent::Claude => {
                     return self
+                        .win
                         .term
                         .prefs
                         .start_cmd()
@@ -527,7 +529,7 @@ impl Ctl {
     /// in force at once, written a moment after the last keystroke.
     pub(crate) fn set_custom_field(&mut self, field: &str, value: &str) {
         // Through the same reading as the file's, so a field is cleaned as a saved one is.
-        let mut v = self.picker.prefs.custom.to_json();
+        let mut v = self.win.picker.prefs.custom.to_json();
         match field {
             "models" => v[field] = serde_json::json!(value.lines().collect::<Vec<_>>()),
             "name" | "letter" | "command" | "template" => v[field] = serde_json::json!(value),
@@ -541,7 +543,7 @@ impl Ctl {
         let Some(how) = How::from_index(i) else {
             return;
         };
-        let mut c = self.picker.prefs.custom.clone();
+        let mut c = self.win.picker.prefs.custom.clone();
         if c.how != how {
             c.how = how;
             c.template = how.template().to_string();
@@ -551,16 +553,17 @@ impl Ctl {
     }
 
     fn set_custom(&mut self, c: CustomAgent) {
-        if c == self.picker.prefs.custom {
+        let win = self.win_id;
+        if c == self.win.picker.prefs.custom {
             return;
         }
-        self.picker.prefs.custom = c;
-        self.picker.custom_unsaved = true;
-        self.picker
-            .custom_save
-            .start(slint::TimerMode::SingleShot, CUSTOM_SAVE_WAIT, || {
-                with_ctl(Ctl::flush_custom_agent)
-            });
+        self.win.picker.prefs.custom = c;
+        self.win.picker.custom_unsaved = true;
+        self.win.picker.custom_save.start(
+            slint::TimerMode::SingleShot,
+            CUSTOM_SAVE_WAIT,
+            move || with_win(win, Ctl::flush_custom_agent),
+        );
         self.sync_custom_page(false);
         self.sync_picker();
         self.write_state();
@@ -568,17 +571,17 @@ impl Ctl {
 
     /// Writes the custom agent if it is not written yet (its wait ended, the quit).
     pub(crate) fn flush_custom_agent(&mut self) {
-        if !std::mem::take(&mut self.picker.custom_unsaved) {
+        if !std::mem::take(&mut self.win.picker.custom_unsaved) {
             return;
         }
-        let file = self.picker.settings_file.clone();
-        let custom = self.picker.prefs.custom.to_json();
-        self.picker.save_note = String::new();
+        let file = self.win.picker.settings_file.clone();
+        let custom = self.win.picker.prefs.custom.to_json();
+        self.win.picker.save_note = String::new();
         crate::settings_writer::later(
             "the custom agent",
             move || quick_prefs::save_field(&file, "custom", custom),
             |c, e| {
-                c.picker.save_note = format!("Not saved: {e}");
+                c.win.picker.save_note = format!("Not saved: {e}");
                 c.sync_custom_page(false);
             },
         );
@@ -589,10 +592,10 @@ impl Ctl {
     /// texts too (at the start and when the way to pick a model changed; never while one is typed in, which the
     /// cleaning would fight).
     pub(crate) fn sync_custom_page(&self, fields: bool) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        let c = &self.picker.prefs.custom;
+        let c = &self.win.picker.prefs.custom;
         if fields {
             app.set_custom_name(c.name.as_str().into());
             app.set_custom_letter(c.letter.as_str().into());
@@ -603,14 +606,14 @@ impl Ctl {
         app.set_custom_how(c.how.index());
         app.set_custom_letter_shown(c.shown_letter().into());
         app.set_custom_example(custom_example(c).into());
-        app.set_custom_note(self.picker.save_note.as_str().into());
+        app.set_custom_note(self.win.picker.save_note.as_str().into());
     }
 
     /// A pointer on the open bar through its window, as the person's (e2e; `what`: see `e2e::Cmd::QuickClick`). The
     /// bar's own TouchAreas and callbacks run.
     pub(crate) fn quick_click_e2e(&mut self, what: &str, n: usize) {
         use slint::platform::{PointerEventButton, WindowEvent};
-        let Some(w) = self.qwin.component() else {
+        let Some(w) = self.win.qwin.component() else {
             log::warn!("e2e: no quick bar to click");
             return;
         };
@@ -640,8 +643,8 @@ impl Ctl {
     /// The e2e state's part.
     pub(crate) fn picker_json(&self) -> serde_json::Value {
         let running = self.quick_running();
-        let p = &self.picker;
-        let w = self.qwin.component();
+        let p = &self.win.picker;
+        let w = self.win.qwin.component();
         serde_json::json!({
             "agent": p.pick.agent.word(),
             "model": p.pick.model,

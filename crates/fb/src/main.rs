@@ -71,6 +71,7 @@ mod sun;
 mod tab_colour;
 mod tab_motion;
 mod tab_slide;
+mod win_ui;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod chip_test;
@@ -120,7 +121,7 @@ mod window_look;
 mod wiring;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -149,12 +150,15 @@ use slint::Model;
 
 use crate::args::Args;
 use crate::library::StoreOp;
-use crate::shell::{ExtPlan, MenuItem, RowView, Security, Shell, ShellView, UiAct};
+use crate::shell::{
+    ExtPlan, MAIN_WINDOW, MenuItem, RowView, Security, Shell, ShellView, UiAct, WinId,
+};
 
 pub(crate) use e2e_ctl::window_snapshot;
 #[cfg(test)]
 use startup::ENGINE_EXIT_LIMIT;
 use startup::{Live, ctrl_held, run};
+use win_ui::WinUi;
 pub(crate) use wiring::{place_window, row_id, window_chord, wire_window, wire_winit_events};
 
 slint::include_modules!();
@@ -521,9 +525,12 @@ fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
 }
 
 struct Ctl {
-    app: slint::Weak<AppWindow>,
+    /// What the selected window has of its own ([`Ctl::select`]).
+    win: WinUi,
+    win_id: WinId,
+    /// The other windows' glue (none until a second window can be opened).
+    parked: BTreeMap<WinId, WinUi>,
     shell: Shell,
-    hwnd: isize,
     hook: Option<e2e::Hook>,
     e2e: bool,
     /// The window moves the keys for real (SetFocus, the views' MoveFocus): a normal run, or `--e2e-focus` on a
@@ -531,24 +538,8 @@ struct Ctl {
     real_focus: bool,
     /// The keys the e2e typed as Windows delivers them (`os-key`), and where each went.
     os_keys: Vec<serde_json::Value>,
-    /// The sidebar's rows, kept as one model so a row's own state (a press, a hover) lives through an update.
-    rows: Rc<slint::VecModel<TabRow>>,
-    /// Tab row motion (look G1): the state, the ghost rows' model, the rows as the last sync gave them (a frame
-    /// steps on those), each row's last data by id (a closed tab's ghost is drawn from it) and the frame timer.
-    tab_motion: tab_motion::TabMotion,
-    drag_ui: drag_glue::DragUi,
-    tab_ghosts: Rc<slint::VecModel<GhostRow>>,
-    tab_ins: Vec<tab_motion::RowIn>,
-    tab_cache: HashMap<String, TabRow>,
-    tab_timer: slint::Timer,
-    /// The tab switch's slide (look G2, 9.14C): the old tab's picture over the page area, its 16 ms step, the
-    /// setting ("Tab switch effect", on by default) with its file, and why the last switch slid or did not (for
-    /// the e2e's state).
-    tab_slide: Option<tab_slide::Running>,
-    tab_slide_timer: slint::Timer,
     tab_effect: bool,
     tab_effect_file: std::path::PathBuf,
-    tab_slide_last: String,
     /// Each tab's decoded icon, by the icon's count.
     icons: HashMap<String, (u64, u32, Option<slint::Image>)>,
     /// The last icon seen for each site (by host) this session, for the history page and the bookmarks (PR 12;
@@ -562,67 +553,10 @@ struct Ctl {
     tint_ground: tab_colour::Ground,
     tint_seen: HashMap<String, u64>,
     tint_file: std::path::PathBuf,
-    /// The pages' lists, each kept as one model, so a row's own state (a hover, a press, a bar's or a switch's
-    /// motion) lives through an update: changed rows are set in place ([`set_rows`]).
-    download_model: Rc<slint::VecModel<DownloadItem>>,
-    ext_model: Rc<slint::VecModel<ExtRowItem>>,
-    /// The toolbar's extension buttons: set in place, so a popup opening does not make new buttons under the
-    /// pointer (their hover would start a tooltip, whose still closed the popup again, PR 14).
-    ext_button_model: Rc<slint::VecModel<ExtButtonItem>>,
-    history_model: Rc<slint::VecModel<HistRow>>,
-    bookmark_model: Rc<slint::VecModel<BookmarkItem>>,
-    /// The decoded still, by its count.
-    still: (u64, Option<still_cover::Picture>),
-    /// The bars' backgrounds and the blurred still (`backdrop_glue`).
-    backdrop: backdrop_glue::BackdropUi,
-    /// The new tab page: its background, tiles and picture (`newtab_glue`).
-    newtab: newtab_glue::NewTabUi,
-    setup_art: setup_glue::SetupArt,
     /// The new tab as a web page: its settings, messages and pushes (`ntp_glue`).
     ntp: ntp_glue::NtpGlue,
     /// The theme choice and Windows' mode (`theme_glue`).
     theme: theme_glue::ThemeUi,
-    /// The window's arrangement (`window_look`).
-    window_look: window_look::WindowLookUi,
-    /// The tooltip asked for: its text and the box it belongs to.
-    tip_want: Option<(String, f32, f32, f32, f32)>,
-    tip_timer: slint::Timer,
-    /// The tooltip's own window while one shows (PR 23, [`tip_window`]): above the page's view, so the page stays live.
-    tip_window: Option<tip_window::TipWindow>,
-    /// The page area's click guard while the shown view waits for its still ([`click_guard`]).
-    click_guard: Option<click_guard::ClickGuard>,
-    /// The glow around the page while Claude works and Claude's pointer (PR 25, [`glow_window`]), made at the first
-    /// glow; its frames (about 60 a second, only while it shows); whether the windows could not be made.
-    glow_win: Option<glow_window::GlowWindows>,
-    glow_timer: slint::Timer,
-    glow_failed: bool,
-    /// The glow's model frames (shown or not).
-    glow_frames: u64,
-    /// The centered bar's fade-out (PR 13): its end brings the live page back.
-    /// The centered bar's own window over the live page (`omni_window`).
-    owin: omni_window::OmniWin,
-    /// The downloads popup (`downloads_popup.rs`).
-    dpop: downloads_popup::DlPop,
-    /// The restore card's window (`crash_window.rs`).
-    cwin: crash_window::CrashWin,
-    /// The Ctrl+Tab switcher (`switcher_glue.rs`).
-    sw: switcher_glue::Switcher,
-    /// The tab, bookmark and tool menus' own window over the live page (`menu_window.rs`).
-    menu_win: menu_window::MenuWin,
-    /// The quick message bar (Ctrl+Space, `quick_glue`): its motion out, the send's Enter, a held text, the cards.
-    quick: quick_glue::QuickUi,
-    /// The quick message key: its row on the settings page and the key Windows hands the window in front.
-    quick_keys: quick_key_glue::QuickKeyUi,
-    /// The corner card's window (`card_glue`): the quick message's replies, questions and notices.
-    card: card_glue::CardUi,
-    /// The quick message bar's own window over the live page (`quick_window`).
-    qwin: quick_window::QuickWin,
-    /// The quick message bar's agent and model pickers (docs/quick-message.md 2.7).
-    picker: quick_picker::Picker,
-    /// The send dot after a quick message (`quick_dot`).
-    qdot: quick_dot::DotUi,
-    /// The tab in front at the last sync: when it changes, the address field shows the new tab's address.
-    front: Option<String>,
     /// The last e2e command done.
     cmd_done: u64,
     /// `session.json`, and the session last handed to it (a save happens only when it changed).
@@ -632,61 +566,24 @@ struct Ctl {
     crash: Option<crash_glue::CrashAsk>,
     /// The run marker (`crash`), removed at a clean quit.
     marker: Arc<crash::Marker>,
-    /// `window.json`, the window's last normal bounds, and the state last handed to the store.
-    window_store: Arc<WindowStateStore>,
-    normal: NormalBounds,
-    window_saved: Option<WindowState>,
     /// The window is ending: nothing more is saved (the views' last words must not write a session).
     ending: bool,
     /// `browser.db`'s thread.
     db: Arc<Db>,
-    /// The records' rows as last handed to the window (set again only when they change).
-    shown: Shown,
-    /// Where the bookmark menu opens (logical pixels, window coordinates).
-    bookmark_menu_at: (f32, f32),
-    /// The downloads list's count as last handed to the window.
-    downloads_shown: Option<u64>,
     /// What Open and Show in folder would have done under the e2e (they launch nothing there).
     launched: Vec<String>,
     /// The e2e's last snapshot: its file, size and colours, or its error (PR 12).
     snapshot: serde_json::Value,
-    /// The still's cover while the page's view hides (PR 15, [`still_cover`]), its timer, and when covers were
-    /// shown and went (wall clock ms, and why), for the e2e.
-    cover: Option<still_cover::Cover>,
-    cover_timer: Rc<slint::Timer>,
-    cover_log: Vec<serde_json::Value>,
-    /// The frame around the shown toolbar popup (PR 17, [`popup_frame`]): rounded corners, border, shadow.
-    popup_frame: Option<popup_frame::Frame>,
     /// The ad blocker's thread (None until it started, or when it could not).
     adblock: Option<fb_adblock::Worker>,
-    /// The shield page's lists line as last handed to the window.
-    shield_lists: String,
-    /// The terminal panel (PR 8): nothing of it exists before the first Ctrl+`.
-    term: term_glue::TermUi,
     /// The browsing helper (PR 18; started with the terminal panel, which passes its environment to the shells): its
     /// pipe server, jobs, refs and glow model, next to the glow's windows and timer it drives (audit 2026-12-07,
     /// finding 33: it was a field of the terminal's UI state).
     helper: helper_host::Host,
-    /// The toolbar's pins and its right-click menu (PR 30).
-    toolbar: toolbar_glue::ToolbarUi,
-    /// The foot dock's list and tiles (2026-12-17): the tools it holds are not in the toolbar.
-    dock: foot_dock_glue::DockUi,
     /// The extensions' thread (None when it could not start).
     ext_worker: Option<ext_worker::ExtWorker>,
-    /// The extensions' page and buttons as last handed to the window (their generation and popup).
-    ext_shown: Option<(u64, Option<String>)>,
     /// Each extension icon file, decoded once.
     ext_icons: HashMap<std::path::PathBuf, Option<slint::Image>>,
-    /// The sidebar's slide (PR 11): its width, eased frame by frame, on the clock that starts at `slide_t0`.
-    slide: side_slide::SideSlide,
-    slide_t0: Instant,
-    /// Steps the slide when no frame comes (a window that is not drawn); frames step it otherwise.
-    slide_timer: slint::Timer,
-    /// The e2e holds the slide at an offset for a check: no frame moves it until released.
-    slide_held: bool,
-    /// The steps of the last slide, for the e2e: by a frame, by the fallback tick, and how many of them showed a
-    /// width strictly between the two rests.
-    slide_steps: SlideSteps,
 }
 
 /// The steps one slide took (e2e).
@@ -744,6 +641,10 @@ fn set_rows<T: Clone + PartialEq + 'static>(
 
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
+        // An event of a tab is handled in the window that has the tab.
+        if let Some(win) = e.tab().and_then(|t| self.shell.window_of(t)) {
+            self.select(win);
+        }
         // A chord from the page ends a tooltip, as a key in the window does.
         if matches!(e, WebEvent::Key { .. }) {
             self.hide_tip();
@@ -754,7 +655,7 @@ impl Ctl {
         // it): the pill narrows again. Only a real focus move; the e2e window never moves the keys.
         if matches!(e, WebEvent::Focus { has: true, .. })
             && self.real_focus
-            && let Some(app) = self.app.upgrade()
+            && let Some(app) = self.win.app.upgrade()
             && app.get_address_focused()
         {
             app.invoke_blur_address();
@@ -776,14 +677,14 @@ impl Ctl {
         for act in acts {
             match act {
                 UiAct::FocusAddress => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         // The window takes the keys from the page's child window first (never under --e2e: the
                         // parked window must not be activated).
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -792,12 +693,12 @@ impl Ctl {
                 }
                 UiAct::FocusOmni | UiAct::SelectOmni => {
                     let fresh = matches!(act, UiAct::FocusOmni);
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -808,7 +709,7 @@ impl Ctl {
                     self.open_omni_window(fresh);
                 }
                 UiAct::FocusPage => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         app.invoke_blur_address();
                     }
                     if self.real_focus {
@@ -816,12 +717,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusHistory => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -831,12 +732,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusBookmarks => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -846,12 +747,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusFind => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -861,12 +762,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusDownloads => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -876,12 +777,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusShield => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -891,12 +792,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusExtensions => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -906,12 +807,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusSettings => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -921,12 +822,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusSetup => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -944,12 +845,12 @@ impl Ctl {
                     }
                 }
                 UiAct::FocusDialog => {
-                    if let Some(app) = self.app.upgrade() {
+                    if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.hwnd as *mut _,
+                                    self.win.hwnd as *mut _,
                                 );
                             }
                         }
@@ -986,7 +887,7 @@ impl Ctl {
                 if !there || e2e {
                     let note = format!("{what} {}", path.to_string_lossy());
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| {
+                        with_app(move |c| {
                             if there {
                                 c.launched.push(note);
                             } else {
@@ -1045,10 +946,10 @@ impl Ctl {
         app.set_perm_in_use(chip.in_use);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
-        if self.downloads_shown == Some(d.generation()) {
+        if self.win.downloads_shown == Some(d.generation()) {
             return;
         }
-        self.downloads_shown = Some(d.generation());
+        self.win.downloads_shown = Some(d.generation());
         let rows: Vec<DownloadItem> = d
             .items()
             .iter()
@@ -1070,7 +971,7 @@ impl Ctl {
             })
             .collect();
         // A progress step sets its row in place: the bar glides, and a hover or a press on another row stays.
-        set_rows(&self.download_model, rows, |a, b| a.id == b.id);
+        set_rows(&self.win.download_model, rows, |a, b| a.id == b.id);
     }
 
     /// Shows the terminal's settings (PR 28): its key, the wait for a new one, and what new tabs start with. The wait
@@ -1080,23 +981,23 @@ impl Ctl {
     fn show_term_prefs(&mut self, app: &AppWindow, settings_open: bool) {
         let sub = app.get_settings_sub();
         if !settings_nav::keys_shown(settings_open, sub) {
-            self.term.recording = false;
-            self.term.key_note = None;
-        } else if let Some(note) = self.term.refused_note.take() {
-            self.term.key_note = Some((note, true));
+            self.win.term.recording = false;
+            self.win.term.key_note = None;
+        } else if let Some(note) = self.win.term.refused_note.take() {
+            self.win.term.key_note = Some((note, true));
         }
         if !settings_nav::start_shown(settings_open, sub) {
-            self.term.start_note = None;
+            self.win.term.start_note = None;
         }
-        let p = &self.term.prefs;
+        let p = &self.win.term.prefs;
         app.set_term_key_label(p.key_label().into());
         app.set_term_key_default(p.key == keymap::DEFAULT_TERMINAL_KEY);
-        app.set_key_recording(self.term.recording);
-        let (note, error) = self.term.key_note.clone().unwrap_or_default();
+        app.set_key_recording(self.win.term.recording);
+        let (note, error) = self.win.term.key_note.clone().unwrap_or_default();
         app.set_key_note(note.into());
         app.set_key_note_error(error);
         app.set_term_start(p.start.index());
-        app.set_start_note(self.term.start_note.clone().unwrap_or_default().into());
+        app.set_start_note(self.win.term.start_note.clone().unwrap_or_default().into());
         if !app.get_settings_focused() {
             app.set_term_command(p.custom.as_str().into());
         }
@@ -1111,9 +1012,9 @@ impl Ctl {
         app.set_shield_site_on(s.site_on);
         app.set_shield_all_on(s.on);
         let line = shield::lists_line(&s.status, library::now_ms());
-        if line != self.shield_lists {
+        if line != self.win.shield_lists {
             app.set_shield_lists(line.as_str().into());
-            self.shield_lists = line;
+            self.win.shield_lists = line;
         }
     }
 
@@ -1123,10 +1024,10 @@ impl Ctl {
         app.set_ext_popup_open(v.ext_popup.is_some());
         let x = self.shell.exts();
         let key = (x.generation(), v.ext_popup.clone());
-        if self.ext_shown.as_ref() == Some(&key) {
+        if self.win.ext_shown.as_ref() == Some(&key) {
             return;
         }
-        self.ext_shown = Some(key);
+        self.win.ext_shown = Some(key);
         let rows: Vec<ExtRowItem> = x
             .rows()
             .into_iter()
@@ -1150,7 +1051,7 @@ impl Ctl {
             })
             .collect();
         // A switch turned sets its row in place: the knob slides and the icon dims.
-        set_rows(&self.ext_model, rows, |a, b| {
+        set_rows(&self.win.ext_model, rows, |a, b| {
             a.name == b.name && a.source == b.source
         });
         let (error, text) = x.message().cloned().unwrap_or_default();
@@ -1174,7 +1075,7 @@ impl Ctl {
                 }
             })
             .collect();
-        set_rows(&self.ext_button_model, items, |a, b| a.title == b.title);
+        set_rows(&self.win.ext_button_model, items, |a, b| a.title == b.title);
         self.show_ext_dialog(app, v.ext_dialog.as_ref());
     }
 
@@ -1262,8 +1163,10 @@ impl Ctl {
 
     /// An extension's button, at its box in the window (logical pixels): its popup opens under it.
     fn ext_action(&mut self, index: usize, x: f32, y: f32, w: f32, h: f32) {
+        let win = self.win_id;
         self.hide_tip();
         let scale = self
+            .win
             .app
             .upgrade()
             .map_or(1.0, |a| a.window().scale_factor());
@@ -1281,14 +1184,14 @@ impl Ctl {
         // above the page's. Logged for a popup that "does not open" on a person's PC; the second line comes even when
         // the popup closed at once.
         if self.shell.ext_popup_open() {
-            let hwnd = self.hwnd;
+            let hwnd = self.win.hwnd;
             let order = move || fb_win::child_order::describe(&fb_win::child_order::children(hwnd));
             log::info!(
                 "extensions: the toolbar popup: windows at the open, top first: {}",
                 order()
             );
             slint::Timer::single_shot(Duration::from_millis(600), move || {
-                with_ctl(move |c| {
+                with_win(win, move |c| {
                     let state = if c.shell.ext_popup_open() {
                         "open"
                     } else {
@@ -1307,26 +1210,26 @@ impl Ctl {
     /// follows the page) and goes with it. The view's own rounded corners are `fb-web`'s (`set_view_corners`).
     fn sync_popup_frame(&mut self, scale: f32) {
         let want = self.shell.popup_shown().map(|r| (r.x, r.y, r.w, r.h));
-        match (want, self.popup_frame.as_mut()) {
+        match (want, self.win.popup_frame.as_mut()) {
             (None, _) => {
-                if let Some(f) = self.popup_frame.take() {
+                if let Some(f) = self.win.popup_frame.take() {
                     f.close();
                 }
             }
             (Some(r), Some(f)) => {
                 if (f.rect != r || (f.scale - scale).abs() > f32::EPSILON)
-                    && let Err(why) = f.update(self.hwnd, r, scale)
+                    && let Err(why) = f.update(self.win.hwnd, r, scale)
                 {
                     log::warn!("extensions: the toolbar popup's frame: {why}");
                 }
             }
-            (Some(r), None) => match popup_frame::Frame::show(self.hwnd, r, scale) {
+            (Some(r), None) => match popup_frame::Frame::show(self.win.hwnd, r, scale) {
                 Ok(f) => {
                     log::info!(
                         "extensions: the toolbar popup's frame shows (view's corners rounded: {})",
                         self.shell.popup_view_region().is_some()
                     );
-                    self.popup_frame = Some(f);
+                    self.win.popup_frame = Some(f);
                 }
                 Err(why) => log::warn!("extensions: the toolbar popup's frame: {why}"),
             },
@@ -1338,22 +1241,22 @@ impl Ctl {
     /// looked at on every sync and every 50 ms.
     fn sync_click_guard(&mut self, app: &AppWindow) {
         if !click_guard::wanted(self.shell.phase()) {
-            if self.click_guard.take().is_some() {
+            if self.win.click_guard.take().is_some() {
                 self.write_state();
             }
             return;
         }
         let p = page_rect(app);
         let area = (p.x, p.y, p.w, p.h);
-        if let Some(g) = self.click_guard.as_mut() {
-            if !g.follow(self.hwnd, area) {
-                self.click_guard = None;
+        if let Some(g) = self.win.click_guard.as_mut() {
+            if !g.follow(self.win.hwnd, area) {
+                self.win.click_guard = None;
             }
             return;
         }
-        match click_guard::ClickGuard::show(self.hwnd, area) {
+        match click_guard::ClickGuard::show(self.win.hwnd, area) {
             Ok(g) => {
-                self.click_guard = Some(g);
+                self.win.click_guard = Some(g);
                 // The quick bar (Blur, Both) stays over the guard.
                 self.raise_quick_window();
                 self.write_state();
@@ -1365,15 +1268,16 @@ impl Ctl {
     /// The glow's frames run while it shows (PR 25): started by a turn or a request, stopped by the frame that finds
     /// it gone.
     pub(crate) fn glow_kick(&mut self) {
-        if self.glow_timer.running() || !self.helper.glow.visible() {
+        let win = self.win_id;
+        if self.win.glow_timer.running() || !self.helper.glow.visible() {
             return;
         }
         // Windows' animation setting, read again at each glow (it can change while the app runs).
         self.helper.glow.set_reduced(glow::reduced_motion());
-        self.glow_timer.start(
+        self.win.glow_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
-            || with_ctl(Ctl::glow_frame),
+            move || with_win(win, Ctl::glow_frame),
         );
         self.write_state();
     }
@@ -1382,7 +1286,7 @@ impl Ctl {
     /// while the page in front is shown live (not under a menu's still, not an internal page). Gone: the windows
     /// hide and the frames stop.
     fn glow_frame(&mut self) {
-        self.glow_frames += 1;
+        self.win.glow_frames += 1;
         let host = &mut self.helper;
         // Waits and pointer asks whose answer never came (a tab closed, a view gone) end here too, so a lost one
         // cannot keep the rings grown (and the frames running) for good.
@@ -1394,14 +1298,14 @@ impl Ctl {
             host.pointer.hide();
             host.take_pointer_goes();
             // The windows, their pictures and the angle maps go with the glow (made again at the next turn).
-            self.glow_win = None;
-            self.glow_timer.stop();
+            self.win.glow_win = None;
+            self.win.glow_timer.stop();
             self.write_state();
             return;
         };
         let ended = was_on && !host.glow.on();
         let reduced = host.glow.reduced();
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         // In a split the glow goes around the focused pane.
@@ -1429,26 +1333,27 @@ impl Ctl {
             && self.shell.internal_page().is_none()
             && !self.shell.ext_popup_open();
         if !show {
-            if let Some(w) = self.glow_win.as_mut() {
+            if let Some(w) = self.win.glow_win.as_mut() {
                 w.hide();
             }
         } else {
-            if self.glow_win.is_none() && !self.glow_failed {
-                match glow_window::GlowWindows::new(self.hwnd) {
-                    Ok(w) => self.glow_win = Some(w),
+            if self.win.glow_win.is_none() && !self.win.glow_failed {
+                match glow_window::GlowWindows::new(self.win.hwnd) {
+                    Ok(w) => self.win.glow_win = Some(w),
                     Err(why) => {
-                        self.glow_failed = true;
+                        self.win.glow_failed = true;
                         log::warn!("the glow's windows could not be made: {why}");
                     }
                 }
             }
             let detached = self
+                .win
                 .term
                 .window
                 .as_ref()
                 .and_then(|t| term_glue::hwnd_of_window(t.window()));
             let host = &mut self.helper;
-            if let Some(w) = self.glow_win.as_mut() {
+            if let Some(w) = self.win.glow_win.as_mut() {
                 w.keep_below(detached);
                 let area = (p.x, p.y, p.w, p.h);
                 let pointer = if host.pointer.shown() {
@@ -1462,7 +1367,7 @@ impl Ctl {
         }
         // The e2e reads the glow a few times a second (counted in the model's frames, so also while it is hidden),
         // and at once when the turn ends.
-        if self.hook.is_some() && (ended || self.glow_frames.is_multiple_of(8)) {
+        if self.hook.is_some() && (ended || self.win.glow_frames.is_multiple_of(8)) {
             self.write_state();
         }
     }
@@ -1471,15 +1376,17 @@ impl Ctl {
     fn glow_facts(&self) -> serde_json::Value {
         let mut v = self.helper.glow_json();
         v["windows"] = self
+            .win
             .glow_win
             .as_ref()
             .map_or(serde_json::Value::Null, glow_window::GlowWindows::facts);
         v["shown"] = serde_json::json!(
-            self.glow_win
+            self.win
+                .glow_win
                 .as_ref()
                 .is_some_and(glow_window::GlowWindows::shown)
         );
-        v["failed"] = serde_json::json!(self.glow_failed);
+        v["failed"] = serde_json::json!(self.win.glow_failed);
         v
     }
 
@@ -1504,7 +1411,7 @@ impl Ctl {
                     read,
                     Box::new(move |answer| {
                         let _ = slint::invoke_from_event_loop(move || {
-                            with_ctl(move |c| {
+                            with_app(move |c| {
                                 if c.shell.on_store(token, answer) {
                                     c.sync();
                                 }
@@ -1555,10 +1462,10 @@ impl Ctl {
             .history_open()
             .then(|| page_look::local_day(now, now_offset));
         let key = Some((records, today, self.site_icons_gen));
-        if key == self.shown.key {
+        if key == self.win.shown.key {
             return;
         }
-        self.shown.key = key;
+        self.win.shown.key = key;
         let v = self.shell.records();
         // The open tabs' rows first (the centered bar's "Switch to tab"), then the records'; the selection counts
         // over both.
@@ -1610,16 +1517,16 @@ impl Ctl {
                 }
             })
             .collect();
-        if suggestions != self.shown.suggestions {
+        if suggestions != self.win.shown.suggestions {
             app.set_suggestions(slint::ModelRc::new(slint::VecModel::from(
                 suggestions.clone(),
             )));
-            self.shown.suggestions = suggestions;
+            self.win.shown.suggestions = suggestions;
         }
         let open = v.history.is_some();
-        if open != self.shown.history_open {
+        if open != self.win.shown.history_open {
             app.set_history_open(open);
-            self.shown.history_open = open;
+            self.win.shown.history_open = open;
         }
         let history: Vec<HistRow> = v
             .history
@@ -1651,7 +1558,7 @@ impl Ctl {
                     .collect()
             })
             .unwrap_or_default();
-        set_rows(&self.history_model, history, |a, b| a.url == b.url);
+        set_rows(&self.win.history_model, history, |a, b| a.url == b.url);
         app.set_history_loaded(v.history.as_ref().is_some_and(|h| h.loaded));
         app.set_history_error(
             v.history
@@ -1684,32 +1591,32 @@ impl Ctl {
                 }
             })
             .collect();
-        set_rows(&self.bookmark_model, bookmarks, |a, b| {
+        set_rows(&self.win.bookmark_model, bookmarks, |a, b| {
             a.title == b.title && a.folder == b.folder && a.inner == b.inner
         });
         let menu: Vec<slint::SharedString> =
             v.bookmark_menu.iter().map(|m| m.as_str().into()).collect();
-        if menu != self.shown.menu
-            || (app.get_bookmark_menu_x(), app.get_bookmark_menu_y()) != self.bookmark_menu_at
+        if menu != self.win.shown.menu
+            || (app.get_bookmark_menu_x(), app.get_bookmark_menu_y()) != self.win.bookmark_menu_at
                 && !menu.is_empty()
         {
-            app.set_bookmark_menu_x(self.bookmark_menu_at.0);
-            app.set_bookmark_menu_y(self.bookmark_menu_at.1);
+            app.set_bookmark_menu_x(self.win.bookmark_menu_at.0);
+            app.set_bookmark_menu_y(self.win.bookmark_menu_at.1);
             app.set_bookmark_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
-            self.shown.menu = menu;
+            self.win.shown.menu = menu;
         }
     }
 
     /// Takes the still's cover away, if one shows, and notes why (PR 15).
     fn end_cover(&mut self, why: &'static str) {
-        if let Some(c) = self.cover.take() {
+        if let Some(c) = self.win.cover.take() {
             let shown = wall_ms()
                 .saturating_sub(u64::try_from(c.shown_at.elapsed().as_millis()).unwrap_or(0));
             let facts = (c.hidden_after, Some(c.view_at_show));
             c.close();
             self.note_cover(shown, why, facts);
-            self.cover_timer.stop();
-            if let Some(app) = self.app.upgrade() {
+            self.win.cover_timer.stop();
+            if let Some(app) = self.win.app.upgrade() {
                 app.set_page_bare(true);
             }
         }
@@ -1723,10 +1630,10 @@ impl Ctl {
         why: &str,
         (hidden_after, view_at_show): (Option<u64>, Option<bool>),
     ) {
-        if self.cover_log.len() >= 16 {
-            self.cover_log.remove(0);
+        if self.win.cover_log.len() >= 16 {
+            self.win.cover_log.remove(0);
         }
-        self.cover_log.push(serde_json::json!([
+        self.win.cover_log.push(serde_json::json!([
             shown,
             wall_ms(),
             why,
@@ -1739,14 +1646,15 @@ impl Ctl {
     /// ([`still_cover::Cover::look`]): then, or after [`still_cover::COVER_MAX`], the cover goes. Until then the
     /// page area is drawn again each tick, as a frame drawn before the view was really gone may have been lost.
     fn watch_cover(&mut self) {
-        self.cover_timer.start(
+        let win = self.win_id;
+        self.win.cover_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
-            || {
-                with_ctl(|c| {
-                    let hwnd = c.hwnd;
-                    let Some(cover) = &mut c.cover else {
-                        c.cover_timer.stop();
+            move || {
+                with_win(win, |c| {
+                    let hwnd = c.win.hwnd;
+                    let Some(cover) = &mut c.win.cover else {
+                        c.win.cover_timer.stop();
                         return;
                     };
                     if let Some(why) = cover.look(hwnd) {
@@ -1756,7 +1664,7 @@ impl Ctl {
                         c.end_cover(why);
                         c.stamp_bar();
                         c.write_state();
-                    } else if let Some(app) = c.app.upgrade() {
+                    } else if let Some(app) = c.win.app.upgrade() {
                         app.set_still_repaint(app.get_still_repaint().wrapping_add(1));
                         ask_frame(&app);
                     }
@@ -1773,7 +1681,7 @@ impl Ctl {
             settings_nav::EXTENSIONS => shell::InternalPage::Extensions,
             settings_nav::SHIELD => shell::InternalPage::Shield,
             _ => {
-                if let Some(app) = self.app.upgrade() {
+                if let Some(app) = self.win.app.upgrade() {
                     app.set_settings_sub(settings_nav::own_section(i));
                 }
                 shell::InternalPage::Settings
@@ -1785,7 +1693,7 @@ impl Ctl {
 
     /// Shows the shell's state in the window and writes the e2e state.
     fn sync(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         // This sync shows whatever a later one was owed for.
@@ -1798,14 +1706,14 @@ impl Ctl {
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
         let mut rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
         self.sync_tab_motion(&app, &v, &mut rows);
-        if rows.len() == self.rows.row_count() {
+        if rows.len() == self.win.rows.row_count() {
             for (i, r) in rows.into_iter().enumerate() {
-                if self.rows.row_data(i).as_ref() != Some(&r) {
-                    self.rows.set_row_data(i, r);
+                if self.win.rows.row_data(i).as_ref() != Some(&r) {
+                    self.win.rows.set_row_data(i, r);
                 }
             }
         } else {
-            self.rows.set_vec(rows);
+            self.win.rows.set_vec(rows);
         }
         let live: std::collections::HashSet<&str> = v.rows.iter().map(|r| r.id.as_str()).collect();
         self.icons.retain(|id, _| live.contains(id.as_str()));
@@ -1817,12 +1725,12 @@ impl Ctl {
         // Another tab in front: the field shows its address, even while it holds the keys (the text typed
         // belonged to the tab before).
         let front = self.shell.active().map(str::to_string);
-        if front != self.front {
-            self.front = front;
+        if front != self.win.front {
+            self.win.front = front;
             app.invoke_show_address();
             // A tooltip belongs to where the pointer was: a new front tab ends it, its window and any wait for one.
-            self.tip_want = None;
-            self.tip_timer.stop();
+            self.win.tip_want = None;
+            self.win.tip_timer.stop();
             self.close_tip_window();
             app.set_tip_shown(false);
             // Another switch ends a slide under way (its picture is of a tab no longer the one left).
@@ -1835,8 +1743,8 @@ impl Ctl {
         if let Some((from, to)) = self.shell.take_switch() {
             self.try_tab_slide(&app, &v, &from, &to);
         }
-        if self.tab_slide.is_some()
-            && (self.cover.is_some()
+        if self.win.tab_slide.is_some()
+            && (self.win.cover.is_some()
                 || self.shell.phase() != fb_web::url::Phase::Live
                 || self.shell.omni() != shell::Omni::Closed)
         {
@@ -1879,43 +1787,48 @@ impl Ctl {
         let has_png = png.is_some();
         let no_png = png.is_none();
         let blurred = if blur && has_png {
-            self.backdrop.blurred(generation).map(|b| b.cloned())
+            self.win.backdrop.blurred(generation).map(|b| b.cloned())
         } else {
             None
         };
-        let blur_waiting = blur && has_png && self.backdrop.waiting(generation);
+        let blur_waiting = blur && has_png && self.win.backdrop.waiting(generation);
         let mut blur_src = None;
         let mut decode_src = None;
         if no_png {
             // No still (the overlay closed): its pixels are let go, here and in the window.
-            if self.still.1.is_some() {
-                self.still = (generation, None);
+            if self.win.still.1.is_some() {
+                self.win.still = (generation, None);
                 app.set_still(slint::Image::default());
             }
-            self.backdrop.forget();
+            self.win.backdrop.forget();
         } else {
             if blur && blurred.is_none() && !blur_waiting {
                 blur_src = self.still_src();
             }
             let sharp_needed =
                 !blur || matches!(blurred, Some(None)) || (blur_waiting && covering.is_none());
-            if sharp_needed && self.still.0 != generation {
+            if sharp_needed && self.win.still.0 != generation {
                 if covering.is_some() {
                     // Copied once: not again while its decode runs.
                     decode_src = self
                         .still_src()
-                        .filter(|_| !self.backdrop.decoding(generation));
+                        .filter(|_| !self.win.backdrop.decoding(generation));
                 } else {
                     // The view is hidden already: the page area must not stay bare for a thread's answer.
                     let ready = self
                         .still_src()
                         .and_then(|s| s.decode(png_image::STILL_MAX_PIXELS))
                         .and_then(still_cover::Ready::of);
-                    self.still = (generation, ready.map(still_cover::Picture::from));
+                    self.win.still = (generation, ready.map(still_cover::Picture::from));
                 }
             }
         }
-        let sharp = self.still.1.clone().filter(|_| self.still.0 == generation);
+        let sharp = self
+            .win
+            .still
+            .1
+            .clone()
+            .filter(|_| self.win.still.0 == generation);
         let shown = match blurred {
             Some(Some(img)) => Some(img),
             _ => sharp,
@@ -1926,8 +1839,8 @@ impl Ctl {
         if let Some(src) = decode_src {
             self.start_decode(generation, src);
         }
-        let making = (blur && has_png && self.backdrop.waiting(generation))
-            || (shown.is_none() && self.backdrop.decoding(generation));
+        let making = (blur && has_png && self.win.backdrop.waiting(generation))
+            || (shown.is_none() && self.win.backdrop.decoding(generation));
         let picture = has_png && shown.is_some();
         app.set_has_still(picture);
         if let Some(p) = shown.as_ref().filter(|_| picture) {
@@ -1948,11 +1861,13 @@ impl Ctl {
                 .filter(|_| picture)
                 .map(|p| p.pixels.as_ref())
                 .ok_or("no-picture")
-                .and_then(|px| still_cover::Cover::show(self.hwnd, &tab, (r.x, r.y, r.w, r.h), px));
+                .and_then(|px| {
+                    still_cover::Cover::show(self.win.hwnd, &tab, (r.x, r.y, r.w, r.h), px)
+                });
             self.end_cover("replaced");
             let covered = match cover {
                 Ok(c) => {
-                    self.cover = Some(c);
+                    self.win.cover = Some(c);
                     // The quick bar (Blur, Both) stays over the still's cover.
                     self.raise_quick_window();
                     true
@@ -1966,11 +1881,11 @@ impl Ctl {
             if self.shell.hide_behind_still(token, covered) {
                 show_still = true;
                 repaint_page_area(&app);
-                if self.cover.is_some() {
+                if self.win.cover.is_some() {
                     self.watch_cover();
                 }
             }
-        } else if let Some(c) = &self.cover {
+        } else if let Some(c) = &self.win.cover {
             if self.shell.phase() != fb_web::url::Phase::Still {
                 // The overlay closed before the cover went.
                 self.end_cover("closed");
@@ -1980,14 +1895,14 @@ impl Ctl {
             }
         }
         if self.shell.take_reveal_request() {
-            reveal_after_draw(&app);
+            reveal_after_draw(&app, self.win_id);
         }
         if self.shell.take_uncovered_hide() {
             // The view hid by the shell's time-out, with no cover: the page area is drawn again as after any hide.
             repaint_page_area(&app);
         }
         app.set_show_still(show_still);
-        app.set_page_bare(self.cover.is_none());
+        app.set_page_bare(self.win.cover.is_none());
         app.set_omni_open(v.omni);
         self.sync_quick_window();
         self.sync_omni_window();
@@ -2033,9 +1948,9 @@ impl Ctl {
             e2e: self.e2e,
             reduced: app.global::<Motion>().get_reduce(),
             placed: dir.is_some(),
-            busy: self.cover.is_some()
-                || self.tab_slide.is_some()
-                || self.slide.running()
+            busy: self.win.cover.is_some()
+                || self.win.tab_slide.is_some()
+                || self.win.slide.running()
                 || self.shell.walking()
                 || self.shell.phase() != fb_web::url::Phase::Live
                 || self.shell.omni() != shell::Omni::Closed
@@ -2043,7 +1958,7 @@ impl Ctl {
                 || r.h <= 0,
         };
         if let Some(why) = tab_slide::skip(&guards) {
-            self.tab_slide_last = format!("skip: {why}");
+            self.win.tab_slide_last = format!("skip: {why}");
             return;
         }
         let Some(dir) = dir else {
@@ -2077,7 +1992,7 @@ impl Ctl {
         };
         let (old, new) = (picture(from), picture(to));
         match tab_slide::Running::start(
-            self.hwnd,
+            self.win.hwnd,
             (r.x, r.y, r.w, r.h),
             to,
             dir,
@@ -2087,29 +2002,29 @@ impl Ctl {
             Ok(mut run) => {
                 run.woke =
                     self.shell.page_of(to).is_some_and(|p| !p.ready) || self.shell.ntp_waiting(to);
-                self.tab_slide = Some(run);
-                self.tab_slide_last = format!("running: {}, {}", old.1.word(), new.1.word());
+                self.win.tab_slide = Some(run);
+                self.win.tab_slide_last = format!("running: {}, {}", old.1.word(), new.1.word());
                 self.start_tab_slide_timer();
             }
-            Err(why) => self.tab_slide_last = format!("skip: {why}"),
+            Err(why) => self.win.tab_slide_last = format!("skip: {why}"),
         }
     }
 
     /// Ends the slide under way (its window goes) and notes why.
     fn end_tab_slide(&mut self, why: &str) {
-        if self.tab_slide.take().is_some() {
-            self.tab_slide_last = format!("ended: {why}");
+        if self.win.tab_slide.take().is_some() {
+            self.win.tab_slide_last = format!("ended: {why}");
         }
-        self.tab_slide_timer.stop();
+        self.win.tab_slide_timer.stop();
     }
 
     /// The 16 ms tick of the slide: its picture takes its place, or it ends.
     fn on_tab_slide_frame(&mut self) {
-        let Some(mut run) = self.tab_slide.take() else {
-            self.tab_slide_timer.stop();
+        let Some(mut run) = self.win.tab_slide.take() else {
+            self.win.tab_slide_timer.stop();
             return;
         };
-        let moved = self.app.upgrade().is_none_or(|app| {
+        let moved = self.win.app.upgrade().is_none_or(|app| {
             let r = page_rect(&app);
             (r.x, r.y, r.w, r.h) != run.area
         });
@@ -2125,24 +2040,25 @@ impl Ctl {
                         .shell
                         .page_of(&run.to)
                         .is_some_and(|p| p.ready && !p.loading));
-            let seen = loaded && still_cover::view_shows(self.hwnd, run.area);
+            let seen = loaded && still_cover::view_shows(self.win.hwnd, run.area);
             run.step(self.slide_now(), seen)
         };
         match why {
-            None => self.tab_slide = Some(run),
+            None => self.win.tab_slide = Some(run),
             Some(why) => {
                 drop(run);
-                self.tab_slide_last = format!("ended: {why}");
-                self.tab_slide_timer.stop();
+                self.win.tab_slide_last = format!("ended: {why}");
+                self.win.tab_slide_timer.stop();
             }
         }
     }
 
     fn start_tab_slide_timer(&mut self) {
-        self.tab_slide_timer.start(
+        let win = self.win_id;
+        self.win.tab_slide_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(SLIDE_STEP_MS),
-            || with_ctl(Ctl::on_tab_slide_frame),
+            move || with_win(win, Ctl::on_tab_slide_frame),
         );
     }
 
@@ -2172,7 +2088,7 @@ impl Ctl {
     /// Off (plain rows, no ghosts) under `--e2e` and when the window's motions are reduced.
     fn sync_tab_motion(&mut self, app: &AppWindow, v: &ShellView, rows: &mut [TabRow]) {
         let carried = self.shell.carry_id().map(str::to_string);
-        self.tab_ins = v
+        self.win.tab_ins = v
             .rows
             .iter()
             .map(|r| tab_motion::RowIn {
@@ -2183,19 +2099,26 @@ impl Ctl {
             })
             .collect();
         for r in rows.iter() {
-            self.tab_cache.insert(r.id.to_string(), r.clone());
+            self.win.tab_cache.insert(r.id.to_string(), r.clone());
         }
         let enabled = !self.e2e && !app.global::<Motion>().get_reduce();
         let now = self.slide_now();
-        self.tab_motion.update(&self.tab_ins, now, enabled);
+        self.win.tab_motion.update(&self.win.tab_ins, now, enabled);
         let keep: std::collections::HashSet<String> = self
+            .win
             .tab_ins
             .iter()
             .map(|r| r.id.clone())
-            .chain(self.tab_motion.closed_ids().into_iter().map(str::to_string))
+            .chain(
+                self.win
+                    .tab_motion
+                    .closed_ids()
+                    .into_iter()
+                    .map(str::to_string),
+            )
             .collect();
-        self.tab_cache.retain(|id, _| keep.contains(id));
-        let out = self.tab_motion.rows();
+        self.win.tab_cache.retain(|id, _| keep.contains(id));
+        let out = self.win.tab_motion.rows();
         if out.len() == rows.len() {
             for (r, o) in rows.iter_mut().zip(out) {
                 r.offset = o.offset as f32;
@@ -2204,21 +2127,22 @@ impl Ctl {
             }
         }
         self.show_tab_ghosts(app);
-        if self.tab_motion.running() {
+        if self.win.tab_motion.running() {
             ask_frame(app);
             self.start_tab_timer();
         } else {
-            self.tab_timer.stop();
+            self.win.tab_timer.stop();
         }
     }
 
     fn show_tab_ghosts(&self, app: &AppWindow) {
         let ghosts: Vec<GhostRow> = self
+            .win
             .tab_motion
             .ghosts()
             .iter()
             .filter_map(|g| {
-                let mut tab = self.tab_cache.get(&g.id)?.clone();
+                let mut tab = self.win.tab_cache.get(&g.id)?.clone();
                 tab.offset = 0.0;
                 tab.unborn = 0.0;
                 tab.bump = 0.0;
@@ -2230,69 +2154,64 @@ impl Ctl {
                 })
             })
             .collect();
-        if ghosts.is_empty() && self.tab_ghosts.row_count() == 0 {
+        if ghosts.is_empty() && self.win.tab_ghosts.row_count() == 0 {
             // Nothing before, nothing now.
         } else {
-            self.tab_ghosts.set_vec(ghosts);
+            self.win.tab_ghosts.set_vec(ghosts);
         }
-        app.set_tab_tail(self.tab_motion.tail() as f32);
+        app.set_tab_tail(self.win.tab_motion.tail() as f32);
     }
 
     /// A frame begins (or the 16 ms step ticks): the rows' motion takes its place. True while more is owed.
     fn on_tab_frame(&mut self) -> bool {
-        if !self.tab_motion.running() {
-            self.tab_timer.stop();
+        if !self.win.tab_motion.running() {
+            self.win.tab_timer.stop();
             return false;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return false;
         };
         let now = self.slide_now();
-        self.tab_motion.frame(&self.tab_ins, now);
-        let out = self.tab_motion.rows();
-        if out.len() == self.rows.row_count() {
+        self.win.tab_motion.frame(&self.win.tab_ins, now);
+        let out = self.win.tab_motion.rows();
+        if out.len() == self.win.rows.row_count() {
             for (i, o) in out.iter().enumerate() {
-                if let Some(mut r) = self.rows.row_data(i) {
+                if let Some(mut r) = self.win.rows.row_data(i) {
                     let (off, un, bu) = (o.offset as f32, o.unborn as f32, o.bump as f32);
                     if r.offset != off || r.unborn != un || r.bump != bu {
                         r.offset = off;
                         r.unborn = un;
                         r.bump = bu;
-                        self.rows.set_row_data(i, r);
+                        self.win.rows.set_row_data(i, r);
                     }
                 }
             }
         }
         self.show_tab_ghosts(&app);
-        let more = self.tab_motion.running();
+        let more = self.win.tab_motion.running();
         if !more {
-            self.tab_timer.stop();
+            self.win.tab_timer.stop();
             let keep: std::collections::HashSet<&str> =
-                self.tab_ins.iter().map(|r| r.id.as_str()).collect();
-            self.tab_cache.retain(|id, _| keep.contains(id.as_str()));
+                self.win.tab_ins.iter().map(|r| r.id.as_str()).collect();
+            self.win
+                .tab_cache
+                .retain(|id, _| keep.contains(id.as_str()));
         }
         more
     }
 
     /// The 16 ms step beside the frames, as the slide has: a window that is not drawn still steps.
     fn start_tab_timer(&mut self) {
-        if self.tab_timer.running() {
+        if self.win.tab_timer.running() {
             return;
         }
-        self.tab_timer.start(
+        let win = self.win_id;
+        self.win.tab_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(SLIDE_STEP_MS),
-            || {
-                if step_tabs() {
-                    CTL.with(|c| {
-                        if let Some(app) = c
-                            .borrow()
-                            .as_ref()
-                            .and_then(|c| c.try_borrow().ok().and_then(|c| c.app.upgrade()))
-                        {
-                            ask_frame(&app);
-                        }
-                    });
+            move || {
+                if step_tabs(win) {
+                    ask_frame_of(win);
                 }
             },
         );
@@ -2302,47 +2221,47 @@ impl Ctl {
 
     /// The slide's clock: fractional ms since the controller was made.
     fn slide_now(&self) -> f64 {
-        self.slide_t0.elapsed().as_secs_f64() * 1000.0
+        self.win.slide_t0.elapsed().as_secs_f64() * 1000.0
     }
 
     /// The sidebar's mode reached the window: its width heads for the new rest. A slide shows its start until its
     /// first frame takes the time ([`Ctl::on_frame`]). Outside the e2e, Windows' "animation effects" off jumps.
     fn aim_slide(&mut self, app: &AppWindow, collapsed: bool) {
         // Windows is asked only when the rest changes (every `sync` comes here).
-        let changes = self.slide.target() != Some(side_slide::rest(collapsed));
+        let changes = self.win.slide.target() != Some(side_slide::rest(collapsed));
         let reduced = changes && !self.e2e && animations_off();
-        let owed = self.slide.aim(collapsed, reduced);
+        let owed = self.win.slide.aim(collapsed, reduced);
         if changes {
-            self.slide_steps = SlideSteps::default();
+            self.win.slide_steps = SlideSteps::default();
         }
-        app.set_side_w_now(self.slide.shown());
-        app.set_side_sliding(self.slide.running());
+        app.set_side_w_now(self.win.slide.shown());
+        app.set_side_sliding(self.win.slide.running());
         if owed {
             ask_frame(app);
             self.start_slide_timer();
-        } else if !self.slide_held {
+        } else if !self.win.slide_held {
             // Toggled back before the first frame, or a jump: nothing owed, so the fallback step stops.
-            self.slide_timer.stop();
+            self.win.slide_timer.stop();
         }
     }
 
     /// A frame begins: a slide that has not started starts now, and the width takes its place on the curve at
     /// this moment (`tick`: the fallback timer's step, not a frame). True while the slide owes more frames.
     fn on_frame(&mut self, tick: bool) -> bool {
-        if self.slide_held {
+        if self.win.slide_held {
             return false;
         }
-        if !self.slide.running() {
+        if !self.win.slide.running() {
             // Nothing to step (the slide ended or was undone elsewhere): the fallback step need not tick on.
-            self.slide_timer.stop();
+            self.win.slide_timer.stop();
             return false;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return false;
         };
-        let w = self.slide.frame(self.slide_now());
+        let w = self.win.slide.frame(self.slide_now());
         app.set_side_w_now(w);
-        let steps = &mut self.slide_steps;
+        let steps = &mut self.win.slide_steps;
         if tick {
             steps.ticks += 1;
         } else {
@@ -2352,9 +2271,9 @@ impl Ctl {
         if w > side_slide::RAIL_W + 0.5 && w < side_slide::FULL_W - 0.5 {
             steps.between += 1;
         }
-        let more = self.slide.running();
+        let more = self.win.slide.running();
         if !more {
-            self.slide_timer.stop();
+            self.win.slide_timer.stop();
             app.set_side_sliding(false);
             // The terminal's grid was held at its size during the slide: it fits once now, to the boxes of the
             // last width (laid out here first: `content-moved` would come only after this frame).
@@ -2368,23 +2287,23 @@ impl Ctl {
     /// The e2e's check at an offset: Some(ms) puts a running slide ms into its time and holds it there until None
     /// lets it go on.
     fn hold_slide(&mut self, ms: Option<f64>) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         match ms {
             Some(ms) => {
-                let w = self.slide.place(self.slide_now(), ms.max(0.0));
+                let w = self.win.slide.place(self.slide_now(), ms.max(0.0));
                 app.set_side_w_now(w);
-                self.slide_held = true;
+                self.win.slide_held = true;
             }
             None => {
-                self.slide_held = false;
-                if self.slide.running() {
+                self.win.slide_held = false;
+                if self.win.slide.running() {
                     ask_frame(&app);
                     self.start_slide_timer();
                 } else {
                     // Held past its end: it has arrived, the fallback step stops and the docked terminal fits.
-                    self.slide_timer.stop();
+                    self.win.slide_timer.stop();
                     app.set_side_sliding(false);
                     self.layout_terminal();
                     self.term_tick();
@@ -2396,23 +2315,16 @@ impl Ctl {
     /// Steps the slide every 16 ms besides the frames: a window that is not drawn (the parked e2e window may get
     /// no frames) still slides, and a frame that comes steps it at its own time anyway.
     fn start_slide_timer(&mut self) {
-        if self.slide_timer.running() {
+        if self.win.slide_timer.running() {
             return;
         }
-        self.slide_timer.start(
+        let win = self.win_id;
+        self.win.slide_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(SLIDE_STEP_MS),
-            || {
-                if step_slide(true) {
-                    CTL.with(|c| {
-                        if let Some(app) = c
-                            .borrow()
-                            .as_ref()
-                            .and_then(|c| c.try_borrow().ok().and_then(|c| c.app.upgrade()))
-                        {
-                            ask_frame(&app);
-                        }
-                    });
+            move || {
+                if step_slide(win, true) {
+                    ask_frame_of(win);
                 }
             },
         );
@@ -2439,7 +2351,7 @@ impl Ctl {
         if self.ending {
             return;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let w = app.window();
@@ -2457,17 +2369,17 @@ impl Ctl {
         if o.width_phys <= 0 || o.height_phys <= 0 {
             return;
         }
-        self.normal.observe(&o);
-        let Some(mut st) = self.normal.state(o.maximised) else {
+        self.win.normal.observe(&o);
+        let Some(mut st) = self.win.normal.state(o.maximised) else {
             return;
         };
         if self.e2e {
             st.x = None;
             st.y = None;
         }
-        if self.window_saved.as_ref() != Some(&st) {
-            self.window_store.save(&st);
-            self.window_saved = Some(st);
+        if self.win.window_saved.as_ref() != Some(&st) {
+            self.win.window_store.save(&st);
+            self.win.window_saved = Some(st);
         }
     }
 
@@ -2490,10 +2402,10 @@ impl Ctl {
             };
             // SAFETY: plain calls on our own live window, from its own thread.
             unsafe {
-                if IsIconic(self.hwnd as *mut _) != 0 {
-                    ShowWindow(self.hwnd as *mut _, SW_RESTORE);
+                if IsIconic(self.win.hwnd as *mut _) != 0 {
+                    ShowWindow(self.win.hwnd as *mut _, SW_RESTORE);
                 }
-                SetForegroundWindow(self.hwnd as *mut _);
+                SetForegroundWindow(self.win.hwnd as *mut _);
             }
         }
     }
@@ -2576,6 +2488,7 @@ impl Ctl {
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = if r.has_favicon {
             let scale = self
+                .win
                 .app
                 .upgrade()
                 .map_or(1.0, |app| app.window().scale_factor());
@@ -2717,7 +2630,8 @@ impl Ctl {
     /// The centered bar fades out (PR 13): not when the window's motions are off (`Motion.reduce`, Windows'
     /// "Animation effects" at start; never under --e2e). One source, so the bar and every other motion agree.
     fn omni_fade(&self) -> bool {
-        self.app
+        self.win
+            .app
             .upgrade()
             .is_none_or(|app| !app.global::<Motion>().get_reduce())
     }
@@ -2736,7 +2650,7 @@ impl Ctl {
     /// field, the terminal, the find row), it keeps them: the page comes back live without taking them.
     fn omni_faded(&mut self) {
         let mut acts = self.shell.finish_omni();
-        let taken = self.app.upgrade().is_some_and(|app| {
+        let taken = self.win.app.upgrade().is_some_and(|app| {
             app.get_address_focused()
                 || app.get_find_focused()
                 || app.get_term_focused()
@@ -2757,7 +2671,7 @@ impl Ctl {
     fn omni_blurred(&mut self) {
         // SAFETY: GetForegroundWindow takes nothing and only reads which window is in front.
         let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        if self.real_focus && front as isize != self.hwnd {
+        if self.real_focus && front as isize != self.win.hwnd {
             return;
         }
         let acts = self.shell.close_omni(self.omni_fade());
@@ -2776,7 +2690,7 @@ impl Ctl {
             return;
         };
         self.hide_tip();
-        if let Some(app) = self.app.upgrade() {
+        if let Some(app) = self.win.app.upgrade() {
             app.set_menu_x(x);
             app.set_menu_y(y);
         }
@@ -2787,22 +2701,24 @@ impl Ctl {
     /// A tooltip is asked for (`text` empty: the pointer left). It shows after a short rest, in its own window above
     /// the page (PR 23): the page is never hidden or stilled for a tooltip.
     fn tip(&mut self, text: String, b: (f32, f32, f32, f32)) {
+        let win = self.win_id;
         if text.is_empty() {
             self.hide_tip();
             return;
         }
-        self.tip_want = Some((text, b.0, b.1, b.2, b.3));
-        self.tip_timer
-            .start(slint::TimerMode::SingleShot, TIP_WAIT, || {
-                with_ctl(Ctl::show_tip)
+        self.win.tip_want = Some((text, b.0, b.1, b.2, b.3));
+        self.win
+            .tip_timer
+            .start(slint::TimerMode::SingleShot, TIP_WAIT, move || {
+                with_win(win, Ctl::show_tip)
             });
     }
 
     fn show_tip(&mut self) {
-        let Some((text, x, y, w, h)) = self.tip_want.clone() else {
+        let Some((text, x, y, w, h)) = self.win.tip_want.clone() else {
             return;
         };
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         // No tooltip over an open toolbar popup: the pointer is on its way into the popup (PR 14), and the popup's
@@ -2811,7 +2727,7 @@ impl Ctl {
             return;
         }
         // No tooltip while another app is in front (its rest may end after an Alt+Tab).
-        if !tip_window::may_show(self.e2e, self.hwnd, tip_window::foreground_root()) {
+        if !tip_window::may_show(self.e2e, self.win.hwnd, tip_window::foreground_root()) {
             return;
         }
         self.close_tip_window();
@@ -2847,12 +2763,12 @@ impl Ctl {
                 _ => (x + w / 2.0 - tx, b.w),
             };
             let arrow = (edge, tip_look::arrow_at(want * scale, len as f32, scale));
-            tip_window::TipWindow::show(self.hwnd, &text, &b, at, Some(arrow))
+            tip_window::TipWindow::show(self.win.hwnd, &text, &b, at, Some(arrow))
                 .map_err(|e| log::warn!("the tooltip's window could not show: {e}"))
                 .ok()
         });
         if let Some(tw) = shown {
-            self.tip_window = Some(tw);
+            self.win.tip_window = Some(tw);
             app.set_tip_shown(false);
             self.write_state();
             return;
@@ -2883,17 +2799,17 @@ impl Ctl {
     }
 
     fn close_tip_window(&mut self) {
-        if let Some(tw) = self.tip_window.take() {
+        if let Some(tw) = self.win.tip_window.take() {
             tw.close();
         }
     }
 
     pub(crate) fn hide_tip(&mut self) {
-        self.tip_want = None;
-        self.tip_timer.stop();
-        let had_window = self.tip_window.is_some();
+        self.win.tip_want = None;
+        self.win.tip_timer.stop();
+        let had_window = self.win.tip_window.is_some();
         self.close_tip_window();
-        if let Some(app) = self.app.upgrade()
+        if let Some(app) = self.win.app.upgrade()
             && (app.get_tip_shown() || had_window)
         {
             app.set_tip_shown(false);
@@ -2903,7 +2819,7 @@ impl Ctl {
 
     /// The tooltip shows now: its text, in its own window or Slint's bubble (for the e2e and the terminal's facts).
     pub(crate) fn tip_text_shown(&self, app: &AppWindow) -> Option<String> {
-        if let Some(tw) = &self.tip_window {
+        if let Some(tw) = &self.win.tip_window {
             Some(tw.text.clone())
         } else if app.get_tip_shown() {
             Some(app.get_tip_text().to_string())
@@ -2944,7 +2860,7 @@ impl Ctl {
             }
             self.ending = true;
             self.store.flush();
-            self.window_store.flush();
+            self.win.window_store.flush();
             self.marker.clear();
             let saved = t0.elapsed();
             // The records written so far reach the file; its thread ends and the file is closed. A quit never
@@ -2991,17 +2907,27 @@ thread_local! {
     static CTL: RefCell<Option<Rc<RefCell<Ctl>>>> = const { RefCell::new(None) };
 }
 
-/// Runs `f` on the controller (on the UI thread). A call that arrives while it is busy (a COM call
-/// that pumped messages) is queued again behind the current one.
-fn with_ctl(f: impl FnOnce(&mut Ctl) + 'static) {
+/// Runs `f` on the controller (on the UI thread), for what belongs to the app: an answer of a worker or the engine.
+/// It acts on the window selected then. A call that arrives while it is busy (a COM call that pumped messages) is
+/// queued again behind the current one.
+fn with_app(f: impl FnOnce(&mut Ctl) + 'static) {
     let ctl = CTL.with(|c| c.borrow().clone());
     let Some(ctl) = ctl else { return };
     match ctl.try_borrow_mut() {
         Ok(mut c) => f(&mut c),
         Err(_) => {
-            slint::Timer::single_shot(Duration::ZERO, move || with_ctl(f));
+            slint::Timer::single_shot(Duration::ZERO, move || with_app(f));
         }
     }
+}
+
+/// [`with_app`] on the window `win`: it is selected first. A late call of a window that is gone does nothing.
+fn with_win(win: WinId, f: impl FnOnce(&mut Ctl) + 'static) {
+    with_app(move |c| {
+        if c.select(win) {
+            f(c);
+        }
+    });
 }
 
 /// A sync owed for events that only move a count: many of them ask, one sync pays.
@@ -3031,7 +2957,7 @@ const SYNC_SOON: Duration = Duration::from_millis(50);
 fn sync_soon() {
     if SYNC_OWED.ask() {
         slint::Timer::single_shot(SYNC_SOON, || {
-            with_ctl(|c| {
+            with_app(|c| {
                 if SYNC_OWED.take() {
                     c.sync();
                 }
@@ -3043,25 +2969,30 @@ fn sync_soon() {
 /// The slide's fallback step when no frame comes (Flare's `SLIDE_STEP_MS`).
 const SLIDE_STEP_MS: u64 = 16;
 
+/// Runs `f` on the window `win` at once, for a caller that needs the answer. None: the controller is busy, gone or
+/// has no such window.
+fn win_now<R>(win: WinId, f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
+    let ctl = CTL.with(|c| c.borrow().clone())?;
+    let mut c = ctl.try_borrow_mut().ok()?;
+    c.select(win).then(|| f(&mut c))
+}
+
 /// A frame begins (or the fallback timer ticks): the sidebar's slide takes its place. True while it owes more
 /// frames. A busy controller skips this one; the next frame or tick steps it.
-fn step_slide(tick: bool) -> bool {
-    CTL.with(|c| {
-        c.borrow()
-            .as_ref()
-            .and_then(|c| c.try_borrow_mut().ok().map(|mut c| c.on_frame(tick)))
-            .unwrap_or(false)
-    })
+fn step_slide(win: WinId, tick: bool) -> bool {
+    win_now(win, |c| c.on_frame(tick)).unwrap_or(false)
 }
 
 /// A frame begins (or the timer ticks): the tab rows' motion takes its place. True while it owes more frames.
-fn step_tabs() -> bool {
-    CTL.with(|c| {
-        c.borrow()
-            .as_ref()
-            .and_then(|c| c.try_borrow_mut().ok().map(|mut c| c.on_tab_frame()))
-            .unwrap_or(false)
-    })
+fn step_tabs(win: WinId) -> bool {
+    win_now(win, Ctl::on_tab_frame).unwrap_or(false)
+}
+
+/// Asks for a frame of the window `win` ([`ask_frame`]).
+fn ask_frame_of(win: WinId) {
+    if let Some(app) = win_now(win, |c| c.win.app.upgrade()).flatten() {
+        ask_frame(&app);
+    }
 }
 
 /// Wall clock, ms since 1970 (the e2e's recorder uses the same clock).
@@ -3096,10 +3027,10 @@ fn repaint_page_area(app: &AppWindow) {
 const REVEAL_AFTER_MS: u64 = 40;
 
 /// Draws the window now, then shows the view that waits for it ([`shell::Shell::reveal`]).
-fn reveal_after_draw(app: &AppWindow) {
+fn reveal_after_draw(app: &AppWindow, win: WinId) {
     ask_frame(app);
-    slint::Timer::single_shot(Duration::from_millis(REVEAL_AFTER_MS), || {
-        with_ctl(|c| {
+    slint::Timer::single_shot(Duration::from_millis(REVEAL_AFTER_MS), move || {
+        with_win(win, |c| {
             c.shell.reveal();
             c.sync();
         });

@@ -7,24 +7,24 @@ impl Shell {
 
     /// The quick message bar now.
     pub fn quick(&self) -> Omni {
-        self.quick
+        self.win.quick
     }
 
     /// The quick message bar's background wants the page's still (Blur or Both): only then is the bar an overlay that
     /// hides the page's view. Off and Dim draw over the live page (the bar's own window, a dim window).
     pub fn set_quick_still(&mut self, on: bool) {
-        if self.quick_still == on {
+        if self.win.quick_still == on {
             return;
         }
-        self.quick_still = on;
-        if self.quick != Omni::Closed {
+        self.win.quick_still = on;
+        if self.win.quick != Omni::Closed {
             self.follow_overlay(Instant::now());
         }
     }
 
     /// The quick message bar is open (or on its way out) with a background that needs the page's still.
     pub(super) fn quick_covers(&self) -> bool {
-        self.quick != Omni::Closed && self.quick_still
+        self.win.quick != Omni::Closed && self.win.quick_still
     }
 
     /// Ctrl+Space: the quick message bar opens, its field empty and holding the keys; over the live page, or over the
@@ -35,14 +35,14 @@ impl Shell {
         if self.active().is_none() {
             return Vec::new();
         }
-        if self.quick == Omni::Open {
+        if self.win.quick == Omni::Open {
             return vec![UiAct::CloseQuick];
         }
         self.lib.end_suggest();
         self.close_menu();
         self.close_bookmark_menu();
-        self.omni = Omni::Closed;
-        self.quick = Omni::Open;
+        self.win.omni = Omni::Closed;
+        self.win.quick = Omni::Open;
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusQuick]
     }
@@ -50,10 +50,10 @@ impl Shell {
     /// Escape or a click outside it: the quick message bar closes. `fade`: it fades out over the still first (the
     /// window calls [`Shell::finish_quick`] when the motion is over); else the page comes back live now.
     pub fn close_quick(&mut self, fade: bool) -> Vec<UiAct> {
-        if self.quick != Omni::Open {
+        if self.win.quick != Omni::Open {
             return Vec::new();
         }
-        self.quick = Omni::Closing;
+        self.win.quick = Omni::Closing;
         if fade {
             return Vec::new();
         }
@@ -63,10 +63,10 @@ impl Shell {
     /// The quick message bar's motion out is over: the page comes back live and takes the keys (see
     /// `focus_behind_quick`). Nothing when it was opened again (or closed another way) in the meantime.
     pub fn finish_quick(&mut self) -> Vec<UiAct> {
-        if self.quick != Omni::Closing {
+        if self.win.quick != Omni::Closing {
             return Vec::new();
         }
-        self.quick = Omni::Closed;
+        self.win.quick = Omni::Closed;
         self.follow_overlay(Instant::now());
         vec![self.focus_behind_quick()]
     }
@@ -82,7 +82,7 @@ impl Shell {
     /// ([`UiAct::QuickSend`], at most [`QUICK_TEXT_MAX`] characters) and the bar closes (`fade`: it pinches to a dot
     /// over the still first). A blank text does nothing.
     pub fn submit_quick(&mut self, text: &str, fade: bool) -> Vec<UiAct> {
-        if self.quick != Omni::Open || text.trim().is_empty() {
+        if self.win.quick != Omni::Open || text.trim().is_empty() {
             return Vec::new();
         }
         let text: String = text.trim().chars().take(QUICK_TEXT_MAX).collect();

@@ -54,7 +54,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::term_glue::hwnd_of_window;
-use crate::{Ctl, QuickWindow, shell, with_ctl};
+use crate::{Ctl, QuickWindow, shell, shell::WinId, with_win};
 
 /// How long the open takes ("Slit", Max's pick of 2026-12-12: "4. Slit260 ms open, 180 ms close"), a cancel (the
 /// same backward) and a send's pinch (its 360 ms motion; with "Queued" under the dot, the label's 1 s beat).
@@ -495,12 +495,12 @@ fn button_down() -> bool {
 impl Ctl {
     /// The main tick: the window made ahead, out of sight, and styled once winit made its HWND.
     pub(crate) fn quick_win_tick(&mut self) {
-        if !self.qwin.made_early
-            && self.hwnd != 0
-            && self.qwin.born.elapsed() >= MAKE_AFTER
-            && self.app.upgrade().is_some()
+        if !self.win.qwin.made_early
+            && self.win.hwnd != 0
+            && self.win.qwin.born.elapsed() >= MAKE_AFTER
+            && self.win.app.upgrade().is_some()
         {
-            self.qwin.made_early = true;
+            self.win.qwin.made_early = true;
             self.make_quick_window();
         }
         self.style_quick_window();
@@ -509,11 +509,12 @@ impl Ctl {
         self.quick_tone_tick();
         // The page area changed with no move or resize of the main window (the sidebar's slide, the terminal panel or
         // the find bar, a page gone fullscreen): the open bar follows it. A motion's steps place it anyway.
-        if self.qwin.shown
-            && !self.qwin.tucked
-            && self.qwin.motion == Motion::Still
-            && let Some(app) = self.app.upgrade()
+        if self.win.qwin.shown
+            && !self.win.qwin.tucked
+            && self.win.qwin.motion == Motion::Still
+            && let Some(app) = self.win.app.upgrade()
             && self
+                .win
                 .qwin
                 .page_seen
                 .is_some_and(|p| p != self.page_on_screen(&app))
@@ -527,13 +528,13 @@ impl Ctl {
         let p = crate::page_rect(app);
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: a plain query on our own window.
-        unsafe { ClientToScreen(self.hwnd as HWND, &raw mut origin) };
+        unsafe { ClientToScreen(self.win.hwnd as HWND, &raw mut origin) };
         (origin.x + p.x, origin.y + p.y, p.w, p.h)
     }
 
     /// The bar's window has the main window's scale (it is on the page area's monitor), or there is no window.
     fn quick_scales_match(&self) -> bool {
-        match (self.app.upgrade(), self.qwin.window.as_ref()) {
+        match (self.win.app.upgrade(), self.win.qwin.window.as_ref()) {
             (Some(app), Some(w)) => {
                 (app.window().scale_factor() - w.window().scale_factor()).abs() < 0.01
             }
@@ -544,15 +545,16 @@ impl Ctl {
     /// An open waits (its window was not styled yet, or not on the page area's monitor's scale): it shows once its
     /// window is ready, or after [`SCALE_WAIT`] with the scale it has.
     fn open_waiting(&mut self) {
-        if !self.qwin.open_waits || self.qwin.hwnd.is_none() {
+        if !self.win.qwin.open_waits || self.win.qwin.hwnd.is_none() {
             return;
         }
         if self.shell.quick() != shell::Omni::Open {
-            self.qwin.open_waits = false;
+            self.win.qwin.open_waits = false;
             return;
         }
         if !self.quick_scales_match() {
             let waited = self
+                .win
                 .qwin
                 .scale_wait
                 .get_or_insert_with(Instant::now)
@@ -562,8 +564,8 @@ impl Ctl {
             }
             log::warn!("the quick bar shows with another scale than the main window's");
         }
-        self.qwin.open_waits = false;
-        self.qwin.scale_wait = None;
+        self.win.qwin.open_waits = false;
+        self.win.qwin.scale_wait = None;
         self.size_quick_window();
         self.begin_open(0.0);
         self.quick_window_keys();
@@ -573,10 +575,10 @@ impl Ctl {
     /// The bar's window took a new scale (it moved to another monitor while hidden, or the monitor's scale changed):
     /// its shape is set again, a waiting open shows, an open bar is placed again.
     pub(crate) fn quick_scale_changed(&mut self) {
-        self.qwin.shape = None;
-        if self.qwin.open_waits {
+        self.win.qwin.shape = None;
+        if self.win.qwin.open_waits {
             self.open_waiting();
-        } else if self.qwin.shown {
+        } else if self.win.qwin.shown {
             self.place_quick_window();
         }
     }
@@ -584,37 +586,37 @@ impl Ctl {
     /// The main window was minimised: the open bar's windows hide (its picture is owned by the bar's window, which
     /// Windows does not hide with the main window's own). Back: they show again where the page area is.
     fn quick_follow_iconic(&mut self) {
-        if self.hwnd == 0 {
+        if self.win.hwnd == 0 {
             return;
         }
         // SAFETY: a plain query on our own window.
-        let iconic = unsafe { IsIconic(self.hwnd as HWND) } != 0;
-        if iconic && self.qwin.shown && !self.qwin.tucked {
-            self.qwin.tucked = true;
+        let iconic = unsafe { IsIconic(self.win.hwnd as HWND) } != 0;
+        if iconic && self.win.qwin.shown && !self.win.qwin.tucked {
+            self.win.qwin.tucked = true;
             // SAFETY: our own windows.
             unsafe {
-                if let Some(p) = self.qwin.pixels {
+                if let Some(p) = self.win.qwin.pixels {
                     ShowWindow(p as HWND, SW_HIDE);
                 }
-                if let Some(h) = self.qwin.hwnd {
+                if let Some(h) = self.win.qwin.hwnd {
                     ShowWindow(h as HWND, SW_HIDE);
                 }
             }
-            if let Some(d) = self.qwin.dim {
+            if let Some(d) = self.win.qwin.dim {
                 fb_win::dim_window::show(d, None);
             }
-            self.qwin.dim_alpha = 0;
-        } else if !iconic && self.qwin.tucked {
-            self.qwin.tucked = false;
-            if !self.qwin.shown {
+            self.win.qwin.dim_alpha = 0;
+        } else if !iconic && self.win.qwin.tucked {
+            self.win.qwin.tucked = false;
+            if !self.win.qwin.shown {
                 return;
             }
             // SAFETY: our own windows, shown without activation.
             unsafe {
-                if let Some(h) = self.qwin.hwnd {
+                if let Some(h) = self.win.qwin.hwnd {
                     ShowWindow(h as HWND, SW_SHOWNOACTIVATE);
                 }
-                if let Some(p) = self.qwin.pixels {
+                if let Some(p) = self.win.qwin.pixels {
                     ShowWindow(p as HWND, SW_SHOWNOACTIVATE);
                 }
             }
@@ -626,22 +628,22 @@ impl Ctl {
     /// The hidden window follows the page area (moved there, its size for it), so it has that monitor's scale before
     /// the next open.
     fn home_quick_window(&mut self) {
-        let Some(h) = self.qwin.hwnd else {
+        let Some(h) = self.win.qwin.hwnd else {
             return;
         };
         if !self.size_quick_window() {
             return;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let scale = app.window().scale_factor();
         let (w, hh) = (
-            (self.qwin.size.0 * scale).round() as i32,
-            (self.qwin.size.1 * scale).round() as i32,
+            (self.win.qwin.size.0 * scale).round() as i32,
+            (self.win.qwin.size.1 * scale).round() as i32,
         );
         let at = place(self.page_on_screen(&app), w, hh);
-        if self.qwin.at == Some(at) {
+        if self.win.qwin.at == Some(at) {
             return;
         }
         // SAFETY: our own hidden window, moved without activation or a change of order.
@@ -656,7 +658,7 @@ impl Ctl {
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
-        self.qwin.at = Some(at);
+        self.win.qwin.at = Some(at);
     }
 
     /// The window's shape: the pill's full box, with the open picker menu and the restart line under the pill (`on`),
@@ -664,12 +666,12 @@ impl Ctl {
     /// 3 px line), so a click beside the line reaches the page. Set only on a change; the system owns the region once
     /// set.
     fn shape_quick_window(&mut self, on: bool) {
-        let (Some(h), Some(w)) = (self.qwin.hwnd, self.qwin.window.as_ref()) else {
+        let (Some(h), Some(w)) = (self.win.qwin.hwnd, self.win.qwin.window.as_ref()) else {
             return;
         };
         let scale = w.window().scale_factor();
         let want: Vec<RoundBox> = if on {
-            let pill = if matches!(self.qwin.motion, Motion::Opening(_)) {
+            let pill = if matches!(self.win.qwin.motion, Motion::Opening(_)) {
                 (
                     (w.get_box_x(), w.get_box_y(), w.get_box_w(), w.get_box_h()),
                     w.get_round().min(w.get_box_h()),
@@ -714,7 +716,7 @@ impl Ctl {
         } else {
             Vec::new()
         };
-        if self.qwin.shape.as_ref() == Some(&want) {
+        if self.win.qwin.shape.as_ref() == Some(&want) {
             return;
         }
         // SAFETY: new regions combined into one handed to our own window; on success the system owns it, the parts
@@ -734,7 +736,7 @@ impl Ctl {
             }
             // No redraw: the window is not seen (alpha 1), its picture is the other window's.
             if SetWindowRgn(h as HWND, rgn, 0) != 0 {
-                self.qwin.shape = Some(want);
+                self.win.qwin.shape = Some(want);
             } else {
                 DeleteObject(rgn);
             }
@@ -744,15 +746,16 @@ impl Ctl {
     /// The picker's menu opened or closed, or the restart line came or went: the window takes the height they need
     /// (it grows upward: its foot stays on the page area's foot) and its shape takes them in; the picture follows.
     pub(crate) fn quick_window_reshape(&mut self) {
-        if !self.qwin.shown {
+        let win = self.win_id;
+        if !self.win.qwin.shown {
             return;
         }
         self.size_quick_window();
         self.present_quick();
         // The size is taken by the window at the loop's next turn: placed and drawn again then.
-        slint::Timer::single_shot(Duration::from_millis(16), || {
-            with_ctl(|c| {
-                if c.qwin.shown && c.qwin.motion == Motion::Still {
+        slint::Timer::single_shot(Duration::from_millis(16), move || {
+            with_win(win, |c| {
+                if c.win.qwin.shown && c.win.qwin.motion == Motion::Still {
                     c.present_quick();
                 }
             })
@@ -762,10 +765,10 @@ impl Ctl {
     /// Makes the bar's window (owned by the main window from birth, born off every screen) and shows it there, so
     /// winit makes its HWND; it is styled and hidden on the tick. False when Slint could not make it.
     fn make_quick_window(&mut self) -> bool {
-        if self.qwin.window.is_some() {
+        if self.win.qwin.window.is_some() {
             return true;
         }
-        crate::set_window_owner(self.hwnd);
+        crate::set_window_owner(self.win.hwnd);
         QUICK_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
         let made = QuickWindow::new();
         QUICK_NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -776,14 +779,14 @@ impl Ctl {
                 return false;
             }
         };
-        wire(&w);
-        if let Some(app) = self.app.upgrade() {
+        wire(&w, self.win_id);
+        if let Some(app) = self.win.app.upgrade() {
             crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the quick bar's window could not be made ahead: {e}");
         }
-        self.qwin.window = Some(w);
+        self.win.qwin.window = Some(w);
         self.sync_picker();
         self.style_quick_window();
         true
@@ -795,10 +798,11 @@ impl Ctl {
     /// `UpdateLayeredWindow` on winit's window, error 87). Its first frame is made once out of sight (its fonts and
     /// pictures are ready at the first open). Under a plain e2e it is unfocusable.
     fn style_quick_window(&mut self) {
-        if self.qwin.hwnd.is_some() {
+        if self.win.qwin.hwnd.is_some() {
             return;
         }
         let Some(h) = self
+            .win
             .qwin
             .window
             .as_ref()
@@ -824,16 +828,16 @@ impl Ctl {
         if !fb_win::front_key::install_companion(h) {
             log::warn!("the quick message key: the bar window's listener could not be set");
         }
-        if !listen_focus(h) {
+        if !listen_focus(h, self.win_id) {
             log::warn!("the quick bar's window: its focus listener could not be set");
         }
         let (x, y) = fb_win::window_park::parked_origin();
-        self.qwin.pixels =
+        self.win.qwin.pixels =
             fb_win::layered::create_overlay(PIXELS_CLASS, h, (x, y, 1, 1)).map(|p| p as isize);
-        if self.qwin.pixels.is_none() {
+        if self.win.qwin.pixels.is_none() {
             log::warn!("the quick bar's picture window could not be made");
         }
-        self.qwin.hwnd = Some(h);
+        self.win.qwin.hwnd = Some(h);
         // How its screen blends, for the glow, before its first frame (read again after each open, on a worker).
         self.quick_blend_now();
         self.size_quick_window();
@@ -841,7 +845,7 @@ impl Ctl {
         // its window goes to the page area's foot, so it takes that monitor's scale).
         self.set_look(1.0);
         self.present_quick();
-        self.qwin.presents_open = 0;
+        self.win.qwin.presents_open = 0;
         // An open that came first shows now, with its whole motion (or once the scale is the main window's).
         self.open_waiting();
         self.write_state();
@@ -849,7 +853,7 @@ impl Ctl {
     /// The window's size for the page area now (logical px; set only on a change). False when the page area is too
     /// small for the bar.
     fn size_quick_window(&mut self) -> bool {
-        let (Some(app), Some(w)) = (self.app.upgrade(), self.qwin.window.as_ref()) else {
+        let (Some(app), Some(w)) = (self.win.app.upgrade(), self.win.qwin.window.as_ref()) else {
             return false;
         };
         let scale = app.window().scale_factor().max(0.1);
@@ -859,7 +863,7 @@ impl Ctl {
         let p = crate::page_rect(&app);
         let page_w = p.w as f32 / scale;
         if page_w < MIN_PAGE_W {
-            self.qwin.page_seen = Some(seen);
+            self.win.qwin.page_seen = Some(seen);
             return false;
         }
         // An open menu is no taller than the screen above the page's foot (set before its height is read).
@@ -873,9 +877,9 @@ impl Ctl {
             w.get_side(),
             w.get_tallest() + w.get_extra_h(),
         );
-        self.qwin.page_seen = Some(seen);
-        if size != self.qwin.size {
-            self.qwin.size = size;
+        self.win.qwin.page_seen = Some(seen);
+        if size != self.win.qwin.size {
+            self.win.qwin.size = size;
             w.window()
                 .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(
                     size.0, size.1,
@@ -886,9 +890,9 @@ impl Ctl {
 
     /// Sets the open's look `t` (0 to 1) into the window (a cancel steps it back).
     fn set_look(&mut self, t: f32) {
-        self.qwin.t = t;
+        self.win.qwin.t = t;
         let l = open_look(t);
-        let Some(w) = self.qwin.window.as_ref() else {
+        let Some(w) = self.win.qwin.window.as_ref() else {
             return;
         };
         w.set_o_wide(l.wide);
@@ -899,7 +903,7 @@ impl Ctl {
         w.set_o_glow(l.glow);
         // Less tall than one line: the ring's corners at this radius, with their 1.5 px stroke (`quick_ring.rs`).
         let r = (w.get_box_h() / 2.0).min(crate::quick_ring::FULL);
-        let (corners, made) = self.qwin.corners.at(r, w.window().scale_factor());
+        let (corners, made) = self.win.qwin.corners.at(r, w.window().scale_factor());
         if let (Some([tl, tr, br, bl]), true) = (corners, made) {
             w.set_ring_tl(tl);
             w.set_ring_tr(tr);
@@ -911,11 +915,11 @@ impl Ctl {
     /// Puts the window's picture on the screen now: its snapshot, with its alpha, at its place over the page area's
     /// foot. False when there is no window yet or Windows refused it.
     pub(crate) fn present_quick(&mut self) -> bool {
-        self.qwin.redraw_due = false;
+        self.win.qwin.redraw_due = false;
         let (Some(app), Some(w), Some(h)) = (
-            self.app.upgrade(),
-            self.qwin.window.as_ref(),
-            self.qwin.hwnd,
+            self.win.app.upgrade(),
+            self.win.qwin.window.as_ref(),
+            self.win.qwin.hwnd,
         ) else {
             return false;
         };
@@ -923,12 +927,13 @@ impl Ctl {
         let shot = match w.window().take_snapshot() {
             Ok(s) => s,
             Err(e) => {
-                self.qwin.present_error = Some(format!("no snapshot: {e}"));
+                self.win.qwin.present_error = Some(format!("no snapshot: {e}"));
                 return false;
             }
         };
         let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let px = self
+            .win
             .qwin
             .screen_bytes(shot.as_bytes(), pw as usize, ph as usize);
         let hash = picture_hash(&px);
@@ -936,16 +941,16 @@ impl Ctl {
         let at = place(page, pw, ph);
         // Only the pill takes the pointer, and nothing once the bar goes.
         let goes = matches!(
-            self.qwin.motion,
+            self.win.qwin.motion,
             Motion::Cancel { .. } | Motion::Pinch { .. }
         );
         self.shape_quick_window(!goes);
-        let Some(pixels) = self.qwin.pixels else {
-            self.qwin.present_error = Some("no picture window".into());
+        let Some(pixels) = self.win.qwin.pixels else {
+            self.win.qwin.present_error = Some("no picture window".into());
             return false;
         };
         let done = fb_win::layered::put_pixels(pixels, POINT { x: at.0, y: at.1 }, pw, ph, &px);
-        if done.is_ok() && self.qwin.at != Some(at) {
+        if done.is_ok() && self.win.qwin.at != Some(at) {
             // The window that holds the keys sits under its picture (the caret and the IME's window follow it).
             // SAFETY: our own window, moved without activation or a change of order.
             unsafe {
@@ -960,20 +965,20 @@ impl Ctl {
                 );
             }
         }
-        self.qwin.present_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.win.qwin.present_ms = t0.elapsed().as_secs_f64() * 1000.0;
         match done {
             Ok(()) => {
-                self.qwin.at = Some(at);
-                self.qwin.presents += 1;
-                self.qwin.last_hash = hash;
-                self.qwin.presents_open += 1;
-                self.qwin.present_error = None;
+                self.win.qwin.at = Some(at);
+                self.win.qwin.presents += 1;
+                self.win.qwin.last_hash = hash;
+                self.win.qwin.presents_open += 1;
+                self.win.qwin.present_error = None;
                 true
             }
             Err(why) => {
                 // SAFETY: GetLastError only reads this thread's last error.
                 let code = unsafe { windows_sys::Win32::Foundation::GetLastError() };
-                self.qwin.present_error = Some(format!("{why} (error {code})"));
+                self.win.qwin.present_error = Some(format!("{why} (error {code})"));
                 false
             }
         }
@@ -981,13 +986,15 @@ impl Ctl {
     /// The window asked to be drawn (its caret blinks, its text changed): its picture is put on the screen at the
     /// next turn of the loop, once (a motion's step draws it anyway).
     pub(crate) fn quick_redraw_asked(&mut self) {
-        if !self.qwin.shown || self.qwin.redraw_due || self.qwin.motion != Motion::Still {
+        let win = self.win_id;
+        if !self.win.qwin.shown || self.win.qwin.redraw_due || self.win.qwin.motion != Motion::Still
+        {
             return;
         }
-        self.qwin.redraw_due = true;
-        slint::Timer::single_shot(Duration::ZERO, || {
-            with_ctl(|c| {
-                if c.qwin.redraw_due && c.qwin.shown {
+        self.win.qwin.redraw_due = true;
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_win(win, |c| {
+                if c.win.qwin.redraw_due && c.win.qwin.shown {
                     c.present_quick();
                 }
             })
@@ -997,24 +1004,24 @@ impl Ctl {
     /// The bar's first frame goes to the screen: put on its window, the window shown without activation (the keys
     /// are given after), with the dim.
     fn reveal_quick_window(&mut self) {
-        let Some(h) = self.qwin.hwnd else {
+        let Some(h) = self.win.qwin.hwnd else {
             return;
         };
         if self.present_quick() {
-            self.quick.stamps.mark("drawn", Instant::now());
+            self.win.quick.stamps.mark("drawn", Instant::now());
         }
         self.show_dim(true);
         // SAFETY: our own windows; shown without activation (the picture window is owned by the bar's, so above it).
         unsafe {
             ShowWindow(h as HWND, SW_SHOWNOACTIVATE);
-            if let Some(p) = self.qwin.pixels {
+            if let Some(p) = self.win.qwin.pixels {
                 ShowWindow(p as HWND, SW_SHOWNOACTIVATE);
             }
         }
-        self.qwin.shown = true;
-        self.quick.stamps.mark("shown", Instant::now());
+        self.win.qwin.shown = true;
+        self.win.quick.stamps.mark("shown", Instant::now());
         // A corner card on the screen stays under the bar.
-        let card_seen = self.card.hwnd.is_some_and(|c| {
+        let card_seen = self.win.card.hwnd.is_some_and(|c| {
             // SAFETY: a plain query on our own window.
             unsafe { IsWindowVisible(c as HWND) != 0 }
         });
@@ -1028,12 +1035,12 @@ impl Ctl {
     pub(crate) fn open_quick_window(&mut self, fresh: bool) {
         if fresh {
             // From the key: a window still to be made counts.
-            self.quick.stamps.start(Instant::now());
+            self.win.quick.stamps.start(Instant::now());
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        if self.qwin.window.is_none() {
+        if self.win.qwin.window.is_none() {
             // A key before the window was made ahead: made now (its HWND comes a moment later, so this first open is
             // drawn once it is styled).
             self.make_quick_window();
@@ -1042,11 +1049,11 @@ impl Ctl {
         if fresh {
             // The send dot of a message before goes at once (docs/quick-message.md 2.2, "After the send").
             self.quick_dot_reopen();
-            self.qwin.take_backs = 0;
-            self.qwin.last_take = None;
-            self.qwin.away = false;
-            self.qwin.presents_open = 0;
-            self.qwin.dims = self.backdrop.quick().dims();
+            self.win.qwin.take_backs = 0;
+            self.win.qwin.last_take = None;
+            self.win.qwin.away = false;
+            self.win.qwin.presents_open = 0;
+            self.win.qwin.dims = self.win.backdrop.quick().dims();
             // The glow's page colour: the last one read on this tab, read again after the first frame.
             self.quick_tone_open();
             // The main window's own focus leaves its controls (the address field, find, a page of ours): the bar's
@@ -1054,7 +1061,7 @@ impl Ctl {
             app.invoke_blur_address();
             // The pick for this open (the last one, else what runs) and its menus' rows.
             self.picker_open();
-            if let Some(w) = self.qwin.window.as_ref() {
+            if let Some(w) = self.win.qwin.window.as_ref() {
                 crate::look::join(w, &app);
                 w.set_sent(false);
                 w.set_hand_off(false);
@@ -1066,27 +1073,28 @@ impl Ctl {
             }
             self.size_quick_window();
             // A bar still going comes back from how far it is.
-            let from = match self.qwin.motion {
-                Motion::Cancel { .. } if self.qwin.shown => {
-                    self.qwin.reopens += 1;
-                    self.qwin.t
+            let from = match self.win.qwin.motion {
+                Motion::Cancel { .. } if self.win.qwin.shown => {
+                    self.win.qwin.reopens += 1;
+                    self.win.qwin.t
                 }
                 _ => 0.0,
             };
             // Not shown yet and not ready (its HWND still to be styled: a key in the first second; or another scale
             // than the main window's): it shows once it is, with its whole motion.
-            if !self.qwin.shown && (self.qwin.hwnd.is_none() || !self.quick_scales_match()) {
-                self.qwin.motion = Motion::Still;
-                self.qwin.motion_timer.stop();
-                self.qwin.open_waits = true;
-                self.qwin.scale_wait = Some(Instant::now());
+            if !self.win.qwin.shown && (self.win.qwin.hwnd.is_none() || !self.quick_scales_match())
+            {
+                self.win.qwin.motion = Motion::Still;
+                self.win.qwin.motion_timer.stop();
+                self.win.qwin.open_waits = true;
+                self.win.qwin.scale_wait = Some(Instant::now());
                 self.home_quick_window();
                 self.open_waiting();
                 return;
             }
-            self.qwin.open_waits = false;
+            self.win.qwin.open_waits = false;
             self.begin_open(from);
-        } else if let Some(w) = self.qwin.window.as_ref() {
+        } else if let Some(w) = self.win.qwin.window.as_ref() {
             w.invoke_refocus();
         }
         self.quick_window_keys();
@@ -1096,24 +1104,25 @@ impl Ctl {
     /// goes to the screen now. Without Windows' animation effects it shows fully open at once.
     fn begin_open(&mut self, from: f32) {
         let moves = self
+            .win
             .app
             .upgrade()
             .is_some_and(|app| !app.global::<crate::Motion>().get_reduce());
         if moves {
             let now = Instant::now();
             let back = OPEN_FOR.mul_f32(from);
-            self.qwin.motion = Motion::Opening(now.checked_sub(back).unwrap_or(now));
-            (self.qwin.step_at, self.qwin.step_gap_ms) = (Some(now), 0.0);
+            self.win.qwin.motion = Motion::Opening(now.checked_sub(back).unwrap_or(now));
+            (self.win.qwin.step_at, self.win.qwin.step_gap_ms) = (Some(now), 0.0);
             self.set_look(from);
         } else {
-            self.qwin.motion = Motion::Still;
+            self.win.qwin.motion = Motion::Still;
             self.set_look(1.0);
         }
         self.reveal_quick_window();
         if moves {
             self.start_quick_motion();
-        } else if self.qwin.shown {
-            self.quick.stamps.end("open", Instant::now());
+        } else if self.win.qwin.shown {
+            self.win.quick.stamps.end("open", Instant::now());
         }
     }
 
@@ -1123,14 +1132,14 @@ impl Ctl {
         if !self.real_focus {
             return;
         }
-        let Some(h) = self.qwin.hwnd else {
+        let Some(h) = self.win.qwin.hwnd else {
             return;
         };
         take_keys(h);
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
         // SAFETY: GetFocus only reads which of this thread's windows has the keys.
         let has_keys = unsafe { GetFocus() } as isize == h;
-        let Some(w) = self.qwin.window.as_ref() else {
+        let Some(w) = self.win.qwin.window.as_ref() else {
             return;
         };
         if has_keys && !w.get_focused() {
@@ -1139,52 +1148,54 @@ impl Ctl {
             w.invoke_refocus();
         }
         if w.get_focused() {
-            self.quick.stamps.mark("focused", Instant::now());
+            self.win.quick.stamps.mark("focused", Instant::now());
         }
     }
 
     /// Shows or hides the dim for this open (Dim and Both), at its alpha; made at its first use.
     fn show_dim(&mut self, on: bool) {
-        let on = on && self.qwin.dims;
+        let on = on && self.win.qwin.dims;
         if !on {
-            if let Some(d) = self.qwin.dim {
+            if let Some(d) = self.win.qwin.dim {
                 fb_win::dim_window::show(d, None);
             }
-            self.qwin.dim_alpha = 0;
+            self.win.qwin.dim_alpha = 0;
             return;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let rect = self.page_on_screen(&app);
-        if self.qwin.dim.is_none() {
-            self.qwin.dim = fb_win::dim_window::create(self.hwnd, rect, dim_clicked);
-            if self.qwin.dim.is_none() {
+        if self.win.qwin.dim.is_none() {
+            self.win.qwin.dim = fb_win::dim_window::create(self.win.hwnd, rect, dim_clicked);
+            if self.win.qwin.dim.is_none() {
                 log::warn!("the quick bar's dim could not be made");
             }
         }
-        let (Some(d), Some(h)) = (self.qwin.dim, self.qwin.hwnd) else {
+        let (Some(d), Some(h)) = (self.win.qwin.dim, self.win.qwin.hwnd) else {
             return;
         };
-        self.set_dim_alpha(dim_at(self.qwin.t, fb_win::dim_window::DIM_ALPHA));
+        self.set_dim_alpha(dim_at(self.win.qwin.t, fb_win::dim_window::DIM_ALPHA));
         fb_win::dim_window::show(d, Some((rect, h)));
     }
 
     fn set_dim_alpha(&mut self, a: u8) {
-        if let Some(d) = self.qwin.dim
-            && a != self.qwin.dim_alpha
+        if let Some(d) = self.win.qwin.dim
+            && a != self.win.qwin.dim_alpha
         {
             fb_win::dim_window::set_alpha(d, a);
         }
-        self.qwin.dim_alpha = a;
+        self.win.qwin.dim_alpha = a;
     }
 
     /// Steps the bar's motion every 16 ms until it ends.
     fn start_quick_motion(&mut self) {
-        self.qwin
+        let win = self.win_id;
+        self.win
+            .qwin
             .motion_timer
-            .start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::quick_motion_step)
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::quick_motion_step)
             });
     }
 
@@ -1192,27 +1203,27 @@ impl Ctl {
     /// its window hides and the page is live again.
     fn quick_motion_step(&mut self) {
         let now = Instant::now();
-        match self.qwin.motion {
-            Motion::Still => self.qwin.motion_timer.stop(),
+        match self.win.qwin.motion {
+            Motion::Still => self.win.qwin.motion_timer.stop(),
             Motion::Opening(since) => {
                 let t = progress(now.saturating_duration_since(since), OPEN_FOR);
                 self.set_look(t);
-                if self.qwin.dims {
+                if self.win.qwin.dims {
                     self.set_dim_alpha(dim_at(t, fb_win::dim_window::DIM_ALPHA));
                 }
                 self.present_quick();
-                if let Some(last) = self.qwin.step_at.replace(now) {
+                if let Some(last) = self.win.qwin.step_at.replace(now) {
                     let gap = now.saturating_duration_since(last).as_secs_f64() * 1000.0;
-                    self.qwin.step_gap_ms = self.qwin.step_gap_ms.max(gap);
+                    self.win.qwin.step_gap_ms = self.win.qwin.step_gap_ms.max(gap);
                 }
                 if t >= 1.0 {
-                    self.qwin.motion = Motion::Still;
-                    self.qwin.motion_timer.stop();
+                    self.win.qwin.motion = Motion::Still;
+                    self.win.qwin.motion_timer.stop();
                     // The whole pill's box takes the pointer now (it followed the drawn box while it opened).
                     self.shape_quick_window(true);
                     // Only an open that was seen counts as one.
-                    if self.qwin.shown {
-                        self.quick.stamps.mark("open", now);
+                    if self.win.qwin.shown {
+                        self.win.quick.stamps.mark("open", now);
                     }
                     self.stamp_bar();
                     self.write_state();
@@ -1225,7 +1236,7 @@ impl Ctl {
                 );
                 let t = from * (1.0 - p);
                 self.set_look(t);
-                if self.qwin.dims {
+                if self.win.qwin.dims {
                     self.set_dim_alpha(dim_at(t, fb_win::dim_window::DIM_ALPHA));
                 }
                 self.present_quick();
@@ -1235,14 +1246,14 @@ impl Ctl {
             }
             Motion::Pinch { since, label } => {
                 let e = now.saturating_duration_since(since);
-                self.qwin.pinch = progress(e, PINCH_FOR);
-                self.qwin.said = if label { progress(e, SAID_FOR) } else { 0.0 };
-                if let Some(w) = self.qwin.window.as_ref() {
-                    w.set_pinch(self.qwin.pinch);
-                    w.set_said(self.qwin.said);
+                self.win.qwin.pinch = progress(e, PINCH_FOR);
+                self.win.qwin.said = if label { progress(e, SAID_FOR) } else { 0.0 };
+                if let Some(w) = self.win.qwin.window.as_ref() {
+                    w.set_pinch(self.win.qwin.pinch);
+                    w.set_said(self.win.qwin.said);
                 }
-                if self.qwin.dims {
-                    let content_out = (self.qwin.pinch / 0.3).min(1.0);
+                if self.win.qwin.dims {
+                    let content_out = (self.win.qwin.pinch / 0.3).min(1.0);
                     self.set_dim_alpha(
                         (f32::from(fb_win::dim_window::DIM_ALPHA) * (1.0 - content_out)).round()
                             as u8,
@@ -1250,7 +1261,7 @@ impl Ctl {
                 }
                 self.present_quick();
                 // The send dot takes over from the bar's own dot part way (`quick_dot.rs`).
-                self.quick_dot_pinch(self.qwin.pinch);
+                self.quick_dot_pinch(self.win.qwin.pinch);
                 let end = if label { SAID_FOR } else { PINCH_FOR };
                 if e >= end {
                     self.quick_window_gone();
@@ -1262,7 +1273,7 @@ impl Ctl {
     /// The bar leaves by its motion: a pinch to a dot after a send (`pinch`; "Queued" under the dot when `queued`),
     /// else the open played backward. With no motion (Windows' animation effects off) it is gone at once.
     pub(crate) fn quick_window_out(&mut self, pinch: bool, queued: bool) {
-        if let Some(w) = self.qwin.window.as_ref() {
+        if let Some(w) = self.win.qwin.window.as_ref() {
             w.set_open(false);
             w.set_hand_off(false);
             w.set_label(if queued { "Queued" } else { "" }.into());
@@ -1273,16 +1284,17 @@ impl Ctl {
         // From now on nothing of it takes the pointer: a click during the pinch or the fold reaches the page.
         self.shape_quick_window(false);
         let moves = self
+            .win
             .app
             .upgrade()
             .is_some_and(|app| !app.global::<crate::Motion>().get_reduce());
-        if !moves || !self.qwin.shown {
+        if !moves || !self.win.qwin.shown {
             self.quick_window_gone();
             return;
         }
-        self.qwin.last_out = if pinch { "pinch" } else { "cancel" };
+        self.win.qwin.last_out = if pinch { "pinch" } else { "cancel" };
         let now = Instant::now();
-        self.qwin.motion = if pinch {
+        self.win.qwin.motion = if pinch {
             Motion::Pinch {
                 since: now,
                 label: queued,
@@ -1290,7 +1302,7 @@ impl Ctl {
         } else {
             Motion::Cancel {
                 since: now,
-                from: self.qwin.t,
+                from: self.win.qwin.t,
             }
         };
         self.start_quick_motion();
@@ -1299,15 +1311,15 @@ impl Ctl {
 
     /// The send dot takes over from the pinch (`on`): the bar's own dot is not drawn past the hand-over.
     pub(crate) fn quick_hand_off(&self, on: bool) {
-        if let Some(w) = self.qwin.window.as_ref() {
+        if let Some(w) = self.win.qwin.window.as_ref() {
             w.set_hand_off(on);
         }
     }
 
     /// The motion out is over (or there is none): the window and the dim hide, and the shell's bar is closed.
     fn quick_window_gone(&mut self) {
-        self.qwin.motion = Motion::Still;
-        self.qwin.motion_timer.stop();
+        self.win.qwin.motion = Motion::Still;
+        self.win.qwin.motion_timer.stop();
         self.hide_quick_window();
         // A pinch that ended before its step reached the hand-over still hands over.
         self.quick_dot_pinch(1.0);
@@ -1316,22 +1328,22 @@ impl Ctl {
 
     /// Hides the window and the dim at once.
     fn hide_quick_window(&mut self) {
-        self.qwin.blur_timer.stop();
-        if let Some(h) = self.qwin.hwnd
-            && self.qwin.shown
+        self.win.qwin.blur_timer.stop();
+        if let Some(h) = self.win.qwin.hwnd
+            && self.win.qwin.shown
         {
             // SAFETY: our own windows.
             unsafe {
-                if let Some(p) = self.qwin.pixels {
+                if let Some(p) = self.win.qwin.pixels {
                     ShowWindow(p as HWND, SW_HIDE);
                 }
                 ShowWindow(h as HWND, SW_HIDE);
             }
         }
-        self.qwin.shown = false;
-        self.qwin.tucked = false;
+        self.win.qwin.shown = false;
+        self.win.qwin.tucked = false;
         self.show_dim(false);
-        if let Some(w) = self.qwin.window.as_ref() {
+        if let Some(w) = self.win.qwin.window.as_ref() {
             w.set_open(false);
         }
     }
@@ -1341,18 +1353,18 @@ impl Ctl {
     /// (Blur, Both) came over it: the bar and its dim go back on top.
     pub(crate) fn sync_quick_window(&mut self) {
         if self.shell.quick() == shell::Omni::Closed
-            && self.qwin.shown
+            && self.win.qwin.shown
             && !matches!(
-                self.qwin.motion,
+                self.win.qwin.motion,
                 Motion::Cancel { .. } | Motion::Pinch { .. }
             )
         {
-            let had_keys = self.real_focus && self.qwin.in_front();
-            self.qwin.motion = Motion::Still;
-            self.qwin.motion_timer.stop();
+            let had_keys = self.real_focus && self.win.qwin.in_front();
+            self.win.qwin.motion = Motion::Still;
+            self.win.qwin.motion_timer.stop();
             self.hide_quick_window();
             if had_keys {
-                take_keys(self.hwnd);
+                take_keys(self.win.hwnd);
             }
         }
     }
@@ -1361,11 +1373,11 @@ impl Ctl {
     /// the bar's window and its
     /// picture go above it, in that order, each raised to the top of this app's windows without activation.
     pub(crate) fn raise_quick_window(&mut self) {
-        let Some(h) = self.qwin.hwnd.filter(|_| self.qwin.shown) else {
+        let Some(h) = self.win.qwin.hwnd.filter(|_| self.win.qwin.shown) else {
             return;
         };
-        let dim = self.qwin.dim.filter(|_| self.qwin.dims);
-        for w in [dim, Some(h), self.qwin.pixels].into_iter().flatten() {
+        let dim = self.win.qwin.dim.filter(|_| self.win.qwin.dims);
+        for w in [dim, Some(h), self.win.qwin.pixels].into_iter().flatten() {
             // SAFETY: our own window, raised without activation.
             unsafe {
                 SetWindowPos(
@@ -1385,7 +1397,7 @@ impl Ctl {
             b.is_none() || matches!((a, b), (Some(a), Some(b)) if a < b)
         };
         let under = [at("cover"), at("guard"), at("card")];
-        self.qwin.raised_over = Some(
+        self.win.qwin.raised_over = Some(
             above(at("picture"), at("bar"))
                 && under
                     .iter()
@@ -1397,18 +1409,18 @@ impl Ctl {
     /// hides with the window), and the hidden one goes there too, so it has that monitor's scale at the next open.
     pub(crate) fn place_quick_window(&mut self) {
         self.quick_follow_iconic();
-        if self.qwin.tucked {
+        if self.win.qwin.tucked {
             return;
         }
-        if !self.qwin.shown {
+        if !self.win.qwin.shown {
             self.home_quick_window();
             return;
         }
-        let was = (self.qwin.at, self.qwin.size);
+        let was = (self.win.qwin.at, self.win.qwin.size);
         self.size_quick_window();
         self.present_quick();
         self.show_dim(true);
-        if (self.qwin.at, self.qwin.size) != was {
+        if (self.win.qwin.at, self.win.qwin.size) != was {
             self.write_state();
         }
     }
@@ -1416,33 +1428,35 @@ impl Ctl {
     /// The bar is closing: whether its window has the keys now (they go back to the page at once, not after the
     /// motion, so typing goes there).
     pub(crate) fn quick_had_keys(&self) -> bool {
-        self.real_focus && self.qwin.in_front()
+        self.real_focus && self.win.qwin.in_front()
     }
 
     /// The bar's window gave the keys back: the main window is the active one again.
     pub(crate) fn quick_keys_back(&mut self) {
-        take_keys(self.hwnd);
+        take_keys(self.win.hwnd);
     }
 
     /// The bar's window took or lost the keys (winit's focus). Lost while the bar is open: a mouse button down then
     /// (`clicked`) is a click outside it; what happened is read a moment later ([`Ctl::quick_blur_settled`]).
     pub(crate) fn quick_window_focus(&mut self, has: bool, clicked: bool) {
+        let win = self.win_id;
         if has {
             // Back in front (Windows may give the bar's window the keys straight away on a return from another
             // app): a later activation of the main window is a click on it, not a return.
-            self.qwin.away = false;
-            self.quick.stamps.mark("focused", Instant::now());
+            self.win.qwin.away = false;
+            self.win.quick.stamps.mark("focused", Instant::now());
             return;
         }
         if self.shell.quick() != shell::Omni::Open || !self.real_focus {
             return;
         }
-        self.qwin.blurs += 1;
-        self.qwin.clicked = clicked;
-        self.qwin
+        self.win.qwin.blurs += 1;
+        self.win.qwin.clicked = clicked;
+        self.win
+            .qwin
             .blur_timer
-            .start(slint::TimerMode::SingleShot, BLUR_SETTLE, || {
-                with_ctl(Ctl::quick_blur_settled)
+            .start(slint::TimerMode::SingleShot, BLUR_SETTLE, move || {
+                with_win(win, Ctl::quick_blur_settled)
             });
     }
 
@@ -1454,8 +1468,8 @@ impl Ctl {
         if self.shell.quick() != shell::Omni::Open {
             return;
         }
-        if self.qwin.in_front() {
-            self.qwin.take_backs = 0;
+        if self.win.qwin.in_front() {
+            self.win.qwin.take_backs = 0;
             return;
         }
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
@@ -1464,26 +1478,27 @@ impl Ctl {
             unsafe { (GetForegroundWindow() as isize, GetActiveWindow() as isize) };
         // A click made the main window this app's active one (on the e2e's hidden desktop no window of ours is ever
         // the one in front, so the thread's active window tells there).
-        let main_took = front == self.hwnd || (self.qwin.clicked && active == self.hwnd);
+        let main_took =
+            front == self.win.hwnd || (self.win.qwin.clicked && active == self.win.hwnd);
         if !main_took {
-            self.qwin.away = true;
+            self.win.qwin.away = true;
             return;
         }
-        self.qwin.take_backs = take_backs_before(
-            self.qwin.take_backs,
-            self.qwin.last_take.map(|t| t.elapsed()),
+        self.win.qwin.take_backs = take_backs_before(
+            self.win.qwin.take_backs,
+            self.win.qwin.last_take.map(|t| t.elapsed()),
         );
         let keys_at = fb_win::page_key::focused_class();
-        if self.qwin.clicked || self.qwin.take_backs >= TAKE_BACKS {
+        if self.win.qwin.clicked || self.win.qwin.take_backs >= TAKE_BACKS {
             log::info!(
                 "the quick bar closes: its window lost the keys (a click: {}, the keys at {keys_at:?})",
-                self.qwin.clicked
+                self.win.qwin.clicked
             );
             self.quick_close_outside();
             return;
         }
-        self.qwin.take_backs += 1;
-        self.qwin.last_take = Some(Instant::now());
+        self.win.qwin.take_backs += 1;
+        self.win.qwin.last_take = Some(Instant::now());
         log::info!(
             "the quick bar's window lost the keys to nobody (the keys at {keys_at:?}): taken back"
         );
@@ -1493,10 +1508,10 @@ impl Ctl {
     /// The main window became the active one again while the bar is open and its window is not in front (the person
     /// came back from another app): a click (on the page, the chrome) closes the bar; else its field takes the keys.
     pub(crate) fn quick_main_active(&mut self) {
-        if !std::mem::take(&mut self.qwin.away)
+        if !std::mem::take(&mut self.win.qwin.away)
             || self.shell.quick() != shell::Omni::Open
             || !self.real_focus
-            || self.qwin.in_front()
+            || self.win.qwin.in_front()
         {
             return;
         }
@@ -1517,20 +1532,20 @@ impl Ctl {
         }
         // The bar's window has the keys first (on the hidden desktop a caption flash can have moved them to the main
         // window already), then the click takes them.
-        if let Some(h) = self.qwin.hwnd {
+        if let Some(h) = self.win.qwin.hwnd {
             take_keys(h);
         }
         E2E_HELD.store(true, std::sync::atomic::Ordering::Relaxed);
         slint::Timer::single_shot(BLUR_SETTLE * 3, || {
             E2E_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
         });
-        take_keys(self.hwnd);
+        take_keys(self.win.hwnd);
     }
 
     /// The window the e2e's keys go to while the bar is open (its own window has them then).
     pub(crate) fn quick_keys_window(&self) -> Option<&slint::Window> {
-        if self.shell.quick() == shell::Omni::Open && self.qwin.shown {
-            self.qwin.slint_window()
+        if self.shell.quick() == shell::Omni::Open && self.win.qwin.shown {
+            self.win.qwin.slint_window()
         } else {
             None
         }
@@ -1538,7 +1553,8 @@ impl Ctl {
 
     /// What shows under the dot as it goes ("Queued", or nothing).
     pub(crate) fn quick_label(&self) -> String {
-        self.qwin
+        self.win
+            .qwin
             .window
             .as_ref()
             .map(|w| w.get_label().to_string())
@@ -1547,7 +1563,7 @@ impl Ctl {
 
     /// The pill's box in its window (logical px: x, y, w, h).
     pub(crate) fn quick_box(&self) -> serde_json::Value {
-        match self.qwin.window.as_ref() {
+        match self.win.qwin.window.as_ref() {
             Some(w) => {
                 serde_json::json!([w.get_box_x(), w.get_box_y(), w.get_box_w(), w.get_box_h()])
             }
@@ -1575,24 +1591,24 @@ impl Ctl {
             }
         };
         serde_json::json!({
-            "picture": place(self.qwin.pixels),
-            "bar": place(self.qwin.hwnd),
-            "dim": place(self.qwin.dim),
-            "cover": place(self.cover.as_ref().map(crate::still_cover::Cover::hwnd)),
-            "guard": place(self.click_guard.as_ref().map(crate::click_guard::ClickGuard::hwnd)),
-            "card": place(self.card.hwnd),
+            "picture": place(self.win.qwin.pixels),
+            "bar": place(self.win.qwin.hwnd),
+            "dim": place(self.win.qwin.dim),
+            "cover": place(self.win.cover.as_ref().map(crate::still_cover::Cover::hwnd)),
+            "guard": place(self.win.click_guard.as_ref().map(crate::click_guard::ClickGuard::hwnd)),
+            "card": place(self.win.card.hwnd),
         })
     }
 
     /// The e2e state's part of the bar's window.
     pub(crate) fn quick_window_json(&self) -> serde_json::Value {
-        let window = self.qwin.hwnd.map(|h| {
+        let window = self.win.qwin.hwnd.map(|h| {
             let r = fb_win::window_park::report(h);
             // SAFETY: plain queries on our own window.
             let (visible, owned) = unsafe {
                 (
                     IsWindowVisible(h as HWND) != 0,
-                    GetWindow(h as HWND, GW_OWNER) as isize == self.hwnd,
+                    GetWindow(h as HWND, GW_OWNER) as isize == self.win.hwnd,
                 )
             };
             serde_json::json!({
@@ -1607,47 +1623,47 @@ impl Ctl {
             })
         });
         serde_json::json!({
-            "made": self.qwin.window.is_some(),
-            "styled": self.qwin.hwnd.is_some(),
-            "shown": self.qwin.shown,
-            "motion": match self.qwin.motion {
+            "made": self.win.qwin.window.is_some(),
+            "styled": self.win.qwin.hwnd.is_some(),
+            "shown": self.win.qwin.shown,
+            "motion": match self.win.qwin.motion {
                 Motion::Still => "still",
                 Motion::Opening(_) => "open",
                 Motion::Cancel { .. } => "cancel",
                 Motion::Pinch { .. } => "pinch",
             },
-            "t": self.qwin.t,
-            "at": self.qwin.at.map(|r| [r.0, r.1, r.2, r.3]),
-            "size": [self.qwin.size.0, self.qwin.size.1],
-            "presents": self.qwin.presents,
-            "raised_over": self.qwin.raised_over,
+            "t": self.win.qwin.t,
+            "at": self.win.qwin.at.map(|r| [r.0, r.1, r.2, r.3]),
+            "size": [self.win.qwin.size.0, self.win.qwin.size.1],
+            "presents": self.win.qwin.presents,
+            "raised_over": self.win.qwin.raised_over,
             "born_hooked": QUICK_BORN.load(std::sync::atomic::Ordering::Relaxed),
             "z": self.quick_z_order(),
-            "last_out": self.qwin.last_out,
-            "reopens": self.qwin.reopens,
-            "presents_open": self.qwin.presents_open,
-            "present_ms": (self.qwin.present_ms * 100.0).round() / 100.0,
-            "open_step_gap_ms": (self.qwin.step_gap_ms * 10.0).round() / 10.0,
-            "present_error": self.qwin.present_error,
-            "dims": self.qwin.dims,
-            "dim_alpha": self.qwin.dim_alpha,
-            "dim_visible": self.qwin.dim.is_some_and(|d| unsafe {
+            "last_out": self.win.qwin.last_out,
+            "reopens": self.win.qwin.reopens,
+            "presents_open": self.win.qwin.presents_open,
+            "present_ms": (self.win.qwin.present_ms * 100.0).round() / 100.0,
+            "open_step_gap_ms": (self.win.qwin.step_gap_ms * 10.0).round() / 10.0,
+            "present_error": self.win.qwin.present_error,
+            "dims": self.win.qwin.dims,
+            "dim_alpha": self.win.qwin.dim_alpha,
+            "dim_visible": self.win.qwin.dim.is_some_and(|d| unsafe {
                 // SAFETY: a plain query on our own window.
                 IsWindowVisible(d as HWND) != 0
             }),
             "window": window,
-            "scale": self.qwin.window.as_ref().map(|w| w.window().scale_factor()),
-            "main_scale": self.app.upgrade().map(|a| a.window().scale_factor()),
+            "scale": self.win.qwin.window.as_ref().map(|w| w.window().scale_factor()),
+            "main_scale": self.win.app.upgrade().map(|a| a.window().scale_factor()),
             "scale_match": self.quick_scales_match(),
-            "shape_on": self.qwin.shape.as_ref().is_some_and(|s| !s.is_empty()),
-            "shape_parts": self.qwin.shape.as_ref().map_or(0, Vec::len),
+            "shape_on": self.win.qwin.shape.as_ref().is_some_and(|s| !s.is_empty()),
+            "shape_parts": self.win.qwin.shape.as_ref().map_or(0, Vec::len),
             "hit": self.quick_hit_json(),
-            "tucked": self.qwin.tucked,
-            "open_waits": self.qwin.open_waits,
-            "glow": self.qwin.tone.json(),
+            "tucked": self.win.qwin.tucked,
+            "open_waits": self.win.qwin.open_waits,
+            "glow": self.win.qwin.tone.json(),
             "glow_ahead": self.quick_tone_ahead(),
-            "glow_builds": self.qwin.glow_table.builds,
-            "glow_o": self.qwin.window.as_ref().map(QuickWindow::get_glow_o),
+            "glow_builds": self.win.qwin.glow_table.builds,
+            "glow_o": self.win.qwin.window.as_ref().map(QuickWindow::get_glow_o),
         })
     }
 
@@ -1656,7 +1672,7 @@ impl Ctl {
     /// the point above the pill and at its middle on the screen (whether it is the bar's: Windows' own hit test,
     /// which looks at parked windows too).
     fn quick_hit_json(&self) -> serde_json::Value {
-        let (Some(h), Some(w)) = (self.qwin.hwnd, self.qwin.window.as_ref()) else {
+        let (Some(h), Some(w)) = (self.win.qwin.hwnd, self.win.qwin.window.as_ref()) else {
             return serde_json::Value::Null;
         };
         let scale = w.window().scale_factor();
@@ -1693,7 +1709,7 @@ impl Ctl {
             (has, r.0, r.1, r.2, r.3, [b.left, b.top, b.right, b.bottom])
         };
         let is_bar_at = |y: i32| {
-            self.qwin.at.map(|at| {
+            self.win.qwin.at.map(|at| {
                 // SAFETY: a plain query of the window at a point of the screen.
                 let found = unsafe {
                     WindowFromPoint(POINT {
@@ -1725,12 +1741,12 @@ impl Ctl {
         seen: Option<&std::path::Path>,
         at: Option<f32>,
     ) -> serde_json::Value {
-        let held = at.filter(|_| self.qwin.shown && self.qwin.motion == Motion::Still);
+        let held = at.filter(|_| self.win.qwin.shown && self.win.qwin.motion == Motion::Still);
         if let Some(t) = held {
             self.set_look(t);
         }
         let mut v = self.quick_snapshot(path, seen);
-        if let Some(w) = self.qwin.window.as_ref() {
+        if let Some(w) = self.win.qwin.window.as_ref() {
             v["box"] =
                 serde_json::json!([w.get_box_x(), w.get_box_y(), w.get_box_w(), w.get_box_h()]);
             v["glow_o"] = serde_json::json!(w.get_glow_o());
@@ -1752,6 +1768,7 @@ impl Ctl {
         seen: Option<&std::path::Path>,
     ) -> serde_json::Value {
         let Some(shot) = self
+            .win
             .qwin
             .window
             .as_ref()
@@ -1764,7 +1781,7 @@ impl Ctl {
             Err(e) => return serde_json::json!({ "error": format!("no snapshot: {e}") }),
         };
         let (sw, sh) = (shot.width() as usize, shot.height() as usize);
-        let bytes = self.qwin.screen_bytes(shot.as_bytes(), sw, sh);
+        let bytes = self.win.qwin.screen_bytes(shot.as_bytes(), sw, sh);
         let img = crate::png_image::Rgba {
             width: shot.width(),
             height: shot.height(),
@@ -1779,7 +1796,7 @@ impl Ctl {
             }),
             Err(e) => return e,
         };
-        let Some(w) = self.qwin.window.as_ref() else {
+        let Some(w) = self.win.qwin.window.as_ref() else {
             return v;
         };
         let scale = w.window().scale_factor();
@@ -1795,20 +1812,20 @@ impl Ctl {
         v["pill_alpha"] = serde_json::json!(at(mid.0, mid.1).map(|i| img.pixels[i + 3]));
         v["edge_alpha"] = serde_json::json!(edge_alpha(&img.pixels, sw));
         // What is drawn now is what was last put on the screen (its text, its caret, its glow).
-        v["on_screen"] = serde_json::json!(picture_hash(&bytes) == self.qwin.last_hash);
+        v["on_screen"] = serde_json::json!(picture_hash(&bytes) == self.win.qwin.last_hash);
         if let Some(seen) = seen {
             use crate::quick_glow as g;
-            let blend = self.qwin.tone.blend();
+            let blend = self.win.qwin.tone.blend();
             let dim = |c| {
-                if self.qwin.dims {
+                if self.win.qwin.dims {
                     g::dimmed(c, fb_win::dim_window::DIM_ALPHA, blend)
                 } else {
                     c
                 }
             };
             // The page is where the ease goes (it has already changed); the strength is part way through the ease.
-            let under = dim(self.qwin.tone.target());
-            let eased = dim(self.qwin.tone.now(Instant::now()));
+            let under = dim(self.win.qwin.tone.target());
+            let eased = dim(self.win.qwin.tone.now(Instant::now()));
             let mut out = Vec::with_capacity(sw * sh * 4);
             for p in bytes.as_chunks::<4>().0 {
                 let c = g::dwm_over(*p, under, blend);
@@ -1836,7 +1853,7 @@ impl Ctl {
             let tint = g::ring_colour(x - bx, bw, r);
             let design = g::edge_alpha(g::luminance(eased))
                 * w.get_glow_o()
-                * self.qwin.tone.strength(Instant::now());
+                * self.win.qwin.tone.strength(Instant::now());
             let looks = at(x, foot).map(|i| {
                 let p = [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]];
                 g::seen_alpha(g::dwm_over(p, under, blend), under, tint)
@@ -1884,7 +1901,7 @@ fn write_png(
 /// `Focused` never came for this window (seen 2026-12-09 on the hidden desktop: its `Moved` and `Resized` came, no
 /// `Focused`), so the blur guard listens here. The button is read at once: a quick click is over by the time the
 /// controller looks.
-fn listen_focus(h: isize) -> bool {
+fn listen_focus(h: isize, win: WinId) -> bool {
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{WM_KILLFOCUS, WM_SETFOCUS};
@@ -1895,21 +1912,22 @@ fn listen_focus(h: isize) -> bool {
         w: WPARAM,
         l: LPARAM,
         _id: usize,
-        _data: usize,
+        data: usize,
     ) -> LRESULT {
         if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
             let has = msg == WM_SETFOCUS;
             let clicked = !has && button_down();
             // Never into the controller from inside a window procedure: at the loop's next turn.
+            let win = WinId(u32::try_from(data).unwrap_or(0));
             slint::Timer::single_shot(Duration::ZERO, move || {
-                with_ctl(move |c| c.quick_window_focus(has, clicked));
+                with_win(win, move |c| c.quick_window_focus(has, clicked));
             });
         }
         // SAFETY: the next procedure in the chain, with the same arguments.
         unsafe { DefSubclassProc(h, msg, w, l) }
     }
     // SAFETY: subclasses our own window from its own thread; the procedure is a plain function.
-    unsafe { SetWindowSubclass(h as HWND, Some(proc_), ID, 0) != 0 }
+    unsafe { SetWindowSubclass(h as HWND, Some(proc_), ID, win.0 as usize) != 0 }
 }
 
 /// A click on the dim (from its window procedure): the bar closes, on the UI thread a moment later.
@@ -1919,27 +1937,31 @@ fn dim_clicked() {
 }
 
 /// The bar window's callbacks, and its frames and scale from winit.
-fn wire(w: &QuickWindow) {
-    w.on_submit(|text| {
+fn wire(w: &QuickWindow, win: WinId) {
+    w.on_submit(move |text| {
         let text = text.to_string();
-        with_ctl(move |c| c.quick_submit(&text))
+        with_win(win, move |c| c.quick_submit(&text))
     });
-    w.on_escape(|| with_ctl(Ctl::quick_close));
-    w.on_dismissed(|| with_ctl(Ctl::quick_close_outside));
-    w.on_key(|text, ctrl, shift, alt, repeat| crate::window_chord(&text, ctrl, shift, alt, repeat));
+    w.on_escape(move || with_win(win, Ctl::quick_close));
+    w.on_dismissed(move || with_win(win, Ctl::quick_close_outside));
+    w.on_key(move |text, ctrl, shift, alt, repeat| {
+        crate::window_chord(&text, ctrl, shift, alt, repeat, win)
+    });
     // The pickers (`quick_picker.rs`).
-    w.on_agent_picked(|i| with_ctl(move |c| c.picker_agent(i)));
-    w.on_model_picked(|i| with_ctl(move |c| c.picker_model(i)));
-    w.on_undo(|| with_ctl(Ctl::picker_undo));
-    w.on_menu_changed(|m| with_ctl(move |c| c.picker_menu(m)));
+    w.on_agent_picked(move |i| with_win(win, move |c| c.picker_agent(i)));
+    w.on_model_picked(move |i| with_win(win, move |c| c.picker_model(i)));
+    w.on_undo(move || with_win(win, Ctl::picker_undo));
+    w.on_menu_changed(move |m| with_win(win, move |c| c.picker_menu(m)));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         match ev {
-            WindowEvent::RedrawRequested => with_ctl(Ctl::quick_redraw_asked),
+            WindowEvent::RedrawRequested => with_win(win, Ctl::quick_redraw_asked),
             WindowEvent::ScaleFactorChanged { .. } => {
                 // After Slint took the new scale (this runs again at the loop's next turn).
-                slint::Timer::single_shot(Duration::ZERO, || with_ctl(Ctl::quick_scale_changed));
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    with_win(win, Ctl::quick_scale_changed)
+                });
             }
             // Its focus comes from its own window procedure ([`listen_focus`]).
             _ => {}

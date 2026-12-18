@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::crash;
 use crate::omni_window::{fade, progress};
 use crate::term_glue::hwnd_of_window;
-use crate::{CrashDot, CrashWindow, Ctl, with_ctl};
+use crate::{CrashDot, CrashWindow, Ctl, shell::WinId, with_win};
 
 /// The fade in and the fade out (both under `Motion.d`'s 150 ms cap).
 pub const IN_FOR: Duration = Duration::from_millis(120);
@@ -108,20 +108,20 @@ impl CrashWin {
     }
 }
 
-fn wire(w: &CrashWindow) {
-    w.on_restore(|| with_ctl(Ctl::crash_restore));
-    w.on_fresh(|| with_ctl(Ctl::crash_fresh));
+fn wire(w: &CrashWindow, win: WinId) {
+    w.on_restore(move || with_win(win, Ctl::crash_restore));
+    w.on_fresh(move || with_win(win, Ctl::crash_fresh));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         match ev {
-            WindowEvent::RedrawRequested => with_ctl(Ctl::crash_win_redraw_asked),
+            WindowEvent::RedrawRequested => with_win(win, Ctl::crash_win_redraw_asked),
             WindowEvent::ScaleFactorChanged { .. } => {
-                slint::Timer::single_shot(Duration::ZERO, || {
-                    with_ctl(|c| {
-                        c.cwin.size = None;
-                        c.cwin.at = None;
-                        c.cwin.rgn = None;
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    with_win(win, |c| {
+                        c.win.cwin.size = None;
+                        c.win.cwin.at = None;
+                        c.win.cwin.rgn = None;
                         c.place_crash_win();
                     })
                 });
@@ -138,15 +138,15 @@ impl Ctl {
         if self.e2e {
             return;
         }
-        self.cwin.want = owed;
+        self.win.cwin.want = owed;
         if !owed {
             self.crash_win_out();
             return;
         }
-        if self.cwin.window.is_none() {
+        if self.win.cwin.window.is_none() {
             self.make_crash_win();
         }
-        if self.cwin.window.is_some() && (!self.cwin.shown || self.cwin.going_out()) {
+        if self.win.cwin.window.is_some() && (!self.win.cwin.shown || self.win.cwin.going_out()) {
             self.fill_crash_win();
             self.begin_crash_win();
         }
@@ -154,24 +154,27 @@ impl Ctl {
 
     /// Each turn of the main tick: while the card is up it follows the page area.
     pub(crate) fn crash_win_tick(&mut self) {
-        if self.cwin.window.is_none() || !self.cwin.shown || self.cwin.motion != Motion::Still {
+        if self.win.cwin.window.is_none()
+            || !self.win.cwin.shown
+            || self.win.cwin.motion != Motion::Still
+        {
             return;
         }
-        let before = (self.cwin.at, self.cwin.size);
+        let before = (self.win.cwin.at, self.win.cwin.size);
         self.place_crash_win();
-        if (self.cwin.at, self.cwin.size) != before {
+        if (self.win.cwin.at, self.win.cwin.size) != before {
             self.present_crash_win();
         }
     }
 
     fn make_crash_win(&mut self) -> bool {
-        if self.cwin.window.is_some() {
+        if self.win.cwin.window.is_some() {
             return true;
         }
-        if self.hwnd == 0 {
+        if self.win.hwnd == 0 {
             return false;
         }
-        crate::set_window_owner(self.hwnd);
+        crate::set_window_owner(self.win.hwnd);
         NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
         let made = CrashWindow::new();
         NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -182,24 +185,25 @@ impl Ctl {
                 return false;
             }
         };
-        wire(&w);
-        if let Some(app) = self.app.upgrade() {
+        wire(&w, self.win_id);
+        if let Some(app) = self.win.app.upgrade() {
             crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the restore card's window could not be made: {e}");
         }
-        self.cwin.window = Some(w);
+        self.win.cwin.window = Some(w);
         self.style_crash_win();
         true
     }
 
     /// Once winit made its HWND: layered, off the taskbar, hidden.
     fn style_crash_win(&mut self) {
-        if self.cwin.hwnd.is_some() {
+        if self.win.cwin.hwnd.is_some() {
             return;
         }
         let Some(h) = self
+            .win
             .cwin
             .window
             .as_ref()
@@ -220,18 +224,18 @@ impl Ctl {
             ShowWindow(h as HWND, SW_HIDE);
         }
         let (x, y) = fb_win::window_park::parked_origin();
-        self.cwin.pixels =
+        self.win.cwin.pixels =
             fb_win::layered::create_overlay(crate::quick_window::PIXELS_CLASS, h, (x, y, 1, 1))
                 .map(|p| p as isize);
-        if self.cwin.pixels.is_none() {
+        if self.win.cwin.pixels.is_none() {
             log::warn!("the restore card's picture window could not be made");
         }
-        self.cwin.hwnd = Some(h);
+        self.win.cwin.hwnd = Some(h);
     }
 
     /// The card's words and dots.
     fn fill_crash_win(&mut self) {
-        let (Some(w), Some(ask)) = (self.cwin.window.as_ref(), self.crash.as_ref()) else {
+        let (Some(w), Some(ask)) = (self.win.cwin.window.as_ref(), self.crash.as_ref()) else {
             return;
         };
         let (colours, more) = crash::dots(&ask.saved);
@@ -248,41 +252,45 @@ impl Ctl {
 
     /// Opens the card: its place, its first frame, then its fade in.
     fn begin_crash_win(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let win = self.win_id;
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         self.style_crash_win();
-        if self.cwin.hwnd.is_none() {
+        if self.win.cwin.hwnd.is_none() {
             // Not ready yet: the next sync asks again.
             return;
         }
         let moves = !app.global::<crate::Motion>().get_reduce();
-        if let Some(w) = self.cwin.window.as_ref() {
+        if let Some(w) = self.win.cwin.window.as_ref() {
             crate::look::join(w, &app);
         }
-        self.cwin.timer.stop();
-        self.cwin.opened += 1;
-        self.cwin.motion = Motion::Still;
-        self.cwin.t = if moves { 0.0 } else { 1.0 };
-        self.cwin.size = None;
+        self.win.cwin.timer.stop();
+        self.win.cwin.opened += 1;
+        self.win.cwin.motion = Motion::Still;
+        self.win.cwin.t = if moves { 0.0 } else { 1.0 };
+        self.win.cwin.size = None;
         self.place_crash_win();
         self.show_crash_win();
         self.present_crash_win();
         if moves {
-            self.cwin.motion = Motion::In(Instant::now());
-            self.cwin.steps = 0;
-            self.cwin.timer.start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::crash_win_step)
-            });
+            self.win.cwin.motion = Motion::In(Instant::now());
+            self.win.cwin.steps = 0;
+            self.win
+                .cwin
+                .timer
+                .start(slint::TimerMode::Repeated, STEP, move || {
+                    with_win(win, Ctl::crash_win_step)
+                });
         }
     }
 
     /// Sizes and places the window in the middle of the page area; set only on a change.
     fn place_crash_win(&mut self) {
-        let (Some(app), Some(h)) = (self.app.upgrade(), self.cwin.hwnd) else {
+        let (Some(app), Some(h)) = (self.win.app.upgrade(), self.win.cwin.hwnd) else {
             return;
         };
-        let Some(w) = self.cwin.window.as_ref() else {
+        let Some(w) = self.win.cwin.window.as_ref() else {
             return;
         };
         let main_scale = app.window().scale_factor().max(0.1);
@@ -294,8 +302,8 @@ impl Ctl {
             (logical.0 * scale).round() as i32,
             (logical.1 * scale).round() as i32,
         );
-        if self.cwin.size != Some(px) {
-            self.cwin.size = Some(px);
+        if self.win.cwin.size != Some(px) {
+            self.win.cwin.size = Some(px);
             w.window()
                 .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(
                     logical.0, logical.1,
@@ -303,13 +311,13 @@ impl Ctl {
         }
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: a plain query on our own window.
-        unsafe { ClientToScreen(self.hwnd as HWND, &raw mut origin) };
+        unsafe { ClientToScreen(self.win.hwnd as HWND, &raw mut origin) };
         let at = center_in(
             (origin.x + page.x, origin.y + page.y, page.w, page.h),
             px,
             (MARGIN * main_scale).round() as i32,
         );
-        if self.cwin.at != Some(at) {
+        if self.win.cwin.at != Some(at) {
             // SAFETY: our own window, moved without activation or a change of order.
             unsafe {
                 SetWindowPos(
@@ -322,10 +330,10 @@ impl Ctl {
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
-            self.cwin.at = Some(at);
+            self.win.cwin.at = Some(at);
         }
-        if self.cwin.rgn != Some(px) {
-            self.cwin.rgn = Some(px);
+        if self.win.cwin.rgn != Some(px) {
+            self.win.cwin.rgn = Some(px);
             // SAFETY: the region is handed to the window, which owns it from then on.
             unsafe {
                 let r = (RADIUS * scale).round() as i32 * 2;
@@ -340,10 +348,12 @@ impl Ctl {
 
     /// The window's snapshot, faded to the look, on the picture window.
     fn present_crash_win(&mut self) -> bool {
-        self.cwin.redraw_due = false;
-        let (Some(w), Some(pixels), Some(at)) =
-            (self.cwin.window.as_ref(), self.cwin.pixels, self.cwin.at)
-        else {
+        self.win.cwin.redraw_due = false;
+        let (Some(w), Some(pixels), Some(at)) = (
+            self.win.cwin.window.as_ref(),
+            self.win.cwin.pixels,
+            self.win.cwin.at,
+        ) else {
             return false;
         };
         let Ok(shot) = w.window().take_snapshot() else {
@@ -351,18 +361,20 @@ impl Ctl {
         };
         let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let mut px = crate::quick_window::premultiplied_bgra(shot.as_bytes());
-        fade(&mut px, self.cwin.t);
+        fade(&mut px, self.win.cwin.t);
         fb_win::layered::put_pixels(pixels, POINT { x: at.0, y: at.1 }, pw, ph, &px).is_ok()
     }
 
     fn crash_win_redraw_asked(&mut self) {
-        if !self.cwin.shown || self.cwin.redraw_due || self.cwin.motion != Motion::Still {
+        let win = self.win_id;
+        if !self.win.cwin.shown || self.win.cwin.redraw_due || self.win.cwin.motion != Motion::Still
+        {
             return;
         }
-        self.cwin.redraw_due = true;
-        slint::Timer::single_shot(Duration::ZERO, || {
-            with_ctl(|c| {
-                if c.cwin.shown {
+        self.win.cwin.redraw_due = true;
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_win(win, |c| {
+                if c.win.cwin.shown {
                     c.present_crash_win();
                 }
             })
@@ -370,37 +382,37 @@ impl Ctl {
     }
 
     fn show_crash_win(&mut self) {
-        let Some(h) = self.cwin.hwnd else {
+        let Some(h) = self.win.cwin.hwnd else {
             return;
         };
         // SAFETY: our own windows, shown without activation (the picture window is owned by the card's: above it).
         unsafe {
             ShowWindow(h as HWND, SW_SHOWNOACTIVATE);
-            if let Some(p) = self.cwin.pixels {
+            if let Some(p) = self.win.cwin.pixels {
                 ShowWindow(p as HWND, SW_SHOWNOACTIVATE);
             }
         }
-        self.cwin.shown = true;
+        self.win.cwin.shown = true;
     }
 
     fn crash_win_step(&mut self) {
         let now = Instant::now();
-        self.cwin.steps += 1;
-        match self.cwin.motion {
-            Motion::Still => self.cwin.timer.stop(),
+        self.win.cwin.steps += 1;
+        match self.win.cwin.motion {
+            Motion::Still => self.win.cwin.timer.stop(),
             Motion::In(since) => {
                 let t = progress(now.saturating_duration_since(since), IN_FOR);
-                self.cwin.t = t;
+                self.win.cwin.t = t;
                 self.present_crash_win();
                 if t >= 1.0 {
-                    self.cwin.motion = Motion::Still;
-                    self.cwin.timer.stop();
+                    self.win.cwin.motion = Motion::Still;
+                    self.win.cwin.timer.stop();
                     self.write_state();
                 }
             }
             Motion::Out { since, from } => {
                 let p = progress(now.saturating_duration_since(since), OUT_FOR);
-                self.cwin.t = from * (1.0 - p);
+                self.win.cwin.t = from * (1.0 - p);
                 self.present_crash_win();
                 if p >= 1.0 {
                     self.crash_win_gone();
@@ -411,10 +423,12 @@ impl Ctl {
 
     /// The card leaves by its fade (at once without motion).
     fn crash_win_out(&mut self) {
-        if self.cwin.going_out() || !self.cwin.shown {
+        let win = self.win_id;
+        if self.win.cwin.going_out() || !self.win.cwin.shown {
             return;
         }
         let moves = self
+            .win
             .app
             .upgrade()
             .is_some_and(|app| !app.global::<crate::Motion>().get_reduce());
@@ -422,47 +436,50 @@ impl Ctl {
             self.crash_win_gone();
             return;
         }
-        self.cwin.motion = Motion::Out {
+        self.win.cwin.motion = Motion::Out {
             since: Instant::now(),
-            from: self.cwin.t,
+            from: self.win.cwin.t,
         };
-        self.cwin.timer.start(slint::TimerMode::Repeated, STEP, || {
-            with_ctl(Ctl::crash_win_step)
-        });
+        self.win
+            .cwin
+            .timer
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::crash_win_step)
+            });
         self.crash_win_step();
     }
 
     /// The exit is over (or there is none): the card hides.
     fn crash_win_gone(&mut self) {
-        self.cwin.motion = Motion::Still;
-        self.cwin.timer.stop();
-        if let Some(h) = self.cwin.hwnd
-            && self.cwin.shown
+        self.win.cwin.motion = Motion::Still;
+        self.win.cwin.timer.stop();
+        if let Some(h) = self.win.cwin.hwnd
+            && self.win.cwin.shown
         {
             // SAFETY: our own windows.
             unsafe {
-                if let Some(p) = self.cwin.pixels {
+                if let Some(p) = self.win.cwin.pixels {
                     ShowWindow(p as HWND, SW_HIDE);
                 }
                 ShowWindow(h as HWND, SW_HIDE);
             }
         }
-        self.cwin.shown = false;
-        self.cwin.t = 0.0;
+        self.win.cwin.shown = false;
+        self.win.cwin.t = 0.0;
         self.write_state();
     }
 
     /// The e2e's facts about the card's window.
     pub(crate) fn crash_win_json(&self) -> serde_json::Value {
         serde_json::json!({
-            "made": self.cwin.window.is_some(),
-            "shown": self.cwin.shown,
-            "want": self.cwin.want,
-            "t": self.cwin.t,
-            "at": self.cwin.at,
-            "size": self.cwin.size,
-            "steps": self.cwin.steps,
-            "opened": self.cwin.opened,
+            "made": self.win.cwin.window.is_some(),
+            "shown": self.win.cwin.shown,
+            "want": self.win.cwin.want,
+            "t": self.win.cwin.t,
+            "at": self.win.cwin.at,
+            "size": self.win.cwin.size,
+            "steps": self.win.cwin.steps,
+            "opened": self.win.cwin.opened,
         })
     }
 }

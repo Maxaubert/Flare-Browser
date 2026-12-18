@@ -94,7 +94,7 @@ impl Shell {
     /// read Add or Remove again.
     pub(super) fn exts_changed(&mut self) {
         if let Some(added) = self.exts.take_added() {
-            self.bubble = Some((added.name, Instant::now()));
+            self.win.bubble = Some((added.name, Instant::now()));
         }
         // The bubble may have come, or a remove question may have closed (its extension went another way): the
         // page follows.
@@ -105,7 +105,7 @@ impl Shell {
     /// The added bubble ends before its time: a click on it or on the page's still, a key, a toolbar button. The
     /// page it covered comes back live.
     pub fn dismiss_bubble(&mut self) {
-        if self.bubble.take().is_some() {
+        if self.win.bubble.take().is_some() {
             self.follow_overlay(Instant::now());
         }
     }
@@ -158,7 +158,7 @@ impl Shell {
         // The page is not closed first: that would show the tab under it live for a moment before the new one
         // comes (Max's flash, PR 14). The new tab in front closes it (`front_changed`), straight to the store.
         let id = self.new_tab(&home, Place::End, true);
-        self.focus_when_ready = Some(id);
+        self.win.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
     }
 
@@ -261,7 +261,7 @@ impl Shell {
     pub(super) fn tell_store_pages(&mut self) {
         let tabs: Vec<String> = self.store_tabs.keys().cloned().collect();
         for tab in tabs {
-            if self.tabs.index_of(&tab).is_some() {
+            if self.win.tabs.index_of(&tab).is_some() {
                 self.tell_store_page(&tab);
             } else {
                 self.store_tabs.remove(&tab);
@@ -320,7 +320,12 @@ impl Shell {
 
     pub fn ext_remove(&mut self, index: usize) {
         if let Some(id) = self.ext_row(index) {
-            if self.ext_popup.as_ref().is_some_and(|(_, e, _)| *e == id) {
+            if self
+                .win
+                .ext_popup
+                .as_ref()
+                .is_some_and(|(_, e, _)| *e == id)
+            {
                 self.close_ext_popup("its extension was removed");
             }
             self.exts.remove(&id);
@@ -338,7 +343,7 @@ impl Shell {
         };
         // As for "Get extensions": the new tab closes the page, with no other tab shown on the way.
         let id = self.new_tab(&url, Place::End, true);
-        self.focus_when_ready = Some(id);
+        self.win.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]
     }
 
@@ -355,6 +360,7 @@ impl Shell {
             return vec![UiAct::FocusDialog];
         }
         let reopen = self
+            .win
             .ext_popup
             .as_ref()
             .is_some_and(|(_, id, _)| *id == button.id);
@@ -387,16 +393,16 @@ impl Shell {
             self.note_popup("no-popup: no tab".to_string());
             return Vec::new();
         };
-        self.popup = PageState {
+        self.win.popup = PageState {
             url: url.clone(),
             ..PageState::default()
         };
         // It opens at the default size; it shows once its page has said its own size (PR 17).
         let place = popup_place(
             anchor,
-            self.bounds,
+            self.win.bounds,
             (POPUP_W as u32, POPUP_H as u32),
-            self.ui_scale,
+            self.win.ui_scale,
         );
         let rect = place.rect;
         self.note_popup(format!(
@@ -410,15 +416,15 @@ impl Shell {
             anchor.y,
             anchor.w,
             anchor.h,
-            self.bounds.x,
-            self.bounds.y,
-            self.bounds.w,
-            self.bounds.h,
-            self.ui_scale
+            self.win.bounds.x,
+            self.win.bounds.y,
+            self.win.bounds.w,
+            self.win.bounds.h,
+            self.win.ui_scale
         ));
-        self.ext_popup = Some((tab.clone(), button.id, anchor));
+        self.win.ext_popup = Some((tab.clone(), button.id, anchor));
         let now = Instant::now();
-        self.popup_fit = Some(PopupFit {
+        self.win.popup_fit = Some(PopupFit {
             wish: None,
             place,
             shown: false,
@@ -431,7 +437,7 @@ impl Shell {
         self.web.open_view(
             &Slot::overlay(&tab),
             &url,
-            waiting_box(self.ui_scale, place.zoom),
+            waiting_box(self.win.ui_scale, place.zoom),
             true,
         );
         if place.zoom < 1.0 {
@@ -446,7 +452,7 @@ impl Shell {
     /// is kept by id.
     pub fn run_script(&mut self, overlay: bool, id: u64, js: &str) {
         if overlay {
-            let tab = match &self.ext_popup {
+            let tab = match &self.win.ext_popup {
                 Some((t, _, _)) => t.clone(),
                 None => self.ext_tab.clone().unwrap_or_default(),
             };
@@ -516,23 +522,23 @@ impl Shell {
     /// A right click on a toolbar tool (PR 30): its menu, over the live page.
     pub fn open_tool_menu(&mut self, tool: crate::toolbar::Tool) {
         self.close_menu();
-        self.bookmark_menu = None;
+        self.win.bookmark_menu = None;
         self.end_suggest();
         self.menu_opens();
-        self.tool_menu = Some(tool);
+        self.win.tool_menu = Some(tool);
         self.follow_overlay(Instant::now());
     }
 
     /// The toolbar's menu closes (a press outside it or a pick).
     pub fn close_tool_menu(&mut self) {
-        if self.tool_menu.take().is_some() {
+        if self.win.tool_menu.take().is_some() {
             self.follow_overlay(Instant::now());
         }
     }
 
     /// The tool whose menu is open.
     pub fn tool_menu(&self) -> Option<&crate::toolbar::Tool> {
-        self.tool_menu.as_ref()
+        self.win.tool_menu.as_ref()
     }
 
     /// A row of the toolbar's menu: the menu closes, and the tool and what to do are handed back (the pins are the
@@ -541,7 +547,7 @@ impl Shell {
         &mut self,
         item: usize,
     ) -> Option<(crate::toolbar::Tool, crate::toolbar::MenuAct)> {
-        let tool = self.tool_menu.clone()?;
+        let tool = self.win.tool_menu.clone()?;
         let act = crate::toolbar::menu(&tool).get(item).map(|(a, _)| *a);
         self.close_tool_menu();
         act.map(|a| (tool, a))
