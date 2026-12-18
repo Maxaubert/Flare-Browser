@@ -619,6 +619,13 @@ impl Ctl {
                 let acts = self.shell.close_index(i);
                 self.apply(acts);
             }
+            Cmd::PaneFocus(tab) => {
+                let acts = self
+                    .shell
+                    .on_event(fb_web::WebEvent::Focus { tab, has: true });
+                self.apply(acts);
+            }
+            Cmd::PaneClick(x, y) => self.pane_press_at(x, y),
             Cmd::NewTab => {
                 let acts = self.shell.new_blank_tab();
                 self.apply(acts);

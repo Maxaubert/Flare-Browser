@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::shell::{ExtPlan, ExtState, Omni, PageState, Shell};
+use crate::shell::{InternalPage, ExtPlan, ExtState, Omni, PageState, Shell};
 use fb_tabs::keymap::{Key, vk};
 use fb_web::url::Phase;
 use fb_web::{ControllerProbe, Slot};
@@ -71,6 +71,10 @@ pub enum Cmd {
     Close(usize),
     /// The new tab button.
     NewTab,
+    /// The page of the pane `tab` takes the keys (split view): the engine's own focus event.
+    PaneFocus(String),
+    /// A left press at a point of the window (client pixels), as the split's pane click.
+    PaneClick(i32, i32),
     /// A right click on the row at `index`: the tab menu.
     Menu(usize),
     /// A row of the open menu (its place).
@@ -532,6 +536,11 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "pick" => Cmd::Pick(index("index")?),
         "close" => Cmd::Close(index("index")?),
         "new-tab" => Cmd::NewTab,
+        "pane-focus" => Cmd::PaneFocus(v["tab"].as_str()?.to_string()),
+        "pane-click" => Cmd::PaneClick(
+            i32::try_from(v["x"].as_i64()?).ok()?,
+            i32::try_from(v["y"].as_i64()?).ok()?,
+        ),
         "menu" => Cmd::Menu(index("index")?),
         "menu-pick" => Cmd::MenuPick(i32::try_from(v["item"].as_i64()?).ok()?),
         "menu-close" => Cmd::MenuClose,
@@ -1364,6 +1373,22 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["active"] = json!(shell.active());
     v["active_index"] = json!(shell.active().and_then(|a| shell.tabs().index_of(a)));
     v["mru"] = json!(shell.tabs().mru());
+    // The split shown: each pane's box (window client pixels) and the browser's page it draws.
+    v["split"] = shell.split_shown().map_or(Value::Null, |split| {
+        let area = shell.bounds();
+        let panes: Vec<Value> = split
+            .panes
+            .iter()
+            .map(|(id, r, page)| {
+                json!({
+                    "id": id,
+                    "box": [area.x + r.x, area.y + r.y, r.w, r.h],
+                    "page": page.map(InternalPage::label),
+                })
+            })
+            .collect();
+        json!({ "panes": panes })
+    });
     // The shows and hides of the tabs' views, in order (PR 14: no other tab shows on the way to a new one).
     v["shown_log"] = json!(
         shell
