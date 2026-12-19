@@ -16,17 +16,9 @@ export struct ThemeSwatch {
     accent: color,
 }
 
-// One dock style of the theme in force: its name and the default row of tiles in it.
-export struct DockStyleSwatch {
-    name: string,
-    tiles: [DockTile],
-}
-
 export global Appear {
-    // The dock's five styles for the theme in force (`dock-styles-for`, its index) and the chosen one (0 to 4).
-    in property <[DockStyleSwatch]> dock-styles;
-    in property <int> dock-styles-for: -1;
-    in property <int> dock-style: 4;
+    // The dock's chosen style for the theme in force (0 to 4).
+    in property <int> dock-style: 0;
     callback dock-style-picked(int);
     in property <[ThemeSwatch]> themes;
     // The ten accent swatches, which of them is in force (-1: the theme's own accent or a typed colour), and the typed
@@ -344,47 +336,30 @@ export component MaterialRow inherits LookRow {
     }
 }
 
-// The dock's five styles, numbered, each a little dock on the panel's colour with as many tiles as fit.
+// The dock's five styles, as numbered labels only: each theme's styles look different, so no preview is drawn.
 export component DockStyleChips inherits Rectangle {
-    height: 52px;
+    height: 32px;
     property <length> chip-w: (self.width - 4 * 6px) / 5;
-    for s[i] in Appear.dock-styles: Rectangle {
+    for i in 5: Rectangle {
         property <bool> on: Appear.dock-style == i;
-        property <int> fit: max(1, min(6, floor((root.chip-w - 5px) / 19px)));
         x: i * (root.chip-w + 6px);
         width: root.chip-w;
-        height: 52px;
-        border-radius: 10px;
-        background: Theme.side-flat;
+        height: 32px;
+        border-radius: 8px;
+        background: self.on ? Theme.accent.with-alpha(0.16) : ta.has-hover ? Theme.text.with-alpha(0.06) : transparent;
         border-width: self.on ? 2px : Px.hair();
-        border-color: self.on ? Theme.accent : ta.has-hover ? Theme.text.with-alpha(0.35) : Theme.divider;
+        border-color: self.on ? Theme.accent : Theme.divider;
         accessible-role: button;
-        accessible-label: "Dock style " + (i + 1) + ", " + s.name + (self.on ? ", chosen" : "");
+        accessible-label: "Dock style " + (i + 1) + (self.on ? ", chosen" : "");
         accessible-action-default => { Appear.dock-style-picked(i); }
-        for t[k] in s.tiles: DockButton {
-            visible: k < parent.fit;
-            x: Px.snap((root.chip-w - parent.fit * 19px + 2px) / 2 + k * 19px);
-            y: 8px;
-            width: 17px;
-            radius: 5px;
-            background: t.colour;
-            ink: t.ink;
-            ring: t.ring;
-            path: DockGlyphs.path-of(t.kind);
-        }
         Text {
-            x: 4px;
-            y: 30px;
-            width: parent.width - 8px;
-            height: 18px;
-            text: (i + 1) + "  " + s.name;
+            text: "Style " + (i + 1);
             font-family: Theme.font-ui;
-            font-size: 11.5px;
+            font-size: 12.5px;
             font-weight: parent.on ? 600 : 400;
             color: parent.on ? Theme.text : Theme.text-soft;
             horizontal-alignment: center;
             vertical-alignment: center;
-            overflow: elide;
         }
         ta := TouchArea {
             clicked => { Appear.dock-style-picked(i); }

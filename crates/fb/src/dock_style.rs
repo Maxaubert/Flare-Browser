@@ -1,7 +1,8 @@
 //! The dock's colour styles (Max, 2026-12-18: "add all these and let the user pick"): five per theme, chosen per
-//! theme and kept in `settings.json` under [`KEY`]. Styles 1 to 4 are the theme's options -1 to -4 of the options
-//! page (`research\flare-browser\2026-12-18-dock-colour-options.html`, values copied from its CSS), style 5 is the
-//! rainbow of [`crate::foot_dock`] as it shipped ("Now", the default).
+//! theme and kept in `settings.json` under [`KEY`]. Styles 1 to 4 are the theme's options of the options page
+//! (`research\flare-browser\2026-12-18-dock-colour-options.html`, values copied from its CSS) with its -2 first and
+//! its -1 second (Max, 2026-12-19: -2 is the best in every theme, so it is style 1 and the default). Style 5 is the
+//! rainbow of [`crate::foot_dock`] as it first shipped.
 //!
 //! A style is six stops, the page's six tiles. Like the rainbow, a row of `n` tiles spans them by place, so six tiles
 //! get the page's colours exactly and a shorter row takes colours between the stops.
@@ -11,13 +12,18 @@ use serde_json::{Map, Value, json};
 
 use crate::foot_dock::{self, DockList};
 
-/// The `settings.json` key, beside `foot_dock`: `{"dark": 2, "oled": 5, ...}` by the theme's word.
-pub const KEY: &str = "foot_dock_style";
+/// The `settings.json` key, beside `foot_dock`: `{"dark": 2, "oled": 5, ...}` by the theme's word. (A new key since
+/// the styles were renumbered: choices saved under `foot_dock_style` are not read.)
+pub const KEY: &str = "foot_dock_colours";
 
 /// The styles of a theme, numbered 1 to `COUNT`.
 pub const COUNT: u8 = 5;
 
-/// The shipped colours, and the default.
+/// The default.
+pub const FIRST: u8 = 1;
+
+/// The first shipped colours.
+#[cfg(test)]
 pub const NOW: u8 = 5;
 
 /// The page's six tiles.
@@ -29,7 +35,7 @@ pub struct Styles([u8; Appearance::ALL.len()]);
 
 impl Default for Styles {
     fn default() -> Self {
-        Self([NOW; Appearance::ALL.len()])
+        Self([FIRST; Appearance::ALL.len()])
     }
 }
 
@@ -51,7 +57,7 @@ impl Styles {
         true
     }
 
-    /// What the key's value holds; anything missing or not a whole number 1 to 5 is [`NOW`].
+    /// What the key's value holds; anything missing or not a whole number 1 to 5 is [`FIRST`].
     pub fn from_json(v: &Value) -> Self {
         let mut out = Self::default();
         for a in Appearance::ALL {
@@ -73,29 +79,6 @@ impl Styles {
                 .map(|a| (a.word().to_string(), json!(self.get(*a))))
                 .collect::<Map<_, _>>(),
         )
-    }
-}
-
-/// The names the options page gives the theme's styles 1 to 5.
-pub fn names(a: Appearance) -> [&'static str; COUNT as usize] {
-    match a {
-        Appearance::Dark => ["Muted tint", "Deep jewel", "Outline", "Glyph only", "Now"],
-        Appearance::Oled => ["Dim jewel", "Smoke tint", "Glyph only", "Hairline", "Now"],
-        Appearance::Light => ["Pastel", "Soft solid", "Glyph only", "Outline", "Now"],
-        Appearance::Cream => [
-            "Paper inks",
-            "Washed inks",
-            "Ink glyphs",
-            "Warm earth",
-            "Now",
-        ],
-        Appearance::Noctua => [
-            "Fan colours",
-            "Brown to beige",
-            "Tinted",
-            "Glyph only",
-            "Now",
-        ],
     }
 }
 
@@ -158,16 +141,16 @@ fn recipe(a: Appearance, style: u8) -> Option<Recipe> {
     };
     let inks = |fill, alpha, ink| Some(Recipe::Inks { fill, alpha, ink });
     match (a, style) {
-        (Appearance::Dark, 1) => hued(HUES, Some((0.62, 0.12, 0.2)), None, (0.8, 0.1)),
-        (Appearance::Dark, 2) => hued(HUES, Some((0.42, 0.085, 1.0)), None, (0.93, 0.035)),
+        (Appearance::Dark, 2) => hued(HUES, Some((0.62, 0.12, 0.2)), None, (0.8, 0.1)),
+        (Appearance::Dark, 1) => hued(HUES, Some((0.42, 0.085, 1.0)), None, (0.93, 0.035)),
         (Appearance::Dark, 3) => hued(HUES, None, Some((0.74, 0.1, 0.45)), (0.74, 0.1)),
         (Appearance::Dark, 4) => hued(HUES, None, None, (0.74, 0.1)),
-        (Appearance::Oled, 1) => hued(HUES, Some((0.29, 0.065, 1.0)), None, (0.76, 0.09)),
-        (Appearance::Oled, 2) => hued(HUES, Some((0.55, 0.11, 0.15)), None, (0.7, 0.09)),
+        (Appearance::Oled, 2) => hued(HUES, Some((0.29, 0.065, 1.0)), None, (0.76, 0.09)),
+        (Appearance::Oled, 1) => hued(HUES, Some((0.55, 0.11, 0.15)), None, (0.7, 0.09)),
         (Appearance::Oled, 3) => hued(HUES, None, None, (0.66, 0.1)),
         (Appearance::Oled, 4) => hued(HUES, None, Some((0.65, 0.09, 0.33)), (0.65, 0.09)),
-        (Appearance::Light, 1) => hued(HUES, Some((0.92, 0.045, 1.0)), None, (0.46, 0.12)),
-        (Appearance::Light, 2) => hued(HUES, Some((0.83, 0.085, 1.0)), None, (0.27, 0.07)),
+        (Appearance::Light, 2) => hued(HUES, Some((0.92, 0.045, 1.0)), None, (0.46, 0.12)),
+        (Appearance::Light, 1) => hued(HUES, Some((0.83, 0.085, 1.0)), None, (0.27, 0.07)),
         (Appearance::Light, 3) => hued(HUES, None, None, (0.53, 0.13)),
         (Appearance::Light, 4) => hued(
             HUES,
@@ -175,12 +158,12 @@ fn recipe(a: Appearance, style: u8) -> Option<Recipe> {
             Some((0.52, 0.12, 0.35)),
             (0.52, 0.12),
         ),
-        (Appearance::Cream, 1) => inks(PRINT, 1.0, [0xfff6dc; STOPS]),
-        (Appearance::Cream, 2) => inks(PRINT, WASH, PRINT),
+        (Appearance::Cream, 2) => inks(PRINT, 1.0, [0xfff6dc; STOPS]),
+        (Appearance::Cream, 1) => inks(PRINT, WASH, PRINT),
         (Appearance::Cream, 3) => inks(PRINT, 0.0, PRINT),
         (Appearance::Cream, 4) => hued(EARTH, Some((0.82, 0.075, 1.0)), None, (0.3, 0.06)),
-        (Appearance::Noctua, 1) => inks(FAN, 1.0, [0x2a1a0c; STOPS]),
-        (Appearance::Noctua, 2) => inks(BROWNS, 1.0, BROWN_INKS),
+        (Appearance::Noctua, 2) => inks(FAN, 1.0, [0x2a1a0c; STOPS]),
+        (Appearance::Noctua, 1) => inks(BROWNS, 1.0, BROWN_INKS),
         (Appearance::Noctua, 3) => inks(WARM, WASH, WARM),
         (Appearance::Noctua, 4) => inks(WARM, 0.0, WARM),
         _ => None,
@@ -300,29 +283,14 @@ pub fn slint_tiles(list: &DockList, a: Appearance, style: u8) -> Vec<crate::Dock
     out
 }
 
-/// The picker's five previews of a theme: the name and the default six tiles.
-pub fn swatches(a: Appearance) -> Vec<crate::DockStyleSwatch> {
-    let list = DockList::default();
-    (1..=COUNT)
-        .zip(names(a))
-        .map(|(style, name)| crate::DockStyleSwatch {
-            name: name.into(),
-            tiles: slint::ModelRc::new(slint::VecModel::from(slint_tiles(&list, a, style))),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::foot_dock::Item;
-    use slint::Model;
 
     #[test]
     fn every_theme_has_five_complete_styles_for_every_row_length() {
         for a in Appearance::ALL {
-            assert!(names(a).iter().all(|n| !n.is_empty()), "{a:?}");
-            assert_eq!(names(a)[4], "Now");
             for style in 1..NOW {
                 for n in 0..=Item::ALL.len() {
                     let f = faces(a, style, n);
@@ -359,13 +327,13 @@ mod tests {
             let [r, g, b] = rgb(x);
             [r, g, b, 255]
         };
-        let c1 = six(Appearance::Cream, 1);
+        let c1 = six(Appearance::Cream, 2);
         assert_eq!((c1[0].fill, c1[0].ink), (solid(0xb4482f), solid(0xfff6dc)));
         assert_eq!(c1[5].fill, solid(0x8a5378));
-        let c2 = six(Appearance::Cream, 2);
+        let c2 = six(Appearance::Cream, 1);
         assert_eq!(c2[1].fill, [0xcc, 0x6d, 0x1c, 43]);
         assert_eq!(c2[1].ink, solid(0xcc6d1c));
-        let n2 = six(Appearance::Noctua, 2);
+        let n2 = six(Appearance::Noctua, 1);
         assert_eq!((n2[1].fill, n2[1].ink), (solid(0x83503b), solid(0xf6ead0)));
         assert_eq!((n2[3].fill, n2[3].ink), (solid(0xb2875d), solid(0x2a1a0c)));
         let d3 = six(Appearance::Dark, 3);
@@ -393,13 +361,10 @@ mod tests {
         assert_eq!(t.len(), 2);
         assert_eq!(t[1].kind, -1);
         assert_eq!(t[1].ink, colour(plus_face(Appearance::Light).ink));
-        let all = swatches(Appearance::Noctua);
-        assert_eq!(all.len(), 5);
-        assert!(all.iter().all(|s| s.tiles.row_count() == 7));
     }
 
     #[test]
-    fn each_theme_keeps_its_own_choice_and_bad_values_are_now() {
+    fn each_theme_keeps_its_own_choice_and_bad_values_are_the_first() {
         assert_eq!(Styles::from_json(&Value::Null), Styles::default());
         assert_eq!(Styles::from_json(&json!("2")), Styles::default());
         let s = Styles::from_json(
@@ -412,12 +377,12 @@ mod tests {
             Appearance::Cream,
             Appearance::Noctua,
         ] {
-            assert_eq!(s.get(a), NOW, "{a:?}");
+            assert_eq!(s.get(a), FIRST, "{a:?}");
         }
         let mut s = Styles::default();
         assert!(s.set(Appearance::Cream, 4));
         assert!(!s.set(Appearance::Cream, 4) && !s.set(Appearance::Cream, 6));
-        assert!(s.set(Appearance::Oled, 1));
+        assert!(s.set(Appearance::Oled, 3));
         assert_eq!(Styles::from_json(&s.to_json()), s);
         // Through the profile: an old file without the key keeps working, and the other keys stay.
         let dir = tempfile::tempdir().unwrap();

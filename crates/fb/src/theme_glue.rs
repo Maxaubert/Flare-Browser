@@ -535,12 +535,6 @@ pub fn show_pickers(g: &crate::Appear<'_>, t: &ThemeUi) {
         )));
     }
     // The previews depend on the theme alone: made again only when it changes.
-    if g.get_dock_styles_for() != t.appearance.index() {
-        g.set_dock_styles_for(t.appearance.index());
-        g.set_dock_styles(ModelRc::new(VecModel::from(dock_style::swatches(
-            t.appearance,
-        ))));
-    }
     g.set_dock_style(i32::from(t.dock_styles.get(t.appearance)) - 1);
     let c = t.custom;
     g.set_accent_pick(
