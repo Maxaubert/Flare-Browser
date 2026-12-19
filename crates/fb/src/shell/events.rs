@@ -229,18 +229,19 @@ impl Shell {
                 self.flush_ext();
             }
             WebEvent::ExtensionChanged { id, change, result } => {
-                // A popup of an extension that is off or gone closes.
-                if result.is_ok()
-                    && change != fb_web::ExtChange::Enabled(true)
-                    && let Some((_, entry, _)) = &self.win.ext_popup
-                    && self
+                // A popup of an extension that is off or gone closes, in every window.
+                if result.is_ok() && change != fb_web::ExtChange::Enabled(true) {
+                    let entries: Vec<String> = self
                         .exts
                         .registry()
-                        .get(entry)
-                        .and_then(|e| e.engine_id.as_deref())
-                        == Some(id.as_str())
-                {
-                    self.close_ext_popup("its extension was turned off or removed");
+                        .entries
+                        .iter()
+                        .filter(|e| e.engine_id.as_deref() == Some(id.as_str()))
+                        .map(|e| e.id.clone())
+                        .collect();
+                    for entry in entries {
+                        self.close_popups_of(&entry, "its extension was turned off or removed");
+                    }
                 }
                 if self.exts.on_changed(&id, change, result) {
                     self.settled();
@@ -373,7 +374,10 @@ impl Shell {
                 state,
             } => {
                 let now = (self.clock)();
+                let before = self.downloads.finishes();
                 self.downloads.progress(id, received, total, state, now);
+                let finished = self.downloads.finishes() != before;
+                self.download_moved(id, state.ended(), finished);
                 if state.ended() {
                     self.download_tabs.remove(&id);
                 }

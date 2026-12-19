@@ -2214,13 +2214,16 @@ Acceptance checks:
 
 Spec and plan: `research/flare-browser/2026-12-18-tab-drag-spec-plan.md` (outside the repo). Step 1 (`feat/split-view`,
 split view from the tab menu), 2 (`feat/split-drag`, drag to split, resize) and 3 (`refactor/window-state`, state
-split into app-wide and per window, no visible change) and 4 (`feat/windows-tear-off`, new windows) are built; 5
-(polish) follows.
+split into app-wide and per window, no visible change), 4 (`feat/windows-tear-off`, new windows) and 5
+(`feat/drag-polish`, drag between windows, drop motion, leftovers) are built.
 
 Step 4: the quick message's turn, card, question and notice go to the window whose terminal the session runs in
 (each window numbers its terminal tabs apart). Known limits: the browsing helper's tools act on the window used last;
-a tab dropped onto another window's sidebar makes a new window (no drop between windows); `fb-ram` and an upgrade
+`fb-ram` and an upgrade
 run from an older build (`--old-exe`) were not run for it.
+
+Step 5, to check by hand (not reachable headless): a real drag between two windows (which window is under the
+pointer, the chip and preview there), the fade, and a maximised one-tab window dragged to another screen.
 
 ## Open decisions for Max
 

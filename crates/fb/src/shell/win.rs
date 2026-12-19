@@ -34,6 +34,10 @@ pub(super) struct WinState {
     pub(super) drag_ids: Vec<String>,
     /// The held row's drag beside the carry, and the held gap of a split.
     pub(super) carried: Option<drag::Carried>,
+    /// A tab carried over this window from another one.
+    pub(super) incoming: Option<drag::Incoming>,
+    /// Downloads that started or ended well from this window: its toast follows the count.
+    pub(super) toasts: u64,
     pub(super) gap_drag: Option<drag::GapDrag>,
     /// The tab the menu is open for.
     pub(super) menu: Option<String>,
@@ -103,6 +107,8 @@ impl WinState {
             drag: TabDrag::new(Axis::Y),
             drag_ids: Vec::new(),
             carried: None,
+            incoming: None,
+            toasts: 0,
             gap_drag: None,
             menu: None,
             shown: BTreeSet::new(),

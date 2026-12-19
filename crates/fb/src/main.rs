@@ -858,6 +858,17 @@ impl Ctl {
                     let at = self.win.dropped.take().filter(|_| dragged);
                     self.tear_off(&tab, at);
                 }
+                UiAct::MoveAcross { tab, dest, landing } => {
+                    if matches!(landing, shell::Landing::Page(_))
+                        && let Some(ui) = self.parked.get_mut(&dest)
+                    {
+                        ui.drag_ui.landed = true;
+                    }
+                    // On the loop's next turn: the move may close this window, and its carry timer with it.
+                    slint::Timer::single_shot(Duration::ZERO, move || {
+                        with_win(dest, move |c| c.accept_tab(&tab, landing))
+                    });
+                }
                 UiAct::FocusPopup => {
                     if self.real_focus {
                         self.shell.focus_popup();
@@ -865,7 +876,8 @@ impl Ctl {
                 }
                 UiAct::FocusDialog => {
                     if let Some(app) = self.win.app.upgrade() {
-                        if self.real_focus {
+                        // Not for a window behind: that would bring it over the one in use.
+                        if self.real_focus && self.shell.front() == self.win_id {
                             // SAFETY: SetFocus on our own live window, from its own thread.
                             unsafe {
                                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(

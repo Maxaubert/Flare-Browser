@@ -32,7 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::term_glue::hwnd_of_window;
-use crate::{Ctl, OmniWindow, shell, shell::WinId, with_app, with_win};
+use crate::{Ctl, OmniWindow, shell, shell::WinId, with_hwnd, with_win};
 
 /// The entrance and the exit.
 pub const IN_FOR: Duration = Duration::from_millis(200);
@@ -223,10 +223,11 @@ impl OmniWin {
 }
 
 /// A click on the dim (from its window procedure; the quick bar's dim has the same one): the bar open closes, on the
-/// UI thread a moment later.
-pub fn dim_clicked() {
-    let _ = slint::invoke_from_event_loop(|| {
-        with_app(|c| {
+/// UI thread a moment later. `owner` is the window the dim is over: it is that window's bar, also when another
+/// window was used last.
+pub fn dim_clicked(owner: isize) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_hwnd(owner, |c| {
             if c.shell.omni() == shell::Omni::Open {
                 c.omni_close_outside();
             } else {

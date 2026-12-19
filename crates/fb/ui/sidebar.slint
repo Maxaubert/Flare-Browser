@@ -963,10 +963,14 @@ export component Sidebar inherits Rectangle {
                 // the group is the one shown.
                 for row[i] in root.rows: Rectangle {
                     x: root.collapsed ? (parent.width - 38px) / 2 : 4px;
-                    y: i * 32px - (row.group == 1 ? 2px : 0px);
+                    // It moves with its rows when they make room for a tab from another window.
+                    y: i * 32px - (row.group == 1 ? 2px : 0px) + (root.carrying ? 0px : row.offset);
                     width: root.collapsed ? 38px : parent.width - 8px;
                     height: row.group == 1 ? 34px : 32px;
-                    visible: row.group > 0;
+                    visible: row.group > 0 && self.opacity > 0;
+                    // A new group's ground comes in softly.
+                    opacity: row.group > 0 ? 1 : 0;
+                    animate opacity { duration: Motion.d(150ms); easing: ease-out; }
                     background: Theme.text.with-alpha(0.06);
                     border-top-left-radius: row.group == 1 ? 8px : 0px;
                     border-top-right-radius: row.group == 1 ? 8px : 0px;

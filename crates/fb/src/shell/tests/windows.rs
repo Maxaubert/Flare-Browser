@@ -1,7 +1,7 @@
 //! Tests of `shell/windows.rs`: several windows.
 
 use super::*;
-use fb_tabs::restore::Session;
+use fb_tabs::restore::{SavedWindow, Session};
 use fb_web::Slot;
 use fb_web::fake::FakeWeb;
 
@@ -58,6 +58,188 @@ fn a_moved_tab_keeps_its_page_and_the_window_it_left_can_go() {
     fake.destroy_window(ONE);
     assert_eq!(s.windows(), [two]);
     assert!(fake.state.borrow().dead.is_empty());
+}
+
+// ---- a tab dragged into another window (step 5) ----
+
+const SIDE: f64 = 200.0;
+const TOP: f64 = 50.0;
+
+/// Both windows with a page area: window 1 has a (in front) and b, window 2 has c.
+fn drag_windows() -> (Shell, FakeWeb, Seen, WinId) {
+    let (mut s, fake, seen, two) = two_windows();
+    s.place(page());
+    assert!(s.select(two));
+    s.place(page());
+    s.new_tab("http://127.0.0.1:1/c", Place::End, true);
+    assert!(s.select(MAIN_WINDOW));
+    drain(&mut s, &seen);
+    (s, fake, seen, two)
+}
+
+fn page() -> PhysRect {
+    PhysRect {
+        x: 200,
+        y: 36,
+        w: 806,
+        h: 500,
+    }
+}
+
+fn frame(x: f64, y: f64) -> DestFrame {
+    DestFrame {
+        at: (x, y),
+        side_right: SIDE,
+        size: (1100.0, 800.0),
+        list_top: TOP,
+    }
+}
+
+/// Holds the tab `tab` of window 1 outside it, over `two` at `(x, y)`.
+fn carry_over(s: &mut Shell, tab: &str, two: WinId, x: f64, y: f64) {
+    let row = s.tabs().index_of(tab).expect("a row");
+    let at = TOP + 32.0 * row as f64 + 10.0;
+    s.drag_press(row, at, TOP);
+    s.drag_frame(100.0, SIDE, (1100.0, 800.0));
+    s.drag_to(-10.0, 300.0);
+    assert!(s.drag_across(Some((two, frame(x, y)))));
+}
+
+fn land(s: &mut Shell) -> Vec<UiAct> {
+    let acts = s.drag_release();
+    let moved = acts.into_iter().find_map(|a| match a {
+        UiAct::MoveAcross { tab, dest, landing } => Some((tab, dest, landing)),
+        _ => None,
+    });
+    let Some((tab, dest, landing)) = moved else {
+        return Vec::new();
+    };
+    assert!(s.select(dest));
+    s.land(&tab, landing)
+}
+
+#[test]
+fn over_another_windows_page_it_previews_and_splits_there() {
+    let (mut s, fake, _seen, two) = drag_windows();
+    carry_over(&mut s, "t1", two, 900.0, 250.0);
+    assert_eq!(s.drag_shown(), None, "not drawn in its own window");
+    assert!(s.select(two));
+    let shown = s.drag_shown().expect("drawn in the other one");
+    assert!(shown.foreign);
+    let (at, _) = shown.preview.expect("a preview");
+    assert!(s.select(MAIN_WINDOW));
+    land(&mut s);
+    assert_eq!(s.selected(), two);
+    assert_eq!(s.window_of("t1"), Some(two));
+    assert_eq!(s.pane_of("t1"), Some(at), "the preview was the pane");
+    assert_eq!(parent_of(&fake, "t1"), Some(TWO));
+    assert_eq!(s.drag_shown(), None);
+    assert!(s.select(MAIN_WINDOW));
+    assert_eq!(s.tabs().ids(), ["t2"]);
+    assert_eq!(s.drag_shown(), None);
+}
+
+#[test]
+fn over_another_windows_sidebar_the_rows_make_a_gap_and_it_lands_there() {
+    let (mut s, _fake, _seen, two) = drag_windows();
+    carry_over(&mut s, "t1", two, 100.0, TOP + 2.0);
+    assert!(s.select(two));
+    assert_eq!(s.view().rows[0].offset, 32.0);
+    assert!(s.select(MAIN_WINDOW));
+    land(&mut s);
+    assert_eq!(s.tabs().ids(), ["t1", "t3"]);
+    assert_eq!(s.active(), Some("t1"));
+    assert_eq!(s.view().rows[1].offset, 0.0);
+}
+
+#[test]
+fn leaving_the_other_window_or_cancelling_takes_the_preview_away() {
+    let (mut s, _fake, _seen, two) = drag_windows();
+    carry_over(&mut s, "t1", two, 900.0, 250.0);
+    // Over nothing again: a release tears it off, as before.
+    assert!(s.drag_across(None));
+    assert!(s.select(two));
+    assert_eq!(s.drag_shown(), None);
+    assert!(s.select(MAIN_WINDOW));
+    assert!(
+        matches!(s.drag_release().last(), Some(UiAct::TearOff { .. })),
+        "outside every window"
+    );
+
+    carry_over(&mut s, "t1", two, 900.0, 250.0);
+    s.drag_cancel();
+    assert!(s.select(two));
+    assert_eq!(s.drag_shown(), None);
+    assert!(s.select(MAIN_WINDOW));
+    assert_eq!(s.window_of("t1"), Some(MAIN_WINDOW));
+
+    // The other window's top row: nothing happens.
+    carry_over(&mut s, "t1", two, 600.0, 10.0);
+    assert!(land(&mut s).is_empty());
+    assert_eq!(s.window_of("t1"), Some(MAIN_WINDOW));
+
+    // Back over its own sidebar.
+    carry_over(&mut s, "t1", two, 900.0, 250.0);
+    s.drag_to(100.0, TOP + 10.0);
+    assert!(s.select(two));
+    assert_eq!(s.drag_shown(), None);
+}
+
+#[test]
+fn a_pinned_tab_stays_pinned_and_a_copy_splits_the_other_window() {
+    let (mut s, _fake, _seen, two) = drag_windows();
+    s.win.tabs.set_pinned("t1", true);
+    carry_over(&mut s, "t1", two, 900.0, 250.0);
+    land(&mut s);
+    assert_eq!(s.window_of("t1"), Some(MAIN_WINDOW));
+    assert_eq!(s.selected(), two);
+    assert_eq!(s.tabs().len(), 2);
+    assert_eq!(s.panes().len(), 2);
+}
+
+#[test]
+fn a_move_across_the_engine_refuses_changes_nothing() {
+    let (mut s, fake, _seen, two) = drag_windows();
+    carry_over(&mut s, "t1", two, 900.0, 250.0);
+    fake.state.borrow_mut().refuse_moves = true;
+    assert!(land(&mut s).is_empty());
+    assert_eq!(s.window_of("t1"), Some(MAIN_WINDOW));
+}
+
+#[test]
+fn a_window_not_restored_yet_keeps_its_tabs_in_the_session() {
+    let (mut s, _fake, _seen) = shell();
+    s.set_window_handle(ONE);
+    s.restore(&saved(&[A], 0), None, rect(800));
+    let other = SavedWindow {
+        tabs: saved(&[B], 0).tabs,
+        ..SavedWindow::default()
+    };
+    // One that no window could be made for, and one whose window is being made.
+    s.hold_saved(None, &other);
+    let two = s.new_window().expect("a window");
+    s.hold_saved(Some(two), &other);
+    assert_eq!(s.session().others.len(), 2);
+    // Its window never came.
+    s.drop_empty_window(two);
+    assert_eq!(s.session().others.len(), 2);
+    let three = s.new_window().expect("a window");
+    s.hold_saved(Some(three), &other);
+    assert!(s.select(three));
+    s.restore_window(&other, rect(600));
+    assert_eq!(s.session().others.len(), 3, "once, not twice");
+}
+
+#[test]
+fn a_download_toasts_in_the_window_it_started_in() {
+    let (mut s, _fake, _seen, two) = two_windows();
+    assert!(s.select(two));
+    s.download_wins.insert(7, two);
+    assert!(s.select(MAIN_WINDOW));
+    s.download_moved(7, true, true);
+    assert_eq!(s.toasts(), 0);
+    assert!(s.select(two));
+    assert_eq!(s.toasts(), 1);
 }
 
 #[test]

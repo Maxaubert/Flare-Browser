@@ -6,15 +6,18 @@ use std::time::{Duration, Instant};
 use fb_tabs::drag_zone::Kind;
 use slint::ComponentHandle;
 use windows_sys::Win32::Foundation::{HWND, POINT};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GA_ROOT, GW_OWNER, GetAncestor, GetCursorPos, GetSystemMetrics, GetWindow, SM_SWAPBUTTON,
+    WindowFromPoint,
+};
 
 use crate::drag_overlay::{self, Art, Look, Overlay};
 use crate::png_image::{self, Rgba};
-use crate::shell::{DragShown, Over};
+use crate::shell::{DestFrame, DragShown, Over, WinId};
 use crate::{AppWindow, Ctl, Theme, with_win};
 
 const STEP: Duration = Duration::from_millis(16);
@@ -44,6 +47,12 @@ pub struct DragUi {
     /// The other button and Escape as last read: a press cancels once.
     was_other: bool,
     was_esc: bool,
+    /// The last release made a split here: the preview fades out over the new pane.
+    pub(crate) landed: bool,
+    pane_art: Option<Art>,
+    /// The fade under way: since when.
+    fading: Option<Instant>,
+    fade: slint::Timer,
 }
 
 impl DragUi {
@@ -61,6 +70,10 @@ impl DragUi {
             motion: None,
             was_other: false,
             was_esc: false,
+            landed: false,
+            pane_art: None,
+            fading: None,
+            fade: slint::Timer::default(),
         }
     }
 }
@@ -111,7 +124,98 @@ impl Ctl {
         let now = self.slide_now();
         self.win.tab_motion.note_pointer(now, f64::from(y));
         self.shell.drag_to(f64::from(x), f64::from(y));
+        if !self.e2e {
+            let found = self.window_under(self.win.drag_ui.pointer);
+            self.drag_over(found);
+        }
         self.sync();
+    }
+
+    /// The other browser window under the point `at` (client px of this one) on the screen, and the point in its
+    /// client px. Another program's window over it counts as none.
+    fn window_under(&self, at: (i32, i32)) -> Option<(WinId, (i32, i32))> {
+        if !self.shell.dragging_any() {
+            return None;
+        }
+        let mut p = POINT { x: at.0, y: at.1 };
+        // SAFETY: plain window queries from a point; a stale or null handle ends the walk.
+        unsafe {
+            if ClientToScreen(self.win.hwnd as HWND, &raw mut p) == 0 {
+                return None;
+            }
+            let mut h = GetAncestor(WindowFromPoint(p), GA_ROOT);
+            // A window of ours may own what was hit (a dim, a popup); a bound, so a loop of owners cannot hang.
+            for _ in 0..8 {
+                if h.is_null() || h as isize == self.win.hwnd {
+                    return None;
+                }
+                if let Some((id, _)) = self.parked.iter().find(|(_, w)| w.hwnd == h as isize) {
+                    let mut client = p;
+                    return (ScreenToClient(h, &raw mut client) != 0)
+                        .then_some((*id, (client.x, client.y)));
+                }
+                h = GetWindow(h, GW_OWNER);
+            }
+        }
+        None
+    }
+
+    /// The carried tab is over the window `found` (its client px), or over none: that window shows where the tab
+    /// would go.
+    fn drag_over(&mut self, found: Option<(WinId, (i32, i32))>) {
+        let dest = found.and_then(|(id, at)| {
+            let app = self.parked.get(&id)?.app.upgrade()?;
+            let scale = app.window().scale_factor().max(0.1);
+            let size = app.window().size();
+            let logical = |v: i32| f64::from(v as f32 / scale);
+            Some((
+                id,
+                DestFrame {
+                    at: (logical(at.0), logical(at.1)),
+                    side_right: f64::from(app.get_sidebar_w() as f32 / scale),
+                    size: (
+                        f64::from(size.width as f32 / scale),
+                        f64::from(size.height as f32 / scale),
+                    ),
+                    list_top: f64::from(app.get_list_top()),
+                },
+            ))
+        });
+        let before = self.shell.drag_across_window();
+        if !self.shell.drag_across(dest) {
+            return;
+        }
+        let now = self.shell.drag_across_window();
+        if let Some((id, at)) = found
+            && now == Some(id)
+            && let Some(ui) = self.parked.get_mut(&id)
+        {
+            ui.drag_ui.pointer = at;
+        }
+        for id in [before.filter(|b| Some(*b) != now), now]
+            .into_iter()
+            .flatten()
+        {
+            let back = self.win_id;
+            if self.select(id) {
+                self.sync();
+                self.select(back);
+            }
+        }
+    }
+
+    /// [`Ctl::tab_drag_at`] over the window at place `i` of the app's list, `(x, y)` in its client px (the e2e:
+    /// its windows are parked on top of each other, so the screen says nothing).
+    pub(crate) fn tab_drag_into(&mut self, i: usize, x: i32, y: i32) {
+        match self.shell.windows().get(i).copied() {
+            Some(id) if id != self.win_id => {
+                // Outside its own window first, as a real pointer is.
+                self.tab_drag_at(-1, y);
+                self.drag_over(Some((id, (x, y))));
+                self.sync();
+            }
+            _ => self.tab_drag_at(x, y),
+        }
     }
 
     /// [`Ctl::tab_drag`] in client pixels (the timer and the e2e).
@@ -127,10 +231,9 @@ impl Ctl {
             y: self.win.drag_ui.pointer.1,
         };
         // SAFETY: a plain query on our own window.
-        let on_screen = unsafe {
-            windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.win.hwnd as HWND, &raw mut p)
-        } != 0;
+        let on_screen = unsafe { ClientToScreen(self.win.hwnd as HWND, &raw mut p) } != 0;
         self.win.dropped = on_screen.then_some((p.x, p.y));
+        self.win.drag_ui.landed = self.shell.drag_shown().is_some_and(|d| d.preview.is_some());
         let acts = self.shell.drag_release();
         self.apply(acts);
         self.sync();
@@ -276,9 +379,18 @@ impl Ctl {
     /// Brings the preview and the chip in step with the carry.
     pub(crate) fn sync_drag(&mut self, app: &AppWindow) {
         app.set_drag_held(self.shell.holding());
-        let shown = self.shell.drag_shown().filter(|d| d.over != Over::Sidebar);
+        // Its own tab over its sidebar is the rows' business; one from another window has the chip there too.
+        let shown = self
+            .shell
+            .drag_shown()
+            .filter(|d| d.foreign || d.over != Over::Sidebar);
         let Some(d) = shown else {
-            self.win.drag_ui.pane.hide();
+            if std::mem::take(&mut self.win.drag_ui.landed) && self.moves(app) {
+                self.start_fade();
+            }
+            if self.win.drag_ui.fading.is_none() {
+                self.win.drag_ui.pane.hide();
+            }
             self.win.drag_ui.chip.hide();
             self.win.drag_ui.motion = None;
             if !self.shell.holding() {
@@ -289,6 +401,8 @@ impl Ctl {
             }
             return;
         };
+        self.win.drag_ui.fading = None;
+        self.win.drag_ui.fade.stop();
         let scale = self.scale_now();
         let look = self.drag_look(app);
         self.sync_preview(app, &d, &look, scale);
@@ -320,7 +434,7 @@ impl Ctl {
         }
         let now = Instant::now();
         // Without the timer (`--e2e`) or without Windows' animations it is at its box at once.
-        let moves = !self.e2e && !app.global::<crate::Motion>().get_reduce();
+        let moves = self.moves(app);
         let from = self.win.drag_ui.pane.shown;
         if self.win.drag_ui.motion.map_or(from, |m| Some(m.1)) != Some(want) {
             self.win.drag_ui.motion = from.filter(|_| moves).map(|f| (f, want, now));
@@ -344,7 +458,53 @@ impl Ctl {
             .drag_ui
             .pane
             .show(self.win.hwnd, at, drag_overlay::pane_margin(scale), &art);
+        self.win.drag_ui.pane_art = Some(art);
         self.win.drag_ui.chip.raise();
+    }
+
+    /// The preview and the drop may move: not under `--e2e`, and not with Windows' animations off.
+    fn moves(&self, app: &AppWindow) -> bool {
+        !self.e2e && !app.global::<crate::Motion>().get_reduce()
+    }
+
+    fn start_fade(&mut self) {
+        if self.win.drag_ui.pane.shown.is_none() {
+            return;
+        }
+        let win = self.win_id;
+        self.win.drag_ui.fading = Some(Instant::now());
+        self.win
+            .drag_ui
+            .fade
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::fade_step)
+            });
+    }
+
+    /// One step of the drop: the preview goes out where it stood.
+    fn fade_step(&mut self) {
+        let t = self.win.drag_ui.fading.map_or(1.0, |since| {
+            since.elapsed().as_secs_f32() / MOVE_FOR.as_secs_f32()
+        });
+        let shown = self.win.drag_ui.pane.shown;
+        let (true, Some(at), Some(art)) = (t < 1.0, shown, &self.win.drag_ui.pane_art) else {
+            self.win.drag_ui.fading = None;
+            self.win.drag_ui.fade.stop();
+            self.win.drag_ui.pane.hide();
+            return;
+        };
+        let mut px = art.px.clone();
+        crate::omni_window::fade(&mut px, 1.0 - t);
+        let faded = Art {
+            w: art.w,
+            h: art.h,
+            px,
+        };
+        let margin = drag_overlay::pane_margin(self.scale_now());
+        self.win
+            .drag_ui
+            .pane
+            .show(self.win.hwnd, at, margin, &faded);
     }
 
     fn sync_chip(&mut self, d: &DragShown, look: &Look, scale: f32) {
@@ -382,6 +542,7 @@ impl Ctl {
         let shown = self.shell.drag_shown();
         serde_json::json!({
             "held": self.shell.holding(),
+            "incoming": shown.as_ref().is_some_and(|d| d.foreign),
             "over": shown.as_ref().map(|d| match d.over {
                 Over::Sidebar => "sidebar",
                 Over::Page => "page",

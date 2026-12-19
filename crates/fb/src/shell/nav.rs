@@ -233,7 +233,9 @@ impl Shell {
             .into_iter()
             .filter_map(|id| self.state_of(id))
             .map(|w| self.saved_window(w))
-            .filter(|w| !w.tabs.is_empty());
+            .filter(|w| !w.tabs.is_empty())
+            // Windows of the last run that are not back: their tabs are not lost by this save.
+            .chain(self.unopened.iter().map(|(_, w)| w.clone()));
         let first = windows.next().unwrap_or_default();
         Session {
             tabs: first.tabs,

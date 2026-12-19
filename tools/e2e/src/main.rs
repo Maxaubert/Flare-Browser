@@ -228,6 +228,16 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("drag-cancel", split::drag_cancel, Needs::Nothing),
     ("window-tear-off", windows::tear_off, Needs::Nothing),
     ("window-menu-move", windows::menu_move, Needs::Nothing),
+    (
+        "drag-between-windows",
+        windows::between_windows,
+        Needs::Nothing,
+    ),
+    (
+        "drag-between-windows-split",
+        windows::between_windows_split,
+        Needs::Nothing,
+    ),
     ("window-restore-two", windows::restore_two, Needs::Nothing),
     (
         "drag-reorder-unchanged",

@@ -1931,9 +1931,9 @@ fn listen_focus(h: isize, win: WinId) -> bool {
 }
 
 /// A click on the dim (from its window procedure): the bar closes, on the UI thread a moment later.
-fn dim_clicked() {
+fn dim_clicked(owner: isize) {
     // The dim window's one click handler is shared with the centered bar's (`omni_window.rs`).
-    crate::omni_window::dim_clicked();
+    crate::omni_window::dim_clicked(owner);
 }
 
 /// The bar window's callbacks, and its frames and scale from winit.

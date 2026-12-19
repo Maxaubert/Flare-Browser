@@ -3,6 +3,9 @@
 //!
 //! - `window-tear-off`: a tab let go outside the window gets a window of its own; its page is not loaded again.
 //! - `window-menu-move`: the tab menu's "Move to new window"; then that window closes and the first stays.
+//! - `drag-between-windows`, `drag-between-windows-split`: a tab carried over the other window shows its place
+//!   there (a gap in its sidebar, a preview on its page), and the release moves it without a reload; the window it
+//!   leaves empty closes.
 //! - `window-restore-two`: a quit, and a close of every window at once, bring both windows back.
 
 use std::time::Duration;
@@ -98,6 +101,72 @@ pub fn menu_move(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("the first window alone", WAIT, |s| {
         by_window(s).len() == 1 && alone(s, "t2")
     })?;
+    check_park(&s)?;
+    run.quit()
+}
+
+/// Tab t1 in a window of its own, t2 in the first one, the state describing the new window (place 1).
+fn two_apart(ctx: &Ctx) -> Result<Run, String> {
+    let (mut run, _) = two_pages(ctx)?;
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.cmd(json!({"do": "menu-pick", "item": NEW_WINDOW}))?;
+    run.wait_for("two windows", BOOT, |s| apart(ctx, s))?;
+    run.cmd(json!({"do": "focus-window", "index": 1}))?;
+    run.wait_for("t1 shown in the new window", WAIT, |s| alone(s, "t1"))?;
+    Ok(run)
+}
+
+/// Carries t1 to `(x, y)` of the first window, which then shows the carry, and lets go.
+fn carry_into_first(run: &mut Run, x: i32, y: i32, over: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "drag-start", "index": 0}))?;
+    run.cmd(json!({"do": "drag-to", "x": x, "y": y, "window": 0}))?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    let held = run.wait_for("the carry over the first window", WAIT, |s| {
+        s["drag"]["incoming"] == true && s["drag"]["over"] == over
+    })?;
+    run.cmd(json!({"do": "focus-window", "index": 1}))?;
+    run.cmd(json!({"do": "drag-drop"}))?;
+    Ok(held)
+}
+
+pub fn between_windows(ctx: &Ctx) -> Result<(), String> {
+    let mut run = two_apart(ctx)?;
+    // The top of its sidebar's rows: the left edge, under the top row.
+    carry_into_first(&mut run, 20, 90, "sidebar")?;
+    let s = run.wait_for("one window with both tabs", BOOT, |s| {
+        by_window(s).len() == 1 && ids(s).len() == 2 && active(s) == "t1"
+    })?;
+    check(
+        tabs(&s)[0]["loaded"].as_u64() == Some(1),
+        "not loaded again",
+        &s,
+    )?;
+    check_park(&s)?;
+    run.quit()
+}
+
+pub fn between_windows_split(ctx: &Ctx) -> Result<(), String> {
+    let mut run = two_apart(ctx)?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    let s = run.wait_for("the first window", WAIT, |s| alone(s, "t2"))?;
+    let page = |i: usize| s["ui"]["page_rect"][i].as_i64().unwrap_or(0);
+    let (x, y) = (page(0) + page(2) * 9 / 10, page(1) + page(3) / 2);
+    run.cmd(json!({"do": "focus-window", "index": 1}))?;
+    run.wait_for("the new window", WAIT, |s| alone(s, "t1"))?;
+    let held = carry_into_first(&mut run, x as i32, y as i32, "page")?;
+    let s = run.wait_for("a split in the one window", BOOT, |s| {
+        by_window(s).len() == 1 && s["split"]["panes"].as_array().is_some_and(|p| p.len() == 2)
+    })?;
+    let right = s["split"]["panes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"] == "t1");
+    check(
+        right.is_some_and(|p| p["box"] == held["drag"]["box"]),
+        "the preview was the pane",
+        &s,
+    )?;
     check_park(&s)?;
     run.quit()
 }
