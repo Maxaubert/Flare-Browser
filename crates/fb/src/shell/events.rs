@@ -403,8 +403,8 @@ impl Shell {
                     }
                 }
             }
-            WebEvent::AppLink { scheme, site, .. } => {
-                log::info!("an app link ({scheme}) from {site} was not opened");
+            WebEvent::AppLink { scheme, .. } => {
+                log::info!("an app link ({scheme}) was not opened");
             }
             WebEvent::Note { note, .. } => {
                 // A refused certificate marks its site: the person may go on past the engine's warning, and
@@ -412,13 +412,8 @@ impl Shell {
                 if note.kind() == fb_web::NoteKind::Cert && !note.site().is_empty() {
                     self.cert_errors.insert(note.site().to_string());
                 }
-                log::debug!(
-                    "web {:?} {} from {} {}",
-                    note.kind(),
-                    note.site(),
-                    note.from(),
-                    note.word()
-                );
+                // The kind only: the rest of a note names addresses.
+                log::debug!("web {:?}", note.kind());
             }
             WebEvent::Refused { tab, .. } => {
                 log::info!("a navigation was refused");
