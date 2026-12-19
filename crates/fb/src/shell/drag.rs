@@ -3,6 +3,7 @@
 //! resize it. The zone rules are `fb_tabs::drag_zone`; the windows of the preview and the chip are `drag_glue`.
 
 use fb_tabs::drag_zone::{Areas, Kind, Zone, zone};
+use fb_tabs::sidebar::ROW_PITCH;
 use fb_tabs::split::{Axis as SplitAxis, Node, Rect, Side, Spot};
 use fb_tabs::tab_drag::DRAG_SLOP;
 
@@ -31,6 +32,37 @@ pub(super) struct Carried {
     frame: Option<(f64, f64, (f64, f64))>,
     over: Over,
     zone: Option<Zone<String>>,
+    /// The other window the pointer is over (step 5): its [`Incoming`] shows where the tab would go.
+    across: Option<WinId>,
+}
+
+/// A tab carried over this window from another one.
+pub(super) struct Incoming {
+    id: String,
+    title: String,
+    over: Over,
+    /// Where its row would go in this window's list.
+    slot: usize,
+    zone: Option<Zone<String>>,
+}
+
+/// Where a tab let go over another window goes there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Landing {
+    /// Into the sidebar, at this place of the list.
+    Row(usize),
+    /// Into a split of its page.
+    Page(Zone<String>),
+}
+
+/// Another window as the pointer finds it: the pointer, the sidebar's right end, the window's size and where its
+/// first row starts, all in that window's logical pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct DestFrame {
+    pub at: (f64, f64),
+    pub side_right: f64,
+    pub size: (f64, f64),
+    pub list_top: f64,
 }
 
 /// A gap held: which one, and where the pointer took it.
@@ -54,6 +86,8 @@ pub struct DragShown {
     pub over: Over,
     /// The box the carried tab would take (window client pixels) and what a release there does.
     pub preview: Option<(PhysRect, Kind)>,
+    /// Carried here from another window: the chip shows over the sidebar too.
+    pub foreign: bool,
 }
 
 fn opposite(side: Side) -> Side {
@@ -120,6 +154,7 @@ impl Shell {
             frame: None,
             over: Over::Sidebar,
             zone: None,
+            across: None,
         });
         acts
     }
@@ -161,6 +196,38 @@ impl Shell {
         let Some((_, side_right, window)) = frame else {
             return;
         };
+        let (over, at) = self.over_at((x, y), side_right, window);
+        if over != Over::Outside {
+            self.clear_across();
+        }
+        let Some(c) = self.win.carried.as_mut() else {
+            return;
+        };
+        c.over = over;
+        let shown = c.zone.take();
+        let base = c.base.clone();
+        match over {
+            Over::Sidebar => self.front_for_drag(&id),
+            Over::Elsewhere | Over::Outside => {}
+            Over::Page => {
+                self.front_for_drag(&base);
+                let pinned = self.win.tabs.get(&id).is_some_and(|t| t.pinned);
+                let page = self.app_page_of(&id);
+                let next = self.zone_at((&id, pinned, page), &base, at, shown.as_ref());
+                if let Some(c) = self.win.carried.as_mut() {
+                    c.zone = next;
+                }
+            }
+        }
+    }
+
+    /// What of the selected window the pointer at `(x, y)` (logical px) is over, and that point in device pixels.
+    fn over_at(
+        &self,
+        (x, y): (f64, f64),
+        side_right: f64,
+        window: (f64, f64),
+    ) -> (Over, (i32, i32)) {
         let scale = f64::from(self.win.ui_scale);
         let at = ((x * scale).floor() as i32, (y * scale).floor() as i32);
         let page = self.win.bounds;
@@ -177,22 +244,137 @@ impl Shell {
         } else {
             Over::Elsewhere
         };
-        let Some(c) = self.win.carried.as_mut() else {
-            return;
+        (over, at)
+    }
+
+    // ---- over another window (step 5) ----
+
+    /// The window the carried tab is over, when it is another one than its own.
+    pub fn drag_across_window(&self) -> Option<WinId> {
+        self.win.carried.as_ref().and_then(|c| c.across)
+    }
+
+    /// The pointer is outside the selected window (the carry's own): `dest` is the other window it is over, if any.
+    /// True when what the other windows show changed.
+    pub fn drag_across(&mut self, dest: Option<(WinId, DestFrame)>) -> bool {
+        let carry = self.win.drag.carry().filter(|c| c.live);
+        let dragged = carry.map(|c| c.id.clone()).filter(|_| {
+            self.win
+                .carried
+                .as_ref()
+                .is_some_and(|c| c.over == Over::Outside)
+        });
+        let dest = dest.filter(|(w, _)| *w != self.win_id && self.state_of(*w).is_some());
+        let (Some(id), Some((win, frame))) = (dragged, dest) else {
+            let was = self.drag_across_window().is_some();
+            self.clear_across();
+            return was;
         };
-        c.over = over;
-        let shown = c.zone.take();
-        let base = c.base.clone();
-        match over {
-            Over::Sidebar => self.front_for_drag(&id),
-            Over::Elsewhere | Over::Outside => {}
-            Over::Page => {
-                self.front_for_drag(&base);
-                let next = self.zone_at(&id, &base, at, shown.as_ref());
-                if let Some(c) = self.win.carried.as_mut() {
-                    c.zone = next;
-                }
+        let title = self.drag_title(&id);
+        let pinned = self.win.tabs.get(&id).is_some_and(|t| t.pinned);
+        let page = self.app_page_of(&id);
+        // The zone on show there keeps its side against flicker.
+        let shown = self
+            .take_incoming()
+            .filter(|(w, _)| *w == win)
+            .and_then(|(_, i)| i.zone);
+        let back = self.win_id;
+        if !self.select(win) {
+            return true;
+        }
+        let (over, at) = self.over_at(frame.at, frame.side_right, frame.size);
+        let base = self.active().map(str::to_string);
+        let zone = base
+            .filter(|_| over == Over::Page)
+            .and_then(|base| self.zone_at((&id, pinned, page), &base, at, shown.as_ref()));
+        let pitch = f64::from(ROW_PITCH);
+        let row = ((frame.at.1 - frame.list_top) / pitch).round().max(0.0) as usize;
+        let slot = self.win.tabs.landing_slot(pinned, row);
+        self.win.incoming = Some(Incoming {
+            id,
+            title,
+            over,
+            slot,
+            zone,
+        });
+        self.select(back);
+        if let Some(c) = self.win.carried.as_mut() {
+            c.across = Some(win);
+        }
+        true
+    }
+
+    /// Takes the preview out of the window the carry is over, and forgets that window.
+    fn take_incoming(&mut self) -> Option<(WinId, Incoming)> {
+        let win = self.win.carried.as_mut()?.across.take()?;
+        let state = if win == self.win_id {
+            &mut self.win
+        } else {
+            self.parked.get_mut(&win)?
+        };
+        state.incoming.take().map(|i| (win, i))
+    }
+
+    pub(super) fn clear_across(&mut self) {
+        let _ = self.take_incoming();
+    }
+
+    /// The row slot a tab carried from another window would take here, for the rows' gap.
+    pub(super) fn incoming_slot(&self) -> Option<usize> {
+        self.win
+            .incoming
+            .as_ref()
+            .filter(|i| i.over == Over::Sidebar)
+            .map(|i| i.slot)
+    }
+
+    /// The tab `id` (another window's) lands in the selected window. The acts when it did; none when it did not move.
+    pub fn land(&mut self, id: &str, landing: Landing) -> Vec<UiAct> {
+        let here = self.win_id;
+        let Some(from) = self.window_of(id).filter(|w| *w != here) else {
+            return Vec::new();
+        };
+        let (pinned, page) = self.state_of(from).map_or((false, None), |w| {
+            (
+                w.tabs.get(id).is_some_and(|t| t.pinned),
+                w.app_tabs.kind_of(id),
+            )
+        });
+        // The pane it was aimed at is gone: the tab still moves over.
+        let zone = match &landing {
+            Landing::Page(z) if self.win.tabs.get(&z.target).is_some() => Some(z.clone()),
+            _ => None,
+        };
+        if pinned && let Some(zone) = zone.clone() {
+            // A pinned tab stays where it is pinned: a copy goes into the split, made in this window.
+            let url = self
+                .pages
+                .get(id)
+                .map(|p| p.url.clone())
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| START_PAGE.to_string());
+            let copy = self.new_tab(&url, Place::End, false);
+            return self.drop_on_page(&copy, zone);
+        }
+        if !self.move_tab(id, here) {
+            return Vec::new();
+        }
+        // A browser page this window had already: its own tab is in front instead.
+        let added = match page {
+            Some(p) if self.win.tabs.get(id).is_none() => self.app_tab(p).map(str::to_string),
+            _ => Some(id.to_string()),
+        };
+        let Some(added) = added else {
+            return Vec::new();
+        };
+        match (zone, landing) {
+            (Some(zone), _) if zone.target != added => self.drop_on_page(&added, zone),
+            (None, Landing::Row(slot)) if added == id => {
+                self.win.tabs.reorder(id, slot);
+                self.sync_panes();
+                vec![self.keys_to_front()]
             }
+            _ => vec![self.keys_to_front()],
         }
     }
 
@@ -206,15 +388,14 @@ impl Shell {
 
     fn zone_at(
         &self,
-        dragged: &str,
+        (dragged, pinned, page): (&str, bool, Option<AppPage>),
         base: &str,
         at: (i32, i32),
         shown: Option<&Zone<String>>,
     ) -> Option<Zone<String>> {
         let setup = |t: &str| self.app_page_of(t) == Some(AppPage::Setup);
         // A pinned tab goes in as a copy, and a browser page has no second one.
-        let pinned = self.win.tabs.get(dragged).is_some_and(|t| t.pinned);
-        if setup(dragged) || setup(base) || (pinned && self.app_page_of(dragged).is_some()) {
+        if page == Some(AppPage::Setup) || setup(base) || (pinned && page.is_some()) {
             return None;
         }
         let pinned_base = self.win.tabs.get(base).is_some_and(|t| t.pinned);
@@ -251,8 +432,23 @@ impl Shell {
             .unwrap_or_default();
         if live && over == Over::Outside {
             let id = self.win.drag.carry().map(|c| c.id.clone());
+            // Over another window it goes there; over that window's top row, nothing happens.
+            let across = self.take_incoming();
             let mut acts = self.drag_cancel();
-            acts.extend(id.map(|tab| UiAct::TearOff { tab, dragged: true }));
+            let Some(tab) = id else {
+                return acts;
+            };
+            match across {
+                Some((dest, i)) => {
+                    let landing = match i.over {
+                        Over::Sidebar => Some(Landing::Row(i.slot)),
+                        Over::Page => i.zone.map(Landing::Page),
+                        Over::Elsewhere | Over::Outside => None,
+                    };
+                    acts.extend(landing.map(|landing| UiAct::MoveAcross { tab, dest, landing }));
+                }
+                None => acts.push(UiAct::TearOff { tab, dragged: true }),
+            }
             return acts;
         }
         if live && (over == Over::Elsewhere || (over == Over::Page && zone.is_none())) {
@@ -277,6 +473,7 @@ impl Shell {
     /// in front before the press comes back.
     pub fn drag_cancel(&mut self) -> Vec<UiAct> {
         let live = self.dragging_any();
+        self.clear_across();
         self.win.drag.cancel();
         let earlier = self.win.carried.take().and_then(|c| c.earlier);
         match earlier.filter(|_| live) {
@@ -290,6 +487,7 @@ impl Shell {
 
     /// Ends the carry and nothing else.
     fn drag_drop_carry(&mut self) {
+        self.clear_across();
         self.win.drag.cancel();
         self.win.carried = None;
     }
@@ -412,21 +610,8 @@ impl Shell {
 
     /// The live carry, for the preview and the chip.
     pub fn drag_shown(&self) -> Option<DragShown> {
-        let carry = self.win.drag.carry().filter(|c| c.live)?;
-        // The tabs changed under it: no preview of a drop that will not happen, though the pointer is still.
-        if self.drag_stale() {
-            return None;
-        }
-        let c = self.win.carried.as_ref()?;
-        let title = match self.app_page_of(&carry.id) {
-            Some(page) => page.title().to_string(),
-            None => self.pages.get(&carry.id).map_or(String::new(), tab_title),
-        };
-        Some(DragShown {
-            id: carry.id.clone(),
-            title,
-            over: c.over,
-            preview: c.zone.as_ref().map(|z| {
+        let boxed = |zone: &Option<Zone<String>>| {
+            zone.as_ref().map(|z| {
                 let r = z.preview;
                 let at = PhysRect {
                     x: r.x,
@@ -435,8 +620,38 @@ impl Shell {
                     h: r.h,
                 };
                 (at, z.kind)
-            }),
+            })
+        };
+        if let Some(i) = &self.win.incoming {
+            return Some(DragShown {
+                id: i.id.clone(),
+                title: i.title.clone(),
+                over: i.over,
+                preview: boxed(&i.zone).filter(|_| i.over == Over::Page),
+                foreign: true,
+            });
+        }
+        let carry = self.win.drag.carry().filter(|c| c.live)?;
+        // The tabs changed under it: no preview of a drop that will not happen, though the pointer is still.
+        if self.drag_stale() {
+            return None;
+        }
+        // Over another window it is drawn there.
+        let c = self.win.carried.as_ref().filter(|c| c.across.is_none())?;
+        Some(DragShown {
+            id: carry.id.clone(),
+            title: self.drag_title(&carry.id),
+            over: c.over,
+            preview: boxed(&c.zone),
+            foreign: false,
         })
+    }
+
+    fn drag_title(&self, id: &str) -> String {
+        match self.app_page_of(id) {
+            Some(page) => page.title().to_string(),
+            None => self.pages.get(id).map_or(String::new(), tab_title),
+        }
     }
 
     // ---- the gaps of a split ----

@@ -64,9 +64,10 @@ use fb_tabs::app_tabs::AppTabs;
 use fb_tabs::keymap::{Chord, Key, chord_of, repeats};
 use fb_tabs::model::{Ids, TabModel};
 use fb_tabs::restore::{
-    ClosedTab, ICON_MAX, SavedTab, SavedTint, Session, URL_MAX, clean_title, push_closed,
+    ClosedTab, ICON_MAX, SavedTab, SavedTint, SavedWindow, Session, URL_MAX, clean_title,
+    push_closed,
 };
-use fb_tabs::sidebar::{SidebarMode, row_lanes, row_span};
+use fb_tabs::sidebar::{ROW_PITCH, SidebarMode, row_lanes, row_span};
 use fb_tabs::sleep::{Level, SleepConfig, Sleeper, Step, TabFacts};
 use fb_tabs::split::Node;
 use fb_tabs::tab_drag::{Axis, Release, TabDrag};
@@ -108,7 +109,7 @@ mod win;
 mod windows;
 
 use air::Airspace;
-pub use drag::{DragShown, Over};
+pub use drag::{DestFrame, DragShown, Landing, Over};
 pub use ext::{EXT_TIMEOUT, EXT_TIMEOUT_ERROR, ExtPlan, ExtState, extension_url};
 use keys::page_vk;
 #[cfg(test)]
@@ -210,6 +211,12 @@ pub enum UiAct {
     CloseWindow,
     /// The tab goes to a window of its own (the tab menu, or `dragged` outside the window).
     TearOff { tab: String, dragged: bool },
+    /// A tab let go over another window goes there.
+    MoveAcross {
+        tab: String,
+        dest: WinId,
+        landing: Landing,
+    },
     /// Enter in the quick message bar: the text goes to the AI session in the terminal panel, which stays closed
     /// (`quick_glue.rs`).
     QuickSend(String),
@@ -729,6 +736,10 @@ pub struct Shell {
     /// The window whose address field the suggestions belong to, and whose page asked the extensions' dialog.
     lib_win: WinId,
     dialog_win: WinId,
+    /// The window each download under way started in (its toast shows there).
+    download_wins: BTreeMap<u64, WinId>,
+    /// Saved windows not restored yet, with the window made for each: the session keeps them until they are back.
+    unopened: Vec<(Option<WinId>, SavedWindow)>,
     /// The tab each download came from, by the engine's id, until it ends.
     download_tabs: BTreeMap<u64, String>,
     /// The scroll position read before a tab went to level 1, kept only while it stays there (a level-2 step of a
@@ -801,6 +812,8 @@ impl Shell {
             front: MAIN_WINDOW,
             lib_win: MAIN_WINDOW,
             dialog_win: MAIN_WINDOW,
+            download_wins: BTreeMap::new(),
+            unopened: Vec::new(),
             win_id: MAIN_WINDOW,
             parked: BTreeMap::new(),
             web,
@@ -1304,7 +1317,10 @@ impl Shell {
                     active: Some(t.id.as_str()) == active,
                     pinned: t.pinned,
                     loading: page.is_some_and(|p| p.loading),
-                    offset: if drag_stale || !self.dragging() {
+                    // The rows make a gap for a tab carried here from another window.
+                    offset: if let Some(slot) = self.incoming_slot() {
+                        if i >= slot { ROW_PITCH } else { 0.0 }
+                    } else if drag_stale || !self.dragging() {
                         0.0
                     } else {
                         self.win.drag.offset(&t.id, i) as f32

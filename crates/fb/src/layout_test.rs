@@ -2549,7 +2549,12 @@ fn the_dock_style_pickers_send_all_five_styles() {
                 let a = m3_window(Appearance::Cream, w, h, dir.path());
                 a.set_setup_step(1);
                 a.set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
-                    crate::dock_style::slint_tiles(&Default::default(), Appearance::Cream, 4),
+                    crate::dock_style::slint_tiles(
+                        &Default::default(),
+                        Appearance::Cream,
+                        4,
+                        [0xf2, 0x7a, 0x1a],
+                    ),
                 )));
                 a
             } else {

@@ -182,6 +182,11 @@ fn start_extensions(
         let _ = slint::invoke_from_event_loop(move || {
             with_app(move |c| {
                 let acts = c.shell.ext_done(done);
+                // The dialog's keys go to the window that shows it, not to the one used last.
+                if !acts.is_empty() {
+                    let win = c.shell.dialog_window();
+                    c.select(win);
+                }
                 c.apply(acts);
             })
         });
@@ -765,8 +770,10 @@ impl Ctl {
     /// The last run's windows beside the front one come back, one each.
     pub(crate) fn restore_windows(&mut self, others: &[SavedWindow]) {
         for saved in others {
-            let Some(id) = self.shell.new_window() else {
-                break;
+            let id = self.shell.new_window();
+            self.shell.hold_saved(id, saved);
+            let Some(id) = id else {
+                continue;
             };
             let saved = saved.clone();
             let place = saved.place;

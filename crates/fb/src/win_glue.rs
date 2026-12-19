@@ -55,6 +55,23 @@ fn checked(place: &WindowPlace) -> WindowState {
     fb_win::window_state::parse_window_state(&text, &areas)
 }
 
+/// What a drag of a window's only tab does to the window.
+#[derive(Debug, PartialEq, Eq)]
+enum LoneMove {
+    Stay,
+    Place,
+    Remaximise,
+}
+
+/// `other_screen`: the pointer let go on another screen than the window's (that screen's corner).
+fn lone_move(maximised: bool, other_screen: Option<(i32, i32)>) -> LoneMove {
+    match (maximised, other_screen) {
+        (false, _) => LoneMove::Place,
+        (true, Some(_)) => LoneMove::Remaximise,
+        (true, None) => LoneMove::Stay,
+    }
+}
+
 /// The closes asked for take every window there is. A window that went since it was asked does not count.
 fn closes_all(asked: &std::collections::BTreeSet<WinId>, open: &[WinId]) -> bool {
     open.iter().all(|w| asked.contains(w))
@@ -146,9 +163,20 @@ impl Ctl {
         // The tab row ends up under the pointer, about where it was taken.
         let corner = at.map(|(x, y)| (x - (100.0 * scale) as i32, y - (20.0 * scale) as i32));
         if self.shell.tabs().len() < 2 {
-            if let (Some((x, y)), false) = (corner, self.e2e) {
-                app.window()
-                    .set_position(slint::PhysicalPosition::new(x, y));
+            if let (Some((x, y)), Some(at), false) = (corner, at, self.e2e) {
+                let w = app.window();
+                let other = fb_win::monitors::other_screen(self.win.hwnd, at);
+                match lone_move(w.is_maximized(), other) {
+                    LoneMove::Stay => {}
+                    LoneMove::Place => w.set_position(slint::PhysicalPosition::new(x, y)),
+                    // A maximised window goes to the other screen whole: down, over, and up again there.
+                    LoneMove::Remaximise => {
+                        let (left, top) = other.unwrap_or((x, y));
+                        w.set_maximized(false);
+                        w.set_position(slint::PhysicalPosition::new(left, top));
+                        w.set_maximized(true);
+                    }
+                }
             }
             return;
         }
@@ -187,6 +215,34 @@ impl Ctl {
         }
         self.front_window(id);
         self.sync();
+        if let Some(from) = from
+            && self.select(from)
+        {
+            if self.shell.tabs().is_empty() {
+                self.close_window_now(from);
+            } else {
+                self.sync();
+            }
+        }
+        if self.select(id) {
+            // The move gives no focus event: the page gets the keys by hand.
+            if self.real_focus {
+                self.shell.focus_page();
+            }
+            self.sync();
+        }
+    }
+
+    /// A tab let go over the selected window comes into it; the window it leaves goes when that was its last.
+    pub(crate) fn accept_tab(&mut self, tab: &str, landing: shell::Landing) {
+        let id = self.win_id;
+        let from = self.shell.window_of(tab);
+        if self.ending || self.crash_pending() || from == Some(id) {
+            return;
+        }
+        let acts = self.shell.land(tab, landing);
+        self.front_window(id);
+        self.apply(acts);
         if let Some(from) = from
             && self.select(from)
         {
@@ -429,6 +485,14 @@ fn await_hwnd(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_maximised_window_moves_only_to_another_screen() {
+        assert_eq!(lone_move(false, None), LoneMove::Place);
+        assert_eq!(lone_move(false, Some((0, 0))), LoneMove::Place);
+        assert_eq!(lone_move(true, None), LoneMove::Stay);
+        assert_eq!(lone_move(true, Some((1920, 0))), LoneMove::Remaximise);
+    }
 
     #[test]
     fn a_close_of_a_window_that_is_gone_does_not_quit_the_others() {

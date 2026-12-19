@@ -120,12 +120,23 @@ impl Shell {
         }
     }
 
+    /// A saved window is to come back in the window `id` (None: none could be made). The session keeps it until
+    /// [`Shell::restore_window`] brought it back.
+    pub fn hold_saved(&mut self, id: Option<WinId>, saved: &SavedWindow) {
+        self.unopened.push((id, saved.clone()));
+    }
+
     /// A saved window beside the front one comes back in the selected (new) window.
     pub fn restore_window(&mut self, saved: &SavedWindow, bounds: PhysRect) {
         let usable = saved
             .tabs
             .iter()
             .any(|t| AppPage::from_saved(&t.url).is_some() || restorable(&t.url).is_some());
+        // Under the extension probe nothing is restored: the saved window stays as it is.
+        if self.ext.is_none() {
+            let here = Some(self.win_id);
+            self.unopened.retain(|(id, _)| *id != here);
+        }
         if usable && self.ext.is_none() {
             self.restore_tabs(
                 (&saved.tabs, saved.active, saved.sidebar, &saved.splits),
@@ -141,6 +152,8 @@ impl Shell {
         if self.parked.is_empty() || !self.select(id) {
             return false;
         }
+        self.clear_across();
+        self.win.incoming = None;
         self.close_menu();
         self.close_ext_popup("its window closed");
         for (index, tab) in self.win.tabs.ids().into_iter().enumerate() {

@@ -271,7 +271,19 @@ Windows (tab drag step 4):
 - `session.json` version 2 keeps every window (`windows`, each with its tabs and place; the top level repeats the
   window used last for an older build). A file of another version is copied to `session.json.v<N>` before the first
   write; if the copy cannot be made, nothing is written. Nothing is saved while the windows of a restore are still
-  being made.
+  being made. A saved window that is not back yet (or that could not be made) stays in every save.
+
+Between windows (tab drag step 5):
+- Outside its window, a dragged tab over another Flare window acts as over its own: on the sidebar the rows make a gap
+  and the release moves it there (pinned in the pinned block, never between a split's rows); on the page the preview
+  shows and the release splits there (a pinned tab leaves a copy in the split and stays). Over its top row, find bar or
+  terminal nothing happens. Another program's window in between counts as outside. The window a move leaves empty
+  closes. The page is not loaded again.
+- The preview fades out over the new pane (100 ms, not with Windows' animations off), and a split's group ground in the
+  sidebar fades in.
+- The only tab of a maximised window dropped on another screen is maximised there.
+- The downloads toast shows in the window the download started in; the extensions' dialog and added bubble stay in the
+  window the install was asked in.
 
 ## 8. Downloads and find
 

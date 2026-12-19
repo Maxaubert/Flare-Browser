@@ -253,6 +253,25 @@ impl TabModel {
     /// Moves a tab in front of the slot `to` (in the list as it is now), inside its group. A tab of a split moved
     /// within the split's rows changes the order only; moved out of them, it leaves the split. A tab from outside
     /// cannot land between the tabs of a split: it goes to the nearer end of the group.
+    /// Where a tab from another list would stand when its row is let go before row `row`: a pinned one stays in the
+    /// pinned block, any other after it, and none between the rows of a split.
+    pub fn landing_slot(&self, pinned: bool, row: usize) -> usize {
+        let block = self.pinned_count();
+        if pinned {
+            return row.min(block);
+        }
+        let mut to = row.clamp(block, self.len());
+        for k in 0..self.splits.len() {
+            if let Some((start, end)) = self.group(k)
+                && start < to
+                && to < end
+            {
+                to = if to - start <= end - to { start } else { end };
+            }
+        }
+        to
+    }
+
     pub fn reorder(&mut self, id: &str, to: usize) {
         let mut to = to;
         let own = self.split_at(id).and_then(|k| self.group(k));
@@ -732,6 +751,14 @@ mod tests {
         assert_eq!(m.ids(), [b.as_str(), a.as_str(), c.as_str()]);
         m.set_pinned(&b, false);
         assert_eq!(m.pinned_count(), 0);
+    }
+
+    #[test]
+    fn a_row_from_another_list_keeps_to_its_block() {
+        let (mut m, [a, _, _]) = three();
+        m.set_pinned(&a, true);
+        assert_eq!((m.landing_slot(true, 0), m.landing_slot(true, 9)), (0, 1));
+        assert_eq!((m.landing_slot(false, 0), m.landing_slot(false, 9)), (1, 3));
     }
 
     // ---- split view ----

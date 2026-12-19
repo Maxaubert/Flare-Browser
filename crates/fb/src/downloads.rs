@@ -342,6 +342,7 @@ impl Downloads {
     }
 
     /// Downloads begun in this run.
+    #[cfg(test)]
     pub fn starts(&self) -> u64 {
         self.starts
     }

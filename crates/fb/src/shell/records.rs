@@ -282,8 +282,34 @@ impl Shell {
         };
         if path.is_none() {
             log::info!("a download was refused (no folder, or no free name)");
+        } else {
+            self.download_wins.insert(id, self.win_id);
+            self.win.toasts += 1;
         }
         self.web.answer_download(id, path);
+    }
+
+    /// Download `id` moved on. One that ended well is the toast of the window it started in, or of the window used
+    /// last when that one is gone.
+    pub(super) fn download_moved(&mut self, id: u64, ended: bool, finished: bool) {
+        if !ended {
+            return;
+        }
+        let from = self.download_wins.remove(&id);
+        if finished {
+            let win = from.filter(|w| self.state_of(*w).is_some());
+            let win = win.unwrap_or(self.front);
+            if win == self.win_id {
+                self.win.toasts += 1;
+            } else if let Some(w) = self.parked.get_mut(&win) {
+                w.toasts += 1;
+            }
+        }
+    }
+
+    /// How often this window's downloads toast was asked for.
+    pub fn toasts(&self) -> u64 {
+        self.win.toasts
     }
 
     /// Ctrl+J and the downloads button: the downloads tab opens, or comes to the front (Max, 2026-12-12).

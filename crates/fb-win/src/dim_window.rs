@@ -12,10 +12,10 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, LWA_ALPHA, MA_NOACTIVATE, RegisterClassW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SetLayeredWindowAttributes, SetWindowPos,
-    ShowWindow, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_RBUTTONDOWN, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, GW_OWNER, GetWindow, LWA_ALPHA, MA_NOACTIVATE, RegisterClassW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SetLayeredWindowAttributes,
+    SetWindowPos, ShowWindow, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_RBUTTONDOWN,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 /// The dim window's extended styles: layered (its alpha), never activated, off the taskbar. Not click-through.
@@ -26,7 +26,7 @@ pub const DIM_ALPHA: u8 = 82;
 
 thread_local! {
     /// What a click on the dim calls (one dim window per process).
-    static ON_CLICK: Cell<Option<fn()>> = const { Cell::new(None) };
+    static ON_CLICK: Cell<Option<fn(isize)>> = const { Cell::new(None) };
 }
 
 const CLASS: &[u16] = &[
@@ -55,7 +55,8 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
     }
     if is_press(msg) {
         if let Some(f) = ON_CLICK.with(Cell::get) {
-            f();
+            // SAFETY: a plain query of the window's owner, the main window it was made for.
+            f(unsafe { GetWindow(h, GW_OWNER) } as isize);
         }
         return 0;
     }
@@ -65,7 +66,11 @@ unsafe extern "system" fn proc_(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRES
 
 /// Makes the hidden dim window, owned by `owner`, at `(x, y, w, h)` (screen px), at alpha 0; a click on it calls
 /// `on_click`. None when it could not be made.
-pub fn create(owner: isize, (x, y, w, h): (i32, i32, i32, i32), on_click: fn()) -> Option<isize> {
+pub fn create(
+    owner: isize,
+    (x, y, w, h): (i32, i32, i32, i32),
+    on_click: fn(isize),
+) -> Option<isize> {
     ON_CLICK.with(|c| c.set(Some(on_click)));
     // SAFETY: the class name is NUL-terminated and static; the procedure is a plain function; the window is made by and
     // for this process, owned by the caller's window. The stock brush is never deleted.
@@ -149,7 +154,7 @@ mod tests {
         static CLICKS: Cell<u32> = const { Cell::new(0) };
     }
 
-    fn clicked() {
+    fn clicked(_owner: isize) {
         CLICKS.with(|c| c.set(c.get() + 1));
     }
 
