@@ -1,11 +1,10 @@
-//! The dock's colour styles (Max, 2026-12-18: "add all these and let the user pick"): five per theme, chosen per
-//! theme and kept in `settings.json` under [`KEY`]. Styles 1 to 4 are the theme's options of the options page
-//! (`research\flare-browser\2026-12-18-dock-colour-options.html`, values copied from its CSS) with its -2 first and
-//! its -1 second (Max, 2026-12-19: -2 is the best in every theme, so it is style 1 and the default). Style 5 is the
-//! rainbow of [`crate::foot_dock`] as it first shipped.
+//! The dock's colour styles: five per theme, chosen per theme and kept in `settings.json` under [`KEY`]. Max picked
+//! the five on the Dark theme from twenty (2026-12-19, `research\flare-browser\2026-12-19-dock-dark-20.html`:
+//! 20 Neon edge, 15 Violet dusk, 12 Bare glyphs, 4 Soft solid, 1 Deep jewel) and asked for the same five ideas in the
+//! other themes, each in its own colours: 1 a bright edge on a near-ground tile, 2 one colour family as a ramp, 3 bare
+//! neutral glyphs, 4 soft solid tiles, 5 deep jewels.
 //!
-//! A style is six stops, the page's six tiles. Like the rainbow, a row of `n` tiles spans them by place, so six tiles
-//! get the page's colours exactly and a shorter row takes colours between the stops.
+//! A style is six stops. Like the rainbow, a row of `n` tiles spans them by place.
 
 use fb_theme::look::Appearance;
 use serde_json::{Map, Value, json};
@@ -21,10 +20,6 @@ pub const COUNT: u8 = 5;
 
 /// The default.
 pub const FIRST: u8 = 1;
-
-/// The first shipped colours.
-#[cfg(test)]
-pub const NOW: u8 = 5;
 
 /// The page's six tiles.
 const STOPS: usize = 6;
@@ -95,22 +90,17 @@ pub struct Face {
     pub ink: Rgba,
 }
 
-/// The page's hues for Dark, OLED and Light (not the shipped rainbow's).
+/// The hues of the stops: the full wheel for Dark, OLED and Light, printing inks for Cream, warm ones for Noctua.
 const HUES: [f32; STOPS] = [22.0, 55.0, 88.0, 150.0, 245.0, 305.0];
-/// Cream-4's one warm family.
-const EARTH: [f32; STOPS] = [30.0, 48.0, 66.0, 82.0, 98.0, 115.0];
+const PRESS: [f32; STOPS] = [30.0, 58.0, 85.0, 125.0, 225.0, 340.0];
+const LODEN: [f32; STOPS] = [32.0, 55.0, 78.0, 105.0, 75.0, 25.0];
 
 /// An `oklch(L C h / a)` of the page, without the hue.
 type Lca = (f32, f32, f32);
 
 const PRINT: [u32; STOPS] = [0xb4482f, 0xcc6d1c, 0xa8801a, 0x647c33, 0x3f6f82, 0x8a5378];
-const FAN: [u32; STOPS] = [0xb5654a, 0xc98d5c, 0xd9b77e, 0x9c9a68, 0x8a7f72, 0xa9756a];
-const BROWNS: [u32; STOPS] = [0x6e3b30, 0x83503b, 0x9a6a49, 0xb2875d, 0xc8a679, 0xdcc59c];
-const BROWN_INKS: [u32; STOPS] = [0xf0e2c6, 0xf6ead0, 0xfdf3da, 0x2a1a0c, 0x2a1a0c, 0x2a1a0c];
 const WARM: [u32; STOPS] = [0xe08a6c, 0xe2a66e, 0xe2c489, 0xbcba82, 0xc3b5a1, 0xd79c8d];
-
-/// `color-mix(in srgb, X 17%, transparent)`: X at 17 % alpha.
-const WASH: f32 = 0.17;
+const DUSK: [u32; STOPS] = [0x6e2f24, 0x7a4a22, 0x6b5a22, 0x4a5228, 0x3f4a48, 0x5e3340];
 
 /// A style's recipe.
 enum Recipe {
@@ -121,53 +111,67 @@ enum Recipe {
         ring: Option<Lca>,
         ink: (f32, f32),
     },
-    /// The stops' own colours: the fill (at this alpha, 0: none) and the glyph.
+    /// One family: lightness and hue run from the first tile to the last.
+    Ramp {
+        l: (f32, f32),
+        c: f32,
+        h: (f32, f32),
+        ink: (f32, f32),
+    },
+    /// The stops' own colours: the fill (`None`: bare) and one glyph colour.
     Inks {
-        fill: [u32; STOPS],
-        alpha: f32,
-        ink: [u32; STOPS],
+        fill: Option<[u32; STOPS]>,
+        ink: u32,
     },
 }
 
-/// Styles 1 to 4 of a theme (`None`: style 5, or no such style).
+/// Styles 1 to 5 of a theme (`None`: no such style).
 fn recipe(a: Appearance, style: u8) -> Option<Recipe> {
-    let hued = |hues, fill, ring, ink| {
-        Some(Recipe::Hued {
-            hues,
-            fill,
-            ring,
-            ink,
-        })
+    use Appearance::{Cream, Dark, Light, Noctua, Oled};
+    let hued = |hues, fill, ring, ink| Recipe::Hued {
+        hues,
+        fill,
+        ring,
+        ink,
     };
-    let inks = |fill, alpha, ink| Some(Recipe::Inks { fill, alpha, ink });
-    match (a, style) {
-        (Appearance::Dark, 2) => hued(HUES, Some((0.62, 0.12, 0.2)), None, (0.8, 0.1)),
-        (Appearance::Dark, 1) => hued(HUES, Some((0.42, 0.085, 1.0)), None, (0.93, 0.035)),
-        (Appearance::Dark, 3) => hued(HUES, None, Some((0.74, 0.1, 0.45)), (0.74, 0.1)),
-        (Appearance::Dark, 4) => hued(HUES, None, None, (0.74, 0.1)),
-        (Appearance::Oled, 2) => hued(HUES, Some((0.29, 0.065, 1.0)), None, (0.76, 0.09)),
-        (Appearance::Oled, 1) => hued(HUES, Some((0.55, 0.11, 0.15)), None, (0.7, 0.09)),
-        (Appearance::Oled, 3) => hued(HUES, None, None, (0.66, 0.1)),
-        (Appearance::Oled, 4) => hued(HUES, None, Some((0.65, 0.09, 0.33)), (0.65, 0.09)),
-        (Appearance::Light, 2) => hued(HUES, Some((0.92, 0.045, 1.0)), None, (0.46, 0.12)),
-        (Appearance::Light, 1) => hued(HUES, Some((0.83, 0.085, 1.0)), None, (0.27, 0.07)),
-        (Appearance::Light, 3) => hued(HUES, None, None, (0.53, 0.13)),
-        (Appearance::Light, 4) => hued(
-            HUES,
-            Some((0.52, 0.12, 0.06)),
-            Some((0.52, 0.12, 0.35)),
-            (0.52, 0.12),
-        ),
-        (Appearance::Cream, 2) => inks(PRINT, 1.0, [0xfff6dc; STOPS]),
-        (Appearance::Cream, 1) => inks(PRINT, WASH, PRINT),
-        (Appearance::Cream, 3) => inks(PRINT, 0.0, PRINT),
-        (Appearance::Cream, 4) => hued(EARTH, Some((0.82, 0.075, 1.0)), None, (0.3, 0.06)),
-        (Appearance::Noctua, 2) => inks(FAN, 1.0, [0x2a1a0c; STOPS]),
-        (Appearance::Noctua, 1) => inks(BROWNS, 1.0, BROWN_INKS),
-        (Appearance::Noctua, 3) => inks(WARM, WASH, WARM),
-        (Appearance::Noctua, 4) => inks(WARM, 0.0, WARM),
-        _ => None,
-    }
+    let ramp = |l, c, h, ink| Recipe::Ramp { l, c, h, ink };
+    let inks = |fill, ink| Recipe::Inks { fill, ink };
+    let neon = |hues, ground: (f32, f32), edge: (f32, f32), ink| {
+        hued(
+            hues,
+            Some((ground.0, ground.1, 1.0)),
+            Some((edge.0, edge.1, 0.82)),
+            ink,
+        )
+    };
+    let solid = |hues, l, c, ink| hued(hues, Some((l, c, 1.0)), None, ink);
+    Some(match (a, style) {
+        (Dark, 1) => neon(HUES, (0.16, 0.02), (0.75, 0.17), (0.85, 0.14)),
+        (Oled, 1) => neon(HUES, (0.12, 0.02), (0.7, 0.16), (0.8, 0.13)),
+        (Light, 1) => neon(HUES, (0.98, 0.012), (0.6, 0.19), (0.48, 0.16)),
+        (Cream, 1) => neon(PRESS, (0.96, 0.03), (0.56, 0.14), (0.45, 0.12)),
+        (Noctua, 1) => neon(LODEN, (0.19, 0.025), (0.72, 0.12), (0.84, 0.1)),
+        (Dark, 2) => ramp((0.33, 0.5), 0.1, (285.0, 340.0), (0.96, 0.025)),
+        (Oled, 2) => ramp((0.26, 0.42), 0.1, (285.0, 340.0), (0.9, 0.05)),
+        (Light, 2) => ramp((0.52, 0.64), 0.13, (285.0, 345.0), (0.98, 0.01)),
+        (Cream, 2) => ramp((0.42, 0.56), 0.11, (-5.0, 55.0), (0.96, 0.035)),
+        (Noctua, 2) => ramp((0.34, 0.58), 0.07, (35.0, 75.0), (0.96, 0.03)),
+        (Dark | Oled, 3) => inks(None, 0x00d9_d7d0),
+        (Light, 3) => inks(None, 0x002b_3344),
+        (Cream, 3) => inks(None, 0x004a_3826),
+        (Noctua, 3) => inks(None, 0x00f0_e2c6),
+        (Dark, 4) => solid(HUES, 0.72, 0.1, (0.2, 0.04)),
+        (Oled, 4) => solid(HUES, 0.64, 0.1, (0.15, 0.03)),
+        (Light, 4) => solid(HUES, 0.83, 0.085, (0.27, 0.07)),
+        (Cream, 4) => solid(PRESS, 0.77, 0.085, (0.27, 0.06)),
+        (Noctua, 4) => inks(Some(WARM), 0x002a_1a0c),
+        (Dark, 5) => solid(HUES, 0.42, 0.085, (0.93, 0.035)),
+        (Oled, 5) => solid(HUES, 0.34, 0.085, (0.9, 0.05)),
+        (Light, 5) => solid(HUES, 0.47, 0.12, (0.97, 0.015)),
+        (Cream, 5) => inks(Some(PRINT), 0x00ff_f6dc),
+        (Noctua, 5) => inks(Some(DUSK), 0x00f6_ead0),
+        _ => return None,
+    })
 }
 
 fn alpha(a: f32) -> u8 {
@@ -210,39 +214,30 @@ fn face_at(r: &Recipe, t: f32) -> Face {
                 ink: oklch(ink.0, ink.1, h, 1.0),
             }
         }
-        Recipe::Inks {
-            fill,
-            alpha: a,
-            ink,
-        } => {
-            let [r, g, b] = mix(rgb(fill[i]), rgb(fill[i + 1]), f);
-            let fill = if *a > 0.0 {
-                [r, g, b, alpha(*a)]
-            } else {
-                CLEAR
-            };
-            let (one, two) = (rgb(ink[i]), rgb(ink[i + 1]));
-            // A light ink beside a dark one (Brown to beige) is never mixed to a grey: the better reading of the two.
-            let apart = foot_dock::contrast(one, two) > 3.0;
-            let [ir, ig, ib] = if apart && f > 0.001 && f < 0.999 {
-                if foot_dock::contrast([r, g, b], one) >= foot_dock::contrast([r, g, b], two) {
-                    one
-                } else {
-                    two
-                }
-            } else {
-                mix(one, two, f)
-            };
+        Recipe::Ramp { l, c, h, ink } => {
+            let at = t.clamp(0.0, 1.0);
+            let h_at = h.0 + (h.1 - h.0) * at;
             Face {
-                fill,
+                fill: oklch(l.0 + (l.1 - l.0) * at, *c, h_at, 1.0),
                 ring: CLEAR,
-                ink: [ir, ig, ib, 255],
+                ink: oklch(ink.0, ink.1, h_at, 1.0),
+            }
+        }
+        Recipe::Inks { fill, ink } => {
+            let [r, g, b] = rgb(*ink);
+            Face {
+                fill: fill.map_or(CLEAR, |fill| {
+                    let [r, g, b] = mix(rgb(fill[i]), rgb(fill[i + 1]), f);
+                    [r, g, b, 255]
+                }),
+                ring: CLEAR,
+                ink: [r, g, b, 255],
             }
         }
     }
 }
 
-/// The faces of `n` tiles in a theme's style 1 to 4 (empty for style 5, which is [`foot_dock::tiles`]).
+/// The faces of `n` tiles in a theme's style 1 to 5 (empty for no such style).
 pub fn faces(a: Appearance, style: u8, n: usize) -> Vec<Face> {
     let Some(r) = recipe(a, style) else {
         return Vec::new();
@@ -252,7 +247,7 @@ pub fn faces(a: Appearance, style: u8, n: usize) -> Vec<Face> {
         .collect()
 }
 
-/// The "+" tile beside styles 1 to 4: no hue, a quiet ring and glyph in the theme's icon grey (the page shows none).
+/// The "+" tile beside the styles: no hue, a quiet ring and glyph in the theme's icon grey (the pages show none).
 pub fn plus_face(a: Appearance) -> Face {
     let [r, g, b, _] = a.resolve().palette.icon;
     Face {
@@ -291,14 +286,15 @@ mod tests {
     #[test]
     fn every_theme_has_five_complete_styles_for_every_row_length() {
         for a in Appearance::ALL {
-            for style in 1..NOW {
+            for style in 1..=COUNT {
                 for n in 0..=Item::ALL.len() {
                     let f = faces(a, style, n);
                     assert_eq!(f.len(), n, "{a:?}-{style}");
                     for t in f {
                         assert_eq!(t.ink[3], 255, "{a:?}-{style}: {t:?}");
-                        // On a filled tile the glyph stands apart from the fill.
-                        if t.fill[3] == 255 {
+                        // Style 3 is bare; every other tile is filled and its glyph stands apart from the fill.
+                        assert_eq!(t.fill[3] == 0, style == 3, "{a:?}-{style}: {t:?}");
+                        if style != 3 {
                             let c = |v: Rgba| [v[0], v[1], v[2]];
                             let k = foot_dock::contrast(c(t.fill), c(t.ink));
                             assert!(k >= 2.5, "{a:?}-{style} {n}: {t:?} {k:.2}");
@@ -306,58 +302,26 @@ mod tests {
                     }
                 }
             }
-            assert!(recipe(a, NOW).is_none() && recipe(a, 0).is_none() && recipe(a, 6).is_none());
+            assert!(recipe(a, 0).is_none() && recipe(a, 6).is_none());
         }
     }
 
     #[test]
-    fn style_five_is_the_shipped_row_in_every_theme() {
-        for a in Appearance::ALL {
-            for n in 0..=Item::ALL.len() {
-                let list = DockList::new(&Item::ALL[..n]);
-                assert_eq!(slint_tiles(&list, a, NOW), foot_dock::slint_tiles(&list));
-            }
-        }
-    }
-
-    #[test]
-    fn six_tiles_take_the_pages_colours() {
-        let six = |a, s| faces(a, s, 6);
-        let solid = |x: u32| {
-            let [r, g, b] = rgb(x);
-            [r, g, b, 255]
-        };
-        let c1 = six(Appearance::Cream, 2);
-        assert_eq!((c1[0].fill, c1[0].ink), (solid(0xb4482f), solid(0xfff6dc)));
-        assert_eq!(c1[5].fill, solid(0x8a5378));
-        let c2 = six(Appearance::Cream, 1);
-        assert_eq!(c2[1].fill, [0xcc, 0x6d, 0x1c, 43]);
-        assert_eq!(c2[1].ink, solid(0xcc6d1c));
-        let n2 = six(Appearance::Noctua, 1);
-        assert_eq!((n2[1].fill, n2[1].ink), (solid(0x83503b), solid(0xf6ead0)));
-        assert_eq!((n2[3].fill, n2[3].ink), (solid(0xb2875d), solid(0x2a1a0c)));
-        let d3 = six(Appearance::Dark, 3);
-        assert_eq!(d3[4].fill, CLEAR);
-        assert_eq!(d3[4].ring, oklch(0.74, 0.1, 245.0, 0.45));
-        assert_eq!(d3[4].ink, oklch(0.74, 0.1, 245.0, 1.0));
-        let c4 = six(Appearance::Cream, 4);
-        assert_eq!(c4[5].fill, oklch(0.82, 0.075, 115.0, 1.0));
-        // Glyph only styles paint nothing but the glyph.
-        for (a, s) in [
-            (Appearance::Dark, 4),
-            (Appearance::Oled, 3),
-            (Appearance::Light, 3),
-            (Appearance::Cream, 3),
-            (Appearance::Noctua, 4),
-        ] {
-            assert!(six(a, s).iter().all(|f| f.fill == CLEAR && f.ring == CLEAR));
-        }
+    fn the_picked_dark_five_are_as_on_the_page() {
+        let six = |s| faces(Appearance::Dark, s, 6);
+        assert_eq!(six(1)[4].fill, oklch(0.16, 0.02, 245.0, 1.0));
+        assert_eq!(six(1)[4].ring, oklch(0.75, 0.17, 245.0, 0.82));
+        assert_eq!(six(2)[0].fill, oklch(0.33, 0.1, 285.0, 1.0));
+        assert_eq!(six(2)[5].fill, oklch(0.5, 0.1, 340.0, 1.0));
+        assert_eq!(six(3)[2].ink, [0xd9, 0xd7, 0xd0, 255]);
+        assert_eq!(six(4)[1].fill, oklch(0.72, 0.1, 55.0, 1.0));
+        assert_eq!(six(5)[1].fill, oklch(0.42, 0.085, 55.0, 1.0));
     }
 
     #[test]
     fn a_plus_tile_takes_the_quiet_face() {
         let list = DockList::new(&[Item::Settings]);
-        let t = slint_tiles(&list, Appearance::Light, 1);
+        let t = slint_tiles(&list, Appearance::Light, FIRST);
         assert_eq!(t.len(), 2);
         assert_eq!(t[1].kind, -1);
         assert_eq!(t[1].ink, colour(plus_face(Appearance::Light).ink));
