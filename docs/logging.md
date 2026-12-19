@@ -16,7 +16,9 @@ For every action, not only the slow ones, start the app with `FB_LOG=info,diag=d
 | `slow ui=sync ms=80` | One piece of the window's work took 50 ms or more. |
 | `engine=still ms=1087 kib=23` | A picture of a page took 500 ms or more. |
 | `slow engine=view-close tab=t3 ms=900` | The engine was slow to close a view. |
-| `an engine process failed: ...` | A page's or the engine's process ended or hangs. |
+| `an engine process failed or hangs: ...` | A page's or the engine's process ended or hangs. |
+| `engine=start ms=900` | A view waited for the engine to start. |
+| `slow ui=frame-rows ms=60` | A step of a motion was slow. The drawing of the window is not timed: a slow draw shows as a stall. |
 | `PANIC thread=... at=file:line` | A crash in the app, with its call stack. |
 
 ## The parts of an action line
@@ -24,6 +26,7 @@ For every action, not only the slow ones, start the app with `FB_LOG=info,diag=d
 `done=` says what ended it: `shown` (nothing to wait for), `ntp-ready`, `loaded`, `superseded` (the tab had a new
 action first, often a close before the page was ready), `timeout` (10 s), `gone` or `failed` (the engine).
 
+- `engine_start`: the engine was not running (no view was left), and this is how long its start took.
 - `handler`: the app's own work for the action. `sync`: showing it in the window.
 - `view_ask`, `view_engine`, `view_queued`, `view_setup`: making the page's view (the call, the engine's answer,
   the wait for the window, the setup).

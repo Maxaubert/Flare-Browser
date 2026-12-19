@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -194,8 +194,10 @@ fn millis(d: Duration) -> u64 {
 static ACTIONS: Mutex<Actions> = Mutex::new(Actions { open: Vec::new() });
 /// What the UI thread did last: a fixed word and when it began.
 static LAST: Mutex<(&str, Option<Instant>)> = Mutex::new(("start", None));
-/// Stills of pages the engine has not answered yet.
-static STILLS: AtomicU32 = AtomicU32::new(0);
+/// When each picture of a page still under way was asked for.
+static STILLS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+/// A picture not answered by now never will be (its view closed first): it is no longer counted.
+const STILL_GONE: Duration = Duration::from_secs(10);
 
 fn actions<R>(f: impl FnOnce(&mut Actions) -> R) -> R {
     f(&mut ACTIONS.lock().unwrap_or_else(|e| e.into_inner()))
@@ -221,7 +223,11 @@ pub fn crumb(what: &'static str) {
 
 pub fn begin(kind: Kind, tab: &str) {
     crumb(kind.word());
-    let stills = STILLS.load(Relaxed);
+    let stills = {
+        let mut asked = STILLS.lock().unwrap_or_else(|e| e.into_inner());
+        asked.retain(|at| at.elapsed() < STILL_GONE);
+        asked.len()
+    };
     let note = if stills > 0 {
         format!(" stills_open={stills}")
     } else {
@@ -262,12 +268,18 @@ pub fn turn() {
     emit_all(actions(|a| a.turn(Instant::now())));
 }
 
-pub fn still_asked() {
-    STILLS.fetch_add(1, Relaxed);
+pub fn still_asked(at: Instant) {
+    STILLS.lock().unwrap_or_else(|e| e.into_inner()).push(at);
 }
 
-pub fn still_answered(took: Duration, bytes: usize) {
-    let _ = STILLS.try_update(Relaxed, Relaxed, |n| n.checked_sub(1));
+/// The answer to the picture asked for at `at`.
+pub fn still_answered(at: Instant, bytes: usize) {
+    let mut asked = STILLS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = asked.iter().position(|a| *a == at) {
+        asked.swap_remove(i);
+    }
+    drop(asked);
+    let took = at.elapsed();
     let level = if took >= Duration::from_millis(500) {
         log::Level::Info
     } else {
@@ -343,6 +355,8 @@ struct Stall {
     since: u64,
     ui: u64,
     system: (u64, u64),
+    /// What the UI thread had begun when the stall was seen (later it has moved on).
+    last: &'static str,
     told: bool,
 }
 
@@ -369,6 +383,7 @@ fn watch(thread: &sys::Thread) {
                     since: beat,
                     ui: ui_before,
                     system: sys::system_times(),
+                    last: last(),
                     told: false,
                 });
             }
@@ -379,7 +394,7 @@ fn watch(thread: &sys::Thread) {
                     log::warn!(
                         target: TARGET,
                         "ui stall ongoing: {age} ms so far, last={}",
-                        last()
+                        s.last
                     );
                 }
             }
@@ -388,7 +403,7 @@ fn watch(thread: &sys::Thread) {
                     target: TARGET,
                     "ui stall ms={} last={} ui_cpu_ms={} sys_cpu={}",
                     beat.saturating_sub(s.since),
-                    last(),
+                    s.last,
                     thread.cpu_ms().saturating_sub(s.ui),
                     percent(s.system, sys::system_times()),
                 );

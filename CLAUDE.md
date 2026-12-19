@@ -110,7 +110,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   open or the list open clears it (`note_seen`). A click elsewhere is found by polling the mouse (not under `--e2e`). e2e
   `downloads-popup`; `FB_E2E_SHOT_DIR` saves the card's pictures.
 - New tab page as a web page (look N1): `crates/fb/ntp/*` (HTML, CSS, JS, WebGL wallpapers) is embedded in the exe
-  (`ntp_page.rs`), written to `<profile>\ntp\` and served at `https://newtab.fbapp.invalid/` by a WebView2 virtual host
+  (`ntp_page.rs`), written to `<profile>\ntp\` and served at `https://newtab.fbapp.localhost/` by a WebView2 virtual host
   mapping (`WebBackend::map_site`). A blank tab opens it in its own view; the shell renames its address to `about:blank`
   (`Shell::alias_ntp`), so the address bar, history and session see a blank page. Slint's page is the fallback (load fails,
   or no `report_ready` 2 s after load). Bridge: DocBridge in an isolated world on the exact page URL, DOM-element bus

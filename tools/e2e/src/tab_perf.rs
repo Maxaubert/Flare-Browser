@@ -106,6 +106,21 @@ pub fn perf(ctx: &Ctx) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(700));
     }
     std::thread::sleep(Duration::from_secs(5));
+    // A cold engine: only the history page (no view) is left, then a new tab.
+    for _ in 0..3 {
+        run.key("ctrl+h")?;
+        loop {
+            let s = run.cmd(json!({"do": "noop"}))?;
+            let other = s["tabs"].as_array().and_then(|t| {
+                (t.len() > 1).then(|| t.iter().position(|t| t["id"] != s["active"]))?
+            });
+            let Some(i) = other else { break };
+            run.cmd(json!({"do": "close", "index": i}))?;
+        }
+        std::thread::sleep(Duration::from_secs(3));
+        run.key("ctrl+t")?;
+        std::thread::sleep(Duration::from_secs(4));
+    }
     let s = run.cmd(json!({"do": "noop"}))?;
     println!("tabs left {}", s["tabs"].as_array().map_or(0, Vec::len));
     std::thread::sleep(Duration::from_secs(2));

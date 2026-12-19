@@ -154,6 +154,16 @@ pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
     check(views_follow_front(&s), "only the front view is visible", &s)?;
     check(s["controllers"] == 3, "one view per tab", &s)?;
 
+    // The engine's small picture of a page is read (a JPEG). The state is written on a command, so it is asked again.
+    let t0 = std::time::Instant::now();
+    loop {
+        let s = run.cmd(json!({"do": "noop"}))?;
+        if tabs(&s).iter().any(|t| t["pictured"] == true) {
+            break;
+        }
+        check(t0.elapsed() < WAIT, "no tab got its small picture", &s)?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
     // A click on the first row.
     run.cmd(json!({"do": "pick", "index": 0}))?;
     let s = run.wait_for("t1 in front", WAIT, |s| {

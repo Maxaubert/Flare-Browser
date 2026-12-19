@@ -1131,6 +1131,8 @@ pub fn tabs_json(shell: &Shell) -> Value {
                 v["sleep"] = json!(shell.sleep_level(&t.id).word());
                 v["keep_awake"] = json!(shell.kept_awake(&t.id));
                 v["audio"] = json!(shell.playing(&t.id));
+                // The small picture of the page is made (the Ctrl+Tab switcher's).
+                v["pictured"] = json!(shell.thumb_of(&t.id).is_some());
                 v["guard"] = json!(shell.sleep_guard(&t.id).map(|g| g.word()));
                 v["probe"] = probe_json(web.probe(&t.id).as_ref());
                 // The browser's own page the tab shows (2026-12-12: pages open as tabs), else null.

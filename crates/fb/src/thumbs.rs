@@ -333,6 +333,13 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_small_pictures_jpeg_is_read() {
+        let red = decode_picture(include_bytes!("testdata/red-4x3.jpg")).expect("a JPEG");
+        assert_eq!((red.width, red.height, red.pixels.len()), (4, 3, 48));
+        assert!(red.pixels[0] > 240 && red.pixels[1] < 16 && red.pixels[3] == 255);
+    }
+
     fn png(w: u32, h: u32) -> Vec<u8> {
         png_image::encode_png(&Rgba {
             width: w,

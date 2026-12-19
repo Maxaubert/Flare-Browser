@@ -1999,7 +1999,11 @@ impl Ctl {
         self.dispatch_adblock();
         self.sync_menu_window();
         self.persist();
-        self.write_state();
+        {
+            // Only under `--e2e`: apart, so a `sync` time can be read without it.
+            let _span = self.hook.is_some().then(|| diag::span("e2e-state"));
+            self.write_state();
+        }
         // A Ctrl+Tab press starts the switcher's wait (or steps a bar already up) at once, not on the next tick.
         self.switcher_tick();
         self.sync_others_soon();
@@ -2090,6 +2094,7 @@ impl Ctl {
 
     /// The 16 ms tick of the slide: its picture takes its place, or it ends.
     fn on_tab_slide_frame(&mut self) {
+        let _span = diag::span("frame-tab-effect");
         let Some(mut run) = self.win.tab_slide.take() else {
             self.win.tab_slide_timer.stop();
             return;
@@ -2234,6 +2239,7 @@ impl Ctl {
 
     /// A frame begins (or the 16 ms step ticks): the rows' motion takes its place. True while more is owed.
     fn on_tab_frame(&mut self) -> bool {
+        let _span = fb_win::diag::span("frame-rows");
         if !self.win.tab_motion.running() {
             self.win.tab_timer.stop();
             return false;
@@ -2318,6 +2324,7 @@ impl Ctl {
     /// A frame begins: a slide that has not started starts now, and the width takes its place on the curve at
     /// this moment (`tick`: the fallback timer's step, not a frame). True while the slide owes more frames.
     fn on_frame(&mut self, tick: bool) -> bool {
+        let _span = fb_win::diag::span("frame-sidebar");
         if self.win.slide_held {
             return false;
         }

@@ -214,6 +214,8 @@ struct View {
     window: Option<HWND>,
     /// The app's window this view sits in (`move_view` changes it).
     parent: HWND,
+    /// When the view was asked for.
+    put: Instant,
     /// When its controller was asked for.
     asked: Option<Instant>,
     /// Moved while its controller was still being made: it is put in `parent` when it comes.
@@ -1106,6 +1108,12 @@ impl WebHost {
         }
         view.creating = true;
         view.moved = false;
+        // What the view waited for before its controller could be asked for: the engine's own start.
+        let waited = view.put.elapsed();
+        if slot.is_page() && waited >= Duration::from_millis(2) {
+            diag::part(&slot.owner, "engine_start", waited);
+            log::info!(target: diag::TARGET, "engine=start ms={}", waited.as_millis());
+        }
         let parent = view.parent;
         // A view's own window is one of the parent's child windows that are not there yet (PR 17, an overlay's corners;
         // look plan P4, a page's).
@@ -1263,7 +1271,7 @@ impl WebHost {
         let (sink, name, held) = (Arc::clone(&self.sink), tab.to_string(), stream.clone());
         let h = CapturePreviewCompletedHandler::create(Box::new(move |err| {
             let png = err.ok().and_then(|()| read_stream(&held));
-            diag::still_answered(asked.elapsed(), png.as_ref().map_or(0, Vec::len));
+            diag::still_answered(asked, png.as_ref().map_or(0, Vec::len));
             sink(WebEvent::Still {
                 tab: name.clone(),
                 token,
@@ -1274,7 +1282,7 @@ impl WebHost {
         // SAFETY: `webview`, the stream and the handler are live COM objects.
         let r = unsafe { l.webview.CapturePreview(format, &stream, &h) };
         match r {
-            Ok(()) => diag::still_asked(),
+            Ok(()) => diag::still_asked(asked),
             Err(e) => {
                 log::debug!("a page's still could not be asked for: {}", e.message());
                 none(&self.sink);
@@ -1988,6 +1996,7 @@ impl WebHost {
                 background: slot.is_page() && !visible,
                 zoom: 1.0,
                 asked: None,
+                put: Instant::now(),
                 corners: if slot.is_page() {
                     self.page_corners
                 } else {
@@ -2164,13 +2173,11 @@ fn hear_process_failed(
             note = note.failure(reason, exit);
         }
         events.send(|tab| WebEvent::Note { tab, note });
-        if !matches!(failure_of_kind(kind.0), Failure::Recovers) {
-            log::warn!(
-                "an engine process failed: {} ({:?})",
-                process_word(kind.0),
-                failure
-            );
-        }
+        log::warn!(
+            "an engine process failed or hangs: {} ({:?})",
+            process_word(kind.0),
+            failure
+        );
         match failure_of_kind(kind.0) {
             // The browser restarts it and the page keeps working.
             Failure::Recovers => {
