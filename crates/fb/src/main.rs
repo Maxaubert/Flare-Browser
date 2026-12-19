@@ -217,7 +217,9 @@ fn main() -> ExitCode {
         log::warn!("the environment variable {v} was removed (the engine stays in the profile)");
     }
     for flag in &args.unknown {
-        log::info!("an unknown flag was ignored: {flag}");
+        // Only its name: what follows a `=` may be an address.
+        let name = flag.split('=').next().unwrap_or_default();
+        log::info!("an unknown flag was ignored: {name}");
     }
     // Every child goes into one job with kill-on-close, so nothing outlives the app (spec section 4.2), but what the
     // app opens for the person: started with CREATE_BREAKAWAY_FROM_JOB (`fb_win::detached`), it leaves the job.
@@ -242,8 +244,8 @@ fn main() -> ExitCode {
     let _guard = match single_instance::acquire(&instance) {
         Ok(Acquired::First(guard)) => Some(guard),
         Ok(Acquired::Second) => match hand_off(&instance) {
-            SecondLaunch::HandedOff => return ExitCode::SUCCESS,
-            SecondLaunch::Failed(_) => return ExitCode::FAILURE,
+            SecondLaunch::HandedOff => return flushed(ExitCode::SUCCESS),
+            SecondLaunch::Failed(_) => return flushed(ExitCode::FAILURE),
             SecondLaunch::First(guard) => {
                 log::info!(
                     "the running instance ended during the hand-off: this launch runs as the first"
@@ -263,6 +265,11 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     };
+    flushed(code)
+}
+
+/// The log's last lines are written by its own thread: waited for before the process ends.
+fn flushed(code: ExitCode) -> ExitCode {
     diag::flush_log(Duration::from_secs(1));
     code
 }

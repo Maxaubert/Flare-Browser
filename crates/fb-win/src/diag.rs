@@ -22,6 +22,8 @@ pub const ACTION_LIMIT: Duration = Duration::from_secs(10);
 pub const SLOW_SPAN: Duration = Duration::from_millis(50);
 /// The event loop's heartbeat (the app's 50 ms tick) may be this old before it is a stall: 150 ms and one tick.
 pub const STALL_AFTER: Duration = Duration::from_millis(200);
+/// The watchdog's own 100 ms took this long: the PC slept, and the window's silence is not told.
+const PC_SLEPT: Duration = Duration::from_secs(10);
 /// `fb.log` is moved to `fb.log.1` when it passes this size.
 pub const LOG_MAX: u64 = 2 * 1024 * 1024;
 
@@ -369,12 +371,24 @@ fn watch(thread: &sys::Thread) {
         std::thread::sleep(step); // sync-ok: the watchdog's own thread
         let slept = slept.elapsed();
         let (beat, now) = (BEAT.load(Relaxed), since_epoch());
+        // After a sleep of the PC the last beat is hours old: that is not a stall of the window.
+        if slept > PC_SLEPT {
+            stall = None;
+            if beat != 0 {
+                BEAT.store(now, Relaxed);
+            }
+        }
         if slept > Duration::from_secs(1) {
             log::warn!(
                 target: TARGET,
                 "the watchdog slept {} ms for 100: the whole process was held up (the PC slept or is starved)",
                 slept.as_millis()
             );
+        }
+        let beat = BEAT.load(Relaxed);
+        // The quit: a stall under way has no end to tell.
+        if beat == 0 {
+            stall = None;
         }
         let late = beat != 0 && now.saturating_sub(beat) >= millis(STALL_AFTER);
         match (&mut stall, late) {
@@ -620,7 +634,11 @@ impl RotatingFile {
             let mut old = self.path.clone().into_os_string();
             old.push(".1");
             self.file = None;
-            let _ = std::fs::rename(&self.path, old); // sync-ok: the log's own thread
+            // A file another program holds cannot be moved: it is emptied, so it never grows without end.
+            // sync-ok: the log's own thread
+            if std::fs::rename(&self.path, old).is_err() {
+                let _ = File::create(&self.path); // sync-ok: the log's own thread
+            }
             self.reopen();
         }
         if let Some(f) = self.file.as_mut()
@@ -724,6 +742,18 @@ mod tests {
         let read = |p: &Path| std::fs::read_to_string(p).expect("read");
         assert_eq!(read(&path), "cccccccc\n");
         assert_eq!(read(&dir.path().join("x.log.1")), "bbbbbbbb\n");
+    }
+
+    #[test]
+    fn a_log_file_that_cannot_be_moved_is_emptied() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("x.log");
+        // A folder with a file in it stands where the old log would go: the move fails.
+        std::fs::create_dir_all(dir.path().join("x.log.1").join("in")).expect("in the way");
+        let mut f = RotatingFile::open(path.clone(), 10).expect("opened");
+        f.write(b"aaaaaaaa\n");
+        f.write(b"bbbbbbbb\n");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "bbbbbbbb\n");
     }
 
     #[test]
