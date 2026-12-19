@@ -231,6 +231,24 @@ fn on_ntp_page(s: &mut Shell, seen: &Seen, fake: &FakeWeb) -> String {
     blank
 }
 
+/// The window's 50 ms tick: true makes a full sync of every window, so a settled shell must answer false.
+#[test]
+fn an_idle_shell_asks_for_no_sync() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    s.new_tab("http://127.0.0.1:1/b", Place::End, true);
+    drain(&mut s, &seen);
+    on_ntp_page(&mut s, &seen, &fake);
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    // What the last events left owed.
+    s.tick(at(0));
+    drain(&mut s, &seen);
+    s.tick(at(50));
+    for i in 2..100 {
+        assert!(!s.tick(at(i * 50)), "tick {i} asked for a sync");
+    }
+}
+
 #[test]
 fn closing_the_last_tab_opens_a_fresh_one() {
     let (mut s, fake, _) = shell();

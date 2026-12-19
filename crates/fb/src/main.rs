@@ -83,6 +83,8 @@ mod foot_dock_glue;
 #[cfg(test)]
 mod foot_dock_test;
 #[cfg(test)]
+mod frame_cost_test;
+#[cfg(test)]
 mod layout_test;
 mod look_demo;
 mod menu_window;
