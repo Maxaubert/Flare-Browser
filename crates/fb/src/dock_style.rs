@@ -1,7 +1,7 @@
 //! The dock's colour styles: five per theme, chosen per theme and kept in `settings.json` under [`KEY`]. Max picked
 //! the five on the Dark theme from twenty (2026-12-19, `research\flare-browser\2026-12-19-dock-dark-20.html`:
 //! 20 Neon edge, 15 Violet dusk, 12 Bare glyphs, 4 Soft solid, 1 Deep jewel) and asked for the same five ideas in the
-//! other themes, each in its own colours: 1 a bright edge on a near-ground tile, 2 one colour family as a ramp, 3 bare
+//! other themes, each in its own colours: 1 a bright edge on a near-ground tile, 2 a ramp from the accent colour (the one style that follows it), 3 bare
 //! neutral glyphs, 4 soft solid tiles, 5 deep jewels.
 //!
 //! A style is six stops. Like the rainbow, a row of `n` tiles spans them by place.
@@ -111,11 +111,11 @@ enum Recipe {
         ring: Option<Lca>,
         ink: (f32, f32),
     },
-    /// One family: lightness and hue run from the first tile to the last.
+    /// A scale from the accent: lightness runs from the first tile to the last, and the hue from the accent's to
+    /// [`SWEEP`] degrees further round (red goes through orange toward yellow). A greyish accent gives a greyish scale.
     Ramp {
         l: (f32, f32),
         c: f32,
-        h: (f32, f32),
         ink: (f32, f32),
     },
     /// The stops' own colours: the fill (`None`: bare) and one glyph colour.
@@ -134,7 +134,7 @@ fn recipe(a: Appearance, style: u8) -> Option<Recipe> {
         ring,
         ink,
     };
-    let ramp = |l, c, h, ink| Recipe::Ramp { l, c, h, ink };
+    let ramp = |l, c, ink| Recipe::Ramp { l, c, ink };
     let inks = |fill, ink| Recipe::Inks { fill, ink };
     let neon = |hues, ground: (f32, f32), edge: (f32, f32), ink| {
         hued(
@@ -151,11 +151,11 @@ fn recipe(a: Appearance, style: u8) -> Option<Recipe> {
         (Light, 1) => neon(HUES, (0.98, 0.012), (0.6, 0.19), (0.48, 0.16)),
         (Cream, 1) => neon(PRESS, (0.96, 0.03), (0.56, 0.14), (0.45, 0.12)),
         (Noctua, 1) => neon(LODEN, (0.19, 0.025), (0.72, 0.12), (0.84, 0.1)),
-        (Dark, 2) => ramp((0.33, 0.5), 0.1, (285.0, 340.0), (0.96, 0.025)),
-        (Oled, 2) => ramp((0.26, 0.42), 0.1, (285.0, 340.0), (0.9, 0.05)),
-        (Light, 2) => ramp((0.52, 0.64), 0.13, (285.0, 345.0), (0.98, 0.01)),
-        (Cream, 2) => ramp((0.42, 0.56), 0.11, (-5.0, 55.0), (0.96, 0.035)),
-        (Noctua, 2) => ramp((0.34, 0.58), 0.07, (35.0, 75.0), (0.96, 0.03)),
+        (Dark, 2) => ramp((0.33, 0.5), 0.1, (0.96, 0.025)),
+        (Oled, 2) => ramp((0.26, 0.42), 0.1, (0.9, 0.05)),
+        (Light, 2) => ramp((0.52, 0.64), 0.13, (0.98, 0.01)),
+        (Cream, 2) => ramp((0.42, 0.56), 0.11, (0.96, 0.035)),
+        (Noctua, 2) => ramp((0.34, 0.58), 0.07, (0.96, 0.03)),
         (Dark | Oled, 3) => inks(None, 0x00d9_d7d0),
         (Light, 3) => inks(None, 0x002b_3344),
         (Cream, 3) => inks(None, 0x004a_3826),
@@ -194,8 +194,30 @@ fn mix(a: [u8; 3], b: [u8; 3], f: f32) -> [u8; 3] {
     })
 }
 
+/// How far round the colour wheel the accent's scale runs.
+const SWEEP: f32 = 55.0;
+
+/// An sRGB colour's OKLCH chroma and hue (degrees).
+fn chroma_hue([r, g, b]: [u8; 3]) -> (f32, f32) {
+    let lin = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = (lin(r), lin(g), lin(b));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    let a = 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s;
+    let b = 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s;
+    (a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.0))
+}
+
 /// The face at place `t` (0 first tile, 1 last) of a recipe.
-fn face_at(r: &Recipe, t: f32) -> Face {
+fn face_at(r: &Recipe, t: f32, accent: [u8; 3]) -> Face {
     let pos = t.clamp(0.0, 1.0) * (STOPS - 1) as f32;
     let i = (pos.floor() as usize).min(STOPS - 2);
     let f = pos - i as f32;
@@ -214,13 +236,16 @@ fn face_at(r: &Recipe, t: f32) -> Face {
                 ink: oklch(ink.0, ink.1, h, 1.0),
             }
         }
-        Recipe::Ramp { l, c, h, ink } => {
+        Recipe::Ramp { l, c, ink } => {
             let at = t.clamp(0.0, 1.0);
-            let h_at = h.0 + (h.1 - h.0) * at;
+            let (chroma, hue) = chroma_hue(accent);
+            let h = hue + SWEEP * at;
+            // A grey accent's hue means nothing: its scale stays grey.
+            let strength = (chroma / 0.1).min(1.0);
             Face {
-                fill: oklch(l.0 + (l.1 - l.0) * at, *c, h_at, 1.0),
+                fill: oklch(l.0 + (l.1 - l.0) * at, c * strength, h, 1.0),
                 ring: CLEAR,
-                ink: oklch(ink.0, ink.1, h_at, 1.0),
+                ink: oklch(ink.0, ink.1 * strength, h, 1.0),
             }
         }
         Recipe::Inks { fill, ink } => {
@@ -238,12 +263,12 @@ fn face_at(r: &Recipe, t: f32) -> Face {
 }
 
 /// The faces of `n` tiles in a theme's style 1 to 5 (empty for no such style).
-pub fn faces(a: Appearance, style: u8, n: usize) -> Vec<Face> {
+pub fn faces(a: Appearance, style: u8, n: usize, accent: [u8; 3]) -> Vec<Face> {
     let Some(r) = recipe(a, style) else {
         return Vec::new();
     };
     (0..n)
-        .map(|i| face_at(&r, foot_dock::place(i, n)))
+        .map(|i| face_at(&r, foot_dock::place(i, n), accent))
         .collect()
 }
 
@@ -262,12 +287,17 @@ fn colour([r, g, b, a]: Rgba) -> slint::Color {
 }
 
 /// The tiles as the window takes them, in the theme's chosen style.
-pub fn slint_tiles(list: &DockList, a: Appearance, style: u8) -> Vec<crate::DockTile> {
+pub fn slint_tiles(
+    list: &DockList,
+    a: Appearance,
+    style: u8,
+    accent: [u8; 3],
+) -> Vec<crate::DockTile> {
     let mut out = foot_dock::slint_tiles(list);
     if recipe(a, style).is_none() {
         return out;
     }
-    let faces = faces(a, style, list.items().len());
+    let faces = faces(a, style, list.items().len(), accent);
     for (i, t) in out.iter_mut().enumerate() {
         // Past the items stands only the "+" tile.
         let f = faces.get(i).copied().unwrap_or_else(|| plus_face(a));
@@ -288,7 +318,7 @@ mod tests {
         for a in Appearance::ALL {
             for style in 1..=COUNT {
                 for n in 0..=Item::ALL.len() {
-                    let f = faces(a, style, n);
+                    let f = faces(a, style, n, ACCENT);
                     assert_eq!(f.len(), n, "{a:?}-{style}");
                     for t in f {
                         assert_eq!(t.ink[3], 255, "{a:?}-{style}: {t:?}");
@@ -306,13 +336,44 @@ mod tests {
         }
     }
 
+    const ACCENT: [u8; 3] = [0xe0, 0x40, 0x40];
+
+    #[test]
+    fn style_two_follows_the_accent_and_the_others_do_not() {
+        let (red, blue, grey) = (ACCENT, [0x3d, 0x8b, 0xfd], [0x80, 0x80, 0x80]);
+        for a in Appearance::ALL {
+            for style in 1..=COUNT {
+                let same = faces(a, style, 7, red) == faces(a, style, 7, blue);
+                assert_eq!(same, style != 2, "{a:?}-{style}");
+            }
+            // Every accent keeps the glyphs apart from their tiles.
+            for accent in [red, blue, grey, [0xff, 0xd6, 0x0a], [0x22, 0xc5, 0x5e]] {
+                for t in faces(a, 2, 7, accent) {
+                    let c = |v: Rgba| [v[0], v[1], v[2]];
+                    let k = foot_dock::contrast(c(t.fill), c(t.ink));
+                    assert!(k >= 2.5, "{a:?} {accent:?}: {t:?} {k:.2}");
+                }
+            }
+        }
+        // Red runs from red toward yellow: the last tile has more green than the first.
+        let f = faces(Appearance::Dark, 2, 6, red);
+        assert!(
+            f[0].fill[0] > f[0].fill[2] && f[5].fill[1] > f[0].fill[1],
+            "{f:?}"
+        );
+        // A grey accent gives a grey scale.
+        let g = faces(Appearance::Dark, 2, 6, grey);
+        assert!(
+            g.iter().all(|t| t.fill[0].abs_diff(t.fill[2]) <= 2),
+            "{g:?}"
+        );
+    }
+
     #[test]
     fn the_picked_dark_five_are_as_on_the_page() {
-        let six = |s| faces(Appearance::Dark, s, 6);
+        let six = |s| faces(Appearance::Dark, s, 6, ACCENT);
         assert_eq!(six(1)[4].fill, oklch(0.16, 0.02, 245.0, 1.0));
         assert_eq!(six(1)[4].ring, oklch(0.75, 0.17, 245.0, 0.82));
-        assert_eq!(six(2)[0].fill, oklch(0.33, 0.1, 285.0, 1.0));
-        assert_eq!(six(2)[5].fill, oklch(0.5, 0.1, 340.0, 1.0));
         assert_eq!(six(3)[2].ink, [0xd9, 0xd7, 0xd0, 255]);
         assert_eq!(six(4)[1].fill, oklch(0.72, 0.1, 55.0, 1.0));
         assert_eq!(six(5)[1].fill, oklch(0.42, 0.085, 55.0, 1.0));
@@ -321,7 +382,7 @@ mod tests {
     #[test]
     fn a_plus_tile_takes_the_quiet_face() {
         let list = DockList::new(&[Item::Settings]);
-        let t = slint_tiles(&list, Appearance::Light, FIRST);
+        let t = slint_tiles(&list, Appearance::Light, FIRST, ACCENT);
         assert_eq!(t.len(), 2);
         assert_eq!(t[1].kind, -1);
         assert_eq!(t[1].ink, colour(plus_face(Appearance::Light).ink));

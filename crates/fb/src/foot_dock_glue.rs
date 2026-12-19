@@ -162,9 +162,10 @@ impl Ctl {
         app.set_show_settings(bar(Item::Settings, true));
         let theme = self.theme.appearance;
         let style = self.theme.dock_styles.get(theme);
+        let [r, g, b, _] = self.theme.look().palette.accent;
         set_rows(
             &self.win.dock.model,
-            crate::dock_style::slint_tiles(list, theme, style),
+            crate::dock_style::slint_tiles(list, theme, style, [r, g, b]),
             |a, b| a.kind == b.kind,
         );
         if !self.win.dock.model_set {

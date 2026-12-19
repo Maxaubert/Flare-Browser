@@ -741,7 +741,12 @@ fn every_dock_style_draws_on_the_real_dock() {
             for style in 1..=crate::dock_style::COUNT {
                 d.app
                     .set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
-                        crate::dock_style::slint_tiles(&DockList::default(), a, style),
+                        crate::dock_style::slint_tiles(
+                            &DockList::default(),
+                            a,
+                            style,
+                            [0xf2, 0x7a, 0x1a],
+                        ),
                     )));
                 d.run(300);
                 let s = d.crop();
