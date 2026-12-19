@@ -33,7 +33,6 @@ export global SettingsKeys {
     out property <string> material: "window material solid mica backdrop wallpaper windows 11";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill flat row";
     out property <string> hide-fwd: "hide forward button back arrow next navigation layout when it cannot go";
-    out property <string> motion: "motion drift static still reduce animation moving";
     out property <string> tab-slide: "tab switch effect slide fade animation another tab page";
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong";
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake";
@@ -67,8 +66,7 @@ export global SettingsSections {
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
     // The new tab's background, in `newtab_prefs::Background::index` order.
     out property <[string]> newtab-labels: ["Plain", "Soft", "Picture", "Theme", "Aurora", "Stars", "Waves", "Dots"];
-    // Whether a drawn background drifts, and how many tiles.
-    out property <[string]> newtab-motion-labels: ["Drift", "Static"];
+    // How many tiles.
     out property <[string]> newtab-count-labels: ["4", "8", "12"];
     // How strongly the tab rows are coloured, in `tab_colour::Intensity::index` order.
     out property <[string]> tab-colour-labels: ["Subtle", "Normal", "Strong"];
@@ -771,15 +769,11 @@ export component SettingsPage inherits Rectangle {
     // The swatches' pictures (by background number) and the mini window's page.
     in property <[NewThumb]> newtab-thumbs;
     in property <NewThumb> newtab-preview;
-    // A drawn background is chosen (its Drift or Static row shows); 0 Drift, 1 Static.
-    in property <bool> newtab-art;
-    in property <int> newtab-motion;
     // The choice of how many tiles (0 for 4, 1 for 8, 2 for 12), and how many sites are hidden.
     in property <int> newtab-count;
     in property <int> newtab-hidden;
     callback newtab-background-picked(int);
     callback newtab-choose();
-    callback newtab-motion-picked(int);
     callback newtab-count-picked(int);
     callback newtab-unhide();
     // The web new tab page (look N4): its widgets, the line under its buttons, and its own actions.
@@ -807,7 +801,7 @@ export component SettingsPage inherits Rectangle {
     }
     property <bool> g-theme: root.shows(0, SettingsKeys.theme) || root.shows(0, SettingsKeys.dock-style) || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place))) || root.shows(0, SettingsKeys.setup);
     property <bool> g-colours: root.shows(0, SettingsKeys.accent) || root.shows(0, SettingsKeys.tint) || root.shows(0, SettingsKeys.material);
-    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd) || root.shows(0, SettingsKeys.motion);
+    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd);
     property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep);
     property <bool> g-newtab: root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic) || root.shows(3, SettingsKeys.nt-count) || root.shows(3, SettingsKeys.nt-hidden) || (root.newtab-web && (root.shows(3, SettingsKeys.nt-edit) || root.shows(3, SettingsKeys.nt-reset) || root.shows(3, SettingsKeys.nt-privacy)));
     property <bool> g-bars: root.shows(4, SettingsKeys.bg-search) || root.shows(4, SettingsKeys.bg-quick);
@@ -995,20 +989,6 @@ export component SettingsPage inherits Rectangle {
                     line: "Off: Forward is always next to Back, dimmed until the page can go forward. On: it shows only when it can.";
                     checked: root.hide-forward;
                     toggled => { root.hide-forward-toggled(); }
-                }
-                if root.shows(0, SettingsKeys.motion): Row {
-                    divider: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd);
-                    tinted: root.query != "";
-                    enabled: root.newtab-art;
-                    title: "Motion";
-                    line: "Drift moves the new tab's drawn background a little. Static holds it still. Windows' animation setting (reduce) always wins.";
-                    Segmented {
-                        width: 170px;
-                        enabled: root.newtab-art;
-                        labels: SettingsSections.newtab-motion-labels;
-                        chosen: root.newtab-motion;
-                        picked(i) => { root.newtab-motion-picked(i); }
-                    }
                 }
             }
 

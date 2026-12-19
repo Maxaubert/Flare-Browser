@@ -85,7 +85,9 @@ pub(crate) fn run(
         );
     }
 
+    fb_win::diag::watch_this_thread();
     let result = slint::run_event_loop().map_err(|e| format!("the event loop: {e}"));
+    fb_win::diag::rest();
     quit::loop_ended();
     if let Some(live) = LIVE.with(|l| l.borrow_mut().take())
         && let Some(s) = live.server
@@ -657,7 +659,9 @@ fn start_timers(e2e: bool) -> Vec<slint::Timer> {
         slint::TimerMode::Repeated,
         Duration::from_millis(50),
         move || {
+            fb_win::diag::beat();
             with_app(move |c| {
+                let _span = fb_win::diag::span("tick");
                 // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
                 c.helper_tick();
                 c.each_window(Ctl::window_ticks);

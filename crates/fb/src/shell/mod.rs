@@ -80,6 +80,7 @@ use fb_web::url::{
 use fb_web::{
     DownloadControl, FindAsk, FindMatches, LoadedExtension, Nav, Slot, WebBackend, WebEvent,
 };
+use fb_win::diag;
 
 use crate::downloads::{DOWNLOADS_TOKEN, Downloads, Mark};
 use crate::extensions::{DialogView, EngineOp, ExtDone, ExtJob, Extensions, Settle};
@@ -117,7 +118,7 @@ use nav::icon_site_matches;
 pub use nav::{from_records, recordable, restorable, savable, tab_title};
 use nav::{saved_icon_ok, saved_title, without_fragment};
 #[cfg(test)]
-use ntp::NTP_READY_MS;
+use ntp::{NTP_LOAD_MS, NTP_READY_MS, NTP_RETRY_MS};
 pub use omni::Omni;
 #[cfg(test)]
 use popup::POPUP_GAP;
@@ -774,14 +775,20 @@ pub struct Shell {
     /// The tab's address stays `about:blank` for everything else in the shell (the engine's events for the page's
     /// address are renamed, [`Shell::alias_ntp`]).
     web_ntp: bool,
-    /// The web page did not load or did not answer in time: the Slint page (and the hidden view) is used.
-    ntp_failed: bool,
+    /// The web page failed to load again and again: the Slint page for every tab until this time.
+    ntp_down: Option<Instant>,
     /// The tabs whose document is the page now, with the bridge's context once it spoke (never from a payload).
     ntp_on: BTreeMap<String, Option<i64>>,
     /// A navigation to the page began at this time (its load has not ended yet).
     ntp_nav: BTreeMap<String, Instant>,
     /// The page loaded at this time and has not said it is ready yet.
     ntp_loaded: BTreeMap<String, Instant>,
+    /// Tabs whose page said ready (until its next document begins).
+    ntp_said: BTreeSet<String>,
+    /// Tabs the Slint page stands in for: the page was late or did not load.
+    ntp_fallback: BTreeSet<String>,
+    /// Load failures in a row (a ready page ends the row).
+    ntp_fails: u32,
     /// Messages of the page not yet handled by the window (tab, text).
     ntp_inbox: Vec<(String, String)>,
 }
@@ -876,7 +883,10 @@ impl Shell {
             page_opened: BTreeSet::new(),
             opening_by_page: false,
             web_ntp: false,
-            ntp_failed: false,
+            ntp_down: None,
+            ntp_said: BTreeSet::new(),
+            ntp_fallback: BTreeSet::new(),
+            ntp_fails: 0,
             ntp_on: BTreeMap::new(),
             ntp_nav: BTreeMap::new(),
             ntp_loaded: BTreeMap::new(),
@@ -1140,6 +1150,7 @@ impl Shell {
         // A tab woken behind, beside no one (the menu's Reload), is not the new tab page's business.
         let front = self.active() == Some(id) || !self.is_visible(id);
         let visible = visible && !self.newtab_blocks(id, first, front) && !self.blank_pane(id);
+        diag::waits(id);
         self.web.open(id, first, area, visible);
         if visible {
             self.win.shown.insert(id.to_string());
@@ -1178,6 +1189,9 @@ impl Shell {
         let first = self.first_address(id, url);
         let first = self.ntp_first(id, first);
         let visible = visible && !self.newtab_blocks(id, first, front);
+        if front {
+            diag::waits(id);
+        }
         self.web.open(id, first, area, visible);
         if visible {
             self.win.shown.insert(id.to_string());
@@ -1486,10 +1500,13 @@ impl Shell {
     pub fn new_tab(&mut self, url: &str, place: Place, front: bool) -> String {
         let before = self.active().map(str::to_string);
         let id = self.win.tabs.open(&place, front);
+        let started = Instant::now();
+        diag::begin(diag::Kind::NewTab, &id);
         self.make_view(&id, url, front);
         if front {
             self.front_changed(before.as_deref());
         }
+        diag::part(&id, "handler", started.elapsed());
         id
     }
 
@@ -1514,7 +1531,10 @@ impl Shell {
     pub fn pick(&mut self, id: &str) -> Vec<UiAct> {
         let before = self.active().map(str::to_string);
         if self.win.tabs.pick(id) {
+            let started = Instant::now();
+            diag::begin(diag::Kind::SwitchTab, id);
             self.front_changed(before.as_deref());
+            diag::part(id, "handler", started.elapsed());
             return vec![self.keys_to_front()];
         }
         Vec::new()
@@ -1578,6 +1598,8 @@ impl Shell {
         if self.win.tabs.index_of(id).is_none() {
             return Vec::new();
         }
+        let started = Instant::now();
+        diag::begin(diag::Kind::CloseTab, id);
         if self.win.menu.as_deref() == Some(id) {
             self.close_menu();
         }
@@ -1619,6 +1641,7 @@ impl Shell {
         }
         // A pane closed beside the one in front: the others fill its space.
         self.sync_panes();
+        diag::part(id, "handler", started.elapsed());
         acts
     }
 

@@ -83,6 +83,8 @@ mod foot_dock_glue;
 #[cfg(test)]
 mod foot_dock_test;
 #[cfg(test)]
+mod frame_cost_test;
+#[cfg(test)]
 mod layout_test;
 mod look_demo;
 mod menu_window;
@@ -150,6 +152,8 @@ use fb_tabs::tabs_store::{SAVE_DELAY, SessionStore};
 use fb_web::{DownloadControl, Nav};
 use slint::Model;
 
+use fb_win::diag;
+
 use crate::args::Args;
 use crate::library::StoreOp;
 use crate::shell::{
@@ -202,6 +206,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     init_log(&profile);
+    diag::log_panics();
     log::info!(
         "{} {} starting (e2e: {})",
         names::PRODUCT_TITLE,
@@ -251,23 +256,23 @@ fn main() -> ExitCode {
             None
         }
     };
-    match run(&args, &profile, &instance, job.as_deref()) {
+    let code = match run(&args, &profile, &instance, job.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             log::error!("{e}");
             ExitCode::FAILURE
         }
-    }
+    };
+    diag::flush_log(Duration::from_secs(1));
+    code
 }
 
-/// The log file `<profile>\logs\fb.log`, level from `FB_LOG` (default `info`).
+/// The log file `<profile>\logs\fb.log`, level from `FB_LOG` (default `info`). A thread of its own writes it and
+/// keeps its size bounded (`diag`, docs/logging.md).
 fn init_log(profile: &Path) {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(paths::log_dir(profile).join("fb.log"));
     let mut b = env_logger::Builder::from_env(env_logger::Env::new().filter_or("FB_LOG", "info"));
-    if let Ok(f) = file {
+    b.format_timestamp_millis();
+    if let Some(f) = diag::log_pipe(paths::log_dir(profile).join("fb.log")) {
         b.target(env_logger::Target::Pipe(Box::new(f)));
     }
     let _ = b.try_init();
@@ -521,6 +526,20 @@ fn row_index(i: i32) -> usize {
     usize::try_from(i).unwrap_or(usize::MAX)
 }
 
+/// An engine event's fixed word, for the log: never its contents.
+fn event_word(e: &WebEvent) -> &'static str {
+    match e {
+        WebEvent::Pump => "event-pump",
+        WebEvent::Runtime(_) => "event-runtime",
+        WebEvent::Still { .. } => "event-still",
+        WebEvent::Loaded { .. } => "event-loaded",
+        WebEvent::Ready { .. } => "event-ready",
+        WebEvent::Bridge { .. } => "event-bridge",
+        WebEvent::Blocked { .. } => "event-blocked",
+        _ => "event-other",
+    }
+}
+
 /// Two boxes (x, y, width, height) share some area.
 fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
@@ -672,6 +691,7 @@ impl Ctl {
         {
             app.invoke_blur_address();
         }
+        let _span = diag::span(event_word(&e));
         let acts = self.shell.on_event(e);
         if count_only {
             sync_soon();
@@ -1724,6 +1744,15 @@ impl Ctl {
 
     /// Shows the shell's state in the window and writes the e2e state.
     fn sync(&mut self) {
+        let span = diag::span("sync");
+        self.sync_window();
+        drop(span);
+        if diag::synced() {
+            let _ = slint::invoke_from_event_loop(diag::turn);
+        }
+    }
+
+    fn sync_window(&mut self) {
         let Some(app) = self.win.app.upgrade() else {
             return;
         };
@@ -1773,6 +1802,7 @@ impl Ctl {
             app.invoke_show_address();
         }
         if let Some((from, to)) = self.shell.take_switch() {
+            let _span = diag::span("tab-effect");
             self.try_tab_slide(&app, &v, &from, &to);
         }
         if self.win.tab_slide.is_some()

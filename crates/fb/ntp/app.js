@@ -1140,17 +1140,29 @@
     else if (m.push === 'tiles') { if (m.tiles) { S.tiles = C.cleanTiles(m.tiles); } if (typeof m.hidden === 'number') S.hidden = Math.max(0, m.hidden | 0); if (typeof m.canAdd === 'boolean') S.canAdd = m.canAdd; S.note = typeof m.note === 'string' ? m.note.slice(0, 120) : ''; renderTiles(); if (S.editing) buildPanel(true); }
   });
 
-  var started = performance.now();
+  var started = performance.now(), told = false;
+  function ready() {
+    if (told) return;
+    told = true;
+    send({ t: 'report_ready', ms: Math.round(performance.now() - started) });
+  }
+  function onState(m) {
+    if (S.live || !(m && m.ok)) return;
+    S.live = true; applyAll(m);
+    if (m.edit === true) setTimeout(function () { if (!S.editing) setEditing(true); }, 450);
+    ready();
+    send({ t: 'most_visited' }).then(function (r) { if (r && r.ok) { S.tiles = C.cleanTiles(r.tiles); if (typeof r.hidden === 'number') S.hidden = r.hidden | 0; renderTiles(); } });
+  }
+  /* Back or Forward onto a kept page runs no script again: it says ready again. */
+  window.addEventListener('pageshow', function (e) { if (e.persisted && S.live) { told = false; ready(); } });
+  /* A slow PC answers late: every ask stays open, the next one waits longer, and the page reports ready either way. */
   function boot(tries) {
-    send({ t: 'get_state' }, 400).then(function (m) {
-      if (m && m.ok) {
-        S.live = true; applyAll(m);
-        if (m.edit === true) setTimeout(function () { if (!S.editing) setEditing(true); }, 450);
-        send({ t: 'report_ready', ms: Math.round(performance.now() - started) });
-        send({ t: 'most_visited' }).then(function (r) { if (r && r.ok) { S.tiles = C.cleanTiles(r.tiles); if (typeof r.hidden === 'number') S.hidden = r.hidden | 0; renderTiles(); } });
-      } else if (tries < 12) { boot(tries + 1); }
-      else { applyAll({}); }
-    });
+    send({ t: 'get_state' }, 60000).then(onState);
+    setTimeout(function () {
+      if (S.live) return;
+      if (tries < 5) boot(tries + 1);
+      else { applyAll({}); ready(); }
+    }, 400 << Math.min(tries, 3));
   }
   applyTheme(); applyWall(); renderClock(); renderTiles();
   boot(0);

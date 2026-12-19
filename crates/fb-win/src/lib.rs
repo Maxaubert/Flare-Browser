@@ -13,6 +13,7 @@ pub mod clipboard;
 pub mod debounce;
 #[cfg(windows)]
 pub mod detached;
+pub mod diag;
 #[cfg(windows)]
 pub mod dim_window;
 pub mod dwm;

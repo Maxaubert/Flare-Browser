@@ -129,7 +129,6 @@ mod tests {
                 ];
                 s.set_newtab_thumbs(slint::ModelRc::new(slint::VecModel::from(list)));
                 s.set_newtab_preview(thumb(Some(Aurora), 192, 130));
-                s.set_newtab_art(true);
                 s.set_newtab_background(4);
                 s.set_newtab_hidden(2);
             }

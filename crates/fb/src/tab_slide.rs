@@ -338,16 +338,33 @@ pub fn smooth(p: &StillPixels, w: i32, h: i32) -> Option<Cow<'_, [u8]>> {
     };
     let (xs, ys) = (places(dw, sw), places(dh, sh));
     let mut out = vec![0u8; dw * dh * 4];
-    for (row, &(y0, y1, fy)) in out.chunks_exact_mut(dw * 4).zip(&ys) {
-        let top = &p.bgra[y0 * sw * 4..(y0 + 1) * sw * 4];
-        let bottom = &p.bgra[y1 * sw * 4..(y1 + 1) * sw * 4];
-        for (px, &(x0, x1, fx)) in row.as_chunks_mut::<4>().0.iter_mut().zip(&xs) {
+    // A source row stretched sideways, kept while the rows below still need it: a stretched picture uses each one
+    // for several of its rows, and this runs on the UI thread at every switch.
+    let stretch = |y: usize, into: &mut [u32]| {
+        let src = &p.bgra[y * sw * 4..(y + 1) * sw * 4];
+        for (px, &(x0, x1, fx)) in into.as_chunks_mut::<4>().0.iter_mut().zip(&xs) {
             for (c, v) in px.iter_mut().enumerate() {
-                let mix = |r: &[u8]| {
-                    u32::from(r[x0 * 4 + c]) * (256 - fx) + u32::from(r[x1 * 4 + c]) * fx
-                };
-                *v = ((mix(top) * (256 - fy) + mix(bottom) * fy + 0x8000) >> 16) as u8;
+                *v = u32::from(src[x0 * 4 + c]) * (256 - fx) + u32::from(src[x1 * 4 + c]) * fx;
             }
+        }
+    };
+    let (mut top, mut bottom) = (vec![0u32; dw * 4], vec![0u32; dw * 4]);
+    let (mut top_of, mut bottom_of) = (usize::MAX, usize::MAX);
+    for (row, &(y0, y1, fy)) in out.chunks_exact_mut(dw * 4).zip(&ys) {
+        if top_of != y0 && bottom_of == y0 {
+            std::mem::swap(&mut top, &mut bottom);
+            std::mem::swap(&mut top_of, &mut bottom_of);
+        }
+        if top_of != y0 {
+            stretch(y0, &mut top);
+            top_of = y0;
+        }
+        if bottom_of != y1 {
+            stretch(y1, &mut bottom);
+            bottom_of = y1;
+        }
+        for ((v, &t), &b) in row.iter_mut().zip(&top).zip(&bottom) {
+            *v = ((t * (256 - fy) + b * fy + 0x8000) >> 16) as u8;
         }
     }
     Some(Cow::Owned(out))
@@ -761,6 +778,38 @@ mod tests {
         assert_eq!(alpha8(2.0), 255);
         assert_eq!(alpha8(-1.0), 0);
         assert!(ease_out(0.5) > 0.9 && ease_out(1.0) == 1.0 && ease_out(0.0) == 0.0);
+    }
+
+    #[test]
+    fn a_stretched_picture_is_each_pixel_mixed_from_its_four_neighbours() {
+        let (sw, sh) = (7_i32, 5_i32);
+        let p = StillPixels {
+            w: sw,
+            h: sh,
+            bgra: (0..sw * sh * 4).map(|i| (i * 89 % 251) as u8).collect(),
+        };
+        // Up, down, one way each, and a single row.
+        for (w, h) in [(23, 17), (3, 2), (19, 3), (2, 11), (9, 1)] {
+            let out = smooth(&p, w, h).expect("sized");
+            let place = |i: i32, d: i32, s: i32| {
+                let at = (f64::from(i) + 0.5) * f64::from(s) / f64::from(d) - 0.5;
+                let at = at.clamp(0.0, f64::from(s - 1));
+                let a = at as i32;
+                (a, (a + 1).min(s - 1), ((at - f64::from(a)) * 256.0) as u32)
+            };
+            let px = |x: i32, y: i32, c: i32| u32::from(p.bgra[((y * sw + x) * 4 + c) as usize]);
+            for y in 0..h {
+                for x in 0..w {
+                    let ((x0, x1, fx), (y0, y1, fy)) = (place(x, w, sw), place(y, h, sh));
+                    for c in 0..4 {
+                        let mix = |y| px(x0, y, c) * (256 - fx) + px(x1, y, c) * fx;
+                        let want = (mix(y0) * (256 - fy) + mix(y1) * fy + 0x8000) >> 16;
+                        let got = out[((y * w + x) * 4 + c) as usize];
+                        assert_eq!(u32::from(got), want, "{w}x{h} at {x},{y},{c}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

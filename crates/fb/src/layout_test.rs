@@ -762,7 +762,6 @@ fn the_settings_draw_with_the_wallpaper_picker() {
         one(4),
     ])));
     app.set_newtab_preview(one(5));
-    app.set_newtab_art(true);
     app.set_newtab_background(5);
     save_png("settings-newtab", &app);
 }
@@ -1006,7 +1005,6 @@ fn h3_settings_window(
     app.set_newtab_line("Your picture: holiday.jpg".into());
     fill_newtab_thumbs(&app);
     app.set_newtab_background(6);
-    app.set_newtab_art(true);
     let tool = |title: &str, line: &str, kind: i32, locked: bool| crate::ToolbarItem {
         title: title.into(),
         line: line.into(),

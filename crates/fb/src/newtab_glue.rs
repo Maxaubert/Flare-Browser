@@ -16,7 +16,7 @@ use crate::newtab_prefs::{self, Background, NewTabPrefs};
 use crate::png_image::Rgba;
 use crate::settings_writer;
 use crate::shell::ShellView;
-use crate::{AppWindow, Ctl, MARK_LARGE, Motion, NewThumb, NewTile, Theme, with_win};
+use crate::{AppWindow, Ctl, MARK_LARGE, NewThumb, NewTile, Theme, with_win};
 
 /// What the picture row says when nothing is wrong.
 const HINT: &str = "PNG or JPEG, up to 24 MB. A copy is kept in your profile folder; the file you pick is not changed.";
@@ -25,17 +25,15 @@ const HINT: &str = "PNG or JPEG, up to 24 MB. A copy is kept in your profile fol
 const SWATCH: (u32, u32) = (176, 52);
 const PREVIEW: (u32, u32) = (192, 130);
 
-/// A drawn frame: what it is of, where, in which colours, and which step.
-type ArtKey = (Kind, u32, u32, Palette, u32);
+/// A drawn frame: what it is of, where, and in which colours.
+type ArtKey = (Kind, u32, u32, Palette);
 /// The settings' pictures: the colours, the background chosen, and which picture of the person's is kept.
 type ThumbKey = (Palette, i32, u64);
 
-/// The drawn background: the frame on show, the one being made, the step the drift is at and its timer.
+/// The drawn background: the frame on show and the one being made.
 struct ArtState {
-    step: u32,
     frame: Option<(ArtKey, slint::Image)>,
     making: Option<ArtKey>,
-    timer: slint::Timer,
 }
 
 /// The settings' swatches and mini window page.
@@ -106,10 +104,8 @@ impl NewTabUi {
             add_note: String::new(),
             add_done: false,
             art: ArtState {
-                step: newtab_art::STILL_STEP,
                 frame: None,
                 making: None,
-                timer: slint::Timer::default(),
             },
             thumbs: ThumbState {
                 shown: None,
@@ -214,13 +210,6 @@ impl Ctl {
         };
         self.win.newtab.prefs.background = b;
         self.win.newtab.note = None;
-        self.newtab_save();
-        self.sync();
-    }
-
-    /// The settings page's Drift (0) or Static (1).
-    pub(crate) fn set_newtab_motion(&mut self, which: i32) {
-        self.win.newtab.prefs.still = which == 1;
         self.newtab_save();
         self.sync();
     }
@@ -368,21 +357,11 @@ impl Ctl {
         if let Some(b) = buf {
             self.win.newtab.art.frame = Some((key, slint::Image::from_rgba8(b)));
         }
-        // The next frame may be wanted already (the drift went on, or the colours changed).
+        // Another frame may be wanted already (the size or the colours changed).
         if let Some(app) = self.win.app.upgrade() {
             let on = app.get_newtab_open();
             self.show_newtab_art(&app, on);
         }
-    }
-
-    /// One step of the drift.
-    fn newtab_tick(&mut self) {
-        let Some(app) = self.win.app.upgrade() else {
-            return;
-        };
-        self.win.newtab.art.step = self.win.newtab.art.step.wrapping_add(1);
-        let on = app.get_newtab_open();
-        self.show_newtab_art(&app, on);
     }
 
     /// The settings' pictures are ready, by background number.
@@ -466,37 +445,15 @@ impl Ctl {
         }
     }
 
-    /// The drawn background: starts or stops the drift's timer, and starts the thread that draws the frame the page
-    /// wants when it is not the one on show. The drift runs only while the new tab page shows, a drawn background
-    /// is chosen, Static is not, Windows' animation effects are on, and it is not an e2e run.
+    /// The drawn background: one still frame, made on a thread when the page wants one it does not have. It never
+    /// drifts: a full page drawn again and again in software is too dear on a large screen.
     fn show_newtab_art(&mut self, app: &AppWindow, on: bool) {
         let win = self.win_id;
-        // The drawn drift is the fallback's only: while the web page is the new tab it never runs (no timer, no frames).
-        let on = on && !self.shell.web_ntp_active();
         let kind = self.win.newtab.prefs.background.art();
-        let reduce = app.global::<Motion>().get_reduce();
-        let animating =
-            on && kind.is_some() && !self.win.newtab.prefs.still && !reduce && !self.win.newtab.e2e;
-        if animating {
-            if !self.win.newtab.art.timer.running() {
-                self.win.newtab.art.timer.start(
-                    slint::TimerMode::Repeated,
-                    std::time::Duration::from_millis(newtab_art::STEP_MS),
-                    move || with_win(win, Ctl::newtab_tick),
-                );
-            }
-        } else if self.win.newtab.art.timer.running() {
-            self.win.newtab.art.timer.stop();
-        }
         let (true, Some(kind), Some(size)) = (on, kind, page_size(app)) else {
             return;
         };
-        let step = if animating {
-            self.win.newtab.art.step
-        } else {
-            newtab_art::STILL_STEP
-        };
-        let key: ArtKey = (kind, size.0, size.1, palette(app), step);
+        let key: ArtKey = (kind, size.0, size.1, palette(app));
         if self.win.newtab.art.frame.as_ref().map(|f| f.0) != Some(key)
             && self.win.newtab.art.making.is_none()
         {
@@ -505,7 +462,8 @@ impl Ctl {
                 .name("fb-newtab-art".into())
                 .spawn(move || {
                     let buf =
-                        newtab_art::render(key.0, key.1, key.2, key.4, &key.3).map(|f| pix(&f));
+                        newtab_art::render(key.0, key.1, key.2, newtab_art::STILL_STEP, &key.3)
+                            .map(|f| pix(&f));
                     let _ = slint::invoke_from_event_loop(move || {
                         with_win(win, move |c| c.newtab_art_made(key, buf));
                     });
@@ -538,8 +496,6 @@ impl Ctl {
         app.set_newtab_line(line.into());
         app.set_newtab_line_error(error);
         app.set_newtab_busy(self.win.newtab.busy);
-        app.set_newtab_art(prefs.background.art().is_some());
-        app.set_newtab_motion(i32::from(prefs.still));
         app.set_newtab_count(count_index(prefs.count));
         app.set_newtab_hidden(i32::try_from(prefs.hidden.len()).unwrap_or(i32::MAX));
         // The plus tile's field: closed once the site was added, and its note gone with it.

@@ -18,7 +18,7 @@ impl Shell {
         if let Some(token) = self.thumbs.ask(tab) {
             let tag = self.thumb_tag(tab);
             self.thumbs.tag(token, tag);
-            self.web.capture_still(tab, token);
+            self.web.capture_picture(tab, token);
         }
     }
 
@@ -46,7 +46,7 @@ impl Shell {
         if let Some(token) = self.thumbs.ask(&tab) {
             let tag = self.thumb_tag(&tab);
             self.thumbs.tag(token, tag);
-            self.web.capture_still(&tab, token);
+            self.web.capture_picture(&tab, token);
         }
     }
 

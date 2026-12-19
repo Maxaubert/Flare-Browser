@@ -6,19 +6,15 @@
 //! device size, because Slint's software renderer scales an image by the nearest pixel. A soft field (aurora) is
 //! made small and scaled up here with a smooth blend ([`field`]); lines and dots are drawn at the full size.
 //!
-//! Motion is a step every [`STEP_MS`] (2 frames a second). That is a slow drift, not an animation: nothing in it
-//! moves more than a few pixels in one step. A person who turned Windows' animation effects off, or chose Static,
-//! gets the single frame [`STILL_STEP`].
-//!
-//! Left out from the mockups, because a step at 2 per second cannot follow a pointer: the pointer bending the bands,
-//! the grid and the waves, the click that jumps the stars, the rings of the dot grid. The aurora's band colours are
-//! fixed (they are the mockup's), the rest come from the palette.
+//! The window shows the single frame [`STILL_STEP`]: this page stands in for the web new tab page, and drawing a
+//! full page again and again in software made a large screen slow. The aurora's band colours are fixed (they are the
+//! mockup's), the rest come from the palette.
 
 use crate::png_image::Rgba;
 
-/// The time between two steps of a drifting background (ms).
-pub const STEP_MS: u64 = 500;
-/// The frame a still background shows (the same each time).
+/// The time between two steps (ms): the waves' phase is in seconds.
+const STEP_MS: u64 = 500;
+/// The frame shown (the same each time).
 pub const STILL_STEP: u32 = 16;
 /// The largest size a frame is made for, on a side (the picture cut's limit).
 pub const SIDE_MAX: u32 = crate::newtab_picture::CUT_MAX;
@@ -381,6 +377,24 @@ fn dots(w: u32, h: u32, step: u32, pal: &Palette) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run by hand, in release: `cargo test --release -p fb --bin FlareBrowser art_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn art_cost_at_4k() {
+        for kind in Kind::ALL {
+            let mut ms: Vec<f64> = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    let f = render(kind, 3840, 2160, STILL_STEP, &DARK).unwrap();
+                    std::hint::black_box(f);
+                    t.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            println!("{kind:?}: {:.1} ms (median of 5, 3840x2160)", ms[2]);
+        }
+    }
 
     const DARK: Palette = Palette {
         ground: [23, 23, 23],
