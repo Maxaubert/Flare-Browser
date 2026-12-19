@@ -136,8 +136,10 @@ pub fn between_windows(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("one window with both tabs", BOOT, |s| {
         by_window(s).len() == 1 && ids(s).len() == 2 && active(s) == "t1"
     })?;
+    // By id: it lands after the first window's own tab, whose load count is its own affair.
+    let moved = tabs(&s).into_iter().find(|t| t["id"] == "t1");
     check(
-        tabs(&s)[0]["loaded"].as_u64() == Some(1),
+        moved.is_some_and(|t| t["loaded"].as_u64() == Some(1)),
         "not loaded again",
         &s,
     )?;
