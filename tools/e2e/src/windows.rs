@@ -131,15 +131,15 @@ fn carry_into_first(run: &mut Run, x: i32, y: i32, over: &str) -> Result<Value, 
 
 pub fn between_windows(ctx: &Ctx) -> Result<(), String> {
     let mut run = two_apart(ctx)?;
-    // The top of its sidebar's rows: the left edge, under the top row.
-    carry_into_first(&mut run, 20, 90, "sidebar")?;
+    // The upper half of its first row (the rows start under the 36 px top row): it lands in front of that tab.
+    carry_into_first(&mut run, 20, 44, "sidebar")?;
     let s = run.wait_for("one window with both tabs", BOOT, |s| {
         by_window(s).len() == 1 && ids(s).len() == 2 && active(s) == "t1"
     })?;
-    // By id: it lands after the first window's own tab, whose load count is its own affair.
-    let moved = tabs(&s).into_iter().find(|t| t["id"] == "t1");
+    check(ids(&s) == ["t1", "t2"], "it landed where the gap was", &s)?;
+    // Only the moved tab's count says anything: t2's counts its first blank page too, when that ended in time.
     check(
-        moved.is_some_and(|t| t["loaded"].as_u64() == Some(1)),
+        tabs(&s)[0]["loaded"].as_u64() == Some(1),
         "not loaded again",
         &s,
     )?;
