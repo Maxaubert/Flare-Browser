@@ -232,12 +232,19 @@ export component DockButton inherits Rectangle {
         stroke-width: 1.6px;
         stroke-line-cap: round;
     }
+    // Round the outside of the tile, so the tile in front keeps its full size (the dock's gap is 2 px or more). The
+    // ring takes the ink, but a black or white ink that would vanish on the dock's panel gives way to the text colour.
+    pure function light(c: color) -> float {
+        return (0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue) / 255;
+    }
     if root.active: Rectangle {
-        width: root.width;
-        height: root.height;
-        border-radius: root.border-radius;
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-radius: root.radius + 2px;
         border-width: 2px;
-        border-color: root.ink;
+        border-color: abs(root.light(root.ink) - root.light(Theme.side-flat)) < 0.25 ? Theme.text : root.ink;
     }
 }
 
