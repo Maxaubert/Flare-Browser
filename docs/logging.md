@@ -1,0 +1,57 @@
+# Reading the log
+
+The log is `<profile>\logs\fb.log` (the profile is `%APPDATA%\FlareBrowser`). At 2 MiB it moves to `fb.log.1`.
+A thread of its own writes it, so a slow disk never holds the window. It holds tab ids, fixed words and numbers,
+never an address, a title or typed text (code: `crates/fb-win/src/diag.rs`).
+
+For every action, not only the slow ones, start the app with `FB_LOG=info,diag=debug`.
+
+## Lines to look for
+
+| Line | Meaning |
+|---|---|
+| `action=new-tab tab=t5 total_ms=314 done=ntp-ready ...` | One tab action (`new-tab`, `close-tab`, `switch-tab`). Logged when it took 200 ms or more. |
+| `ui stall ms=1344 last=engine-close ui_cpu_ms=0 sys_cpu=99%` | The window did not answer for this long. `last` is what it began last. |
+| `ui stall ongoing: ...` | A stall of 2 s or more that has not ended yet. |
+| `slow ui=sync ms=80` | One piece of the window's work took 50 ms or more. |
+| `engine=still ms=1087 kib=23` | A picture of a page took 500 ms or more. |
+| `slow engine=view-close tab=t3 ms=900` | The engine was slow to close a view. |
+| `an engine process failed: ...` | A page's or the engine's process ended or hangs. |
+| `PANIC thread=... at=file:line` | A crash in the app, with its call stack. |
+
+## The parts of an action line
+
+`done=` says what ended it: `shown` (nothing to wait for), `ntp-ready`, `loaded`, `superseded` (the tab had a new
+action first, often a close before the page was ready), `timeout` (10 s), `gone` or `failed` (the engine).
+
+- `handler`: the app's own work for the action. `sync`: showing it in the window.
+- `view_ask`, `view_engine`, `view_queued`, `view_setup`: making the page's view (the call, the engine's answer,
+  the wait for the window, the setup).
+- `view_close`: closing the view.
+- `view_at`, `nav_at`, `loaded_at`: ms from the action until the view was there, the load began and the load ended.
+- `engine-*`: a call into the engine that took 2 ms or more (`engine-close`, `engine-visible`, ...).
+- `stills_open`: pictures of pages still under way when the action began.
+
+## How to read a stall
+
+- `ui_cpu_ms` near `ms`: the app itself was busy (drawing, decoding).
+- `ui_cpu_ms` near 0: the app waited for something, mostly the engine (`last=engine-...`).
+- `sys_cpu` near 100%: the whole PC was busy.
+- A move or resize of the window can report a stall that is not one: Windows holds the app's timers then.
+
+## Measuring tabs
+
+```
+FB_LOG=info,diag=debug FB_PERF_CYCLES=40 cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe tab-perf
+```
+
+`FB_PERF_PROFILE` copies the look, new tab settings and extensions of a profile (read only). `FB_PERF_OUT` keeps
+the log.
+
+## Measured (2026-12-19)
+
+Real engine, hidden window, the person's settings and extension. Two causes of slow tabs:
+
+- The new tab page's host ended in `.invalid`. Each load waited about 2 s for the name lookup.
+- The small tab pictures (Ctrl+Tab, tab slide) were full-size PNGs. One took about 1 s on a page with a moving
+  background, and calls into the engine (closing a tab) waited behind it. They are JPEG now.

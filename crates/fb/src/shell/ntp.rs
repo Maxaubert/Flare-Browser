@@ -235,6 +235,7 @@ impl Shell {
         self.ntp_loaded.remove(tab);
         self.ntp_nav.remove(tab);
         self.ntp_said.insert(tab.to_string());
+        fb_win::diag::finish(tab, "ntp-ready");
         self.ntp_fails = 0;
         if self.ntp_fallback.remove(tab) {
             log::info!("the new tab page answered late: it is used again");

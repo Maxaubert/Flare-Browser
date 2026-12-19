@@ -56,6 +56,38 @@ pub fn is_blank(img: &Rgba) -> bool {
         .all(|p| p.iter().zip(first.iter()).all(|(a, b)| a.abs_diff(*b) <= 2))
 }
 
+/// The engine's picture: a JPEG (`WebBackend::capture_picture`) or a PNG, at most
+/// [`png_image::STILL_MAX_PIXELS`] pixels.
+fn decode_picture(bytes: &[u8]) -> Option<Rgba> {
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return png_image::decode_png(bytes, png_image::STILL_MAX_PIXELS);
+    }
+    let mut dec = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(bytes));
+    dec.decode_headers().ok()?;
+    let (w, h) = dec.dimensions()?;
+    let n = w.checked_mul(h)?;
+    if n == 0 || n as u64 > png_image::STILL_MAX_PIXELS {
+        return None;
+    }
+    let px = dec.decode().ok()?;
+    let pixels = match px.len() / n {
+        _ if px.len() % n != 0 => return None,
+        3 => px
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        1 => px.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        _ => return None,
+    };
+    Some(Rgba {
+        width: u32::try_from(w).ok()?,
+        height: u32::try_from(h).ok()?,
+        pixels,
+    })
+}
+
 /// A tab's answer: the tab, the token, the small picture, the mid-size one and the tag asked with.
 type Done = (String, u64, Option<Rgba>, Option<Rgba>, String);
 
@@ -196,8 +228,7 @@ impl Thumbs {
         };
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let full =
-                png_image::decode_png(&png, png_image::STILL_MAX_PIXELS).filter(|i| !is_blank(i));
+            let full = decode_picture(&png).filter(|i| !is_blank(i));
             // The mid-size one only for a page that has a tag (the shell tags its asks).
             let mid = full
                 .as_ref()
@@ -290,6 +321,16 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_picture_that_is_neither_a_png_nor_a_jpeg_is_dropped() {
+        assert!(decode_picture(&[0xFF, 0xD8, 0, 1, 2]).is_none());
+        assert!(decode_picture(b"nothing").is_none());
+        assert_eq!(
+            decode_picture(&png(4, 3)).map(|i| (i.width, i.height)),
+            Some((4, 3))
+        );
     }
 
     fn png(w: u32, h: u32) -> Vec<u8> {

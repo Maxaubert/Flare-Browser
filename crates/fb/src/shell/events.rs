@@ -485,6 +485,20 @@ impl Shell {
         }
         self.flush_perms();
         let probe_tab = self.ext_tab.as_deref() == Some(tab.as_str());
+        match &e {
+            WebEvent::Ready { .. } => fb_win::diag::at(&tab, "view_at"),
+            WebEvent::Loading { .. } => fb_win::diag::at(&tab, "nav_at"),
+            WebEvent::Loaded { .. } => {
+                fb_win::diag::at(&tab, "loaded_at");
+                // The new tab page is done when it says ready, not at its load.
+                if !self.ntp_waiting(&tab) {
+                    fb_win::diag::finish(&tab, "loaded");
+                }
+            }
+            WebEvent::Gone { .. } => fb_win::diag::finish(&tab, "gone"),
+            WebEvent::Failed { .. } => fb_win::diag::finish(&tab, "failed"),
+            _ => {}
+        }
         if self.pages.contains_key(&tab) {
             match &e {
                 // A page that loads again is awake (the menu's Reload woke a suspended one).
