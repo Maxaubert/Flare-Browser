@@ -778,7 +778,6 @@ fn wire_settings(app: &AppWindow, win: WinId) {
     app.on_quick_backdrop_picked(move |i| with_win(win, move |c| c.set_backdrop(true, i)));
     app.on_newtab_background_picked(move |i| with_win(win, move |c| c.set_newtab_background(i)));
     app.on_newtab_choose(move || with_win(win, |c| c.newtab_choose()));
-    app.on_newtab_motion_picked(move |i| with_win(win, move |c| c.set_newtab_motion(i)));
     app.on_newtab_count_picked(move |i| with_win(win, move |c| c.set_newtab_count(i)));
     app.on_newtab_unhide(move || with_win(win, |c| c.newtab_unhide()));
     app.on_newtab_customize(move || with_win(win, |c| c.ntp_settings_customize()));

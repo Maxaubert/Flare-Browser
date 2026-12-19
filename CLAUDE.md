@@ -121,6 +121,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Settings > New tab on the web page: Customize (opens a tab in edit mode), Reset the page, Clear price history, Clear shopping list
   (`ntp_glue.rs` `ntp_settings_*`; pure parts on `WStore`). Any-public readers (price, feeds) use `ntp_fetch::check_url_in`: keep it strict.
   `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
+- New tab fallback (2026-12-19): a late web page puts the Slint page over its own tab only (15 s after load, 30 s in all;
+  `shell/ntp.rs`), and a late `report_ready` brings it back. Only two real load failures in a row turn the web page off,
+  for 5 minutes. The Slint page's drawn background is one still frame: a drift redrew a 4K page in software.
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
 - Tab row motion (look G1): `crates/fb/src/tab_motion.rs` is pure (time is an argument): a closing row is a ghost that keeps its

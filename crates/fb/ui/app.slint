@@ -257,8 +257,6 @@ export component AppWindow inherits Window {
     in property <bool> newtab-busy;
     in property <[NewThumb]> newtab-thumbs;
     in property <NewThumb> newtab-preview;
-    in property <bool> newtab-art;
-    in property <int> newtab-motion;
     in property <int> newtab-count;
     in property <int> newtab-hidden;
     // The plus tile takes an address (the window clears it once the site is added); a failed one says why.
@@ -270,7 +268,6 @@ export component AppWindow inherits Window {
     callback newtab-add-tile(string);
     callback newtab-background-picked(int);
     callback newtab-choose();
-    callback newtab-motion-picked(int);
     callback newtab-count-picked(int);
     callback newtab-unhide();
     in property <bool> newtab-web;
@@ -1282,13 +1279,10 @@ export component AppWindow inherits Window {
                             newtab-busy: root.newtab-busy;
                             newtab-thumbs: root.newtab-thumbs;
                             newtab-preview: root.newtab-preview;
-                            newtab-art: root.newtab-art;
-                            newtab-motion: root.newtab-motion;
                             newtab-count: root.newtab-count;
                             newtab-hidden: root.newtab-hidden;
                             newtab-background-picked(i) => { root.newtab-background-picked(i); }
                             newtab-choose => { root.newtab-choose(); }
-                            newtab-motion-picked(i) => { root.newtab-motion-picked(i); }
                             newtab-count-picked(i) => { root.newtab-count-picked(i); }
                             newtab-unhide => { root.newtab-unhide(); }
                             newtab-web: root.newtab-web;

@@ -204,50 +204,169 @@ fn the_page_opens_http_and_https_only_and_only_in_its_own_tab() {
     );
 }
 
+fn page_loaded(s: &mut Shell, tab: &str, ok: bool, status: &str) {
+    s.on_event(WebEvent::Loaded {
+        tab: tab.to_string(),
+        url: crate::ntp_page::URL.to_string(),
+        ok,
+        status: status.to_string(),
+        nav: 1,
+    });
+}
+
+fn after(ms: u64) -> Instant {
+    Instant::now() + Duration::from_millis(ms + 100)
+}
+
+fn opened_at_the_page(fake: &FakeWeb, id: &str) -> bool {
+    fake.calls().iter().any(|c| {
+        matches!(c,
+        fb_web::fake::Call::Open { tab, url, .. } if tab == id && url == crate::ntp_page::URL)
+    })
+}
+
 #[test]
-fn a_page_that_does_not_load_or_answer_falls_back_to_the_slint_page() {
-    // It fails to load.
+fn a_late_page_gives_only_its_tab_the_slint_page_and_comes_back_when_it_answers() {
+    // Loaded but not ready, and not even loaded.
+    for loaded in [true, false] {
+        let (mut s, fake, seen) = web_ntp_shell();
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        let blank = s.active().unwrap().to_string();
+        if loaded {
+            s.on_event(WebEvent::Url {
+                tab: blank.clone(),
+                url: crate::ntp_page::URL.to_string(),
+            });
+            page_loaded(&mut s, &blank, true, "0");
+        }
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        let ms = if loaded { NTP_READY_MS } else { NTP_LOAD_MS };
+        s.tick(after(ms));
+        assert!(s.view().newtab, "loaded: {loaded}");
+        assert!(!visible(&fake, &blank));
+        assert!(!s.ntp_waiting(&blank));
+        assert!(s.ntp_in_use(), "the session keeps the web page");
+        // The next blank tab tries the web page again.
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        let next = s.active().unwrap().to_string();
+        assert!(opened_at_the_page(&fake, &next));
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        // The late answer: the first tab shows the web page again.
+        s.pick(&blank);
+        s.tick(Instant::now());
+        s.ntp_ready(&blank);
+        s.tick(Instant::now());
+        assert!(!s.view().newtab);
+        assert!(s.take_reveal_request());
+        s.reveal();
+        assert!(visible(&fake, &blank));
+    }
+}
+
+#[test]
+fn a_tab_closed_or_put_to_sleep_before_its_page_answers_times_nothing_out() {
+    // A page still loading does not sleep, so the sleeping case is a loaded one.
+    for (loaded, sleeps) in [(false, false), (true, false), (true, true)] {
+        let (mut s, _fake, seen) = web_ntp_shell();
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        let blank = s.active().unwrap().to_string();
+        if loaded {
+            s.on_event(WebEvent::Url {
+                tab: blank.clone(),
+                url: crate::ntp_page::URL.to_string(),
+            });
+            page_loaded(&mut s, &blank, true, "0");
+        }
+        if sleeps {
+            s.on_event(WebEvent::Ready { tab: blank.clone() });
+            s.pick("t1");
+            s.sleep_now(&blank, Instant::now());
+            // The scroll position is read first: it does not come, and the tab sleeps without it.
+            s.tick(after(5_000));
+            assert!(!s.has_view(&blank));
+        } else {
+            s.close_tab(&blank);
+        }
+        s.tick(Instant::now());
+        s.tick(after(NTP_LOAD_MS));
+        assert!(s.ntp_fallback.is_empty(), "{loaded} {sleeps}");
+        assert!(s.ntp_nav.is_empty() && s.ntp_loaded.is_empty());
+        assert!(s.ntp_in_use());
+    }
+}
+
+#[test]
+fn a_page_whose_process_ended_is_neither_late_nor_sent_back() {
     let (mut s, fake, seen) = web_ntp_shell();
     let blank = on_ntp_page(&mut s, &seen, &fake);
-    s.on_event(WebEvent::Loaded {
+    page_loaded(&mut s, &blank, true, "0");
+    s.on_event(WebEvent::Gone {
         tab: blank.clone(),
-        url: crate::ntp_page::URL.to_string(),
-        ok: false,
-        status: String::new(),
-        nav: 1,
+        why: "the page's process ended".to_string(),
     });
-    s.tick(Instant::now());
-    assert!(s.view().newtab, "the Slint page covers the blank tab");
-    assert!(!visible(&fake, &blank));
-    // It loads but never says ready.
+    let before = fake.calls().len();
+    s.tick(after(NTP_LOAD_MS));
+    assert!(s.ntp_fallback.is_empty() && s.ntp_nav.is_empty() && s.ntp_loaded.is_empty());
+    assert!(
+        !fake.calls()[before..]
+            .iter()
+            .any(|c| matches!(c, fb_web::fake::Call::Navigate(..)))
+    );
+}
+
+#[test]
+fn ready_before_the_load_ends_is_ready() {
     let (mut s, fake, seen) = web_ntp_shell();
     let blank = on_ntp_page(&mut s, &seen, &fake);
-    s.on_event(WebEvent::Loaded {
-        tab: blank.clone(),
-        url: crate::ntp_page::URL.to_string(),
-        ok: true,
-        status: String::new(),
-        nav: 1,
-    });
-    s.tick(Instant::now());
-    assert!(!s.view().newtab);
-    s.tick(Instant::now() + Duration::from_millis(NTP_READY_MS + 100));
-    assert!(s.view().newtab);
-    assert!(!visible(&fake, &blank));
-    // It says ready in time: it stays.
-    let (mut s, fake, seen) = web_ntp_shell();
-    let blank = on_ntp_page(&mut s, &seen, &fake);
-    s.on_event(WebEvent::Loaded {
-        tab: blank.clone(),
-        url: crate::ntp_page::URL.to_string(),
-        ok: true,
-        status: String::new(),
-        nav: 1,
-    });
     s.ntp_ready(&blank);
-    s.tick(Instant::now() + Duration::from_millis(NTP_READY_MS + 100));
+    page_loaded(&mut s, &blank, true, "0");
+    s.tick(after(NTP_READY_MS));
     assert!(!s.view().newtab);
-    assert!(visible(&fake, &blank));
+}
+
+#[test]
+fn a_stopped_load_is_no_failure() {
+    for status in ["14", "9"] {
+        let (mut s, fake, seen) = web_ntp_shell();
+        let blank = on_ntp_page(&mut s, &seen, &fake);
+        page_loaded(&mut s, &blank, false, status);
+        s.tick(Instant::now());
+        assert!(!s.view().newtab, "{status}");
+    }
+}
+
+#[test]
+fn only_failures_in_a_row_take_the_web_page_from_every_tab_and_only_for_a_while() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    let first = on_ntp_page(&mut s, &seen, &fake);
+    page_loaded(&mut s, &first, false, "12");
+    s.tick(Instant::now());
+    assert!(s.view().newtab, "the Slint page covers the failed tab");
+    assert!(!visible(&fake, &first));
+    // The blank page the view went back to does not bring it to the web page again.
+    s.on_event(WebEvent::Url {
+        tab: first.clone(),
+        url: START_PAGE.to_string(),
+    });
+    s.tick(Instant::now());
+    assert!(s.view().newtab);
+    assert!(s.ntp_in_use(), "one failure is not the session's");
+    let second = on_ntp_page(&mut s, &seen, &fake);
+    page_loaded(&mut s, &second, false, "12");
+    s.tick(Instant::now());
+    assert!(!s.ntp_in_use());
+    assert!(s.view().newtab);
+    // Later it is tried again.
+    s.tick(after(NTP_RETRY_MS));
+    assert!(s.ntp_in_use());
+    s.ntp_ready(&second);
+    s.tick(Instant::now());
+    assert!(!s.view().newtab);
 }
 
 #[test]
