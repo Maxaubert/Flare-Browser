@@ -340,11 +340,22 @@ impl Ctl {
         if !primary {
             self.shell.gap_release();
             self.tab_release();
-        } else if self.win.drag_ui.motion.is_some()
+        } else {
+            self.step_preview();
+        }
+    }
+
+    /// A preview under way goes on while the pointer rests: the carry's own window's, or the one in the window it is
+    /// over (nothing else draws that one until the pointer moves again).
+    fn step_preview(&mut self) {
+        let back = self.win_id;
+        if self.select(preview_window(back, self.shell.drag_across_window()))
+            && self.win.drag_ui.motion.is_some()
             && let Some(app) = self.win.app.upgrade()
         {
             self.sync_drag(&app);
         }
+        self.select(back);
     }
 
     fn drag_look(&mut self, app: &AppWindow) -> Look {
@@ -557,9 +568,20 @@ impl Ctl {
     }
 }
 
+/// The window the carry's preview is drawn in: its own, or the other one it is over.
+fn preview_window(own: WinId, across: Option<WinId>) -> WinId {
+    across.unwrap_or(own)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resting_pointer_steps_the_preview_where_it_is_drawn() {
+        assert_eq!(preview_window(WinId(1), None), WinId(1));
+        assert_eq!(preview_window(WinId(1), Some(WinId(2))), WinId(2));
+    }
 
     #[test]
     fn the_preview_moves_from_one_box_to_the_other() {
