@@ -50,6 +50,11 @@ impl Shell {
         }
     }
 
+    /// The engine's numbers of the view of `id` (the log's line for a stuck action, and the e2e).
+    pub fn view_probe(&self, id: &str) -> Option<fb_web::ControllerProbe> {
+        self.web.probe(id)
+    }
+
     /// The mid-size picture of the tab `id` for the tab switch's slide: taken when its page had the address and
     /// navigation it has now, up to [`crate::thumbs::SLIDE_AGE`] old.
     pub fn slide_picture(&self, id: &str, now: Instant) -> Option<&crate::png_image::Rgba> {

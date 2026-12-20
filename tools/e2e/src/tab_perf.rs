@@ -32,7 +32,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn prepare(profile: &Path) -> std::io::Result<()> {
+pub(crate) fn prepare(profile: &Path) -> std::io::Result<()> {
     std::fs::write(profile.join("window.json"), WINDOW)?;
     let Some(from) = std::env::var_os("FB_PERF_PROFILE") else {
         return Ok(());

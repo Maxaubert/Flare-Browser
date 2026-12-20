@@ -1084,7 +1084,8 @@ export component AppWindow inherits Window {
                         // Draws the page area again (PR 15): the page's view hides in another process, a moment after
                         // it is told to, and the window draws nothing under a view that still shows. Each change of
                         // `still-repaint` in the moments after the hide draws the still there again; it is never seen.
-                        if root.show-still: Rectangle {
+                        // The same after another tab comes to the front, whose old view hides before the new one shows.
+                        Rectangle {
                             width: parent.width;
                             height: parent.height;
                             background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;

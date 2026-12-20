@@ -36,6 +36,7 @@ mod sleep;
 mod split;
 mod store;
 mod tab_perf;
+mod tab_spam;
 mod tabs;
 mod term;
 mod term_ready;
@@ -130,6 +131,7 @@ enum Needs {
 const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("boot", boot, Needs::Nothing),
     ("tab-perf", tab_perf::perf, Needs::ByName),
+    ("tab-spam", tab_spam::spam, Needs::ByName),
     ("reap", reap, Needs::Nothing),
     ("fail-exit", fail_exit, Needs::Nothing),
     ("ext-content-script", ext::content_script, Needs::Nothing),

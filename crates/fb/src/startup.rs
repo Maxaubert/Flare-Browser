@@ -485,6 +485,7 @@ fn start(
         hook,
         e2e,
         real_focus,
+        e2e_motion: args.e2e && args.e2e_motion,
         os_keys: Vec::new(),
         icons: HashMap::new(),
         site_icons: site_icons::SiteIcons::new(site_icons::MAX),
@@ -569,6 +570,11 @@ pub(crate) fn set_window_mode(hwnd: isize, args: &Args) -> bool {
     } else {
         resize_edges::install(hwnd);
         look::follow_frame(hwnd);
+    }
+    if !fb_win::dwm::set_opaque(hwnd) {
+        log::warn!(
+            "the window could not be made opaque: it may show what is under it for an instant"
+        );
     }
     if let Err(e) = window_app_id::set(
         hwnd,
@@ -675,6 +681,7 @@ fn start_timers(e2e: bool) -> Vec<slint::Timer> {
                     }
                 });
                 c.each_window(move |c| c.window_after_tick(e2e));
+                c.log_stuck();
             })
         },
     );

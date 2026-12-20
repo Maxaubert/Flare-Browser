@@ -17,6 +17,11 @@ For every action, not only the slow ones, start the app with `FB_LOG=info,diag=d
 | `engine=still ms=1087 kib=23` | A picture of a page took 500 ms or more. |
 | `slow engine=view-close tab=t3 ms=900` | The engine was slow to close a view. |
 | `an engine process failed or hangs: ...` | A page's or the engine's process ended or hangs. |
+| `not done after 2 s: tabs=t5 front=t7 ...` | An action still waits. The line has the front view's box, `phase`, `cover`, `effect` windows and `stills_open`. |
+| `view tab=t3 page visible=false live=true` | (debug) A view was shown or hidden. `live=false`: the engine has not made it yet. |
+| `view live visible=true bounds=...` | (debug) A new view arrived, with its box. |
+| `still cover up` / `down (why)` | (debug) The picture that covers the page under a bar. |
+| `effect windows up` / `down (why)` | (debug) The pop-ups of the tab switch effect. |
 | `engine=start ms=900` | A view waited for the engine to start. |
 | `slow ui=frame-rows ms=60` | A step of a motion was slow. The drawing of the window is not timed: a slow draw shows as a stall. |
 | `PANIC thread=... at=file:line` | A crash in the app, with its call stack. |
@@ -71,3 +76,15 @@ fault follows at `RTSSHooks64.dll` + 0x1490b6 (+ 0x1490af in the two older dumps
 - Same code with only the new tab host changed, 209 engine starts each, runtime 159.0.4402.72: `.localhost` 1
   crash, `.invalid` 2 crashes. The host is not the cause.
 - A way round it, not tested: in RTSS, add `msedgewebview2.exe` with the application detection level "None".
+
+## Every new tab grey until a restart (2026-12-20)
+
+A renderer deadlocked. Its main thread waited in `cc::Animation::WaitForProtectedSequenceCompletion` while it
+cancelled an animation of a page just hidden, and its compositor thread sat idle. All new tab pages share one
+renderer (`--process-per-site`), so each later one was grey. In the log: `not done after 2 s` for every new tab,
+with `view=visible=true`, `phase=Live`, `cover=false`, `effect=false`.
+
+- Fix: the engine switch `--disable-threaded-animation` (`fb-web/src/switches.rs`).
+- Test: `fb-e2e ... tab-spam` (by name). Without the fix it failed in 3 of 7 runs, with it in none of 10 (hidden
+  desktop, this PC). `--engine-switch-off no-threaded-animation` turns the fix off.
+- Turning off `NonBlockingCommit` instead did not help (2 of 4 runs still failed).

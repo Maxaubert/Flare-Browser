@@ -64,6 +64,8 @@ pub struct Args {
     /// `--e2e-web-ntp`: the new tab is the web page under `--e2e` too (a normal run always has it; the older e2e
     /// scenarios of the Slint page keep it off).
     pub e2e_web_ntp: bool,
+    /// `--e2e-motion`: the tab switch effect and the tab rows' motion run under `--e2e` too (they never do otherwise).
+    pub e2e_motion: bool,
     /// `--setup`: show the first-run setup page at the start, though the profile has a look saved (not under `--e2e`).
     pub setup: bool,
     /// The address or search text the person gave, as typed.
@@ -90,6 +92,8 @@ impl Args {
                 out.e2e_focus = true;
             } else if a == "--setup" {
                 out.setup = true;
+            } else if a == "--e2e-motion" {
+                out.e2e_motion = true;
             } else if a == "--e2e-web-ntp" {
                 out.e2e_web_ntp = true;
             } else if a == "--sleep-after-ms" || a == "--discard-after-ms" {

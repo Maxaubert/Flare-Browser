@@ -54,6 +54,8 @@ struct Action {
     /// A view was opened for the tab: the action ends when its page is ready, not at the first sync.
     waits: bool,
     synced: bool,
+    /// The "still not done" line was written for it.
+    told: bool,
     /// Name and milliseconds, in the order they came; a name that comes again adds up.
     parts: Vec<(&'static str, u64)>,
     note: String,
@@ -106,6 +108,7 @@ impl Actions {
             start: now,
             waits: false,
             synced: false,
+            told: false,
             parts: Vec::new(),
             note,
         });
@@ -163,6 +166,18 @@ impl Actions {
         self.drain("shown", now, |a| a.synced && !a.waits)
     }
 
+    /// The tabs whose action is not done after [`STUCK_AFTER`], each once.
+    pub fn overdue(&mut self, now: Instant) -> Vec<String> {
+        let mut out = Vec::new();
+        for a in &mut self.open {
+            if !a.told && now.saturating_duration_since(a.start) >= STUCK_AFTER {
+                a.told = true;
+                out.push(a.tab.clone());
+            }
+        }
+        out
+    }
+
     /// The actions that waited too long.
     pub fn expire(&mut self, now: Instant) -> Vec<Line> {
         self.drain("timeout", now, |a| {
@@ -192,6 +207,9 @@ fn millis(d: Duration) -> u64 {
 }
 
 // ---- the actions of this process ----
+
+/// An action not done by now gets a line with the window's state.
+pub const STUCK_AFTER: Duration = Duration::from_secs(2);
 
 static ACTIONS: Mutex<Actions> = Mutex::new(Actions { open: Vec::new() });
 /// What the UI thread did last: a fixed word and when it began.
@@ -225,11 +243,7 @@ pub fn crumb(what: &'static str) {
 
 pub fn begin(kind: Kind, tab: &str) {
     crumb(kind.word());
-    let stills = {
-        let mut asked = STILLS.lock().unwrap_or_else(|e| e.into_inner());
-        asked.retain(|at| at.elapsed() < STILL_GONE);
-        asked.len()
-    };
+    let stills = stills_open();
     let note = if stills > 0 {
         format!(" stills_open={stills}")
     } else {
@@ -268,6 +282,18 @@ pub fn synced() -> bool {
 
 pub fn turn() {
     emit_all(actions(|a| a.turn(Instant::now())));
+}
+
+/// The tabs whose action is not done after [`STUCK_AFTER`], each told once.
+pub fn overdue() -> Vec<String> {
+    actions(|a| a.overdue(Instant::now()))
+}
+
+/// The pictures of pages still under way.
+pub fn stills_open() -> usize {
+    let mut asked = STILLS.lock().unwrap_or_else(|e| e.into_inner());
+    asked.retain(|at| at.elapsed() < STILL_GONE);
+    asked.len()
 }
 
 pub fn still_asked(at: Instant) {
@@ -685,6 +711,19 @@ mod tests {
 
     fn at(t: Instant, ms: u64) -> Instant {
         t + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn a_stuck_action_is_told_once_after_two_seconds() {
+        let t0 = Instant::now();
+        let mut a = Actions::default();
+        let _ = a.begin(Kind::NewTab, "t1", String::new(), t0);
+        assert!(
+            a.overdue(t0 + STUCK_AFTER - Duration::from_millis(1))
+                .is_empty()
+        );
+        assert_eq!(a.overdue(t0 + STUCK_AFTER), ["t1"]);
+        assert!(a.overdue(t0 + STUCK_AFTER * 2).is_empty());
     }
 
     #[test]

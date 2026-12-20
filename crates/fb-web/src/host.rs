@@ -1324,6 +1324,16 @@ impl WebHost {
         if low_memory {
             set_memory_low(&live.webview, view.background);
         }
+        let b = view.bounds;
+        log::debug!(
+            target: diag::TARGET,
+            "view live visible={} bounds={},{},{}x{}",
+            view.visible,
+            b.x,
+            b.y,
+            b.w,
+            b.h
+        );
         view.live = Some(live);
     }
 
@@ -2654,6 +2664,13 @@ impl WebBackend for WebHost {
 
     fn set_view_visible(&mut self, slot: &Slot, visible: bool) {
         let _span = diag::span("engine-visible");
+        log::debug!(
+            target: diag::TARGET,
+            "view tab={} {} visible={visible} live={}",
+            slot.owner,
+            if slot.is_page() { "page" } else { "overlay" },
+            self.live(slot).is_some()
+        );
         if let Some(v) = self.state.views.get_mut(slot) {
             v.visible = visible;
         }
