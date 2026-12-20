@@ -24,10 +24,12 @@ impl Shell {
         // The centered bar's field emptied: the recent pages and the bookmarks again.
         if self.win.omni == Omni::Open && text.trim().is_empty() {
             let front = self.front_address();
+            self.lib_win = self.win_id;
             self.lib.recent(&front);
             self.follow_overlay(Instant::now());
             return;
         }
+        self.lib_win = self.win_id;
         self.lib.typed(text, now);
         // The centered bar offers the open tabs that match too ("Switch to tab").
         if self.win.omni == Omni::Open {
@@ -74,6 +76,7 @@ impl Shell {
         // Its list starts with the recent pages and the bookmarks (the field holds the page's address, selected, not
         // typed text).
         let front = self.front_address();
+        self.lib_win = self.win_id;
         self.lib.recent(&front);
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusOmni]

@@ -15,8 +15,10 @@ pub enum Over {
     #[default]
     Sidebar,
     Page,
-    /// The top row, the find bar, the docked terminal or outside the window: a release changes nothing.
+    /// The top row, the find bar or the docked terminal: a release changes nothing.
     Elsewhere,
+    /// Outside the window: a release gives the tab a window of its own.
+    Outside,
 }
 
 /// What a press on a row keeps for the drag, beside the carry itself.
@@ -163,7 +165,7 @@ impl Shell {
         let at = ((x * scale).floor() as i32, (y * scale).floor() as i32);
         let page = self.win.bounds;
         let over = if x < 0.0 || y < 0.0 || x >= window.0 || y >= window.1 {
-            Over::Elsewhere
+            Over::Outside
         } else if at.0 >= page.x
             && at.0 < page.x + page.w
             && at.1 >= page.y
@@ -183,7 +185,7 @@ impl Shell {
         let base = c.base.clone();
         match over {
             Over::Sidebar => self.front_for_drag(&id),
-            Over::Elsewhere => {}
+            Over::Elsewhere | Over::Outside => {}
             Over::Page => {
                 self.front_for_drag(&base);
                 let next = self.zone_at(&id, &base, at, shown.as_ref());
@@ -247,6 +249,12 @@ impl Shell {
             .as_ref()
             .map(|c| (c.over, c.zone.clone()))
             .unwrap_or_default();
+        if live && over == Over::Outside {
+            let id = self.win.drag.carry().map(|c| c.id.clone());
+            let mut acts = self.drag_cancel();
+            acts.extend(id.map(|tab| UiAct::TearOff { tab, dragged: true }));
+            return acts;
+        }
         if live && (over == Over::Elsewhere || (over == Over::Page && zone.is_none())) {
             return self.drag_cancel();
         }

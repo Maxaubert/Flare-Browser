@@ -54,6 +54,8 @@ pub fn later(
 ) {
     run(Box::new(move || {
         let Err(e) = save() else {
+            // The other windows hold copies of some settings.
+            let _ = slint::invoke_from_event_loop(|| with_app(Ctl::prefs_changed));
             return;
         };
         log::warn!("{what}: {e}");

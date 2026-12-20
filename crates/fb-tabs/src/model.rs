@@ -131,6 +131,20 @@ impl TabModel {
         id
     }
 
+    /// Takes in a tab that another window's model gave up ([`TabModel::close`]), at the end of its group; its id
+    /// stays. `front` puts it in front. False when the id is in the list already.
+    pub fn insert(&mut self, id: &str, pinned: bool, front: bool) -> bool {
+        if self.index_of(id).is_some() {
+            return false;
+        }
+        self.state = tabs::add_tab(&self.state, id, &Place::End, front);
+        if pinned {
+            self.state = tabs::set_pinned(&self.state, id, true);
+        }
+        self.after_change();
+        true
+    }
+
     /// Closes a tab. None when it is unknown. A pane of a split in front hands over to the pane used last (the
     /// split ends when one tab is left). Else closing the tab in front hands over to the tab used last before it
     /// (pick 9.4E-mru, as Firefox does); with none used before (a restore that has not settled), the right
@@ -538,6 +552,24 @@ impl TabModel {
 mod tests {
     use super::*;
     use crate::split::Side;
+
+    #[test]
+    fn a_tab_moves_to_another_model_with_its_id() {
+        let ids = Ids::default();
+        let mut a = TabModel::with_ids(ids.clone());
+        let mut b = TabModel::with_ids(ids);
+        let (one, two) = (a.open(&Place::End, true), a.open(&Place::End, true));
+        let three = b.open(&Place::End, true);
+        assert!(a.close(&two).is_some());
+        assert!(b.insert(&two, false, true));
+        assert!(!b.insert(&two, false, true));
+        assert_eq!(a.ids(), [one]);
+        assert_eq!(b.ids(), [three, two.clone()]);
+        assert_eq!(b.active(), Some(two.as_str()));
+        assert!(b.insert("p", true, false));
+        assert_eq!(b.ids()[0], "p");
+        assert_eq!(b.active(), Some(two.as_str()));
+    }
 
     fn three() -> (TabModel, [String; 3]) {
         let mut m = TabModel::new();

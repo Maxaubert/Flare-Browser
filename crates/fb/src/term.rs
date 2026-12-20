@@ -424,7 +424,9 @@ impl Shared {
     fn dirtied(&self) {
         if !self.dirty.swap(true, Ordering::SeqCst) {
             // No event loop in a unit test, or the window has gone: the timer looks anyway.
-            let _ = slint::invoke_from_event_loop(|| crate::with_app(crate::Ctl::term_wake));
+            let _ = slint::invoke_from_event_loop(|| {
+                crate::with_app(|c| c.each_window(crate::Ctl::term_wake))
+            });
         }
     }
 }
@@ -1014,6 +1016,14 @@ impl Panel {
             repaint: false,
             mouse_log: VecDeque::new(),
         }
+    }
+
+    /// The panel of the app's window `window` (the first is 1): each window's tabs are numbered apart, from the
+    /// first one on (the helper knows a terminal tab, and so its window, by its number).
+    pub fn for_window(scale: f32, e2e: bool, window: u32) -> Self {
+        let mut p = Self::new(scale, e2e);
+        p.next_id = u64::from(window.saturating_sub(1)) * crate::helper::TERM_IDS_PER_WINDOW + 1;
+        p
     }
 
     /// The program in the tab in front asked for mouse reports.
@@ -2309,6 +2319,12 @@ mod tests {
 
     /// Audit 2026-12-07, finding 11: with find open, the tab brought to the front (picked, or after a close) is
     /// searched for the query too; it used to say "No results" and mark nothing.
+    #[test]
+    fn each_window_numbers_its_terminal_tabs_apart_from_the_first() {
+        assert_eq!(Panel::for_window(1.0, true, 1).next_id, 1);
+        assert_eq!(Panel::for_window(1.0, true, 3).next_id, 2_000_001);
+    }
+
     #[test]
     fn find_follows_the_tab_in_front() {
         let mut p = Panel::new(1.0, true);

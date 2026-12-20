@@ -776,8 +776,11 @@ pub trait WebBackend {
     fn parent_moved(&mut self) {}
     /// Puts the view of `slot` in another of the app's windows (`parent`, its HWND). The page is not reloaded.
     /// The window it leaves must still exist: a view whose parent went first is dead. The move gives no focus
-    /// event, and the caller sets the new bounds. A slot with no view does nothing.
-    fn move_view(&mut self, slot: &Slot, parent: isize);
+    /// event, and the caller sets the new bounds. A slot with no view does nothing. False: the engine refused, and
+    /// the view stays where it was.
+    fn move_view(&mut self, slot: &Slot, parent: isize) -> bool;
+    /// The window (its HWND) the views opened from now on are made in.
+    fn set_parent(&mut self, _parent: isize) {}
     /// Takes a still of the page; answered by `WebEvent::Still` with the same token.
     fn capture_still(&mut self, tab: &str, token: u64);
     /// Gives the page the keyboard.

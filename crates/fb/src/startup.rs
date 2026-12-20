@@ -1,5 +1,7 @@
 //! The start of the app: the engine, the workers, the window, the timers and the run loop.
 
+use fb_tabs::restore::SavedWindow;
+
 use super::*;
 
 /// How long after the start the terminal's first tab starts in the background, when new tabs start a tool (PR 30).
@@ -92,6 +94,7 @@ pub(crate) fn run(
     }
     let t0 = Instant::now();
     CTL.with(|c| c.borrow_mut().take());
+    win_glue::let_go_all();
     drop(boot);
     drop(app);
     log::info!("the controller and the window let go in {:?}", t0.elapsed());
@@ -431,6 +434,7 @@ fn start(
     let session_end = watch_session_end(&store, &window_store, &db, &marker);
     tab_colour::remove_leftover(profile);
     let saved = store.load();
+    let others = saved.others.clone();
     let url = args.url.as_deref().and_then(args::given_url);
     // After a bad end the start waits on one blank tab and the card (an address given at the start skips it).
     let crash_ask = (url.is_none() && crash::should_ask(unclean, &saved))
@@ -458,87 +462,16 @@ fn start(
         saved.tabs.len(),
         shell.tabs().len()
     );
-    let rows = Rc::new(slint::VecModel::<TabRow>::default());
-    app.set_rows(slint::ModelRc::from(Rc::clone(&rows)));
-    let tab_ghosts = Rc::new(slint::VecModel::<GhostRow>::default());
-    app.set_tab_ghosts(slint::ModelRc::from(Rc::clone(&tab_ghosts)));
-    let download_model = Rc::new(slint::VecModel::<DownloadItem>::default());
-    app.set_download_rows(slint::ModelRc::from(Rc::clone(&download_model)));
-    let ext_model = Rc::new(slint::VecModel::<ExtRowItem>::default());
-    app.set_ext_rows(slint::ModelRc::from(Rc::clone(&ext_model)));
-    let ext_button_model = Rc::new(slint::VecModel::<ExtButtonItem>::default());
-    app.set_ext_buttons(slint::ModelRc::from(Rc::clone(&ext_button_model)));
-    let history_model = Rc::new(slint::VecModel::<HistRow>::default());
-    app.set_history_rows(slint::ModelRc::from(Rc::clone(&history_model)));
-    let bookmark_model = Rc::new(slint::VecModel::<BookmarkItem>::default());
-    app.set_bookmarks(slint::ModelRc::from(Rc::clone(&bookmark_model)));
     // Both settable keys are read first, together: the terminal's settings below see the quick message key.
-    let quick_keys = quick_key_glue::QuickKeyUi::new(profile);
+    let win = WinUi::new(app, hwnd, profile, e2e, Arc::clone(&window_store));
     let ctl = Rc::new(RefCell::new(Ctl {
-        win: WinUi {
-            app: app.as_weak(),
-            hwnd,
-            rows,
-            download_model,
-            ext_model,
-            ext_button_model,
-            history_model,
-            bookmark_model,
-            still: (0, None),
-            tip_want: None,
-            tip_timer: slint::Timer::default(),
-            tip_window: None,
-            click_guard: None,
-            glow_win: None,
-            glow_timer: slint::Timer::default(),
-            glow_failed: false,
-            glow_frames: 0,
-            owin: omni_window::OmniWin::new(),
-            dpop: downloads_popup::DlPop::new(),
-            cwin: crash_window::CrashWin::new(),
-            sw: switcher_glue::Switcher::new(),
-            menu_win: menu_window::MenuWin::default(),
-            quick: quick_glue::QuickUi::new(),
-            quick_keys,
-            card: card_glue::CardUi::new(),
-            qwin: quick_window::QuickWin::new(),
-            picker: quick_picker::Picker::new(profile, e2e),
-            qdot: quick_dot::DotUi::new(),
-            front: None,
-            window_store,
-            normal: NormalBounds::new(),
-            window_saved: None,
-            shown: Shown::default(),
-            bookmark_menu_at: (0.0, 0.0),
-            downloads_shown: None,
-            cover: None,
-            cover_timer: Rc::new(slint::Timer::default()),
-            cover_log: Vec::new(),
-            popup_frame: None,
-            shield_lists: String::new(),
-            term: term_glue::TermUi::new(profile),
-            backdrop: backdrop_glue::BackdropUi::new(profile),
-            newtab: newtab_glue::NewTabUi::new(profile, e2e),
-            setup_art: setup_glue::SetupArt::new(e2e),
-            window_look: window_look::WindowLookUi::new(profile),
-            toolbar: toolbar_glue::ToolbarUi::new(profile),
-            dock: foot_dock_glue::DockUi::new(profile),
-            ext_shown: None,
-            tab_motion: tab_motion::TabMotion::default(),
-            drag_ui: crate::drag_glue::DragUi::new(),
-            tab_ghosts,
-            tab_ins: Vec::new(),
-            tab_cache: HashMap::new(),
-            tab_timer: slint::Timer::default(),
-            tab_slide: None,
-            tab_slide_timer: slint::Timer::default(),
-            tab_slide_last: String::new(),
-            slide: side_slide::SideSlide::default(),
-            slide_t0: Instant::now(),
-            slide_timer: slint::Timer::default(),
-            slide_held: false,
-            slide_steps: SlideSteps::default(),
-        },
+        win,
+        args: args.clone(),
+        profile: profile.to_path_buf(),
+        opening: 0,
+        closing: std::collections::BTreeSet::new(),
+        syncing_all: false,
+        e2e_window: MAIN_WINDOW,
         win_id: MAIN_WINDOW,
         parked: BTreeMap::new(),
         shell,
@@ -578,9 +511,15 @@ fn start(
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
     quick_key_glue::install(hwnd);
+    ctl.borrow_mut().shell.set_window_handle(hwnd);
     // Its updates go through the controller, so the thread starts once the controller is there.
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
     ctl.borrow_mut().save_mapped_theme();
+    // The other windows of the last run come back, unless the restore card asks first. Before the first sync:
+    // nothing is saved until they are all there.
+    if !ctl.borrow().crash_pending() {
+        ctl.borrow_mut().restore_windows(&others);
+    }
     ctl.borrow_mut().sync();
     ctl.borrow().sync_custom_page(true);
 
@@ -589,7 +528,7 @@ fn start(
     slint::Timer::single_shot(PRESTART_AFTER, || {
         with_win(MAIN_WINDOW, Ctl::prestart_terminal)
     });
-    let timers = start_timers(app, e2e);
+    let timers = start_timers(e2e);
     let server = serve_hand_off(instance);
     Ok(Live {
         _timers: timers,
@@ -601,7 +540,7 @@ fn start(
 /// The window's mode for this run: parked and unfocusable under `--e2e`, parked but taking the keys under
 /// `--e2e-focus` on a hidden desktop, or the normal window (resize edges, dark frame). Its app id is set in all
 /// three. True when the window takes the keys for real.
-fn set_window_mode(hwnd: isize, args: &Args) -> bool {
+pub(crate) fn set_window_mode(hwnd: isize, args: &Args) -> bool {
     let e2e = args.e2e;
     // `--e2e-focus` (PR 16): the window takes the keys as in a normal run, but only on a desktop the person does
     // not see (the e2e's hidden desktop, told by its name). Anywhere else (the person's desktop, a locked screen) the
@@ -687,30 +626,16 @@ fn serve_hand_off(
 
 /// The window's timers, held for the run: the window's place (four times a second), the fast tick (`Shell::tick`,
 /// popup focus, the end of a Ctrl+Tab walk) and, under `--e2e`, the hook's quit, script and command watch.
-fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
+fn start_timers(e2e: bool) -> Vec<slint::Timer> {
     let mut timers = Vec::new();
     // The window's place on the screen, looked at four times a second: a move tells the engine, so the
     // popups it draws itself (a select's list) open at the right place. Its size and mode are saved then too.
     let moved = slint::Timer::default();
     {
-        let weak = app.as_weak();
-        let last = RefCell::new(app.window().position());
         moved.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
-            move || {
-                let Some(app) = weak.upgrade() else { return };
-                let now = app.window().position();
-                if *last.borrow() != now {
-                    *last.borrow_mut() = now;
-                    // A moved window closes its popup: the frame goes at once with it.
-                    with_app(|c| {
-                        c.shell.parent_moved();
-                        c.sync();
-                    });
-                }
-                with_app(Ctl::observe_window);
-            },
+            || with_app(Ctl::windows_moved),
         );
     }
     timers.push(moved);
@@ -730,42 +655,17 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
             with_app(move |c| {
                 // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
                 c.helper_tick();
-                // The corner card: its place, its time, a click on the page.
-                c.card_tick();
-                // The quick bar's window, made ahead.
-                c.quick_win_tick();
-                c.omni_window_tick();
-                c.dl_popup_tick();
-                c.crash_win_tick();
-                c.switcher_tick();
-                c.dock_drag_tick();
-                c.menu_window_tick();
-                c.quick_dot_tick();
-                c.stamp_bar();
-                c.ntp_tick();
-                if c.shell.tick(Instant::now()) {
-                    c.sync();
-                } else if let Some(app) = c.win.app.upgrade() {
-                    // The click guard follows the phase, and the page area as the window moves.
-                    c.sync_click_guard(&app);
-                }
-                // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
-                if c.shell.take_popup_focus() {
-                    c.apply(vec![UiAct::FocusPopup]);
-                }
-                // The tooltip's window does not follow the main window: a move the window's events did not tell
-                // (PR 23) ends it too. So does another app in front: while the page holds the keys, the window's
-                // own `Focused(false)` came long before, so an Alt+Tab tells it nothing.
-                if c.win.tip_window.as_ref().is_some_and(|t| {
-                    t.owner_moved(c.win.hwnd)
-                        || !tip_window::may_show(e2e, c.win.hwnd, tip_window::foreground_root())
-                }) {
-                    c.hide_tip();
-                }
-                if !e2e && c.shell.walking() && !ctrl_held() {
-                    c.shell.ctrl_released();
-                    c.sync();
-                }
+                c.each_window(Ctl::window_ticks);
+                let changed = c.shell.tick(Instant::now());
+                c.each_window(move |c| {
+                    if changed {
+                        c.sync();
+                    } else if let Some(app) = c.win.app.upgrade() {
+                        // The click guard follows the phase, and the page area as the window moves.
+                        c.sync_click_guard(&app);
+                    }
+                });
+                c.each_window(move |c| c.window_after_tick(e2e));
             })
         },
     );
@@ -778,6 +678,7 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
             Duration::from_millis(50),
             || {
                 with_app(|c| {
+                    c.select_e2e_window();
                     if c.hook.as_ref().is_some_and(e2e::Hook::quit_asked) {
                         log::info!("e2e: quit asked");
                         c.shut_down();
@@ -801,4 +702,91 @@ fn start_timers(app: &AppWindow, e2e: bool) -> Vec<slint::Timer> {
         timers.push(quit_watch);
     }
     timers
+}
+
+impl Ctl {
+    /// What the fast tick does for each window.
+    fn window_ticks(&mut self) {
+        // The corner card: its place, its time, a click on the page.
+        self.card_tick();
+        // The quick bar's window, made ahead.
+        self.quick_win_tick();
+        self.omni_window_tick();
+        self.dl_popup_tick();
+        // The restore card is the first window's.
+        if self.win_id == MAIN_WINDOW {
+            self.crash_win_tick();
+        }
+        self.switcher_tick();
+        self.dock_drag_tick();
+        self.menu_window_tick();
+        self.quick_dot_tick();
+        self.stamp_bar();
+        self.ntp_tick();
+    }
+
+    fn window_after_tick(&mut self, e2e: bool) {
+        // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
+        if self.shell.take_popup_focus() {
+            self.apply(vec![UiAct::FocusPopup]);
+        }
+        // The tooltip's window does not follow the main window: a move the window's events did not tell
+        // (PR 23) ends it too. So does another app in front: while the page holds the keys, the window's
+        // own `Focused(false)` came long before, so an Alt+Tab tells it nothing.
+        if self.win.tip_window.as_ref().is_some_and(|t| {
+            t.owner_moved(self.win.hwnd)
+                || !tip_window::may_show(e2e, self.win.hwnd, tip_window::foreground_root())
+        }) {
+            self.hide_tip();
+        }
+        if !e2e && self.shell.walking() && !ctrl_held() {
+            self.shell.ctrl_released();
+            self.sync();
+        }
+    }
+
+    /// A window that moved tells the engine (the popups it draws itself open at the right place); every window's
+    /// size and mode are looked at.
+    fn windows_moved(&mut self) {
+        self.each_window(|c| {
+            let Some(app) = c.win.app.upgrade() else {
+                return;
+            };
+            let now = app.window().position();
+            if c.win.moved_to.replace(now).is_some_and(|last| last != now) {
+                // A moved window closes its popup: the frame goes at once with it.
+                c.shell.parent_moved();
+                c.sync();
+            }
+            c.observe_window();
+        });
+    }
+
+    /// The last run's windows beside the front one come back, one each.
+    pub(crate) fn restore_windows(&mut self, others: &[SavedWindow]) {
+        for saved in others {
+            let Some(id) = self.shell.new_window() else {
+                break;
+            };
+            let saved = saved.clone();
+            let place = saved.place;
+            self.open_window(
+                id,
+                place,
+                Box::new(move |c, id| {
+                    let Some(app) = c.win.app.upgrade() else {
+                        return;
+                    };
+                    c.shell.restore_window(&saved, page_rect(&app));
+                    if c.shell.tabs().is_empty() {
+                        c.close_window_now(id);
+                        return;
+                    }
+                    c.sync();
+                    // The window used last last time stays in front.
+                    c.front_window(MAIN_WINDOW);
+                }),
+            );
+        }
+    }
 }

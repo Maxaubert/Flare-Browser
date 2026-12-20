@@ -1228,7 +1228,14 @@ impl Ctl {
                     let result = picked.map(|p| ntp_page::import_media(&p, kind, &profile));
                     // The event loop may be gone (a quit): then nobody is waiting for the answer.
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_app(move |c| c.ntp_picked(&tab, id, result));
+                        with_app(move |c| {
+                            // The dialog's page may be in another window than the one used last.
+                            if let Some(win) = c.shell.window_of(&tab)
+                                && c.select(win)
+                            {
+                                c.ntp_picked(&tab, id, result);
+                            }
+                        });
                     });
                 }
             });

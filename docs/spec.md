@@ -252,11 +252,26 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   (the one used before it, when the front tab itself is dragged) shows with a preview of the new pane: the nearest of
   the four sides of the pane under the pointer, or in a split's outer 8 % (at least 24 px) an edge of the whole layout;
   past the limits "Replace". A release splits there. A pill with the icon and title follows the pointer. A release over
-  the top row, find bar, docked terminal or outside the window, Escape or a right click changes nothing. A pinned tab
+  the top row, find bar or docked terminal, Escape or a right click changes nothing (outside the window: below). A pinned tab
   stays pinned and a copy goes in; with one tab only, a new tab takes the other side.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
 - Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.
+
+Windows (tab drag step 4):
+- A tab let go outside the window, or "Move to new window" in the tab menu, gets a window of its own. Outside the
+  window the drag's chip is a small window picture. The only tab of a window takes its window along (a drag moves it).
+  The page moves as it is (`put_ParentWindow`), it is not loaded again. No window is destroyed before its views left
+  or closed.
+- Each window has its own tabs, sidebar, address bar, terminal, menus and popups. Settings, pins, the foot dock, the
+  theme, history, bookmarks, downloads, extensions and ad blocking are the app's and show in every window.
+- A window's close, or closing its last tab, closes that window only; its tabs join the closed tabs. The last
+  window's close quits. Closes asked for within 150 ms that cover every window are a quit, so all are kept.
+- A second launch opens its address in the window used last.
+- `session.json` version 2 keeps every window (`windows`, each with its tabs and place; the top level repeats the
+  window used last for an older build). A file of another version is copied to `session.json.v<N>` before the first
+  write; if the copy cannot be made, nothing is written. Nothing is saved while the windows of a restore are still
+  being made.
 
 ## 8. Downloads and find
 

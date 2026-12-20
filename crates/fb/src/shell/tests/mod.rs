@@ -19,6 +19,7 @@ mod shield;
 mod sleep;
 mod split;
 mod switch;
+mod windows;
 
 type Seen = Arc<Mutex<Vec<WebEvent>>>;
 
@@ -430,7 +431,8 @@ fn a_menu_row_closes_the_menu_then_acts() {
     assert_eq!(s.menu_pick(MenuItem::NewTab), vec![UiAct::FocusAddress]);
     assert_eq!(s.tabs().len(), 3);
     assert_eq!(MenuItem::of_index(3), Some(MenuItem::Close));
-    assert_eq!(MenuItem::of_index(9), None);
+    assert_eq!(MenuItem::of_index(9), Some(MenuItem::NewWindow));
+    assert_eq!(MenuItem::of_index(10), None);
 }
 
 // ---- site permissions (look pick 16A) ----

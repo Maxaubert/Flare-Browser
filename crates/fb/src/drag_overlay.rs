@@ -475,6 +475,63 @@ pub fn chip_art(title: &str, icon: Option<&Rgba>, look: &Look, scale: f32) -> Ar
     art
 }
 
+/// The chip outside the window (the user's pick 2A): a small window with the tab's icon and title in its title
+/// bar.
+pub fn window_art(title: &str, icon: Option<&Rgba>, look: &Look, scale: f32) -> Art {
+    let px = |v: f32| (v * scale).round() as i32;
+    let (w, h, bar) = (px(190.0), px(122.0), px(28.0));
+    let m = chip_margin(scale);
+    let mut art = Art::clear(w + 2 * m, h + 2 * m);
+    Panel {
+        at: (m as f32, m as f32, w as f32, h as f32),
+        radius: 8.0 * scale,
+        fill: (look.panel, 1.0),
+        line: (scale.max(1.0), look.ink, 0.25),
+        shadow: (
+            6.0 * scale,
+            14.0 * scale,
+            if look.linear { 0.3 } else { 0.5 },
+        ),
+    }
+    .draw(&mut art);
+    // The sidebar strip and the page of the window to be.
+    for (x, y, bw, bh, a) in [
+        (8.0, 36.0, 40.0, 78.0, 0.08),
+        (54.0, 36.0, 128.0, 78.0, 0.14),
+    ] {
+        Panel {
+            at: (
+                (m + px(x)) as f32,
+                (m + px(y)) as f32,
+                px(bw) as f32,
+                px(bh) as f32,
+            ),
+            radius: 4.0 * scale,
+            fill: (look.ink, a),
+            line: (0.0, look.ink, 0.0),
+            shadow: (0.0, 0.0, 0.0),
+        }
+        .draw(&mut art);
+    }
+    draw_lines(
+        &mut art,
+        &[Line {
+            text: title,
+            size: 12.0 * scale,
+            bold: false,
+            ink: look.ink,
+            at: (m + px(32.0), m, w - px(40.0), bar),
+            centred: false,
+        }],
+    );
+    art.paste(
+        &icon_art(icon, title, px(16.0), look),
+        m + px(8.0),
+        m + (bar - px(16.0)) / 2,
+    );
+    art
+}
+
 /// One layered window of ours: made hidden at its first picture.
 pub struct Overlay {
     class: &'static [u16],

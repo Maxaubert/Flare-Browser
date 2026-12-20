@@ -131,6 +131,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `joined` and `panes`, never a second geometry), `shell/split.rs`, `shell/drag.rs`, `drag_glue.rs` (the 16 ms timer
   reads the real mouse, never under `--e2e`; e2e `drag-start`, `drag-to`, `drag-drop`), `drag_overlay.rs` (preview and
   chip, layered click-through windows). e2e `split-*`, `drag-*`.
+- Several windows (tab drag step 4): one `Shell` and `Ctl`; per window `WinState` (`shell/win.rs`) and `WinUi`
+  (`win_ui.rs`), the selected one acts. `with_app` selects the window used last, `with_win` a given one; a loop over
+  windows uses `each_window`/`Shell::windows` and selects back. Making and closing: `win_glue.rs`; moving a tab:
+  `shell/windows.rs` (views leave a window before it goes). A new setting kept in `WinUi` must be re-read in
+  `Ctl::prefs_changed`. e2e `focus-window`, `window-*`.
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan: `docs/arch-split-plan.md` (`main.rs` and `shell/` done; `url.rs`

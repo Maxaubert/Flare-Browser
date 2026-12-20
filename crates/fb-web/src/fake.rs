@@ -114,6 +114,12 @@ pub struct FakeState {
     pub views: BTreeMap<Slot, FakeView>,
     /// The window each moved view sits in (`move_view`); a view not here is in the window it was made in.
     pub parents: BTreeMap<Slot, isize>,
+    /// The window new views are made in (`set_parent`; 0: not said).
+    pub window: isize,
+    /// Views whose window was destroyed while they were still in it ([`FakeWeb::destroy_window`]).
+    pub dead: std::collections::BTreeSet<Slot>,
+    /// `move_view` answers false, as an engine that refuses.
+    pub refuse_moves: bool,
     /// When set, `open` answers `Failed` instead of making a view.
     pub fail: Option<(String, bool)>,
     /// When set, a still answers with this PNG (else None: it could not be taken).
@@ -232,6 +238,11 @@ impl WebBackend for FakeWeb {
             return;
         }
         let page_corners = s.page_corners;
+        s.dead.remove(slot);
+        if s.window != 0 {
+            let window = s.window;
+            s.parents.insert(slot.clone(), window);
+        }
         s.views.insert(
             slot.clone(),
             FakeView {
@@ -283,12 +294,20 @@ impl WebBackend for FakeWeb {
         self.state.borrow_mut().calls.push(Call::ParentMoved);
     }
 
-    fn move_view(&mut self, slot: &Slot, parent: isize) {
+    fn set_parent(&mut self, parent: isize) {
+        self.state.borrow_mut().window = parent;
+    }
+
+    fn move_view(&mut self, slot: &Slot, parent: isize) -> bool {
         let mut s = self.state.borrow_mut();
         s.calls.push(Call::MoveView(slot.clone(), parent));
         if s.views.contains_key(slot) {
+            if s.refuse_moves || s.dead.contains(slot) {
+                return false;
+            }
             s.parents.insert(slot.clone(), parent);
         }
+        true
     }
 
     fn set_view_visible(&mut self, slot: &Slot, visible: bool) {
@@ -376,6 +395,8 @@ impl WebBackend for FakeWeb {
         let mut s = self.state.borrow_mut();
         s.calls.push(close_call(slot));
         s.views.remove(slot);
+        s.parents.remove(slot);
+        s.dead.remove(slot);
     }
 
     fn close_all(&mut self) {
@@ -626,6 +647,20 @@ impl WebBackend for FakeWeb {
             memory_low: slot.is_page() && v.background,
             ..ControllerProbe::default()
         })
+    }
+}
+
+impl FakeWeb {
+    /// The app destroyed the window `window`: a view still in it is dead, as the engine's is.
+    pub fn destroy_window(&self, window: isize) {
+        let mut s = self.state.borrow_mut();
+        let dead: Vec<Slot> = s
+            .parents
+            .iter()
+            .filter(|(_, w)| **w == window)
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        s.dead.extend(dead);
     }
 }
 

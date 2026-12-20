@@ -58,6 +58,7 @@ pub fn restorable_tabs(saved: &Session) -> usize {
     saved
         .tabs
         .iter()
+        .chain(saved.others.iter().flat_map(|w| &w.tabs))
         .filter(|t| {
             crate::shell::AppPage::from_saved(&t.url).is_some()
                 || crate::shell::restorable(&t.url).is_some()
