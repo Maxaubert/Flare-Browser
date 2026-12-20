@@ -422,6 +422,11 @@ impl Library {
                 if self.tiles_token == Some(token) {
                     self.tiles_token = None;
                 }
+                // Which sites are left is unknown after a delete: fail closed, no saved icon stays for history's sake.
+                if self.remaining_token == Some(token) {
+                    self.remaining_token = None;
+                    self.remaining = Some(BTreeSet::new());
+                }
                 if self.shop_token == Some(token) {
                     self.shop_token = None;
                     self.shop_loaded = true;
@@ -673,7 +678,9 @@ impl Library {
         }
         self.write(vec![Write::ClearHistory]);
         self.refresh_history();
-        self.ask_remaining();
+        // Nothing is left to ask about: the icons go now, without waiting for the store.
+        self.remaining_token = None;
+        self.remaining = Some(BTreeSet::new());
     }
 
     /// The address of the history page's row at `index`.
@@ -1478,6 +1485,19 @@ mod tests {
                 ..row
             }))]
         );
+    }
+
+    #[test]
+    fn after_a_delete_saved_icons_go_even_when_the_store_cannot_say_what_is_left() {
+        let mut l = Library::default();
+        l.delete_range(0, 1);
+        let (token, _) = last_read(&mut l);
+        assert!(l.take_remaining().is_none(), "the answer is not in yet");
+        assert!(l.on_answer(token, Answer::Failed("disk full".into())));
+        assert_eq!(l.take_remaining(), Some(Default::default()));
+        // All of it cleared: nothing to wait for.
+        l.clear_history();
+        assert_eq!(l.take_remaining(), Some(Default::default()));
     }
 
     /// Audit 2026-12-07, finding 17: a store that cannot open answers every read with `Failed`. The history page is

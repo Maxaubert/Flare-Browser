@@ -950,10 +950,12 @@ fn a_delete_from_the_history_asks_which_sites_are_left() {
     pick_row(&mut s, "t2", MenuItem::Pin);
     let pinned = crate::page_look::host_of(&s.page_of("t2").unwrap().url);
     assert!(s.kept_hosts().contains(&pinned));
-    for delete in [
-        |s: &mut Shell| s.history_clear(),
-        |s: &mut Shell| s.history_delete_last(60),
-    ] {
+    // All of it cleared: nothing is left to ask about, the icons go at once.
+    drain(&mut s, &seen);
+    s.history_clear();
+    assert_eq!(s.take_remaining(), Some(Default::default()));
+    {
+        let delete = |s: &mut Shell| s.history_delete_last(60);
         drain(&mut s, &seen);
         s.take_store_ops();
         delete(&mut s);
