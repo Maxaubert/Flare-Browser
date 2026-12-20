@@ -75,6 +75,12 @@ impl TabModel {
         self.walk.is_some()
     }
 
+    /// The Ctrl walk as the switcher shows it: the used list as it was at the first press (most recent first) and
+    /// the place the walk is at (the tab it landed on). None outside a walk.
+    pub fn walk_view(&self) -> Option<(&[String], usize)> {
+        self.walk.as_ref().map(|w| (w.list.as_slice(), w.at))
+    }
+
     /// Opens a tab at `place`; `front` puts it in front. The answer is its id.
     pub fn open(&mut self, place: &Place, front: bool) -> String {
         let id = self.new_id();
@@ -83,11 +89,24 @@ impl TabModel {
         id
     }
 
-    /// Closes a tab. None when it is unknown.
+    /// Closes a tab. None when it is unknown. Closing the tab in front hands over to the tab used last before it
+    /// (pick 9.4E-mru, as Firefox does); with none used before (a restore that has not settled), the right
+    /// neighbour, else the left (`tabs::close_tab`).
     pub fn close(&mut self, id: &str) -> Option<Closed> {
         self.index_of(id)?;
         let before = self.state.active_id.clone();
+        let used_last = (before.as_deref() == Some(id))
+            .then(|| {
+                self.mru
+                    .iter()
+                    .find(|t| t.as_str() != id && self.index_of(t).is_some())
+                    .cloned()
+            })
+            .flatten();
         self.state = tabs::close_tab(&self.state, id);
+        if let Some(next) = used_last {
+            self.state = tabs::pick_tab(&self.state, &next);
+        }
         self.after_change();
         Some(Closed {
             front: self.state.active_id.clone(),
@@ -242,6 +261,24 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_front_tab_returns_to_the_tab_used_last() {
+        let (mut m, [a, b, c]) = three();
+        // Used: c, b, a. Go to a, then to c: closing c returns to a, not to c's neighbour b.
+        m.pick(&a);
+        m.pick(&c);
+        let closed = m.close(&c).unwrap();
+        assert_eq!(closed.front.as_deref(), Some(a.as_str()));
+        assert!(closed.front_changed);
+        // A tab behind the front one closes: the front stays.
+        let (mut m, [a, b2, _]) = three();
+        m.pick(&a);
+        let other = m.close(&b2).unwrap();
+        assert!(!other.front_changed);
+        assert_eq!(m.active(), Some(a.as_str()));
+        let _ = b;
+    }
+
+    #[test]
     fn ctrl_tab_walks_the_used_list_and_the_release_commits() {
         let (mut m, [a, b, c]) = three();
         // Used: c, b, a. One press goes to b; holding on goes to a.
@@ -262,6 +299,22 @@ mod tests {
         // Shift walks the other way, from the oldest.
         m.step(-1);
         assert_eq!(m.active(), Some(b.as_str()));
+    }
+
+    #[test]
+    fn the_walk_view_names_the_list_and_the_place() {
+        let (mut m, [a, b, c]) = three();
+        assert_eq!(m.walk_view(), None);
+        m.step(1);
+        let (list, at) = m.walk_view().unwrap();
+        assert_eq!(list, [c.as_str(), b.as_str(), a.as_str()]);
+        assert_eq!(at, 1);
+        m.step(1);
+        assert_eq!(m.walk_view().unwrap().1, 2);
+        m.step(-1);
+        assert_eq!(m.walk_view().unwrap().1, 1);
+        m.commit_walk();
+        assert_eq!(m.walk_view(), None);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::foot_dock::Item;
 use crate::toolbar::{self, MenuAct, Tool};
 use crate::{AppWindow, Ctl, ToolbarItem, set_rows, with_ctl};
 
@@ -49,6 +50,9 @@ impl Ctl {
             0 => Some(Tool::Downloads),
             1 => Some(Tool::Terminal),
             2 => Some(Tool::Settings),
+            3 => Some(Tool::Bar(Item::History)),
+            4 => Some(Tool::Bar(Item::Shield)),
+            5 => Some(Tool::Bar(Item::Extensions)),
             i if i >= 100 => usize::try_from(i - 100)
                 .ok()
                 .and_then(|i| self.shell.ext_button_tool(i)),
@@ -61,18 +65,27 @@ impl Ctl {
         self.sync();
     }
 
+    /// Opens `tool`'s menu with its top left at `at` (the foot dock's menus stand above or beside the dock).
+    pub(crate) fn open_menu_at(&mut self, tool: Tool, at: (f32, f32)) {
+        self.hide_tip();
+        self.toolbar.menu_at = at;
+        self.shell.open_tool_menu(tool);
+        self.sync();
+    }
+
     /// A row of the toolbar's menu.
     pub(crate) fn tool_menu_picked(&mut self, item: usize) {
         match self.shell.tool_menu_pick(item) {
             Some((tool, MenuAct::Unpin)) => self.set_tool_pinned(&tool, false),
             Some((_, MenuAct::ToolbarSettings)) => {
-                self.settings_section(4);
+                self.settings_section(crate::settings_nav::LAYOUT);
                 return;
             }
             Some((_, MenuAct::Manage)) => {
-                self.settings_section(2);
+                self.settings_section(crate::settings_nav::EXTENSIONS);
                 return;
             }
+            Some((tool, act)) => self.dock_act(&tool, act),
             None => {}
         }
         self.sync();
@@ -129,8 +142,8 @@ impl Ctl {
 
     /// The toolbar in the window: the buttons pinned, the menu, the Toolbar section's rows.
     pub(crate) fn show_toolbar(&mut self, app: &AppWindow) {
-        app.set_show_downloads(self.toolbar.pins.downloads);
-        app.set_show_terminal(self.toolbar.pins.terminal);
+        // The tools the foot dock holds are not here, and the ones it lacks are (every tool in exactly one place).
+        self.show_foot_dock(app);
         let menu: Vec<slint::SharedString> = self
             .shell
             .tool_menu()
@@ -141,7 +154,10 @@ impl Ctl {
                     .collect()
             })
             .unwrap_or_default();
-        if menu != self.toolbar.menu_shown {
+        if menu != self.toolbar.menu_shown
+            || (app.get_tool_menu_x(), app.get_tool_menu_y()) != self.toolbar.menu_at
+                && !menu.is_empty()
+        {
             app.set_tool_menu_x(self.toolbar.menu_at.0);
             app.set_tool_menu_y(self.toolbar.menu_at.1);
             app.set_tool_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
@@ -159,7 +175,7 @@ impl Ctl {
                     Tool::Ext(_) => 0,
                     Tool::Downloads => 1,
                     Tool::Terminal => 2,
-                    Tool::Settings => 3,
+                    _ => 3,
                 };
                 ToolbarItem {
                     title: r.title.as_str().into(),

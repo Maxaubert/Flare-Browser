@@ -1,0 +1,214 @@
+// Site permissions (look pick 16A): the drawer that slides out from the sidebar's edge and pushes the page over, with the
+// three answers, and the chip at the sidebar's foot that says what the page was allowed or denied. The motion is 150 ms
+// at most (`Motion.d`), a width, so the page's view follows each step.
+import { Theme, Px, Motion } from "theme.slint";
+import { SiteMark } from "page.slint";
+
+// One answer of the drawer: a full-width row; the accent on hover (red for Block).
+component AnswerButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> block: false;
+    callback clicked();
+    height: 28px;
+    border-radius: Theme.radius-row;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    background: ta.has-hover ? (root.block ? Theme.close-flat : Theme.accent) : Theme.hover-hi;
+    animate background { duration: Motion.d(90ms); }
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        color: ta.has-hover ? (root.block ? Theme.on-strong : Theme.on-accent) : Theme.text;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PermissionDrawer inherits Rectangle {
+    in property <bool> open;
+    in property <string> site;
+    in property <string> letter;
+    in property <string> text;
+    in property <int> more;
+    // 0 Allow once, 1 Allow always, 2 Block.
+    callback choose(int);
+    // The room above the first line (the window's top row, when it sits over the sidebar).
+    in property <length> top-pad: 40px;
+    // The open width; the page is pushed over by as much.
+    out property <length> open-w: 208px;
+    // The Inset look draws the page as a rounded card; the drawer then is a rounded card of the same ground and corners
+    // (look W3), with the window's own ground showing round it, so it has no hard edge and no seam at the sidebar's edge.
+    in property <bool> card: false;
+    width: root.open ? Px.snap(root.open-w) : 0px;
+    animate width { duration: Motion.d(150ms); easing: ease-out; }
+    clip: true;
+    background: root.card ? transparent : Theme.side;
+    // The card's ground and rounded corners (the page card's: Theme.ground, 8 px), a 6 px gap to the page and its foot.
+    if root.card: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: max(0px, parent.width - 6px);
+        height: max(0px, parent.height - 6px);
+        border-radius: 8px;
+        background: Theme.ground;
+        border-width: Px.hair();
+        border-color: Theme.divider;
+    }
+    // The edge toward the page (the mockup's inset line): only when the page is flush.
+    if !root.card: Rectangle {
+        x: parent.width - Px.hair();
+        width: Px.hair();
+        background: Theme.divider;
+    }
+    VerticalLayout {
+        x: 0px;
+        width: root.open-w;
+        padding: 14px;
+        padding-top: root.top-pad;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            SiteMark {
+                size: 24px;
+                letter: root.letter;
+                y: 0px;
+            }
+            Text {
+                text: root.site;
+                font-family: Theme.font-ui;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.text;
+            font-family: Theme.font-ui;
+            font-size: 12.5px;
+            color: Theme.text-soft;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.more > 0 ? "Pick one. " + root.more + " more waiting." : "Pick one.";
+            font-family: Theme.font-ui;
+            font-size: 11.5px;
+            color: Theme.dim;
+        }
+        AnswerButton {
+            label: "Allow once";
+            clicked => { root.choose(0); }
+        }
+        AnswerButton {
+            label: "Allow always";
+            clicked => { root.choose(1); }
+        }
+        AnswerButton {
+            label: "Block";
+            block: true;
+            clicked => { root.choose(2); }
+        }
+    }
+}
+
+// The chip at the sidebar's foot: a dot (red while the camera or microphone is on, green allowed, grey blocked), what it
+// is, and Stop while it is on. Collapsed (the rail) it is the dot alone.
+export component PermissionChip inherits Rectangle {
+    in property <string> text;
+    // 0 in use, 1 allowed, 2 blocked.
+    in property <int> tone;
+    in property <bool> stop;
+    // The device is open now (Windows says so): a ring around the dot steps at 2 fps; none under reduced motion.
+    in property <bool> in-use;
+    property <bool> ring-wide;
+    in property <bool> collapsed;
+    callback stop-clicked();
+    callback tip(string, length, length, length, length);
+    height: root.text != "" ? 34px : 0px;
+    visible: root.text != "";
+    property <color> dot: root.tone == 0 ? #ff5a4f : root.tone == 1 ? Theme.ok : Theme.dim2;
+    Timer {
+        interval: 500ms;
+        running: root.in-use && !Motion.reduce;
+        triggered => { root.ring-wide = !root.ring-wide; }
+    }
+    card := Rectangle {
+        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
+        y: 2px;
+        width: root.collapsed ? 32px : parent.width - 12px;
+        height: 30px;
+        border-radius: Theme.radius-row;
+        background: Theme.hover-hi;
+        Rectangle {
+            x: root.collapsed ? (parent.width - 8px) / 2 : 10px;
+            y: (parent.height - 8px) / 2;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: root.dot;
+        }
+        // The ring: two sizes, swapped every 500 ms (a step, not a tween); a still ring under reduced motion.
+        if root.in-use: Rectangle {
+            property <length> size: (root.ring-wide && !Motion.reduce) ? 16px : 12px;
+            x: root.collapsed ? (parent.width - self.size) / 2 : 12px - self.size / 2 + 2px;
+            y: (parent.height - self.size) / 2;
+            width: self.size;
+            height: self.size;
+            border-radius: self.size / 2;
+            border-width: 1.5px;
+            border-color: root.dot;
+        }
+        if !root.collapsed: Text {
+            x: 26px;
+            width: max(0px, parent.width - 26px - (root.stop ? 52px : 8px));
+            height: parent.height;
+            text: root.text;
+            font-family: Theme.font-ui;
+            font-size: 12px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        ta := TouchArea {
+            changed has-hover => {
+                if (root.collapsed && self.has-hover) {
+                    root.tip(root.text, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+                } else if (!self.has-hover) {
+                    root.tip("", 0px, 0px, 0px, 0px);
+                }
+            }
+        }
+        if !root.collapsed && root.stop: Rectangle {
+            x: parent.width - 48px;
+            y: 4px;
+            width: 42px;
+            height: 22px;
+            border-radius: 5px;
+            background: stop-ta.has-hover ? Theme.close-flat : Theme.hover-hi;
+            animate background { duration: Motion.d(90ms); }
+            accessible-role: button;
+            accessible-label: "Stop";
+            accessible-action-default => { root.stop-clicked(); }
+            Text {
+                text: "Stop";
+                font-family: Theme.font-ui;
+                font-size: 11.5px;
+                color: stop-ta.has-hover ? Theme.on-strong : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            stop-ta := TouchArea {
+                clicked => { root.stop-clicked(); }
+            }
+        }
+    }
+}

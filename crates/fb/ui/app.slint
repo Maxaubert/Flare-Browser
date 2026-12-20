@@ -3,10 +3,10 @@
 // over the page area in device pixels (spec section 3); Slint draws nothing there but the ground, or the
 // page's still while a menu or another overlay is open (a tooltip shows in a window of its own, PR 23). The title bar's window buttons and move area are copied
 // from Flare's `app.slint`.
-import { Theme, Px } from "theme.slint";
-import { Sidebar, TabRow, BookmarkItem } from "sidebar.slint";
-import { WebBar, ToolRow, ExtButtonItem } from "bar.slint";
-import { TabMenu, ListMenu } from "menus.slint";
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile } from "sidebar.slint";
+import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton } from "bar.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
@@ -14,18 +14,27 @@ import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
 import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settings.slint";
+import { SetupPage } from "setup.slint";
 import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { FaceLook } from "faces.slint";
+import { PermissionDrawer } from "permission.slint";
+import { NewTabPage, NewTile, NewThumb } from "newtab.slint";
 
-export { TabRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
+export { TabRow, GhostRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { OmniWindow } from "omni.slint";
+export { PopupMenu } from "menus.slint";
 export { DownloadsPopup } from "downloads_popup.slint";
+export { CrashWindow, CrashDot } from "crash_card.slint";
+export { TabSwitcher, SwitchItem } from "switcher.slint";
 export { CardWindow, CardRow, CardCell, CardOption, CardBlock } from "card.slint";
 export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
+export { SettingsFind, SettingsSections } from "settings.slint";
+export { Appear, ThemeSwatch, DockStyleSwatch } from "appearance.slint";
+export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
 // Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
 // 2026-12-06, findings 20, 31, 32, 40, 41, 42 and 47 to 50).
@@ -120,30 +129,38 @@ export struct LayoutFacts {
     suggest-w: length,
 }
 
-// One window button: an icon drawn as a path, a hover fill, red for Close.
+// One window button: an icon drawn as a path, a hover fill, red for Close. `flat` (pick 15.1A, Windows 11's): the
+// button is the row's full height, 46 px wide and square, Close's red a solid fill under a white glyph.
 component TitleButton inherits Rectangle {
     in property <string> commands;
     in property <length> icon-size: 12px;
     in property <float> stroke-units: 1.8;
     in property <bool> danger: false;
+    in property <bool> flat: false;
+    in property <length> flat-h: 36px;
     in property <string> label;
     callback clicked();
-    width: 34px;
-    height: 28px;
-    border-radius: Theme.radius-button;
-    background: ta.has-hover ? (root.danger ? Theme.close-hover : Theme.hover-hi) : transparent;
+    width: root.flat ? 46px : 34px;
+    height: root.flat ? root.flat-h : 28px;
+    border-radius: root.flat ? 0px : Theme.radius-button;
+    background: ta.has-hover
+        ? (root.danger ? (root.flat ? (ta.pressed ? Theme.close-flat.with-alpha(0.82) : Theme.close-flat) : Theme.close-hover)
+            : (ta.pressed && root.flat ? Theme.wash-2e : Theme.hover-hi))
+        : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
     // Slint fits the path into its box LESS the stroke, so the box is the icon grown by one stroke.
     Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
         width: root.icon-size + self.stroke-width;
         height: root.icon-size + self.stroke-width;
         viewbox-width: 24;
         viewbox-height: 24;
         commands: root.commands;
         fill: transparent;
-        stroke: ta.has-hover ? (root.danger ? #ffffff : Theme.text) : Theme.icon;
+        stroke: ta.has-hover ? (root.danger ? Theme.on-strong : Theme.text) : Theme.icon;
         stroke-width: root.stroke-units * root.icon-size / 24;
         stroke-line-cap: round;
         stroke-line-join: round;
@@ -166,7 +183,18 @@ export component AppWindow inherits Window {
     in property <string> window-title: "Flare Browser";
     // The sidebar.
     in property <[TabRow]> rows;
+    // Tab row motion (look G1): ghost rows and the list's tail.
+    in property <[GhostRow]> tab-ghosts;
+    in property <length> tab-tail: 0px;
     in property <bool> collapsed;
+    // The window's arrangement (look plan P4): 0 Classic, 1 Flare (the picks), 2 Quiet Pro.
+    in property <int> window-look: 1;
+    // The row spans the window, nav at the left, the address a centered pill, flat window buttons (17E, 15.6A, 15.1A).
+    property <bool> row-across: root.window-look != 0;
+    // The page is a rounded card inset from the frame (15.5E).
+    property <bool> card: root.window-look == 1;
+    // The card's gap to the window's right and lower edges.
+    property <length> card-m: root.card ? Px.snap(6px) : 0px;
     in property <bool> carrying;
     // The sidebar's width now, eased by the glue frame by frame between the rail and the full width (PR 11,
     // `side_slide.rs`, Flare's curve), and whether that slide runs. Unset, the rest widths.
@@ -198,6 +226,42 @@ export component AppWindow inherits Window {
     // The quick message bar (Ctrl+Space) is drawn in a window of its own (`QuickWindow`, `quick_window.rs`).
     // The history page.
     in property <bool> history-open;
+    // The new tab page (look picks 10.3E, 10.7A): drawn in the page area while a blank tab is in front.
+    // The restore card after a bad end is up (`crash_glue`); it is drawn in a window of its own (`crash_window.rs`).
+    in property <bool> crash-open;
+    in property <bool> newtab-open;
+    in property <int> newtab-background;
+    in property <bool> newtab-has-picture;
+    in property <image> newtab-picture;
+    in property <[NewTile]> newtab-tiles;
+    in property <string> newtab-line;
+    in property <bool> newtab-line-error;
+    in property <bool> newtab-busy;
+    in property <[NewThumb]> newtab-thumbs;
+    in property <NewThumb> newtab-preview;
+    in property <bool> newtab-art;
+    in property <int> newtab-motion;
+    in property <int> newtab-count;
+    in property <int> newtab-hidden;
+    // The plus tile takes an address (the window clears it once the site is added); a failed one says why.
+    in-out property <bool> newtab-adding;
+    in property <string> newtab-add-note;
+    callback newtab-open-tile(string);
+    callback newtab-hide-tile(string, int);
+    callback newtab-reorder-tile(int, int);
+    callback newtab-add-tile(string);
+    callback newtab-background-picked(int);
+    callback newtab-choose();
+    callback newtab-motion-picked(int);
+    callback newtab-count-picked(int);
+    callback newtab-unhide();
+    in property <bool> newtab-web;
+    in property <int> newtab-widgets;
+    in property <string> newtab-note;
+    callback newtab-customize();
+    callback newtab-reset();
+    callback newtab-forget-prices();
+    callback newtab-hide-shop();
     in property <[HistRow]> history-rows;
     in property <bool> history-loaded;
     // The store could not answer ("": it did): the history page's search and the bookmarks say so (audit 2026-12-07,
@@ -222,6 +286,18 @@ export component AppWindow inherits Window {
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
     in property <bool> dl-done;
+    // Site permissions (16A): the drawer at the sidebar's edge, and the chip at its foot.
+    in property <bool> perm-open;
+    in property <string> perm-site;
+    in property <string> perm-letter;
+    in property <string> perm-text;
+    in property <int> perm-more;
+    in property <string> perm-chip;
+    in property <int> perm-tone;
+    in property <bool> perm-stop;
+    in property <bool> perm-in-use;
+    callback perm-choose(int);
+    callback perm-stop-clicked();
     // The ad blocker: the shield button's count and the shield page (PR 7).
     in property <bool> shield-open;
     in property <int> shield-count;
@@ -237,15 +313,30 @@ export component AppWindow inherits Window {
     in property <bool> extensions-open;
     // The settings page (PR 24, Ctrl+,) and its switch: the AI in the terminal may act in pages.
     in property <bool> settings-open;
+    // The first-run setup page (look H4), and its callbacks: Start browsing and Skip both end it.
+    in property <bool> setup-open;
+    in-out property <int> setup-step: 0;
+    // The setup's drawn ground (`setup_glue.rs`) and whether its first frame is there.
+    in property <image> setup-art;
+    in property <bool> setup-has-art;
+    // The light round the chosen theme tile's border: degrees, and whether it travels (`setup_glue.rs`).
+    // Where the setup's Next and Skip buttons are (window coordinates), for the tests' clicks.
+    out property <length> setup-next-x: setup.next-cx;
+    out property <length> setup-next-y: setup.next-cy;
+    out property <length> setup-skip-x: setup.skip-cx;
+    out property <length> setup-skip-y: setup.skip-cy;
+    callback setup-finish();
+    callback setup-skip();
+    // Settings > Look > Run setup again.
+    callback run-setup();
     in property <bool> helper-actions: true;
     in property <bool> helper-glow: true;
-    // The settings page's sections (PR 28): the extensions and shield pages are two of them, so it shows while any of
-    // the three is open. `settings-sub` is the settings page's own section (0 General, 1 Terminal, 2 Toolbar since
-    // PR 30); in the list Toolbar is the fifth (4), after the two pages.
+    // The settings page's sections (PR 28; ten since look round H3, named in `settings_nav.rs`): Extensions and Privacy
+    // and Shield are the pages that had their own buttons, so the frame shows while any of the three is open.
+    // `settings-sub` is the settings page's own section (the list's number).
     in-out property <int> settings-sub: 0;
     out property <bool> settings-any: root.settings-open || root.shield-open || root.extensions-open;
-    out property <int> settings-current: root.shield-open ? 3 : root.extensions-open ? 2
-        : root.settings-sub == 2 ? 4 : root.settings-sub;
+    out property <int> settings-current: root.shield-open ? 5 : root.extensions-open ? 6 : root.settings-sub;
     // The section list along the top when the page area is narrow, else a column at its left.
     out property <bool> settings-across: page.width < SettingsSections.across-below
         || page.height < SettingsSections.column-min-h;
@@ -284,17 +375,46 @@ export component AppWindow inherits Window {
     in property <string> custom-note;
     callback custom-edited(string, string);
     callback custom-how-picked(int);
+    // The Appearance card (General): see SettingsPage.
+    in property <int> appearance: 0;
+    in property <string> appearance-note;
+    callback appearance-picked(int);
+    in property <bool> sun-theme;
+    callback sun-theme-toggled();
+    // Look > Window: hide Forward while it cannot go (off: Forward is always there, dimmed).
+    in property <bool> hide-forward;
+    callback hide-forward-toggled();
+    in property <bool> tab-slide: true;
+    callback tab-slide-toggled();
+    in property <bool> tab-colours: true;
+    in property <int> tab-colours-strength: 1;
+    callback tab-colours-toggled();
+    callback tab-colours-strength-picked(int);
+    in property <int> sun-place;
+    in property <string> sun-custom;
+    callback sun-place-picked(int);
+    // The Window look control (P4): the `window-look` above is its value.
+    in property <string> window-look-note;
+    callback window-look-picked(int);
     // The Backgrounds card (General): see SettingsPage. `search-backdrop` also drives the centered address bar.
     in property <int> search-backdrop: 1;
     in property <int> quick-backdrop: 0;
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
-    // A section picked in the list (0 General, 1 Terminal, 2 Extensions, 3 Ad blocking, 4 Toolbar), and the sidebar's
+    // A section picked in the list (`settings_nav.rs`), and the sidebar's
     // Settings row.
     callback settings-section(int);
     callback settings-clicked();
+    // The sidebar foot's History and Downloads buttons (the new look): the tabs, like Ctrl+H and Ctrl+J.
+    callback foot-history();
+    callback foot-downloads();
     // The terminal key's Change button (window coordinates), for the e2e.
+    in-out property <length> settings-scroll-y <=> settings.scroll-y;
+    in-out property <string> settings-query <=> settings.query;
+    in-out property <bool> settings-place-open <=> settings.place-open;
+    in-out property <bool> settings-agent-open <=> settings.agent-open;
+    out property <length> settings-content-h: settings.content-h;
     out property <length> key-change-x: settings.change-x;
     out property <length> key-change-y: settings.change-y;
     out property <length> key-change-w: settings.change-w;
@@ -352,10 +472,27 @@ export component AppWindow inherits Window {
     // click.
     out property <length> tools-ext-x: tools.first-btn-x;
     out property <length> tools-right: tools.last-btn-right;
-    out property <length> cog-x: side.cog-x;
-    out property <length> cog-y: side.cog-y;
-    out property <length> cog-w: side.cog-w;
-    out property <length> cog-h: side.cog-h;
+    // The dock's buttons (x, y, size each), for the frame tests.
+    out property <[length]> dock-boxes: side.dock-boxes;
+    // Settings' button: its tile in the foot dock, or the cog in the toolbar when the dock does not hold it.
+    out property <length> cog-x: side.cog-w > 0px ? side.cog-x : tools.cog-x;
+    out property <length> cog-y: side.cog-w > 0px ? side.cog-y : tools.cog-y;
+    out property <length> cog-w: side.cog-w > 0px ? side.cog-w : tools.cog-w;
+    out property <length> cog-h: side.cog-w > 0px ? side.cog-h : tools.cog-w;
+    // The foot dock's tiles (`foot_dock::tiles`), a tile's menu (its number, -1 the "+" tile; its box), and the
+    // toolbar's buttons for the tools the dock does not hold.
+    in property <[DockTile]> dock-tiles;
+    callback dock-menu(int, length, length, length, length);
+    // A tile was dragged to a new place; a tile is lifted now (Escape, from here or from the app, puts it back).
+    callback dock-reorder(int, int);
+    out property <bool> dock-lifted: side.dock-lifted;
+    public function cancel-dock-drag() { side.cancel-dock-drag(); }
+    in property <bool> show-history;
+    in property <bool> show-shield;
+    in property <bool> show-extensions;
+    in property <bool> show-settings;
+    // Downloads' tile is the button the downloads card hangs by when the dock holds Downloads.
+    out property <bool> dl-in-dock: side.dl-tile-w > 0px;
     out property <length> window-buttons-x: buttons.absolute-position.x;
     // The toolbar's pins (PR 30): Downloads and Terminal shown, a right click on a tool (0 Downloads, 1 Terminal,
     // 2 the cog at the sidebar's foot, 100 + i an extension's button, with its box), the menu it opens ("" rows: closed) and its place,
@@ -371,6 +508,10 @@ export component AppWindow inherits Window {
     out property <length> dl-btn-x: tools.dl-x;
     out property <length> dl-btn-y: tools.dl-y;
     out property <length> dl-btn-w: tools.dl-w;
+    // The button the downloads card hangs by: Downloads' tile in the foot dock, or its button in the toolbar.
+    out property <length> dl-anchor-x: side.dl-tile-w > 0px ? side.dl-tile-x : tools.dl-x;
+    out property <length> dl-anchor-y: side.dl-tile-w > 0px ? side.dl-tile-y : tools.dl-y;
+    out property <length> dl-anchor-w: side.dl-tile-w > 0px ? side.dl-tile-w : tools.dl-w;
     out property <length> term-btn-x: tools.term-x;
     out property <length> term-btn-y: tools.term-y;
     out property <length> term-btn-w: tools.term-w;
@@ -383,10 +524,10 @@ export component AppWindow inherits Window {
     out property <length> toolbar-check-w: settings.check-w;
     out property <length> toolbar-row-step: settings.row-step;
     // The bookmark menu's real panel, written by the menu while it is open (review of PR 31, 4).
-    property <length> bmenu-fact-y;
-    property <length> bmenu-fact-h;
-    property <length> bmenu-fact-rows-h;
-    property <length> bmenu-fact-view-h;
+    in property <length> bmenu-fact-y;
+    in property <length> bmenu-fact-h;
+    in property <length> bmenu-fact-rows-h;
+    in property <length> bmenu-fact-view-h;
     out property <LayoutFacts> layout-facts: {
         side-right: side.width,
         tab-list-h: side.list-h,
@@ -424,7 +565,8 @@ export component AppWindow inherits Window {
         term-chips-right: term.chips-right,
         term-close-x: term.close-x,
         term-folded: term.chips-folded,
-        bar-reload: bar.reload-shown,
+        // Across the window the nav holds Reload, which never folds (17E).
+        bar-reload: root.row-across || bar.reload-shown,
         find-close-right: find-row.close-right,
         find-bar-right: find-row.bar-right,
         history-scrolled: history.scrolled,
@@ -581,6 +723,7 @@ export component AppWindow inherits Window {
     // Where the first tab row starts (logical pixels, window coordinates), for the drag's lanes.
     out property <length> list-top: side.list-top;
     out property <bool> address-focused: bar.input-has-focus;
+    changed address-focused => { if (self.address-focused) { root.address-gained(); } }
     // Where the suggestion list's first row starts (logical, in the window), for the e2e's real clicks.
     // It keeps to the window: a narrow window moves it left of the field rather than cut its right end (audit 2026-12-07,
     // finding 29).
@@ -625,6 +768,8 @@ export component AppWindow inherits Window {
     callback suggest-move(int);
     callback suggest-picked(int);
     callback address-blurred();
+    // The pill took the keys (a click on it): Rust moves the window's keys from the page to it.
+    callback address-gained();
     // A click on the page area while the suggestions show: the list closes and the page takes the keys.
     callback suggest-dismissed();
     callback star-clicked();
@@ -721,6 +866,8 @@ export component AppWindow inherits Window {
     public function focus-extensions() { extensions.focus-page(); }
     // The settings page takes the keys (Escape closes it).
     public function focus-settings() { settings.focus-page(); }
+    // The setup page takes the keys (Escape skips it).
+    public function focus-setup() { setup.focus-page(); }
     // The terminal takes the keys; its find row takes them.
     public function focus-term() { term.focus-term(); }
     public function focus-term-find() { term.focus-find(); }
@@ -735,375 +882,582 @@ export component AppWindow inherits Window {
     // The app's chords, wherever the keys are in the window (the page's own keys come through its hook).
     keys := FocusScope {
         capture-key-pressed(event) => {
+            if (side.dock-lifted && event.text == Key.Escape) {
+                side.cancel-dock-drag();
+                return accept;
+            }
             if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
                 return accept;
             }
             reject
         }
 
-        HorizontalLayout {
-            side := Sidebar {
-                // Whole device pixels at every step, as Flare's sliding panel keeps to.
-                width: Px.snap(root.side-w-now);
-                rows: root.rows;
-                // The rail's layout only at rest: while it slides it keeps the full layout, clipped (PR 11).
-                collapsed: root.collapsed && !root.side-sliding;
-                carrying: root.carrying;
-                tab-pressed(i, y) => { root.tab-pressed(i, y); }
-                tab-moved(y) => { root.tab-moved(y); }
-                tab-released => { root.tab-released(); }
-                tab-cancelled => { root.tab-cancelled(); }
-                tab-close(i) => { root.tab-close(i); }
-                tab-menu(i, x, y) => { root.tab-menu(i, x, y); }
-                new-tab => { root.new-tab(); }
-                toggle => { root.toggle-sidebar(); }
-                settings-open: root.settings-any;
-                settings => { root.settings-clicked(); }
-                settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }
-                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                bookmarks: root.bookmarks;
-                store-error: root.store-error;
-                bookmark-clicked(i) => { root.bookmark-clicked(i); }
-                bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
-                bookmark-folder => { root.bookmark-folder(); }
+        VerticalLayout {
+            Rectangle {
+                height: root.row-across ? Theme.bar-height : 0px;
             }
-            VerticalLayout {
-                top-row := Rectangle {
-                    height: Theme.bar-height;
-                    background: Theme.title;
-                    // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
-                    // audit 2026-12-06, 31): the tools move to the sidebar's top. They come
-                    // back to the row only once it holds them with every pinned button the sidebar's top showed, beside
-                    // the bar with all its buttons and a 120 px field (224 px), so a wider window never shows fewer
-                    // pinned buttons or folds Reload (review of PR 20, 2).
-                    property <int> side-pinned: min(root.ext-buttons.length,
-                        max(0, Math.floor((side.width - Px.snap(16px) - tools.base-w) / Px.snap(28px))));
-                    property <bool> tools-in-side: side.width >= Px.snap(166px)
-                        && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px)
-                            - self.side-pinned * Px.snap(28px) < 0px;
-                    property <length> row-tools-w: self.tools-in-side ? 0px : tools.width;
-                    WindowMoveArea {
-                        x: 0px;
-                        y: 0px;
-                        width: max(0px, parent.width - buttons.width - parent.row-tools-w);
-                        height: parent.height;
-                    }
-                    bar := WebBar {
-                        x: 0px;
-                        width: max(0px, min(parent.width - buttons.width - parent.row-tools-w - 8px, 1100px));
-                        height: parent.height;
-                        url: root.url;
-                        loading: root.loading;
-                        can-back: root.can-back;
-                        can-forward: root.can-forward;
-                        security: root.security;
-                        can-star: root.can-star;
-                        starred: root.starred;
-                        typed(t) => { root.typed(t); }
-                        suggest-move(d) => { root.suggest-move(d); }
-                        blurred => { root.address-blurred(); }
-                        star-clicked => { root.star-clicked(); }
-                        back => { root.back(); }
-                        forward => { root.forward(); }
-                        reload => { root.reload(); }
-                        stop => { root.stop(); }
-                        submit(t) => { root.submit(t); }
-                        escape => { root.address-escape(); }
-                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    }
-                    // The tools sit at the row's right end, just left of the window buttons (PR 11).
-                    // Never over the sidebar's controls: in the row, the pinned buttons that do not fit beside the bar
-                    // with all its buttons and a 120 px field are left out; in the sidebar's top, those that do not fit
-                    // its width.
-                    tools := ToolRow {
-                        x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
-                        max-pinned: parent.tools-in-side
-                            ? parent.side-pinned
-                            : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px)) / Px.snap(28px));
-                        height: parent.height;
-                        dl-active: root.dl-active;
-                        dl-fraction: root.dl-fraction;
-                        dl-done: root.dl-done;
-                        downloads-open: root.downloads-open;
-                        downloads => { root.downloads-clicked(); }
-                        terminal-open: root.term-open;
-                        terminal-key: root.term-key-label;
-                        ext-buttons: root.ext-buttons;
-                        show-downloads: root.show-downloads;
-                        show-terminal: root.show-terminal;
-                        tool-menu(i, x, y, w, h) => { root.tool-menu(i, x, y, w, h); }
-                        ext-action(i, x, y, w, h) => { root.ext-action(i, x, y, w, h); }
-                        terminal => { root.terminal-clicked(); }
-                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    }
-                    buttons := HorizontalLayout {
-                        x: parent.width - self.width;
-                        width: 118px;
-                        padding-right: 4px;
-                        spacing: 0px;
-                        alignment: end;
-                        VerticalLayout {
-                            alignment: center;
-                            TitleButton {
-                                label: "Minimize";
-                                commands: "M6 12h12";
-                                clicked => { root.minimize-clicked(); }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            TitleButton {
-                                label: "Maximize";
-                                commands: "M7.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5v-9a1.5 1.5 0 0 1 1.5-1.5z";
-                                clicked => { root.maximize-clicked(); }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            TitleButton {
-                                label: "Close";
-                                danger: true;
-                                commands: "M7 7l10 10M17 7L7 17";
-                                clicked => { root.close-clicked(); }
-                            }
-                        }
-                    }
-                }
-                // Always made (its field keeps the text), shown as a row only while open.
-                find-row := FindBar {
-                    height: root.find-open ? Px.snap(36px) : 0px;
-                    visible: root.find-open;
-                    query <=> root.find-query;
-                    readout: root.find-readout;
-                    can-step: root.find-can-step;
-                    query-edited(t) => { root.find-edited(t); }
-                    next => { root.find-next(); }
-                    previous => { root.find-previous(); }
-                    close => { root.find-close(); }
+            HorizontalLayout {
+                side := Sidebar {
+                    // Whole device pixels at every step, as Flare's sliding panel keeps to.
+                    width: Px.snap(root.side-w-now);
+                    rows: root.rows;
+                    ghosts: root.tab-ghosts;
+                    tab-tail: root.tab-tail;
+                    // The rail's layout only at rest: while it slides it keeps the full layout, clipped (PR 11).
+                    collapsed: root.collapsed && !root.side-sliding;
+                    top-h: root.row-across ? 0px : Theme.bar-height;
+                    tinted: true;
+                    carrying: root.carrying;
+                    tab-pressed(i, y) => { root.tab-pressed(i, y); }
+                    tab-moved(y) => { root.tab-moved(y); }
+                    tab-released => { root.tab-released(); }
+                    tab-cancelled => { root.tab-cancelled(); }
+                    tab-close(i) => { root.tab-close(i); }
+                    tab-menu(i, x, y) => { root.tab-menu(i, x, y); }
+                    new-tab => { root.new-tab(); }
+                    settings-open: root.settings-any;
+                    settings => { root.settings-clicked(); }
+                    settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }
+                    dock-tiles: root.dock-tiles;
+                    dock-menu(k, x, y, w, h) => { root.dock-menu(k, x, y, w, h); }
+                    dock-reorder(k, to) => { root.dock-reorder(k, to); }
+                    extensions-open: root.extensions-open;
+                    extensions => { root.extensions-clicked(); }
+                    downloads-open: root.downloads-open;
+                    dl-active: root.dl-active;
+                    dl-fraction: root.dl-fraction;
+                    dl-done: root.dl-done;
+                    history => { root.foot-history(); }
+                    history-open: root.history-open;
+                    shield-open: root.shield-open;
+                    term-open: root.term-open;
+                    term-key: root.term-key-label;
+                    shield => { root.shield-clicked(); }
+                    terminal => { root.terminal-clicked(); }
+                    downloads => { root.foot-downloads(); }
+                    perm-chip: root.perm-chip;
+                    perm-tone: root.perm-tone;
+                    perm-stop: root.perm-stop;
+                    perm-in-use: root.perm-in-use;
+                    perm-stop-clicked => { root.perm-stop-clicked(); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 }
-                content := Rectangle {
-                changed width => { root.content-moved(); }
-                changed height => { root.content-moved(); }
-                page := Rectangle {
-                    // The whole content area unless a docked terminal shares it (the boxes are Rust's then).
-                    x: root.term-docked ? root.page-box-x : 0px;
-                    y: root.term-docked ? root.page-box-y : 0px;
-                    width: root.term-docked ? root.page-box-w : parent.width;
-                    height: root.term-docked ? root.page-box-h : parent.height;
-                    background: Theme.ground;
-                    // Where the view was: the page area less the resize band (`page-x` and the rest).
-                    if root.show-still && root.has-still: Image {
-                        x: (root.page-x - root.page-l) * 1phx;
-                        y: (root.page-y - root.page-t) * 1phx;
-                        width: root.page-w * 1phx;
-                        height: root.page-h * 1phx;
-                        source: root.still;
-                        image-fit: fill;
-                    }
-                    // Draws the page area again (PR 15): the page's view hides in another process, a moment after
-                    // it is told to, and the window draws nothing under a view that still shows. Each change of
-                    // `still-repaint` in the moments after the hide draws the still there again; it is never seen.
-                    if root.show-still: Rectangle {
-                        width: parent.width;
-                        height: parent.height;
-                        background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;
-                    }
-                    history := HistoryPage {
-                        width: parent.width;
-                        height: parent.height;
-                        visible: root.history-open;
-                        rows: root.history-rows;
-                        loaded: root.history-loaded;
-                        error: root.history-error;
-                        query <=> root.history-query;
-                        search(t) => { root.history-search(t); }
-                        delete(i) => { root.history-delete(i); }
-                        open-row(i) => { root.history-open-row(i); }
-                        clear => { root.history-clear(); }
-                        last-hour => { root.history-last-hour(); }
-                        last-day => { root.history-last-day(); }
-                        close => { root.history-close(); }
-                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    }
-                    downloads := DownloadsPage {
-                        width: parent.width;
-                        height: parent.height;
-                        visible: root.downloads-open;
-                        rows: root.download-rows;
-                        loaded: root.downloads-loaded;
-                        pause(i) => { root.download-pause(i); }
-                        resume(i) => { root.download-resume(i); }
-                        cancel(i) => { root.download-cancel(i); }
-                        open(i) => { root.download-open(i); }
-                        show(i) => { root.download-show(i); }
-                        remove(i) => { root.download-remove(i); }
-                        close => { root.downloads-close(); }
-                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    }
-                    // The settings page's sections (PR 28): the list, and beside it (or under it) the section open.
-                    settings-nav := SettingsNav {
-                        x: 0px;
-                        y: 0px;
-                        width: root.settings-across ? parent.width : SettingsSections.column-w;
-                        height: root.settings-across ? SettingsSections.row-h : parent.height;
-                        visible: root.settings-any;
-                        across: root.settings-across;
-                        current: root.settings-current;
-                        picked(i) => { root.settings-section(i); }
-                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    }
-                    shield := ShieldPage {
-                        x: root.section-x;
-                        y: root.section-y;
-                        width: parent.width - root.section-x;
-                        height: parent.height - root.section-y;
-                        visible: root.shield-open;
-                        count: root.shield-count;
-                        site: root.shield-site;
-                        site-on: root.shield-site-on;
-                        all-on: root.shield-all-on;
-                        lists-line: root.shield-lists;
-                        credits: root.shield-credits;
-                        notice: root.shield-notice;
-                        about: root.shield-about;
-                        open-slint => { root.shield-open-slint(); }
-                        site-toggled => { root.shield-site-toggled(); }
-                        all-toggled => { root.shield-all-toggled(); }
-                        refresh => { root.shield-refresh(); }
-                        close => { root.shield-close(); }
-                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    }
-                    extensions := ExtensionsPage {
-                        x: root.section-x;
-                        y: root.section-y;
-                        width: parent.width - root.section-x;
-                        height: parent.height - root.section-y;
-                        visible: root.extensions-open;
-                        rows: root.ext-rows;
-                        message: root.ext-message;
-                        message-error: root.ext-message-error;
-                        busy: root.ext-busy;
-                        field <=> root.ext-field;
-                        store-on: root.ext-store-on;
-                        get-extensions => { root.ext-get(); }
-                        install(t) => { root.ext-install(t); }
-                        toggle(i) => { root.ext-toggle(i); }
-                        pin(i) => { root.ext-pin(i); }
-                        options(i) => { root.ext-options(i); }
-                        remove(i) => { root.ext-remove(i); }
-                        close => { root.extensions-close(); }
-                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    }
-                    settings := SettingsPage {
-                        x: root.section-x;
-                        y: root.section-y;
-                        width: parent.width - root.section-x;
-                        height: parent.height - root.section-y;
-                        visible: root.settings-open;
-                        section: root.settings-sub;
-                        term-key: root.term-key-label;
-                        term-key-default: root.term-key-default;
-                        recording: root.key-recording;
-                        key-note: root.key-note;
-                        key-note-error: root.key-note-error;
-                        term-start: root.term-start;
-                        term-command <=> root.term-command;
-                        key-record(on) => { root.key-record(on); }
-                        key-reset => { root.key-reset(); }
-                        quick-key: root.quick-key-label;
-                        quick-key-default: root.quick-key-default;
-                        quick-recording: root.quick-key-recording;
-                        quick-key-note: root.quick-key-note;
-                        quick-key-note-error: root.quick-key-note-error;
-                        quick-key-record(on) => { root.quick-key-record(on); }
-                        quick-key-reset => { root.quick-key-reset(); }
-                        start-picked(i) => { root.start-picked(i); }
-                        command-edited(t) => { root.command-edited(t); }
-                        command-done(t) => { root.command-done(t); }
-                        start-note: root.start-note;
-                        custom-name <=> root.custom-name;
-                        custom-letter <=> root.custom-letter;
-                        custom-letter-shown: root.custom-letter-shown;
-                        custom-command <=> root.custom-command;
-                        custom-models <=> root.custom-models;
-                        custom-how: root.custom-how;
-                        custom-template <=> root.custom-template;
-                        custom-example: root.custom-example;
-                        custom-note: root.custom-note;
-                        custom-edited(f, t) => { root.custom-edited(f, t); }
-                        custom-how-picked(i) => { root.custom-how-picked(i); }
-                        search-backdrop: root.search-backdrop;
-                        quick-backdrop: root.quick-backdrop;
-                        backdrop-note: root.backdrop-note;
-                        search-backdrop-picked(i) => { root.search-backdrop-picked(i); }
-                        quick-backdrop-picked(i) => { root.quick-backdrop-picked(i); }
-                        helper-actions: root.helper-actions;
-                        helper-actions-toggled => { root.helper-actions-toggled(); }
-                        helper-glow: root.helper-glow;
-                        helper-glow-toggled => { root.helper-glow-toggled(); }
-                        toolbar-items: root.toolbar-items;
-                        toolbar-toggled(i) => { root.toolbar-toggled(i); }
-                        close => { root.settings-close(); }
-                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    }
-                    // The page hides behind its still while the suggestions show: a click on it is a way out
-                    // with the mouse (the list itself is drawn above, so its rows still take their clicks).
-                    if root.suggestions.length > 0 && !root.omni-open: TouchArea {
-                        width: parent.width;
-                        height: parent.height;
-                        clicked => { root.suggest-dismissed(); }
-                    }
+                // The permission question (16A): it opens at the sidebar's edge and pushes the page over.
+                PermissionDrawer {
+                    card: root.card;
+                    open: root.perm-open;
+                    site: root.perm-site;
+                    letter: root.perm-letter;
+                    text: root.perm-text;
+                    more: root.perm-more;
+                    top-pad: root.row-across ? 14px : 40px;
+                    choose(i) => { root.perm-choose(i); }
                 }
-                // The splitter between the page and a docked terminal.
-                if root.term-docked: Rectangle {
-                    x: root.split-box-x;
-                    y: root.split-box-y;
-                    width: root.split-box-w;
-                    height: root.split-box-h;
-                    background: split-ta.has-hover || split-ta.pressed ? Theme.accent : Theme.divider;
-                    split-ta := TouchArea {
-                        mouse-cursor: root.term-side == 1 ? row-resize : col-resize;
-                        pointer-event(e) => {
-                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
-                                root.split-press(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                VerticalLayout {
+                    // The row sits above (placed by hand): this keeps its room in the column.
+                    Rectangle {
+                        height: root.row-across ? 0px : Theme.bar-height;
+                    }
+                    // Always made (its field keeps the text), shown as a row only while open.
+                    find-row := FindBar {
+                        height: root.find-open ? Px.snap(36px) : 0px;
+                        visible: root.find-open;
+                        query <=> root.find-query;
+                        readout: root.find-readout;
+                        can-step: root.find-can-step;
+                        query-edited(t) => { root.find-edited(t); }
+                        next => { root.find-next(); }
+                        previous => { root.find-previous(); }
+                        close => { root.find-close(); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    }
+                    content := Rectangle {
+                    // Pick 15.5E: the frame's ground shows around the page card.
+                    background: root.card ? Theme.side : transparent;
+                    changed width => { root.content-moved(); }
+                    changed height => { root.content-moved(); }
+                    page := Rectangle {
+                        // The whole content area unless a docked terminal shares it (the boxes are Rust's then). As the
+                        // card (15.5E) it keeps clear of the window's right and lower edge, and its corners are round
+                        // (the page's view gets the same corners from the engine).
+                        x: root.term-docked ? root.page-box-x : 0px;
+                        y: root.term-docked ? root.page-box-y : 0px;
+                        width: root.term-docked ? root.page-box-w : max(0px, parent.width - root.card-m);
+                        height: root.term-docked ? root.page-box-h : max(0px, parent.height - root.card-m);
+                        background: Theme.ground;
+                        border-radius: root.card && !root.term-docked ? 8px : 0px;
+                        clip: root.card && !root.term-docked;
+                        // Where the view was: the page area less the resize band (`page-x` and the rest).
+                        if root.show-still && root.has-still: Image {
+                            x: (root.page-x - root.page-l) * 1phx;
+                            y: (root.page-y - root.page-t) * 1phx;
+                            width: root.page-w * 1phx;
+                            height: root.page-h * 1phx;
+                            source: root.still;
+                            image-fit: fill;
+                        }
+                        // Draws the page area again (PR 15): the page's view hides in another process, a moment after
+                        // it is told to, and the window draws nothing under a view that still shows. Each change of
+                        // `still-repaint` in the moments after the hide draws the still there again; it is never seen.
+                        if root.show-still: Rectangle {
+                            width: parent.width;
+                            height: parent.height;
+                            background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;
+                        }
+                        newtab := NewTabPage {
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.newtab-open;
+                            look: root.newtab-background;
+                            has-picture: root.newtab-has-picture;
+                            picture: root.newtab-picture;
+                            tiles: root.newtab-tiles;
+                            adding <=> root.newtab-adding;
+                            add-note: root.newtab-add-note;
+                            open(u) => { root.newtab-open-tile(u); }
+                            hide(u, k) => { root.newtab-hide-tile(u, k); }
+                            reorder(a, b) => { root.newtab-reorder-tile(a, b); }
+                            add(a) => { root.newtab-add-tile(a); }
+                        }
+                        history := HistoryPage {
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.history-open;
+                            rows: root.history-rows;
+                            loaded: root.history-loaded;
+                            error: root.history-error;
+                            bookmarks: root.bookmarks;
+                            bookmark-clicked(i) => { root.bookmark-clicked(i); }
+                            bookmark-menu(i, x, y) => { root.bookmark-menu(i, x, y); }
+                            bookmark-folder => { root.bookmark-folder(); }
+                            query <=> root.history-query;
+                            search(t) => { root.history-search(t); }
+                            delete(i) => { root.history-delete(i); }
+                            open-row(i) => { root.history-open-row(i); }
+                            clear => { root.history-clear(); }
+                            last-hour => { root.history-last-hour(); }
+                            last-day => { root.history-last-day(); }
+                            close => { root.history-close(); }
+                            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        }
+                        downloads := DownloadsPage {
+                            width: parent.width;
+                            height: parent.height;
+                            visible: root.downloads-open;
+                            rows: root.download-rows;
+                            loaded: root.downloads-loaded;
+                            pause(i) => { root.download-pause(i); }
+                            resume(i) => { root.download-resume(i); }
+                            cancel(i) => { root.download-cancel(i); }
+                            open(i) => { root.download-open(i); }
+                            show(i) => { root.download-show(i); }
+                            remove(i) => { root.download-remove(i); }
+                            close => { root.downloads-close(); }
+                            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        }
+                        // The settings page's sections (PR 28): the list, and beside it (or under it) the section open.
+                        settings-nav := SettingsNav {
+                            x: 0px;
+                            y: 0px;
+                            width: root.settings-across ? parent.width : SettingsSections.column-w;
+                            height: root.settings-across ? SettingsSections.row-h : parent.height;
+                            visible: root.settings-any;
+                            across: root.settings-across;
+                            current: root.settings-current;
+                            picked(i) => { root.settings-section(i); }
+                            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        }
+                        shield := ShieldPage {
+                            x: root.section-x;
+                            y: root.section-y;
+                            width: parent.width - root.section-x;
+                            height: parent.height - root.section-y;
+                            visible: root.shield-open;
+                            count: root.shield-count;
+                            site: root.shield-site;
+                            site-on: root.shield-site-on;
+                            all-on: root.shield-all-on;
+                            lists-line: root.shield-lists;
+                            credits: root.shield-credits;
+                            notice: root.shield-notice;
+                            about: root.shield-about;
+                            open-slint => { root.shield-open-slint(); }
+                            site-toggled => { root.shield-site-toggled(); }
+                            all-toggled => { root.shield-all-toggled(); }
+                            refresh => { root.shield-refresh(); }
+                            close => { root.shield-close(); }
+                            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        }
+                        extensions := ExtensionsPage {
+                            x: root.section-x;
+                            y: root.section-y;
+                            width: parent.width - root.section-x;
+                            height: parent.height - root.section-y;
+                            visible: root.extensions-open;
+                            rows: root.ext-rows;
+                            message: root.ext-message;
+                            message-error: root.ext-message-error;
+                            busy: root.ext-busy;
+                            field <=> root.ext-field;
+                            store-on: root.ext-store-on;
+                            get-extensions => { root.ext-get(); }
+                            install(t) => { root.ext-install(t); }
+                            toggle(i) => { root.ext-toggle(i); }
+                            pin(i) => { root.ext-pin(i); }
+                            options(i) => { root.ext-options(i); }
+                            remove(i) => { root.ext-remove(i); }
+                            close => { root.extensions-close(); }
+                            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        }
+                        settings := SettingsPage {
+                            x: root.section-x;
+                            y: root.section-y;
+                            width: parent.width - root.section-x;
+                            height: parent.height - root.section-y;
+                            visible: root.settings-open;
+                            section: root.settings-sub;
+                            term-key: root.term-key-label;
+                            term-key-default: root.term-key-default;
+                            recording: root.key-recording;
+                            key-note: root.key-note;
+                            key-note-error: root.key-note-error;
+                            term-start: root.term-start;
+                            term-command <=> root.term-command;
+                            key-record(on) => { root.key-record(on); }
+                            key-reset => { root.key-reset(); }
+                            quick-key: root.quick-key-label;
+                            quick-key-default: root.quick-key-default;
+                            quick-recording: root.quick-key-recording;
+                            quick-key-note: root.quick-key-note;
+                            quick-key-note-error: root.quick-key-note-error;
+                            quick-key-record(on) => { root.quick-key-record(on); }
+                            quick-key-reset => { root.quick-key-reset(); }
+                            start-picked(i) => { root.start-picked(i); }
+                            command-edited(t) => { root.command-edited(t); }
+                            command-done(t) => { root.command-done(t); }
+                            start-note: root.start-note;
+                            custom-name <=> root.custom-name;
+                            custom-letter <=> root.custom-letter;
+                            custom-letter-shown: root.custom-letter-shown;
+                            custom-command <=> root.custom-command;
+                            custom-models <=> root.custom-models;
+                            custom-how: root.custom-how;
+                            custom-template <=> root.custom-template;
+                            custom-example: root.custom-example;
+                            custom-note: root.custom-note;
+                            custom-edited(f, t) => { root.custom-edited(f, t); }
+                            custom-how-picked(i) => { root.custom-how-picked(i); }
+                            appearance: root.appearance;
+                            appearance-note: root.appearance-note;
+                            appearance-picked(i) => { root.appearance-picked(i); }
+                            run-setup => { root.run-setup(); }
+                            sun-theme: root.sun-theme;
+                            sun-theme-toggled => { root.sun-theme-toggled(); }
+                            hide-forward: root.hide-forward;
+                            hide-forward-toggled => { root.hide-forward-toggled(); }
+                            tab-slide: root.tab-slide;
+                            tab-slide-toggled => { root.tab-slide-toggled(); }
+                            tab-colours: root.tab-colours;
+                            tab-colours-strength: root.tab-colours-strength;
+                            tab-colours-toggled => { root.tab-colours-toggled(); }
+                            tab-colours-strength-picked(i) => { root.tab-colours-strength-picked(i); }
+                            sun-place: root.sun-place;
+                            sun-custom: root.sun-custom;
+                            sun-place-picked(i) => { root.sun-place-picked(i); }
+                        window-look: root.window-look;
+                        window-look-note: root.window-look-note;
+                        window-look-picked(i) => { root.window-look-picked(i); }
+                            search-backdrop: root.search-backdrop;
+                            quick-backdrop: root.quick-backdrop;
+                            backdrop-note: root.backdrop-note;
+                            search-backdrop-picked(i) => { root.search-backdrop-picked(i); }
+                            quick-backdrop-picked(i) => { root.quick-backdrop-picked(i); }
+                            newtab-background: root.newtab-background;
+                            newtab-line: root.newtab-line;
+                            newtab-line-error: root.newtab-line-error;
+                            newtab-busy: root.newtab-busy;
+                            newtab-thumbs: root.newtab-thumbs;
+                            newtab-preview: root.newtab-preview;
+                            newtab-art: root.newtab-art;
+                            newtab-motion: root.newtab-motion;
+                            newtab-count: root.newtab-count;
+                            newtab-hidden: root.newtab-hidden;
+                            newtab-background-picked(i) => { root.newtab-background-picked(i); }
+                            newtab-choose => { root.newtab-choose(); }
+                            newtab-motion-picked(i) => { root.newtab-motion-picked(i); }
+                            newtab-count-picked(i) => { root.newtab-count-picked(i); }
+                            newtab-unhide => { root.newtab-unhide(); }
+                            newtab-web: root.newtab-web;
+                            newtab-widgets: root.newtab-widgets;
+                            newtab-note: root.newtab-note;
+                            newtab-customize => { root.newtab-customize(); }
+                            newtab-reset => { root.newtab-reset(); }
+                            newtab-forget-prices => { root.newtab-forget-prices(); }
+                            newtab-hide-shop => { root.newtab-hide-shop(); }
+                            helper-actions: root.helper-actions;
+                            helper-actions-toggled => { root.helper-actions-toggled(); }
+                            helper-glow: root.helper-glow;
+                            helper-glow-toggled => { root.helper-glow-toggled(); }
+                            toolbar-items: root.toolbar-items;
+                            toolbar-toggled(i) => { root.toolbar-toggled(i); }
+                            close => { root.settings-close(); }
+                            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        }
+                        // The page hides behind its still while the suggestions show: a click on it is a way out
+                        // with the mouse (the list itself is drawn above, so its rows still take their clicks).
+                        if root.suggestions.length > 0 && !root.omni-open: TouchArea {
+                            width: parent.width;
+                            height: parent.height;
+                            clicked => { root.suggest-dismissed(); }
+                        }
+                    }
+                    // The splitter between the page and a docked terminal.
+                    if root.term-docked: Rectangle {
+                        x: root.split-box-x;
+                        y: root.split-box-y;
+                        width: root.split-box-w;
+                        height: root.split-box-h;
+                        background: split-ta.has-hover || split-ta.pressed ? Theme.accent : Theme.divider;
+                        split-ta := TouchArea {
+                            mouse-cursor: root.term-side == 1 ? row-resize : col-resize;
+                            pointer-event(e) => {
+                                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                    root.split-press(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    root.split-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
                             }
                         }
-                        moved => {
-                            if (self.pressed) {
-                                root.split-drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                            }
-                        }
+                    }
+                    // Always made (so the window can read its place and size), shown only while docked.
+                    term := TermPanel {
+                        x: root.panel-box-x;
+                        y: root.panel-box-y;
+                        width: root.term-docked ? root.panel-box-w : 0px;
+                        height: root.term-docked ? root.panel-box-h : 0px;
+                        visible: root.term-docked;
+                        frame: root.term-frame;
+                        place: root.term-side;
+                        find-open: root.term-find-open;
+                        find-query <=> root.term-find-query;
+                        find-readout: root.term-find-readout;
+                        status: root.term-status;
+                        loading: root.term-loading;
+                        key(t, c, s, a) => { return root.term-key(t, c, s, a); }
+                        dock(i) => { root.term-dock(i); }
+                        hide-panel => { root.term-hide(); }
+                        mouse-owned: root.term-mouse-owned;
+                        pointer(k, b, x, y, m) => { root.term-pointer(k, b, x, y, m); }
+                        wheel(d, x, y, m) => { root.term-wheel(d, x, y, m); }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        body-resized => { root.term-body-resized(); }
+                        find-edited(t) => { root.term-find-edited(t); }
+                        find-step(f) => { root.term-find-step(f); }
+                        find-close => { root.term-find-close(); }
+                        menu-shown(b) => { root.term-menu-shown(b); }
+                    }
                     }
                 }
-                // Always made (so the window can read its place and size), shown only while docked.
-                term := TermPanel {
-                    x: root.panel-box-x;
-                    y: root.panel-box-y;
-                    width: root.term-docked ? root.panel-box-w : 0px;
-                    height: root.term-docked ? root.panel-box-h : 0px;
-                    visible: root.term-docked;
-                    frame: root.term-frame;
-                    place: root.term-side;
-                    find-open: root.term-find-open;
-                    find-query <=> root.term-find-query;
-                    find-readout: root.term-find-readout;
-                    status: root.term-status;
-                    loading: root.term-loading;
-                    key(t, c, s, a) => { return root.term-key(t, c, s, a); }
-                    dock(i) => { root.term-dock(i); }
-                    hide-panel => { root.term-hide(); }
-                    mouse-owned: root.term-mouse-owned;
-                    pointer(k, b, x, y, m) => { root.term-pointer(k, b, x, y, m); }
-                    wheel(d, x, y, m) => { root.term-wheel(d, x, y, m); }
-                    tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-                    body-resized => { root.term-body-resized(); }
-                    find-edited(t) => { root.term-find-edited(t); }
-                    find-step(f) => { root.term-find-step(f); }
-                    find-close => { root.term-find-close(); }
-                    menu-shown(b) => { root.term-menu-shown(b); }
+            }
+        }
+        // Page 5E, Quiet Pro: a hairline along the sidebar's right edge, under the row.
+        if root.window-look == 2: Rectangle {
+            x: side.width - Px.hair();
+            y: Theme.bar-height;
+            width: Px.hair();
+            height: max(0px, root.height - Theme.bar-height);
+            background: Theme.divider;
+        }
+        // The top row. Placed by hand, not by a layout: beside the sidebar (the Classic arrangement) or across the
+        // whole window with the sidebar under it (pick 17E).
+        top-row := Rectangle {
+            x: root.row-across ? 0px : side.width;
+            y: 0px;
+            width: root.row-across ? root.width : max(0px, root.width - side.width);
+            height: Theme.bar-height;
+            background: root.card ? Theme.side : Theme.title;
+            // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
+            // audit 2026-12-06, 31): the tools move to the sidebar's top. They come
+            // back to the row only once it holds them with every pinned button the sidebar's top showed, beside
+            // the bar with all its buttons and a 120 px field (224 px), so a wider window never shows fewer
+            // pinned buttons or folds Reload (review of PR 20, 2).
+            property <int> side-pinned: min(root.ext-buttons.length,
+                max(0, Math.floor((side.width - Px.snap(16px) - tools.base-w) / Px.snap(28px))));
+            // Classic: the room the Collapse button takes before the address row.
+            property <length> lead: root.row-across ? 0px : Px.snap(30px);
+            property <bool> tools-in-side: !root.row-across && side.width >= Px.snap(166px)
+                && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px) - self.lead
+                    - self.side-pinned * Px.snap(28px) < 0px;
+            property <length> row-tools-w: self.tools-in-side ? 0px : tools.width;
+            // Pick 17E and 15.6A: the address is a pill centered over the page (the window less the sidebar), as wide as
+            // the room on both sides of the middle allows, and no wider than its wish: a quiet width, and the whole room
+            // while it has the keys. Short of room for a centered pill (a small window), it takes what lies between the
+            // nav and the tools.
+            property <length> nav-end: nav.x + nav.width + (root.row-across ? Px.snap(32px) : 0px);
+            // 7.8A: the pill that has the keys widens over the tool buttons, which step aside (a click there then
+            // lands on the pill, as in Safari). Only where the pill is centered over the page (the new row).
+            property <bool> tools-aside: bar.input-has-focus && root.row-across && !self.tools-in-side;
+            property <length> tools-left: self.tools-aside ? self.width - buttons.width : self.width - buttons.width - tools.width;
+            property <length> middle: (side.width + self.width) / 2;
+            property <length> half: min(self.middle - (self.nav-end + Px.snap(8px)), self.tools-left - Px.snap(8px) - self.middle);
+            property <bool> centred: self.half * 2 >= Px.snap(240px);
+            // Short of room for a centered pill, it stays over the page (right of the sidebar) when the page's width
+            // from the sidebar's edge to the tools still holds a usable pill, else it takes what lies between the nav
+            // and the tools.
+            property <length> lo: (!self.centred && side.width + Px.snap(8px) > self.nav-end + Px.snap(8px)
+                && self.tools-left - Px.snap(8px) - (side.width + Px.snap(8px)) >= Px.snap(180px))
+                ? side.width + Px.snap(8px) : self.nav-end + Px.snap(8px);
+            property <length> room: self.centred ? self.half * 2 : max(0px, self.tools-left - Px.snap(8px) - self.lo);
+            property <length> wish: bar.input-has-focus ? self.room : min(self.room, max(Px.snap(220px), min(Px.snap(460px), (self.width - side.width) * 0.4)));
+            property <length> pill-w: self.wish;
+            property <length> pill-x: self.centred ? self.middle - self.pill-w / 2 : self.lo + (self.room - self.pill-w) / 2;
+            // Forward needs a field of 120 px beside the whole nav and the tools.
+            property <bool> fwd-fits: self.width - buttons.width - tools.base-w - nav.full-w - Px.snap(32px) - Px.snap(20px) - Px.snap(120px) >= 0px;
+            WindowMoveArea {
+                x: 0px;
+                y: 0px;
+                width: max(0px, parent.width - buttons.width - parent.row-tools-w);
+                height: parent.height;
+            }
+            nav := NavButtons {
+                x: Px.snap(6px);
+                height: parent.height;
+                visible: root.row-across;
+                can-back: root.can-back;
+                can-forward: root.can-forward;
+                loading: root.loading;
+                fwd-fits: parent.fwd-fits;
+                hide-fwd: root.hide-forward;
+                back => { root.back(); }
+                forward => { root.forward(); }
+                reload => { root.reload(); }
+                stop => { root.stop(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            // Pick 17E: Collapse sits right after the nav group, in the row (it slides with the sidebar's edge in the
+            // mockup; here it stays beside the nav).
+            // Classic has it too, at the start of its row (Max, 2026-12-18: the dock no longer holds it).
+            collapse-btn := WebButton {
+                x: root.row-across ? nav.x + nav.width + Px.snap(4px) : Px.snap(6px);
+                y: (parent.height - self.height) / 2;
+                path: Glyphs.sidebar;
+                size: 16px;
+                weight: 1.8;
+                pose: 4;
+                label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
+                activated => { root.toggle-sidebar(); }
+                hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+            }
+            bar := WebBar {
+                bare: root.row-across;
+                x: root.row-across ? parent.pill-x : parent.lead;
+                width: root.row-across ? parent.pill-w : max(0px, min(parent.width - buttons.width - parent.row-tools-w - 8px - parent.lead, 1100px));
+                animate x, width { duration: Motion.d(150ms); easing: ease-out; }
+                height: parent.height;
+                url: root.url;
+                loading: root.loading;
+                can-back: root.can-back;
+                can-forward: root.can-forward;
+                security: root.security;
+                can-star: root.can-star;
+                starred: root.starred;
+                typed(t) => { root.typed(t); }
+                suggest-move(d) => { root.suggest-move(d); }
+                blurred => { root.address-blurred(); }
+                star-clicked => { root.star-clicked(); }
+                back => { root.back(); }
+                forward => { root.forward(); }
+                reload => { root.reload(); }
+                stop => { root.stop(); }
+                submit(t) => { root.submit(t); }
+                escape => { root.address-escape(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            // The tools sit at the row's right end, just left of the window buttons (PR 11).
+            // Never over the sidebar's controls: in the row, the pinned buttons that do not fit beside the bar
+            // with all its buttons and a 120 px field are left out; in the sidebar's top, those that do not fit
+            // its width.
+            tools := ToolRow {
+                visible: !parent.tools-aside;
+                x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
+                max-pinned: parent.tools-in-side
+                    ? parent.side-pinned
+                    : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px) - parent.lead) / Px.snap(28px));
+                height: parent.height;
+                dl-active: root.dl-active;
+                dl-fraction: root.dl-fraction;
+                dl-done: root.dl-done;
+                downloads-open: root.downloads-open;
+                downloads => { root.downloads-clicked(); }
+                terminal-open: root.term-open;
+                terminal-key: root.term-key-label;
+                ext-buttons: root.ext-buttons;
+                show-downloads: root.show-downloads;
+                show-terminal: root.show-terminal;
+                show-history: root.show-history;
+                show-shield: root.show-shield;
+                show-extensions: root.show-extensions;
+                show-settings: root.show-settings;
+                history-open: root.history-open;
+                shield-open: root.shield-open;
+                extensions-open: root.extensions-open;
+                settings-open: root.settings-open;
+                history => { root.foot-history(); }
+                shield => { root.shield-clicked(); }
+                extensions => { root.extensions-clicked(); }
+                settings => { root.settings-clicked(); }
+                tool-menu(i, x, y, w, h) => { root.tool-menu(i, x, y, w, h); }
+                ext-action(i, x, y, w, h) => { root.ext-action(i, x, y, w, h); }
+                terminal => { root.terminal-clicked(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            buttons := HorizontalLayout {
+                x: parent.width - self.width;
+                width: root.row-across ? 138px : 118px;
+                padding-right: root.row-across ? 0px : 4px;
+                spacing: 0px;
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        flat: root.row-across;
+                        flat-h: Theme.bar-height;
+                        label: "Minimize";
+                        commands: "M6 12h12";
+                        clicked => { root.minimize-clicked(); }
+                    }
                 }
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        flat: root.row-across;
+                        flat-h: Theme.bar-height;
+                        label: "Maximize";
+                        commands: "M7.5 6h9a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-9a1.5 1.5 0 0 1-1.5-1.5v-9a1.5 1.5 0 0 1 1.5-1.5z";
+                        clicked => { root.maximize-clicked(); }
+                    }
                 }
+                VerticalLayout {
+                    alignment: center;
+                    TitleButton {
+                        flat: root.row-across;
+                        flat-h: Theme.bar-height;
+                        label: "Close";
+                        danger: true;
+                        commands: "M7 7l10 10M17 7L7 17";
+                        clicked => { root.close-clicked(); }
+                    }
+                }
+            }
+            // Page 5E, Quiet Pro: a hairline along the row's foot.
+            if root.window-look == 2: Rectangle {
+                y: parent.height - Px.hair();
+                width: parent.width;
+                height: Px.hair();
+                background: Theme.divider;
             }
         }
     }
@@ -1116,48 +1470,6 @@ export component AppWindow inherits Window {
         picked(i) => { root.suggest-picked(i); }
     }
 
-    if root.bookmark-menu-items.length > 0: ListMenu {
-        width: root.width;
-        height: root.height;
-        at-x: root.bookmark-menu-x;
-        at-y: root.bookmark-menu-y;
-        items: root.bookmark-menu-items;
-        init => {
-            root.bmenu-fact-y = self.panel-top;
-            root.bmenu-fact-h = self.panel-height;
-            root.bmenu-fact-rows-h = self.rows-content-h;
-            root.bmenu-fact-view-h = self.rows-view-h;
-        }
-        changed panel-top => { root.bmenu-fact-y = self.panel-top; }
-        changed panel-height => { root.bmenu-fact-h = self.panel-height; }
-        changed rows-content-h => { root.bmenu-fact-rows-h = self.rows-content-h; }
-        changed rows-view-h => { root.bmenu-fact-view-h = self.rows-view-h; }
-        picked(i) => { root.bookmark-menu-picked(i); }
-        dismissed => { root.bookmark-menu-dismissed(); }
-    }
-
-    // The toolbar's menu (PR 30): a right click on a tool. It reaches over the page, so the page is under its still.
-    if root.tool-menu-items.length > 0: ListMenu {
-        width: root.width;
-        height: root.height;
-        at-x: root.tool-menu-x;
-        at-y: root.tool-menu-y;
-        items: root.tool-menu-items;
-        picked(i) => { root.tool-menu-picked(i); }
-        dismissed => { root.tool-menu-dismissed(); }
-    }
-
-    if root.menu-open: TabMenu {
-        width: root.width;
-        height: root.height;
-        at-x: root.menu-x;
-        at-y: root.menu-y;
-        pinned: root.menu-pinned;
-        can-sleep: root.menu-can-sleep;
-        keep-awake: root.menu-keep-awake;
-        picked(i) => { root.menu-picked(i); }
-        dismissed => { root.menu-dismissed(); }
-    }
 
     // The extensions' dialog and the added bubble, over the page's still (PR 14).
     ext-dialog := ExtDialog {
@@ -1193,6 +1505,29 @@ export component AppWindow inherits Window {
         area-w: page.width;
         area-h: page.height;
         dismissed => { root.ext-bubble-dismissed(); }
+    }
+
+    // The first-run setup: the whole window (look M3), over the sidebar and the top row.
+    setup := SetupPage {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        visible: root.setup-open;
+        appearance: root.appearance;
+        window-look: root.window-look;
+        window-look-note: root.window-look-note;
+        dock-tiles: root.dock-tiles;
+        art: root.setup-art;
+        has-art: root.setup-has-art;
+        step <=> root.setup-step;
+        appearance-picked(i) => { root.appearance-picked(i); }
+        window-look-picked(i) => { root.window-look-picked(i); }
+        finish => { root.setup-finish(); }
+        skip => { root.setup-skip(); }
+        minimize => { root.minimize-clicked(); }
+        maximize => { root.maximize-clicked(); }
+        close => { root.close-clicked(); }
     }
 
     tip := Tip {

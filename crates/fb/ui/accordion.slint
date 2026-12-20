@@ -1,0 +1,71 @@
+// Pick 6.2E, accordion sections (look plan P3): a heading row with a chevron that opens and folds the group under it.
+// The height eases in 150 ms behind a clip (the mockup's .45 s, capped); the chevron swaps between two drawn paths,
+// as the renderer cannot turn one. While the settings search is on (`forced`) every group that has a match is open.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+
+export component Accordion inherits Rectangle {
+    in property <string> title;
+    in-out property <bool> open: true;
+    // Open while a search is on, whatever `open` says.
+    in property <bool> forced;
+    property <bool> shown: root.open || root.forced;
+    // The heading row's height.
+    out property <length> head-h: 34px;
+    height: root.head-h + body.height;
+    head := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: root.head-h;
+        accessible-role: button;
+        accessible-label: root.title;
+        accessible-expanded: root.shown;
+        accessible-action-default => { root.open = !root.open; }
+        Text {
+            x: 4px;
+            y: 6px;
+            height: 28px;
+            text: root.title;
+            font-family: Theme.font-ui;
+            font-size: 12px;
+            font-weight: 600;
+            color: hta.has-hover ? Theme.text-soft : Theme.dim;
+            vertical-alignment: center;
+            letter-spacing: 0.2px;
+        }
+        Path {
+            x: parent.width - 20px - self.stroke-width / 2;
+            y: 12px - self.stroke-width / 2;
+            width: 10px + self.stroke-width;
+            height: 10px + self.stroke-width;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.shown ? Glyphs.chevron-up : Glyphs.chevron-down;
+            fill: transparent;
+            stroke: hta.has-hover ? Theme.text-soft : Theme.dim;
+            stroke-width: 2.4 * 10px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        hta := TouchArea {
+            enabled: !root.forced;
+            clicked => { root.open = !root.open; }
+        }
+    }
+    body := Rectangle {
+        x: 0px;
+        width: parent.width;
+        y: root.head-h;
+        height: root.shown ? inner.preferred-height : 0px;
+        clip: true;
+        animate height { duration: Motion.d(150ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+        inner := VerticalLayout {
+            y: 0px;
+            height: self.preferred-height;
+            alignment: start;
+            padding-bottom: 14px;
+            @children
+        }
+    }
+}

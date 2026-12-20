@@ -1407,6 +1407,7 @@ dependencies = [
  "fb-store",
  "fb-tabs",
  "fb-term",
+ "fb-theme",
  "fb-web",
  "fb-win",
  "log",
@@ -1417,6 +1418,8 @@ dependencies = [
  "slint",
  "slint-build",
  "tempfile",
+ "ureq",
+ "url",
  "windows-sys 0.61.2",
  "zune-jpeg",
 ]
@@ -1504,6 +1507,7 @@ dependencies = [
 name = "fb-tabs"
 version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
  "fb-win",
  "log",
  "serde_json",

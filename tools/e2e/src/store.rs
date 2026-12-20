@@ -189,7 +189,7 @@ pub fn suggest(ctx: &Ctx) -> Result<(), String> {
     )?;
     // The list reaches over the page: the page hides behind its still.
     run.wait_for("the page covered by the list", WAIT, |s| {
-        s["overlay"]["phase"] == "still"
+        s["overlay"]["phase"] == "still" || s["newtab"]["open"] == true
     })?;
     run.cmd(json!({"do": "suggest-pick", "index": 0}))?;
     let s = run.wait_for("the suggestion opened", WAIT, |s| {
@@ -227,7 +227,8 @@ pub fn suggest_input(ctx: &Ctx) -> Result<(), String> {
     // Keys through the window: the field's own `edited` asks for the suggestions.
     run.cmd(json!({"do": "keys", "text": "nav 1"}))?;
     run.wait_for("a suggestion for the typed keys", WAIT, |s| {
-        suggests(s, &nav) && s["overlay"]["phase"] == "still"
+        // A blank tab shows the new tab page, which has no view to hide: no still is made behind the list.
+        suggests(s, &nav) && (s["overlay"]["phase"] == "still" || s["newtab"]["open"] == true)
     })?;
     // The arrow keys, caught by the field's key handler.
     run.cmd(json!({"do": "press", "key": "down"}))?;
@@ -238,7 +239,8 @@ pub fn suggest_input(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("back to the typed text by the up arrow", WAIT, |s| {
         records(s)["suggest_selected"].is_null()
     })?;
-    // A click on the page area (its still) closes the list: the page comes back.
+    // A click on the page area closes the list: the page comes back. This tab is blank, so the area shows the new
+    // tab page, but the list's dismiss area lies above it (app.slint), so the click reaches no tile.
     run.cmd(json!({"do": "click-page"}))?;
     run.wait_for("the list closed by a click on the page", WAIT, |s| {
         suggestions(s).is_empty() && s["overlay"]["phase"] == "live"

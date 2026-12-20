@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Model};
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRoundRectRgn, SetWindowRgn};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, LWA_ALPHA, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
@@ -135,6 +137,8 @@ pub struct DlPop {
     button: (i32, i32, i32, i32),
     was_down: bool,
     was_esc: bool,
+    /// The front tab when the list opened: another front tab closes it.
+    front: Option<String>,
     pub steps: u64,
     pub opened: u64,
 }
@@ -161,6 +165,7 @@ impl DlPop {
             button: (0, 0, 0, 0),
             was_down: false,
             was_esc: false,
+            front: None,
             steps: 0,
             opened: 0,
         }
@@ -169,29 +174,6 @@ impl DlPop {
     fn going_out(&self) -> bool {
         matches!(self.motion, Motion::Out { .. })
     }
-}
-
-fn copy_theme(app: &crate::AppWindow, w: &DownloadsPopup) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
 }
 
 fn wire(w: &DownloadsPopup) {
@@ -283,6 +265,11 @@ impl Ctl {
         }
         if self.dpop.mode == Mode::Open && !self.e2e {
             self.dl_popup_watch_outside();
+            // Another front tab (a click in the sidebar, a key) is a click elsewhere too.
+            if self.dpop.front.as_deref() != self.shell.active() {
+                self.dl_popup_out();
+                return;
+            }
         }
         if self.dpop.motion == Motion::Still {
             self.place_dl_popup();
@@ -294,7 +281,8 @@ impl Ctl {
         // SAFETY: plain input queries.
         let (down, esc) = unsafe {
             (
-                GetAsyncKeyState(i32::from(VK_LBUTTON)) < 0,
+                GetAsyncKeyState(i32::from(VK_LBUTTON)) < 0
+                    || GetAsyncKeyState(i32::from(VK_RBUTTON)) < 0,
                 GetAsyncKeyState(i32::from(VK_ESCAPE)) < 0,
             )
         };
@@ -307,6 +295,16 @@ impl Ctl {
             return;
         }
         if !pressed {
+            return;
+        }
+        self.dl_popup_press_outside();
+    }
+
+    /// A press of a mouse button now: it closes the list unless it is on the card or on the button (the button's own
+    /// click opens and closes it). Also called for a press the main window itself gets (its sidebar and rows), which
+    /// does not depend on polling the mouse.
+    pub(crate) fn dl_popup_press_outside(&mut self) {
+        if self.dpop.mode != Mode::Open || self.e2e {
             return;
         }
         let Some(h) = self.dpop.hwnd else {
@@ -349,7 +347,7 @@ impl Ctl {
         wire(&w);
         w.set_rows(slint::ModelRc::from(self.dpop.model.clone()));
         if let Some(app) = self.app.upgrade() {
-            copy_theme(&app, &w);
+            crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the downloads popup could not be made ahead: {e}");
@@ -418,6 +416,7 @@ impl Ctl {
             self.dpop.mode = Mode::Open;
             self.dpop.deadline = None;
             self.dpop.was_down = true;
+            self.dpop.front = self.shell.active().map(str::to_owned);
             self.sync_dl_popup_rows();
             self.place_dl_popup();
             self.present_dl_popup();
@@ -449,13 +448,14 @@ impl Ctl {
         }
         let moves = !app.global::<crate::Motion>().get_reduce();
         if let Some(w) = self.dpop.window.as_ref() {
-            copy_theme(&app, w);
+            crate::look::join(w, &app);
         }
         self.dpop.timer.stop();
         self.dpop.mode = mode;
         self.dpop.opened += 1;
         self.dpop.was_down = true;
         self.dpop.was_esc = true;
+        self.dpop.front = self.shell.active().map(str::to_owned);
         self.dpop.motion = Motion::Still;
         self.dpop.t = if moves { 0.0 } else { 1.0 };
         self.dpop.size = (0.0, 0.0);
@@ -507,6 +507,7 @@ impl Ctl {
                         _ => "ended",
                     }
                     .into(),
+                    failed: matches!(i.status, Status::Failed(_)),
                 }
             })
             .collect();
@@ -532,13 +533,28 @@ impl Ctl {
         let scale = w.window().scale_factor().max(0.1);
         let win_w = app.window().size().width as f32 / main_scale;
         let (bx, by, bw) = (
-            app.get_dl_btn_x() / 1.0,
-            app.get_dl_btn_y() / 1.0,
-            app.get_dl_btn_w() / 1.0,
+            app.get_dl_anchor_x(),
+            app.get_dl_anchor_y(),
+            app.get_dl_anchor_w(),
         );
-        let left = left_for(bx, bw, win_w).round();
-        let top = if bw > 0.0 { by + BUTTON_H + GAP } else { 40.0 }.round();
         let height = height_for(self.dpop.model.row_count(), self.dpop.mode == Mode::Open);
+        // The foot dock holds Downloads (2026-12-17): its tile is at the window's foot, so the card stands above it (in
+        // the rail, beside it, its foot at the tile's).
+        let in_dock = app.get_dl_in_dock();
+        let rail = app.get_collapsed();
+        let (left, top, button_h) = if in_dock && rail {
+            (bx + bw + GAP, (by + bw - height).max(EDGE), bw)
+        } else if in_dock {
+            let l = (bx + bw / 2.0 - WIDTH / 2.0).clamp(EDGE, (win_w - WIDTH - EDGE).max(EDGE));
+            (l, (by - height - GAP).max(EDGE), bw)
+        } else {
+            (
+                left_for(bx, bw, win_w),
+                if bw > 0.0 { by + BUTTON_H + GAP } else { 40.0 },
+                BUTTON_H,
+            )
+        };
+        let (left, top) = (left.round(), top.round());
         let size = (WIDTH, height);
         if size != self.dpop.size {
             self.dpop.size = size;
@@ -562,7 +578,7 @@ impl Ctl {
             origin.x + (bx * main_scale) as i32,
             origin.y + (by * main_scale) as i32,
             (bw * main_scale) as i32,
-            (BUTTON_H * main_scale) as i32,
+            (button_h * main_scale) as i32,
         );
         if self.dpop.at != Some(at) {
             // SAFETY: our own window, moved without activation or a change of order.
@@ -594,7 +610,7 @@ impl Ctl {
     }
 
     /// The window's snapshot, faded to the look and let down as it comes in, on the picture window.
-    fn present_dl_popup(&mut self) -> bool {
+    pub(crate) fn present_dl_popup(&mut self) -> bool {
         self.dpop.redraw_due = false;
         let (Some(app), Some(w), Some(pixels), Some(at)) = (
             self.app.upgrade(),
@@ -607,8 +623,8 @@ impl Ctl {
         let Ok(shot) = w.window().take_snapshot() else {
             return false;
         };
-        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let px = crate::quick_window::premultiplied_bgra(shot.as_bytes());
+        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let scale = app.window().scale_factor().max(0.1);
         let k = GROW_FROM + (1.0 - GROW_FROM) * self.dpop.t;
         let (nw, nh) = (

@@ -24,7 +24,7 @@ pub const BLUR_WAIT: Duration = Duration::from_millis(900);
 /// The backgrounds' settings and the blurred still.
 pub struct BackdropUi {
     pub prefs: BackdropPrefs,
-    settings_file: PathBuf,
+    pub(crate) settings_file: PathBuf,
     /// A failed save, said under the card in red.
     pub note: Option<String>,
     /// The blurred still: the still's count and its picture (None: it could not be made; the sharp one shows).
@@ -49,6 +49,16 @@ impl BackdropUi {
             decoding: None,
             made: 0,
         }
+    }
+
+    /// What the centered address bar draws now (the saved row).
+    pub fn search(&self) -> Backdrop {
+        self.prefs.search
+    }
+
+    /// What the quick message bar draws now.
+    pub fn quick(&self) -> Backdrop {
+        self.prefs.quick
     }
 
     /// No still: the blurred one goes too (a blur still running is dropped when it comes).
@@ -101,8 +111,7 @@ impl Ctl {
             );
         }
         // Only Blur and Both need the page's still under the quick bar (it is a window of its own over the page).
-        self.shell
-            .set_quick_still(self.backdrop.prefs.quick.blurs());
+        self.shell.set_quick_still(self.backdrop.quick().blurs());
         self.sync();
     }
 
@@ -111,18 +120,17 @@ impl Ctl {
         if !settings_open {
             self.backdrop.note = None;
         }
-        self.shell
-            .set_quick_still(self.backdrop.prefs.quick.blurs());
-        app.set_search_backdrop(self.backdrop.prefs.search.index());
-        app.set_quick_backdrop(self.backdrop.prefs.quick.index());
+        self.shell.set_quick_still(self.backdrop.quick().blurs());
+        app.set_search_backdrop(self.backdrop.search().index());
+        app.set_quick_backdrop(self.backdrop.quick().index());
         app.set_backdrop_note(self.backdrop.note.clone().unwrap_or_default().into());
     }
 
     /// The still shown now should be blurred: a bar set to Blur or Both is open (or fading): the centered address bar
     /// by the search row, the quick message bar by its own.
     pub(crate) fn still_wants_blur(&self) -> bool {
-        (self.shell.omni() != shell::Omni::Closed && self.backdrop.prefs.search.blurs())
-            || (self.shell.quick() != shell::Omni::Closed && self.backdrop.prefs.quick.blurs())
+        (self.shell.omni() != shell::Omni::Closed && self.backdrop.search().blurs())
+            || (self.shell.quick() != shell::Omni::Closed && self.backdrop.quick().blurs())
     }
 
     /// Starts the blur of the still `generation` unless it is made or running.

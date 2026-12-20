@@ -49,7 +49,7 @@ const FOOT_GAP: f32 = 16.0;
 const TOP_SHARE: f32 = 0.35;
 const BAR_HEIGHT: f32 = 36.0;
 const INPUT_H: f32 = 54.0;
-const ROW_H: f32 = 44.0;
+pub const ROW_H: f32 = 34.0;
 const PAD: f32 = 6.0;
 const MAX_ROWS: f32 = 11.0;
 const HEAD_H: f32 = 26.0;
@@ -222,29 +222,6 @@ impl OmniWin {
     }
 }
 
-fn copy_theme(app: &crate::AppWindow, w: &OmniWindow) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
-}
-
 /// A click on the dim (from its window procedure; the quick bar's dim has the same one): the bar open closes, on the
 /// UI thread a moment later.
 pub fn dim_clicked() {
@@ -360,7 +337,7 @@ impl Ctl {
         };
         wire(&w);
         if let Some(app) = self.app.upgrade() {
-            copy_theme(&app, &w);
+            crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the search bar's window could not be made ahead: {e}");
@@ -427,11 +404,11 @@ impl Ctl {
         }
         self.owin.opened_at = Some(Instant::now());
         self.owin.open_ms = None;
-        copy_theme(&app, w);
+        crate::look::join(w, &app);
         w.set_open(true);
         let url = app.get_url();
         w.invoke_show(url);
-        self.owin.dims = self.backdrop.prefs.search.index() != 0;
+        self.owin.dims = self.backdrop.search().index() != 0;
         self.owin.rows.clear();
         self.sync_omni_rows();
         if self.owin.hwnd.is_none() {
@@ -586,8 +563,8 @@ impl Ctl {
         let Ok(shot) = w.window().take_snapshot() else {
             return false;
         };
-        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let px = crate::quick_window::premultiplied_bgra(shot.as_bytes());
+        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let scale = app.window().scale_factor().max(0.1);
         // The entrance: from 96 % of its width and 10 px higher, fading in (the look the bar had in the main window).
         let k = GROW_FROM + (1.0 - GROW_FROM) * self.owin.t;
@@ -835,8 +812,8 @@ mod tests {
     fn the_bar_sits_35_percent_down_and_rises_on_a_short_window() {
         assert_eq!(rest_y(1000.0), 350.0);
         // A short window: raised so the fullest list ends inside it, never above the title row's end.
-        let short = rest_y(720.0);
-        assert!(short < 720.0 * TOP_SHARE);
+        let short = rest_y(600.0);
+        assert!(short < 600.0 * TOP_SHARE);
         assert!(short >= BAR_HEIGHT + 32.0);
     }
 

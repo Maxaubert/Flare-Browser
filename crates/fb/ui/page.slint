@@ -4,18 +4,19 @@
 // (spec section 13).
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
+import { Toggle, ButtonFace } from "controls.slint";
 
 // The ink on the accent (a primary button's label, a switch's knob) and the soft red of a removal.
 export global Ink {
-    out property <color> on-accent: #1d1306;
-    out property <color> knob: #f2efe6;
-    out property <color> danger: #f0a39a;
+    out property <color> on-accent: Theme.on-accent;
+    out property <color> knob: Theme.knob;
+    out property <color> danger: Theme.danger;
     // A surface on the page's ground (a group of rows), its hover, and the line between its rows.
-    out property <color> surface: #ffffff08;
-    out property <color> row-hover: #ffffff0a;
-    out property <color> line: #ffffff0f;
+    out property <color> surface: Theme.wash-08;
+    out property <color> row-hover: Theme.wash-0a;
+    out property <color> line: Theme.wash-0f;
     // The text selection in the pages' fields.
-    out property <color> selection: #fe8f3459;
+    out property <color> selection: Theme.selection;
 }
 
 // The pages' one column: every page's head and rows have this width at most, so the head stays in place from page
@@ -66,20 +67,25 @@ export component TextButton inherits Rectangle {
     callback clicked();
     width: txt.preferred-width + (root.icon != "" ? 34px : 22px);
     height: 28px;
-    border-radius: Theme.radius-row;
-    background: root.kind == 1
-        ? (ta.pressed ? Theme.accent.darker(0.12) : ta.has-hover ? Theme.accent-hi : Theme.accent)
-        : root.kind == 2
-            ? (ta.pressed ? Theme.hover-hi : ta.has-hover ? Theme.hover : transparent)
-            : (ta.pressed ? Theme.text.with-alpha(0.13) : ta.has-hover ? Theme.text.with-alpha(0.09) : Theme.field);
-    animate background { duration: Motion.d(90ms); easing: ease-out; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
+    // Pick 3.2B, the soft pill: primary is the accent; the quiet kind a soft accent tint; a danger one a soft red;
+    // a ghost has no fill until the pointer is on it. Held, the face shrinks (`ButtonFace`).
+    ButtonFace {
+        pressed: ta.pressed;
+        fill: root.kind == 1
+            ? (ta.has-hover ? Theme.accent-hi : Theme.accent)
+            : root.kind == 2
+                ? (ta.has-hover ? Theme.hover : transparent)
+                : root.danger
+                    ? Theme.danger.with-alpha(ta.has-hover ? 0.24 : 0.15)
+                    : Theme.accent.with-alpha(ta.has-hover ? 0.25 : 0.16);
+    }
     property <color> ink: root.kind == 1 ? Ink.on-accent
-        : (root.danger && ta.has-hover) ? Ink.danger
-        : ta.has-hover ? Theme.text
-        : root.kind == 2 ? Theme.dim : Theme.text-soft;
+        : (root.danger && (ta.has-hover || root.kind != 2)) ? Ink.danger
+        : root.kind == 2 ? (ta.has-hover ? Theme.text : Theme.dim)
+        : Theme.accent-ink;
     if root.icon != "": Icon {
         x: 10px;
         y: (parent.height - self.height) / 2;
@@ -121,13 +127,18 @@ export component IconButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
+    // Pick 4.6C: held, the glyph gives a little (86 %) and springs back.
     Icon {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        size: root.glyph;
+        size: ta.pressed ? root.glyph * 0.86 : root.glyph;
         path: root.path;
         ink: ta.has-hover ? (root.danger ? Ink.danger : Theme.text) : Theme.icon;
         stroke-units: 2.1;
+        animate size {
+            duration: Motion.d(ta.pressed ? 90ms : 150ms);
+            easing: ta.pressed ? ease-out : cubic-bezier(0.34, 1.6, 0.5, 1);
+        }
     }
     ta := TouchArea {
         clicked => {
@@ -140,54 +151,16 @@ export component IconButton inherits Rectangle {
     }
 }
 
-// An on and off switch: the accent track when on, its knob sliding across. A switch with no text beside it shows
-// its label as a tooltip (`tip`, connected only there).
-export component Switch inherits Rectangle {
-    in property <bool> checked;
-    in property <string> label;
-    in property <bool> enabled: true;
-    callback toggled();
-    callback tip(string, length, length, length, length);
-    width: 34px;
-    height: 20px;
-    border-radius: self.height / 2;
-    background: root.checked ? (ta.has-hover ? Theme.accent-hi : Theme.accent) : (ta.has-hover ? Theme.text.with-alpha(0.22) : Theme.text.with-alpha(0.15));
-    opacity: root.enabled ? 1 : 0.45;
-    animate background { duration: Motion.d(120ms); easing: ease-out; }
-    accessible-role: checkbox;
-    accessible-checked: root.checked;
-    accessible-label: root.label;
-    accessible-action-default => { if (root.enabled) { root.toggled(); } }
-    knob := Rectangle {
-        x: root.checked ? root.width - self.width - 3px : 3px;
-        y: 3px;
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
-        background: root.checked ? Ink.knob : Theme.text-soft;
-        drop-shadow-offset-y: 1px;
-        drop-shadow-blur: 2px;
-        drop-shadow-color: #00000059;
-        animate x { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
-    }
-    ta := TouchArea {
-        enabled: root.enabled;
-        clicked => {
-            root.tip("", 0px, 0px, 0px, 0px);
-            root.toggled();
-        }
-        changed has-hover => {
-            root.tip(self.has-hover ? root.label : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
-        }
-    }
-}
+// An on and off switch (pick 3.1B, `controls.slint`): the accent track when on, a wide pill knob that lifts into a
+// ring while held. A switch with no text beside it shows its label as a tooltip (`tip`, connected only there).
+export component Switch inherits Toggle { }
 
 // A site's mark: its icon when one is known, else its first letter on a colour of its own.
 export component SiteMark inherits Rectangle {
     in property <bool> has-icon;
     in property <image> icon;
     in property <string> letter;
-    in property <color> tint: #3b3f46;
+    in property <color> tint: Theme.chip-tint;
     in property <length> size: 16px;
     width: root.size;
     height: root.size;
@@ -298,10 +271,11 @@ export component Field inherits Rectangle {
     }
     height: 34px;
     border-radius: 8px;
-    background: input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
-    border-width: Px.hair();
-    border-color: input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.divider;
-    animate background, border-color { duration: Motion.d(120ms); easing: ease-out; }
+    // Pick 3.5A: a 1.5 px border that turns accent when the field holds the keys.
+    background: Theme.card-ground;
+    border-width: 1.5px;
+    border-color: input.has-focus ? Theme.accent : Theme.wash-2e;
+    animate border-color { duration: Motion.d(120ms); easing: ease-out; }
     Icon {
         x: 11px;
         y: (parent.height - self.height) / 2;

@@ -1,0 +1,119 @@
+// The Ctrl+Tab switcher (look pick 9.15, checklist tabs.b): a bar of the tabs, most recently used first, each with a
+// small picture of its page taken when it was left (or its icon and colour while it has none), the one the walk is
+// on marked. It shows once Ctrl has been held a moment (a tap
+// switches with no bar) and goes when Ctrl is let go (`switcher_glue.rs`: its snapshot on a layered
+// window of ours over the live page, as the downloads card is shown). It takes no clicks and no keys. No motion.
+import { Theme, Px } from "theme.slint";
+
+export global SwitchLook {
+    // One tab's box and the gap between boxes (logical px); the bar's padding.
+    out property <length> item-w: 168px;
+    out property <length> item-h: 132px;
+    out property <length> gap: 6px;
+    out property <length> pad: 8px;
+    // The picture's box inside a tab's box (its width is the picture's, at the window's scale).
+    out property <length> pic-w: 152px;
+    out property <length> pic-h: 92px;
+    out property <length> radius: 14px;
+}
+
+export struct SwitchItem {
+    title: string,
+    icon: image,
+    has-icon: bool,
+    thumb: image,
+    has-thumb: bool,
+    // The page's own colour, behind the icon of a tab with no picture.
+    tint: color,
+    // The browser's own pages have no site icon: the first letter stands in.
+    letter: string,
+    // The tab the walk is on.
+    marked: bool,
+}
+
+export component TabSwitcher inherits Window {
+    title: "Flare Browser tab switcher";
+    no-frame: true;
+    // Transparent: the app takes the window's snapshot (rounded corners and all) and puts it on a layered window.
+    background: transparent;
+    default-font-family: Theme.font-ui;
+    in property <[SwitchItem]> items;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        border-radius: SwitchLook.radius;
+        background: Theme.side-flat;
+        border-width: Px.hair();
+        border-color: Theme.text.with-alpha(0.10);
+        clip: true;
+
+        HorizontalLayout {
+            padding: SwitchLook.pad;
+            spacing: SwitchLook.gap;
+            alignment: start;
+            for it in root.items: Rectangle {
+                width: SwitchLook.item-w;
+                height: SwitchLook.item-h;
+                border-radius: 10px;
+                background: it.marked ? Theme.accent.with-alpha(0.16) : transparent;
+                border-width: it.marked ? 2px : 0px;
+                border-color: Theme.accent;
+
+                Rectangle {
+                    x: (parent.width - SwitchLook.pic-w) / 2;
+                    y: 8px;
+                    width: SwitchLook.pic-w;
+                    height: SwitchLook.pic-h;
+                    border-radius: 6px;
+                    clip: true;
+                    background: it.tint.with-alpha(0.22);
+                    if it.has-thumb: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: it.thumb;
+                        image-fit: cover;
+                    }
+                    if !it.has-thumb && it.has-icon: Image {
+                        x: (parent.width - 16px) / 2;
+                        y: (parent.height - 16px) / 2;
+                        width: 16px;
+                        height: 16px;
+                        source: it.icon;
+                    }
+                    if !it.has-thumb && !it.has-icon: Text {
+                        text: it.letter;
+                        font-family: Theme.font-ui;
+                        font-size: 28px;
+                        font-weight: 600;
+                        color: Theme.text-soft;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                if it.has-icon: Image {
+                    x: 14px;
+                    y: 8px + SwitchLook.pic-h + 12px;
+                    width: 16px;
+                    height: 16px;
+                    source: it.icon;
+                }
+                Text {
+                    x: it.has-icon ? 36px : 14px;
+                    y: 8px + SwitchLook.pic-h + 8px;
+                    width: parent.width - self.x - 12px;
+                    height: 24px;
+                    text: it.title;
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    font-weight: it.marked ? 600 : 400;
+                    color: it.marked ? Theme.text : Theme.text-soft;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

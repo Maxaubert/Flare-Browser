@@ -286,7 +286,7 @@ pub fn covers_most(area: (i32, i32, i32, i32), inner: (i32, i32, i32, i32)) -> b
 
 /// Is a window of the owner's own children (the page's view) still shown over most of the page area `area`
 /// (client px)? The pages' views are the main window's only child windows; the front one fills the page area.
-fn view_shows(owner: isize, area: (i32, i32, i32, i32)) -> bool {
+pub(crate) fn view_shows(owner: isize, area: (i32, i32, i32, i32)) -> bool {
     struct Acc {
         parent: HWND,
         area: (i32, i32, i32, i32),

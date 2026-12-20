@@ -1,6 +1,6 @@
-// The tab menu (the pattern of Flare's `menus.slint`: a panel on the menu ground with 28 px rows, filling
-// the window so a press outside it dismisses). It reaches over the page, so the page is covered by its
-// still while it is open (spec section 3).
+// The tab menu, the bookmark menu and the toolbar's and dock's menus (the pattern of Flare's `menus.slint`: a panel
+// on the menu ground with 28 px rows). Each shows in a window of its own over the live page (`menu_window.rs`), so
+// the page keeps running under it (Max, 2026-12-18: a right click stopped an animated page).
 import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 
@@ -44,127 +44,98 @@ component MenuItem inherits Rectangle {
     }
 }
 
-// The menu over the whole window. `at-x` and `at-y` are where it was asked for (the pointer); it is kept
-// inside the window.
-export component TabMenu inherits Rectangle {
-    in property <length> at-x;
-    in property <length> at-y;
-    // The tab is pinned (the third row says Unpin).
-    in property <bool> pinned;
-    // The tab is behind the front one with a view: "Sleep now" shows.
-    in property <bool> can-sleep;
-    // The tab is kept awake (the row says Allow sleep).
-    in property <bool> keep-awake;
-    // The menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep.
-    callback picked(int);
-    callback dismissed();
-
-    TouchArea {
-        clicked => { root.dismissed(); }
-    }
-    panel := Rectangle {
-        width: 188px;
-        height: lay.preferred-height;
-        x: Px.snap(min(root.at-x, root.width - self.width - 4px));
-        y: Px.snap(min(root.at-y, root.height - self.height - 4px));
-        background: Theme.side-flat;
-        border-radius: 7px;
-        border-width: Px.hair();
-        border-color: Theme.divider;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-blur: 18px;
-        drop-shadow-color: #0000008c;
-        // A press on the panel itself (between rows) keeps the menu open.
-        TouchArea { }
-        lay := VerticalLayout {
-            padding: 4px;
-            spacing: 0px;
-            MenuItem {
-                label: "New tab";
-                icon: Glyphs.plus-sidebar;
-                picked => { root.picked(0); }
-            }
-            MenuItem {
-                label: "Reload";
-                icon: Glyphs.reload;
-                picked => { root.picked(1); }
-            }
-            MenuItem {
-                label: root.pinned ? "Unpin tab" : "Pin tab";
-                icon: root.pinned ? Glyphs.pin-off : Glyphs.pin;
-                picked => { root.picked(2); }
-            }
-            if root.can-sleep: MenuItem {
-                label: "Sleep now";
-                icon: Glyphs.moon;
-                picked => { root.picked(4); }
-            }
-            MenuItem {
-                label: root.keep-awake ? "Allow sleep" : "Keep awake";
-                icon: Glyphs.moon;
-                picked => { root.picked(5); }
-            }
-            Rectangle {
-                height: 9px;
-                Rectangle {
-                    x: 8px;
-                    y: 4px;
-                    width: parent.width - 16px;
-                    height: Px.hair();
-                    background: Theme.divider;
-                }
-            }
-            MenuItem {
-                label: "Close tab";
-                icon: Glyphs.menu-close;
-                picked => { root.picked(3); }
-            }
-        }
-    }
-}
-
-// Where a [`ListMenu`]'s panel sits in a window `win-h` tall: never out of it, at most its height less 4 px a side,
+// Where a list menu's panel sits in a window `win-h` tall: never out of it, at most its height less 4 px a side,
 // its rows scrolled when there are more than fit (audit 2026-12-07, finding 12: many folders, or a short window, put
 // the top rows out of reach).
 global MenuFit {
     pure public function panel-h(rows: int, win-h: length) -> length {
         return min(rows * 28px + 8px, max(36px, win-h - 8px));
     }
-    pure public function panel-y(at-y: length, h: length, win-h: length) -> length {
-        return max(4px, min(at-y, win-h - h - 4px));
-    }
 }
 
-// A menu of text rows (the bookmark menu): the same panel as the tab menu, its rows given by Rust.
-export component ListMenu inherits Rectangle {
-    in property <length> at-x;
-    in property <length> at-y;
+// The menu's window: exactly the panel, placed by Rust where it was asked for and kept inside the main window.
+export component PopupMenu inherits Window {
+    title: "Flare Browser menu";
+    no-frame: true;
+    // Transparent: the app takes the window's snapshot (rounded corners and all) and puts it on a layered window.
+    background: transparent;
+    default-font-family: Theme.font-ui;
+    // The tab menu (else a list of text rows).
+    in property <bool> tab;
+    // The tab is pinned (the third row says Unpin).
+    in property <bool> pinned;
+    // The tab is behind the front one with a view: "Sleep now" shows.
+    in property <bool> can-sleep;
+    // The tab is kept awake (the row says Allow sleep).
+    in property <bool> keep-awake;
     in property <[string]> items;
-    // The panel's real box and its rows' scroll area, for the e2e's layout facts (review of PR 31, 4).
-    out property <length> panel-top: panel.y;
-    out property <length> panel-height: panel.height;
-    out property <length> rows-view-h: rows.height;
-    out property <length> rows-content-h: rows.content-height;
+    // The main window's size: the panel is never wider or taller than fits it.
+    in property <length> max-w: 1280px;
+    in property <length> max-h: 800px;
+    out property <length> want-w: root.tab ? 188px : min(208px, root.max-w - 8px);
+    out property <length> want-h: root.tab ? (root.can-sleep ? 6 : 5) * 28px + 17px : MenuFit.panel-h(root.items.length, root.max-h);
+    out property <length> rows-content-h: root.items.length * 28px;
+    out property <length> rows-view-h: root.want-h - 8px;
+    // The tab menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep.
+    callback tab-picked(int);
     callback picked(int);
-    callback dismissed();
 
-    TouchArea {
-        clicked => { root.dismissed(); }
-    }
-    panel := Rectangle {
-        width: min(208px, root.width - 8px);
-        height: MenuFit.panel-h(root.items.length, root.height);
-        x: Px.snap(max(4px, min(root.at-x, root.width - self.width - 4px)));
-        y: Px.snap(MenuFit.panel-y(root.at-y, self.height, root.height));
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
         background: Theme.side-flat;
         border-radius: 7px;
         border-width: Px.hair();
         border-color: Theme.divider;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-blur: 18px;
-        drop-shadow-color: #0000008c;
-        TouchArea { }
-        rows := Flickable {
+        clip: true;
+        if root.tab: VerticalLayout {
+            padding: 4px;
+            spacing: 0px;
+            alignment: start;
+        MenuItem {
+            label: "New tab";
+            icon: Glyphs.plus-sidebar;
+            picked => { root.tab-picked(0); }
+        }
+        MenuItem {
+            label: "Reload";
+            icon: Glyphs.reload;
+            picked => { root.tab-picked(1); }
+        }
+        MenuItem {
+            label: root.pinned ? "Unpin tab" : "Pin tab";
+            icon: root.pinned ? Glyphs.pin-off : Glyphs.pin;
+            picked => { root.tab-picked(2); }
+        }
+        if root.can-sleep: MenuItem {
+            label: "Sleep now";
+            icon: Glyphs.moon;
+            picked => { root.tab-picked(4); }
+        }
+        MenuItem {
+            label: root.keep-awake ? "Allow sleep" : "Keep awake";
+            icon: root.keep-awake ? Glyphs.moon : Glyphs.sun;
+            picked => { root.tab-picked(5); }
+        }
+        Rectangle {
+            height: 9px;
+            Rectangle {
+                x: 8px;
+                y: 4px;
+                width: parent.width - 16px;
+                height: Px.hair();
+                background: Theme.divider;
+            }
+        }
+        MenuItem {
+            label: "Close tab";
+            icon: Glyphs.menu-close;
+            picked => { root.tab-picked(3); }
+        }
+        }
+        if !root.tab: Flickable {
             x: 0px;
             y: 4px;
             width: parent.width;

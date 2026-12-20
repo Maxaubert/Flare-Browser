@@ -43,6 +43,10 @@ pub const WINDOW_CLASS_PREFIX: &str = "FlareBrowser.";
 pub const E2E_REG_PREFIX: &str = r"Software\FlareBrowserE2E\";
 /// The open tabs, the closed-tab list and the sidebar, inside the profile folder (spec section 6).
 pub const SESSION_FILE: &str = "session.json";
+/// A copy of `session.json` kept when the person picks Start fresh after a crash (never deleted by the app).
+pub const SESSION_CRASHED_FILE: &str = "session.crashed.json";
+/// Written at start and removed at a clean quit: when it is still there at the next start, the last run ended badly.
+pub const RUNNING_FILE: &str = "running.marker";
 /// The window's size, position and maximised flag, inside the profile folder.
 pub const WINDOW_FILE: &str = "window.json";
 /// History, bookmarks and downloads (SQLite), inside the profile folder (spec section 6). SQLite keeps its

@@ -11,6 +11,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs), `window.json` (normal size,
   place, maximised) and `browser.db` (history, bookmarks, downloads). Restored tabs sleep (no view) until first picked; only
   the front tab loads.
+- The quit (`fb/src/quit.rs`): call `quit::ask`, never `slint::quit_event_loop` alone, and only after every file is
+  written. winit's hidden window is guarded against `WM_CLOSE` (`fb_win::loop_window`): destroyed, every wake-up of the
+  loop is lost silently. e2e `quit-close-window`, `quit-close-all-windows`, `quit-no-wake`.
 - `crates/fb-store`: `browser.db` (SQLite, WAL, `user_version` migrations): history, bookmarks (folders one level
   deep), suggestion ranking. `Db` is its own thread: every read and write goes through it, the UI never waits.
   New tables go as a new entry at the end of `schema::MIGRATIONS`, never an edit of a shipped one. A quit closes
@@ -47,6 +50,21 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
 - Pages as tabs (2026-12-12): Settings, History and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
   `shell.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
+- Theme (look P2): `fb-theme/src/look.rs` has `Palette::dark/light` and `Appearance` (Dark, OLED, Light, Cream, Noctua; Liquid glass is removed and a saved `glass` reads as Dark); `theme_glue.rs` saves it as `appearance` in `settings.json`, follows Windows (`ThemeChanged`) and calls `look::apply_theme` (all windows, DWM frames, a 150 ms cross-fade stepped in Rust) and `WebBackend::set_page_look`. Tooltips stay dark (`tip-*` tokens).
+- Look P3 (2026-12-15): the new controls are in `ui/controls.slint` (toggle, button face, slider, segmented, floating-label field), the settings accordion in `ui/accordion.slint`, its search match in `settings_find.rs`; `look_demo.rs` draws them headless (`FB_LOOK_SHOT_DIR` keeps PNGs).
+- Look P4 (2026-12-15, [docs/window-look.md](docs/window-look.md)): the setting `window_look` (Classic, Inset, Quiet Pro; `window_look.rs`, `fb_theme::look::WindowLook`) lays the window out (row across the window, pill, inset card, flat buttons); `layout_test.rs` checks the layout facts headless; the foot icon bar and row tint/card come with any look but Classic.
+- Site permissions (look pick 16A, [docs/permissions.md](docs/permissions.md)): `WebEvent::Permission` and `answer_permission` on `WebBackend`, the saved answers in `browser.db`, `crates/fb/src/permissions.rs`, `ui/permission.slint`.
+- Ctrl+Tab switcher (look pick 9.15): `switcher_glue.rs` + `ui/switcher.slint` draw a bar of the walk (`TabModel::walk_view`) in a
+  window of their own once Ctrl has been held 200 ms (`switcher_glue::SHOW_AFTER`); `thumbs.rs` keeps small page pictures (stills asked in `Shell::ask_thumb` when a tab is
+  left, tokens from `THUMB_IDS`, decoded off-thread, memory only). Never shown under `--e2e`.
+- Restore card after a crash (look pick window.p): `crash.rs` (`running.marker` in the profile, written at start, removed at
+  a clean quit or log-off; not used under `--e2e`), `crash_glue.rs`, `ui/crash_card.slint`. After a bad end the start opens
+  one blank tab with the card over it and saves nothing until Restore or Start fresh (copy to `session.crashed.json`).
+- Tab switch slide (look G2, 9.14C): `tab_slide.rs` (plan, guards, the pop-up over the page area; setting `tab_switch_effect`, on by default). The old tab's mid-size picture (`thumbs.rs` `slide`, same address and navigation, at most 30 minutes old) slides 25 % and fades in 150 ms; the new view does not move. Never under `--e2e`, reduced motion or an overlay; `take_switch` in `shell.rs` says when it may.
+- Setup (look M3): `ui/setup.slint` is a full-window overlay (no sidebar, no top row) with ONE theme picker (step 2); its ground is
+  `newtab_art::setup_mesh`, drawn at 2 fps by `setup_glue.rs` (still under reduce motion, never under `--e2e`). Keys: Enter, Esc, arrows,
+  Backspace. `Motion.slow` is for the pictures' tests only. Pictures: `m3_setup_pictures`, `m3_setup_transition_sheet` (`FB_LOOK_SHOT_DIR`).
+- New tab editor and widgets (look N2, [docs/newtab-widgets.md](docs/newtab-widgets.md)): sandboxed iframes with no network of their own; `widget.fetch` goes through `ntp_fetch.rs` (https, public addresses only, checked at connect time). `tools/ntp/security.mjs` is the hostile widget check (by hand, headless Edge); `tools/ntp/test.mjs` runs under nextest.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size
@@ -79,16 +97,45 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   list tab. `Downloads::mark().done` is the button's check mark (a download ended well, nobody looked since); the card
   open or the list open clears it (`note_seen`). A click elsewhere is found by polling the mouse (not under `--e2e`). e2e
   `downloads-popup`; `FB_E2E_SHOT_DIR` saves the card's pictures.
+- New tab page as a web page (look N1): `crates/fb/ntp/*` (HTML, CSS, JS, WebGL wallpapers) is embedded in the exe
+  (`ntp_page.rs`), written to `<profile>\ntp\` and served at `https://newtab.fbapp.invalid/` by a WebView2 virtual host
+  mapping (`WebBackend::map_site`). A blank tab opens it in its own view; the shell renames its address to `about:blank`
+  (`Shell::alias_ntp`), so the address bar, history and session see a blank page. Slint's page is the fallback (load fails,
+  or no `report_ready` 2 s after load). Bridge: DocBridge in an isolated world on the exact page URL, DOM-element bus
+  (`#fb-tx`/`#fb-rx`), closed message list in `ntp_page::parse`, handled in `ntp_glue.rs`. Pure scripts have node tests
+  (`tools/ntp`, run by `crates/fb/tests/ntp_js.rs`). `--e2e` keeps the Slint page unless `--e2e-web-ntp`. Widgets, security model and the checks: [docs/newtab-widgets.md](docs/newtab-widgets.md).
 - The centered bar opens on the recent pages and bookmarks (`Library::recent`, a `Read::History` with no text; e2e
+- New tab QA (look N4): pictures `docs/newtab-gallery.html`; headless tools in `tools/ntp` (`serve.mjs` stand-in, `headless.mjs` shots,
+  `perf.mjs` frame rate and idle CPU, `security.mjs` hostile widget; run by hand, never touch the real window). Every rAF loop and
+  interval on the page must stop when the tab is hidden (`perf.mjs` checks 0); the page's own frame probe runs only on `?perf=1`.
+- Settings > New tab on the web page: Customize (opens a tab in edit mode), Reset the page, Clear price history, Clear shopping list
+  (`ntp_glue.rs` `ntp_settings_*`; pure parts on `WStore`). Any-public readers (price, feeds) use `ntp_fetch::check_url_in`: keep it strict.
   `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
+- Tab row motion (look G1): `crates/fb/src/tab_motion.rs` is pure (time is an argument): a closing row is a ghost that keeps its
+  slot and shrinks, an opening row's slot grows, neighbours slide aside, a release settles with the pointer's speed, a pin flies
+  as a ghost along an arc and bumps. `Ctl::sync_tab_motion` feeds it and sets `TabRow.offset/unborn/bump`, `ghosts`, `tab-tail`;
+  frames from the `RedrawRequested` hook plus a 16 ms timer. Off under `--e2e` and `Motion.reduce` (plain rows).
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan for `shell.rs`, `main.rs`, `url.rs`:
   `docs/arch-split-plan.md` (waits for Max).
+- New tab page (look picks 10.3E, 10.7A, 2026-12-15): a blank tab (`about:blank`, not held, not opened by a page) keeps its view
+  HIDDEN and the window draws `ui/newtab.slint` in the page area (`ShellView.newtab`, `Shell::newtab_covers`; every show goes
+  through `set_shown`, which turns it into a hide; the view comes back through the reveal when the tab leaves the blank page).
+  Tiles = `Read::Visited` (most visited, one per host, `Library::tiles`); a click is `Shell::open_tile` (`from_records`).
+  Background (Plain, Soft, Picture, Theme) is `settings.json` `new_tab` (`newtab_prefs.rs`, only a word). The picture is a copy
+  (`newtab_picture.rs`: capped read, PNG/JPEG by signature, pixel cap, shrunk, kept as `<profile>\newtab\wallpaper.png`) chosen
+  with `fb_win::file_dialog` on a thread; `newtab_glue.rs` is the window's side. Under `--e2e` the dialog never opens.
+  More (f2): eight backgrounds (Plain, Soft, Picture, Theme, Aurora, Stars, Waves, Dots); the four drawn ones are Rust pixels
+  (`newtab_art.rs`: pure `render(kind, w, h, step, palette)`, a thread makes the frame at the exact device size, a step every 500 ms
+  only while the page shows, a drawn one is chosen, Static is off, `Motion.reduce` is off and not `--e2e`; one still frame
+  otherwise). The settings' swatch grid and mini window (`WallpaperPicker`) show `Wallpaper` layers with thumbs made on a thread.
+  `new_tab` also holds `still`, `tiles` (4, 8, 12), `hidden` hosts (cap 100) and `added` sites (cap 12, `normalize_url`): read with
+  checks. A tile's x hides a host (an added site is removed); one TouchArea per tile reads the x from the click's place.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
-- `crates/fb-theme`: theme tokens (copied from Flare).
+- `crates/fb-theme`: theme tokens (copied from Flare). `look.rs` is the chrome `Palette` (dark today): every colour in `ui/*.slint` is a `Theme` token, set only through `crates/fb/src/look.rs` (`apply_theme`, `join` for popup windows); no literal colours in `.slint`.
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
   `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`
   embeds it as icon resource 1 and `fb_win::window_icon::set` puts it on each window (and again on a DPI change).

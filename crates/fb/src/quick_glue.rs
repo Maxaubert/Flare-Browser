@@ -704,7 +704,7 @@ impl Ctl {
             return;
         };
         let now = std::time::Instant::now();
-        let blur = self.backdrop.prefs.quick.blurs();
+        let blur = self.backdrop.quick().blurs();
         let still = self.shell.still().0.is_some();
         let still_ms = self.shell.still_times().last().map(|t| t.0);
         let s = &mut self.quick.stamps;
@@ -751,7 +751,7 @@ impl Ctl {
             return;
         }
         self.quick_keys_back();
-        if !self.backdrop.prefs.quick.blurs() && self.shell.quick() == shell::Omni::Closing {
+        if !self.backdrop.quick().blurs() && self.shell.quick() == shell::Omni::Closing {
             self.apply(vec![UiAct::FocusPage]);
         }
     }

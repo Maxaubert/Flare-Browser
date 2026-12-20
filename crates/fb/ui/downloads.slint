@@ -17,6 +17,41 @@ export struct DownloadItem {
     state: string,
     // The file's kind for its tile (`PDF`, `ZIP`, `FILE`).
     kind: string,
+    // It stopped with an error (an "ended" row that is not a cancel): its bar stays, red, and a red mark shows (8.4F).
+    failed: bool,
+}
+
+// Pick 8.4F: the mark on a file tile's corner once its download is over, a green check when it went well and a red cross
+// when it failed. Its ring is the colour of the row under it, so it reads as cut out of the tile.
+export component DlBadge inherits Rectangle {
+    in property <bool> good;
+    in property <color> cut: Theme.side-flat;
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    background: root.cut;
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.good ? Theme.ok : Theme.fail;
+        Path {
+            x: 3px - self.stroke-width / 2;
+            y: 3px - self.stroke-width / 2;
+            width: 6px + self.stroke-width;
+            height: 6px + self.stroke-width;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.good ? "M3 12.5l6 6L21 6" : "M5 5l14 14M19 5L5 19";
+            fill: transparent;
+            stroke: root.good ? Theme.ok-ink : Theme.on-strong;
+            stroke-width: 3 * 6px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+    }
 }
 
 export component DownloadsPage inherits Rectangle {
@@ -86,6 +121,8 @@ export component DownloadsPage inherits Rectangle {
                 VerticalLayout {
                     for row[i] in root.rows: line := Rectangle {
                         property <bool> live: row.state == "running" || row.state == "paused";
+                        // A bar shows while it runs, and stays (red) on one that failed part way.
+                        property <bool> bar: self.live || (row.failed && row.fraction > 0);
                         // A narrow row (audit 2026-12-06, 49): the buttons go under the name, which keeps the row's width;
                         // "Show in folder" says "Show" on the narrowest.
                         property <bool> tight: self.width < 300px;
@@ -125,9 +162,15 @@ export component DownloadsPage inherits Rectangle {
                                 vertical-alignment: center;
                             }
                         }
+                        if row.state == "done" || row.failed: DlBadge {
+                            x: 16px + 36px - 11px;
+                            y: (line.stacked ? 14px : (line.height - 36px) / 2) + 36px - 11px;
+                            good: row.state == "done";
+                            cut: Theme.ground;
+                        }
                         Text {
                             x: 66px;
-                            y: line.live ? 12px : 14px;
+                            y: line.bar ? 12px : 14px;
                             width: line.text-w;
                             height: 18px;
                             text: row.file;
@@ -139,29 +182,29 @@ export component DownloadsPage inherits Rectangle {
                         }
                         Text {
                             x: 66px;
-                            y: line.live ? 31px : 33px;
+                            y: line.bar ? 31px : 33px;
                             width: line.text-w;
                             height: 16px;
                             text: row.status;
                             font-family: Theme.font-ui;
                             font-size: 12px;
-                            color: Theme.dim;
+                            color: row.failed ? Theme.fail : Theme.dim;
                             overflow: elide;
                         }
                         // How far it is, while it runs: the bar glides to each new step.
-                        if line.live: Rectangle {
+                        if line.bar: Rectangle {
                             x: 66px;
                             y: 51px;
                             width: line.text-w;
                             height: 3px;
                             border-radius: 1.5px;
-                            background: Theme.text.with-alpha(0.08);
+                            background: Theme.text.with-alpha(0.11);
                             Rectangle {
                                 x: 0px;
                                 width: row.fraction < 0 ? parent.width * 0.15 : parent.width * row.fraction;
                                 height: parent.height;
                                 border-radius: 1.5px;
-                                background: row.state == "paused" ? Theme.dim : Theme.accent;
+                                background: row.failed ? Theme.fail : row.state == "paused" ? Theme.dim : Theme.accent;
                                 animate width { duration: Motion.d(150ms); easing: ease-out; }
                             }
                         }
