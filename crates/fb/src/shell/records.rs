@@ -142,11 +142,16 @@ impl Shell {
 
     /// The history page's delete button on the row at `index`.
     pub fn history_delete(&mut self, index: usize) {
+        if let Some(url) = self.lib.history_url(index) {
+            self.forgets
+                .push(Forget::Host(crate::page_look::host_of(&url)));
+        }
         self.lib.delete_history_row(index);
     }
 
     /// Deletes the last `minutes` of history.
     pub fn history_delete_last(&mut self, minutes: i64) {
+        self.forgets.push(Forget::All);
         let now = (self.clock)();
         // To a minute ahead: a visit stamped a moment after the click is in the range too.
         self.lib.delete_range(
@@ -156,7 +161,32 @@ impl Shell {
     }
 
     pub fn history_clear(&mut self) {
+        self.forgets.push(Forget::All);
         self.lib.clear_history();
+    }
+
+    /// What of the saved site icons the history's clears since the last call take with them.
+    pub fn take_forgets(&mut self) -> Vec<Forget> {
+        std::mem::take(&mut self.forgets)
+    }
+
+    /// The sites whose icons stay through a clear: the bookmarked ones and the pinned tabs'.
+    pub fn kept_hosts(&self) -> BTreeSet<String> {
+        let mut hosts = BTreeSet::new();
+        if let Some(b) = self.lib.bookmarks() {
+            hosts.extend(b.all().iter().map(|m| crate::page_look::host_of(&m.url)));
+        }
+        for w in std::iter::once(&self.win).chain(self.parked.values()) {
+            for id in w.tabs.ids() {
+                if w.tabs.get(&id).is_some_and(|t| t.pinned)
+                    && let Some(p) = self.pages.get(&id)
+                {
+                    hosts.insert(crate::page_look::host_of(&p.url));
+                }
+            }
+        }
+        hosts.remove("");
+        hosts
     }
 
     /// A click on the history page's row at `index`: the history tab goes there, as a web tab in its place

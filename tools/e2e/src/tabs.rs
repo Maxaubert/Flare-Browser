@@ -361,6 +361,52 @@ pub fn menu_live(ctx: &Ctx) -> Result<(), String> {
             && s["probe"]["visible"] == true
             && s["loaded"].as_u64().unwrap_or(0) > loaded
     })?;
+    // Mute, Copy link (noted, never the real clipboard) and Duplicate.
+    let pick = |run: &mut Run, item: u32| -> Result<(), String> {
+        run.cmd(json!({"do": "menu", "index": 0}))?;
+        run.wait_for("the menu for a row", WAIT, |s| {
+            s["overlay"]["menu_shown"] == true
+        })?;
+        run.cmd(json!({"do": "menu-pick", "item": item}))?;
+        Ok(())
+    };
+    pick(&mut run, 12)?;
+    run.wait_for("the engine muted the page", WAIT, |s| {
+        s["probe"]["muted"] == true
+    })?;
+    pick(&mut run, 11)?;
+    let copy = format!("copy {}/page-a", ctx.base);
+    run.wait_for("the link noted", WAIT, |s| {
+        s["launched"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|v| v == copy.as_str()))
+    })?;
+    pick(&mut run, 10)?;
+    run.wait_for("a muted copy in front", WAIT, |s| {
+        tabs(s).len() == 2
+            && s["active_index"] == 1
+            && s["probe"]["visible"] == true
+            && s["probe"]["muted"] == true
+    })?;
+    run.quit()
+}
+
+/// `tabs-icons-restart`: a site's icon is on disk and back in a later run, with no page of the site open.
+pub fn icons_restart(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/icon-page", crate::server::ICON_PAGE_TITLE)?;
+    run.wait_for("the site's icon", WAIT, |s| {
+        s["marks"]["site_icons"].as_u64().unwrap_or(0) >= 1
+    })?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    // Without the session no tab brings the icon back: only the icons' own file can.
+    std::fs::remove_file(profile.path().join(fb_win::names::SESSION_FILE))
+        .map_err(|e| format!("the session file: {e}"))?;
+    let mut run = Run::start_on(ctx, &format!("{}/page-a", ctx.base), &[], profile)?;
+    let s = run.wait_for("the saved icon read", WAIT, |s| {
+        front_title(s, "fb-e2e page a") && s["marks"]["saved_icons"].as_u64().unwrap_or(0) >= 1
+    })?;
+    check_park(&s)?;
     run.quit()
 }
 

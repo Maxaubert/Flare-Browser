@@ -487,6 +487,8 @@ impl Ctl {
         let with_icon = |n: usize, has: &dyn Fn(usize) -> bool| (0..n).filter(|&i| has(i)).count();
         state["marks"] = serde_json::json!({
             "site_icons": self.site_icons.len(),
+            "saved_icons": self.saved_icons.len(),
+            "muted": self.shell.muted_tabs(),
             "history_rows": self.win.history_model.row_count(),
             "download_rows": self.win.download_model.row_count(),
             "ext_rows": self.win.ext_model.row_count(),

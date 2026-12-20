@@ -198,6 +198,18 @@ pub enum BookmarkAct {
     MoveTo(Option<i64>),
 }
 
+impl BookmarkAct {
+    /// The name of the icon its menu row shows (`ui/menus.slint`, `MenuGlyph`).
+    pub fn glyph(&self) -> &'static str {
+        match self {
+            BookmarkAct::OpenNewTab => "open-tab",
+            BookmarkAct::Remove => "unstar",
+            BookmarkAct::MoveTo(None) => "top",
+            BookmarkAct::MoveTo(Some(_)) => "folder",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Library {
     ops: Vec<StoreOp>,

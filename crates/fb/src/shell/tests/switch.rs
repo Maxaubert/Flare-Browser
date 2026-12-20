@@ -149,7 +149,7 @@ fn a_closed_page_is_muted_and_waits_no_longer_than_its_limit() {
     s.close_tab(&front);
     drain(&mut s, &seen);
     assert!(fake.probe(&front).is_some());
-    assert!(fake.calls().contains(&Call::Mute(front.clone())));
+    assert!(fake.calls().contains(&Call::Muted(front.clone(), true)));
     let cap = Duration::from_millis(super::super::hold::CLOSE_MS + 100);
     s.tick(Instant::now() + cap);
     s.tick(Instant::now() + cap + Duration::from_millis(super::super::hold::SWAP_MS + 50));

@@ -230,6 +230,25 @@ pub enum TileOp {
         kind: i32,
     },
     Unhide,
+    /// The tile's menu: the site opens in a tab behind, or in a window of its own; its address is copied.
+    OpenTab {
+        url: String,
+        kind: i32,
+    },
+    OpenWindow {
+        url: String,
+        kind: i32,
+    },
+    CopyLink {
+        url: String,
+        kind: i32,
+    },
+    /// The name under the tile; empty gives the site's own back.
+    Rename {
+        url: String,
+        kind: i32,
+        name: String,
+    },
     Add {
         text: String,
     },
@@ -431,17 +450,30 @@ pub fn parse(payload: &str) -> Result<Msg, Bad> {
                     }
                 }
                 "tile_op" => Pref::TileOp(match val.get("op").and_then(Value::as_str) {
-                    Some(op @ ("hide" | "remove")) => {
+                    Some(
+                        op @ ("hide" | "remove" | "open_tab" | "open_window" | "copy" | "rename"),
+                    ) => {
                         let url = text_of(val, "url", ADDRESS_MAX)?;
                         let kind = match val.get("kind").and_then(Value::as_i64) {
                             Some(0) => 0,
                             Some(1) => 1,
                             _ => return Err(Bad::Shape),
                         };
-                        if op == "remove" {
-                            TileOp::Remove { url, kind }
-                        } else {
-                            TileOp::Hide { url, kind }
+                        match op {
+                            "remove" => TileOp::Remove { url, kind },
+                            "open_tab" => TileOp::OpenTab { url, kind },
+                            "open_window" => TileOp::OpenWindow { url, kind },
+                            "copy" => TileOp::CopyLink { url, kind },
+                            "rename" => {
+                                let name = val
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .filter(|n| n.len() <= 400 && no_controls(n))
+                                    .ok_or(Bad::Shape)?
+                                    .to_string();
+                                TileOp::Rename { url, kind, name }
+                            }
+                            _ => TileOp::Hide { url, kind },
                         }
                     }
                     Some("unhide") => TileOp::Unhide,
@@ -934,6 +966,28 @@ mod tests {
         assert!(msg(json!({"id":1,"t":"pick_file","kind":"exe"})).is_err());
         assert!(msg(json!({"id":1,"t":"pick_file"})).is_err());
         assert_eq!(Media::Video.cap(), 200 * 1024 * 1024);
+    }
+
+    #[test]
+    fn the_tile_menu_s_ops_need_an_address_and_a_kind() {
+        let op = |op: &str, extra: Value| {
+            let mut v = json!({"op": op, "url": "https://a.example/", "kind": 0});
+            if let (Some(v), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+                v.extend(e.clone());
+            }
+            msg(json!({"id":1,"t":"set_pref","k":"tile_op","v":v}))
+        };
+        for name in ["open_tab", "open_window", "copy"] {
+            assert!(op(name, json!({})).is_ok(), "{name}");
+            assert!(op(name, json!({"kind": 2})).is_err(), "{name}");
+        }
+        assert!(matches!(
+            op("rename", json!({"name": ""})).map(|m| m.req),
+            Ok(Req::SetPref(Pref::TileOp(TileOp::Rename { .. })))
+        ));
+        assert!(op("rename", json!({})).is_err());
+        assert!(op("rename", json!({"name": "a\nb"})).is_err());
+        assert!(op("rename", json!({"name": "x".repeat(401)})).is_err());
     }
 
     #[test]

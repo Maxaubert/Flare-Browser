@@ -311,6 +311,28 @@ impl Shell {
         }
     }
 
+    /// A tile menu's "Open in new tab": the site opens in a tab behind; the page in front stays. False when the
+    /// address is not a web page's.
+    pub fn tile_open_behind(&mut self, url: &str) -> bool {
+        let Some(url) = from_records(url) else {
+            return false;
+        };
+        self.new_tab(&url, Place::End, false);
+        true
+    }
+
+    /// A tile menu's "Open in new window": a tab behind, then moved to a window of its own.
+    pub fn tile_open_window(&mut self, url: &str) -> Vec<UiAct> {
+        let Some(url) = from_records(url) else {
+            return Vec::new();
+        };
+        let tab = self.new_tab(&url, Place::End, false);
+        vec![UiAct::TearOff {
+            tab,
+            dragged: false,
+        }]
+    }
+
     /// The page shows: the most visited sites are asked for again.
     pub fn ntp_refresh_tiles(&mut self) {
         self.lib.ask_tiles();

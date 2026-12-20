@@ -456,7 +456,9 @@ fn a_menu_row_closes_the_menu_then_acts() {
     assert_eq!(s.tabs().len(), 3);
     assert_eq!(MenuItem::of_index(3), Some(MenuItem::Close));
     assert_eq!(MenuItem::of_index(9), Some(MenuItem::NewWindow));
-    assert_eq!(MenuItem::of_index(10), None);
+    assert_eq!(MenuItem::of_index(10), Some(MenuItem::Duplicate));
+    assert_eq!(MenuItem::of_index(12), Some(MenuItem::Mute));
+    assert_eq!(MenuItem::of_index(13), None);
 }
 
 // ---- site permissions (look pick 16A) ----
@@ -854,4 +856,99 @@ fn front_view_url(s: &Shell, fake: &FakeWeb) -> String {
     fake.view(&Slot::page(s.active().unwrap()))
         .map(|v| v.url)
         .unwrap_or_default()
+}
+
+fn pick_row(s: &mut Shell, tab: &str, item: MenuItem) -> Vec<UiAct> {
+    s.open_menu(tab, Instant::now());
+    s.menu_pick(item)
+}
+
+#[test]
+fn duplicate_opens_right_after_its_tab_in_front() {
+    let (mut s, fake, seen) = three();
+    pick_row(&mut s, "t1", MenuItem::Duplicate);
+    drain(&mut s, &seen);
+    let order = order(&s);
+    assert_eq!(order.len(), 4);
+    assert_eq!(order[0], "t1");
+    let copy = order[1].clone();
+    assert_eq!(s.active(), Some(copy.as_str()));
+    assert_eq!(
+        s.page_of(&copy).map(|p| p.url.clone()),
+        s.page_of("t1").map(|p| p.url.clone())
+    );
+    assert!(fake.probe(&copy).is_some());
+}
+
+#[test]
+fn copy_link_gives_the_tab_s_web_address() {
+    let (mut s, _fake, _seen) = three();
+    let url = s.page_of("t2").expect("a page").url.clone();
+    assert_eq!(
+        pick_row(&mut s, "t2", MenuItem::CopyLink),
+        vec![UiAct::CopyText(url)]
+    );
+    // A blank tab has no link.
+    s.new_blank_tab();
+    let blank = s.active().unwrap().to_string();
+    assert!(pick_row(&mut s, &blank, MenuItem::CopyLink).is_empty());
+}
+
+#[test]
+fn mute_stays_with_the_tab_through_sleep_and_wake() {
+    let (mut s, fake, seen) = three();
+    pick_row(&mut s, "t1", MenuItem::Mute);
+    assert!(fake.probe("t1").unwrap().muted);
+    assert_eq!(s.muted_tabs(), ["t1"]);
+    assert!(s.view().rows[0].muted);
+    // Asleep (no view) and awake again: the new view is silent from the start.
+    pick_row(&mut s, "t1", MenuItem::Sleep);
+    s.tick(Instant::now() + Duration::from_secs(5));
+    drain(&mut s, &seen);
+    s.pick("t1");
+    drain(&mut s, &seen);
+    assert!(fake.probe("t1").unwrap().muted);
+    // Its copy is silent too.
+    pick_row(&mut s, "t1", MenuItem::Duplicate);
+    let copy = s.active().unwrap().to_string();
+    assert!(fake.probe(&copy).unwrap().muted);
+    pick_row(&mut s, "t1", MenuItem::Mute);
+    assert!(!fake.probe("t1").unwrap().muted);
+    assert_eq!(s.muted_tabs(), std::slice::from_ref(&copy));
+    s.close_tab(&copy);
+    assert!(s.muted_tabs().is_empty());
+}
+
+#[test]
+fn a_tile_opens_behind_or_in_a_window_of_its_own() {
+    let (mut s, fake, _seen) = three();
+    let front = s.active().unwrap().to_string();
+    assert!(s.tile_open_behind("https://behind.example/"));
+    assert_eq!(s.active(), Some(front.as_str()));
+    let behind = order(&s).last().unwrap().clone();
+    assert!(!fake.probe(&behind).unwrap().visible);
+    let acts = s.tile_open_window("https://own.example/");
+    let own = order(&s).last().unwrap().clone();
+    assert_eq!(
+        acts,
+        vec![UiAct::TearOff {
+            tab: own,
+            dragged: false
+        }]
+    );
+    assert_eq!(s.active(), Some(front.as_str()));
+    assert!(!s.tile_open_behind("file:///C:/x"));
+    assert!(s.tile_open_window("javascript:1").is_empty());
+}
+
+#[test]
+fn a_clear_of_the_history_keeps_bookmarked_and_pinned_sites() {
+    let (mut s, _fake, _seen) = three();
+    pick_row(&mut s, "t2", MenuItem::Pin);
+    let pinned = crate::page_look::host_of(&s.page_of("t2").unwrap().url);
+    s.history_clear();
+    s.history_delete_last(60);
+    assert_eq!(s.take_forgets(), vec![Forget::All, Forget::All]);
+    assert!(s.take_forgets().is_empty());
+    assert!(s.kept_hosts().contains(&pinned));
 }

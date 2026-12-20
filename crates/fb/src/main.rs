@@ -477,6 +477,8 @@ fn icon_image(png: &[u8], px: u32) -> Option<slint::Image> {
 const TIP_WAIT: Duration = Duration::from_millis(450);
 /// The longest a quit waits for `browser.db`'s thread to finish its queue and close the file.
 const DB_CLOSE_WITHIN: Duration = Duration::from_secs(3);
+/// The longest a quit waits for the site icons to be written.
+const ICONS_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 /// The longest a quit waits for the extensions' list to be written.
 const EXT_CLOSE_WITHIN: Duration = Duration::from_secs(2);
 /// The largest extension icon file read.
@@ -586,6 +588,11 @@ struct Ctl {
     /// nothing is kept on disk), and its count of changes (a change only when a site's icon is new or another).
     site_icons: site_icons::SiteIcons<MarkIcons>,
     site_icons_gen: u64,
+    /// The icons saved on disk (`site-icons.bin`), and as read from it at the start, by host.
+    icon_store: fb_store::IconStore,
+    saved_icons: HashMap<String, Vec<u8>>,
+    /// The marks drawn from `saved_icons`, made as each is first shown, at a row's size in device px.
+    saved_marks: std::cell::RefCell<HashMap<(String, u32), Option<MarkIcons>>>,
     /// Coloured tabs (look T1): the two choices, each site's colour (memory only, never on disk), the colours the
     /// theme's text reads on, and the icon bytes' hash each host's colour was last made from this session.
     tint_prefs: tab_colour::Prefs,
@@ -881,6 +888,14 @@ impl Ctl {
                 UiAct::ShowInFolder(id, path) => self.launch("show", id, path),
                 UiAct::ToggleTerminal => self.toggle_terminal(),
                 UiAct::CloseWindow => self.ask_close(self.win_id),
+                UiAct::CopyText(text) => {
+                    // The clipboard is the person's: an e2e run only notes what it would copy.
+                    if self.e2e {
+                        self.launched.push(format!("copy {text}"));
+                    } else if let Err(e) = fb_win::clipboard::set_text(&text) {
+                        log::warn!("copy link: {e}");
+                    }
+                }
                 UiAct::TearOff { tab, dragged } => {
                     // Where the pointer let go, on the screen. The menu's move has none: an older release's
                     // place is not it.
@@ -1494,22 +1509,91 @@ impl Ctl {
         };
         let (r, g, b) = page_look::mark_colour(key);
         SiteMark {
-            icon: self.site_icons.get(&host).map(|i| {
-                if side < MARK_ROW {
-                    i.small
-                } else if side > MARK_ROW {
-                    i.large
-                } else {
-                    i.row
-                }
-            }),
+            icon: self
+                .site_icons
+                .get(&host)
+                .or_else(|| self.saved_mark(&host))
+                .map(|i| {
+                    if side < MARK_ROW {
+                        i.small
+                    } else if side > MARK_ROW {
+                        i.large
+                    } else {
+                        i.row
+                    }
+                }),
             letter: page_look::monogram(key),
             tint: slint::Color::from_rgb_u8(r, g, b),
         }
     }
 
+    /// The mark of a site seen in an earlier run: its saved icon, decoded as it is first shown.
+    fn saved_mark(&self, host: &str) -> Option<MarkIcons> {
+        let png = self.saved_icons.get(host)?;
+        let scale = self
+            .win
+            .app
+            .upgrade()
+            .map_or(1.0, |app| app.window().scale_factor());
+        self.saved_marks
+            .borrow_mut()
+            .entry((host.to_string(), icon_px(MARK_ROW, scale)))
+            .or_insert_with(|| mark_icons(png, scale))
+            .clone()
+    }
+
+    /// The disk's icons arrived (soon after the start): the tiles, bookmarks and history rows take them.
+    fn icons_loaded(&mut self, list: Vec<fb_store::Icon>) {
+        for i in list {
+            self.ntp.note_saved_icon(&i.host, &i.png);
+            self.saved_icons.insert(i.host, i.png);
+        }
+        self.site_icons_gen += 1;
+        self.ntp_push_tiles("");
+        self.each_window(Ctl::sync);
+    }
+
+    /// A clear of the history takes the icons of the sites it covered, in memory and on disk, bar the bookmarked
+    /// and pinned ones.
+    fn forget_icons(&mut self) {
+        let forgets = self.shell.take_forgets();
+        if forgets.is_empty() {
+            return;
+        }
+        let mut keep = self.shell.kept_hosts();
+        keep.extend(
+            self.win
+                .newtab
+                .prefs
+                .added
+                .iter()
+                .map(|u| page_look::host_of(u)),
+        );
+        for f in forgets {
+            match f {
+                shell::Forget::All => {
+                    self.saved_icons.retain(|h, _| keep.contains(h));
+                    self.site_icons.retain(|h| keep.contains(h));
+                    self.ntp.keep_icons(&keep);
+                    self.icon_store.retain(keep.clone());
+                }
+                shell::Forget::Host(host) if !keep.contains(&host) => {
+                    self.saved_icons.remove(&host);
+                    self.site_icons.retain(|h| h != host);
+                    self.ntp.drop_icon(&host);
+                    self.icon_store.remove(&host);
+                }
+                shell::Forget::Host(_) => {}
+            }
+        }
+        self.saved_marks.borrow_mut().clear();
+        self.site_icons_gen += 1;
+        self.ntp_push_tiles("");
+    }
+
     /// Shows the records: the star, the suggestions, the history page, the bookmarks and their menu.
     fn show_records(&mut self, app: &AppWindow, v: &ShellView) {
+        self.forget_icons();
         app.set_can_star(v.can_star);
         app.set_starred(v.starred);
         let now = library::now_ms();
@@ -1662,6 +1746,12 @@ impl Ctl {
         {
             app.set_bookmark_menu_x(self.win.bookmark_menu_at.0);
             app.set_bookmark_menu_y(self.win.bookmark_menu_at.1);
+            app.set_bookmark_menu_glyphs(slint::ModelRc::new(slint::VecModel::from(
+                v.bookmark_menu_glyphs
+                    .iter()
+                    .map(|g| (*g).into())
+                    .collect::<Vec<slint::SharedString>>(),
+            )));
             app.set_bookmark_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
             self.win.shown.menu = menu;
         }
@@ -1848,6 +1938,9 @@ impl Ctl {
             app.set_menu_can_split(v.rows.get(i).is_some_and(|r| r.can_split));
             app.set_menu_in_split(v.rows.get(i).is_some_and(|r| r.in_split));
             app.set_menu_can_move(v.rows.len() > 1);
+            app.set_menu_web_tab(v.rows.get(i).is_some_and(|r| r.web_tab));
+            app.set_menu_has_link(v.rows.get(i).is_some_and(|r| r.has_link));
+            app.set_menu_muted(v.rows.get(i).is_some_and(|r| r.muted));
         }
         self.show_split(&app, v.split.as_ref());
         self.sync_drag(&app);
@@ -2658,6 +2751,7 @@ impl Ctl {
                     // The new tab web page's tile gets the same icon, as a PNG data address.
                     if let Some(png) = for_tile {
                         self.ntp.note_icon(&host, &png);
+                        self.icon_store.put(&host, &png);
                     }
                     self.icons
                         .insert(r.id.clone(), (r.favicon_gen, px, img.clone()));
@@ -2995,6 +3089,9 @@ impl Ctl {
             // waits on the file for long: past the limit the thread is left to finish as the process ends.
             let t1 = Instant::now();
             let closed = self.db.close_within(DB_CLOSE_WITHIN);
+            if !self.icon_store.close_within(ICONS_CLOSE_WITHIN) {
+                log::warn!("quit: the site icons were not written in time (left)");
+            }
             log::info!(
                 "quit: session and window saved in {saved:?}, the records {} in {:?}",
                 if closed {

@@ -18,6 +18,7 @@
 mod bookmarks;
 mod downloads;
 mod history;
+pub mod icons;
 mod permissions;
 mod rank;
 pub mod schema;
@@ -27,6 +28,7 @@ mod worker;
 pub use bookmarks::{Bookmark, BookmarkError, Bookmarks};
 pub use downloads::{DOWNLOADS_MAX, DownloadRow, PATH_MAX};
 pub use history::{HistoryEntry, words_of};
+pub use icons::{Icon, IconStore};
 pub use permissions::PermissionRow;
 pub use rank::{Suggestion, score};
 pub use store::{OpenError, Store};

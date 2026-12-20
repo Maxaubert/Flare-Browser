@@ -291,19 +291,58 @@
   }
   /* The tile's own menu (a right click, or the menu key on it), in place of the engine's page menu. */
   function tileMenu(b, x, y) {
-    if (drag && drag.started) return;
+    if ((drag && drag.started) || renaming) return;
     openPop(b, function (p) {
-      var it = el('button', 'item'); it.type = 'button'; it.setAttribute('role', 'menuitem'); it.appendChild(el('b', null, 'Remove'));
-      it.addEventListener('click', function () { closePop(); removeTile(b, 'remove'); });
-      p.appendChild(it);
+      p.setAttribute('role', 'menu');
+      var add = function (ic, label, act) {
+        var it = el('button', 'item'); it.type = 'button'; it.setAttribute('role', 'menuitem');
+        it.appendChild(icon(ic)); it.appendChild(el('b', null, label));
+        it.addEventListener('click', function () { closePop(); act(); });
+        p.appendChild(it);
+      };
+      var op = function (name) { return function () { send({ t: 'set_pref', k: 'tile_op', v: { op: name, url: b.dataset.url, kind: Number(b.dataset.kind) } }); b.focus(); }; };
+      add('newtab', 'Open in new tab', op('open_tab'));
+      add('newwin', 'Open in new window', op('open_window'));
+      add('link', 'Copy link', op('copy'));
+      add('pencil', 'Rename', function () { renameTile(b); });
+      add('unstar', 'Remove', function () { removeTile(b, 'remove'); });
       pop.classList.add('menu');
     });
-    if (x || y) {
-      pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, x)) + 'px';
-      pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 8, y)) + 'px';
-      pop.style.setProperty('--ox', '0px');
-    }
+    /* Where the click was, else (the menu key) under the tile; always inside the window. */
+    var r = b.getBoundingClientRect();
+    if (!x && !y) { x = r.left; y = r.bottom + 6; }
+    pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, x)) + 'px';
+    pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 8, y)) + 'px';
+    pop.style.setProperty('--ox', '0px');
+    pop.menuFor = b;
     pop.querySelector('.item').focus();
+  }
+  /* The name under the tile becomes a field: Enter or a click elsewhere keeps it, Esc does not. Empty gives the
+   * site's own name back. */
+  var renaming = null;
+  function renameTile(b) {
+    var nm = b.querySelector('.nm'); if (!nm || renaming) return;
+    var was = nm.textContent, inp = el('input', 'rn'); inp.type = 'text'; inp.maxLength = 80; inp.spellcheck = false; inp.value = was; inp.setAttribute('aria-label', 'Name of ' + was);
+    renaming = { stale: false };
+    nm.style.display = 'none'; b.appendChild(inp); inp.focus(); inp.select();
+    var done = false;
+    var finish = function (ok, refocus) {
+      if (done) return; done = true;
+      var name = inp.value.trim(), stale = renaming.stale; renaming = null;
+      inp.remove(); nm.style.display = '';
+      if (ok && name !== was) {
+        if (name) { nm.textContent = name; b.title = name; }
+        send({ t: 'set_pref', k: 'tile_op', v: { op: 'rename', url: b.dataset.url, kind: Number(b.dataset.kind), name: name } });
+      }
+      if (stale) renderTiles();
+      if (refocus && b.isConnected) b.focus();
+    };
+    ['click', 'pointerdown', 'contextmenu'].forEach(function (k) { inp.addEventListener(k, function (e) { e.stopPropagation(); }); });
+    inp.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); finish(true, true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false, true); }
+    });
+    inp.addEventListener('blur', function () { finish(true, false); });
   }
   function removeTile(b, op) {
     var url = b.dataset.url, kind = Number(b.dataset.kind);
@@ -393,7 +432,12 @@
     reset: 'M2.8 8a5.2 5.2 0 105.2-5.2c-1.6 0-3 .7-4 1.8M2.5 2.5v3h3',
     down: 'M3.5 9.5L8 14l4.5-4.5M8 14V2.5',
     up: 'M3.5 6.5L8 2l4.5 4.5M8 2v11.5',
-    check: 'M3.5 8.5l3 3 6-6.5'
+    check: 'M3.5 8.5l3 3 6-6.5',
+    newtab: 'M2.5 3h11v10h-11zM8 5.5v5M5.5 8h5',
+    newwin: 'M2.5 3h11v10h-11zM2.5 6h11M8 7.8v3.6M6.2 9.6h3.6',
+    link: 'M6.7 9a2.7 2.7 0 004 .3l2-2a2.7 2.7 0 00-3.8-3.8l-1 1M9.3 7a2.7 2.7 0 00-4-.3l-2 2a2.7 2.7 0 003.8 3.8l1-1',
+    pencil: 'M2.5 13.5l.6-2.9 7.8-7.8 2.3 2.3-7.8 7.8-2.9.6zM9.5 4.2l2.3 2.3',
+    unstar: 'M8 2l1.8 3.7 4 .6-2.9 2.8.7 4L8 11.2l-3.6 1.9.7-4-2.9-2.8 4-.6zM2.5 2.5l11 11'
   };
   function icon(name) {
     var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), pa = document.createElementNS(ns, 'path');
@@ -795,15 +839,26 @@
   }, true);
   var pop = $('pop');
   function openPop(anchor, build) {
-    pop.hidden = false; pop.textContent = ''; pop.classList.remove('menu'); build(pop);
+    pop.hidden = false; pop.textContent = ''; pop.classList.remove('menu'); pop.removeAttribute('role'); build(pop);
     var r = anchor.getBoundingClientRect(), w = pop.offsetWidth || 260;
     var left = Math.min(window.innerWidth - w - 12, Math.max(12, r.left + r.width / 2 - w / 2));
     pop.style.left = left + 'px'; pop.style.top = Math.min(window.innerHeight - 120, r.bottom + 10) + 'px';
     pop.style.setProperty('--ox', (r.left + r.width / 2 - left) + 'px');
     pop.style.animation = 'none'; void pop.offsetWidth; pop.style.animation = '';
   }
-  function closePop() { pop.hidden = true; pop.textContent = ''; pop.classList.remove('menu'); }
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pop.classList.contains('menu')) { e.stopPropagation(); closePop(); } }, true);
+  function closePop() { pop.hidden = true; pop.textContent = ''; pop.classList.remove('menu'); pop.removeAttribute('role'); }
+  /* The menu's keys: arrows, Home and End move, Enter is the button's own, Esc and Tab close it. */
+  document.addEventListener('keydown', function (e) {
+    if (pop.hidden || !pop.classList.contains('menu')) return;
+    var items = Array.prototype.slice.call(pop.querySelectorAll('.item')), at = items.indexOf(document.activeElement), to = -1;
+    if (e.key === 'ArrowDown') to = (at + 1) % items.length;
+    else if (e.key === 'ArrowUp') to = (at <= 0 ? items.length : at) - 1;
+    else if (e.key === 'Home') to = 0;
+    else if (e.key === 'End') to = items.length - 1;
+    else if (e.key === 'Escape' || e.key === 'Tab') { var b = pop.menuFor; e.preventDefault(); e.stopPropagation(); closePop(); if (b && b.isConnected) b.focus(); return; }
+    else return;
+    e.preventDefault(); e.stopPropagation(); items[to].focus();
+  }, true);
   document.addEventListener('pointerdown', function (e) { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('.opt') && !e.target.closest('#etools')) closePop(); }, true);
 
   function openOptions(id, anchor) {

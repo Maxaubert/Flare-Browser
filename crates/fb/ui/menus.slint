@@ -4,6 +4,25 @@
 import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 
+// A row's line icon, at the text's colour.
+component MenuIcon inherits Path {
+    in property <string> icon;
+    in property <bool> lit;
+    x: 10px - self.stroke-width / 2;
+    y: (28px - 13px) / 2 - self.stroke-width / 2;
+    width: 13px + self.stroke-width;
+    height: 13px + self.stroke-width;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: root.icon;
+    fill: transparent;
+    stroke: root.lit ? Theme.text : Theme.text-soft;
+    stroke-width: 1.7 * 13px / 24;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    opacity: 0.85;
+}
+
 component MenuItem inherits Rectangle {
     in property <string> label;
     in property <string> icon;
@@ -15,20 +34,9 @@ component MenuItem inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.picked(); }
-    Path {
-        x: 10px - self.stroke-width / 2;
-        y: (parent.height - 13px) / 2 - self.stroke-width / 2;
-        width: 13px + self.stroke-width;
-        height: 13px + self.stroke-width;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: root.icon;
-        fill: transparent;
-        stroke: ta.has-hover ? Theme.text : Theme.text-soft;
-        stroke-width: 1.7 * 13px / 24;
-        stroke-line-cap: round;
-        stroke-line-join: round;
-        opacity: 0.85;
+    MenuIcon {
+        icon: root.icon;
+        lit: ta.has-hover;
     }
     Text {
         x: 32px;
@@ -41,6 +49,31 @@ component MenuItem inherits Rectangle {
     }
     ta := TouchArea {
         clicked => { root.picked(); }
+    }
+}
+
+// The glyph a list menu's row asks for by name (`toolbar::glyph`, `library::BookmarkAct::glyph`).
+global MenuGlyph {
+    pure public function of(name: string) -> string {
+        return name == "open-tab" ? Glyphs.tab-new
+            : name == "unstar" ? Glyphs.star-off
+            : name == "folder" ? Glyphs.folder
+            : name == "top" ? Glyphs.to-top
+            : name == "unpin" ? Glyphs.pin-off
+            : name == "toolbar" ? Glyphs.sliders
+            : name == "manage" ? Glyphs.cog
+            : name == "undock" ? Glyphs.minus-circle
+            : name == "left" ? Glyphs.arrow-left
+            : name == "right" ? Glyphs.arrow-right
+            : name == "dock" ? Glyphs.dock-bottom
+            : name == "settings" ? Glyphs.cog
+            : name == "history" ? Glyphs.clock
+            : name == "downloads" ? Glyphs.download
+            : name == "shield" ? Glyphs.shield
+            : name == "terminal" ? Glyphs.terminal
+            : name == "extensions" ? Glyphs.puzzle
+            : name == "bookmarks" ? Glyphs.bookmark
+            : "";
     }
 }
 
@@ -73,16 +106,28 @@ export component PopupMenu inherits Window {
     in property <bool> in-split;
     // The window has other tabs: "Move to new window" shows.
     in property <bool> can-move;
+    // A web tab (Duplicate and Mute), one with a web address (Copy link), and it is muted.
+    in property <bool> web-tab;
+    in property <bool> has-link;
+    in property <bool> muted;
     in property <[string]> items;
+    // Each item's icon, by name.
+    in property <[string]> glyphs;
     // The main window's size: the panel is never wider or taller than fits it.
     in property <length> max-w: 1280px;
     in property <length> max-h: 800px;
     out property <length> want-w: root.tab ? 188px : min(208px, root.max-w - 8px);
-    out property <length> want-h: root.tab ? (5 + (root.can-sleep ? 1 : 0) + (root.can-split ? 1 : 0) + (root.in-split ? 2 : 0) + (root.can-move ? 1 : 0)) * 28px + 17px : MenuFit.panel-h(root.items.length, root.max-h);
+    // The tab menu's rows (counted here: a layout's preferred height does not follow its `if` rows before it is
+    // drawn): five always, and the ones the flags add. 28 px a row, the line and the padding 17 px.
+    property <int> tab-count: 5 + (root.web-tab ? 2 : 0) + (root.has-link ? 1 : 0) + (root.can-sleep ? 1 : 0)
+        + (root.can-split ? 1 : 0) + (root.in-split ? 2 : 0) + (root.can-move ? 1 : 0);
+    property <length> tab-h: root.tab-count * 28px + 17px;
+    out property <length> want-h: root.tab ? min(root.tab-h, max(36px, root.max-h - 8px)) : MenuFit.panel-h(root.items.length, root.max-h);
     out property <length> rows-content-h: root.items.length * 28px;
     out property <length> rows-view-h: root.want-h - 8px;
     // The tab menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep,
-    // 6 split with current tab, 7 remove from split, 8 separate all, 9 move to new window.
+    // 6 split with current tab, 7 remove from split, 8 separate all, 9 move to new window, 10 duplicate, 11 copy link,
+    // 12 mute or unmute.
     callback tab-picked(int);
     callback picked(int);
 
@@ -96,70 +141,98 @@ export component PopupMenu inherits Window {
         border-width: Px.hair();
         border-color: Theme.divider;
         clip: true;
-        if root.tab: VerticalLayout {
-            padding: 4px;
-            spacing: 0px;
-            alignment: start;
-        MenuItem {
-            label: "New tab";
-            icon: Glyphs.plus-sidebar;
-            picked => { root.tab-picked(0); }
-        }
-        MenuItem {
-            label: "Reload";
-            icon: Glyphs.reload;
-            picked => { root.tab-picked(1); }
-        }
-        MenuItem {
-            label: root.pinned ? "Unpin tab" : "Pin tab";
-            icon: root.pinned ? Glyphs.pin-off : Glyphs.pin;
-            picked => { root.tab-picked(2); }
-        }
-        if root.can-move: MenuItem {
-            label: "Move to new window";
-            icon: Glyphs.plus-sidebar;
-            picked => { root.tab-picked(9); }
-        }
-        if root.can-split: MenuItem {
-            label: "Split with current tab";
-            icon: Glyphs.split;
-            picked => { root.tab-picked(6); }
-        }
-        if root.in-split: MenuItem {
-            label: "Remove from split";
-            icon: Glyphs.split;
-            picked => { root.tab-picked(7); }
-        }
-        if root.in-split: MenuItem {
-            label: "Separate all";
-            icon: Glyphs.split;
-            picked => { root.tab-picked(8); }
-        }
-        if root.can-sleep: MenuItem {
-            label: "Sleep now";
-            icon: Glyphs.moon;
-            picked => { root.tab-picked(4); }
-        }
-        MenuItem {
-            label: root.keep-awake ? "Allow sleep" : "Keep awake";
-            icon: root.keep-awake ? Glyphs.moon : Glyphs.sun;
-            picked => { root.tab-picked(5); }
-        }
-        Rectangle {
-            height: 9px;
-            Rectangle {
-                x: 8px;
-                y: 4px;
-                width: parent.width - 16px;
-                height: Px.hair();
-                background: Theme.divider;
+        // Scrolled in a window too short for every row.
+        Flickable {
+            visible: root.tab;
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            content-height: root.tab-h;
+            tab-rows := VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: root.width;
+                height: root.tab-h;
+                padding: 4px;
+                spacing: 0px;
+                alignment: start;
+                MenuItem {
+                    label: "New tab";
+                    icon: Glyphs.plus-sidebar;
+                    picked => { root.tab-picked(0); }
+                }
+                MenuItem {
+                    label: "Reload";
+                    icon: Glyphs.reload;
+                    picked => { root.tab-picked(1); }
+                }
+                if root.web-tab: MenuItem {
+                    label: "Duplicate tab";
+                    icon: Glyphs.duplicate;
+                    picked => { root.tab-picked(10); }
+                }
+                if root.has-link: MenuItem {
+                    label: "Copy link";
+                    icon: Glyphs.link;
+                    picked => { root.tab-picked(11); }
+                }
+                if root.web-tab: MenuItem {
+                    label: root.muted ? "Unmute tab" : "Mute tab";
+                    icon: root.muted ? Glyphs.volume : Glyphs.volume-off;
+                    picked => { root.tab-picked(12); }
+                }
+                MenuItem {
+                    label: root.pinned ? "Unpin tab" : "Pin tab";
+                    icon: root.pinned ? Glyphs.pin-off : Glyphs.pin;
+                    picked => { root.tab-picked(2); }
+                }
+                if root.can-move: MenuItem {
+                    label: "Move to new window";
+                    icon: Glyphs.window-new;
+                    picked => { root.tab-picked(9); }
+                }
+                if root.can-split: MenuItem {
+                    label: "Split with current tab";
+                    icon: Glyphs.split;
+                    picked => { root.tab-picked(6); }
+                }
+                if root.in-split: MenuItem {
+                    label: "Remove from split";
+                    icon: Glyphs.unsplit;
+                    picked => { root.tab-picked(7); }
+                }
+                if root.in-split: MenuItem {
+                    label: "Separate all";
+                    icon: Glyphs.separate;
+                    picked => { root.tab-picked(8); }
+                }
+                if root.can-sleep: MenuItem {
+                    label: "Sleep now";
+                    icon: Glyphs.moon;
+                    picked => { root.tab-picked(4); }
+                }
+                MenuItem {
+                    label: root.keep-awake ? "Allow sleep" : "Keep awake";
+                    icon: root.keep-awake ? Glyphs.sun-off : Glyphs.sun;
+                    picked => { root.tab-picked(5); }
+                }
+                Rectangle {
+                    height: 9px;
+                    Rectangle {
+                        x: 8px;
+                        y: 4px;
+                        width: parent.width - 16px;
+                        height: Px.hair();
+                        background: Theme.divider;
+                    }
+                }
+                MenuItem {
+                    label: "Close tab";
+                    icon: Glyphs.menu-close;
+                    picked => { root.tab-picked(3); }
+                }
             }
-        }
-        MenuItem {
-            label: "Close tab";
-            icon: Glyphs.menu-close;
-            picked => { root.tab-picked(3); }
-        }
         }
         if !root.tab: Flickable {
             x: 0px;
@@ -177,9 +250,13 @@ export component PopupMenu inherits Window {
                 accessible-role: button;
                 accessible-label: item;
                 accessible-action-default => { root.picked(i); }
+                MenuIcon {
+                    icon: i < root.glyphs.length ? MenuGlyph.of(root.glyphs[i]) : "";
+                    lit: ita.has-hover;
+                }
                 Text {
-                    x: 12px;
-                    width: parent.width - 20px;
+                    x: 32px;
+                    width: parent.width - 40px;
                     height: parent.height;
                     text: item;
                     font-family: Theme.font-ui;

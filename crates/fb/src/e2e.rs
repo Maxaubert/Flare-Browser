@@ -983,6 +983,7 @@ fn probe_json(probe: Option<&ControllerProbe>) -> Value {
             "child_windows": p.child_windows.len(),
             "suspended": p.suspended,
             "memory_low": p.memory_low,
+            "muted": p.muted,
         })
     }))
 }

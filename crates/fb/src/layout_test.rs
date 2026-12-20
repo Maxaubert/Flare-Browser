@@ -1639,10 +1639,15 @@ fn h5_every_theme_pictures() {
         crate::look::set_all(&menu, &l.palette);
         menu.set_tab(true);
         menu.set_can_sleep(true);
-        assert_eq!((menu.get_want_w(), menu.get_want_h()), (188.0, 185.0));
-        menu.window().set_size(slint::PhysicalSize::new(188, 185));
+        menu.set_can_split(true);
+        menu.set_can_move(true);
+        menu.set_web_tab(true);
+        menu.set_has_link(true);
+        assert_eq!((menu.get_want_w(), menu.get_want_h()), (188.0, 325.0));
+        menu.window().set_size(slint::PhysicalSize::new(188, 325));
         menu.show().expect("shown");
         assert!(save_win(&format!("h5-{tone}-menu"), menu.window()) > 1000);
+        menu_pictures(&menu, tone);
         let sw = crate::TabSwitcher::new().expect("switcher");
         crate::look::set_all(&sw, &l.palette);
         let item = |title: &str, marked: bool, r: u8| crate::SwitchItem {
@@ -2706,4 +2711,79 @@ fn a_cancelled_drag_does_not_swallow_the_next_menu() {
     press(PointerEventButton::Right);
     release(PointerEventButton::Right);
     assert_eq!(menus.get(), 1);
+}
+
+/// The tab menu's height in every combination of its rows, then pictures of the muted tab's menu and of a bookmark
+/// menu.
+fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
+    menu.set_max_h(800.0);
+    for bits in 0..64u32 {
+        let on = |b: u32| bits & (1 << b) != 0;
+        menu.set_can_sleep(on(0));
+        menu.set_can_split(on(1));
+        menu.set_in_split(on(2));
+        menu.set_can_move(on(3));
+        menu.set_web_tab(on(4));
+        menu.set_has_link(on(5));
+        // New tab, Reload, Pin, Keep awake and Close always; 28 px a row, the line and the padding 17 px.
+        let rows = 5
+            + [0, 1, 3, 5].into_iter().filter(|b| on(*b)).count()
+            + if on(2) { 2 } else { 0 }
+            + if on(4) { 2 } else { 0 };
+        assert_eq!(
+            menu.get_want_h(),
+            (rows * 28 + 17) as f32,
+            "bits {bits:06b}"
+        );
+    }
+    // A short window: the panel stays inside it (the rows scroll).
+    menu.set_max_h(200.0);
+    assert_eq!(menu.get_want_h(), 192.0);
+    menu.set_max_h(800.0);
+    menu.set_in_split(true);
+    menu.set_muted(true);
+    menu.set_pinned(true);
+    menu.set_keep_awake(true);
+    let h = menu.get_want_h();
+    menu.window()
+        .set_size(slint::PhysicalSize::new(188, h as u32));
+    assert!(save_win(&format!("h5-{tone}-menu-all"), menu.window()) > 1000);
+    menu.set_tab(false);
+    let strings = |v: &[&str]| {
+        slint::ModelRc::new(slint::VecModel::from(
+            v.iter()
+                .map(|s| slint::SharedString::from(*s))
+                .collect::<Vec<_>>(),
+        ))
+    };
+    menu.set_items(strings(&[
+        "Open in a new tab",
+        "Remove",
+        "Move to the top",
+        "Move to Work",
+    ]));
+    menu.set_glyphs(strings(&["open-tab", "unstar", "top", "folder"]));
+    menu.window().set_size(slint::PhysicalSize::new(208, 120));
+    assert!(save_win(&format!("h5-{tone}-menu-bookmark"), menu.window()) > 1000);
+    let dock = [
+        "left",
+        "right",
+        "undock",
+        "toolbar",
+        "unpin",
+        "manage",
+        "dock",
+        "settings",
+        "history",
+        "downloads",
+        "shield",
+        "terminal",
+        "extensions",
+        "bookmarks",
+    ];
+    menu.set_items(strings(&dock));
+    menu.set_glyphs(strings(&dock));
+    let h = dock.len() as u32 * 28 + 8;
+    menu.window().set_size(slint::PhysicalSize::new(208, h));
+    assert!(save_win(&format!("h5-{tone}-menu-tools"), menu.window()) > 1000);
 }

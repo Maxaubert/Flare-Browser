@@ -15,7 +15,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - `crates/fb-tabs`: tab logic (tab list with pinned group, used list and Ctrl walk, drag, chord table) and the
   saved session (`restore.rs` reads and writes `session.json`, `tabs_store.rs` keeps the file).
 - Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs), `window.json` (normal size,
-  place, maximised) and `browser.db` (history, bookmarks, downloads). Restored tabs sleep (no view) until first picked; only
+  place, maximised), `browser.db` (history, bookmarks, downloads) and `site-icons.bin` (the sites' icons, at most
+  512 and 4 MiB; `fb-store/src/icons.rs`, a thread of its own; a clear of the history keeps only the bookmarked and
+  pinned sites'). The icons are not a table: an older build refuses a newer `user_version`. Restored tabs sleep (no view) until first picked; only
   the front tab loads.
 - The quit (`fb/src/quit.rs`): call `quit::ask`, never `slint::quit_event_loop` alone, and only after every file is
   written. winit's hidden window is guarded against `WM_CLOSE` (`fb_win::loop_window`): destroyed, every wake-up of the
@@ -132,6 +134,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - New tab fallback (2026-12-19): a late web page puts the Slint page over its own tab only (15 s after load, 30 s in all;
   `shell/ntp.rs`), and a late `report_ready` brings it back. Only two real load failures in a row turn the web page off,
   for 5 minutes. The Slint page's drawn background is one still frame: a drift redrew a 4K page in software.
+- Right-click menus: every row has a line icon (native: `Glyphs` + `MenuGlyph` in `ui/menus.slint`, a new list row
+  needs a glyph name; new tab page: `ICONS` in `ntp/app.js`). Tab menu row numbers are `MenuItem::of_index` (0..12).
+  Mute is per tab for the run (`Shell::muted`, `WebBackend::set_muted`). The tile menu's ops are `tile_op` messages,
+  obeyed only for a tile the page was given; Rename is kept in `settings.json` (`NewTabPrefs::names`). The engine's
+  own page menu is not ours.
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
 - Tab row motion (look G1): `crates/fb/src/tab_motion.rs` is pure (time is an argument): a closing row is a ghost that keeps its

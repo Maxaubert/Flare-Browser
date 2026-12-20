@@ -721,6 +721,8 @@ pub struct ControllerProbe {
     pub suspended: bool,
     /// The memory target the app set for the page is Low (a page behind the front one, `set_background`).
     pub memory_low: bool,
+    /// The engine says the page is silenced (`IsMuted`).
+    pub muted: bool,
 }
 
 /// The colour scheme pages are told the person prefers (`prefers-color-scheme`). The app turns "System" into one of
@@ -807,8 +809,9 @@ pub trait WebBackend {
     /// Sets the preferred colour scheme pages are told and the default background colour of every view, now and for
     /// the views made later (look plan P2). The profile has one scheme, so it is the same for all views.
     fn set_page_look(&mut self, look: PageLook);
-    /// Silences the tab's page: a closed tab's view that stays on the screen for a moment plays nothing.
-    fn mute(&mut self, tab: &str);
+    /// Silences the tab's page or gives it its sound back (the tab menu; a closed tab's view that stays on the
+    /// screen for a moment). The view keeps it: one not live yet takes it as it goes live.
+    fn set_muted(&mut self, tab: &str, muted: bool);
     /// Closes and frees the tab's page view. The browser environment goes with the last view.
     fn close(&mut self, tab: &str) {
         self.close_view(&Slot::page(tab));
