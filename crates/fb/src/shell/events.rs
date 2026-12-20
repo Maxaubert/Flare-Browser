@@ -12,6 +12,7 @@ impl Shell {
             return;
         }
         self.win.bounds = bounds;
+        self.end_hold("resized");
         // A page tab has no view to place; the web tab in front next is placed when it comes.
         for (id, area) in self.panes() {
             if self.has_view(&id) {
@@ -89,8 +90,19 @@ impl Shell {
     /// The selected window's part of [`Shell::tick`].
     fn tick_window(&mut self, now: Instant) -> bool {
         let mut changed = false;
-        self.refresh_front_thumb(now);
+        // No picture of a view that waits unseen.
+        if self.win.hold.is_none() {
+            self.refresh_front_thumb(now);
+        }
         if self.ntp_sync(now) {
+            changed = true;
+        }
+        if self.hold_step(now) {
+            changed = true;
+        }
+        if self.win.overlay_held && !self.overlay_waits(now) {
+            self.win.overlay_held = false;
+            self.follow_overlay(now);
             changed = true;
         }
         if self.newtab_sync() {
@@ -403,8 +415,8 @@ impl Shell {
                     }
                 }
             }
-            WebEvent::AppLink { scheme, site, .. } => {
-                log::info!("an app link ({scheme}) from {site} was not opened");
+            WebEvent::AppLink { scheme, .. } => {
+                log::info!("an app link ({scheme}) was not opened");
             }
             WebEvent::Note { note, .. } => {
                 // A refused certificate marks its site: the person may go on past the engine's warning, and
@@ -412,13 +424,8 @@ impl Shell {
                 if note.kind() == fb_web::NoteKind::Cert && !note.site().is_empty() {
                     self.cert_errors.insert(note.site().to_string());
                 }
-                log::debug!(
-                    "web {:?} {} from {} {}",
-                    note.kind(),
-                    note.site(),
-                    note.from(),
-                    note.word()
-                );
+                // The kind only: the rest of a note names addresses.
+                log::debug!("web {:?}", note.kind());
             }
             WebEvent::Refused { tab, .. } => {
                 log::info!("a navigation was refused");
@@ -485,6 +492,20 @@ impl Shell {
         }
         self.flush_perms();
         let probe_tab = self.ext_tab.as_deref() == Some(tab.as_str());
+        match &e {
+            WebEvent::Ready { .. } => fb_win::diag::at(&tab, "view_at"),
+            WebEvent::Loading { .. } => fb_win::diag::at(&tab, "nav_at"),
+            WebEvent::Loaded { .. } => {
+                fb_win::diag::at(&tab, "loaded_at");
+                // The new tab page is done when it says ready, not at its load.
+                if !self.ntp_waiting(&tab) {
+                    fb_win::diag::finish(&tab, "loaded");
+                }
+            }
+            WebEvent::Gone { .. } => fb_win::diag::finish(&tab, "gone"),
+            WebEvent::Failed { .. } => fb_win::diag::finish(&tab, "failed"),
+            _ => {}
+        }
         if self.pages.contains_key(&tab) {
             match &e {
                 // A page that loads again is awake (the menu's Reload woke a suspended one).

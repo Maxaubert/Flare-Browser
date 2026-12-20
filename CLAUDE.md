@@ -36,6 +36,12 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `browser.db`). Downloads go to the Downloads folder; under `--e2e` only to `<profile>\downloads`, and Open and
   Show in folder launch nothing there (they are noted in the state). The find bar (Ctrl+F, `ui/find.slint`) is a
   layout row above the page, never an overlay: the page stays live. The downloads list covers the page (still).
+- A new tab page never takes the screen unpainted (`shell/hold.rs`): the old view stays up, the new one is shown below
+  the window until `report_ready`, then moves over it; new tabs have no switch effect. A closed front tab's view
+  stays up the same way. The page shows nothing but the
+  ground before its state is in (`html.live`), has no entrance animations, and replaces a lost WebGL canvas
+  (docs/logging.md). An overlay waits up to 0.7 s for that page before its still. e2e `newtab-smooth`
+  (`FB_E2E_FRAME_DIR` keeps the recorded frames to look at).
 - `crates/fb-adblock`: ad blocking (adblock-rust 0.13.6, MPL-2.0, unmodified). Lists are fetched at run time with
   ETags into `<profile>\adblock\`, refreshed daily, the compiled engine cached; its own thread (`Worker`), and the
   switches on a second small thread that the quit waits for (`close_within`). Scriptlet resources are pinned to one
@@ -75,6 +81,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `newtab_art::setup_mesh`, drawn at 2 fps by `setup_glue.rs` (still under reduce motion, never under `--e2e`). Keys: Enter, Esc, arrows,
   Backspace. `Motion.slow` is for the pictures' tests only. Pictures: `m3_setup_pictures`, `m3_setup_transition_sheet` (`FB_LOOK_SHOT_DIR`).
 - New tab editor and widgets (look N2, [docs/newtab-widgets.md](docs/newtab-widgets.md)): sandboxed iframes with no network of their own; `widget.fetch` goes through `ntp_fetch.rs` (https, public addresses only, checked at connect time). `tools/ntp/security.mjs` is the hostile widget check (by hand, headless Edge); `tools/ntp/test.mjs` runs under nextest.
+- Diagnostics (`fb-win/src/diag.rs`): action timings, UI stall watchdog, panics, log rotation in `<profile>\logs\fb.log`;
+  no addresses, titles or typed text in it. How to read it and measure tabs: [docs/logging.md](docs/logging.md).
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size
@@ -108,7 +116,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   open or the list open clears it (`note_seen`). A click elsewhere is found by polling the mouse (not under `--e2e`). e2e
   `downloads-popup`; `FB_E2E_SHOT_DIR` saves the card's pictures.
 - New tab page as a web page (look N1): `crates/fb/ntp/*` (HTML, CSS, JS, WebGL wallpapers) is embedded in the exe
-  (`ntp_page.rs`), written to `<profile>\ntp\` and served at `https://newtab.fbapp.invalid/` by a WebView2 virtual host
+  (`ntp_page.rs`), written to `<profile>\ntp\` and served at `https://newtab.fbapp.localhost/` by a WebView2 virtual host
   mapping (`WebBackend::map_site`). A blank tab opens it in its own view; the shell renames its address to `about:blank`
   (`Shell::alias_ntp`), so the address bar, history and session see a blank page. Slint's page is the fallback (load fails,
   or no `report_ready` 2 s after load). Bridge: DocBridge in an isolated world on the exact page URL, DOM-element bus
@@ -121,6 +129,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Settings > New tab on the web page: Customize (opens a tab in edit mode), Reset the page, Clear price history, Clear shopping list
   (`ntp_glue.rs` `ntp_settings_*`; pure parts on `WStore`). Any-public readers (price, feeds) use `ntp_fetch::check_url_in`: keep it strict.
   `omni-recents`). The sidebar's New tab row is inside the tab list, under the last tab (e2e `sidebar-newtab`).
+- New tab fallback (2026-12-19): a late web page puts the Slint page over its own tab only (15 s after load, 30 s in all;
+  `shell/ntp.rs`), and a late `report_ready` brings it back. Only two real load failures in a row turn the web page off,
+  for 5 minutes. The Slint page's drawn background is one still frame: a drift redrew a 4K page in software.
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
 - Tab row motion (look G1): `crates/fb/src/tab_motion.rs` is pure (time is an argument): a closing row is a ghost that keeps its

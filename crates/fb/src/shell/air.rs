@@ -116,6 +116,15 @@ impl Shell {
         if self.win.bubble.is_some() && self.other_overlay_open() {
             self.win.bubble = None;
         }
+        // An overlay acts on the page in front: it takes its place first. A new page not painted yet is waited for
+        // a moment, the old one still on show.
+        if self.overlay_open() {
+            self.win.overlay_held = self.overlay_waits(now);
+            if self.win.overlay_held {
+                return;
+            }
+            self.end_hold("overlay");
+        }
         let Some(active) = self.active().map(str::to_string) else {
             return;
         };

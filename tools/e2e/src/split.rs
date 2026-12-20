@@ -25,7 +25,7 @@ use crate::tabs::{WAIT, active, check, ids, open_tab, start, tabs, typed};
 use crate::{Ctx, Run, check_park};
 
 /// The menu's rows.
-const SPLIT: i32 = 6;
+pub(crate) const SPLIT: i32 = 6;
 const REMOVE: i32 = 7;
 const SEPARATE: i32 = 8;
 const SLEEP_NOW: i32 = 4;

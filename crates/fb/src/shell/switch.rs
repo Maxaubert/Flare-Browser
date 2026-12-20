@@ -18,7 +18,7 @@ impl Shell {
         if let Some(token) = self.thumbs.ask(tab) {
             let tag = self.thumb_tag(tab);
             self.thumbs.tag(token, tag);
-            self.web.capture_still(tab, token);
+            self.web.capture_picture(tab, token);
         }
     }
 
@@ -46,8 +46,13 @@ impl Shell {
         if let Some(token) = self.thumbs.ask(&tab) {
             let tag = self.thumb_tag(&tab);
             self.thumbs.tag(token, tag);
-            self.web.capture_still(&tab, token);
+            self.web.capture_picture(&tab, token);
         }
+    }
+
+    /// The engine's numbers of the view of `id` (the log's line for a stuck action, and the e2e).
+    pub fn view_probe(&self, id: &str) -> Option<fb_web::ControllerProbe> {
+        self.web.probe(id)
     }
 
     /// The mid-size picture of the tab `id` for the tab switch's slide: taken when its page had the address and

@@ -27,7 +27,9 @@ mod native {
     use super::Hwnd;
     use core::ffi::c_void;
     use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow, DwmSetWindowAttribute,
+    };
 
     pub fn set_attr<T>(hwnd: Hwnd, attr: i32, value: &T) -> bool {
         // sync-ok: DWM call, returns in microseconds
@@ -43,6 +45,26 @@ mod native {
         };
         hr >= 0
     }
+
+    pub fn blur_behind_off(hwnd: Hwnd) -> bool {
+        let off = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE,
+            fEnable: 0,
+            hRgnBlur: std::ptr::null_mut(),
+            fTransitionOnMaximized: 0,
+        };
+        // sync-ok: DWM call, returns in microseconds
+        // SAFETY: `off` lives for the call; a bad handle fails with an HRESULT.
+        unsafe { DwmEnableBlurBehindWindow(hwnd as HWND, &raw const off) >= 0 }
+    }
+}
+
+/// Makes the window opaque to DWM. winit makes every frameless window see-through where its pixels were never
+/// painted (`DwmEnableBlurBehindWindow` with an empty region), and the main window never paints under a page's view
+/// (WS_CLIPCHILDREN): between the old tab's view hiding and the new one showing, the window underneath flashed
+/// through (2026-12-20).
+pub fn set_opaque(hwnd: Hwnd) -> bool {
+    native::blur_behind_off(hwnd)
 }
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: i32 = 20;
@@ -108,6 +130,7 @@ mod tests {
         assert!(!set_border(0, &Border::None));
         assert!(!set_immersive_dark(0, true));
         assert!(!set_round_corners(0));
+        assert!(!set_opaque(0));
         assert!(!set_mica(0, true));
     }
 }

@@ -2,10 +2,16 @@
 
 use super::*;
 
-/// How long the page may take after its load to say it is ready, and in all to load, before the Slint page is used.
-pub(super) const NTP_READY_MS: u64 = 2000;
+/// How long the page may take after its load to say it is ready, and in all to load, before the Slint page stands in
+/// for that one tab. Generous: a busy PC is slow, not broken. A late answer brings the web page back.
+pub(super) const NTP_READY_MS: u64 = 15_000;
 
-const NTP_LOAD_MS: u64 = 10_000;
+pub(super) const NTP_LOAD_MS: u64 = 30_000;
+
+/// Loads in a row that must fail before every tab gets the Slint page, and how long until the web page is tried again.
+const NTP_FAILS: u32 = 2;
+
+pub(super) const NTP_RETRY_MS: u64 = 5 * 60_000;
 
 impl Shell {
     /// The tab `id` has a view (it is open and not asleep).
@@ -14,9 +20,38 @@ impl Shell {
         self.web_ntp_on()
     }
 
-    /// The new tab page is the web page (and it has not failed).
+    /// The new tab page is the web page (and it is not down).
     fn web_ntp_on(&self) -> bool {
-        self.web_ntp && !self.ntp_failed
+        self.web_ntp && self.ntp_down.is_none()
+    }
+
+    /// The tab `id` gets the web page: it is in use and the Slint page does not stand in for this tab.
+    fn web_ntp_for(&self, id: &str) -> bool {
+        self.web_ntp_on() && !self.ntp_fallback.contains(id)
+    }
+
+    /// What is kept of the page in the tab `id` goes (its view closed: nothing is owed any more).
+    fn ntp_forget(&mut self, id: &str) {
+        self.ntp_on.remove(id);
+        self.ntp_nav.remove(id);
+        self.ntp_loaded.remove(id);
+        self.ntp_said.remove(id);
+        self.ntp_fallback.remove(id);
+    }
+
+    /// Tabs closed or put to sleep before the page answered must not time out: their entries go.
+    fn ntp_prune(&mut self) {
+        let gone: Vec<String> = (self.ntp_on.keys())
+            .chain(self.ntp_nav.keys())
+            .chain(self.ntp_loaded.keys())
+            .chain(&self.ntp_said)
+            .chain(&self.ntp_fallback)
+            .filter(|t| !self.has_view(t))
+            .cloned()
+            .collect();
+        for tab in gone {
+            self.ntp_forget(&tab);
+        }
     }
 
     /// A blank tab shows the new tab page when it is not held for the start's extensions and no page opened it.
@@ -29,7 +64,7 @@ impl Shell {
 
     /// The address a view is first opened at: the page itself for a blank tab that shows the new tab page.
     pub(super) fn ntp_first<'a>(&mut self, id: &str, first: &'a str) -> &'a str {
-        if self.web_ntp_on() && first.eq_ignore_ascii_case(START_PAGE) && self.ntp_eligible(id) {
+        if self.web_ntp_for(id) && first.eq_ignore_ascii_case(START_PAGE) && self.ntp_eligible(id) {
             self.ntp_nav.insert(id.to_string(), Instant::now());
             return crate::ntp_page::URL;
         }
@@ -44,11 +79,22 @@ impl Shell {
             return e;
         }
         match e {
-            WebEvent::Loading { tab, url, nav } if is_page(&url) => WebEvent::Loading {
-                tab,
-                url: START_PAGE.into(),
-                nav,
-            },
+            WebEvent::Loading { tab, url, nav } if is_page(&url) => {
+                // A new document is coming: it has to say ready itself.
+                self.ntp_said.remove(&tab);
+                WebEvent::Loading {
+                    tab,
+                    url: START_PAGE.into(),
+                    nav,
+                }
+            }
+            WebEvent::Gone { tab, why } => {
+                // Nothing is owed by a dead page. It stays noted as on the page: a dead view is not sent anywhere.
+                self.ntp_nav.remove(&tab);
+                self.ntp_loaded.remove(&tab);
+                self.ntp_said.remove(&tab);
+                WebEvent::Gone { tab, why }
+            }
             WebEvent::Url { tab, url } => {
                 if is_page(&url) {
                     // A new document: the bridge's context of an old one is not used.
@@ -61,6 +107,11 @@ impl Shell {
                     self.ntp_on.remove(&tab);
                     self.ntp_nav.remove(&tab);
                     self.ntp_loaded.remove(&tab);
+                    self.ntp_said.remove(&tab);
+                    // The blank page is where a tab the Slint page stands in for sits: that stays.
+                    if !url.eq_ignore_ascii_case(START_PAGE) {
+                        self.ntp_fallback.remove(&tab);
+                    }
                     WebEvent::Url { tab, url }
                 }
             }
@@ -75,13 +126,16 @@ impl Shell {
                 status,
                 nav,
             } if is_page(&url) => {
+                // A load stopped by the person (another address, Escape) says nothing about the page.
+                let failed =
+                    !ok && fb_web::url::load_failure_logged(ok, status.parse().unwrap_or_default());
                 if ok {
-                    self.ntp_loaded.insert(tab.clone(), Instant::now());
-                } else if !self.ntp_failed {
-                    log::warn!(
-                        "the new tab page did not load ({status}, {url}): the Slint page is used"
-                    );
-                    self.ntp_failed = true;
+                    // The page may have said ready before the engine said its load ended.
+                    if !self.ntp_said.contains(&tab) {
+                        self.ntp_loaded.insert(tab.clone(), Instant::now());
+                    }
+                } else if failed {
+                    self.ntp_load_failed(&tab, &status);
                 }
                 WebEvent::Loaded {
                     tab,
@@ -95,17 +149,46 @@ impl Shell {
         }
     }
 
-    /// The new tab page's keeping: a blank tab in front that is not on the page yet goes there, and a page that does
-    /// not become ready makes the Slint page the fallback. True when something changed.
+    /// A real load failure: the Slint page stands in for this tab. Only failures in a row take the web page from
+    /// every tab, and even then it is tried again later.
+    fn ntp_load_failed(&mut self, tab: &str, status: &str) {
+        log::warn!("the new tab page did not load (error {status}): the Slint page is used");
+        self.ntp_nav.remove(tab);
+        self.ntp_loaded.remove(tab);
+        self.ntp_on.remove(tab);
+        self.ntp_fallback.insert(tab.to_string());
+        if self.has_view(tab) {
+            self.web.navigate(tab, START_PAGE);
+        }
+        self.ntp_fails += 1;
+        if self.ntp_fails >= NTP_FAILS {
+            log::warn!("the new tab page failed again: the Slint page for a while");
+            self.ntp_down = Some(Instant::now() + Duration::from_millis(NTP_RETRY_MS));
+        }
+    }
+
+    /// The new tab page's keeping: a blank tab in front that is not on the page yet goes there, and a tab whose page
+    /// does not become ready gets the Slint page until it does. True when something changed.
     pub(super) fn ntp_sync(&mut self, now: Instant) -> bool {
-        if self.ntp_failed && !self.ntp_on.is_empty() {
+        self.ntp_prune();
+        if self.ntp_down.is_some_and(|until| now >= until) {
+            // One more try: a single failure takes it away again.
+            self.ntp_down = None;
+            self.ntp_fails = NTP_FAILS - 1;
+            self.ntp_fallback.clear();
+        }
+        if self.ntp_down.is_some() {
+            self.ntp_nav.clear();
+            self.ntp_loaded.clear();
+            // The views on the page go back to the blank page: the Slint page covers them now.
             for tab in std::mem::take(&mut self.ntp_on).into_keys() {
                 if self.has_view(&tab) {
                     self.web.navigate(&tab, START_PAGE);
                 }
             }
+            return false;
         }
-        if !self.web_ntp_on() {
+        if !self.web_ntp {
             return false;
         }
         let mut changed = false;
@@ -118,6 +201,7 @@ impl Shell {
             && self.has_view(&a)
             && !self.ntp_on.contains_key(&a)
             && !self.ntp_nav.contains_key(&a)
+            && !self.ntp_fallback.contains(&a)
         {
             self.ntp_nav.insert(a.clone(), now);
             self.web.navigate(&a, crate::ntp_page::URL);
@@ -125,25 +209,22 @@ impl Shell {
         }
         let late =
             |at: &Instant, ms: u64| now.saturating_duration_since(*at) >= Duration::from_millis(ms);
-        let ready_late = self.ntp_loaded.values().any(|at| late(at, NTP_READY_MS));
-        let load_late = self
-            .ntp_nav
-            .iter()
-            .any(|(t, at)| !self.ntp_on.contains_key(t) && late(at, NTP_LOAD_MS));
-        if ready_late || load_late {
+        let waited: Vec<String> = (self.ntp_loaded.iter())
+            .filter(|(_, at)| late(at, NTP_READY_MS))
+            .chain(
+                (self.ntp_nav.iter())
+                    .filter(|(t, at)| !self.ntp_on.contains_key(*t) && late(at, NTP_LOAD_MS)),
+            )
+            .map(|(t, _)| t.clone())
+            .filter(|t| !self.ntp_fallback.contains(t))
+            .collect();
+        for tab in waited {
+            // The view stays on the page: a late answer brings it back.
             log::warn!(
-                "the new tab page did not answer in time (loaded: {}): the Slint page is used",
-                !ready_late
+                "the new tab page is late (loaded: {}): the Slint page until it answers",
+                self.ntp_on.contains_key(&tab)
             );
-            self.ntp_failed = true;
-            self.ntp_nav.clear();
-            self.ntp_loaded.clear();
-            // The views on the page go back to the blank page: the Slint page covers them now.
-            for tab in std::mem::take(&mut self.ntp_on).into_keys() {
-                if self.has_view(&tab) {
-                    self.web.navigate(&tab, START_PAGE);
-                }
-            }
+            self.ntp_fallback.insert(tab);
             changed = true;
         }
         changed
@@ -153,6 +234,15 @@ impl Shell {
     pub fn ntp_ready(&mut self, tab: &str) {
         self.ntp_loaded.remove(tab);
         self.ntp_nav.remove(tab);
+        self.ntp_said.insert(tab.to_string());
+        if self.is_held(tab) {
+            self.place_held("ready", Instant::now());
+        }
+        fb_win::diag::finish(tab, "ntp-ready");
+        self.ntp_fails = 0;
+        if self.ntp_fallback.remove(tab) {
+            log::info!("the new tab page answered late: it is used again");
+        }
         // The page has painted: its picture is taken soon, so a switch away from it (or to it) has a real one.
         if self.active() == Some(tab) {
             self.thumbs.poke(Instant::now());
@@ -162,7 +252,7 @@ impl Shell {
     /// The tab `id` shows the web new tab page and the page has not said it is ready yet (a view just made, or still
     /// loading). Its slide waits for the page like a woken tab's.
     pub fn ntp_waiting(&self, id: &str) -> bool {
-        self.web_ntp_on() && (self.ntp_nav.contains_key(id) || self.ntp_loaded.contains_key(id))
+        self.web_ntp_for(id) && (self.ntp_nav.contains_key(id) || self.ntp_loaded.contains_key(id))
     }
 
     /// The messages the page sent that the window has not handled yet (tab, text).
@@ -234,7 +324,7 @@ impl Shell {
 
     /// The tab `id` is a blank one the built-in new tab page would stand in for, in front or not.
     fn blank_fallback(&self, id: &str) -> bool {
-        !self.web_ntp_on()
+        !self.web_ntp_for(id)
             && self.app_page_of(id).is_none()
             && self
                 .pages
@@ -249,7 +339,7 @@ impl Shell {
     /// blank page of a tab not held and not opened by a page, and it is to be in front (`front`).
     pub(super) fn newtab_blocks(&mut self, id: &str, first: &str, front: bool) -> bool {
         let blocks = front
-            && !self.web_ntp_on()
+            && !self.web_ntp_for(id)
             && first.eq_ignore_ascii_case(START_PAGE)
             && self.hold_tab.as_deref() != Some(id)
             && !self.opening_by_page

@@ -1030,7 +1030,7 @@ impl Ctl {
         if let Some(r) = prev.as_ref() {
             self.close_term_tab(r.new, new);
         }
-        log::info!("the terminal restarts with {}: {line}", agent.word());
+        log::info!("the terminal restarts with {}", agent.word());
         // The old session's turn, menus and sends are not the new one's; kept to give back if the new one fails.
         let was = match prev {
             Some(r) => r.was,
@@ -1131,7 +1131,7 @@ impl Ctl {
         else {
             return false;
         };
-        log::info!("the quick message types {:?} first", p.line);
+        log::info!("the quick message types its pick's line first");
         self.win.quick.preludes.push(p.line.clone());
         if self.win.quick.preludes.len() > SENT_KEPT {
             self.win.quick.preludes.remove(0);
@@ -1384,7 +1384,7 @@ impl Ctl {
 
     /// A card for the corner, in place of the one there (the card window shows it as a gist).
     pub(crate) fn show_card(&mut self, card: CardModel) {
-        log::info!("card: {} ({})", card.title, card.mood.word());
+        log::info!("card: shown ({})", card.mood.word());
         self.win.quick.card = Some(card);
         self.win.quick.cards += 1;
         self.sync_card();

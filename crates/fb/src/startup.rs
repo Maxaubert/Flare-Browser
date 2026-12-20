@@ -85,7 +85,9 @@ pub(crate) fn run(
         );
     }
 
+    fb_win::diag::watch_this_thread();
     let result = slint::run_event_loop().map_err(|e| format!("the event loop: {e}"));
+    fb_win::diag::rest();
     quit::loop_ended();
     if let Some(live) = LIVE.with(|l| l.borrow_mut().take())
         && let Some(s) = live.server
@@ -483,6 +485,7 @@ fn start(
         hook,
         e2e,
         real_focus,
+        e2e_motion: args.e2e && args.e2e_motion,
         os_keys: Vec::new(),
         icons: HashMap::new(),
         site_icons: site_icons::SiteIcons::new(site_icons::MAX),
@@ -567,6 +570,11 @@ pub(crate) fn set_window_mode(hwnd: isize, args: &Args) -> bool {
     } else {
         resize_edges::install(hwnd);
         look::follow_frame(hwnd);
+    }
+    if !fb_win::dwm::set_opaque(hwnd) {
+        log::warn!(
+            "the window could not be made opaque: it may show what is under it for an instant"
+        );
     }
     if let Err(e) = window_app_id::set(
         hwnd,
@@ -657,7 +665,9 @@ fn start_timers(e2e: bool) -> Vec<slint::Timer> {
         slint::TimerMode::Repeated,
         Duration::from_millis(50),
         move || {
+            fb_win::diag::beat();
             with_app(move |c| {
+                let _span = fb_win::diag::span("tick");
                 // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
                 c.helper_tick();
                 c.each_window(Ctl::window_ticks);
@@ -671,6 +681,7 @@ fn start_timers(e2e: bool) -> Vec<slint::Timer> {
                     }
                 });
                 c.each_window(move |c| c.window_after_tick(e2e));
+                c.log_stuck();
             })
         },
     );

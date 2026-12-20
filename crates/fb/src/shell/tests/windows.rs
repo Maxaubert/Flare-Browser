@@ -398,3 +398,18 @@ fn the_added_bubble_of_a_window_behind_still_goes() {
     assert!(s.select(two));
     assert_eq!(s.view().ext_bubble, None);
 }
+
+#[test]
+fn closing_a_window_shuts_a_closed_page_that_still_waited_on_its_screen() {
+    let (mut s, fake, seen, two) = two_windows();
+    assert!(s.move_tab("t1", two));
+    assert!(s.move_tab("t2", two));
+    drain(&mut s, &seen);
+    loaded_all(&mut s);
+    let front = s.active().unwrap().to_string();
+    s.close_tab(&front);
+    drain(&mut s, &seen);
+    assert!(fake.view(&Slot::page(&front)).is_some(), "it waits");
+    assert!(s.close_window(two));
+    assert!(fake.view(&Slot::page(&front)).is_none());
+}

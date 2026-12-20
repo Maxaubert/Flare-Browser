@@ -257,8 +257,6 @@ export component AppWindow inherits Window {
     in property <bool> newtab-busy;
     in property <[NewThumb]> newtab-thumbs;
     in property <NewThumb> newtab-preview;
-    in property <bool> newtab-art;
-    in property <int> newtab-motion;
     in property <int> newtab-count;
     in property <int> newtab-hidden;
     // The plus tile takes an address (the window clears it once the site is added); a failed one says why.
@@ -270,7 +268,6 @@ export component AppWindow inherits Window {
     callback newtab-add-tile(string);
     callback newtab-background-picked(int);
     callback newtab-choose();
-    callback newtab-motion-picked(int);
     callback newtab-count-picked(int);
     callback newtab-unhide();
     in property <bool> newtab-web;
@@ -1087,7 +1084,8 @@ export component AppWindow inherits Window {
                         // Draws the page area again (PR 15): the page's view hides in another process, a moment after
                         // it is told to, and the window draws nothing under a view that still shows. Each change of
                         // `still-repaint` in the moments after the hide draws the still there again; it is never seen.
-                        if root.show-still: Rectangle {
+                        // The same after another tab comes to the front, whose old view hides before the new one shows.
+                        Rectangle {
                             width: parent.width;
                             height: parent.height;
                             background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;
@@ -1282,13 +1280,10 @@ export component AppWindow inherits Window {
                             newtab-busy: root.newtab-busy;
                             newtab-thumbs: root.newtab-thumbs;
                             newtab-preview: root.newtab-preview;
-                            newtab-art: root.newtab-art;
-                            newtab-motion: root.newtab-motion;
                             newtab-count: root.newtab-count;
                             newtab-hidden: root.newtab-hidden;
                             newtab-background-picked(i) => { root.newtab-background-picked(i); }
                             newtab-choose => { root.newtab-choose(); }
-                            newtab-motion-picked(i) => { root.newtab-motion-picked(i); }
                             newtab-count-picked(i) => { root.newtab-count-picked(i); }
                             newtab-unhide => { root.newtab-unhide(); }
                             newtab-web: root.newtab-web;

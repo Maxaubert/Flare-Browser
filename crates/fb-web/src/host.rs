@@ -83,6 +83,7 @@ use crate::url::{
     permission_word, popup_plan, process_reason_word, process_word, site_of, web_error_name,
 };
 use crate::walls;
+use fb_win::diag;
 
 /// The longest still kept (a PNG of a very large page).
 const STILL_MAX: usize = 48 * 1024 * 1024;
@@ -163,6 +164,8 @@ enum Inbound {
         slot: Slot,
         generation: u64,
         result: Result<ICoreWebView2Controller, String>,
+        /// When the engine's answer came: the rest of the wait is the window's own queue.
+        answered: Instant,
     },
 }
 
@@ -183,7 +186,9 @@ impl Live {
     /// Closes the controller; the page and its window go with it.
     fn shut(self) {
         // SAFETY: closing a controller we own.
-        let _ = unsafe { self.controller.Close() };
+        if let Err(e) = unsafe { self.controller.Close() } {
+            log::warn!("a view could not be closed: {}", e.message());
+        }
     }
 }
 
@@ -209,6 +214,10 @@ struct View {
     window: Option<HWND>,
     /// The app's window this view sits in (`move_view` changes it).
     parent: HWND,
+    /// When the view was asked for.
+    put: Instant,
+    /// When its controller was asked for.
+    asked: Option<Instant>,
     /// Moved while its controller was still being made: it is put in `parent` when it comes.
     moved: bool,
     /// The parent's child windows just before the overlay's controller was asked for: its window is not one of them.
@@ -1099,6 +1108,12 @@ impl WebHost {
         }
         view.creating = true;
         view.moved = false;
+        // What the view waited for before its controller could be asked for: the engine's own start.
+        let waited = view.put.elapsed();
+        if slot.is_page() && waited >= Duration::from_millis(2) {
+            diag::part(&slot.owner, "engine_start", waited);
+            log::info!(target: diag::TARGET, "engine=start ms={}", waited.as_millis());
+        }
         let parent = view.parent;
         // A view's own window is one of the parent's child windows that are not there yet (PR 17, an overlay's corners;
         // look plan P4, a page's).
@@ -1127,13 +1142,19 @@ impl WebHost {
                     slot: held_slot.clone(),
                     generation,
                     result,
+                    answered: Instant::now(),
                 });
                 sink(WebEvent::Pump);
                 Ok(())
             },
         ));
+        let asked = Instant::now();
+        view.asked = Some(asked);
         // SAFETY: `parent` is the app's own live window on this thread; the handler is a live COM object.
         let r = unsafe { env.CreateCoreWebView2Controller(parent, &handler) };
+        if slot.is_page() {
+            diag::part(&slot.owner, "view_ask", asked.elapsed());
+        }
         if let Err(e) = r {
             let why = e.message();
             self.fail(slot, &why, false);
@@ -1222,6 +1243,53 @@ impl WebHost {
         }
     }
 
+    /// [`WebBackend::capture_still`] and [`WebBackend::capture_picture`].
+    fn capture(
+        &mut self,
+        tab: &str,
+        token: u64,
+        format: COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT,
+    ) {
+        let _span = diag::span("engine-still-ask");
+        let none = |sink: &Sink| {
+            sink(WebEvent::Still {
+                tab: tab.to_string(),
+                token,
+                png: None,
+            });
+        };
+        let Some(l) = self.awake(&Slot::page(tab)).cloned() else {
+            none(&self.sink);
+            return;
+        };
+        let asked = Instant::now();
+        // SAFETY: a null argument asks for a new stream.
+        let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
+            none(&self.sink);
+            return;
+        };
+        let (sink, name, held) = (Arc::clone(&self.sink), tab.to_string(), stream.clone());
+        let h = CapturePreviewCompletedHandler::create(Box::new(move |err| {
+            let png = err.ok().and_then(|()| read_stream(&held));
+            diag::still_answered(asked, png.as_ref().map_or(0, Vec::len));
+            sink(WebEvent::Still {
+                tab: name.clone(),
+                token,
+                png,
+            });
+            Ok(())
+        }));
+        // SAFETY: `webview`, the stream and the handler are live COM objects.
+        let r = unsafe { l.webview.CapturePreview(format, &stream, &h) };
+        match r {
+            Ok(()) => diag::still_asked(asked),
+            Err(e) => {
+                log::debug!("a page's still could not be asked for: {}", e.message());
+                none(&self.sink);
+            }
+        }
+    }
+
     /// Puts the view where it was asked to be and sends it to its address.
     fn go_live(view: &mut View, live: Live, low_memory: bool, overlay: bool) {
         let url = wide(&view.url);
@@ -1239,7 +1307,12 @@ impl WebHost {
             let webview = live.webview.clone();
             move || {
                 // SAFETY: a live view; `url` is NUL-terminated and outlives the call.
-                let _ = unsafe { webview.Navigate(PCWSTR(url.as_ptr())) };
+                if let Err(e) = unsafe { webview.Navigate(PCWSTR(url.as_ptr())) } {
+                    log::warn!(
+                        "a view's first address could not be opened: {}",
+                        e.message()
+                    );
+                }
             }
         };
         // An overlay (a toolbar popup) is readied first: its first document must get the popup's scripts (PR 17).
@@ -1251,6 +1324,16 @@ impl WebHost {
         if low_memory {
             set_memory_low(&live.webview, view.background);
         }
+        let b = view.bounds;
+        log::debug!(
+            target: diag::TARGET,
+            "view live visible={} bounds={},{},{}x{}",
+            view.visible,
+            b.x,
+            b.y,
+            b.w,
+            b.h
+        );
         view.live = Some(live);
     }
 
@@ -1877,7 +1960,20 @@ impl WebHost {
         self.cancel_permissions(Some(slot));
         self.finds.remove(slot);
         if let Some(View { live: Some(l), .. }) = self.state.views.remove(slot) {
+            let started = Instant::now();
             l.shut();
+            let took = started.elapsed();
+            if slot.is_page() {
+                diag::part(&slot.owner, "view_close", took);
+            }
+            if took >= diag::SLOW_SPAN {
+                log::info!(
+                    target: diag::TARGET,
+                    "slow engine=view-close tab={} ms={}",
+                    slot.owner,
+                    took.as_millis()
+                );
+            }
         }
     }
 
@@ -1909,6 +2005,8 @@ impl WebHost {
                 visible,
                 background: slot.is_page() && !visible,
                 zoom: 1.0,
+                asked: None,
+                put: Instant::now(),
                 corners: if slot.is_page() {
                     self.page_corners
                 } else {
@@ -1935,7 +2033,9 @@ impl WebHost {
         if let Some(l) = self.awake(slot) {
             let u = wide(url);
             // SAFETY: `webview` is live; `u` is NUL-terminated and outlives the call.
-            let _ = unsafe { l.webview.Navigate(PCWSTR(u.as_ptr())) };
+            if let Err(e) = unsafe { l.webview.Navigate(PCWSTR(u.as_ptr())) } {
+                log::warn!("a view could not be sent to an address: {}", e.message());
+            }
         }
     }
 }
@@ -2083,6 +2183,11 @@ fn hear_process_failed(
             note = note.failure(reason, exit);
         }
         events.send(|tab| WebEvent::Note { tab, note });
+        log::warn!(
+            "an engine process failed or hangs: {} ({:?})",
+            process_word(kind.0),
+            failure
+        );
         match failure_of_kind(kind.0) {
             // The browser restarts it and the page keeps working.
             Failure::Recovers => {
@@ -2465,6 +2570,7 @@ impl Drop for WebHost {
 
 impl WebBackend for WebHost {
     fn open_view(&mut self, slot: &Slot, url: &str, bounds: PhysRect, visible: bool) {
+        let _span = diag::span("engine-open");
         self.put_view(slot, url, bounds, visible);
     }
 
@@ -2473,6 +2579,7 @@ impl WebBackend for WebHost {
     }
 
     fn go(&mut self, tab: &str, nav: Nav) {
+        let _span = diag::span("engine-go");
         if let Some(l) = self.awake(&Slot::page(tab)) {
             // SAFETY: `webview` is a live COM object.
             let _ = unsafe {
@@ -2487,6 +2594,7 @@ impl WebBackend for WebHost {
     }
 
     fn set_view_bounds(&mut self, slot: &Slot, bounds: PhysRect) {
+        let _span = diag::span("engine-bounds");
         // A view's own window is looked for while it is still at its old box.
         let _ = self.own_window(slot);
         if let Some(v) = self.state.views.get_mut(slot) {
@@ -2555,6 +2663,14 @@ impl WebBackend for WebHost {
     }
 
     fn set_view_visible(&mut self, slot: &Slot, visible: bool) {
+        let _span = diag::span("engine-visible");
+        log::debug!(
+            target: diag::TARGET,
+            "view tab={} {} visible={visible} live={}",
+            slot.owner,
+            if slot.is_page() { "page" } else { "overlay" },
+            self.live(slot).is_some()
+        );
         if let Some(v) = self.state.views.get_mut(slot) {
             v.visible = visible;
         }
@@ -2573,6 +2689,7 @@ impl WebBackend for WebHost {
     }
 
     fn set_background(&mut self, tab: &str, background: bool) {
+        let _span = diag::span("engine-memory");
         let slot = Slot::page(tab);
         if let Some(v) = self.state.views.get_mut(&slot) {
             v.background = background;
@@ -2586,7 +2703,18 @@ impl WebBackend for WebHost {
         }
     }
 
+    fn mute(&mut self, tab: &str) {
+        if let Some(l) = self.live(&Slot::page(tab))
+            && let Ok(w8) = l.webview.cast::<ICoreWebView2_8>()
+            // SAFETY: a live view's own interface, on the UI thread that made it.
+            && let Err(e) = unsafe { w8.SetIsMuted(true) }
+        {
+            log::warn!("mute: {e}");
+        }
+    }
+
     fn suspend(&mut self, tab: &str) {
+        let _span = diag::span("engine-suspend");
         let answer = |sink: &Sink, ok: bool| {
             sink(WebEvent::Suspended {
                 tab: tab.to_string(),
@@ -2621,40 +2749,11 @@ impl WebBackend for WebHost {
     }
 
     fn capture_still(&mut self, tab: &str, token: u64) {
-        let none = |sink: &Sink| {
-            sink(WebEvent::Still {
-                tab: tab.to_string(),
-                token,
-                png: None,
-            });
-        };
-        let Some(l) = self.awake(&Slot::page(tab)).cloned() else {
-            none(&self.sink);
-            return;
-        };
-        // SAFETY: a null argument asks for a new stream.
-        let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
-            none(&self.sink);
-            return;
-        };
-        let (sink, name, held) = (Arc::clone(&self.sink), tab.to_string(), stream.clone());
-        let h = CapturePreviewCompletedHandler::create(Box::new(move |err| {
-            let png = err.ok().and_then(|()| read_stream(&held));
-            sink(WebEvent::Still {
-                tab: name.clone(),
-                token,
-                png,
-            });
-            Ok(())
-        }));
-        // SAFETY: `webview`, the stream and the handler are live COM objects.
-        let r = unsafe {
-            l.webview
-                .CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &h)
-        };
-        if r.is_err() {
-            none(&self.sink);
-        }
+        self.capture(tab, token, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG);
+    }
+
+    fn capture_picture(&mut self, tab: &str, token: u64) {
+        self.capture(tab, token, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG);
     }
 
     fn focus(&mut self, tab: &str) {
@@ -2662,6 +2761,7 @@ impl WebBackend for WebHost {
     }
 
     fn focus_view(&mut self, slot: &Slot) {
+        let _span = diag::span("engine-focus");
         if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe {
@@ -2672,6 +2772,7 @@ impl WebBackend for WebHost {
     }
 
     fn close_view(&mut self, slot: &Slot) {
+        let _span = diag::span("engine-close");
         self.drop_view(slot);
         // The browser goes with its last view (a later open makes it again).
         self.drop_idle_env();
@@ -2844,8 +2945,24 @@ impl WebBackend for WebHost {
                     slot,
                     generation,
                     result,
+                    answered,
                 } => match result {
-                    Ok(c) => self.adopt(&slot, generation, c),
+                    Ok(c) => {
+                        let asked = (self.state.views.get(&slot))
+                            .filter(|v| v.generation == generation)
+                            .and_then(|v| v.asked);
+                        if let Some(asked) = asked
+                            && slot.is_page()
+                        {
+                            diag::part(&slot.owner, "view_engine", answered - asked);
+                            diag::part(&slot.owner, "view_queued", answered.elapsed());
+                        }
+                        let started = Instant::now();
+                        self.adopt(&slot, generation, c);
+                        if slot.is_page() {
+                            diag::part(&slot.owner, "view_setup", started.elapsed());
+                        }
+                    }
                     Err(why) => {
                         let mine = self
                             .state

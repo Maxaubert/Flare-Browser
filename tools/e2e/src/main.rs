@@ -20,6 +20,7 @@ mod ext;
 mod ext_install;
 mod frames;
 mod layout;
+mod newtab_smooth;
 mod omni;
 mod pages;
 mod pages_nav;
@@ -35,6 +36,8 @@ mod shots;
 mod sleep;
 mod split;
 mod store;
+mod tab_perf;
+mod tab_spam;
 mod tabs;
 mod term;
 mod term_ready;
@@ -122,10 +125,15 @@ enum Needs {
     RealExt,
     /// A desktop the person does not see: the window takes the keys for real (`tools/e2e/hidden.ps1`, PR 16).
     HiddenDesktop,
+    /// A measurement, not a check: only when its name is given.
+    ByName,
 }
 
 const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("boot", boot, Needs::Nothing),
+    ("tab-perf", tab_perf::perf, Needs::ByName),
+    ("tab-spam", tab_spam::spam, Needs::ByName),
+    ("newtab-smooth", newtab_smooth::smooth, Needs::Nothing),
     ("reap", reap, Needs::Nothing),
     ("fail-exit", fail_exit, Needs::Nothing),
     ("ext-content-script", ext::content_script, Needs::Nothing),
@@ -393,6 +401,11 @@ fn main() -> ExitCode {
         if *needs == Needs::HiddenDesktop && !ctx.hidden_desktop {
             skipped += 1;
             println!("SKIP {name}: needs a hidden desktop (tools/e2e/hidden.ps1)");
+            continue;
+        }
+        if *needs == Needs::ByName && !opts.filters.iter().any(|f| f == name) {
+            skipped += 1;
+            println!("SKIP {name}: runs only when named");
             continue;
         }
         let t0 = Instant::now();

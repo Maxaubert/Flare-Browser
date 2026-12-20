@@ -783,6 +783,12 @@ pub trait WebBackend {
     fn set_parent(&mut self, _parent: isize) {}
     /// Takes a still of the page; answered by `WebEvent::Still` with the same token.
     fn capture_still(&mut self, tab: &str, token: u64);
+    /// A still that is only kept small (the Ctrl+Tab switcher, the tab slide), answered the same way. It may be a
+    /// JPEG: the engine encodes one many times faster than the PNG, and while it encodes, calls into it (closing
+    /// a view) wait.
+    fn capture_picture(&mut self, tab: &str, token: u64) {
+        self.capture_still(tab, token);
+    }
     /// Gives the page the keyboard.
     fn focus(&mut self, tab: &str);
     /// Gives the view of `slot` (an extension popup) the keyboard.
@@ -801,6 +807,8 @@ pub trait WebBackend {
     /// Sets the preferred colour scheme pages are told and the default background colour of every view, now and for
     /// the views made later (look plan P2). The profile has one scheme, so it is the same for all views.
     fn set_page_look(&mut self, look: PageLook);
+    /// Silences the tab's page: a closed tab's view that stays on the screen for a moment plays nothing.
+    fn mute(&mut self, tab: &str);
     /// Closes and frees the tab's page view. The browser environment goes with the last view.
     fn close(&mut self, tab: &str) {
         self.close_view(&Slot::page(tab));

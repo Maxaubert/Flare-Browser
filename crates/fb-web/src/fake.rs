@@ -36,6 +36,8 @@ pub enum Call {
     /// `suspend` and `resume` of the tab's page.
     Suspend(String),
     Resume(String),
+    /// `mute` of the tab's page.
+    Mute(String),
     /// `set_background` of the tab's page.
     Background(String, bool),
     /// `set_page_look`: the scheme and the background.
@@ -389,6 +391,10 @@ impl WebBackend for FakeWeb {
         if let Some(v) = s.views.get_mut(&Slot::page(tab)) {
             v.background = background;
         }
+    }
+
+    fn mute(&mut self, tab: &str) {
+        self.state.borrow_mut().calls.push(Call::Mute(tab.into()));
     }
 
     fn close_view(&mut self, slot: &Slot) {

@@ -55,7 +55,7 @@ pub fn ask() {
             log::warn!(
                 "quit: not ended after {KILL_AFTER:?} (settings written: {written}): the process is ended"
             );
-            log::logger().flush();
+            fb_win::diag::flush_log(Duration::from_secs(1));
             fb_win::loop_window::end_process();
         });
     if let Err(e) = backstop {

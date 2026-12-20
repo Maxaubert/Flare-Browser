@@ -199,8 +199,11 @@ fn open_switch_close_keeps_the_order_and_the_front() {
     assert_eq!(s.active(), Some("t2"));
     s.close_index(1);
     assert_eq!(order(&s), ["t1", "t3"]);
-    // The right neighbour takes the front.
+    // The right neighbour takes the front; the closed view goes once it is painted.
     assert_eq!(s.active(), Some("t3"));
+    for ms in [200, 500] {
+        s.tick(Instant::now() + Duration::from_millis(ms));
+    }
     assert!(visible(&fake, "t3"));
     assert!(fake.probe("t2").is_none());
     assert_eq!(fake.controllers(), 2);
@@ -229,6 +232,27 @@ fn on_ntp_page(s: &mut Shell, seen: &Seen, fake: &FakeWeb) -> String {
     });
     let _ = fake;
     blank
+}
+
+/// The window's 50 ms tick: true makes a full sync of every window, so a settled shell must answer false.
+#[test]
+fn an_idle_shell_asks_for_no_sync() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    s.new_tab("http://127.0.0.1:1/b", Place::End, true);
+    drain(&mut s, &seen);
+    let blank = on_ntp_page(&mut s, &seen, &fake);
+    s.ntp_ready(&blank);
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    // What the last events left owed.
+    s.tick(at(0));
+    drain(&mut s, &seen);
+    s.tick(at(50));
+    // The old view under the new tab page goes a moment after it.
+    s.tick(at(300));
+    for i in 7..100 {
+        assert!(!s.tick(at(i * 50)), "tick {i} asked for a sync");
+    }
 }
 
 #[test]

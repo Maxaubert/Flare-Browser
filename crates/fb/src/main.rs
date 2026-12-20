@@ -83,6 +83,8 @@ mod foot_dock_glue;
 #[cfg(test)]
 mod foot_dock_test;
 #[cfg(test)]
+mod frame_cost_test;
+#[cfg(test)]
 mod layout_test;
 mod look_demo;
 mod menu_window;
@@ -150,6 +152,8 @@ use fb_tabs::tabs_store::{SAVE_DELAY, SessionStore};
 use fb_web::{DownloadControl, Nav};
 use slint::Model;
 
+use fb_win::diag;
+
 use crate::args::Args;
 use crate::library::StoreOp;
 use crate::shell::{
@@ -202,6 +206,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     init_log(&profile);
+    diag::log_panics();
     log::info!(
         "{} {} starting (e2e: {})",
         names::PRODUCT_TITLE,
@@ -212,7 +217,9 @@ fn main() -> ExitCode {
         log::warn!("the environment variable {v} was removed (the engine stays in the profile)");
     }
     for flag in &args.unknown {
-        log::info!("an unknown flag was ignored: {flag}");
+        // Only its name: what follows a `=` may be an address.
+        let name = flag.split('=').next().unwrap_or_default();
+        log::info!("an unknown flag was ignored: {name}");
     }
     // Every child goes into one job with kill-on-close, so nothing outlives the app (spec section 4.2), but what the
     // app opens for the person: started with CREATE_BREAKAWAY_FROM_JOB (`fb_win::detached`), it leaves the job.
@@ -237,8 +244,8 @@ fn main() -> ExitCode {
     let _guard = match single_instance::acquire(&instance) {
         Ok(Acquired::First(guard)) => Some(guard),
         Ok(Acquired::Second) => match hand_off(&instance) {
-            SecondLaunch::HandedOff => return ExitCode::SUCCESS,
-            SecondLaunch::Failed(_) => return ExitCode::FAILURE,
+            SecondLaunch::HandedOff => return flushed(ExitCode::SUCCESS),
+            SecondLaunch::Failed(_) => return flushed(ExitCode::FAILURE),
             SecondLaunch::First(guard) => {
                 log::info!(
                     "the running instance ended during the hand-off: this launch runs as the first"
@@ -251,23 +258,28 @@ fn main() -> ExitCode {
             None
         }
     };
-    match run(&args, &profile, &instance, job.as_deref()) {
+    let code = match run(&args, &profile, &instance, job.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             log::error!("{e}");
             ExitCode::FAILURE
         }
-    }
+    };
+    flushed(code)
 }
 
-/// The log file `<profile>\logs\fb.log`, level from `FB_LOG` (default `info`).
+/// The log's last lines are written by its own thread: waited for before the process ends.
+fn flushed(code: ExitCode) -> ExitCode {
+    diag::flush_log(Duration::from_secs(1));
+    code
+}
+
+/// The log file `<profile>\logs\fb.log`, level from `FB_LOG` (default `info`). A thread of its own writes it and
+/// keeps its size bounded (`diag`, docs/logging.md).
 fn init_log(profile: &Path) {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(paths::log_dir(profile).join("fb.log"));
     let mut b = env_logger::Builder::from_env(env_logger::Env::new().filter_or("FB_LOG", "info"));
-    if let Ok(f) = file {
+    b.format_timestamp_millis();
+    if let Some(f) = diag::log_pipe(paths::log_dir(profile).join("fb.log")) {
         b.target(env_logger::Target::Pipe(Box::new(f)));
     }
     let _ = b.try_init();
@@ -521,6 +533,20 @@ fn row_index(i: i32) -> usize {
     usize::try_from(i).unwrap_or(usize::MAX)
 }
 
+/// An engine event's fixed word, for the log: never its contents.
+fn event_word(e: &WebEvent) -> &'static str {
+    match e {
+        WebEvent::Pump => "event-pump",
+        WebEvent::Runtime(_) => "event-runtime",
+        WebEvent::Still { .. } => "event-still",
+        WebEvent::Loaded { .. } => "event-loaded",
+        WebEvent::Ready { .. } => "event-ready",
+        WebEvent::Bridge { .. } => "event-bridge",
+        WebEvent::Blocked { .. } => "event-blocked",
+        _ => "event-other",
+    }
+}
+
 /// Two boxes (x, y, width, height) share some area.
 fn overlaps(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
@@ -545,6 +571,8 @@ struct Ctl {
     shell: Shell,
     hook: Option<e2e::Hook>,
     e2e: bool,
+    /// `--e2e-motion`: the tab effect and the rows' motion run under `--e2e` too.
+    e2e_motion: bool,
     /// The window moves the keys for real (SetFocus, the views' MoveFocus): a normal run, or `--e2e-focus` on a
     /// desktop that is not the person's (PR 16). Never in a plain e2e run: its parked window must not be activated.
     real_focus: bool,
@@ -672,6 +700,7 @@ impl Ctl {
         {
             app.invoke_blur_address();
         }
+        let _span = diag::span(event_word(&e));
         let acts = self.shell.on_event(e);
         if count_only {
             sync_soon();
@@ -1641,6 +1670,7 @@ impl Ctl {
     /// Takes the still's cover away, if one shows, and notes why (PR 15).
     fn end_cover(&mut self, why: &'static str) {
         if let Some(c) = self.win.cover.take() {
+            log::debug!(target: diag::TARGET, "still cover down ({why})");
             let shown = wall_ms()
                 .saturating_sub(u64::try_from(c.shown_at.elapsed().as_millis()).unwrap_or(0));
             let facts = (c.hidden_after, Some(c.view_at_show));
@@ -1724,6 +1754,15 @@ impl Ctl {
 
     /// Shows the shell's state in the window and writes the e2e state.
     fn sync(&mut self) {
+        let span = diag::span("sync");
+        self.sync_window();
+        drop(span);
+        if diag::synced() {
+            let _ = slint::invoke_from_event_loop(diag::turn);
+        }
+    }
+
+    fn sync_window(&mut self) {
         let Some(app) = self.win.app.upgrade() else {
             return;
         };
@@ -1767,12 +1806,14 @@ impl Ctl {
             app.set_tip_shown(false);
             // Another switch ends a slide under way (its picture is of a tab no longer the one left).
             self.end_tab_slide("switch");
+            repaint_page_area(&app);
         } else if !app.get_address_focused() && app.get_draft().as_str() != v.address {
             // The field shows the page's address now (PR 16): the field's own `changed url` runs only at its next
             // frame, so after Back or Forward it showed the address before until something else drew.
             app.invoke_show_address();
         }
         if let Some((from, to)) = self.shell.take_switch() {
+            let _span = diag::span("tab-effect");
             self.try_tab_slide(&app, &v, &from, &to);
         }
         if self.win.tab_slide.is_some()
@@ -1906,6 +1947,7 @@ impl Ctl {
             self.end_cover("replaced");
             let covered = match cover {
                 Ok(c) => {
+                    log::debug!(target: diag::TARGET, "still cover up tab={}", c.tab);
                     self.win.cover = Some(c);
                     // The quick bar (Blur, Both) stays over the still's cover.
                     self.raise_quick_window();
@@ -1969,10 +2011,42 @@ impl Ctl {
         self.dispatch_adblock();
         self.sync_menu_window();
         self.persist();
-        self.write_state();
+        {
+            // Only under `--e2e`: apart, so a `sync` time can be read without it.
+            let _span = self.hook.is_some().then(|| diag::span("e2e-state"));
+            self.write_state();
+        }
         // A Ctrl+Tab press starts the switcher's wait (or steps a bar already up) at once, not on the next tick.
         self.switcher_tick();
         self.sync_others_soon();
+    }
+
+    /// An action of a tab is not done after two seconds: what the window shows then (ids and numbers only).
+    fn log_stuck(&mut self) {
+        let tabs = diag::overdue();
+        if tabs.is_empty() {
+            return;
+        }
+        let front = self.shell.active().unwrap_or_default().to_string();
+        let view = self.shell.view_probe(&front).map_or_else(
+            || "none".to_string(),
+            |p| {
+                let b = p.bounds;
+                format!(
+                    "visible={} bounds={},{},{}x{}",
+                    p.visible, b.x, b.y, b.w, b.h
+                )
+            },
+        );
+        log::warn!(
+            target: diag::TARGET,
+            "not done after 2 s: tabs={} front={front} view={view} phase={:?} cover={} effect={} stills_open={}",
+            tabs.join(","),
+            self.shell.phase(),
+            self.win.cover.is_some(),
+            self.win.tab_slide.is_some(),
+            diag::stills_open()
+        );
     }
 
     // ---- the tab switch's slide (look G2, 9.14C) ----
@@ -1985,7 +2059,7 @@ impl Ctl {
         let dir = tab_slide::direction(idx(from), idx(to));
         let guards = tab_slide::Guards {
             enabled: self.tab_effect,
-            e2e: self.e2e,
+            e2e: self.e2e && !self.e2e_motion,
             reduced: app.global::<Motion>().get_reduce(),
             placed: dir.is_some(),
             busy: self.win.cover.is_some()
@@ -2042,6 +2116,7 @@ impl Ctl {
             Ok(mut run) => {
                 run.woke =
                     self.shell.page_of(to).is_some_and(|p| !p.ready) || self.shell.ntp_waiting(to);
+                log::debug!(target: diag::TARGET, "effect windows up tab={to}");
                 self.win.tab_slide = Some(run);
                 self.win.tab_slide_last = format!("running: {}, {}", old.1.word(), new.1.word());
                 self.start_tab_slide_timer();
@@ -2053,6 +2128,7 @@ impl Ctl {
     /// Ends the slide under way (its window goes) and notes why.
     fn end_tab_slide(&mut self, why: &str) {
         if self.win.tab_slide.take().is_some() {
+            log::debug!(target: diag::TARGET, "effect windows down ({why})");
             self.win.tab_slide_last = format!("ended: {why}");
         }
         self.win.tab_slide_timer.stop();
@@ -2060,6 +2136,7 @@ impl Ctl {
 
     /// The 16 ms tick of the slide: its picture takes its place, or it ends.
     fn on_tab_slide_frame(&mut self) {
+        let _span = diag::span("frame-tab-effect");
         let Some(mut run) = self.win.tab_slide.take() else {
             self.win.tab_slide_timer.stop();
             return;
@@ -2087,6 +2164,7 @@ impl Ctl {
             None => self.win.tab_slide = Some(run),
             Some(why) => {
                 drop(run);
+                log::debug!(target: diag::TARGET, "effect windows down ({why})");
                 self.win.tab_slide_last = format!("ended: {why}");
                 self.win.tab_slide_timer.stop();
             }
@@ -2141,7 +2219,7 @@ impl Ctl {
         for r in rows.iter() {
             self.win.tab_cache.insert(r.id.to_string(), r.clone());
         }
-        let enabled = !self.e2e && !app.global::<Motion>().get_reduce();
+        let enabled = (!self.e2e || self.e2e_motion) && !app.global::<Motion>().get_reduce();
         let now = self.slide_now();
         self.win.tab_motion.update(&self.win.tab_ins, now, enabled);
         let keep: std::collections::HashSet<String> = self
@@ -2204,6 +2282,7 @@ impl Ctl {
 
     /// A frame begins (or the 16 ms step ticks): the rows' motion takes its place. True while more is owed.
     fn on_tab_frame(&mut self) -> bool {
+        let _span = fb_win::diag::span("frame-rows");
         if !self.win.tab_motion.running() {
             self.win.tab_timer.stop();
             return false;
@@ -2288,6 +2367,7 @@ impl Ctl {
     /// A frame begins: a slide that has not started starts now, and the width takes its place on the curve at
     /// this moment (`tick`: the fallback timer's step, not a frame). True while the slide owes more frames.
     fn on_frame(&mut self, tick: bool) -> bool {
+        let _span = fb_win::diag::span("frame-sidebar");
         if self.win.slide_held {
             return false;
         }
