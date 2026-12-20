@@ -61,12 +61,13 @@ Real engine, hidden window, the person's settings and extension. Two causes of s
 
 ## "An engine process failed or hangs: browser" (2026-12-20)
 
-On the PC this was measured on, the cause is RivaTuner Statistics Server (RTSS, also installed with MSI
-Afterburner), not the app. RTSS puts `RTSSHooks64.dll` into every process that makes a window. The WebView2 browser
-process then sometimes ends with 0xC0000005 inside `RTSSHooks64!ValidateRuntimes`, a few seconds after its start.
+On the PC this was measured on, the crash is in a hook of RivaTuner Statistics Server (RTSS), not in the app. The
+WebView2 browser process sometimes ends with 0xC0000005 inside `RTSSHooks64.dll`, a few seconds after its start.
+The dumps show the path: the engine makes a window (`CreateWindowExW`), RTSS's `RTSSCBTProc` hook runs, and the
+fault follows at `RTSSHooks64.dll` + 0x1490b6 (+ 0x1490af in the two older dumps).
 
-- Engine crash dumps: `<profile>\WebView2\EBWebView\Crashpad\reports`. Five dumps (three from the test below, two
-  from 12 and 14 December, before the new tab page was a web page) all fail in that function.
+- Engine crash dumps: `<profile>\WebView2\EBWebView\Crashpad\reports`. Five dumps fail there: three from the test
+  below, and two from 12 and 14 December, before the web new tab page existed (added 15 December).
 - Same code with only the new tab host changed, 209 engine starts each, runtime 159.0.4402.72: `.localhost` 1
   crash, `.invalid` 2 crashes. The host is not the cause.
 - A way round it, not tested: in RTSS, add `msedgewebview2.exe` with the application detection level "None".
