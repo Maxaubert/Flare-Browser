@@ -319,10 +319,10 @@ fn snapshot(app: &AppWindow, path: &Path) -> serde_json::Value {
 impl Ctl {
     pub(crate) fn write_state(&self) {
         let Some(hook) = &self.hook else { return };
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        let r = window_park::report(self.hwnd);
+        let r = window_park::report(self.win.hwnd);
         // Under `--e2e-focus` the window may be focusable and in front, but only on a hidden desktop: the one
         // thing that keeps it off the person's screen is checked instead.
         let problems = if self.real_focus {
@@ -343,10 +343,11 @@ impl Ctl {
         let size = app.window().size();
         let ui = e2e::UiFacts {
             popup_frame: self
+                .win
                 .popup_frame
                 .as_ref()
                 .map_or(serde_json::Value::Null, |f| {
-                    f.facts(self.hwnd, self.shell.popup_view_region())
+                    f.facts(self.win.hwnd, self.shell.popup_view_region())
                 }),
             address: app.get_draft().to_string(),
             address_focused: app.get_address_focused(),
@@ -356,7 +357,7 @@ impl Ctl {
                 app.get_page_w(),
                 app.get_page_h(),
             ),
-            edges: edges_facts(self.hwnd, &page_rect(&app), size.width, size.height),
+            edges: edges_facts(self.win.hwnd, &page_rect(&app), size.width, size.height),
             app_job: match APP_JOB.load(std::sync::atomic::Ordering::Relaxed) {
                 0 => serde_json::Value::Null,
                 raw => serde_json::json!(fb_win::job::pids_of(raw).unwrap_or_default()),
@@ -388,18 +389,18 @@ impl Ctl {
             sidebar_sliding: app.get_side_sliding(),
             sidebar_now: app.get_side_w_now(),
             sidebar_steps: (
-                self.slide_steps.frames,
-                self.slide_steps.ticks,
-                self.slide_steps.between,
+                self.win.slide_steps.frames,
+                self.win.slide_steps.ticks,
+                self.win.slide_steps.between,
             ),
-            sidebar_timer: self.slide_timer.running(),
+            sidebar_timer: self.win.slide_timer.running(),
             tools: (
                 app.get_tools_ext_x(),
                 app.get_tools_right(),
                 app.get_window_buttons_x(),
             ),
             tool_row: (app.get_ext_row_x(), app.get_ext_row_y(), app.get_field_x()),
-            tip_box: self.tip_want.as_ref().map(|w| [w.1, w.2, w.3, w.4]),
+            tip_box: self.win.tip_want.as_ref().map(|w| [w.1, w.2, w.3, w.4]),
             dialog_drawn: app.get_ext_dialog_open(),
             dialog_focused: app.get_ext_dialog_has_focus(),
             dialog_yes: [
@@ -418,13 +419,14 @@ impl Ctl {
             bar_right: app.get_bar_right(),
             tip: (
                 self.tip_text_shown(&app).is_some(),
-                self.tip_want.as_ref().map(|w| w.0.clone()),
+                self.win.tip_want.as_ref().map(|w| w.0.clone()),
             ),
             tip_window: self
+                .win
                 .tip_window
                 .as_ref()
-                .map_or(serde_json::Value::Null, |t| t.facts(self.hwnd)),
-            tip_over_page: self.tip_window.as_ref().is_some_and(|t| {
+                .map_or(serde_json::Value::Null, |t| t.facts(self.win.hwnd)),
+            tip_over_page: self.win.tip_window.as_ref().is_some_and(|t| {
                 let p = page_rect(&app);
                 let r = t.rect;
                 let f = |v: i32| v as f32;
@@ -434,9 +436,10 @@ impl Ctl {
                 )
             }),
             click_guard: self
+                .win
                 .click_guard
                 .as_ref()
-                .map_or(serde_json::Value::Null, |g| g.facts(self.hwnd)),
+                .map_or(serde_json::Value::Null, |g| g.facts(self.win.hwnd)),
             glow: self.glow_facts(),
             ext_get_btn: [
                 app.get_ext_get_x(),
@@ -447,7 +450,7 @@ impl Ctl {
             layout: layout_json(&app.get_layout_facts()),
             cmd_done: self.cmd_done,
         };
-        let mut state = e2e::shell_json(self.hwnd, &self.shell, &park, &ui);
+        let mut state = e2e::shell_json(self.win.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
         state["omni"]["window"] = self.omni_window_json();
         state["dl_popup"] = self.dl_popup_json();
@@ -473,23 +476,23 @@ impl Ctl {
         // The still's covers (PR 15): when each showed and went (wall clock ms), why it went, ms from its show until
         // the view was seen hidden, and whether the view was seen shown at the show; a still with no cover is a
         // line "no-cover: <why>".
-        state["covers"] = serde_json::json!(self.cover_log);
-        state["cover_up"] = serde_json::json!(self.cover.is_some());
+        state["covers"] = serde_json::json!(self.win.cover_log);
+        state["cover_up"] = serde_json::json!(self.win.cover.is_some());
         // The marks the pages draw (PR 12): how many rows show a site's or an extension's own icon.
         let with_icon = |n: usize, has: &dyn Fn(usize) -> bool| (0..n).filter(|&i| has(i)).count();
         state["marks"] = serde_json::json!({
             "site_icons": self.site_icons.len(),
-            "history_rows": self.history_model.row_count(),
-            "download_rows": self.download_model.row_count(),
-            "ext_rows": self.ext_model.row_count(),
-            "history_icons": with_icon(self.history_model.row_count(), &|i| {
-                self.history_model.row_data(i).is_some_and(|r| r.has_icon)
+            "history_rows": self.win.history_model.row_count(),
+            "download_rows": self.win.download_model.row_count(),
+            "ext_rows": self.win.ext_model.row_count(),
+            "history_icons": with_icon(self.win.history_model.row_count(), &|i| {
+                self.win.history_model.row_data(i).is_some_and(|r| r.has_icon)
             }),
-            "bookmark_icons": with_icon(self.bookmark_model.row_count(), &|i| {
-                self.bookmark_model.row_data(i).is_some_and(|r| r.has_icon)
+            "bookmark_icons": with_icon(self.win.bookmark_model.row_count(), &|i| {
+                self.win.bookmark_model.row_data(i).is_some_and(|r| r.has_icon)
             }),
-            "ext_icons": with_icon(self.ext_model.row_count(), &|i| {
-                self.ext_model.row_data(i).is_some_and(|r| r.has_icon)
+            "ext_icons": with_icon(self.win.ext_model.row_count(), &|i| {
+                self.win.ext_model.row_data(i).is_some_and(|r| r.has_icon)
             }),
         });
         state["term"] = self.term_json(&app);
@@ -535,14 +538,14 @@ impl Ctl {
             "has_picture": app.get_newtab_has_picture(),
             "web": self.shell.ntp_in_use(),
             "web_dialog_requests": self.ntp.dialog_requests,
-            "art": self.newtab.art_state().0,
-            "still": self.newtab.prefs.still,
-            "count": self.newtab.prefs.count,
-            "hidden": self.newtab.prefs.hidden,
-            "added": self.newtab.prefs.added,
+            "art": self.win.newtab.art_state().0,
+            "still": self.win.newtab.prefs.still,
+            "count": self.win.newtab.prefs.count,
+            "hidden": self.win.newtab.prefs.hidden,
+            "added": self.win.newtab.prefs.added,
             "adding": app.get_newtab_adding(),
-            "dialog_requests": self.newtab.dialog_requests,
-            "note": self.newtab.note.clone().unwrap_or_default(),
+            "dialog_requests": self.win.newtab.dialog_requests,
+            "note": self.win.newtab.note.clone().unwrap_or_default(),
         });
         let look = self.theme.look();
         state["settings"]["appearance"] = serde_json::json!({
@@ -556,15 +559,15 @@ impl Ctl {
         });
         state["settings"]["tab_switch_effect"] = serde_json::json!({
             "on": self.tab_effect,
-            "running": self.tab_slide.is_some(),
-            "last": self.tab_slide_last,
+            "running": self.win.tab_slide.is_some(),
+            "last": self.win.tab_slide_last,
         });
         state["settings"]["window_look"] = serde_json::json!({
-            "choice": self.window_look.look.word(),
+            "choice": self.win.window_look.look.word(),
             "index": app.get_window_look(),
         });
         state["still_blur"] = serde_json::json!({
-            "made": self.backdrop.made,
+            "made": self.win.backdrop.made,
             "wanted": self.still_wants_blur(),
         });
         state["face_look"] = serde_json::json!(app.get_face_look());
@@ -595,7 +598,7 @@ impl Ctl {
     /// One of the e2e runner's commands, through the same paths as the person's keys and clicks.
     pub(crate) fn run_cmd(&mut self, id: u64, cmd: e2e::Cmd) {
         use e2e::Cmd;
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         match cmd {
@@ -723,7 +726,7 @@ impl Ctl {
             }
             Cmd::BookmarkFolder => self.shell.add_bookmark_folder(),
             Cmd::BookmarkMenu(i) => {
-                self.bookmark_menu_at = (40.0, 200.0);
+                self.win.bookmark_menu_at = (40.0, 200.0);
                 self.shell.open_bookmark_menu(i);
             }
             Cmd::BookmarkMenuPick(i) => {
@@ -742,7 +745,7 @@ impl Ctl {
             Cmd::TypeHere(text) => {
                 // Into the window that holds the keys: the quick bar's while it is open, the detached terminal's while
                 // it is out.
-                let target = match (self.keys_window(), self.term.window.as_ref()) {
+                let target = match (self.keys_window(), self.win.term.window.as_ref()) {
                     (Some(q), _) => q,
                     (None, Some(w)) => w.window(),
                     (None, None) => app.window(),
@@ -761,7 +764,7 @@ impl Ctl {
                     "enter" => Key::Return,
                     _ => Key::Escape,
                 };
-                let target = match (self.keys_window(), self.term.window.as_ref()) {
+                let target = match (self.keys_window(), self.win.term.window.as_ref()) {
                     (Some(q), _) => q,
                     (None, Some(w)) => w.window(),
                     (None, None) => app.window(),
@@ -770,9 +773,15 @@ impl Ctl {
             }
             Cmd::ClickSuggestion(i) => {
                 // The centered bar's rows while it is open (in its own window), else the toolbar field's list.
-                if let Some(w) = self.owin.window.as_ref().filter(|_| self.owin.shown) {
+                if let Some(w) = self
+                    .win
+                    .owin
+                    .window
+                    .as_ref()
+                    .filter(|_| self.win.owin.shown)
+                {
                     // A row sits under the section labels above it (the empty field's list).
-                    let lead = self.shown.suggestions.get(i).map_or(0, |r| r.lead);
+                    let lead = self.win.shown.suggestions.get(i).map_or(0, |r| r.lead);
                     let (x, y) = (
                         60.0,
                         w.get_rows_y()
@@ -935,7 +944,7 @@ impl Ctl {
             Cmd::LoseLoopWindow => fb_win::loop_window::destroy(),
             Cmd::TermCloseWindow => {
                 // The same path as the detached window's own X.
-                if let Some(w) = self.term.window.as_ref() {
+                if let Some(w) = self.win.term.window.as_ref() {
                     w.window()
                         .dispatch_event(slint::platform::WindowEvent::CloseRequested);
                 }
@@ -1044,7 +1053,7 @@ impl Ctl {
             }
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
             Cmd::DownloadsPopupShot(path) => {
-                if let Some(w) = self.dpop.window.as_ref() {
+                if let Some(w) = self.win.dpop.window.as_ref() {
                     let _ = write_shot(w.window(), Path::new(&path));
                 }
             }
@@ -1053,7 +1062,7 @@ impl Ctl {
             Cmd::QuickClickOutside => self.quick_click_outside_e2e(),
             Cmd::QuickAgent { agent, command } => {
                 if let Some(a) = quick_agent::Agent::from_word(&agent) {
-                    self.picker.e2e_cmds.insert(a, command);
+                    self.win.picker.e2e_cmds.insert(a, command);
                 }
             }
             Cmd::QuickClick { what, n } => self.quick_click_e2e(&what, n),
@@ -1078,8 +1087,8 @@ impl Ctl {
             Cmd::TermStart { index, command } => {
                 if let Some(text) = command {
                     self.set_term_custom(&text);
-                    if let Some(app) = self.app.upgrade() {
-                        app.set_term_command(self.term.prefs.custom.as_str().into());
+                    if let Some(app) = self.win.app.upgrade() {
+                        app.set_term_command(self.win.term.prefs.custom.as_str().into());
                     }
                 }
                 self.set_term_start(index);
@@ -1120,30 +1129,30 @@ impl Ctl {
             }
             Cmd::QuickBlend(b) => {
                 use crate::quick_glow::Blend;
-                self.qwin.tone.force_blend(match b.as_deref() {
+                self.win.qwin.tone.force_blend(match b.as_deref() {
                     Some("linear") => Some(Blend::Linear),
                     Some("srgb") => Some(Blend::Srgb),
                     _ => None,
                 });
-                if self.qwin.shown {
+                if self.win.qwin.shown {
                     self.present_quick();
                 }
             }
-            Cmd::QuickDotWait(ms) => self.qdot.dot.wait = Duration::from_millis(ms),
+            Cmd::QuickDotWait(ms) => self.win.qdot.dot.wait = Duration::from_millis(ms),
             Cmd::MotionReduce(on) => app.global::<Motion>().set_reduce(on),
             Cmd::FaceLook(on) => {
                 app.set_face_look(on);
                 self.sync();
             }
             Cmd::DetachedSnapshot(path) => {
-                self.snapshot = match self.term.window.as_ref() {
+                self.snapshot = match self.win.term.window.as_ref() {
                     Some(w) => window_snapshot(w.window(), Path::new(&path)),
                     None => serde_json::json!({ "error": "no detached window" }),
                 };
             }
             Cmd::Chord { key, detached } => {
                 // The quick bar's window has the keys while it is open: its own key closes it from there.
-                let target = match (detached, self.term.window.as_ref(), self.keys_window()) {
+                let target = match (detached, self.win.term.window.as_ref(), self.keys_window()) {
                     (true, Some(w), _) => w.window(),
                     (_, _, Some(q)) => q,
                     _ => app.window(),
@@ -1153,7 +1162,7 @@ impl Ctl {
                 }
             }
             Cmd::DetachedPointer { x, y, hover, off } => {
-                if let Some(w) = self.term.window.as_ref() {
+                if let Some(w) = self.win.term.window.as_ref() {
                     pointer_in(w.window(), x as f32, y as f32, hover, off);
                 }
             }

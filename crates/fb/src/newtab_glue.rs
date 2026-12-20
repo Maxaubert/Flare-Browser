@@ -16,7 +16,7 @@ use crate::newtab_prefs::{self, Background, NewTabPrefs};
 use crate::png_image::Rgba;
 use crate::settings_writer;
 use crate::shell::ShellView;
-use crate::{AppWindow, Ctl, MARK_LARGE, Motion, NewThumb, NewTile, Theme, with_ctl};
+use crate::{AppWindow, Ctl, MARK_LARGE, Motion, NewThumb, NewTile, Theme, with_win};
 
 /// What the picture row says when nothing is wrong.
 const HINT: &str = "PNG or JPEG, up to 24 MB. A copy is kept in your profile folder; the file you pick is not changed.";
@@ -194,14 +194,14 @@ fn count_index(n: usize) -> i32 {
 impl Ctl {
     /// Saves the choices (on the writer's thread) and makes the tiles read them again.
     pub(crate) fn newtab_save(&mut self) {
-        self.newtab.prefs_gen += 1;
-        let file = self.newtab.settings_file.clone();
-        let prefs = self.newtab.prefs.clone();
+        self.win.newtab.prefs_gen += 1;
+        let file = self.win.newtab.settings_file.clone();
+        let prefs = self.win.newtab.prefs.clone();
         settings_writer::later(
             "the new tab's settings",
             move || newtab_prefs::save(&file, &prefs),
             |c, e| {
-                c.newtab.note = Some(format!("Not saved: {e}"));
+                c.win.newtab.note = Some(format!("Not saved: {e}"));
                 c.sync();
             },
         );
@@ -212,15 +212,15 @@ impl Ctl {
         let Some(b) = Background::from_index(which) else {
             return;
         };
-        self.newtab.prefs.background = b;
-        self.newtab.note = None;
+        self.win.newtab.prefs.background = b;
+        self.win.newtab.note = None;
         self.newtab_save();
         self.sync();
     }
 
     /// The settings page's Drift (0) or Static (1).
     pub(crate) fn set_newtab_motion(&mut self, which: i32) {
-        self.newtab.prefs.still = which == 1;
+        self.win.newtab.prefs.still = which == 1;
         self.newtab_save();
         self.sync();
     }
@@ -233,15 +233,15 @@ impl Ctl {
         else {
             return;
         };
-        self.newtab.prefs.count = n;
+        self.win.newtab.prefs.count = n;
         self.newtab_save();
         self.sync();
     }
 
     /// "Show hidden sites".
     pub(crate) fn newtab_unhide(&mut self) {
-        if !self.newtab.prefs.hidden.is_empty() {
-            self.newtab.prefs.hidden.clear();
+        if !self.win.newtab.prefs.hidden.is_empty() {
+            self.win.newtab.prefs.hidden.clear();
             self.newtab_save();
             self.sync();
         }
@@ -250,7 +250,7 @@ impl Ctl {
     /// The x of a tile: a site that was added leaves the added list, and either way its site is hidden (its history
     /// stays).
     pub(crate) fn newtab_hide_tile(&mut self, url: &str, kind: i32) {
-        if self.newtab.prefs.remove_tile(url, kind) {
+        if self.win.newtab.prefs.remove_tile(url, kind) {
             self.newtab_save();
             self.sync();
         }
@@ -260,7 +260,7 @@ impl Ctl {
     /// order is saved, and the tiles are made again in it.
     pub(crate) fn newtab_reorder_tile(&mut self, from: i32, to: i32) {
         let (Some(app), Ok(from), Ok(to)) = (
-            self.app.upgrade(),
+            self.win.app.upgrade(),
             usize::try_from(from),
             usize::try_from(to),
         ) else {
@@ -273,7 +273,7 @@ impl Ctl {
             .filter(|t| t.kind != 2)
             .map(|t| t.host.to_string())
             .collect();
-        if self.newtab.prefs.reorder(&shown, from, to) {
+        if self.win.newtab.prefs.reorder(&shown, from, to) {
             self.newtab_save();
             self.sync();
         }
@@ -281,94 +281,95 @@ impl Ctl {
 
     /// An address typed in the plus tile: added when it is an `http` or `https` address, else the field says why.
     pub(crate) fn newtab_add_tile(&mut self, text: &str) {
-        match self.newtab.prefs.add(text) {
+        match self.win.newtab.prefs.add(text) {
             Ok(_) => {
-                self.newtab.add_note.clear();
-                self.newtab.add_done = true;
+                self.win.newtab.add_note.clear();
+                self.win.newtab.add_done = true;
                 self.newtab_save();
             }
-            Err(why) => self.newtab.add_note = why,
+            Err(why) => self.win.newtab.add_note = why,
         }
         self.sync();
     }
 
     /// The settings page's "Choose picture": the system's dialog on a thread, then the import on it.
     pub(crate) fn newtab_choose(&mut self) {
-        if self.newtab.busy {
+        let win = self.win_id;
+        if self.win.newtab.busy {
             return;
         }
-        if self.newtab.e2e {
-            self.newtab.dialog_requests += 1;
+        if self.win.newtab.e2e {
+            self.win.newtab.dialog_requests += 1;
             return;
         }
-        self.newtab.busy = true;
-        self.newtab.note = None;
-        let owner = self.hwnd;
-        let profile = self.newtab.profile.clone();
+        self.win.newtab.busy = true;
+        self.win.newtab.note = None;
+        let owner = self.win.hwnd;
+        let profile = self.win.newtab.profile.clone();
         let started = std::thread::Builder::new()
             .name("fb-newtab-pick".into())
             .spawn(move || {
                 let result = pick_and_keep(|| fb_win::file_dialog::pick_picture(owner), &profile);
                 // The event loop may be gone (a quit): then nobody is waiting for the answer.
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.newtab_picked(result));
+                    with_win(win, move |c| c.newtab_picked(result));
                 });
             });
         if let Err(e) = started {
             log::warn!("the new tab's picture: no thread: {e}");
-            self.newtab.busy = false;
-            self.newtab.note = Some("The picture dialog could not start.".to_string());
+            self.win.newtab.busy = false;
+            self.win.newtab.note = Some("The picture dialog could not start.".to_string());
         }
         self.sync();
     }
 
     /// The dialog and the import are over: None (cancelled), the new picture, or why it failed.
     fn newtab_picked(&mut self, result: Option<Result<Rgba, String>>) {
-        self.newtab.busy = false;
+        self.win.newtab.busy = false;
         match result {
             None => {}
             Some(Ok(img)) => {
-                self.newtab.source = Some(Arc::new(img));
-                self.newtab.loaded = true;
-                self.newtab.picture_gen += 1;
-                self.newtab.cut = None;
-                self.newtab.cutting = None;
-                self.newtab.note = None;
+                self.win.newtab.source = Some(Arc::new(img));
+                self.win.newtab.loaded = true;
+                self.win.newtab.picture_gen += 1;
+                self.win.newtab.cut = None;
+                self.win.newtab.cutting = None;
+                self.win.newtab.note = None;
                 // A picture chosen is a picture wanted.
                 self.set_newtab_background(Background::Picture.index());
                 return;
             }
-            Some(Err(e)) => self.newtab.note = Some(e),
+            Some(Err(e)) => self.win.newtab.note = Some(e),
         }
         self.sync();
     }
 
     /// The kept picture was read on its thread.
     fn newtab_loaded(&mut self, img: Option<Rgba>) {
-        self.newtab.loading = false;
-        self.newtab.loaded = true;
-        self.newtab.picture_gen += 1;
-        self.newtab.source = img.map(Arc::new);
+        self.win.newtab.loading = false;
+        self.win.newtab.loaded = true;
+        self.win.newtab.picture_gen += 1;
+        self.win.newtab.source = img.map(Arc::new);
         self.sync();
     }
 
     /// The cut of the picture for `size` is ready (a pixel buffer, made on the thread).
     fn newtab_cut(&mut self, size: (u32, u32), buf: Option<Pix>) {
-        self.newtab.cutting = None;
+        self.win.newtab.cutting = None;
         if let Some(b) = buf {
-            self.newtab.cut = Some((size, slint::Image::from_rgba8(b)));
+            self.win.newtab.cut = Some((size, slint::Image::from_rgba8(b)));
         }
         self.sync();
     }
 
     /// A drawn frame is ready (None: it could not be made).
     fn newtab_art_made(&mut self, key: ArtKey, buf: Option<Pix>) {
-        self.newtab.art.making = None;
+        self.win.newtab.art.making = None;
         if let Some(b) = buf {
-            self.newtab.art.frame = Some((key, slint::Image::from_rgba8(b)));
+            self.win.newtab.art.frame = Some((key, slint::Image::from_rgba8(b)));
         }
         // The next frame may be wanted already (the drift went on, or the colours changed).
-        if let Some(app) = self.app.upgrade() {
+        if let Some(app) = self.win.app.upgrade() {
             let on = app.get_newtab_open();
             self.show_newtab_art(&app, on);
         }
@@ -376,10 +377,10 @@ impl Ctl {
 
     /// One step of the drift.
     fn newtab_tick(&mut self) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        self.newtab.art.step = self.newtab.art.step.wrapping_add(1);
+        self.win.newtab.art.step = self.win.newtab.art.step.wrapping_add(1);
         let on = app.get_newtab_open();
         self.show_newtab_art(&app, on);
     }
@@ -391,9 +392,9 @@ impl Ctl {
         swatches: Vec<Option<Pix>>,
         preview: Option<Pix>,
     ) {
-        self.newtab.thumbs.making = None;
-        self.newtab.thumbs.shown = Some(key);
-        if let Some(app) = self.app.upgrade() {
+        self.win.newtab.thumbs.making = None;
+        self.win.newtab.thumbs.shown = Some(key);
+        if let Some(app) = self.win.app.upgrade() {
             let one = |p: Option<Pix>| match p {
                 Some(b) => NewThumb {
                     has: true,
@@ -414,20 +415,21 @@ impl Ctl {
     /// Starts the thread that draws the settings' swatches and the mini window's page, when the settings show and
     /// what they show changed.
     fn show_newtab_thumbs(&mut self, app: &AppWindow, settings_open: bool) {
-        if !settings_open || self.newtab.thumbs.making.is_some() {
+        let win = self.win_id;
+        if !settings_open || self.win.newtab.thumbs.making.is_some() {
             return;
         }
-        let bg = self.newtab.prefs.background;
-        let key: ThumbKey = (palette(app), bg.index(), self.newtab.picture_gen);
-        if self.newtab.thumbs.shown == Some(key) {
+        let bg = self.win.newtab.prefs.background;
+        let key: ThumbKey = (palette(app), bg.index(), self.win.newtab.picture_gen);
+        if self.win.newtab.thumbs.shown == Some(key) {
             return;
         }
         // The picture of the person's is read first (the sync that follows its reading comes back here).
-        if bg == Background::Picture && !self.newtab.loaded {
+        if bg == Background::Picture && !self.win.newtab.loaded {
             return;
         }
-        self.newtab.thumbs.making = Some(key);
-        let source = self.newtab.source.clone();
+        self.win.newtab.thumbs.making = Some(key);
+        let source = self.win.newtab.source.clone();
         let started = std::thread::Builder::new()
             .name("fb-newtab-thumbs".into())
             .spawn(move || {
@@ -456,11 +458,11 @@ impl Ctl {
                     _ => None,
                 };
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_ctl(move |c| c.newtab_thumbs_made(key, swatches, preview));
+                    with_win(win, move |c| c.newtab_thumbs_made(key, swatches, preview));
                 });
             });
         if started.is_err() {
-            self.newtab.thumbs.making = None;
+            self.win.newtab.thumbs.making = None;
         }
     }
 
@@ -468,55 +470,56 @@ impl Ctl {
     /// wants when it is not the one on show. The drift runs only while the new tab page shows, a drawn background
     /// is chosen, Static is not, Windows' animation effects are on, and it is not an e2e run.
     fn show_newtab_art(&mut self, app: &AppWindow, on: bool) {
+        let win = self.win_id;
         // The drawn drift is the fallback's only: while the web page is the new tab it never runs (no timer, no frames).
         let on = on && !self.shell.web_ntp_active();
-        let kind = self.newtab.prefs.background.art();
+        let kind = self.win.newtab.prefs.background.art();
         let reduce = app.global::<Motion>().get_reduce();
         let animating =
-            on && kind.is_some() && !self.newtab.prefs.still && !reduce && !self.newtab.e2e;
+            on && kind.is_some() && !self.win.newtab.prefs.still && !reduce && !self.win.newtab.e2e;
         if animating {
-            if !self.newtab.art.timer.running() {
-                self.newtab.art.timer.start(
+            if !self.win.newtab.art.timer.running() {
+                self.win.newtab.art.timer.start(
                     slint::TimerMode::Repeated,
                     std::time::Duration::from_millis(newtab_art::STEP_MS),
-                    || with_ctl(Ctl::newtab_tick),
+                    move || with_win(win, Ctl::newtab_tick),
                 );
             }
-        } else if self.newtab.art.timer.running() {
-            self.newtab.art.timer.stop();
+        } else if self.win.newtab.art.timer.running() {
+            self.win.newtab.art.timer.stop();
         }
         let (true, Some(kind), Some(size)) = (on, kind, page_size(app)) else {
             return;
         };
         let step = if animating {
-            self.newtab.art.step
+            self.win.newtab.art.step
         } else {
             newtab_art::STILL_STEP
         };
         let key: ArtKey = (kind, size.0, size.1, palette(app), step);
-        if self.newtab.art.frame.as_ref().map(|f| f.0) != Some(key)
-            && self.newtab.art.making.is_none()
+        if self.win.newtab.art.frame.as_ref().map(|f| f.0) != Some(key)
+            && self.win.newtab.art.making.is_none()
         {
-            self.newtab.art.making = Some(key);
+            self.win.newtab.art.making = Some(key);
             let started = std::thread::Builder::new()
                 .name("fb-newtab-art".into())
                 .spawn(move || {
                     let buf =
                         newtab_art::render(key.0, key.1, key.2, key.4, &key.3).map(|f| pix(&f));
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.newtab_art_made(key, buf));
+                        with_win(win, move |c| c.newtab_art_made(key, buf));
                     });
                 });
             if started.is_err() {
-                self.newtab.art.making = None;
+                self.win.newtab.art.making = None;
             }
         }
-        if let Some((k, img)) = &self.newtab.art.frame
+        if let Some((k, img)) = &self.win.newtab.art.frame
             && k.0 == kind
         {
             app.set_newtab_picture(img.clone());
             app.set_newtab_has_picture(true);
-        } else if self.newtab.prefs.background.art().is_some() {
+        } else if self.win.newtab.prefs.background.art().is_some() {
             app.set_newtab_has_picture(false);
         }
     }
@@ -524,8 +527,9 @@ impl Ctl {
     /// Shows the new tab page and its settings rows: the background, the tiles, the picture (read and cut on threads
     /// when the page needs it).
     pub(crate) fn show_newtab(&mut self, app: &AppWindow, v: &ShellView) {
-        let (line, error) = self.newtab.line();
-        let prefs = self.newtab.prefs.clone();
+        let win = self.win_id;
+        let (line, error) = self.win.newtab.line();
+        let prefs = self.win.newtab.prefs.clone();
         app.set_newtab_open(v.newtab);
         app.set_newtab_web(self.shell.web_ntp_active());
         app.set_newtab_widgets(self.ntp_settings_widget_count());
@@ -533,13 +537,13 @@ impl Ctl {
         app.set_newtab_background(prefs.background.index());
         app.set_newtab_line(line.into());
         app.set_newtab_line_error(error);
-        app.set_newtab_busy(self.newtab.busy);
+        app.set_newtab_busy(self.win.newtab.busy);
         app.set_newtab_art(prefs.background.art().is_some());
         app.set_newtab_motion(i32::from(prefs.still));
         app.set_newtab_count(count_index(prefs.count));
         app.set_newtab_hidden(i32::try_from(prefs.hidden.len()).unwrap_or(i32::MAX));
         // The plus tile's field: closed once the site was added, and its note gone with it.
-        if std::mem::take(&mut self.newtab.add_done) {
+        if std::mem::take(&mut self.win.newtab.add_done) {
             app.set_newtab_adding(false);
         }
         // The field belongs to the new tab page: it closes when the page goes (the page is hidden, not removed).
@@ -547,25 +551,26 @@ impl Ctl {
             app.set_newtab_adding(false);
         }
         if !app.get_newtab_adding() {
-            self.newtab.add_note.clear();
+            self.win.newtab.add_note.clear();
         }
-        app.set_newtab_add_note(self.newtab.add_note.as_str().into());
+        app.set_newtab_add_note(self.win.newtab.add_note.as_str().into());
         let wants_picture = prefs.background == Background::Picture;
         // The kept picture is read once, when the page or the settings first want it.
-        if (wants_picture || v.settings_open) && !self.newtab.loaded && !self.newtab.loading {
-            self.newtab.loading = true;
-            let profile = self.newtab.profile.clone();
+        if (wants_picture || v.settings_open) && !self.win.newtab.loaded && !self.win.newtab.loading
+        {
+            self.win.newtab.loading = true;
+            let profile = self.win.newtab.profile.clone();
             let started = std::thread::Builder::new()
                 .name("fb-newtab-load".into())
                 .spawn(move || {
                     let img = newtab_picture::load(&profile);
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.newtab_loaded(img));
+                        with_win(win, move |c| c.newtab_loaded(img));
                     });
                 });
             if started.is_err() {
-                self.newtab.loading = false;
-                self.newtab.loaded = true;
+                self.win.newtab.loading = false;
+                self.win.newtab.loaded = true;
             }
         }
         // The picture cut to the page area, again when the area changed (only while the page shows).
@@ -573,24 +578,24 @@ impl Ctl {
             v.newtab,
             wants_picture,
             page_size(app),
-            self.newtab.source.clone(),
-        ) && self.newtab.cut.as_ref().map(|c| c.0) != Some(size)
-            && self.newtab.cutting.is_none()
+            self.win.newtab.source.clone(),
+        ) && self.win.newtab.cut.as_ref().map(|c| c.0) != Some(size)
+            && self.win.newtab.cutting.is_none()
         {
-            self.newtab.cutting = Some(size);
+            self.win.newtab.cutting = Some(size);
             let started = std::thread::Builder::new()
                 .name("fb-newtab-cut".into())
                 .spawn(move || {
                     let buf = newtab_picture::cover(&src, size.0, size.1).map(|c| pix(&c));
                     let _ = slint::invoke_from_event_loop(move || {
-                        with_ctl(move |c| c.newtab_cut(size, buf));
+                        with_win(win, move |c| c.newtab_cut(size, buf));
                     });
                 });
             if started.is_err() {
-                self.newtab.cutting = None;
+                self.win.newtab.cutting = None;
             }
         }
-        match &self.newtab.cut {
+        match &self.win.newtab.cut {
             Some((_, img)) if wants_picture => {
                 app.set_newtab_picture(img.clone());
                 app.set_newtab_has_picture(true);
@@ -605,11 +610,11 @@ impl Ctl {
             let key = (
                 self.shell.library().generation(),
                 self.site_icons_gen,
-                self.newtab.prefs_gen,
+                self.win.newtab.prefs_gen,
             );
             // Not while an address is being typed: a new list would take the field's keys away (it is made after).
-            if self.newtab.tiles_key != Some(key) && !app.get_newtab_adding() {
-                self.newtab.tiles_key = Some(key);
+            if self.win.newtab.tiles_key != Some(key) && !app.get_newtab_adding() {
+                self.win.newtab.tiles_key = Some(key);
                 let tile = |this: &Self, url: &str, title: &str, host: &str, kind: i32| {
                     let mark = this.site_mark(url, title, MARK_LARGE);
                     NewTile {

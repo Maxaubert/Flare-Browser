@@ -1,6 +1,10 @@
 //! TabModel: the window's page tabs, the used list and the Ctrl walk (a lean take on Flare's
 //! `flare-tabs/src/model.rs`, with no agents, remote tabs or settings tab). One object the UI thread owns;
-//! the shell calls it. Ids are `t1`, `t2`, ... in the order tabs were made.
+//! the shell calls it. Ids are `t1`, `t2`, ... in the order tabs were made, over all models that share one
+//! [`Ids`] (one per window, one counter per app).
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::split::{Limits, MAX_PANES, Node, Rect, Refusal, Spot};
 use crate::tab_mru::{Walk, start_walk, step_walk, sync_mru, touch_mru, walk_holds, walk_target};
@@ -15,12 +19,24 @@ pub struct Closed {
     pub front_changed: bool,
 }
 
+/// The app's one counter of tab ids. A clone counts on the same number, so no two windows give a tab the same id
+/// (the engine keys its views by it).
+#[derive(Clone, Debug, Default)]
+pub struct Ids(Rc<Cell<u64>>);
+
+impl Ids {
+    fn next(&self) -> String {
+        self.0.set(self.0.get() + 1);
+        format!("t{}", self.0.get())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct TabModel {
     state: TabState,
     mru: Vec<String>,
     walk: Option<Walk>,
-    seq: u64,
+    ids: Ids,
     /// The split views. Each has 2 to [`MAX_PANES`] tabs; a tab is in one at most, is never pinned, and the
     /// tabs of one split stand next to each other in the list.
     splits: Vec<Node<String>>,
@@ -31,9 +47,17 @@ impl TabModel {
         Self::default()
     }
 
-    fn new_id(&mut self) -> String {
-        self.seq += 1;
-        format!("t{}", self.seq)
+    /// A model that takes its ids from `ids`.
+    pub fn with_ids(ids: Ids) -> Self {
+        Self {
+            ids,
+            ..Self::default()
+        }
+    }
+
+    /// The counter this model takes its ids from: another window's model is made with it.
+    pub fn id_source(&self) -> Ids {
+        self.ids.clone()
     }
 
     pub fn tabs(&self) -> &[PageTab] {
@@ -87,7 +111,7 @@ impl TabModel {
 
     /// Opens a tab at `place`; `front` puts it in front. The answer is its id.
     pub fn open(&mut self, place: &Place, front: bool) -> String {
-        let id = self.new_id();
+        let id = self.ids.next();
         // A tab opened beside a member of a split goes after the whole group.
         let after_group = match place {
             Place::After(opener) => self
@@ -521,6 +545,19 @@ mod tests {
         let b = m.open(&Place::End, true);
         let c = m.open(&Place::End, true);
         (m, [a, b, c])
+    }
+
+    #[test]
+    fn two_models_on_one_counter_never_give_the_same_id() {
+        let mut one = TabModel::new();
+        let mut two = TabModel::with_ids(one.id_source());
+        let ids = [
+            one.open(&Place::End, true),
+            two.open(&Place::End, true),
+            one.open(&Place::End, true),
+            two.open(&Place::End, true),
+        ];
+        assert_eq!(ids, ["t1", "t2", "t3", "t4"]);
     }
 
     #[test]

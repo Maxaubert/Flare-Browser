@@ -19,10 +19,10 @@ impl Shell {
     pub fn address_typed(&mut self, text: &str) {
         let now = (self.clock)();
         if self.internal_page().is_some() {
-            self.typed_over_page = true;
+            self.win.typed_over_page = true;
         }
         // The centered bar's field emptied: the recent pages and the bookmarks again.
-        if self.omni == Omni::Open && text.trim().is_empty() {
+        if self.win.omni == Omni::Open && text.trim().is_empty() {
             let front = self.front_address();
             self.lib.recent(&front);
             self.follow_overlay(Instant::now());
@@ -30,9 +30,10 @@ impl Shell {
         }
         self.lib.typed(text, now);
         // The centered bar offers the open tabs that match too ("Switch to tab").
-        if self.omni == Omni::Open {
+        if self.win.omni == Omni::Open {
             let front = self.active();
             let tabs: Vec<(&str, &str, &str)> = self
+                .win
                 .tabs
                 .tabs()
                 .iter()
@@ -52,7 +53,7 @@ impl Shell {
 
     /// The centered bar now.
     pub fn omni(&self) -> Omni {
-        self.omni
+        self.win.omni
     }
 
     /// Ctrl+L: the centered bar opens over the page (its still), the page's address selected in it. Open already,
@@ -61,15 +62,15 @@ impl Shell {
         if self.active().is_none() {
             return Vec::new();
         }
-        if self.omni == Omni::Open {
+        if self.win.omni == Omni::Open {
             return vec![UiAct::SelectOmni];
         }
         // The inline field's list and the menus close; the pages over the page area stay under the bar.
         self.lib.end_suggest();
         self.close_menu();
         self.close_bookmark_menu();
-        self.quick = Omni::Closed;
-        self.omni = Omni::Open;
+        self.win.quick = Omni::Closed;
+        self.win.omni = Omni::Open;
         // Its list starts with the recent pages and the bookmarks (the field holds the page's address, selected, not
         // typed text).
         let front = self.front_address();
@@ -102,13 +103,13 @@ impl Shell {
     /// Escape, a click outside it, or Enter: the centered bar closes. `fade`: it fades out over the still first
     /// (the window calls [`Shell::finish_omni`] when the fade is over); else the page comes back live now.
     pub fn close_omni(&mut self, fade: bool) -> Vec<UiAct> {
-        if self.omni != Omni::Open {
+        if self.win.omni != Omni::Open {
             return Vec::new();
         }
         self.lib.end_suggest();
         // What was typed in the bar goes with it: the toolbar field shows the page's name, untouched.
-        self.typed_over_page = false;
-        self.omni = Omni::Closing;
+        self.win.typed_over_page = false;
+        self.win.omni = Omni::Closing;
         if fade {
             return Vec::new();
         }
@@ -120,10 +121,10 @@ impl Shell {
     /// `focus_under_omni`). Nothing when it was opened
     /// again (or closed another way) in the meantime.
     pub fn finish_omni(&mut self) -> Vec<UiAct> {
-        if self.omni != Omni::Closing {
+        if self.win.omni != Omni::Closing {
             return Vec::new();
         }
-        self.omni = Omni::Closed;
+        self.win.omni = Omni::Closed;
         self.follow_overlay(Instant::now());
         vec![self.focus_under_omni()]
     }
@@ -131,7 +132,7 @@ impl Shell {
     /// Enter in the centered bar: the row the arrows picked (an open tab comes to the front), else the text, as
     /// the inline field's Enter. A refused text keeps the bar open.
     pub fn submit_omni(&mut self, text: &str, fade: bool) -> Vec<UiAct> {
-        if self.omni != Omni::Open {
+        if self.win.omni != Omni::Open {
             return Vec::new();
         }
         let picked = self.lib.selected().and_then(|i| self.lib.pick(i));
@@ -142,7 +143,7 @@ impl Shell {
             return Vec::new();
         }
         // A page tab that went somewhere is a new tab in front: the bar closed with the front change.
-        if self.omni == Omni::Closed {
+        if self.win.omni == Omni::Closed {
             return vec![self.focus_front()];
         }
         self.close_omni(fade)
@@ -168,7 +169,7 @@ impl Shell {
     /// "Switch to tab": the bar closes at once and the tab comes to the front (its page, live, takes the keys).
     fn switch_from_omni(&mut self, id: &str) -> Vec<UiAct> {
         self.lib.end_suggest();
-        self.omni = Omni::Closed;
+        self.win.omni = Omni::Closed;
         let acts = self.pick(id);
         // `pick` brought it to the front (which ends the bar's still); a tab gone since gives nothing.
         self.follow_overlay(Instant::now());
@@ -192,7 +193,7 @@ impl Shell {
     /// The toolbar field shows the page again (Escape in it, or it lost the keys with the centered bar closed): what
     /// was typed is dropped, so Enter on an internal page's name is its name once more.
     pub fn address_reset(&mut self) {
-        self.typed_over_page = false;
+        self.win.typed_over_page = false;
     }
 
     /// The arrow keys in the address field: the suggestion picked moves.

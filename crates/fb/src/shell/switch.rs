@@ -7,12 +7,12 @@ impl Shell {
     /// (an overlay has it hidden behind its still, a suspended page would wake), and in a Ctrl walk only for the tab
     /// the walk started from.
     pub(super) fn ask_thumb(&mut self, tab: &str) {
-        if !self.tabs.walking() {
-            self.walk_left = false;
-        } else if std::mem::replace(&mut self.walk_left, true) {
+        if !self.win.tabs.walking() {
+            self.win.walk_left = false;
+        } else if std::mem::replace(&mut self.win.walk_left, true) {
             return;
         }
-        if self.air.phase != Phase::Live || self.suspended.contains(tab) {
+        if self.win.air.phase != Phase::Live || self.suspended.contains(tab) {
             return;
         }
         if let Some(token) = self.thumbs.ask(tab) {
@@ -34,7 +34,7 @@ impl Shell {
     /// While a tab stays in front its picture is taken again now and then, so a good one is kept for when it is
     /// left (the picture taken just before the view hides may come out blank; a blank one is dropped).
     pub(super) fn refresh_front_thumb(&mut self, now: Instant) {
-        if self.tabs.walking() || self.air.phase != Phase::Live {
+        if self.win.tabs.walking() || self.win.air.phase != Phase::Live {
             return;
         }
         let Some(tab) = self.active().map(str::to_string) else {
@@ -59,12 +59,12 @@ impl Shell {
     /// The switch to the front tab that may be shown as a slide, once (look 9.14C): the tab left and the tab now in
     /// front. Only a switch between two web pages with views (the new one may have just woken).
     pub fn take_switch(&mut self) -> Option<(String, String)> {
-        self.switch.take()
+        self.win.switch.take()
     }
 
     /// The Ctrl walk as the switcher shows it: the used list at the first press and the place the walk is at.
     pub fn walk_view(&self) -> Option<(Vec<String>, usize)> {
-        self.tabs.walk_view().map(|(l, at)| (l.to_vec(), at))
+        self.win.tabs.walk_view().map(|(l, at)| (l.to_vec(), at))
     }
 
     /// The small picture of a tab taken when it was left, and a count that changes with it.
@@ -74,13 +74,13 @@ impl Shell {
 
     /// A Ctrl walk is under way: the window looks for Ctrl's release.
     pub fn walking(&self) -> bool {
-        self.tabs.walking()
+        self.win.tabs.walking()
     }
 
     /// A switch from `before` to `now` whose new view was just shown (or made, `woke`): noted for the window's slide
     /// when both are web pages with views, the new one not failed, and no Ctrl walk is under way.
     pub(super) fn note_switch(&mut self, before: Option<&str>, now: &str, woke: bool) {
-        self.switch = None;
+        self.win.switch = None;
         let Some(b) = before else {
             return;
         };
@@ -91,17 +91,17 @@ impl Shell {
             .get(now)
             .is_some_and(|p| (p.ready || woke || self.ntp_waiting(now)) && p.failed.is_none());
         if quiet
-            && self.tabs.split_of(b).is_none()
-            && self.tabs.split_of(now).is_none()
+            && self.win.tabs.split_of(b).is_none()
+            && self.win.tabs.split_of(now).is_none()
             && b != now
             && self.has_view(b)
             && self.has_view(now)
             && !self.suspended.contains(b)
             && !self.newtab_covers(now)
             && self.app_page_of(b).is_none()
-            && !self.tabs.walking()
+            && !self.win.tabs.walking()
         {
-            self.switch = Some((b.to_string(), now.to_string()));
+            self.win.switch = Some((b.to_string(), now.to_string()));
         }
     }
 }

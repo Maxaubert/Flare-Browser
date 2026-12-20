@@ -9,7 +9,7 @@ use slint::Model;
 
 use crate::foot_dock::{self, DockList, Item};
 use crate::toolbar::{self, MenuAct, Tool};
-use crate::{AppWindow, Ctl, DockTile, set_rows};
+use crate::{AppWindow, Ctl, DockTile, set_rows, shell::WinId};
 
 /// The menu's width in `menus.slint` (`ListMenu`).
 const MENU_W: f32 = 208.0;
@@ -42,7 +42,7 @@ impl Ctl {
     /// A right click on a tile, or a click on the "+" tile (`kind`: the tool's number, -1 the "+" tile), with its box
     /// in the window: the menu stands above the row, or beside the rail.
     pub(crate) fn open_dock_menu(&mut self, kind: i32, x: f32, y: f32, w: f32, h: f32) {
-        let list = &self.dock.list;
+        let list = &self.win.dock.list;
         let tool = match Item::from_kind(kind) {
             Some(item) => {
                 let Some(at) = list.position(item) else {
@@ -63,6 +63,7 @@ impl Ctl {
         }
         let tall = rows as f32 * 28.0 + 8.0;
         let collapsed = self
+            .win
             .app
             .upgrade()
             .is_some_and(|a| a.get_collapsed() && !a.get_side_sliding());
@@ -76,7 +77,7 @@ impl Ctl {
 
     /// A pick of a dock row: remove, move or add. A tool taken out is back in the toolbar, pinned.
     pub(crate) fn dock_act(&mut self, tool: &Tool, act: MenuAct) {
-        let mut list = self.dock.list.clone();
+        let mut list = self.win.dock.list.clone();
         let changed = match (tool, act) {
             (Tool::Dock { item, .. }, MenuAct::RemoveFromDock) => {
                 let gone = list.remove(*item);
@@ -103,7 +104,7 @@ impl Ctl {
 
     /// A tile was dragged to place `to`.
     pub(crate) fn dock_reorder(&mut self, kind: i32, to: i32) {
-        let mut list = self.dock.list.clone();
+        let mut list = self.win.dock.list.clone();
         let (Some(item), Ok(to)) = (Item::from_kind(kind), usize::try_from(to)) else {
             return;
         };
@@ -120,7 +121,7 @@ impl Ctl {
         if self.e2e {
             return;
         }
-        if let Some(app) = self.app.upgrade()
+        if let Some(app) = self.win.app.upgrade()
             && app.get_dock_lifted()
             // SAFETY: a plain query of a key's state.
             && unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } < 0
@@ -131,17 +132,17 @@ impl Ctl {
 
     /// Keeps `list` as the dock's and saves it.
     pub(crate) fn set_dock_list(&mut self, list: DockList) {
-        if list == self.dock.list {
+        if list == self.win.dock.list {
             return;
         }
-        self.dock.list = list.clone();
-        self.dock.error = None;
-        let file = self.dock.file.clone();
+        self.win.dock.list = list.clone();
+        self.win.dock.error = None;
+        let file = self.win.dock.file.clone();
         crate::settings_writer::later(
             "the foot dock's list",
             move || foot_dock::save(&file, &list),
             |c, e| {
-                c.dock.error = Some(e);
+                c.win.dock.error = Some(e);
                 c.sync();
             },
         );
@@ -149,8 +150,8 @@ impl Ctl {
 
     /// The dock's tiles, and the toolbar's buttons for what the dock does not hold.
     pub(crate) fn show_foot_dock(&mut self, app: &AppWindow) {
-        let list = &self.dock.list;
-        let pins = self.toolbar.pins;
+        let list = &self.win.dock.list;
+        let pins = self.win.toolbar.pins;
         let bar = |i: Item, pinned: bool| foot_dock::in_toolbar(i, list, pinned);
         app.set_show_downloads(bar(Item::Downloads, pins.downloads));
         app.set_show_terminal(bar(Item::Terminal, pins.terminal));
@@ -162,13 +163,13 @@ impl Ctl {
         let theme = self.theme.appearance;
         let style = self.theme.dock_styles.get(theme);
         set_rows(
-            &self.dock.model,
+            &self.win.dock.model,
             crate::dock_style::slint_tiles(list, theme, style),
             |a, b| a.kind == b.kind,
         );
-        if !self.dock.model_set {
-            app.set_dock_tiles(slint::ModelRc::from(Rc::clone(&self.dock.model)));
-            self.dock.model_set = true;
+        if !self.win.dock.model_set {
+            app.set_dock_tiles(slint::ModelRc::from(Rc::clone(&self.win.dock.model)));
+            self.win.dock.model_set = true;
         }
     }
 
@@ -180,10 +181,10 @@ impl Ctl {
             .collect();
         serde_json::json!({
             "visible": true,
-            "items": self.dock.list.items().iter().map(|i| i.id()).collect::<Vec<_>>(),
-            "tiles": self.dock.model.iter().map(|t| t.kind).collect::<Vec<_>>(),
+            "items": self.win.dock.list.items().iter().map(|i| i.id()).collect::<Vec<_>>(),
+            "tiles": self.win.dock.model.iter().map(|t| t.kind).collect::<Vec<_>>(),
             "boxes": boxes.chunks(3).filter(|c| c[2] > 0.0).collect::<Vec<_>>(),
-            "error": self.dock.error,
+            "error": self.win.dock.error,
             "toolbar": {
                 "downloads": app.get_show_downloads(),
                 "terminal": app.get_show_terminal(),
@@ -198,7 +199,9 @@ impl Ctl {
 }
 
 /// The dock's callbacks.
-pub fn wire_dock(app: &AppWindow) {
-    app.on_dock_menu(|k, x, y, w, h| crate::with_ctl(move |c| c.open_dock_menu(k, x, y, w, h)));
-    app.on_dock_reorder(|k, to| crate::with_ctl(move |c| c.dock_reorder(k, to)));
+pub fn wire_dock(app: &AppWindow, win: WinId) {
+    app.on_dock_menu(move |k, x, y, w, h| {
+        crate::with_win(win, move |c| c.open_dock_menu(k, x, y, w, h))
+    });
+    app.on_dock_reorder(move |k, to| crate::with_win(win, move |c| c.dock_reorder(k, to)));
 }

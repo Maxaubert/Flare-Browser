@@ -262,9 +262,9 @@ impl Shell {
 
     /// The new tab page is up for `id`: the tiles are asked for again (a fresh list each time it shows).
     fn set_newtab_hidden(&mut self, id: &str) {
-        if self.newtab_hidden.as_deref() != Some(id) {
+        if self.win.newtab_hidden.as_deref() != Some(id) {
             self.lib.ask_tiles();
-            self.newtab_hidden = Some(id.to_string());
+            self.win.newtab_hidden = Some(id.to_string());
         }
     }
 
@@ -306,7 +306,7 @@ impl Shell {
             .map(str::to_string);
         match want {
             Some(a) => {
-                if self.newtab_hidden.as_deref() != Some(a.as_str()) {
+                if self.win.newtab_hidden.as_deref() != Some(a.as_str()) {
                     if self.has_view(&a) {
                         self.set_shown(&a, false);
                     }
@@ -316,14 +316,14 @@ impl Shell {
             }
             None => {
                 // An overlay open over the page waits: the show comes after it.
-                if self.newtab_hidden.is_some() && !self.overlay_open() {
-                    let h = self.newtab_hidden.take().unwrap_or_default();
+                if self.win.newtab_hidden.is_some() && !self.overlay_open() {
+                    let h = self.win.newtab_hidden.take().unwrap_or_default();
                     if self.active() == Some(h.as_str())
                         && self.has_view(&h)
                         && self.app_page_of(&h).is_none()
-                        && self.reveal.is_none()
+                        && self.win.reveal.is_none()
                     {
-                        self.reveal = Some(Reveal {
+                        self.win.reveal = Some(Reveal {
                             tab: h,
                             focus: false,
                             asked: false,

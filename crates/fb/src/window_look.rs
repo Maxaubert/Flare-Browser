@@ -76,15 +76,15 @@ impl Ctl {
         let Some(l) = WindowLook::from_index(index) else {
             return;
         };
-        self.window_look.note = None;
-        if l != self.window_look.look {
-            self.window_look.look = l;
-            let file = self.window_look.settings_file.clone();
+        self.win.window_look.note = None;
+        if l != self.win.window_look.look {
+            self.win.window_look.look = l;
+            let file = self.win.window_look.settings_file.clone();
             settings_writer::later(
                 "the window look",
                 move || save(&file, l),
                 |c, e| {
-                    c.window_look.note = Some(format!("Not saved: {e}"));
+                    c.win.window_look.note = Some(format!("Not saved: {e}"));
                     c.sync();
                 },
             );
@@ -94,15 +94,15 @@ impl Ctl {
 
     /// The settings page's "Hide Forward when it cannot go" switch: flipped, in force at once and saved.
     pub(crate) fn toggle_hide_forward(&mut self) {
-        let on = !self.window_look.hide_forward;
-        self.window_look.hide_forward = on;
-        self.window_look.note = None;
-        let file = self.window_look.settings_file.clone();
+        let on = !self.win.window_look.hide_forward;
+        self.win.window_look.hide_forward = on;
+        self.win.window_look.note = None;
+        let file = self.win.window_look.settings_file.clone();
         settings_writer::later(
             "the Forward setting",
             move || crate::settings_file::update(&file, HIDE_FORWARD_KEY, json!(on)),
             |c, e| {
-                c.window_look.note = Some(format!("Not saved: {e}"));
+                c.win.window_look.note = Some(format!("Not saved: {e}"));
                 c.sync();
             },
         );
@@ -111,13 +111,13 @@ impl Ctl {
 
     /// Shows the choice: the window's arrangement, and the page view's corners for the window's scale.
     pub(crate) fn show_window_look(&mut self, app: &AppWindow) {
-        let l = self.window_look.look;
+        let l = self.win.window_look.look;
         app.set_window_look(l.index());
-        app.set_hide_forward(self.window_look.hide_forward);
-        app.set_window_look_note(self.window_look.note.clone().unwrap_or_default().into());
+        app.set_hide_forward(self.win.window_look.hide_forward);
+        app.set_window_look_note(self.win.window_look.note.clone().unwrap_or_default().into());
         let radius = (l.card_radius() * f64::from(app.window().scale_factor())).round();
-        if (radius - self.window_look.corners_sent).abs() > f64::EPSILON {
-            self.window_look.corners_sent = radius;
+        if (radius - self.win.window_look.corners_sent).abs() > f64::EPSILON {
+            self.win.window_look.corners_sent = radius;
             self.shell.set_page_corners(radius);
         }
     }

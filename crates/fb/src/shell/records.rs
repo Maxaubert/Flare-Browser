@@ -212,15 +212,15 @@ impl Shell {
         };
         self.close_menu();
         self.menu_opens();
-        self.bookmark_menu = Some(row.id);
+        self.win.bookmark_menu = Some(row.id);
         self.follow_overlay(Instant::now());
     }
 
     /// The bookmark menu closes, and the toolbar's menu with it (PR 30): every place that ends the one (a page, a
     /// menu or the centered bar opening) ends the other too.
     pub fn close_bookmark_menu(&mut self) {
-        let bookmark = self.bookmark_menu.take().is_some();
-        let tool = self.tool_menu.take().is_some();
+        let bookmark = self.win.bookmark_menu.take().is_some();
+        let tool = self.win.tool_menu.take().is_some();
         if bookmark || tool {
             self.follow_overlay(Instant::now());
         }
@@ -228,7 +228,7 @@ impl Shell {
 
     /// A row of the bookmark menu: the menu closes, then the row acts.
     pub fn bookmark_menu_pick(&mut self, item: usize) -> Vec<UiAct> {
-        let Some(id) = self.bookmark_menu else {
+        let Some(id) = self.win.bookmark_menu else {
             return Vec::new();
         };
         let act = self
@@ -247,7 +247,7 @@ impl Shell {
                     return Vec::new();
                 };
                 let tab = self.new_tab(&url, Place::End, true);
-                self.focus_when_ready = Some(tab);
+                self.win.focus_when_ready = Some(tab);
                 vec![UiAct::FocusPage]
             }
             Ok(_) => Vec::new(),
@@ -342,12 +342,12 @@ impl Shell {
         }
         self.close_menu();
         self.close_bookmark_menu();
-        if !self.find.open {
-            self.find.open = true;
-            if !self.find.query.is_empty()
+        if !self.win.find.open {
+            self.win.find.open = true;
+            if !self.win.find.query.is_empty()
                 && let Some(id) = self.active().map(str::to_string)
             {
-                self.find.matches = None;
+                self.win.find.matches = None;
                 self.start_find(&id);
             }
         }
@@ -356,12 +356,12 @@ impl Shell {
 
     /// The find field's text changed: it is searched for (an empty one ends the search).
     pub fn find_typed(&mut self, text: &str) {
-        if !self.find.open || self.find.query == text {
+        if !self.win.find.open || self.win.find.query == text {
             return;
         }
-        self.find.query = text.to_string();
-        self.find.matches = None;
-        self.find.error = None;
+        self.win.find.query = text.to_string();
+        self.win.find.matches = None;
+        self.win.find.error = None;
         let Some(id) = self
             .active()
             .map(str::to_string)
@@ -384,7 +384,7 @@ impl Shell {
             return;
         }
         let ask = FindAsk::Start {
-            text: self.find.query.clone(),
+            text: self.win.find.query.clone(),
             seq: self.find_seq,
         };
         self.web.find(id, ask);
@@ -392,7 +392,7 @@ impl Shell {
 
     /// Enter, Shift+Enter, the arrows, F3: the next match (`forward`) or the one before.
     pub fn find_step(&mut self, forward: bool) {
-        if !self.find.open || self.find.query.is_empty() {
+        if !self.win.find.open || self.win.find.query.is_empty() {
             return;
         }
         if let Some(id) = self.active().map(str::to_string)
@@ -410,13 +410,13 @@ impl Shell {
     /// Escape or the close button: the marks go and the page takes the keys. The text is kept for the next
     /// Ctrl+F.
     pub fn close_find(&mut self) -> Vec<UiAct> {
-        if !self.find.open {
+        if !self.win.find.open {
             return Vec::new();
         }
-        self.find.open = false;
-        self.find.matches = None;
-        self.find.error = None;
-        if !self.find.query.is_empty()
+        self.win.find.open = false;
+        self.win.find.matches = None;
+        self.win.find.error = None;
+        if !self.win.find.query.is_empty()
             && let Some(id) = self.active().map(str::to_string)
             && self.has_view(&id)
         {
@@ -426,6 +426,6 @@ impl Shell {
     }
 
     pub fn find_bar(&self) -> &FindBar {
-        &self.find
+        &self.win.find
     }
 }

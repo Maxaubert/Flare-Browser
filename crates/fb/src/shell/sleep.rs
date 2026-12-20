@@ -67,7 +67,7 @@ impl Shell {
 
     /// What the shell knows of the tab `id` for its sleep (None: no such tab).
     fn sleep_facts(&self, id: &str) -> Option<TabFacts> {
-        let t = self.tabs.get(id)?;
+        let t = self.win.tabs.get(id)?;
         let page = self.pages.get(id)?;
         Some(TabFacts {
             front: self.active() == Some(id),
@@ -98,8 +98,8 @@ impl Shell {
     pub(super) fn busy(&self, id: &str, page: &PageState, menu: bool) -> bool {
         let held = self.hold_tab.as_deref() == Some(id)
             || self.ext_tab.as_deref() == Some(id)
-            || self.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id)
-            || (menu && self.menu.as_deref() == Some(id))
+            || self.win.ext_popup.as_ref().is_some_and(|(t, _, _)| t == id)
+            || (menu && self.win.menu.as_deref() == Some(id))
             // A question or a camera, microphone, location or clipboard grant: the page stays as it is.
             || self.perms.holds(id);
         (!page.ready && page.failed.is_none()) || page.loading || held
@@ -129,7 +129,7 @@ impl Shell {
                 changed |= self.sleep_step(&r, None);
             }
         }
-        let ids: Vec<String> = self.tabs.tabs().iter().map(|t| t.id.clone()).collect();
+        let ids: Vec<String> = self.win.tabs.tabs().iter().map(|t| t.id.clone()).collect();
         let facts: Vec<(String, TabFacts)> = ids
             .into_iter()
             .filter_map(|id| self.sleep_facts(&id).map(|f| (id, f)))
@@ -232,10 +232,10 @@ impl Shell {
             return false;
         }
         self.web.close(id);
-        self.shown.remove(id);
+        self.win.shown.remove(id);
         // Its page goes, and its full screen with it.
-        if self.full.as_deref() == Some(id) {
-            self.full = None;
+        if self.win.full.as_deref() == Some(id) {
+            self.win.full = None;
         }
         self.placed.remove(id);
         self.asleep.insert(id.to_string());
@@ -278,7 +278,7 @@ impl Shell {
     /// The tab menu's "Keep awake": the tab never sleeps (a suspended one wakes), or may sleep again.
     pub fn toggle_keep_awake(&mut self, id: &str) {
         // A page tab never sleeps: no mark on its row (review, 2026-12-12).
-        if self.tabs.get(id).is_none() || self.app_page_of(id).is_some() {
+        if self.win.tabs.get(id).is_none() || self.app_page_of(id).is_some() {
             return;
         }
         if self.keep_awake.remove(id) {

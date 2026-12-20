@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics
 use crate::drag_overlay::{self, Art, Look, Overlay};
 use crate::png_image::{self, Rgba};
 use crate::shell::{DragShown, Over};
-use crate::{AppWindow, Ctl, Theme, with_ctl};
+use crate::{AppWindow, Ctl, Theme, with_win};
 
 const STEP: Duration = Duration::from_millis(16);
 /// How long the preview takes to move to a new box.
@@ -74,7 +74,8 @@ fn between(a: Boxed, b: Boxed, t: f32) -> Boxed {
 
 impl Ctl {
     fn scale_now(&self) -> f32 {
-        self.app
+        self.win
+            .app
             .upgrade()
             .map_or(1.0, |a| a.window().scale_factor().max(0.1))
     }
@@ -82,7 +83,7 @@ impl Ctl {
     /// A press on the row `i`, the pointer at `(x, y)` (logical px of the window).
     pub(crate) fn tab_press(&mut self, i: usize, x: f32, y: f32) {
         self.hide_tip();
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let scale = self.scale_now();
@@ -98,7 +99,7 @@ impl Ctl {
                 f64::from(size.height as f32 / scale),
             ),
         );
-        self.drag_ui.pointer = ((x * scale) as i32, (y * scale) as i32);
+        self.win.drag_ui.pointer = ((x * scale) as i32, (y * scale) as i32);
         self.apply(acts);
         self.start_carry_timer();
     }
@@ -106,9 +107,9 @@ impl Ctl {
     /// The held row's pointer moved to `(x, y)` (logical px of the window).
     pub(crate) fn tab_drag(&mut self, x: f32, y: f32) {
         let scale = self.scale_now();
-        self.drag_ui.pointer = ((x * scale).round() as i32, (y * scale).round() as i32);
+        self.win.drag_ui.pointer = ((x * scale).round() as i32, (y * scale).round() as i32);
         let now = self.slide_now();
-        self.tab_motion.note_pointer(now, f64::from(y));
+        self.win.tab_motion.note_pointer(now, f64::from(y));
         self.shell.drag_to(f64::from(x), f64::from(y));
         self.sync();
     }
@@ -175,22 +176,24 @@ impl Ctl {
     /// The timer of a held row or gap. A page may hold the keys and no event may come from outside the window, so it
     /// reads them itself. Never under `--e2e`: that would be the person's own mouse.
     fn start_carry_timer(&mut self) {
-        self.drag_ui.was_other = true;
-        self.drag_ui.was_esc = true;
+        let win = self.win_id;
+        self.win.drag_ui.was_other = true;
+        self.win.drag_ui.was_esc = true;
         if self.e2e {
             return;
         }
-        self.drag_ui
+        self.win
+            .drag_ui
             .timer
-            .start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::carry_tick)
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::carry_tick)
             });
     }
 
     fn carry_tick(&mut self) {
         if !self.shell.holding() {
             // The carry may have ended where nothing drew since: the sync takes the windows down and stops us.
-            self.drag_ui.timer.stop();
+            self.win.drag_ui.timer.stop();
             self.sync();
             return;
         }
@@ -205,13 +208,13 @@ impl Ctl {
             };
             let down = |k: u16| GetAsyncKeyState(i32::from(k)) < 0;
             let at = (GetCursorPos(&raw mut p) != 0
-                && ScreenToClient(self.hwnd as HWND, &raw mut p) != 0)
+                && ScreenToClient(self.win.hwnd as HWND, &raw mut p) != 0)
                 .then_some((p.x, p.y));
             (at, down(first), down(second), down(VK_ESCAPE))
         };
-        let cancel = (other && !self.drag_ui.was_other) || (esc && !self.drag_ui.was_esc);
-        self.drag_ui.was_other = other;
-        self.drag_ui.was_esc = esc;
+        let cancel = (other && !self.win.drag_ui.was_other) || (esc && !self.win.drag_ui.was_esc);
+        self.win.drag_ui.was_other = other;
+        self.win.drag_ui.was_esc = esc;
         if cancel {
             self.drag_escape();
             return;
@@ -219,22 +222,23 @@ impl Ctl {
         let gap = self.shell.gap_held();
         match at {
             Some((x, y)) if gap => self.gap_moved_at(x, y),
-            Some((x, y)) if (x, y) != self.drag_ui.pointer => self.tab_drag_at(x, y),
+            Some((x, y)) if (x, y) != self.win.drag_ui.pointer => self.tab_drag_at(x, y),
             _ => {}
         }
         if !primary {
             self.shell.gap_release();
             self.tab_release();
-        } else if self.drag_ui.motion.is_some()
-            && let Some(app) = self.app.upgrade()
+        } else if self.win.drag_ui.motion.is_some()
+            && let Some(app) = self.win.app.upgrade()
         {
             self.sync_drag(&app);
         }
     }
 
     fn drag_look(&mut self, app: &AppWindow) -> Look {
-        let hwnd = self.hwnd;
+        let hwnd = self.win.hwnd;
         let linear = *self
+            .win
             .drag_ui
             .linear
             .get_or_insert_with(|| fb_win::advanced_color::on_for_window(hwnd) == Some(true));
@@ -265,14 +269,14 @@ impl Ctl {
         app.set_drag_held(self.shell.holding());
         let shown = self.shell.drag_shown().filter(|d| d.over != Over::Sidebar);
         let Some(d) = shown else {
-            self.drag_ui.pane.hide();
-            self.drag_ui.chip.hide();
-            self.drag_ui.motion = None;
+            self.win.drag_ui.pane.hide();
+            self.win.drag_ui.chip.hide();
+            self.win.drag_ui.motion = None;
             if !self.shell.holding() {
-                self.drag_ui.timer.stop();
-                self.drag_ui.card_key = None;
-                self.drag_ui.chip_key = None;
-                self.drag_ui.linear = None;
+                self.win.drag_ui.timer.stop();
+                self.win.drag_ui.card_key = None;
+                self.win.drag_ui.chip_key = None;
+                self.win.drag_ui.linear = None;
             }
             return;
         };
@@ -284,18 +288,18 @@ impl Ctl {
 
     fn sync_preview(&mut self, app: &AppWindow, d: &DragShown, look: &Look, scale: f32) {
         let Some((r, kind)) = d.preview else {
-            self.drag_ui.pane.hide();
-            self.drag_ui.motion = None;
+            self.win.drag_ui.pane.hide();
+            self.win.drag_ui.motion = None;
             return;
         };
         let want = (r.x, r.y, r.w, r.h);
         let replace = kind == Kind::Replace;
         let card_key = (d.id.clone(), d.title.clone(), replace, r.w);
-        let new_card = self.drag_ui.card_key.as_ref() != Some(&card_key);
+        let new_card = self.win.drag_ui.card_key.as_ref() != Some(&card_key);
         if new_card {
             let side = (32.0 * scale).round() as u32;
             let icon = self.drag_icon(&d.id, side);
-            self.drag_ui.card = Some(drag_overlay::card_art(
+            self.win.drag_ui.card = Some(drag_overlay::card_art(
                 &d.title,
                 icon.as_ref(),
                 look,
@@ -303,20 +307,20 @@ impl Ctl {
                 replace,
                 (r.w as f32 * 0.86) as i32,
             ));
-            self.drag_ui.card_key = Some(card_key);
+            self.win.drag_ui.card_key = Some(card_key);
         }
         let now = Instant::now();
         // Without the timer (`--e2e`) or without Windows' animations it is at its box at once.
         let moves = !self.e2e && !app.global::<crate::Motion>().get_reduce();
-        let from = self.drag_ui.pane.shown;
-        if self.drag_ui.motion.map_or(from, |m| Some(m.1)) != Some(want) {
-            self.drag_ui.motion = from.filter(|_| moves).map(|f| (f, want, now));
+        let from = self.win.drag_ui.pane.shown;
+        if self.win.drag_ui.motion.map_or(from, |m| Some(m.1)) != Some(want) {
+            self.win.drag_ui.motion = from.filter(|_| moves).map(|f| (f, want, now));
         }
-        let at = match self.drag_ui.motion {
+        let at = match self.win.drag_ui.motion {
             Some((a, b, since)) => {
                 let t = now.duration_since(since).as_secs_f32() / MOVE_FOR.as_secs_f32();
                 if t >= 1.0 {
-                    self.drag_ui.motion = None;
+                    self.win.drag_ui.motion = None;
                 }
                 between(a, b, t)
             }
@@ -326,34 +330,35 @@ impl Ctl {
         if from == Some(at) && !new_card {
             return;
         }
-        let art = drag_overlay::pane_art(at.2, at.3, scale, look, self.drag_ui.card.as_ref());
-        self.drag_ui
+        let art = drag_overlay::pane_art(at.2, at.3, scale, look, self.win.drag_ui.card.as_ref());
+        self.win
+            .drag_ui
             .pane
-            .show(self.hwnd, at, drag_overlay::pane_margin(scale), &art);
-        self.drag_ui.chip.raise();
+            .show(self.win.hwnd, at, drag_overlay::pane_margin(scale), &art);
+        self.win.drag_ui.chip.raise();
     }
 
     fn sync_chip(&mut self, d: &DragShown, look: &Look, scale: f32) {
         let key = (d.id.clone(), d.title.clone());
-        if self.drag_ui.chip_key.as_ref() != Some(&key) {
+        if self.win.drag_ui.chip_key.as_ref() != Some(&key) {
             let icon = self.drag_icon(&d.id, (16.0 * scale).round() as u32);
-            self.drag_ui.chip_art =
+            self.win.drag_ui.chip_art =
                 Some(drag_overlay::chip_art(&d.title, icon.as_ref(), look, scale));
-            self.drag_ui.chip_key = Some(key);
-            self.drag_ui.chip.hide();
+            self.win.drag_ui.chip_key = Some(key);
+            self.win.drag_ui.chip.hide();
         }
-        let Some(art) = &self.drag_ui.chip_art else {
+        let Some(art) = &self.win.drag_ui.chip_art else {
             return;
         };
         let m = drag_overlay::chip_margin(scale);
         let at = (
-            self.drag_ui.pointer.0 + (CHIP_AT.0 * scale) as i32,
-            self.drag_ui.pointer.1 + (CHIP_AT.1 * scale) as i32,
+            self.win.drag_ui.pointer.0 + (CHIP_AT.0 * scale) as i32,
+            self.win.drag_ui.pointer.1 + (CHIP_AT.1 * scale) as i32,
             art.w - 2 * m,
             art.h - 2 * m,
         );
-        if self.drag_ui.chip.shown != Some(at) {
-            self.drag_ui.chip.show(self.hwnd, at, m, art);
+        if self.win.drag_ui.chip.shown != Some(at) {
+            self.win.drag_ui.chip.show(self.win.hwnd, at, m, art);
         }
     }
 
@@ -369,8 +374,8 @@ impl Ctl {
             }),
             "kind": shown.as_ref().and_then(|d| d.preview).map(|(_, k)| format!("{k:?}")),
             "box": shown.as_ref().and_then(|d| d.preview).map(|(r, _)| [r.x, r.y, r.w, r.h]),
-            "preview": self.drag_ui.pane.facts(),
-            "chip": self.drag_ui.chip.facts(),
+            "preview": self.win.drag_ui.pane.facts(),
+            "chip": self.win.drag_ui.chip.facts(),
         })
     }
 }

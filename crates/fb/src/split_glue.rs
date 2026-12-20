@@ -186,7 +186,7 @@ impl Ctl {
         let mut p = POINT { x: 0, y: 0 };
         // SAFETY: plain queries of the pointer, on our own window.
         let ok = unsafe {
-            GetCursorPos(&raw mut p) != 0 && ScreenToClient(self.hwnd as HWND, &raw mut p) != 0
+            GetCursorPos(&raw mut p) != 0 && ScreenToClient(self.win.hwnd as HWND, &raw mut p) != 0
         };
         if ok {
             self.pane_press_at(p.x, p.y);

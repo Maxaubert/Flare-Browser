@@ -78,39 +78,41 @@ impl Shell {
     /// A press on the row at `index`, the pointer at `y` along the sidebar; `top` is where the first row
     /// starts. The tab comes to the front at once; a move past the slop carries it.
     pub fn drag_press(&mut self, index: usize, y: f64, top: f64) -> Vec<UiAct> {
-        let Some(tab) = self.tabs.tabs().get(index).cloned() else {
+        let Some(tab) = self.win.tabs.tabs().get(index).cloned() else {
             return Vec::new();
         };
-        let pinned = self.tabs.pinned_count();
+        let pinned = self.win.tabs.pinned_count();
         let (first, count) = if tab.pinned {
             (0, pinned)
         } else {
-            (pinned, self.tabs.len() - pinned)
+            (pinned, self.win.tabs.len() - pinned)
         };
-        let lanes = row_lanes(self.tabs.len(), top);
-        self.drag
+        let lanes = row_lanes(self.win.tabs.len(), top);
+        self.win
+            .drag
             .press(&tab.id, index, y, lanes, row_span(first, count, top), false);
-        self.drag_ids = self.tab_ids();
+        self.win.drag_ids = self.tab_ids();
         let earlier = self.active().map(str::to_string);
         let acts = self.pick(&tab.id);
         // What the page shows while the pointer is over it: the tab in front before. A press on the front tab itself
         // shows its own split, else the tab used last before it.
         let base = match &earlier {
             Some(e) if *e != tab.id => e.clone(),
-            _ if self.tabs.split_of(&tab.id).is_some() => tab.id.clone(),
+            _ if self.win.tabs.split_of(&tab.id).is_some() => tab.id.clone(),
             _ => self
+                .win
                 .tabs
                 .mru()
                 .iter()
                 .find(|t| {
                     **t != tab.id
-                        && self.tabs.get(t).is_some()
+                        && self.win.tabs.get(t).is_some()
                         && self.app_page_of(t) != Some(AppPage::Setup)
                 })
                 .cloned()
                 .unwrap_or_else(|| tab.id.clone()),
         };
-        self.carried = Some(Carried {
+        self.win.carried = Some(Carried {
             earlier,
             base,
             frame: None,
@@ -123,14 +125,14 @@ impl Shell {
     /// The window the last press was in: the pointer's `x` then, the sidebar's right end and the window's size
     /// (logical px). Without it a drag only reorders.
     pub fn drag_frame(&mut self, x: f64, side_right: f64, window: (f64, f64)) {
-        if let Some(c) = self.carried.as_mut() {
+        if let Some(c) = self.win.carried.as_mut() {
             c.frame = Some((x, side_right, window));
         }
     }
 
     /// The pointer moved along the sidebar.
     pub fn drag_move(&mut self, y: f64) {
-        let x = self.carried.as_ref().and_then(|c| c.frame).map(|f| f.0);
+        let x = self.win.carried.as_ref().and_then(|c| c.frame).map(|f| f.0);
         self.drag_to(x.unwrap_or(0.0), y);
     }
 
@@ -141,25 +143,25 @@ impl Shell {
             self.drag_drop_carry();
             return;
         }
-        if self.drag.carry().is_none() {
+        if self.win.drag.carry().is_none() {
             return;
         }
-        let frame = self.carried.as_ref().and_then(|c| c.frame);
+        let frame = self.win.carried.as_ref().and_then(|c| c.frame);
         // A pull toward the page is a carry too, not only a move along the rows.
         if frame.is_some_and(|f| (x - f.0).abs() >= DRAG_SLOP) {
-            self.drag.lift();
+            self.win.drag.lift();
         }
-        self.drag.moved(y);
-        let Some(carry) = self.drag.carry().filter(|c| c.live) else {
+        self.win.drag.moved(y);
+        let Some(carry) = self.win.drag.carry().filter(|c| c.live) else {
             return;
         };
         let id = carry.id.clone();
         let Some((_, side_right, window)) = frame else {
             return;
         };
-        let scale = f64::from(self.ui_scale);
+        let scale = f64::from(self.win.ui_scale);
         let at = ((x * scale).floor() as i32, (y * scale).floor() as i32);
-        let page = self.bounds;
+        let page = self.win.bounds;
         let over = if x < 0.0 || y < 0.0 || x >= window.0 || y >= window.1 {
             Over::Elsewhere
         } else if at.0 >= page.x
@@ -173,7 +175,7 @@ impl Shell {
         } else {
             Over::Elsewhere
         };
-        let Some(c) = self.carried.as_mut() else {
+        let Some(c) = self.win.carried.as_mut() else {
             return;
         };
         c.over = over;
@@ -185,7 +187,7 @@ impl Shell {
             Over::Page => {
                 self.front_for_drag(&base);
                 let next = self.zone_at(&id, &base, at, shown.as_ref());
-                if let Some(c) = self.carried.as_mut() {
+                if let Some(c) = self.win.carried.as_mut() {
                     c.zone = next;
                 }
             }
@@ -194,9 +196,9 @@ impl Shell {
 
     /// Brings `id` to the front for the drag: no tab-switch motion, and the keys stay where they are.
     fn front_for_drag(&mut self, id: &str) {
-        if self.active() != Some(id) && self.tabs.get(id).is_some() {
+        if self.active() != Some(id) && self.win.tabs.get(id).is_some() {
             let _ = self.pick(id);
-            self.switch = None;
+            self.win.switch = None;
         }
     }
 
@@ -209,25 +211,25 @@ impl Shell {
     ) -> Option<Zone<String>> {
         let setup = |t: &str| self.app_page_of(t) == Some(AppPage::Setup);
         // A pinned tab goes in as a copy, and a browser page has no second one.
-        let pinned = self.tabs.get(dragged).is_some_and(|t| t.pinned);
+        let pinned = self.win.tabs.get(dragged).is_some_and(|t| t.pinned);
         if setup(dragged) || setup(base) || (pinned && self.app_page_of(dragged).is_some()) {
             return None;
         }
-        let pinned_base = self.tabs.get(base).is_some_and(|t| t.pinned);
+        let pinned_base = self.win.tabs.get(base).is_some_and(|t| t.pinned);
         if pinned_base && self.app_page_of(base).is_some() {
             return None;
         }
         // A split the window is too small to show takes no pane.
-        let tree = match self.tabs.split_of(base) {
+        let tree = match self.win.tabs.split_of(base) {
             Some(_) if !self.front_in_split() => return None,
             Some(tree) => tree.clone(),
             None => Node::Pane(base.to_string()),
         };
         let areas = Areas {
-            page: rect(self.bounds),
+            page: rect(self.win.bounds),
             split: self.split_area(),
             limits: self.split_limits(),
-            scale: f64::from(self.ui_scale),
+            scale: f64::from(self.win.ui_scale),
         };
         zone(&tree, &dragged.to_string(), at, &areas, shown)
     }
@@ -240,6 +242,7 @@ impl Shell {
         }
         let live = self.dragging_any();
         let (over, zone) = self
+            .win
             .carried
             .as_ref()
             .map(|c| (c.over, c.zone.clone()))
@@ -247,14 +250,14 @@ impl Shell {
         if live && (over == Over::Elsewhere || (over == Over::Page && zone.is_none())) {
             return self.drag_cancel();
         }
-        self.carried = None;
-        let Release::Drop { id, slot } = self.drag.release() else {
+        self.win.carried = None;
+        let Release::Drop { id, slot } = self.win.drag.release() else {
             return Vec::new();
         };
         match zone.filter(|_| over == Over::Page) {
             Some(zone) => self.drop_on_page(&id, zone),
             None => {
-                self.tabs.reorder(&id, slot);
+                self.win.tabs.reorder(&id, slot);
                 // A row carried out of its split's rows left the split.
                 self.sync_panes();
                 Vec::new()
@@ -266,8 +269,8 @@ impl Shell {
     /// in front before the press comes back.
     pub fn drag_cancel(&mut self) -> Vec<UiAct> {
         let live = self.dragging_any();
-        self.drag.cancel();
-        let earlier = self.carried.take().and_then(|c| c.earlier);
+        self.win.drag.cancel();
+        let earlier = self.win.carried.take().and_then(|c| c.earlier);
         match earlier.filter(|_| live) {
             Some(e) => {
                 self.front_for_drag(&e);
@@ -279,13 +282,13 @@ impl Shell {
 
     /// Ends the carry and nothing else.
     fn drag_drop_carry(&mut self) {
-        self.drag.cancel();
-        self.carried = None;
+        self.win.drag.cancel();
+        self.win.carried = None;
     }
 
     /// A pinned tab stays pinned in its block: the answer is a new tab at the same address. Any other tab is itself.
     fn unpinned(&mut self, id: &str) -> String {
-        if !self.tabs.get(id).is_some_and(|t| t.pinned) {
+        if !self.win.tabs.get(id).is_some_and(|t| t.pinned) {
             return id.to_string();
         }
         let url = self
@@ -300,7 +303,7 @@ impl Shell {
     fn drop_on_page(&mut self, dragged: &str, zone: Zone<String>) -> Vec<UiAct> {
         if zone.kind == Kind::Stay {
             let acts = self.pick(dragged);
-            self.switch = None;
+            self.win.switch = None;
             return acts;
         }
         let added = self.unpinned(dragged);
@@ -311,10 +314,10 @@ impl Shell {
             };
             let blank = self.new_tab(START_PAGE, Place::End, false);
             (added, blank, Spot::Beside(opposite(side)))
-        } else if zone.kind == Kind::Replace && self.tabs.split_of(&zone.target).is_none() {
+        } else if zone.kind == Kind::Replace && self.win.tabs.split_of(&zone.target).is_none() {
             // A lone tab too small to split: the dragged one is shown instead.
             let acts = self.pick(&added);
-            self.switch = None;
+            self.win.switch = None;
             return acts;
         } else {
             let target = self.unpinned(&zone.target);
@@ -332,42 +335,44 @@ impl Shell {
         };
         let (area, limits) = (self.split_area(), self.split_limits());
         let done = if zone.kind == Kind::Replace {
-            self.tabs.split_replace(&target, &added)
+            self.win.tabs.split_replace(&target, &added)
         } else {
-            self.tabs.split_add(&target, &added, spot, area, limits)
+            self.win.tabs.split_add(&target, &added, spot, area, limits)
         };
         if let Err(why) = done {
             log::info!("no split: {why:?}");
         }
-        self.full = None;
+        self.win.full = None;
         let _ = self.pick(&front);
-        self.switch = None;
+        self.win.switch = None;
         self.sync_panes();
         vec![self.keys_to_front()]
     }
 
     /// The tab ids in the sidebar's order.
     fn tab_ids(&self) -> Vec<String> {
-        self.tabs.tabs().iter().map(|t| t.id.clone()).collect()
+        self.win.tabs.tabs().iter().map(|t| t.id.clone()).collect()
     }
 
     /// A tab opened, closed or moved while a tab was pressed (a page's `window.open`, a script's `window.close`, an
     /// extension's `tabs.create`): the carry's lanes and slot are in terms of the old list, so it is cancelled
     /// rather than dropping the tab one slot off (audit 2026-12-06, 46).
     pub(super) fn drag_stale(&self) -> bool {
-        self.drag.carry().is_some()
-            && (self.drag_ids.len() != self.tabs.len()
+        self.win.drag.carry().is_some()
+            && (self.win.drag_ids.len() != self.win.tabs.len()
                 || self
+                    .win
                     .tabs
                     .tabs()
                     .iter()
-                    .zip(&self.drag_ids)
+                    .zip(&self.win.drag_ids)
                     .any(|(t, id)| t.id != *id))
     }
 
     /// The id of the tab being carried along the rows, for their motion.
     pub fn carry_id(&self) -> Option<&str> {
-        self.drag
+        self.win
+            .drag
             .carry()
             .filter(|_| self.dragging())
             .map(|c| c.id.as_str())
@@ -377,6 +382,7 @@ impl Shell {
     pub fn dragging(&self) -> bool {
         self.dragging_any()
             && self
+                .win
                 .carried
                 .as_ref()
                 .is_none_or(|c| c.over == Over::Sidebar)
@@ -384,26 +390,26 @@ impl Shell {
 
     /// A tab is being carried, wherever the pointer is.
     pub fn dragging_any(&self) -> bool {
-        self.drag.carry().is_some_and(|c| c.live)
+        self.win.drag.carry().is_some_and(|c| c.live)
     }
 
     /// A row is held or a gap is: the window's carry timer runs while it is so.
     pub fn holding(&self) -> bool {
-        self.drag.carry().is_some() || self.gap_drag.is_some()
+        self.win.drag.carry().is_some() || self.win.gap_drag.is_some()
     }
 
     pub fn gap_held(&self) -> bool {
-        self.gap_drag.is_some()
+        self.win.gap_drag.is_some()
     }
 
     /// The live carry, for the preview and the chip.
     pub fn drag_shown(&self) -> Option<DragShown> {
-        let carry = self.drag.carry().filter(|c| c.live)?;
+        let carry = self.win.drag.carry().filter(|c| c.live)?;
         // The tabs changed under it: no preview of a drop that will not happen, though the pointer is still.
         if self.drag_stale() {
             return None;
         }
-        let c = self.carried.as_ref()?;
+        let c = self.win.carried.as_ref()?;
         let title = match self.app_page_of(&carry.id) {
             Some(page) => page.title().to_string(),
             None => self.pages.get(&carry.id).map_or(String::new(), tab_title),
@@ -430,7 +436,7 @@ impl Shell {
     /// A press on the gap `i` of the split shown (in [`SplitShown::gaps`]' order), the pointer at `(x, y)` (window
     /// client pixels).
     pub fn gap_press(&mut self, i: usize, x: i32, y: i32) {
-        self.gap_drag = None;
+        self.win.gap_drag = None;
         // An overlay over the page area takes the press itself.
         if self.overlay_open() {
             return;
@@ -445,7 +451,7 @@ impl Shell {
             SplitAxis::Row => (x, gap.rect.x),
             SplitAxis::Column => (y, gap.rect.y),
         };
-        self.gap_drag = Some(GapDrag {
+        self.win.gap_drag = Some(GapDrag {
             tab,
             path: gap.path,
             index: gap.index,
@@ -457,7 +463,7 @@ impl Shell {
 
     /// The held gap follows the pointer; the views follow it live.
     pub fn gap_to(&mut self, x: i32, y: i32) {
-        let Some(g) = &self.gap_drag else {
+        let Some(g) = &self.win.gap_drag else {
             return;
         };
         let at = match g.axis {
@@ -469,12 +475,12 @@ impl Shell {
 
     /// Puts the held gap's start at `to` (as near as the panes' smallest size allows).
     fn gap_move(&mut self, to: i32) {
-        let Some(g) = &self.gap_drag else {
+        let Some(g) = &self.win.gap_drag else {
             return;
         };
         let (tab, path, index, axis) = (g.tab.clone(), g.path.clone(), g.index, g.axis);
         if self.active() != Some(tab.as_str()) {
-            self.gap_drag = None;
+            self.win.gap_drag = None;
             return;
         }
         let Some(now) = self
@@ -490,6 +496,7 @@ impl Shell {
         };
         let (area, limits) = (self.split_area(), self.split_limits());
         if self
+            .win
             .tabs
             .split_resize(&tab, &path, index, to - start, area, limits)
         {
@@ -498,20 +505,20 @@ impl Shell {
     }
 
     pub fn gap_release(&mut self) {
-        self.gap_drag = None;
+        self.win.gap_drag = None;
     }
 
     /// Escape or a lost grab: the gap goes back to where it was taken.
     pub fn gap_cancel(&mut self) {
-        if let Some(from) = self.gap_drag.as_ref().map(|g| g.from) {
+        if let Some(from) = self.win.gap_drag.as_ref().map(|g| g.from) {
             self.gap_move(from);
         }
-        self.gap_drag = None;
+        self.win.gap_drag = None;
     }
 
     /// The double click on the gap `i`: its row or column gets equal sizes.
     pub fn gap_equalize(&mut self, i: usize) {
-        self.gap_drag = None;
+        self.win.gap_drag = None;
         let Some(tab) = self.active().map(str::to_string) else {
             return;
         };
@@ -519,14 +526,14 @@ impl Shell {
             return;
         };
         let (area, limits) = (self.split_area(), self.split_limits());
-        if self.tabs.split_equalize(&tab, &gap.path, area, limits) {
+        if self.win.tabs.split_equalize(&tab, &gap.path, area, limits) {
             self.sync_panes();
         }
     }
 
     /// Escape while a tab or a gap is held. The acts when it cancelled a drag.
     pub(super) fn escape_drag(&mut self) -> Option<Vec<UiAct>> {
-        if self.gap_drag.is_some() {
+        if self.win.gap_drag.is_some() {
             self.gap_cancel();
             return Some(Vec::new());
         }

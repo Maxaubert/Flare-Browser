@@ -207,6 +207,10 @@ struct View {
     region: Option<(i32, i32, i32)>,
     /// An overlay's own child window of the parent, once found ([`Host::own_window`]).
     window: Option<HWND>,
+    /// The app's window this view sits in (`move_view` changes it).
+    parent: HWND,
+    /// Moved while its controller was still being made: it is put in `parent` when it comes.
+    moved: bool,
     /// The parent's child windows just before the overlay's controller was asked for: its window is not one of them.
     before: Vec<HWND>,
 }
@@ -1094,11 +1098,12 @@ impl WebHost {
             return;
         }
         view.creating = true;
+        view.moved = false;
+        let parent = view.parent;
         // A view's own window is one of the parent's child windows that are not there yet (PR 17, an overlay's corners;
         // look plan P4, a page's).
         {
-            let before: Vec<HWND> = self
-                .child_window_handles()
+            let before: Vec<HWND> = Self::child_window_handles(parent)
                 .into_iter()
                 .map(|(h, _, _)| h)
                 .collect();
@@ -1128,7 +1133,7 @@ impl WebHost {
             },
         ));
         // SAFETY: `parent` is the app's own live window on this thread; the handler is a live COM object.
-        let r = unsafe { env.CreateCoreWebView2Controller(self.parent, &handler) };
+        let r = unsafe { env.CreateCoreWebView2Controller(parent, &handler) };
         if let Err(e) = r {
             let why = e.message();
             self.fail(slot, &why, false);
@@ -1166,6 +1171,12 @@ impl WebHost {
                     webview,
                 };
                 view.creating = false;
+                if std::mem::take(&mut view.moved) {
+                    // SAFETY: the controller is a live COM object; `parent` is one of the app's live windows.
+                    if let Err(e) = unsafe { live.controller.SetParentWindow(view.parent) } {
+                        log::warn!("a view could not be moved: {}", e.message());
+                    }
+                }
                 Self::go_live(
                     view,
                     live,
@@ -1648,14 +1659,14 @@ impl WebHost {
     }
 
     fn child_windows(&self) -> Vec<(String, PhysRect)> {
-        self.child_window_handles()
+        Self::child_window_handles(self.parent)
             .into_iter()
             .map(|(_, class, r)| (class, r))
             .collect()
     }
 
     /// The parent's own child windows (the views' windows): handle, class name and box in the parent's client pixels.
-    fn child_window_handles(&self) -> Vec<(HWND, String, PhysRect)> {
+    fn child_window_handles(parent: HWND) -> Vec<(HWND, String, PhysRect)> {
         struct Acc {
             parent: HWND,
             out: Vec<(HWND, String, PhysRect)>,
@@ -1698,13 +1709,13 @@ impl WebHost {
             BOOL(1)
         }
         let mut acc = Acc {
-            parent: self.parent,
+            parent,
             out: Vec::new(),
         };
         // SAFETY: `acc` outlives the call and the callback only runs inside it, on this thread.
         let _ = unsafe {
             EnumChildWindows(
-                Some(self.parent),
+                Some(parent),
                 Some(each),
                 LPARAM(std::ptr::addr_of_mut!(acc) as isize),
             )
@@ -1720,19 +1731,26 @@ impl WebHost {
     /// box may not be applied yet). A shown overlay with no such window is logged with the child windows, next to
     /// the app's "toolbar popup" lines, so a miss on the person's PC is seen.
     fn raise_overlays(&self) {
-        let shown: Vec<PhysRect> = self
-            .state
-            .views
-            .iter()
-            .filter(|(slot, v)| !slot.is_page() && v.visible && v.live.is_some())
-            .map(|(_, v)| v.bounds)
-            .collect();
-        if shown.is_empty() {
-            return;
+        // By the window they sit in: each window's overlays are raised among its own child windows.
+        let mut windows: Vec<(HWND, Vec<PhysRect>)> = Vec::new();
+        for (slot, v) in &self.state.views {
+            if slot.is_page() || !v.visible || v.live.is_none() {
+                continue;
+            }
+            match windows.iter_mut().find(|(w, _)| *w == v.parent) {
+                Some((_, shown)) => shown.push(v.bounds),
+                None => windows.push((v.parent, vec![v.bounds])),
+            }
         }
-        let children = self.child_window_handles();
+        for (parent, shown) in windows {
+            Self::raise_in(parent, &shown);
+        }
+    }
+
+    fn raise_in(parent: HWND, shown: &[PhysRect]) {
+        let children = Self::child_window_handles(parent);
         let boxes: Vec<PhysRect> = children.iter().map(|(_, _, r)| *r).collect();
-        let (picked, missed) = overlay_windows(&shown, &boxes);
+        let (picked, missed) = overlay_windows(shown, &boxes);
         if !missed.is_empty() {
             let list = children
                 .iter()
@@ -1784,8 +1802,7 @@ impl WebHost {
             .filter(|(s, _)| *s != slot)
             .filter_map(|(_, o)| o.window)
             .collect();
-        let fresh: Vec<(HWND, PhysRect)> = self
-            .child_window_handles()
+        let fresh: Vec<(HWND, PhysRect)> = Self::child_window_handles(v.parent)
             .into_iter()
             .filter(|(h, _, _)| !v.before.contains(h) && !taken.contains(h))
             .map(|(h, _, r)| (h, r))
@@ -1894,6 +1911,8 @@ impl WebHost {
                 },
                 region: None,
                 window: None,
+                parent: self.parent,
+                moved: false,
                 before: Vec::new(),
             },
         );
@@ -2483,6 +2502,40 @@ impl WebBackend for WebHost {
                 let _ = unsafe { l.controller.NotifyParentWindowPositionChanged() };
             }
         }
+    }
+
+    fn move_view(&mut self, slot: &Slot, parent: isize) {
+        let parent = HWND(parent as *mut std::ffi::c_void);
+        let Some(v) = self.state.views.get_mut(slot) else {
+            return;
+        };
+        if v.parent == parent {
+            return;
+        }
+        let Some(live) = v.live.clone() else {
+            v.parent = parent;
+            v.moved = v.creating;
+            if v.creating {
+                v.before = Self::child_window_handles(parent)
+                    .into_iter()
+                    .map(|(h, _, _)| h)
+                    .collect();
+            }
+            return;
+        };
+        // A window not found yet is told apart from the new parent's children as they are before the move.
+        if v.window.is_none() {
+            v.before = Self::child_window_handles(parent)
+                .into_iter()
+                .map(|(h, _, _)| h)
+                .collect();
+        }
+        // SAFETY: `controller` is a live COM object; `parent` is one of the app's live windows.
+        match unsafe { live.controller.SetParentWindow(parent) } {
+            Ok(()) => v.parent = parent,
+            Err(e) => log::warn!("a view could not be moved: {}", e.message()),
+        }
+        self.raise_overlays();
     }
 
     fn set_view_visible(&mut self, slot: &Slot, visible: bool) {

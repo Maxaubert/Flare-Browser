@@ -33,7 +33,7 @@ impl Ctl {
 
     /// Restore: the saved tabs come back, as at a normal start.
     pub(crate) fn crash_restore(&mut self) {
-        let (Some(ask), Some(app)) = (self.crash.take(), self.app.upgrade()) else {
+        let (Some(ask), Some(app)) = (self.crash.take(), self.win.app.upgrade()) else {
             return;
         };
         let rect = crate::page_rect(&app);

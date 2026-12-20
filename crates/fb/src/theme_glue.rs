@@ -328,7 +328,7 @@ impl Ctl {
         self.theme
             .save_timer
             .start(slint::TimerMode::SingleShot, SAVE_AFTER, || {
-                crate::with_ctl(|c| {
+                crate::with_app(|c| {
                     let file = c.theme.settings_file.clone();
                     let v = f64::from(c.theme.custom.strength);
                     settings_writer::later(
@@ -354,7 +354,7 @@ impl Ctl {
         }
         self.theme.custom.material = m;
         if (was == Material::Mica) != (m == Material::Mica)
-            && let Some(h) = self.app.upgrade().and_then(|a| crate::hwnd_of(&a))
+            && let Some(h) = self.win.app.upgrade().and_then(|a| crate::hwnd_of(&a))
         {
             fb_win::dwm::set_mica(h, m == Material::Mica);
         }
@@ -452,6 +452,7 @@ impl Ctl {
         let l = self.theme.look();
         // Windows' "Animation effects" off: the colours jump.
         let jump = self
+            .win
             .app
             .upgrade()
             .is_none_or(|a| a.global::<crate::Motion>().get_reduce());

@@ -54,13 +54,13 @@ impl Shell {
         // Another chord from the centered bar or the quick message bar closes it at once (no fade: the chord's own
         // result shows), and the page takes the keys unless the chord gives them to something else. A bar's own key
         // gives it the keys again.
-        let own = (chord == Chord::Address && self.omni != Omni::Closed)
-            || (chord == Chord::QuickMessage && self.quick != Omni::Closed);
-        if own || (self.omni == Omni::Closed && self.quick == Omni::Closed) {
+        let own = (chord == Chord::Address && self.win.omni != Omni::Closed)
+            || (chord == Chord::QuickMessage && self.win.quick != Omni::Closed);
+        if own || (self.win.omni == Omni::Closed && self.win.quick == Omni::Closed) {
             return self.on_chord(chord);
         }
-        self.omni = Omni::Closed;
-        self.quick = Omni::Closed;
+        self.win.omni = Omni::Closed;
+        self.win.quick = Omni::Closed;
         self.lib.end_suggest();
         let mut acts = self.on_chord(chord);
         self.follow_overlay(Instant::now());
@@ -100,25 +100,26 @@ impl Shell {
             Chord::QuickMessage => return self.open_quick(),
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
-                if !self.find.open || self.find.query.is_empty() {
+                if !self.win.find.open || self.win.find.query.is_empty() {
                     return self.open_find();
                 }
                 self.find_step(chord == Chord::FindNext);
             }
             Chord::NextTab | Chord::PrevTab => {
                 let dir = if chord == Chord::NextTab { 1 } else { -1 };
-                if self.tabs.step(dir) {
+                if self.win.tabs.step(dir) {
                     return self.fronted_by_key(before.as_deref());
                 }
             }
             Chord::NextInOrder | Chord::PrevInOrder => {
                 let dir = if chord == Chord::NextInOrder { 1 } else { -1 };
-                if self.tabs.step_in_order(dir) {
+                if self.win.tabs.step_in_order(dir) {
                     return self.fronted_by_key(before.as_deref());
                 }
             }
             Chord::Jump(n) => {
-                let changed = self.tabs.jump(usize::from(n)) && self.active() != before.as_deref();
+                let changed =
+                    self.win.tabs.jump(usize::from(n)) && self.active() != before.as_deref();
                 if changed {
                     return self.fronted_by_key(before.as_deref());
                 }
@@ -139,6 +140,6 @@ impl Shell {
 
     /// Ctrl was let go: a Ctrl+Tab walk ends where it landed.
     pub fn ctrl_released(&mut self) {
-        self.tabs.commit_walk();
+        self.win.tabs.commit_walk();
     }
 }
