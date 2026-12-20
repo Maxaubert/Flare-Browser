@@ -1,6 +1,8 @@
-//! `tab-spam` (by name only: about 90 s, and it catches a deadlock that came in about 2 runs of 5): tabs opened and closed fast, as a person mashing Ctrl+T and Ctrl+W, on the real engine with the web new
+//! `tab-spam` (by name only: about 2 minutes; without the switch `no-threaded-animation` it failed 7 of 11 runs): tabs opened and closed fast, as a person mashing Ctrl+T and Ctrl+W, on the real engine with the web new
 //! tab page and the tab switch effect on (`--e2e-motion`). After each burst the front tab must have one shown view over
 //! the page area, no cover or effect window may be left, and the page area's pixels must not be flat.
+//! The last steps do the same with a bar or an app page over the page, with reopened tabs and with a split view.
+//! The old code, for a comparison: `FB_SPAM_FLAGS="--engine-switch-off no-threaded-animation"`.
 //!
 //! `FB_PERF_PROFILE` copies a profile's look and new tab settings (read only), `FB_E2E_SHOT_DIR` saves the pictures,
 //! `FB_PERF_OUT` keeps the log.
@@ -227,6 +229,38 @@ fn replay(run: &mut Run, wrong: &mut Vec<String>) -> Result<(), String> {
         }
         at(run, &format!("bursts {round}"));
     }
+    // Closed and opened while a bar lies over the page (a still under it) or a page of the app's own is in front.
+    for over in ["ctrl+l", "ctrl+f", "ctrl+h", "ctrl+j", "ctrl+,"] {
+        for wait in [0, 250] {
+            press(run, over, wait)?;
+            press(run, "ctrl+w", wait)?;
+            press(run, "ctrl+t", 60)?;
+            press(run, over, wait)?;
+            press(run, "ctrl+t", 60)?;
+        }
+    }
+    press(run, "esc", 100)?;
+    press(run, "ctrl+t", 600)?;
+    at(run, "overlays");
+    for _ in 0..4 {
+        press(run, "ctrl+w", 0)?;
+        press(run, "ctrl+shift+t", 40)?;
+    }
+    press(run, "ctrl+t", 600)?;
+    at(run, "reopened");
+    // A tab of a split closed while the other stays, then down to no split.
+    for _ in 0..2 {
+        press(run, "ctrl+t", 600)?;
+        run.cmd(json!({"do": "menu", "index": 0}))?;
+        run.cmd(json!({"do": "menu-pick", "item": crate::split::SPLIT}))?;
+        press(run, "ctrl+w", 20)?;
+        press(run, "ctrl+t", 20)?;
+        for _ in 0..12 {
+            press(run, "ctrl+w", 0)?;
+        }
+        press(run, "ctrl+t", 90)?;
+    }
+    at(run, "split closed");
     for i in 0..3 {
         press(run, "ctrl+t", 1500)?;
         at(run, &format!("slow open {i}"));
