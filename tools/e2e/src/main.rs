@@ -33,6 +33,7 @@ mod session;
 mod settings_cog;
 mod shots;
 mod sleep;
+mod split;
 mod store;
 mod tabs;
 mod term;
@@ -213,6 +214,13 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tabs-drag-pin", tabs::drag_pin, Needs::Nothing),
     ("tabs-sidebar-slide", tabs::sidebar_slide, Needs::Nothing),
     ("toolbar-right", tabs::toolbar_right, Needs::Nothing),
+    ("split-open", split::open, Needs::Nothing),
+    ("split-focus", split::focus, Needs::Nothing),
+    ("split-menu", split::menu_rows, Needs::Nothing),
+    ("split-close", split::close, Needs::Nothing),
+    ("split-restore", split::restore, Needs::Nothing),
+    ("split-sleep", split::sleep, Needs::Nothing),
+    ("split-pages", split::pages, Needs::Nothing),
     ("session-restore", session::restore, Needs::Nothing),
     ("session-cookie", session::cookie, Needs::Nothing),
     ("session-kill", session::kill, Needs::Nothing),

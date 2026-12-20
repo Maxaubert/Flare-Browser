@@ -91,6 +91,8 @@ impl Shell {
             .get(now)
             .is_some_and(|p| (p.ready || woke || self.ntp_waiting(now)) && p.failed.is_none());
         if quiet
+            && self.tabs.split_of(b).is_none()
+            && self.tabs.split_of(now).is_none()
             && b != now
             && self.has_view(b)
             && self.has_view(now)

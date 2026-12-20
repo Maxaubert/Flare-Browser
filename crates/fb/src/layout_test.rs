@@ -54,6 +54,8 @@ pub(crate) fn window(
         loading: false,
         sleep: 0,
         keep_awake: false,
+        group: 0,
+        group_front: false,
         offset: 0.0,
         page: 0,
         tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
@@ -1810,6 +1812,8 @@ fn m1_rows(active: usize, pinned: usize, offsets: &[f32]) -> slint::ModelRc<crat
             loading: false,
             sleep: 0,
             keep_awake: false,
+            group: 0,
+            group_front: false,
             offset: offsets.get(i).copied().unwrap_or(0.0),
             page: 0,
             tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
@@ -2059,6 +2063,8 @@ fn m1_glide_pictures() {
                     loading: false,
                     sleep: 0,
                     keep_awake: false,
+                    group: 0,
+                    group_front: false,
                     offset: if i >= 3 { off } else { 0.0 },
                     page: 0,
                     tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
@@ -2106,6 +2112,8 @@ fn m1_glide_pictures() {
                         loading: false,
                         sleep: 0,
                         keep_awake: false,
+                        group: 0,
+                        group_front: false,
                         offset: if i >= 4 { off } else { 0.0 },
                         page: 0,
                         tint: slint::Color::from_rgb_u8(0x2f, 0x7b, 0xf5),
@@ -2229,6 +2237,8 @@ fn t1_rows(
                 loading: false,
                 sleep: 0,
                 keep_awake: false,
+                group: 0,
+                group_front: false,
                 offset: 0.0,
                 page: 0,
                 tint: if on {
@@ -2573,5 +2583,40 @@ fn the_dock_style_pickers_send_all_five_styles() {
             got.dedup();
             assert_eq!(got, [0, 1, 2, 3, 4], "setup {setup} at {w}x{h}");
         }
+    }
+}
+
+/// Split view (3A and 4A): the ring is drawn in the accent around the focused pane's box, on each window look, and
+/// a light ground takes the darker accent ink.
+#[test]
+fn the_focused_panes_ring_draws_in_the_line_colour() {
+    let app = window(0, 1200, 800, false, 0, true);
+    let box_of = |x, w| crate::PaneBox { x, y: 3, w, h: 600 };
+    app.set_panes_on(true);
+    app.set_pane_grounds(slint::ModelRc::new(slint::VecModel::from(vec![
+        box_of(3, 400),
+        box_of(411, 400),
+    ])));
+    app.set_pane_ring(box_of(411, 400));
+    let theme = app.global::<crate::Theme>();
+    for light in [false, true] {
+        theme.set_light(light);
+        settle();
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        let want = if light {
+            theme.get_accent_ink()
+        } else {
+            theme.get_accent()
+        };
+
+        // The ring is 3 logical px out from the box and 2 thick: its left edge, half way down.
+        let x = (app.get_page_x() + 411 - 2) as usize;
+        let y = (app.get_page_y() + 300) as usize;
+        let at = shot.as_slice()[y * shot.width() as usize + x];
+        assert_eq!(
+            (at.r, at.g, at.b),
+            (want.red(), want.green(), want.blue()),
+            "light {light}"
+        );
     }
 }

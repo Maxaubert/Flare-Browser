@@ -102,6 +102,13 @@ pub(crate) fn wire_winit_events(app: &AppWindow, placed: Option<WindowState>, e2
                     // then it does what it does there (a right click on another item opens that item's menu).
                     with_ctl(Ctl::dl_popup_press_outside);
                     with_ctl(Ctl::close_menus);
+                    if let WindowEvent::MouseInput {
+                        button: slint::winit_030::winit::event::MouseButton::Left,
+                        ..
+                    } = ev
+                    {
+                        with_ctl(Ctl::pane_press);
+                    }
                 }
             }
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {

@@ -2210,6 +2210,12 @@ Acceptance checks:
   close, the pages' own closes, an address; `settings-cog` opens, keeps and closes the settings tab; the scenarios that
   opened the pages as overlays wait for a live page tab now.
 
+## Split view and new windows
+
+Spec and plan: `research/flare-browser/2026-12-18-tab-drag-spec-plan.md` (outside the repo). Step 1 (`feat/split-view`,
+split view from the tab menu) is built; 2 (drag to split, resize), 3 (window state), 4 (new windows) and 5 (polish)
+follow.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is

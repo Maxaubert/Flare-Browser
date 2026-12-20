@@ -9,6 +9,7 @@
 //! covers the page area with the blurred pixels and draws the same pixels as its still, so the cover's going changes
 //! nothing on the screen.
 
+use crate::split_glue::StillSrc;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -134,11 +135,11 @@ impl Ctl {
     }
 
     /// Starts the blur of the still `generation` unless it is made or running.
-    pub(crate) fn start_blur(&mut self, generation: u64, png: &[u8]) {
+    pub(crate) fn start_blur(&mut self, generation: u64, src: StillSrc) {
         if self.backdrop.blurred(generation).is_some() || self.backdrop.waiting(generation) {
             return;
         }
-        let started = crate::still_blur::spawn(generation, png.to_vec(), |g, img| {
+        let started = crate::still_blur::spawn(generation, src, |g, img| {
             // Still on the blur's thread: the cover's pixels are made here too.
             let ready = img.and_then(Ready::of);
             // Back on the UI thread; a still that went since is dropped there.
@@ -171,11 +172,11 @@ impl Ctl {
     }
 
     /// Starts the decode of the sharp still `generation` on a thread of its own, unless one runs.
-    pub(crate) fn start_decode(&mut self, generation: u64, png: &[u8]) {
+    pub(crate) fn start_decode(&mut self, generation: u64, src: StillSrc) {
         if self.backdrop.decoding(generation) {
             return;
         }
-        let started = still_cover::spawn_decode(generation, png.to_vec(), |g, ready| {
+        let started = still_cover::spawn_decode(generation, src, |g, ready| {
             let posted = slint::invoke_from_event_loop(move || {
                 with_ctl(move |c| c.still_decoded(g, ready));
             });

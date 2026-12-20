@@ -229,8 +229,12 @@ impl Shell {
     /// The tab `id` shows the new tab page: it is in front, a web tab at the blank page, not held for the start's
     /// extensions and not opened by a page. Its view stays hidden; the Slint page is drawn instead.
     pub(super) fn newtab_covers(&self, id: &str) -> bool {
+        self.active() == Some(id) && self.blank_fallback(id)
+    }
+
+    /// The tab `id` is a blank one the built-in new tab page would stand in for, in front or not.
+    fn blank_fallback(&self, id: &str) -> bool {
         !self.web_ntp_on()
-            && self.active() == Some(id)
             && self.app_page_of(id).is_none()
             && self
                 .pages
@@ -283,7 +287,13 @@ impl Shell {
             self.set_newtab_hidden(id);
             return false;
         }
-        on
+        on && !self.blank_pane(id)
+    }
+
+    /// A blank pane of a split that is not the focused one: its view stays hidden and the plain ground shows (the
+    /// window has one built-in new tab page, drawn by the focused pane).
+    pub(super) fn blank_pane(&self, id: &str) -> bool {
+        self.active() != Some(id) && self.blank_fallback(id) && self.is_visible(id)
     }
 
     /// Keeps the front blank tab's view hidden under the new tab page, and gives the view back (through the reveal,
@@ -298,8 +308,7 @@ impl Shell {
             Some(a) => {
                 if self.newtab_hidden.as_deref() != Some(a.as_str()) {
                     if self.has_view(&a) {
-                        self.web.set_visible(&a, false);
-                        self.log_shown(&a, false);
+                        self.set_shown(&a, false);
                     }
                     self.set_newtab_hidden(&a);
                     return true;
