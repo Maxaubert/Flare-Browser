@@ -463,7 +463,6 @@ impl Ctl {
             "text": app.get_draft().to_string(),
             "selection": [app.get_draft_anchor(), app.get_draft_cursor()],
             "offered": self.win.shown.fill,
-            "probe": self.shell.library().autofill_probe(),
             "offered_gen": self.win.shown.fill_gen,
             "applied_gen": app.get_fill_gen(),
         });

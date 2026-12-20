@@ -860,19 +860,6 @@ impl Library {
             .map(|full| (typed.clone(), full))
     }
 
-    /// The e2e's view of why a fill is or is not offered.
-    pub fn autofill_probe(&self) -> String {
-        format!(
-            "suggesting {} recent {:?} grew {} selected {:?} text {:?} answer {}",
-            self.suggesting(),
-            self.suggest.recent,
-            self.suggest.grew,
-            self.suggest.selected,
-            self.suggest.text,
-            self.suggest.answer.len()
-        )
-    }
-
     /// The records' rows (after the open tabs' rows).
     pub fn suggestions(&self) -> &[Suggestion] {
         if self.suggesting() {
