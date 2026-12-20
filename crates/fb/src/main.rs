@@ -2739,7 +2739,7 @@ impl Ctl {
                         self.ntp.note_icon(&host, &png);
                         self.icon_store.put(&host, &png);
                         // The copy in memory follows the file, at most as many sites.
-                        if png.len() <= fb_store::icons::MAX_ICON && !host.is_empty() {
+                        if fb_store::icons::valid(&host, &png) {
                             if self.saved_icons.len() >= fb_store::icons::MAX_SITES
                                 && !self.saved_icons.contains_key(&host)
                                 && let Some(other) = self.saved_icons.keys().next().cloned()

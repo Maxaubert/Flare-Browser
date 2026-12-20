@@ -1756,6 +1756,9 @@ impl Shell {
             }
             // A pinned tab leaves its split.
             self.sync_panes();
+            if !pinned {
+                self.forget_unkept_icons();
+            }
         }
     }
 
@@ -1978,8 +1981,9 @@ impl Shell {
         if self.app_page_of(id).is_some() {
             return None;
         }
-        let page = self.pages.get(id)?;
-        from_records(&self.saved_url(id, page))
+        let url = self.saved_url(id, self.pages.get(id)?);
+        // Not `from_records`: this runs for every row on every view, and a blank tab is nothing to warn about.
+        recordable(&url).then_some(url)
     }
 
     /// A second tab at `id`'s address, right after it, in front (the tab menu). A muted tab's copy is muted too.

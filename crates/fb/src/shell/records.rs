@@ -94,7 +94,16 @@ impl Shell {
 
     /// The new tab page's Remove: the site's bookmarks go with its tile (`Library::remove_site_bookmarks`).
     pub fn remove_site_bookmarks(&mut self, url: &str) -> bool {
-        self.lib.remove_site_bookmarks(url)
+        let gone = self.lib.remove_site_bookmarks(url);
+        if gone {
+            self.forget_unkept_icons();
+        }
+        gone
+    }
+
+    /// A site stopped being bookmarked, pinned or added: its saved icon goes too, unless the history holds it.
+    pub fn forget_unkept_icons(&mut self) {
+        self.lib.ask_remaining();
     }
 
     /// The address the star is for: the page in front's, when it is an `http` or `https` page.
@@ -113,7 +122,11 @@ impl Shell {
     pub fn toggle_star(&mut self) -> Option<bool> {
         let url = self.star_url()?;
         let title = self.page().title.clone();
-        self.lib.toggle_star(&url, &title)
+        let starred = self.lib.toggle_star(&url, &title);
+        if starred == Some(false) {
+            self.forget_unkept_icons();
+        }
+        starred
     }
 
     /// Ctrl+H: the history tab opens, or comes to the front (Max, 2026-12-12).
@@ -275,7 +288,12 @@ impl Shell {
                 self.win.focus_when_ready = Some(tab);
                 vec![UiAct::FocusPage]
             }
-            Ok(_) => Vec::new(),
+            Ok(_) => {
+                if act == BookmarkAct::Remove {
+                    self.forget_unkept_icons();
+                }
+                Vec::new()
+            }
             Err(e) => {
                 log::info!("the bookmark menu: {e}");
                 Vec::new()

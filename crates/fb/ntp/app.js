@@ -280,6 +280,7 @@
   }
   function renderTiles() {
     if (drag && drag.started) { drag.stale = true; return; } /* never under the hand: it is drawn after the drop */
+    if (renaming) { renaming.stale = true; return; } /* nor under a name being typed */
     $('tilesNote').textContent = S.note || '';
     /* The app sends the tiles back after a drop: the same row is left alone, so the drop's motion is not cut short. */
     var drawn = Array.prototype.map.call(tilesEl.children, function (c) { return c.classList.contains('add') ? '+' : c.dataset.sig; });

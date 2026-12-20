@@ -25,6 +25,8 @@ use crate::{Ctl, Motion, newtab_prefs, page_look, settings_writer, with_app};
 
 /// Messages a tab may send in a second (a slider sends a few, the page waits a moment between saves).
 const RATE: u32 = 60;
+/// Tile menu rows that open a tab or a window or write the clipboard, in a second: a person's clicks, no more.
+const ACT_RATE: u32 = 4;
 /// The largest favicon kept for a tile, in bytes, and how many sites.
 const ICON_MAX: usize = fb_store::icons::MAX_ICON;
 const ICONS_MAX: usize = 512;
@@ -36,6 +38,7 @@ pub struct NtpGlue {
     profile: PathBuf,
     e2e: bool,
     limiters: HashMap<String, Limiter>,
+    acts: Limiter,
     /// Favicons as PNG data addresses, by site.
     icons: HashMap<String, String>,
     /// The tiles as last pushed: the records', the icons' and the choices' counts of changes.
@@ -94,6 +97,7 @@ impl NtpGlue {
             profile: profile.to_path_buf(),
             e2e,
             limiters: HashMap::new(),
+            acts: Limiter::new(ACT_RATE, Duration::from_secs(1)),
             icons: HashMap::new(),
             tiles_key: None,
             picking: false,
@@ -448,6 +452,16 @@ impl Ctl {
                 return;
             }
         };
+        let acts = matches!(
+            req,
+            Req::SetPref(Pref::TileOp(
+                TileOp::OpenTab { .. } | TileOp::OpenWindow { .. } | TileOp::CopyLink { .. }
+            ))
+        );
+        if acts && !self.ntp.acts.allow(now) {
+            log::warn!("the new tab page asks to open or copy too fast: refused");
+            return;
+        }
         match req {
             Req::GetState => {
                 let mut st = self.ntp_state();
@@ -583,6 +597,9 @@ impl Ctl {
                 TileOp::Hide { url, kind } => {
                     if self.win.newtab.prefs.remove_tile(&url, kind) {
                         self.newtab_save();
+                        if kind == 1 {
+                            self.shell.forget_unkept_icons();
+                        }
                     }
                 }
                 TileOp::Remove { url, kind } => {
@@ -591,6 +608,9 @@ impl Ctl {
                         self.shell.remove_site_bookmarks(&url);
                         if self.win.newtab.prefs.remove_tile(&url, kind) {
                             self.newtab_save();
+                            if kind == 1 {
+                                self.shell.forget_unkept_icons();
+                            }
                         }
                     } else {
                         ok = false;

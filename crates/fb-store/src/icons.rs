@@ -39,7 +39,8 @@ pub struct Icon {
     pub png: Vec<u8>,
 }
 
-fn valid(host: &str, png: &[u8]) -> bool {
+/// May this be kept: a plain host, and a PNG of at most [`MAX_ICON`].
+pub fn valid(host: &str, png: &[u8]) -> bool {
     !host.is_empty()
         && host.len() <= MAX_HOST
         && !host.chars().any(|c| c.is_control() || c.is_whitespace())

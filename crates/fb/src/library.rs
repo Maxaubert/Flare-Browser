@@ -653,7 +653,7 @@ impl Library {
 
     /// Asks which sites the history still holds (after a delete, in order behind it), so the saved icons of the
     /// others can go.
-    fn ask_remaining(&mut self) {
+    pub fn ask_remaining(&mut self) {
         let token = self.ask(Read::Visited {
             limit: REMAINING_ASK,
         });

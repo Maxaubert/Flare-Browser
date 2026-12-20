@@ -982,3 +982,19 @@ fn a_delete_from_the_history_asks_which_sites_are_left() {
         assert!(s.take_remaining().is_none());
     }
 }
+
+#[test]
+fn unpinning_asks_which_saved_icons_may_go() {
+    let (mut s, _fake, seen) = three();
+    s.toggle_pin("t1");
+    drain(&mut s, &seen);
+    s.take_store_ops();
+    s.toggle_pin("t1");
+    assert!(s.take_store_ops().iter().any(|op| matches!(
+        op,
+        StoreOp::Read {
+            read: fb_store::Read::Visited { .. },
+            ..
+        }
+    )));
+}
