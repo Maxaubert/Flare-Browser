@@ -58,3 +58,15 @@ Real engine, hidden window, the person's settings and extension. Two causes of s
 - The new tab page's host ended in `.invalid`. Each load waited about 2 s for the name lookup.
 - The small tab pictures (Ctrl+Tab, tab slide) were full-size PNGs. One took about 1 s on a page with a moving
   background, and calls into the engine (closing a tab) waited behind it. They are JPEG now.
+
+## "An engine process failed or hangs: browser" (2026-12-20)
+
+On the PC this was measured on, the cause is RivaTuner Statistics Server (RTSS, also installed with MSI
+Afterburner), not the app. RTSS puts `RTSSHooks64.dll` into every process that makes a window. The WebView2 browser
+process then sometimes ends with 0xC0000005 inside `RTSSHooks64!ValidateRuntimes`, a few seconds after its start.
+
+- Engine crash dumps: `<profile>\WebView2\EBWebView\Crashpad\reports`. Five dumps (three from the test below, two
+  from 12 and 14 December, before the new tab page was a web page) all fail in that function.
+- Same code with only the new tab host changed, 209 engine starts each, runtime 159.0.4402.72: `.localhost` 1
+  crash, `.invalid` 2 crashes. The host is not the cause.
+- A way round it, not tested: in RTSS, add `msedgewebview2.exe` with the application detection level "None".
