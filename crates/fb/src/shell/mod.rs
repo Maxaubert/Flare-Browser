@@ -617,6 +617,9 @@ pub struct RecordsView {
     /// whole list: the open tabs' rows, then these).
     pub suggestions: Vec<fb_store::Suggestion>,
     pub suggest_selected: Option<usize>,
+    /// Inline autofill: the text typed and the text the field should hold (the typed text and the rest of an
+    /// address, selected), for the toolbar field and the centered bar alike.
+    pub autofill: Option<(String, String)>,
     /// The text the rows answer ("" for the empty field's recent list): the rows mark where it matches (pick 7.2B).
     pub query: String,
     /// The open tabs that match the text in the centered bar ("Switch to tab"), first in its list (PR 13).
@@ -1525,6 +1528,7 @@ impl Shell {
                 Vec::new()
             },
             suggest_selected: self.lib.selected().filter(|_| here),
+            autofill: self.lib.autofill().filter(|_| here),
             query: if here {
                 self.lib.suggest_text().to_string()
             } else {

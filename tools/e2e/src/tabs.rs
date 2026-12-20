@@ -117,6 +117,23 @@ pub(crate) fn start(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
     Ok(run)
 }
 
+/// As [`start`], with `settings` written to the profile's `settings.json` first.
+pub(crate) fn start_with_settings(
+    ctx: &Ctx,
+    path: &str,
+    title: &str,
+    settings: Value,
+) -> Result<Run, String> {
+    let mut run = Run::start_in(ctx, &format!("{}{path}", ctx.base), |p| {
+        std::fs::write(p.join("settings.json"), settings.to_string())
+    })?;
+    let s = run.wait_for(&format!("the page {title}"), Duration::from_secs(45), |s| {
+        front_title(s, title)
+    })?;
+    check_park(&s)?;
+    Ok(run)
+}
+
 /// `settings.json` for the scenarios that look at the toolbar's own buttons (2026-12-17): the foot dock holds the tools
 /// the toolbar did not have, and not Downloads and Terminal, so the toolbar has them as it did before the dock was
 /// settable. (By default the dock holds Downloads and Terminal and the toolbar has neither: `foot-dock-edit`.)

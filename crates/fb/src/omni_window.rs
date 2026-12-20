@@ -768,6 +768,17 @@ impl Ctl {
 
     /// Gives the window the list the shell shows now, when it changed.
     fn sync_omni_rows(&mut self) {
+        // The same inline autofill as the toolbar's field (one rule, `Library::autofill`).
+        if let (Some(w), Some((typed, full))) =
+            (self.win.owin.window.as_ref(), self.win.shown.fill.as_ref())
+            && w.get_fill_gen() != self.win.shown.fill_gen
+        {
+            w.set_fill_typed(typed.as_str().into());
+            w.set_fill_text(full.as_str().into());
+            w.set_fill_from(i32::try_from(typed.len()).unwrap_or(0));
+            w.set_fill_to(i32::try_from(full.len()).unwrap_or(0));
+            w.set_fill_gen(self.win.shown.fill_gen);
+        }
         let rows = self.win.shown.suggestions.clone();
         if rows == self.win.owin.rows {
             return;
@@ -810,6 +821,7 @@ impl Ctl {
             "t": self.win.owin.t,
             "focused": self.win.owin.focused(),
             "text": self.win.owin.text(),
+            "selection": w.map(|w| [w.get_sel_anchor(), w.get_sel_cursor()]),
             "at": self.win.owin.at,
             "size": [self.win.owin.size.0, self.win.owin.size.1],
             "rows_y": w.map(OmniWindow::get_rows_y),

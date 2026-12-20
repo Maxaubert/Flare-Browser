@@ -18,6 +18,7 @@ mod act_job;
 mod act_web;
 mod ambient;
 mod args;
+mod autofill;
 mod backdrop_glue;
 mod backdrop_prefs;
 mod card_body;
@@ -646,6 +647,9 @@ pub struct SlideSteps {
 #[derive(Default)]
 struct Shown {
     suggestions: Vec<SuggestRow>,
+    /// The inline autofill offered to the fields (typed text, text to hold) and how often one was offered.
+    fill: Option<(String, String)>,
+    fill_gen: i32,
     history_open: bool,
     menu: Vec<slint::SharedString>,
     /// What the rows were made from: the records' key and, while the history page is open, the local day (its day
@@ -1710,6 +1714,17 @@ impl Ctl {
                 suggestions.clone(),
             )));
             self.win.shown.suggestions = suggestions;
+        }
+        if v.autofill != self.win.shown.fill {
+            if let Some((typed, full)) = &v.autofill {
+                self.win.shown.fill_gen = self.win.shown.fill_gen.wrapping_add(1);
+                app.set_fill_typed(typed.as_str().into());
+                app.set_fill_text(full.as_str().into());
+                app.set_fill_from(i32::try_from(typed.len()).unwrap_or(0));
+                app.set_fill_to(i32::try_from(full.len()).unwrap_or(0));
+                app.set_fill_gen(self.win.shown.fill_gen);
+            }
+            self.win.shown.fill = v.autofill.clone();
         }
         let open = v.history.is_some();
         if open != self.win.shown.history_open {

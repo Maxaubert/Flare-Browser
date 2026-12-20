@@ -226,6 +226,12 @@ export component AppWindow inherits Window {
     in property <bool> starred;
     // The address bar's suggestions (empty: the list is closed).
     in property <[SuggestRow]> suggestions;
+    // Inline autofill for the address field (see `WebBar`).
+    in property <string> fill-typed;
+    in property <string> fill-text;
+    in property <int> fill-from;
+    in property <int> fill-to;
+    in property <int> fill-gen;
     // The centered address bar (Ctrl+L, PR 13): open (false while it fades out), and for the e2e its field, whether
     // it is drawn, how far its entrance has come and its box (logical, window coordinates).
     in property <bool> omni-open;
@@ -795,6 +801,8 @@ export component AppWindow inherits Window {
     out property <length> suggest-x: max(4px, min(bar.field-x, root.width - root.suggest-w - 4px));
     out property <length> suggest-y: Theme.bar-height - 2px;
     out property <string> draft: bar.draft;
+    out property <int> draft-anchor: bar.sel-anchor;
+    out property <int> draft-cursor: bar.sel-cursor;
     out property <bool> find-focused: find-row.input-has-focus;
     out property <bool> downloads-focused: downloads.list-has-focus;
     out property <bool> shield-focused: shield.page-has-focus;
@@ -1488,6 +1496,11 @@ export component AppWindow inherits Window {
                 security: root.security;
                 can-star: root.can-star;
                 starred: root.starred;
+                fill-typed: root.fill-typed;
+                fill-text: root.fill-text;
+                fill-from: root.fill-from;
+                fill-to: root.fill-to;
+                fill-gen: root.fill-gen;
                 typed(t) => { root.typed(t); }
                 suggest-move(d) => { root.suggest-move(d); }
                 blurred => { root.address-blurred(); }

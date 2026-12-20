@@ -214,6 +214,8 @@ export component OmniBar inherits Rectangle {
     in property <length> dim-w;
     in property <length> dim-h;
     out property <bool> input-has-focus: input.has-focus;
+    out property <int> sel-anchor: input.anchor-position-byte-offset;
+    out property <int> sel-cursor: input.cursor-position-byte-offset;
     // The bar's box in the window, its first row's top and how far its entrance has come (1: fully shown), for the
     // e2e.
     out property <length> box-x: panel.absolute-position.x;
@@ -225,6 +227,20 @@ export component OmniBar inherits Rectangle {
     out property <length> head-h: OmniLook.head-h;
     // What it draws over the page behind it: 0 off, 1 dim (the default), 2 blur, 3 both (`backdrop_prefs.rs`).
     in property <int> backdrop: 1;
+    // Inline autofill (shared with the centered bar): the app offers `fill-text` for the text `fill-typed` (the rest
+    // of an address after it, selected from byte `fill-from` to `fill-to`) and counts `fill-gen` up. It only goes in
+    // while the field still holds exactly what was typed, so a key typed meanwhile is never overwritten.
+    in property <string> fill-typed;
+    in property <string> fill-text;
+    in property <int> fill-from;
+    in property <int> fill-to;
+    in property <int> fill-gen;
+    changed fill-gen => {
+        if (root.open && input.has-focus && root.fill-text != "" && input.text == root.fill-typed) {
+            root.text = root.fill-text;
+            input.set-selection-offsets(root.fill-from, root.fill-to);
+        }
+    }
     callback submit(string);
     callback escape();
     // A click outside the bar.
@@ -522,8 +538,15 @@ export component OmniWindow inherits Window {
     in property <bool> open;
     in property <[SuggestRow]> rows;
     in property <length> room;
+    in property <string> fill-typed;
+    in property <string> fill-text;
+    in property <int> fill-from;
+    in property <int> fill-to;
+    in property <int> fill-gen;
     in-out property <string> text <=> bar.text;
     out property <bool> focused: bar.input-has-focus;
+    out property <int> sel-anchor: bar.sel-anchor;
+    out property <int> sel-cursor: bar.sel-cursor;
     out property <length> box-w: bar.box-w;
     out property <length> box-h: bar.box-h;
     out property <length> rows-y: bar.rows-y;
@@ -557,6 +580,11 @@ export component OmniWindow inherits Window {
         covered: true;
         rows: root.rows;
         room: root.room;
+        fill-typed: root.fill-typed;
+        fill-text: root.fill-text;
+        fill-from: root.fill-from;
+        fill-to: root.fill-to;
+        fill-gen: root.fill-gen;
         submit(t) => { root.submit(t); }
         escape => { root.escape(); }
         typed(t) => { root.typed(t); }

@@ -125,6 +125,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   or no `report_ready` 2 s after load). Bridge: DocBridge in an isolated world on the exact page URL, DOM-element bus
   (`#fb-tx`/`#fb-rx`), closed message list in `ntp_page::parse`, handled in `ntp_glue.rs`. Pure scripts have node tests
   (`tools/ntp`, run by `crates/fb/tests/ntp_js.rs`). `--e2e` keeps the Slint page unless `--e2e-web-ntp`. Widgets, security model and the checks: [docs/newtab-widgets.md](docs/newtab-widgets.md).
+- Inline autofill (2026-12-20): the toolbar field and the centered bar share one rule, `Library::autofill` with
+  `autofill.rs` (the rest of the best matching host after the typed text, selected; none after a deletion or a picked
+  row); both fields also offer open tabs. e2e `address-autofill`, `address-autofill-light`.
 - The centered bar opens on the recent pages and bookmarks (`Library::recent`, a `Read::History` with no text; e2e
 - New tab QA (look N4): pictures `docs/newtab-gallery.html`; headless tools in `tools/ntp` (`serve.mjs` stand-in, `headless.mjs` shots,
   `perf.mjs` frame rate and idle CPU, `security.mjs` hostile widget; run by hand, never touch the real window). Every rAF loop and

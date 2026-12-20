@@ -15,6 +15,7 @@
 //! Processes are found and ended by job and PID only, never by name (build rule 4).
 
 mod adblock;
+mod address_fill;
 mod downloads;
 mod ext;
 mod ext_install;
@@ -202,6 +203,12 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("omni-bar", omni::bar, Needs::Nothing),
     ("omni-window", omni::window, Needs::Nothing),
     ("omni-recents", omni::recents, Needs::Nothing),
+    ("address-autofill", address_fill::dark, Needs::Nothing),
+    (
+        "address-autofill-light",
+        address_fill::light,
+        Needs::Nothing,
+    ),
     ("sidebar-newtab", tabs::new_tab_row, Needs::Nothing),
     ("newtab-url", newtab_url::set_and_use, Needs::Nothing),
     (
