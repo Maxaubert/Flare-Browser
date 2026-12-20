@@ -176,7 +176,7 @@ export global DockGlyphs {
 // and a vector path, so it stays crisp at every size. The tile is opaque and takes its colour from the dock (the
 // rainbow by place); the glyph is its `ink` (white or black, by contrast). Downloads shows its progress as a ring round
 // the icon (`ring-mode` 1) and a ring with a check when a download ended well and nobody looked (2). A tile whose page
-// is in front has a ring of ink at its edge.
+// is in front swaps its colours.
 export component DockButton inherits Rectangle {
     in property <string> path;
     in property <color> ring: transparent;
@@ -195,6 +195,19 @@ export component DockButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.activate(); }
+    // The tile in front swaps its colours (pick C, 2026-12-19): filled with the ink, the glyph in the dock panel's
+    // colour. A black or white ink that would vanish on the panel gives way to the text colour.
+    pure function light(c: color) -> float {
+        return (0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue) / 255;
+    }
+    property <color> fill: abs(root.light(root.ink) - root.light(Theme.side-flat)) < 0.25 ? Theme.text : root.ink;
+    property <color> mark: root.active ? Theme.side-flat : root.ink;
+    if root.active: Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: root.radius;
+        background: root.fill;
+    }
     Path {
         x: (root.width - root.glyph) / 2 - self.stroke-width / 2;
         y: (root.height - root.glyph) / 2 - self.stroke-width / 2;
@@ -204,7 +217,7 @@ export component DockButton inherits Rectangle {
         viewbox-height: 24;
         commands: root.ring-mode == 2 ? Glyphs.check : root.path;
         fill: transparent;
-        stroke: root.ink;
+        stroke: root.mark;
         stroke-width: 2.1 * root.glyph / 24;
         stroke-line-cap: round;
         stroke-line-join: round;
@@ -217,7 +230,7 @@ export component DockButton inherits Rectangle {
         height: root.ring-d;
         border-radius: self.width / 2;
         border-width: 1.6px;
-        border-color: root.ring-mode == 2 ? root.ink : root.ink.with-alpha(0.4);
+        border-color: root.ring-mode == 2 ? root.mark : root.mark.with-alpha(0.4);
     }
     if root.ring-mode == 1: Path {
         x: (root.width - root.ring-d) / 2;
@@ -228,16 +241,9 @@ export component DockButton inherits Rectangle {
         viewbox-height: 26;
         commands: "M 13 1 A 12 12 0 " + (root.ring-f > 0.5 ? "1" : "0") + " 1 " + (13 + 12 * sin(root.ring-f * 360deg)) + " " + (13 - 12 * cos(root.ring-f * 360deg));
         fill: transparent;
-        stroke: root.ink;
+        stroke: root.mark;
         stroke-width: 1.6px;
         stroke-line-cap: round;
-    }
-    if root.active: Rectangle {
-        width: root.width;
-        height: root.height;
-        border-radius: root.border-radius;
-        border-width: 2px;
-        border-color: root.ink;
     }
 }
 
@@ -963,10 +969,14 @@ export component Sidebar inherits Rectangle {
                 // the group is the one shown.
                 for row[i] in root.rows: Rectangle {
                     x: root.collapsed ? (parent.width - 38px) / 2 : 4px;
-                    y: i * 32px - (row.group == 1 ? 2px : 0px);
+                    // It moves with its rows when they make room for a tab from another window.
+                    y: i * 32px - (row.group == 1 ? 2px : 0px) + (root.carrying ? 0px : row.offset);
                     width: root.collapsed ? 38px : parent.width - 8px;
                     height: row.group == 1 ? 34px : 32px;
-                    visible: row.group > 0;
+                    visible: row.group > 0 && self.opacity > 0;
+                    // A new group's ground comes in softly.
+                    opacity: row.group > 0 ? 1 : 0;
+                    animate opacity { duration: Motion.d(150ms); easing: ease-out; }
                     background: Theme.text.with-alpha(0.06);
                     border-top-left-radius: row.group == 1 ? 8px : 0px;
                     border-top-right-radius: row.group == 1 ? 8px : 0px;

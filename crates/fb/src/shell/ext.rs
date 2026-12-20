@@ -97,12 +97,18 @@ impl Shell {
     /// An install or a remove ended in the engine: the bubble shows for a new extension, and the store's pages
     /// read Add or Remove again.
     pub(super) fn exts_changed(&mut self) {
+        // The bubble and the dialog belong to the window the install was asked in, not to the one used last.
+        let back = self.win_id;
         if let Some(added) = self.exts.take_added() {
+            self.select(self.dialog_win);
             self.win.bubble = Some((added.name, Instant::now()));
         }
         // The bubble may have come, or a remove question may have closed (its extension went another way): the
         // page follows.
         self.follow_overlay(Instant::now());
+        self.select(self.dialog_win);
+        self.follow_overlay(Instant::now());
+        self.select(back);
         self.tell_store_pages();
     }
 
@@ -327,17 +333,32 @@ impl Shell {
 
     pub fn ext_remove(&mut self, index: usize) {
         if let Some(id) = self.ext_row(index) {
-            if self
-                .win
-                .ext_popup
-                .as_ref()
-                .is_some_and(|(_, e, _)| *e == id)
-            {
-                self.close_ext_popup("its extension was removed");
-            }
+            self.close_popups_of(&id, "its extension was removed");
             self.exts.remove(&id);
             self.flush_ext();
         }
+    }
+
+    /// Closes the toolbar popup of the extension `entry` in every window that has it open.
+    pub(super) fn close_popups_of(&mut self, entry: &str, why: &str) {
+        let back = self.win_id;
+        for win in self.windows() {
+            if self.select(win)
+                && self
+                    .win
+                    .ext_popup
+                    .as_ref()
+                    .is_some_and(|(_, e, _)| e == entry)
+            {
+                self.close_ext_popup(why);
+            }
+        }
+        self.select(back);
+    }
+
+    /// The window the extensions' dialog shows in.
+    pub fn dialog_window(&self) -> WinId {
+        self.dialog_win
     }
 
     /// A row's Options: its options page opens in a new tab in front.

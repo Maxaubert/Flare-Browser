@@ -78,7 +78,7 @@ pub enum Cmd {
     /// A press on the tab row at `index` that stays held (split view's drag).
     DragStart(usize),
     /// The held row's pointer at a point of the window (client pixels).
-    DragTo(i32, i32),
+    DragTo(i32, i32, Option<usize>),
     /// The held button goes up.
     DragDrop,
     /// The held drag is cancelled, as by a right click or a lost grab.
@@ -563,6 +563,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "drag-to" => Cmd::DragTo(
             i32::try_from(v["x"].as_i64()?).ok()?,
             i32::try_from(v["y"].as_i64()?).ok()?,
+            index("window"),
         ),
         "drag-drop" => Cmd::DragDrop,
         "drag-cancel" => Cmd::DragCancel,
@@ -1575,7 +1576,11 @@ mod tests {
     fn the_drag_commands_parse() {
         for (text, cmd) in [
             (r#""do":"drag-start","index":2"#, Cmd::DragStart(2)),
-            (r#""do":"drag-to","x":400,"y":8"#, Cmd::DragTo(400, 8)),
+            (r#""do":"drag-to","x":400,"y":8"#, Cmd::DragTo(400, 8, None)),
+            (
+                r#""do":"drag-to","x":400,"y":8,"window":1"#,
+                Cmd::DragTo(400, 8, Some(1)),
+            ),
             (r#""do":"drag-drop""#, Cmd::DragDrop),
             (r#""do":"drag-cancel""#, Cmd::DragCancel),
             (

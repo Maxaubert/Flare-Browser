@@ -128,7 +128,7 @@ pub struct DlPop {
     /// The toast leaves when this passes (and the pointer is not over it).
     deadline: Option<Instant>,
     /// The counters of `Downloads` as last seen (a change is a toast).
-    seen: (u64, u64),
+    seen: u64,
     at: Option<(i32, i32)>,
     size: (f32, f32),
     rgn: Option<(i32, i32)>,
@@ -157,7 +157,7 @@ impl DlPop {
             t: 0.0,
             model: Rc::new(slint::VecModel::default()),
             deadline: None,
-            seen: (0, 0),
+            seen: 0,
             at: None,
             size: (0.0, 0.0),
             rgn: None,
@@ -235,12 +235,10 @@ impl Ctl {
             self.make_dl_popup();
         }
         self.style_dl_popup();
-        let (starts, finishes) = {
-            let d = self.shell.downloads();
-            (d.starts(), d.finishes())
-        };
-        if (starts, finishes) != self.win.dpop.seen {
-            self.win.dpop.seen = (starts, finishes);
+        // This window's own downloads that started or ended well.
+        let toasts = self.shell.toasts();
+        if toasts != self.win.dpop.seen {
+            self.win.dpop.seen = toasts;
             if self.win.dpop.mode != Mode::Open {
                 self.dl_popup_toast();
             }
@@ -449,7 +447,7 @@ impl Ctl {
         self.style_dl_popup();
         if self.win.dpop.hwnd.is_none() {
             // The window is not ready (a download in the first second): the next tick tries again.
-            self.win.dpop.seen = (0, 0);
+            self.win.dpop.seen = 0;
             return;
         }
         let moves = !app.global::<crate::Motion>().get_reduce();
@@ -795,7 +793,7 @@ impl Ctl {
             "rows": rows,
             "hover": self.win.dpop.window.as_ref().map(DownloadsPopup::get_hover),
             "deadline_ms": self.win.dpop.deadline.map(|d| d.saturating_duration_since(Instant::now()).as_millis() as u64),
-            "seen": [self.win.dpop.seen.0, self.win.dpop.seen.1],
+            "seen": self.win.dpop.seen,
             "steps": self.win.dpop.steps,
             "opened": self.win.dpop.opened,
             "done_mark": self.shell.downloads().mark().done,

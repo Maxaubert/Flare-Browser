@@ -644,7 +644,8 @@ impl Ctl {
                 let y = app.get_list_top() + ROW_PITCH * i as f32 + 15.0;
                 self.tab_press(i, x, y);
             }
-            Cmd::DragTo(x, y) => self.tab_drag_at(x, y),
+            Cmd::DragTo(x, y, None) => self.tab_drag_at(x, y),
+            Cmd::DragTo(x, y, Some(i)) => self.tab_drag_into(i, x, y),
             Cmd::DragDrop => self.tab_release(),
             Cmd::DragCancel => self.tab_cancel(),
             Cmd::GapDrag { gap, dx, dy } => {

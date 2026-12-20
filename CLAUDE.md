@@ -136,6 +136,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   windows uses `each_window`/`Shell::windows` and selects back. Making and closing: `win_glue.rs`; moving a tab:
   `shell/windows.rs` (views leave a window before it goes). A new setting kept in `WinUi` must be re-read in
   `Ctl::prefs_changed`. e2e `focus-window`, `window-*`.
+- Tab drag between windows (step 5): the carry stays in its own window's state; `Shell::drag_across` puts an
+  `Incoming` preview in the window under the pointer (`drag_glue::window_under`; the e2e names it with `window` on
+  `drag-to`), and `Shell::land` moves the tab there (`UiAct::MoveAcross`, run a turn later).
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan: `docs/arch-split-plan.md` (`main.rs` and `shell/` done; `url.rs`
