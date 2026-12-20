@@ -203,6 +203,8 @@ struct View {
     visible: bool,
     /// A page behind the front tab (`set_background`): its memory target is Low.
     background: bool,
+    /// The page is silenced (`set_muted`), also before the view is live.
+    muted: bool,
     /// The zoom the app asked for (`set_view_zoom`), also before the view is live: an overlay takes it before its
     /// first navigation (PR 17).
     zoom: f64,
@@ -1324,6 +1326,9 @@ impl WebHost {
         if low_memory {
             set_memory_low(&live.webview, view.background);
         }
+        if view.muted {
+            set_view_muted(&live.webview, true);
+        }
         let b = view.bounds;
         log::debug!(
             target: diag::TARGET,
@@ -2004,6 +2009,7 @@ impl WebHost {
                 bounds,
                 visible,
                 background: slot.is_page() && !visible,
+                muted: false,
                 zoom: 1.0,
                 asked: None,
                 put: Instant::now(),
@@ -2703,13 +2709,13 @@ impl WebBackend for WebHost {
         }
     }
 
-    fn mute(&mut self, tab: &str) {
-        if let Some(l) = self.live(&Slot::page(tab))
-            && let Ok(w8) = l.webview.cast::<ICoreWebView2_8>()
-            // SAFETY: a live view's own interface, on the UI thread that made it.
-            && let Err(e) = unsafe { w8.SetIsMuted(true) }
-        {
-            log::warn!("mute: {e}");
+    fn set_muted(&mut self, tab: &str, muted: bool) {
+        let slot = Slot::page(tab);
+        if let Some(v) = self.state.views.get_mut(&slot) {
+            v.muted = muted;
+        }
+        if let Some(l) = self.live(&slot) {
+            set_view_muted(&l.webview, muted);
         }
     }
 
@@ -3253,6 +3259,11 @@ impl WebBackend for WebHost {
             )
         };
         let suspended = is_suspended(&l.webview);
+        let muted = l.webview.cast::<ICoreWebView2_8>().ok().is_some_and(|w| {
+            let mut on = BOOL(0);
+            // SAFETY: `w` is live; `on` is a valid out value.
+            unsafe { w.IsMuted(&mut on) }.is_ok() && on.as_bool()
+        });
         let memory_low = l.webview.cast::<ICoreWebView2_19>().ok().is_some_and(|w| {
             let mut level = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL;
             // SAFETY: `w` is live; `level` is a valid out value.
@@ -3260,6 +3271,7 @@ impl WebBackend for WebHost {
                 && level == COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
         });
         Some(ControllerProbe {
+            muted,
             bounds: from_rect(r),
             visible,
             child_windows: self.child_windows(),
@@ -3344,6 +3356,15 @@ fn apply_look(look: PageLook, controller: &ICoreWebView2Controller, webview: &IC
                 B: b,
             });
         }
+    }
+}
+
+fn set_view_muted(webview: &ICoreWebView2, muted: bool) {
+    if let Ok(w8) = webview.cast::<ICoreWebView2_8>()
+        // SAFETY: a live view's own interface, on the UI thread that made it.
+        && let Err(e) = unsafe { w8.SetIsMuted(muted) }
+    {
+        log::warn!("mute: {e}");
     }
 }
 

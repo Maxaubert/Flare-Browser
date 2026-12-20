@@ -287,6 +287,7 @@ export component AppWindow inherits Window {
     // The sidebar's bookmarks, and the bookmark menu (open while it has rows).
     in property <[BookmarkItem]> bookmarks;
     in property <[string]> bookmark-menu-items;
+    in property <[string]> bookmark-menu-glyphs;
     in property <length> bookmark-menu-x;
     in property <length> bookmark-menu-y;
     // The find bar (a row above the page: the page area shrinks while it is open).
@@ -522,6 +523,7 @@ export component AppWindow inherits Window {
     in property <bool> show-terminal: true;
     callback tool-menu(int, length, length, length, length);
     in property <[string]> tool-menu-items;
+    in property <[string]> tool-menu-glyphs;
     in property <length> tool-menu-x;
     in property <length> tool-menu-y;
     callback tool-menu-picked(int);
@@ -707,6 +709,9 @@ export component AppWindow inherits Window {
     in property <bool> menu-can-split;
     in property <bool> menu-in-split;
     in property <bool> menu-can-move;
+    in property <bool> menu-web-tab;
+    in property <bool> menu-has-link;
+    in property <bool> menu-muted;
     // The tooltip's bubble drawn by Slint: only when its own window could not show (PR 23), and never over the page.
     in property <string> tip-text;
     in property <length> tip-x;

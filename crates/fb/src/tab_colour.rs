@@ -188,8 +188,8 @@ pub fn hashed(key: &str) -> Base {
 
 // ---- The cache ----
 
-/// The colours by host, at most [`CACHE_MAX`], the one used or set longest ago let go first. Memory only, like
-/// `site_icons`: a list of visited hosts is never written to the profile.
+/// The colours by host, at most [`CACHE_MAX`], the one used or set longest ago let go first. Memory only: a tab's
+/// colour is saved with the tab in the session.
 #[derive(Default)]
 pub struct Cache {
     map: HashMap<String, (Base, u64)>,

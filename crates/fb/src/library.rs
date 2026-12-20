@@ -17,6 +17,8 @@ pub const RECENT_ASK: usize = SUGGESTIONS_MAX * 2 + 2;
 pub const RECENT_BOOKMARKS_MIN: usize = 2;
 /// How many most-visited addresses the new tab asks the store for: more than it shows, as one site's pages count once.
 pub const TILES_ASK: usize = 60;
+/// The most addresses read to say which sites the history still holds.
+const REMAINING_ASK: usize = 50_000;
 /// How many tiles the new tab shows at most (look pick 10.3E): the largest of "how many tiles" (4, 8, 12).
 pub const TILES_MAX: usize = 12;
 /// How many rows the history page shows at most.
@@ -198,6 +200,18 @@ pub enum BookmarkAct {
     MoveTo(Option<i64>),
 }
 
+impl BookmarkAct {
+    /// The name of the icon its menu row shows (`ui/menus.slint`, `MenuGlyph`).
+    pub fn glyph(&self) -> &'static str {
+        match self {
+            BookmarkAct::OpenNewTab => "open-tab",
+            BookmarkAct::Remove => "unstar",
+            BookmarkAct::MoveTo(None) => "top",
+            BookmarkAct::MoveTo(Some(_)) => "folder",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Library {
     ops: Vec<StoreOp>,
@@ -219,6 +233,9 @@ pub struct Library {
     generation: u64,
     /// The new tab's tiles: the question asked, and the store's answer (the most visited first).
     tiles_token: Option<u64>,
+    /// The question about the sites left after a delete, and its answer until it is taken.
+    remaining_token: Option<u64>,
+    remaining: Option<BTreeSet<String>>,
     tiles: Vec<HistoryEntry>,
     /// The Shopping searches widget's question (the newest visits) and the store's answer, as (address, time).
     shop_token: Option<u64>,
@@ -405,6 +422,11 @@ impl Library {
                 if self.tiles_token == Some(token) {
                     self.tiles_token = None;
                 }
+                // Which sites are left is unknown after a delete: fail closed, no saved icon stays for history's sake.
+                if self.remaining_token == Some(token) {
+                    self.remaining_token = None;
+                    self.remaining = Some(BTreeSet::new());
+                }
                 if self.shop_token == Some(token) {
                     self.shop_token = None;
                     self.shop_loaded = true;
@@ -415,6 +437,15 @@ impl Library {
                 self.shop_token = None;
                 self.shop_loaded = true;
                 self.shop_rows = entries.into_iter().map(|e| (e.url, e.last_visit)).collect();
+                true
+            }
+            Answer::Visited(rows) if self.remaining_token == Some(token) => {
+                self.remaining_token = None;
+                self.remaining = Some(
+                    rows.iter()
+                        .map(|r| crate::page_look::host_of(&r.url))
+                        .collect(),
+                );
                 true
             }
             Answer::Visited(rows) if self.tiles_token == Some(token) => {
@@ -613,6 +644,7 @@ impl Library {
         }
         self.write(vec![Write::DeleteUrl(url)]);
         self.refresh_history();
+        self.ask_remaining();
         true
     }
 
@@ -621,6 +653,21 @@ impl Library {
         self.changed();
         self.write(vec![Write::DeleteRange { from, to }]);
         self.refresh_history();
+        self.ask_remaining();
+    }
+
+    /// Asks which sites the history still holds (after a delete, in order behind it), so the saved icons of the
+    /// others can go.
+    pub fn ask_remaining(&mut self) {
+        let token = self.ask(Read::Visited {
+            limit: REMAINING_ASK,
+        });
+        self.remaining_token = Some(token);
+    }
+
+    /// The hosts the history holds, once after each delete's answer.
+    pub fn take_remaining(&mut self) -> Option<BTreeSet<String>> {
+        self.remaining.take()
     }
 
     /// Deletes all history.
@@ -631,6 +678,9 @@ impl Library {
         }
         self.write(vec![Write::ClearHistory]);
         self.refresh_history();
+        // Nothing is left to ask about: the icons go now, without waiting for the store.
+        self.remaining_token = None;
+        self.remaining = Some(BTreeSet::new());
     }
 
     /// The address of the history page's row at `index`.
@@ -1435,6 +1485,19 @@ mod tests {
                 ..row
             }))]
         );
+    }
+
+    #[test]
+    fn after_a_delete_saved_icons_go_even_when_the_store_cannot_say_what_is_left() {
+        let mut l = Library::default();
+        l.delete_range(0, 1);
+        let (token, _) = last_read(&mut l);
+        assert!(l.take_remaining().is_none(), "the answer is not in yet");
+        assert!(l.on_answer(token, Answer::Failed("disk full".into())));
+        assert_eq!(l.take_remaining(), Some(Default::default()));
+        // All of it cleared: nothing to wait for.
+        l.clear_history();
+        assert_eq!(l.take_remaining(), Some(Default::default()));
     }
 
     /// Audit 2026-12-07, finding 17: a store that cannot open answers every read with `Failed`. The history page is

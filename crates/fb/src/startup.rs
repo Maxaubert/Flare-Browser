@@ -490,6 +490,11 @@ fn start(
         icons: HashMap::new(),
         site_icons: site_icons::SiteIcons::new(site_icons::MAX),
         site_icons_gen: 0,
+        icon_store: fb_store::IconStore::open(profile.join(fb_store::icons::FILE), |list| {
+            let _ = slint::invoke_from_event_loop(move || with_app(|c| c.icons_loaded(list)));
+        }),
+        saved_icons: HashMap::new(),
+        saved_marks: Default::default(),
         tint_prefs: tab_colour::Prefs::from_value(
             &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_colour::SETTINGS_KEY),
         ),

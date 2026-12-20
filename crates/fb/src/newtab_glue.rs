@@ -573,8 +573,11 @@ impl Ctl {
                 self.win.newtab.tiles_key = Some(key);
                 let tile = |this: &Self, url: &str, title: &str, host: &str, kind: i32| {
                     let mark = this.site_mark(url, title, MARK_LARGE);
+                    let named = prefs.names.get(&newtab_prefs::name_key(url, host, kind));
                     NewTile {
-                        label: if title.trim().is_empty() {
+                        label: if let Some(n) = named {
+                            n.as_str().into()
+                        } else if title.trim().is_empty() {
                             host.into()
                         } else {
                             title.trim().into()

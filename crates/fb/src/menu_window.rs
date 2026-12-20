@@ -57,8 +57,10 @@ struct Want {
     kind: Kind,
     at: (f32, f32),
     items: Vec<slint::SharedString>,
-    /// The tab menu's: pinned, may sleep, kept awake.
-    flags: (bool, bool, bool, bool, bool, bool),
+    glyphs: Vec<slint::SharedString>,
+    /// The tab menu's: pinned, may sleep, kept awake, may split, in a split, may move, a web tab, has a link,
+    /// muted.
+    flags: [bool; 9],
 }
 
 /// Where the panel goes: at the point asked for, kept inside the window.
@@ -98,14 +100,18 @@ fn wanted(app: &AppWindow) -> Option<Want> {
             kind: Kind::Tab,
             at: (app.get_menu_x(), app.get_menu_y()),
             items: Vec::new(),
-            flags: (
+            glyphs: Vec::new(),
+            flags: [
                 app.get_menu_pinned(),
                 app.get_menu_can_sleep(),
                 app.get_menu_keep_awake(),
                 app.get_menu_can_split(),
                 app.get_menu_in_split(),
                 app.get_menu_can_move(),
-            ),
+                app.get_menu_web_tab(),
+                app.get_menu_has_link(),
+                app.get_menu_muted(),
+            ],
         });
     }
     let bookmarks = list(app.get_bookmark_menu_items());
@@ -114,7 +120,8 @@ fn wanted(app: &AppWindow) -> Option<Want> {
             kind: Kind::Bookmark,
             at: (app.get_bookmark_menu_x(), app.get_bookmark_menu_y()),
             items: bookmarks,
-            flags: (false, false, false, false, false, false),
+            glyphs: list(app.get_bookmark_menu_glyphs()),
+            flags: [false; 9],
         });
     }
     let tool = list(app.get_tool_menu_items());
@@ -122,7 +129,8 @@ fn wanted(app: &AppWindow) -> Option<Want> {
         kind: Kind::Tool,
         at: (app.get_tool_menu_x(), app.get_tool_menu_y()),
         items: tool,
-        flags: (false, false, false, false, false, false),
+        glyphs: list(app.get_tool_menu_glyphs()),
+        flags: [false; 9],
     })
 }
 
@@ -251,12 +259,29 @@ impl Ctl {
         w.set_max_w(window.0);
         w.set_max_h(window.1);
         w.set_tab(want.kind == Kind::Tab);
-        w.set_pinned(want.flags.0);
-        w.set_can_sleep(want.flags.1);
-        w.set_keep_awake(want.flags.2);
-        w.set_can_split(want.flags.3);
-        w.set_in_split(want.flags.4);
-        w.set_can_move(want.flags.5);
+        let [
+            pinned,
+            sleep,
+            awake,
+            split,
+            in_split,
+            moves,
+            web,
+            link,
+            muted,
+        ] = want.flags;
+        w.set_pinned(pinned);
+        w.set_can_sleep(sleep);
+        w.set_keep_awake(awake);
+        w.set_can_split(split);
+        w.set_in_split(in_split);
+        w.set_can_move(moves);
+        w.set_web_tab(web);
+        w.set_has_link(link);
+        w.set_muted(muted);
+        w.set_glyphs(slint::ModelRc::new(slint::VecModel::from(
+            want.glyphs.clone(),
+        )));
         w.set_items(slint::ModelRc::new(slint::VecModel::from(
             want.items.clone(),
         )));

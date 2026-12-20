@@ -20,12 +20,15 @@ use crate::ntp_fetch::{self, Cache, Fetched, Rates, Refused};
 use crate::ntp_page::{self, Data, Limiter, Media, Msg, Open, PageState, Pref, Req, TileOp};
 use crate::ntp_read::{self, PriceGate};
 use crate::ntp_widgets::{self, WStore, Widgets};
+use crate::shell::{self, UiAct};
 use crate::{Ctl, Motion, newtab_prefs, page_look, settings_writer, with_app};
 
 /// Messages a tab may send in a second (a slider sends a few, the page waits a moment between saves).
 const RATE: u32 = 60;
+/// Tile menu rows that open a tab or a window or write the clipboard, in a second: a person's clicks, no more.
+const ACT_RATE: u32 = 4;
 /// The largest favicon kept for a tile, in bytes, and how many sites.
-const ICON_MAX: usize = 24 * 1024;
+const ICON_MAX: usize = fb_store::icons::MAX_ICON;
 const ICONS_MAX: usize = 512;
 
 /// The new tab page's state in the window.
@@ -35,6 +38,7 @@ pub struct NtpGlue {
     profile: PathBuf,
     e2e: bool,
     limiters: HashMap<String, Limiter>,
+    acts: Limiter,
     /// Favicons as PNG data addresses, by site.
     icons: HashMap<String, String>,
     /// The tiles as last pushed: the records', the icons' and the choices' counts of changes.
@@ -93,6 +97,7 @@ impl NtpGlue {
             profile: profile.to_path_buf(),
             e2e,
             limiters: HashMap::new(),
+            acts: Limiter::new(ACT_RATE, Duration::from_secs(1)),
             icons: HashMap::new(),
             tiles_key: None,
             picking: false,
@@ -122,24 +127,37 @@ impl NtpGlue {
         }
     }
 
+    /// Forgets the tile icons of every site not in `keep`.
+    pub fn keep_icons(&mut self, keep: &std::collections::BTreeSet<String>) {
+        self.icons.retain(|h, _| keep.contains(h));
+    }
+
     /// Keeps a site's icon for its tile: PNG bytes only, small, and a bounded number of sites.
     pub fn note_icon(&mut self, host: &str, png: &[u8]) {
-        use base64::Engine as _;
         if host.is_empty()
             || png.len() > ICON_MAX
             || !png.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
         {
             return;
         }
-        if self.icons.len() >= ICONS_MAX && !self.icons.contains_key(host) {
-            self.icons.clear();
+        if self.icons.len() >= ICONS_MAX
+            && !self.icons.contains_key(host)
+            && let Some(other) = self.icons.keys().next().cloned()
+        {
+            // One makes room: the others stay (a tile it was for takes the saved icon).
+            self.icons.remove(&other);
         }
-        let url = format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(png)
-        );
-        self.icons.insert(host.to_string(), url);
+        self.icons.insert(host.to_string(), data_url(png));
     }
+}
+
+/// A PNG as the page takes it, never a thing it fetches.
+fn data_url(png: &[u8]) -> String {
+    use base64::Engine as _;
+    format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
+    )
 }
 
 /// `rgba(r,g,b,a)` for a palette colour.
@@ -216,11 +234,13 @@ impl Ctl {
                 icon_host.as_str()
             };
             let (r, g, b) = page_look::mark_colour(key);
-            let label = if title.trim().is_empty() {
+            let own = if title.trim().is_empty() {
                 host.to_string()
             } else {
                 title.trim().to_string()
             };
+            let named = prefs.names.get(&newtab_prefs::name_key(url, host, kind));
+            let label = named.cloned().unwrap_or(own);
             (
                 host.to_string(),
                 json!({
@@ -229,7 +249,14 @@ impl Ctl {
                     "label": label,
                     "letter": page_look::monogram(key),
                     "tint": format!("rgb({r},{g},{b})"),
-                    "icon": self.ntp.icons.get(&icon_host).cloned().unwrap_or_default(),
+                    // Seen in this run, else saved by an earlier one.
+                    "icon": self
+                        .ntp
+                        .icons
+                        .get(&icon_host)
+                        .cloned()
+                        .or_else(|| self.saved_icons.get(&icon_host).map(|p| data_url(p)))
+                        .unwrap_or_default(),
                     "kind": kind,
                 }),
             )
@@ -249,6 +276,21 @@ impl Ctl {
             .into_iter()
             .map(|t| t.1)
             .collect()
+    }
+
+    /// The host of the tile with this address and kind, when the page was given one.
+    fn ntp_served_host(&self, url: &str, kind: i32) -> Option<String> {
+        self.ntp_tiles()
+            .iter()
+            .find(|t| {
+                t.get("url").and_then(Value::as_str) == Some(url)
+                    && t.get("kind").and_then(Value::as_i64) == Some(i64::from(kind))
+            })
+            .and_then(|t| t.get("host").and_then(Value::as_str).map(str::to_string))
+    }
+
+    fn ntp_served(&self, url: &str, kind: i32) -> bool {
+        self.ntp_served_host(url, kind).is_some()
     }
 
     fn ntp_tiles_msg(&self, note: &str) -> Value {
@@ -410,6 +452,16 @@ impl Ctl {
                 return;
             }
         };
+        let acts = matches!(
+            req,
+            Req::SetPref(Pref::TileOp(
+                TileOp::OpenTab { .. } | TileOp::OpenWindow { .. } | TileOp::CopyLink { .. }
+            ))
+        );
+        if acts && !self.ntp.acts.allow(now) {
+            log::warn!("the new tab page asks to open or copy too fast: refused");
+            return;
+        }
         match req {
             Req::GetState => {
                 let mut st = self.ntp_state();
@@ -545,17 +597,55 @@ impl Ctl {
                 TileOp::Hide { url, kind } => {
                     if self.win.newtab.prefs.remove_tile(&url, kind) {
                         self.newtab_save();
+                        if kind == 1 {
+                            self.shell.forget_unkept_icons();
+                        }
                     }
                 }
                 TileOp::Remove { url, kind } => {
                     // The page is not trusted: only a tile it was given may take a bookmark with it.
-                    let served = self.ntp_tiles().iter().any(|t| {
-                        t.get("url").and_then(Value::as_str) == Some(url.as_str())
-                            && t.get("kind").and_then(Value::as_i64) == Some(i64::from(kind))
-                    });
-                    if served {
+                    if self.ntp_served(&url, kind) {
                         self.shell.remove_site_bookmarks(&url);
                         if self.win.newtab.prefs.remove_tile(&url, kind) {
+                            self.newtab_save();
+                            if kind == 1 {
+                                self.shell.forget_unkept_icons();
+                            }
+                        }
+                    } else {
+                        ok = false;
+                    }
+                }
+                TileOp::OpenTab { url, kind } => {
+                    ok = self.ntp_served(&url, kind) && self.shell.tile_open_behind(&url);
+                }
+                TileOp::OpenWindow { url, kind } => {
+                    let acts = if self.ntp_served(&url, kind) {
+                        self.shell.tile_open_window(&url)
+                    } else {
+                        Vec::new()
+                    };
+                    ok = !acts.is_empty();
+                    // After this handler: the new window is made with the controller free.
+                    let win = self.win_id;
+                    slint::Timer::single_shot(Duration::ZERO, move || {
+                        crate::with_win(win, move |c| c.apply(acts))
+                    });
+                }
+                TileOp::CopyLink { url, kind } => {
+                    if self.ntp_served(&url, kind)
+                        && let Some(url) = shell::from_records(&url)
+                    {
+                        self.apply(vec![UiAct::CopyText(url)]);
+                    } else {
+                        ok = false;
+                    }
+                }
+                TileOp::Rename { url, kind, name } => {
+                    let host = self.ntp_served_host(&url, kind);
+                    if let Some(host) = host {
+                        let key = newtab_prefs::name_key(&url, &host, kind);
+                        if self.win.newtab.prefs.rename(&key, &name) {
                             self.newtab_save();
                         }
                     } else {
@@ -1171,7 +1261,7 @@ impl Ctl {
     }
 
     /// Every page on the new tab gets the tiles again.
-    fn ntp_push_tiles(&mut self, note: &str) {
+    pub(crate) fn ntp_push_tiles(&mut self, note: &str) {
         let body = self.ntp_tiles_msg(note);
         self.ntp.tiles_key = Some(self.ntp_key());
         self.ntp_push("tiles", body, None);
@@ -1402,5 +1492,21 @@ fn price_work(
             }),
         ),
         None => fail("No price found on that page. Try a selector for the price (Options)."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_icon_at_the_cap_drops_one_and_keeps_the_rest() {
+        let profile = std::env::temp_dir().join("fb-ntp-icon-cap-test-not-made");
+        let mut n = NtpGlue::new(&profile, true);
+        for i in 0..=ICONS_MAX {
+            n.note_icon(&format!("s{i}.example"), b"\x89PNG\r\n\x1a\n");
+        }
+        assert_eq!(n.icons.len(), ICONS_MAX);
+        assert!(n.icons.contains_key(&format!("s{ICONS_MAX}.example")));
     }
 }

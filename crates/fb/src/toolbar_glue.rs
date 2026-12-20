@@ -161,6 +161,12 @@ impl Ctl {
         {
             app.set_tool_menu_x(self.win.toolbar.menu_at.0);
             app.set_tool_menu_y(self.win.toolbar.menu_at.1);
+            let glyphs: Vec<slint::SharedString> = self
+                .shell
+                .tool_menu()
+                .map(|t| toolbar::glyphs(t).into_iter().map(Into::into).collect())
+                .unwrap_or_default();
+            app.set_tool_menu_glyphs(slint::ModelRc::new(slint::VecModel::from(glyphs)));
             app.set_tool_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
             self.win.toolbar.menu_shown = menu;
         }

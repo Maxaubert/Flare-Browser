@@ -94,7 +94,16 @@ impl Shell {
 
     /// The new tab page's Remove: the site's bookmarks go with its tile (`Library::remove_site_bookmarks`).
     pub fn remove_site_bookmarks(&mut self, url: &str) -> bool {
-        self.lib.remove_site_bookmarks(url)
+        let gone = self.lib.remove_site_bookmarks(url);
+        if gone {
+            self.forget_unkept_icons();
+        }
+        gone
+    }
+
+    /// A site stopped being bookmarked, pinned or added: its saved icon goes too, unless the history holds it.
+    pub fn forget_unkept_icons(&mut self) {
+        self.lib.ask_remaining();
     }
 
     /// The address the star is for: the page in front's, when it is an `http` or `https` page.
@@ -113,7 +122,11 @@ impl Shell {
     pub fn toggle_star(&mut self) -> Option<bool> {
         let url = self.star_url()?;
         let title = self.page().title.clone();
-        self.lib.toggle_star(&url, &title)
+        let starred = self.lib.toggle_star(&url, &title);
+        if starred == Some(false) {
+            self.forget_unkept_icons();
+        }
+        starred
     }
 
     /// Ctrl+H: the history tab opens, or comes to the front (Max, 2026-12-12).
@@ -157,6 +170,31 @@ impl Shell {
 
     pub fn history_clear(&mut self) {
         self.lib.clear_history();
+    }
+
+    /// The sites the history still holds, once after each delete from it ([`Library::take_remaining`]).
+    pub fn take_remaining(&mut self) -> Option<BTreeSet<String>> {
+        self.lib.take_remaining()
+    }
+
+    /// The sites whose icons stay through a clear whatever the history holds: the bookmarked ones and the pinned
+    /// tabs'.
+    pub fn kept_hosts(&self) -> BTreeSet<String> {
+        let mut hosts = BTreeSet::new();
+        if let Some(b) = self.lib.bookmarks() {
+            hosts.extend(b.all().iter().map(|m| crate::page_look::host_of(&m.url)));
+        }
+        for w in std::iter::once(&self.win).chain(self.parked.values()) {
+            for id in w.tabs.ids() {
+                if w.tabs.get(&id).is_some_and(|t| t.pinned)
+                    && let Some(p) = self.pages.get(&id)
+                {
+                    hosts.insert(crate::page_look::host_of(&p.url));
+                }
+            }
+        }
+        hosts.remove("");
+        hosts
     }
 
     /// A click on the history page's row at `index`: the history tab goes there, as a web tab in its place
@@ -250,7 +288,12 @@ impl Shell {
                 self.win.focus_when_ready = Some(tab);
                 vec![UiAct::FocusPage]
             }
-            Ok(_) => Vec::new(),
+            Ok(_) => {
+                if act == BookmarkAct::Remove {
+                    self.forget_unkept_icons();
+                }
+                Vec::new()
+            }
             Err(e) => {
                 log::info!("the bookmark menu: {e}");
                 Vec::new()

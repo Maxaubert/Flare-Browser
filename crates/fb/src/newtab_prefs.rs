@@ -3,6 +3,8 @@
 //! Only a word is saved, never a path: the picture is a file of a fixed name in the profile's `newtab` folder
 //! (`newtab_picture.rs`). A missing or broken value keeps the default (Plain).
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 
 /// The `settings.json` key.
@@ -112,6 +114,32 @@ pub struct NewTabPrefs {
     pub added: Vec<String>,
     /// Hosts of the tiles the person moved, in the order they want them: those tiles come first, then the rest.
     pub order: Vec<String>,
+    /// The names the person gave tiles (the tile menu's Rename), by [`name_key`].
+    pub names: BTreeMap<String, String>,
+}
+
+/// The most names kept, and the most characters of one.
+pub const NAMES_MAX: usize = 64;
+pub const NAME_MAX: usize = 80;
+
+/// What a tile's name is filed under: an added tile's address (two may share a host), else the site's host.
+pub fn name_key(url: &str, host: &str, kind: i32) -> String {
+    if kind == 1 {
+        url.to_string()
+    } else {
+        host.to_ascii_lowercase()
+    }
+}
+
+/// A name as it is kept: trimmed, without control characters, at most [`NAME_MAX`] characters.
+fn clean_name(n: &str) -> String {
+    let n: String = n.chars().filter(|c| !c.is_control()).collect();
+    n.trim()
+        .chars()
+        .take(NAME_MAX)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
 }
 
 impl Default for NewTabPrefs {
@@ -123,6 +151,7 @@ impl Default for NewTabPrefs {
             hidden: Vec::new(),
             added: Vec::new(),
             order: Vec::new(),
+            names: BTreeMap::new(),
         }
     }
 }
@@ -147,6 +176,7 @@ impl NewTabPrefs {
             "hidden": self.hidden,
             "added": self.added,
             "order": self.order,
+            "names": self.names,
         })
     }
 
@@ -190,6 +220,13 @@ impl NewTabPrefs {
                 order.push(h);
             }
         }
+        let mut names = BTreeMap::new();
+        for (k, n) in v["names"].as_object().into_iter().flatten() {
+            let n = n.as_str().map(clean_name).unwrap_or_default();
+            if names.len() < NAMES_MAX && !n.is_empty() && k.len() <= 2000 {
+                names.insert(k.clone(), n);
+            }
+        }
         Self {
             background: v["background"]
                 .as_str()
@@ -204,7 +241,20 @@ impl NewTabPrefs {
             hidden,
             added,
             order,
+            names,
         }
+    }
+
+    /// Names the tile filed under `key`; an empty name gives the site's own back. True when something changed.
+    pub fn rename(&mut self, key: &str, name: &str) -> bool {
+        let name = clean_name(name);
+        if name.is_empty() {
+            return self.names.remove(key).is_some();
+        }
+        if key.is_empty() || (self.names.len() >= NAMES_MAX && !self.names.contains_key(key)) {
+            return false;
+        }
+        self.names.insert(key.to_string(), name.clone()) != Some(name)
     }
 
     /// Hides the site with this host (a repeat changes nothing; over the cap the oldest is let go).
@@ -235,7 +285,9 @@ impl NewTabPrefs {
         if kind == 1 && !unadded {
             return false;
         }
-        self.hide(&crate::page_look::host_of(url)) || unadded
+        let host = crate::page_look::host_of(url);
+        let unnamed = self.names.remove(&name_key(url, &host, kind)).is_some();
+        self.hide(&host) || unadded || unnamed
     }
 
     /// Adds an address typed in the plus tile. Err says why not, in words for the person.
@@ -533,5 +585,29 @@ mod tests {
                 .order
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_tile_s_name_is_kept_cleaned_bounded_and_goes_with_the_tile() {
+        let mut p = NewTabPrefs::default();
+        let key = name_key("https://a.example/page", "A.example", 0);
+        assert_eq!(key, "a.example");
+        assert!(p.rename(&key, "  My\u{7} site  "));
+        assert_eq!(p.names[&key], "My site");
+        assert!(!p.rename(&key, "My site"), "the same name again");
+        assert_eq!(NewTabPrefs::from_json(&p.to_json()), p);
+        assert!(p.rename(&key, &"x".repeat(200)));
+        assert_eq!(p.names[&key].chars().count(), NAME_MAX);
+        assert!(p.rename(&key, "   "), "empty gives the site's own back");
+        assert!(p.names.is_empty());
+        for n in 0..NAMES_MAX {
+            assert!(p.rename(&format!("h{n}"), "n"));
+        }
+        assert!(!p.rename("one-more", "n"));
+        assert!(p.rename("h0", "other"));
+        p.names.clear();
+        p.rename(&key, "Mine");
+        assert!(p.remove_tile("https://a.example/page", 0));
+        assert!(p.names.is_empty());
     }
 }

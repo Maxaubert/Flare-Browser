@@ -37,7 +37,7 @@ pub enum Call {
     Suspend(String),
     Resume(String),
     /// `mute` of the tab's page.
-    Mute(String),
+    Muted(String, bool),
     /// `set_background` of the tab's page.
     Background(String, bool),
     /// `set_page_look`: the scheme and the background.
@@ -103,6 +103,7 @@ pub struct FakeView {
     pub suspended: bool,
     /// Behind the front tab (`set_background`): its memory target is Low.
     pub background: bool,
+    pub muted: bool,
     /// The zoom asked for (`set_view_zoom`), kept as the host keeps it, also before the view is live.
     pub zoom: f64,
     /// The radius of its rounded corners (`set_view_corners`); 0: square.
@@ -253,6 +254,7 @@ impl WebBackend for FakeWeb {
                 visible,
                 suspended: false,
                 background: slot.is_page() && !visible,
+                muted: false,
                 zoom: 1.0,
                 corners: if slot.is_page() { page_corners } else { 0.0 },
             },
@@ -393,8 +395,12 @@ impl WebBackend for FakeWeb {
         }
     }
 
-    fn mute(&mut self, tab: &str) {
-        self.state.borrow_mut().calls.push(Call::Mute(tab.into()));
+    fn set_muted(&mut self, tab: &str, muted: bool) {
+        let mut s = self.state.borrow_mut();
+        s.calls.push(Call::Muted(tab.into(), muted));
+        if let Some(v) = s.views.get_mut(&Slot::page(tab)) {
+            v.muted = muted;
+        }
     }
 
     fn close_view(&mut self, slot: &Slot) {
@@ -651,6 +657,7 @@ impl WebBackend for FakeWeb {
             autofill: true,
             suspended: v.suspended,
             memory_low: slot.is_page() && v.background,
+            muted: v.muted,
             ..ControllerProbe::default()
         })
     }

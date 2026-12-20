@@ -413,3 +413,14 @@ fn closing_a_window_shuts_a_closed_page_that_still_waited_on_its_screen() {
     assert!(s.close_window(two));
     assert!(fake.view(&Slot::page(&front)).is_none());
 }
+
+#[test]
+fn mute_goes_with_the_tab_to_another_window() {
+    let (mut s, fake, _seen, two) = two_windows();
+    s.open_menu("t1", Instant::now());
+    s.menu_pick(MenuItem::Mute);
+    assert!(s.move_tab("t1", two));
+    assert_eq!(s.muted_tabs(), ["t1"]);
+    assert!(fake.probe("t1").expect("a view").muted);
+    assert!(s.view().rows.iter().any(|r| r.id == "t1" && r.muted));
+}

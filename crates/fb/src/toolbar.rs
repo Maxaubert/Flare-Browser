@@ -102,6 +102,32 @@ pub fn menu(tool: &Tool) -> Vec<(MenuAct, &'static str)> {
     }
 }
 
+/// The name of the icon each row of `tool`'s menu shows (`ui/menus.slint`, `MenuGlyph`), in [`menu`]'s order.
+pub fn glyphs(tool: &Tool) -> Vec<&'static str> {
+    menu(tool)
+        .into_iter()
+        .map(|(act, _)| match act {
+            MenuAct::Unpin => "unpin",
+            MenuAct::ToolbarSettings => "toolbar",
+            MenuAct::Manage => "manage",
+            MenuAct::RemoveFromDock => "undock",
+            MenuAct::MoveLeft => "left",
+            MenuAct::MoveRight => "right",
+            // "Move to the dock" shows the dock; an "Add ..." row the tool it adds.
+            MenuAct::AddToDock(_) if matches!(tool, Tool::Bar(_)) => "dock",
+            MenuAct::AddToDock(item) => match item {
+                Item::Settings => "settings",
+                Item::History => "history",
+                Item::Downloads => "downloads",
+                Item::Shield => "shield",
+                Item::Terminal => "terminal",
+                Item::Extensions => "extensions",
+                Item::Bookmarks => "bookmarks",
+            },
+        })
+        .collect()
+}
+
 /// The built-in tools' pins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pins {
@@ -371,5 +397,21 @@ mod tests {
             crate::settings_file::read(&f).get("terminal"),
             json!({"place": "left"})
         );
+    }
+
+    #[test]
+    fn every_menu_row_has_an_icon() {
+        for t in [
+            Tool::Downloads,
+            Tool::Settings,
+            Tool::Ext("x".into()),
+            Tool::DockAdd(Item::ALL.to_vec()),
+            Tool::Bar(Item::History),
+        ] {
+            let g = glyphs(&t);
+            assert_eq!(g.len(), menu(&t).len(), "{t:?}");
+            assert!(g.iter().all(|g| !g.is_empty()));
+        }
+        assert_eq!(glyphs(&Tool::Bar(Item::History))[0], "dock");
     }
 }

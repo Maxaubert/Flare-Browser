@@ -211,6 +211,8 @@ pub enum UiAct {
     CloseQuick,
     /// The window's last tab was closed while other windows are open: it closes ([`Shell::close_window`]).
     CloseWindow,
+    /// A link goes to the clipboard (the tab menu, a tile's menu).
+    CopyText(String),
     /// The tab goes to a window of its own (the tab menu, or `dragged` outside the window).
     TearOff { tab: String, dragged: bool },
     /// A tab let go over another window goes there.
@@ -493,6 +495,11 @@ pub struct RowView {
     /// The tab menu's "Split with current tab" can act on it, and "Remove from split" / "Separate all".
     pub can_split: bool,
     pub in_split: bool,
+    /// The tab menu's "Duplicate tab" and "Mute tab" can act on it (a web tab), "Copy link" (a web address).
+    pub web_tab: bool,
+    pub has_link: bool,
+    /// The person silenced it.
+    pub muted: bool,
 }
 
 /// What the window shows, read after each call.
@@ -612,6 +619,8 @@ pub struct RecordsView {
     pub bookmarks: Vec<BookmarkRow>,
     /// The bookmark menu's rows, while it is open.
     pub bookmark_menu: Vec<String>,
+    /// Each of its rows' icon, by name.
+    pub bookmark_menu_glyphs: Vec<&'static str>,
 }
 
 /// The tab menu's rows.
@@ -634,6 +643,12 @@ pub enum MenuItem {
     SeparateAll,
     /// The tab goes to a window of its own.
     NewWindow,
+    /// A second tab at the same address, right after this one, in front.
+    Duplicate,
+    /// The tab's address goes to the clipboard.
+    CopyLink,
+    /// Silences the tab, or gives it its sound back.
+    Mute,
 }
 
 impl MenuItem {
@@ -649,6 +664,9 @@ impl MenuItem {
             7 => Some(MenuItem::Unsplit),
             8 => Some(MenuItem::SeparateAll),
             9 => Some(MenuItem::NewWindow),
+            10 => Some(MenuItem::Duplicate),
+            11 => Some(MenuItem::CopyLink),
+            12 => Some(MenuItem::Mute),
             _ => None,
         }
     }
@@ -729,6 +747,8 @@ pub struct Shell {
     keep_awake: BTreeSet<String>,
     /// Tabs whose page plays sound.
     audio: BTreeSet<String>,
+    /// Tabs the person silenced (the tab menu), for this run.
+    muted: BTreeSet<String>,
     /// The counter every window's tab ids come from.
     ids: Ids,
     /// The last window number handed out.
@@ -869,6 +889,7 @@ impl Shell {
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
             audio: BTreeSet::new(),
+            muted: BTreeSet::new(),
             download_tabs: BTreeMap::new(),
             scroll: BTreeMap::new(),
             restore: BTreeMap::new(),
@@ -1153,6 +1174,7 @@ impl Shell {
         let visible = visible && !self.newtab_blocks(id, first, front) && !self.blank_pane(id);
         diag::waits(id);
         self.web.open(id, first, area, visible);
+        self.keep_muted(id);
         if visible {
             self.win.shown.insert(id.to_string());
             self.log_shown(id, true);
@@ -1194,6 +1216,7 @@ impl Shell {
             diag::waits(id);
         }
         self.web.open(id, first, area, visible);
+        self.keep_muted(id);
         if visible {
             self.win.shown.insert(id.to_string());
             self.log_shown(id, true);
@@ -1352,6 +1375,9 @@ impl Shell {
                     group_front,
                     can_split: self.can_split(&t.id),
                     in_split: self.win.tabs.split_of(&t.id).is_some(),
+                    web_tab: app_page.is_none(),
+                    has_link: self.copy_address(&t.id).is_some(),
+                    muted: self.muted.contains(&t.id),
                 }
             })
             .collect();
@@ -1481,18 +1507,18 @@ impl Shell {
                 .cloned()
                 .filter(|_| self.page_up(InternalPage::History)),
             bookmarks: self.lib.bookmark_rows(),
-            bookmark_menu: self
-                .win
-                .bookmark_menu
-                .map(|id| {
-                    self.lib
-                        .bookmark_menu(id)
-                        .into_iter()
-                        .map(|(_, label)| label)
-                        .collect()
-                })
-                .unwrap_or_default(),
+            bookmark_menu: self.bookmark_menu_rows().map(|(_, l)| l).collect(),
+            bookmark_menu_glyphs: self.bookmark_menu_rows().map(|(a, _)| a.glyph()).collect(),
         }
+    }
+
+    /// The rows of the bookmark menu that is open (none: no menu).
+    fn bookmark_menu_rows(&self) -> impl Iterator<Item = (BookmarkAct, String)> + use<> {
+        self.win
+            .bookmark_menu
+            .map(|id| self.lib.bookmark_menu(id))
+            .unwrap_or_default()
+            .into_iter()
     }
 
     // ---- tabs ----
@@ -1639,7 +1665,7 @@ impl Shell {
         // The view to close stays up when it is on the screen; with no next view to wait for it goes below.
         let lingers = had_view && on_screen && (closed.front_changed || self.win.hold.is_some());
         if lingers {
-            self.web.mute(id);
+            self.web.set_muted(id, true);
             self.win.closing.push(id.to_string());
         }
         if closed.front_changed {
@@ -1666,6 +1692,8 @@ impl Shell {
     pub(super) fn release_tab(&mut self, id: &str, index: Option<usize>, pinned: bool) -> bool {
         let had_view = self.has_view(id);
         self.asleep.remove(id);
+        // The view's own mute stays: a lingering page goes on silent.
+        self.muted.remove(id);
         self.win.shown.remove(id);
         if self.win.full.as_deref() == Some(id) {
             self.win.full = None;
@@ -1728,6 +1756,9 @@ impl Shell {
             }
             // A pinned tab leaves its split.
             self.sync_panes();
+            if !pinned {
+                self.forget_unkept_icons();
+            }
         }
     }
 
@@ -1930,7 +1961,78 @@ impl Shell {
             MenuItem::Split => self.split_with_current(&id),
             MenuItem::Unsplit => self.split_remove(&id),
             MenuItem::SeparateAll => self.split_separate(&id),
+            MenuItem::Duplicate => self.duplicate_tab(&id),
+            MenuItem::CopyLink => self
+                .copy_address(&id)
+                .map(|url| vec![UiAct::CopyText(url)])
+                .unwrap_or_default(),
+            MenuItem::Mute => {
+                if self.app_page_of(&id).is_none() {
+                    let muted = !self.muted.contains(&id);
+                    self.set_tab_muted(&id, muted);
+                }
+                Vec::new()
+            }
         }
+    }
+
+    /// The address the tab menu's "Copy link" copies: a web page's only.
+    fn copy_address(&self, id: &str) -> Option<String> {
+        if self.app_page_of(id).is_some() {
+            return None;
+        }
+        let url = self.saved_url(id, self.pages.get(id)?);
+        // Not `from_records`: this runs for every row on every view, and a blank tab is nothing to warn about.
+        recordable(&url).then_some(url)
+    }
+
+    /// A second tab at `id`'s address, right after it, in front (the tab menu). A muted tab's copy is muted too.
+    /// The browser's own pages have one tab each: nothing for them.
+    fn duplicate_tab(&mut self, id: &str) -> Vec<UiAct> {
+        if self.app_page_of(id).is_some() {
+            return Vec::new();
+        }
+        let Some(url) = self
+            .pages
+            .get(id)
+            .and_then(|p| savable(&self.saved_url(id, p)))
+        else {
+            return Vec::new();
+        };
+        let copy = self.new_tab(&url, Place::After(id.to_string()), true);
+        if self.muted.contains(id) {
+            self.set_tab_muted(&copy, true);
+        }
+        if url.eq_ignore_ascii_case(START_PAGE) {
+            vec![UiAct::FocusAddress]
+        } else {
+            vec![self.keys_to_front()]
+        }
+    }
+
+    /// Silences the tab `id` or gives it its sound back. It stays so for this run: asleep, awake again, in another
+    /// window.
+    fn set_tab_muted(&mut self, id: &str, muted: bool) {
+        if muted {
+            self.muted.insert(id.to_string());
+        } else {
+            self.muted.remove(id);
+        }
+        if self.has_view(id) {
+            self.web.set_muted(id, muted);
+        }
+    }
+
+    /// A view just made for a muted tab is silenced.
+    fn keep_muted(&mut self, id: &str) {
+        if self.muted.contains(id) {
+            self.web.set_muted(id, true);
+        }
+    }
+
+    /// The tabs kept silent (the e2e's state).
+    pub fn muted_tabs(&self) -> Vec<String> {
+        self.muted.iter().cloned().collect()
     }
 
     /// Who takes the keys when the tab in front changed: the address field for a blank page, else the page.
