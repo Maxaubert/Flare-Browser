@@ -16,6 +16,7 @@ use crate::newtab_prefs::{self, Background, NewTabPrefs};
 use crate::png_image::Rgba;
 use crate::settings_writer;
 use crate::shell::ShellView;
+use crate::start_page;
 use crate::{AppWindow, Ctl, MARK_LARGE, NewThumb, NewTile, Theme, with_win};
 
 /// What the picture row says when nothing is wrong.
@@ -201,6 +202,34 @@ impl Ctl {
                 c.sync();
             },
         );
+    }
+
+    /// "Default" (0) or "Custom address" (1) on the settings page, for every window at once.
+    pub(crate) fn set_start_mode(&mut self, which: i32) {
+        let mut start = self.shell.start_page().clone();
+        start.custom = which == 1;
+        self.start_save(start);
+    }
+
+    /// The address field on the settings page was typed in.
+    pub(crate) fn set_start_address(&mut self, text: &str) {
+        let mut start = self.shell.start_page().clone();
+        start.address = text.to_string();
+        self.start_save(start);
+    }
+
+    fn start_save(&mut self, start: start_page::StartPage) {
+        self.shell.set_start_page(start.clone());
+        let file = self.win.newtab.settings_file.clone();
+        settings_writer::later(
+            "the new tab page's address",
+            move || start_page::save(&file, &start),
+            |c, e| {
+                c.win.newtab.note = Some(format!("Not saved: {e}"));
+                c.sync();
+            },
+        );
+        self.sync();
     }
 
     /// The settings page's choice of background (the grid's number, see `Background::index`), saved at once.
@@ -498,6 +527,13 @@ impl Ctl {
         app.set_newtab_busy(self.win.newtab.busy);
         app.set_newtab_count(count_index(prefs.count));
         app.set_newtab_hidden(i32::try_from(prefs.hidden.len()).unwrap_or(i32::MAX));
+        let start = self.shell.start_page();
+        app.set_start_custom(start.custom);
+        app.set_start_error(start.error().into());
+        // Not under the person's typing: an edit still queued would be typed over.
+        if !app.get_start_field_focused() && app.get_start_address().as_str() != start.address {
+            app.set_start_address(start.address.as_str().into());
+        }
         // The plus tile's field: closed once the site was added, and its note gone with it.
         if std::mem::take(&mut self.win.newtab.add_done) {
             app.set_newtab_adding(false);

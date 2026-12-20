@@ -530,6 +530,14 @@ impl Ctl {
         state["settings"]["term_start"] = serde_json::json!(app.get_term_start());
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
         state["settings"]["quick_key"] = self.quick_key_json(&app);
+        state["settings"]["start"] = serde_json::json!({
+            "custom": app.get_start_custom(),
+            "address": app.get_start_address().to_string(),
+            "error": app.get_start_error().to_string(),
+            "mode_box": [app.get_start_mode_x(), app.get_start_mode_y(), app.get_start_mode_w(), app.get_start_mode_h()],
+            "field_box": [app.get_start_field_x(), app.get_start_field_y(), app.get_start_field_w(), app.get_start_field_h()],
+        });
+        state["keys_class"] = serde_json::json!(fb_win::page_key::focused_class());
         // The Backgrounds card as the page shows it, and the blurred stills made.
         state["settings"]["backdrop"] = serde_json::json!({
             "search": app.get_search_backdrop(),
@@ -1258,6 +1266,16 @@ impl Ctl {
                 // The quick bar is a window of its own over the page: a click on the page reaches the page's view (a
                 // child window the e2e never clicks into), so the handler a real click outside runs is called.
                 self.quick_close_outside();
+            }
+            // An untouched new tab: the click a person's would be (the view itself takes no click here).
+            Cmd::ClickPage
+                if self
+                    .shell
+                    .active()
+                    .is_some_and(|a| self.shell.is_untouched(a))
+                    && self.win.shown.suggestions.is_empty() =>
+            {
+                self.apply(vec![UiAct::FocusPage]);
             }
             Cmd::ClickPage => {
                 let r = page_rect(&app);

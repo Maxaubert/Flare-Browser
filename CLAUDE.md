@@ -140,6 +140,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   Mute is per tab for the run (`Shell::muted`, `WebBackend::set_muted`). The tile menu's ops are `tile_op` messages,
   obeyed only for a tile the page was given; Rename is kept in `settings.json` (`NewTabPrefs::names`). The engine's
   own page menu is not ours.
+- New tab at a custom address (`start_page.rs`, `shell/start.rs`): the tab is `untouched` until clicked, Escape or
+  sent somewhere. Read `untouched` wherever `about:blank` stands for "a blank tab". Only `start_waiting` (not
+  `ntp_waiting`) holds the old page for it (`hold.rs`). A new blank tab is opened with `new_start_tab`. e2e
+  `newtab-url`, `newtab-url-focus` (hidden desktop; flaky when the window's caption flashes there).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
 - Tab row motion (look G1): `crates/fb/src/tab_motion.rs` is pure (time is an argument): a closing row is a ghost that keeps its

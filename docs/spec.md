@@ -217,6 +217,12 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   The "new tab" row sits right under the last tab and scrolls with the list (Max, 2026-12-11); the bookmarks stay at
   the sidebar's foot. A tab opened in front at the list's end scrolls the list to its end, so the new tab and the row
   stay in view.
+- New tab page (Max, 2026-12-20): settings, New tab, "Default" or "Custom address" (http and https, the address
+  bar's own reading; `new_tab_address` in `settings.json`; an empty or unreadable one is the default). With an
+  address, every new blank tab (Ctrl+T, the sidebar row, menus, the last tab closed, a start with nothing to restore)
+  loads it. Until the page is clicked, Escape is pressed or the tab is sent somewhere, the address field stays empty
+  and keeps the keys (the page's autofocus does not take them), that load is no history visit and Ctrl+Shift+T does
+  not reopen it. Restored tabs, links and duplicates are ordinary tabs.
 - The address bar shows the URL, accepts a URL or a search, and shows suggestions from history and bookmarks.
   The centered bar (Ctrl+L) opens with a list: the recent pages, newest first (one row per page, not the page in
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for

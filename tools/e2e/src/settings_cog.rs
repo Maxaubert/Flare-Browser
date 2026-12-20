@@ -83,7 +83,7 @@ fn shot(run: &mut Run, dir: &Path, name: &str) -> Result<(), String> {
 
 /// A click on section `i`'s name in the settings frame's list (0 General, 1 Terminal, 2 Extensions, 3 Ad
 /// blocking), and the section shown.
-fn section(run: &mut Run, i: usize, label: &str) -> Result<Value, String> {
+pub(crate) fn section(run: &mut Run, i: usize, label: &str) -> Result<Value, String> {
     let s = run.state().ok_or("no state")?;
     let (it, step) = (&settings(&s)["nav_item"], &settings(&s)["nav_step"]);
     let x = f(&it[0]) + f(&step[0]) * i as f64 + f(&it[2]) / 2.0;

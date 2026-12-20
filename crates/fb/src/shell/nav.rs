@@ -140,6 +140,14 @@ impl Shell {
             self.page_tab_goes(id, url);
             return;
         }
+        // Sent somewhere: the tab is like any other, and where it lands is a visit, the new tab's own address too.
+        if let Some(p) = self.pages.get_mut(id)
+            && p.start_load
+        {
+            p.untouched = false;
+            p.start_load = false;
+            p.visited.clear();
+        }
         if self.hold_tab.as_deref() == Some(id)
             && let Some(held) = &mut self.held_url
         {
@@ -362,7 +370,10 @@ impl Shell {
         }
         match nav {
             Nav::Reload => self.reload(&id),
-            _ => self.web.go(&id, nav),
+            _ => {
+                self.touch(&id);
+                self.web.go(&id, nav);
+            }
         }
         Vec::new()
     }

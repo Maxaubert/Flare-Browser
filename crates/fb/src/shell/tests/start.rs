@@ -1,0 +1,159 @@
+//! Tests of `shell/start.rs`.
+
+use super::*;
+use crate::start_page::StartPage;
+use fb_store::Write;
+
+const HOME: &str = "http://127.0.0.1:1/home";
+
+fn custom() -> (Shell, FakeWeb, Seen) {
+    let (s, fake, seen) = shell();
+    let s = s.with_start_page(StartPage {
+        custom: true,
+        address: HOME.into(),
+    });
+    (s, fake, seen)
+}
+
+fn visits(s: &mut Shell) -> Vec<String> {
+    s.take_store_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            StoreOp::Write(Write::Visit { url, .. }) => Some(url),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The first tab, then Ctrl+T: the new tab's id.
+fn open_new() -> (Shell, FakeWeb, Seen, String) {
+    let (mut s, fake, seen) = custom();
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    s.take_store_ops();
+    assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+    let id = s.active().unwrap().to_string();
+    (s, fake, seen, id)
+}
+
+fn land(s: &mut Shell, tab: &str, url: &str) {
+    s.on_event(WebEvent::Url {
+        tab: tab.into(),
+        url: url.into(),
+    });
+    s.on_event(loaded_in(tab, url));
+}
+
+#[test]
+fn a_new_tab_opens_the_address_with_an_empty_field_and_is_no_visit() {
+    let (mut s, _fake, seen, id) = open_new();
+    assert!(s.is_untouched(&id));
+    assert_eq!(s.page().url, HOME);
+    assert_eq!(s.view().address, "");
+    // A redirect, its load and its title leave the field empty and write no visit.
+    drain(&mut s, &seen);
+    land(&mut s, &id, "http://127.0.0.1:1/home/en");
+    s.on_event(WebEvent::Title {
+        tab: id.clone(),
+        title: "Home".into(),
+    });
+    s.on_event(WebEvent::SameDocument {
+        tab: id.clone(),
+        url: "http://127.0.0.1:1/home/en/step".into(),
+    });
+    assert_eq!(s.view().address, "");
+    assert_eq!(s.view().security, Security::None);
+    assert!(visits(&mut s).is_empty());
+    // Taken by the person: the address shows, and where they go next is a visit.
+    s.touch_front();
+    assert_eq!(s.view().address, "http://127.0.0.1:1/home/en/step");
+    land(&mut s, &id, "http://127.0.0.1:1/next");
+    assert_eq!(visits(&mut s), ["http://127.0.0.1:1/next"]);
+}
+
+#[test]
+fn typing_an_address_takes_the_tab_and_that_is_a_visit_even_to_the_same_page() {
+    let (mut s, _fake, seen, id) = open_new();
+    drain(&mut s, &seen);
+    assert!(s.submit_address(HOME));
+    assert!(!s.is_untouched(&id));
+    s.on_event(loaded_in(&id, HOME));
+    assert_eq!(visits(&mut s), [HOME]);
+}
+
+#[test]
+fn a_click_before_the_page_loaded_still_counts_no_visit_of_the_new_tabs_own_page() {
+    let (mut s, _fake, _seen, id) = open_new();
+    s.touch_front();
+    land(&mut s, &id, HOME);
+    assert!(visits(&mut s).is_empty());
+}
+
+#[test]
+fn the_field_keeps_the_keys_when_the_page_comes_up_and_when_the_tab_comes_back() {
+    let (mut s, _fake, seen) = custom();
+    s.open(HOME, rect(800));
+    drain(&mut s, &seen);
+    // A first start with nothing to restore.
+    let (mut s, _fake, seen) = custom();
+    s.restore(&Session::default(), None, rect(800));
+    assert!(s.is_untouched("t1"));
+    let acts = s.on_event(WebEvent::Ready { tab: "t1".into() });
+    assert_eq!(acts, [UiAct::HoldAddress]);
+    drain(&mut s, &seen);
+    s.new_tab("http://127.0.0.1:1/b", Place::End, true);
+    assert_eq!(s.pick("t1"), [UiAct::FocusAddress]);
+}
+
+#[test]
+fn the_last_tab_closed_gives_a_new_one_and_an_untouched_tab_is_not_reopened() {
+    let (mut s, _fake, seen) = custom();
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    assert_eq!(s.close_tab("t1"), [UiAct::FocusAddress]);
+    let id = s.active().unwrap().to_string();
+    assert!(s.is_untouched(&id));
+    s.close_tab(&id);
+    // Only the page the person had is on the closed list.
+    s.on_key(&Key::new(vk::T, true, true, false), false);
+    assert_eq!(s.page().url, "http://127.0.0.1:1/a");
+}
+
+#[test]
+fn the_old_page_stays_until_the_new_one_has_loaded() {
+    let (mut s, fake, seen, id) = open_new();
+    let now = Instant::now();
+    s.tick(now);
+    assert!(visible(&fake, "t1"), "the old page is still up");
+    drain_events(&mut s, &seen);
+    s.on_event(loaded_in(&id, HOME));
+    s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + 10));
+    s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + hold::SWAP_MS + 20));
+    assert!(!visible(&fake, "t1"));
+    assert!(visible(&fake, &id));
+}
+
+#[test]
+fn links_and_duplicates_are_ordinary_tabs_and_the_default_is_unchanged() {
+    let (mut s, _fake, seen, id) = open_new();
+    drain(&mut s, &seen);
+    s.on_event(WebEvent::NewTab {
+        tab: id,
+        url: "http://127.0.0.1:1/link".into(),
+    });
+    assert!(!s.is_untouched(s.active().unwrap()));
+    s.set_start_page(StartPage::default());
+    s.new_blank_tab();
+    assert_eq!(s.page().url, START_PAGE);
+    assert!(!s.is_untouched(s.active().unwrap()));
+}
+
+#[test]
+fn a_page_that_never_loads_holds_the_old_one_no_longer_than_any() {
+    let (mut s, fake, _seen, id) = open_new();
+    s.tick(Instant::now() + Duration::from_millis(hold::HOLD_MS + 10));
+    s.tick(Instant::now() + Duration::from_millis(hold::HOLD_MS + hold::SWAP_MS + 20));
+    assert!(!visible(&fake, "t1"));
+    assert!(visible(&fake, &id));
+    assert_eq!(s.view().address, "");
+}

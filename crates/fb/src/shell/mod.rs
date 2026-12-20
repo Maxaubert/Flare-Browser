@@ -106,6 +106,7 @@ mod records;
 mod shield;
 mod sleep;
 mod split;
+mod start;
 mod switch;
 mod win;
 mod windows;
@@ -171,6 +172,9 @@ pub const QUICK_TEXT_MAX: usize = 20_000;
 pub enum UiAct {
     /// The address field takes the keys, its text selected (a new tab, a click on it).
     FocusAddress,
+    /// The address field takes the keys if it does not have them, and keeps what is typed (an untouched new tab
+    /// whose page came up).
+    HoldAddress,
     /// The centered address bar opens and takes the keys, the page's address selected (Ctrl+L, PR 13).
     FocusOmni,
     /// Ctrl+L with the centered bar open: the keys come back to its field and its text is selected again; the
@@ -247,6 +251,12 @@ pub struct PageState {
     pub favicon_url: String,
     /// Counts the icon's changes, so the window decodes each icon once.
     pub favicon_gen: u64,
+    /// A new tab at the person's address, untouched (`start.rs`).
+    pub untouched: bool,
+    /// It was opened as one and has not been sent anywhere since: its first load is no visit.
+    pub start_load: bool,
+    /// When that first load ended.
+    pub start_done: Option<Instant>,
     /// The colour the site gave the tab's row, as the window last worked it out (saved in the tab's session entry).
     pub tint: Option<SavedTint>,
     /// Pop-ups the page opened as tabs.
@@ -792,6 +802,10 @@ pub struct Shell {
     page_opened: BTreeSet<String>,
     /// A tab a page opens is being made: its view is not hidden at birth.
     opening_by_page: bool,
+    /// What a new blank tab opens.
+    start_page: crate::start_page::StartPage,
+    /// The tab being made is a new one at that address.
+    opening_start: bool,
     /// The new tab page is a web page in the tab's own view (look N1): served from the app, with the page bridge.
     /// The tab's address stays `about:blank` for everything else in the shell (the engine's events for the page's
     /// address are renamed, [`Shell::alias_ntp`]).
@@ -904,6 +918,8 @@ impl Shell {
             popup_log: Vec::new(),
             page_opened: BTreeSet::new(),
             opening_by_page: false,
+            start_page: Default::default(),
+            opening_start: false,
             web_ntp: false,
             ntp_down: None,
             ntp_said: BTreeSet::new(),
@@ -975,6 +991,14 @@ impl Shell {
         self
     }
 
+    /// The first tab of a start with nothing to restore: a new blank tab, as the person has it set.
+    fn open_blank(&mut self, bounds: PhysRect) {
+        let custom = self.start_page.url();
+        self.opening_start = custom.is_some();
+        self.open(custom.as_deref().unwrap_or(START_PAGE), bounds);
+        self.opening_start = false;
+    }
+
     /// Opens the first tab at `url`, in the page area `bounds`. With an extension to add, the page waits on
     /// `about:blank` until the engine has answered.
     pub fn open(&mut self, url: &str, bounds: PhysRect) {
@@ -1041,7 +1065,10 @@ impl Shell {
             })
             .collect();
         if tabs.is_empty() || self.ext.is_some() {
-            self.open(url.unwrap_or(START_PAGE), bounds);
+            match url {
+                Some(u) => self.open(u, bounds),
+                None => self.open_blank(bounds),
+            }
             return;
         }
         self.win.bounds = bounds;
@@ -1144,7 +1171,7 @@ impl Shell {
                 && self
                     .pages
                     .get(&id)
-                    .is_none_or(|p| p.url.eq_ignore_ascii_case(START_PAGE));
+                    .is_none_or(|p| p.untouched || p.url.eq_ignore_ascii_case(START_PAGE));
             if blank {
                 self.close_tab_quiet(&id);
             }
@@ -1203,6 +1230,9 @@ impl Shell {
             PageState {
                 url: url.to_string(),
                 loading: true,
+                // Not the blank page the start's extensions wait on.
+                untouched: self.opening_start,
+                start_load: self.opening_start,
                 ..PageState::default()
             },
         );
@@ -1267,6 +1297,9 @@ impl Shell {
             favicon_url: String::new(),
             favicon_gen: 0,
             tint: None,
+            untouched: false,
+            start_load: false,
+            start_done: None,
             opened: 0,
             committed: String::new(),
             nav: 0,
@@ -1400,10 +1433,12 @@ impl Shell {
             active: active.and_then(|a| self.win.tabs.index_of(a)),
             address: match internal {
                 Some(p) => p.label().to_string(),
+                None if page.untouched => String::new(),
                 None => shown_address(&page.url).to_string(),
             },
             security: match internal {
                 Some(_) => Security::None,
+                None if page.untouched => Security::None,
                 None => Security::of_page(&page.url, &self.cert_errors),
             },
             loading: page.loading && internal.is_none(),
@@ -1552,7 +1587,7 @@ impl Shell {
     /// The new tab button and Ctrl+T: a blank tab at the end, in front, the address field taking the keys.
     pub fn new_blank_tab(&mut self) -> Vec<UiAct> {
         self.close_menu();
-        self.new_tab(START_PAGE, Place::End, true);
+        self.new_start_tab(Place::End, true);
         vec![UiAct::FocusAddress]
     }
 
@@ -1571,8 +1606,12 @@ impl Shell {
 
     /// Who takes the keys once another tab is in front: a page tab's page, else the page.
     fn keys_to_front(&self) -> UiAct {
-        self.internal_page()
-            .map_or(UiAct::FocusPage, InternalPage::focus)
+        let other = if self.page().untouched {
+            UiAct::FocusAddress
+        } else {
+            UiAct::FocusPage
+        };
+        self.internal_page().map_or(other, InternalPage::focus)
     }
 
     /// Runs `f` for the browsing helper: what it does never hands the keys to the page (a sleeping tab it fronts
@@ -1638,7 +1677,7 @@ impl Shell {
             && self.win.tabs.split_of(id).is_none();
         let mut acts = Vec::new();
         if self.win.tabs.len() == 1 {
-            self.new_tab(START_PAGE, Place::End, true);
+            self.new_start_tab(Place::End, true);
             acts.push(UiAct::FocusAddress);
         }
         let before = self.active().map(str::to_string);
@@ -1703,6 +1742,7 @@ impl Shell {
             // holds only what Ctrl+Shift+T can reopen, in this run and the next).
             if let Some(url) = savable(&self.saved_url(id, &page))
                 && !url.eq_ignore_ascii_case(START_PAGE)
+                && !page.untouched
             {
                 push_closed(
                     &mut self.closed,
@@ -2046,7 +2086,7 @@ impl Shell {
             .as_deref()
             .filter(|_| self.hold_tab.as_deref() == self.active());
         let url = held.unwrap_or(&self.page().url);
-        if url.eq_ignore_ascii_case(START_PAGE) {
+        if self.page().untouched || url.eq_ignore_ascii_case(START_PAGE) {
             UiAct::FocusAddress
         } else {
             UiAct::FocusPage
