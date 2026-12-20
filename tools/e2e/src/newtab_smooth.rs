@@ -70,11 +70,15 @@ var b=new Uint8Array(c.width*4),n={};G.readPixels(0,c.height>>1,c.width,1,G.RGBA
 for(var i=0;i<b.length;i+=4)n[b[i]+','+b[i+1]+','+b[i+2]]=1;return Object.keys(n).length>1})():null}})()";
 
 /// How the page in front is drawn at first: the entrance animations of its parts, and what would show of it before
-/// its settings are in (the page is marked `live` only then).
+/// its settings are in (the page is marked `live` only then). Read without `calm` (Windows' animation effects off,
+/// as on CI): its `.001s` transition of everything would give the value from before the change.
 const FIRST_LOOK: &str = "(function(){var r=document.documentElement,q=function(s){return getComputedStyle(\
 document.querySelector(s))},a=[q('.hero > .search').animationName,q('.gi').animationName,q('.tile').animationName];\
-r.classList.remove('live');var v=[q('#page').visibility,q('#wc').visibility];r.classList.add('live');\
-return {moving:a.filter(function(n){return n!=='none'}).length,early:v.filter(function(n){return n!=='hidden'}).length}})()";
+var look=function(){r.classList.remove('live');var v=[q('#page').visibility,q('#wc').visibility];\
+var n=v.filter(function(x){return x!=='hidden'}).length;r.classList.add('live');q('#page').visibility;return n};\
+var calm=r.classList.contains('calm');\
+r.classList.remove('calm');q('#page').visibility;var early=look();r.classList.toggle('calm',calm);\
+return {moving:a.filter(function(n){return n!=='none'}).length,early:early}})()";
 
 /// The person's look, and their records when `FB_PERF_PROFILE` holds a copy of `browser.db`.
 fn prepare(profile: &std::path::Path) -> std::io::Result<()> {
