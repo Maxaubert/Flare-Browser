@@ -135,6 +135,29 @@ fn a_closed_front_tab_stays_on_screen_until_the_next_one_is_painted() {
 }
 
 #[test]
+fn a_closed_page_is_muted_and_waits_no_longer_than_its_limit() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    loaded_all(&mut s);
+    let front = s.active().unwrap().to_string();
+    let next = on_ntp_page(&mut s, &seen, &fake);
+    s.ntp_ready(&next);
+    s.tick(later());
+    s.pick(&front);
+    drain(&mut s, &seen);
+    let blank = on_ntp_page(&mut s, &seen, &fake);
+    // The page on the screen closes while the next one never says it is ready.
+    s.close_tab(&front);
+    drain(&mut s, &seen);
+    assert!(fake.probe(&front).is_some());
+    assert!(fake.calls().contains(&Call::Mute(front.clone())));
+    let cap = Duration::from_millis(super::super::hold::CLOSE_MS + 100);
+    s.tick(Instant::now() + cap);
+    s.tick(Instant::now() + cap + Duration::from_millis(super::super::hold::SWAP_MS + 50));
+    assert!(fake.probe(&front).is_none());
+    assert!(fake.probe(&blank).unwrap().visible);
+}
+
+#[test]
 fn typing_right_after_a_new_tab_takes_no_still_of_the_unpainted_page() {
     let (mut s, fake, seen) = web_ntp_shell();
     loaded_all(&mut s);

@@ -807,6 +807,8 @@ pub trait WebBackend {
     /// Sets the preferred colour scheme pages are told and the default background colour of every view, now and for
     /// the views made later (look plan P2). The profile has one scheme, so it is the same for all views.
     fn set_page_look(&mut self, look: PageLook);
+    /// Silences the tab's page: a closed tab's view that stays on the screen for a moment plays nothing.
+    fn mute(&mut self, tab: &str);
     /// Closes and frees the tab's page view. The browser environment goes with the last view.
     fn close(&mut self, tab: &str) {
         self.close_view(&Slot::page(tab));

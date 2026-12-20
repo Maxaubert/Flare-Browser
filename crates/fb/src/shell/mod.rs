@@ -1639,6 +1639,7 @@ impl Shell {
         // The view to close stays up when it is on the screen; with no next view to wait for it goes below.
         let lingers = had_view && on_screen && (closed.front_changed || self.win.hold.is_some());
         if lingers {
+            self.web.mute(id);
             self.win.closing.push(id.to_string());
         }
         if closed.front_changed {

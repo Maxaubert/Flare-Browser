@@ -7,7 +7,8 @@
 //! needs a frame or two before it shows at its new place).
 //!
 //! A close of the tab in front is the same: its view stays on the screen until the next one is painted and in place,
-//! and only then is it closed. A view shown again needs a moment before it has something to show, too.
+//! and only then is it closed. A view shown again needs a moment before it has something to show, too. A closed page
+//! is muted while it waits, and it never waits longer than [`CLOSE_MS`].
 
 use super::*;
 
@@ -24,6 +25,9 @@ pub(super) const PAINT_MS: u64 = 100;
 /// The longest an overlay (suggestions typed right after Ctrl+T) waits for the new page before it covers the page
 /// area (ms). Sooner, its still would be taken of a page with nothing painted.
 pub(super) const OVERLAY_MS: u64 = 700;
+
+/// The longest a closed tab's page stays on the screen (ms).
+pub(super) const CLOSE_MS: u64 = 700;
 
 /// How far below its place a view waits: below any window.
 const PARK_Y: i32 = 20_000;
@@ -164,7 +168,13 @@ impl Shell {
                 || now.saturating_duration_since(h.since) >= Duration::from_millis(PAINT_MS))
         {
             self.place_held("ready", now);
-        } else if now.saturating_duration_since(h.since) >= Duration::from_millis(HOLD_MS) {
+        } else if now.saturating_duration_since(h.since)
+            >= Duration::from_millis(if self.win.closing.is_empty() {
+                HOLD_MS
+            } else {
+                CLOSE_MS
+            })
+        {
             self.place_held("late", now);
         } else {
             return false;

@@ -168,6 +168,8 @@ impl Shell {
                 self.web.close(&tab);
             }
         }
+        // A closed tab still waiting on the screen goes with its window, not with the state dropped below.
+        self.close_lingering();
         self.close_pages_quiet();
         let next = if self.front != id && self.parked.contains_key(&self.front) {
             Some(self.front)

@@ -2703,6 +2703,16 @@ impl WebBackend for WebHost {
         }
     }
 
+    fn mute(&mut self, tab: &str) {
+        if let Some(l) = self.live(&Slot::page(tab))
+            && let Ok(w8) = l.webview.cast::<ICoreWebView2_8>()
+            // SAFETY: a live view's own interface, on the UI thread that made it.
+            && let Err(e) = unsafe { w8.SetIsMuted(true) }
+        {
+            log::warn!("mute: {e}");
+        }
+    }
+
     fn suspend(&mut self, tab: &str) {
         let _span = diag::span("engine-suspend");
         let answer = |sink: &Sink, ok: bool| {
