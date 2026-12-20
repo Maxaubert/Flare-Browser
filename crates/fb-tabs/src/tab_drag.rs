@@ -101,6 +101,13 @@ impl TabDrag {
         self.drop_at = Some(drop_slot(&self.lanes, carry.from, carry.d));
     }
 
+    /// Makes the press a carry before [`DRAG_SLOP`] along the axis: the pointer travelled across it.
+    pub fn lift(&mut self) {
+        if let Some(c) = self.carry.as_mut() {
+            c.live = true;
+        }
+    }
+
     pub fn release(&mut self) -> Release {
         let Some(carry) = self.carry.take() else {
             return Release::Nothing;

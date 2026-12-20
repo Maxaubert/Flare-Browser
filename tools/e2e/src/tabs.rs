@@ -121,7 +121,7 @@ pub(crate) fn start(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
 /// the toolbar did not have, and not Downloads and Terminal, so the toolbar has them as it did before the dock was
 /// settable. (By default the dock holds Downloads and Terminal and the toolbar has neither: `foot-dock-edit`.)
 pub(crate) fn toolbar_has_downloads_and_terminal() -> Value {
-    json!({"foot_dock": {"items": ["settings", "history", "shield", "extensions"]}})
+    json!({"foot_dock": {"items": ["settings", "history", "bookmarks", "shield", "extensions"], "v": 2}})
 }
 
 /// As [`start`], with the dock list `toolbar_has_downloads_and_terminal` written first.

@@ -38,6 +38,11 @@ impl Shell {
     /// A key the app took, from the page's hook or the window's own handler. `repeat`: an autorepeat of a
     /// key already held.
     pub fn on_key(&mut self, k: &Key, repeat: bool) -> Vec<UiAct> {
+        if k.vk == fb_tabs::keymap::vk::ESCAPE
+            && let Some(acts) = self.escape_drag()
+        {
+            return acts;
+        }
         let Some(chord) = chord_of(k) else {
             return Vec::new();
         };
@@ -88,6 +93,7 @@ impl Shell {
                 self.toggle_star();
             }
             Chord::History => return self.toggle_history(),
+            Chord::Bookmarks => return self.toggle_bookmarks(),
             Chord::Downloads => return self.toggle_downloads(),
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
             Chord::Settings => return self.toggle_settings(),

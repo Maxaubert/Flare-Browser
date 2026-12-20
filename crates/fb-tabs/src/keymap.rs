@@ -69,6 +69,8 @@ pub enum Chord {
     Bookmark,
     /// Ctrl+H: the history page opens, or closes.
     History,
+    /// Ctrl+Shift+O: the bookmarks page.
+    Bookmarks,
     /// Ctrl+F: the find bar opens (or its field takes the keys again).
     Find,
     /// F3: the next match (the find bar opens when it is closed).
@@ -257,7 +259,7 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
         vk::D if c && !s && !a => Chord::Bookmark,
         vk::H if c && !s && !a => Chord::History,
         // Ctrl+Shift+O: the bookmarks, which live at the top of the history page (look K4).
-        vk::O if c && s && !a => Chord::History,
+        vk::O if c && s && !a => Chord::Bookmarks,
         vk::F if c && !s && !a => Chord::Find,
         vk::J if c && !s && !a => Chord::Downloads,
         vk::OEM_COMMA if c && !s && !a => Chord::Settings,
@@ -292,6 +294,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::Address
             | Chord::Bookmark
             | Chord::History
+            | Chord::Bookmarks
             | Chord::Find
             | Chord::Downloads
             | Chord::Terminal
@@ -317,6 +320,7 @@ impl Chord {
             Chord::Forward => "going forward",
             Chord::Bookmark => "bookmarking the page",
             Chord::History => "the history",
+            Chord::Bookmarks => "the bookmarks",
             Chord::Find | Chord::FindNext | Chord::FindPrevious => "find in page",
             Chord::Downloads => "the downloads",
             Chord::Terminal => "the terminal",
@@ -701,10 +705,10 @@ mod tests {
     fn the_bookmark_and_history_keys() {
         assert_eq!(chord_of(&ctrl(vk::D)), Some(Chord::Bookmark));
         assert_eq!(chord_of(&ctrl(vk::H)), Some(Chord::History));
-        // Ctrl+Shift+O opens the same page: the bookmarks are at its top.
+        // Ctrl+Shift+O opens the bookmarks page.
         assert_eq!(
             chord_of(&Key::new(vk::O, true, true, false)),
-            Some(Chord::History)
+            Some(Chord::Bookmarks)
         );
         assert_eq!(chord_of(&ctrl(vk::O)), None);
         // Alt+D stays the address field's.

@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(t[1].ink, colour(plus_face(Appearance::Light).ink));
         let all = swatches(Appearance::Noctua);
         assert_eq!(all.len(), 5);
-        assert!(all.iter().all(|s| s.tiles.row_count() == 6));
+        assert!(all.iter().all(|s| s.tiles.row_count() == 7));
     }
 
     #[test]

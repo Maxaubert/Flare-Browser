@@ -36,7 +36,7 @@ pub enum Tool {
     },
     /// The foot dock's "+" tile: the tools that could be added.
     DockAdd(Vec<Item>),
-    /// A button of this toolbar for a tool the dock does not hold (History, Ad blocking, Extensions): it can go back.
+    /// A button of this toolbar for a tool the dock does not hold (History, Bookmarks, Shield, Extensions): it can go back.
     Bar(Item),
 }
 
@@ -329,11 +329,7 @@ mod tests {
         );
         assert_eq!(
             words(&tile(Item::Shield, true, false, &[Item::Extensions])),
-            [
-                "Move left",
-                "Remove from the dock",
-                "Add Extensions to the dock"
-            ]
+            ["Move left", "Remove from the dock", "Add Extensions"]
         );
         assert_eq!(
             menu(&tile(Item::Terminal, true, true, &[]))[0].0,
@@ -343,11 +339,8 @@ mod tests {
         assert_eq!(
             menu(&Tool::DockAdd(vec![Item::History, Item::Terminal])),
             [
-                (MenuAct::AddToDock(Item::History), "Add History to the dock"),
-                (
-                    MenuAct::AddToDock(Item::Terminal),
-                    "Add Terminal to the dock"
-                )
+                (MenuAct::AddToDock(Item::History), "Add History"),
+                (MenuAct::AddToDock(Item::Terminal), "Add Terminal")
             ]
         );
         assert!(menu(&Tool::DockAdd(vec![])).is_empty());

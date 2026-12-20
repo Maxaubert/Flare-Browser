@@ -120,9 +120,13 @@ pub struct PopupFit {
 }
 
 impl Shell {
-    /// The window's scale (device pixels per logical pixel).
+    /// The window's scale (device pixels per logical pixel): a split's gap and smallest pane, and a drag's pointer,
+    /// are in logical px times it. A new one lays the panes out again.
     pub fn set_ui_scale(&mut self, scale: f32) {
-        self.ui_scale = scale;
+        if scale != self.ui_scale {
+            self.ui_scale = scale;
+            self.sync_panes();
+        }
     }
 
     /// A toolbar popup is open.

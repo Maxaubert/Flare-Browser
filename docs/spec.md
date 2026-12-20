@@ -222,12 +222,12 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for
   bookmarks when there are some. An emptied field shows that list again; typed text lists matching open tabs, then
   matching history and bookmarks (Max, 2026-12-11: "I just see an empty search bar when I open it").
-- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J.
+- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Shift+O.
 - The browser's own pages open as tabs (Max, 2026-12-12: "also settings and other different things should open as
-  tabs when you click them"). Settings (the cog, Ctrl+,), History (Ctrl+H) and Downloads (its button, Ctrl+J) each get
+  tabs when you click them"). Settings (the cog, Ctrl+,), History (Ctrl+H), Bookmarks (the dock, Ctrl+Shift+O; 2026-12-18, a page of its own, no longer at the top of History) and Downloads (its button, Ctrl+J) each get
   one tab, right after the tab in front; opening the page again switches to its tab. Extensions and Ad blocking are
   sections of the settings page, so their ways in (the shield's deep link, the extensions command) open the settings
-  tab at that section. The row has the page's glyph (cog, clock, download arrow) and title. The page is a Slint view
+  tab at that section. The row has the page's glyph (cog, clock, ribbon, download arrow) and title. The page is a Slint view
   drawn in the page area while its tab is in front (no web view, no still), and keeps its state (section, search
   text, scroll) while the person is on another tab. The address field shows the page's name ("Settings"); Back,
   Forward and Reload are off. An address entered there (or a bookmark, a history row, Claude's `navigate`) turns the
@@ -246,8 +246,14 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   pane is the front tab for everything (address bar, find, permissions, the helper, extensions). Visible panes never
   sleep and are stilled and hidden together. History, Downloads and Settings tabs may be panes; an address typed there
   gives the pane to the web tab. Full screen gives one pane the page area. A window too small for every pane shows the
-  focused one alone and keeps the split. Splits are saved and restored. Dragging tabs into a split and resizing the
-  gaps are step 2.
+  focused one alone and keeps the split. Splits are saved and restored. Drag a gap to resize, double click
+  it for equal sizes.
+- Drag to split (step 2): a tab dragged along the sidebar only reorders. Over the page area the tab that was in front
+  (the one used before it, when the front tab itself is dragged) shows with a preview of the new pane: the nearest of
+  the four sides of the pane under the pointer, or in a split's outer 8 % (at least 24 px) an edge of the whole layout;
+  past the limits "Replace". A release splits there. A pill with the icon and title follows the pointer. A release over
+  the top row, find bar, docked terminal or outside the window, Escape or a right click changes nothing. A pinned tab
+  stays pinned and a copy goes in; with one tab only, a new tab takes the other side.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
 - Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.

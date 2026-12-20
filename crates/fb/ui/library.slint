@@ -174,7 +174,7 @@ component HistoryActions inherits Rectangle {
     }
 }
 
-// One bookmark on the history page (look K4: bookmarks left the sidebar and live at the top of this page). A click
+// One bookmark on the bookmarks page. A click
 // opens the page, or opens and shuts the folder; a right click asks for its menu (rename, delete, move).
 component BookmarkRow inherits Rectangle {
     in property <BookmarkItem> item;
@@ -258,11 +258,6 @@ component BookmarkRow inherits Rectangle {
 export component HistoryPage inherits Rectangle {
     in property <[HistRow]> rows;
     in property <bool> loaded;
-    // The bookmarks, shown at the top while no search is typed (Ctrl+Shift+O opens this page too).
-    in property <[BookmarkItem]> bookmarks;
-    callback bookmark-clicked(int);
-    callback bookmark-menu(int, length, length);
-    callback bookmark-folder();
     // What the store said went wrong ("": nothing): shown in place of the empty state (audit 2026-12-07, 17).
     in property <string> error;
     in-out property <string> query;
@@ -314,36 +309,6 @@ export component HistoryPage inherits Rectangle {
             y: head.height;
             width: root.col-w;
             alignment: start;
-            if root.query == "": VerticalLayout {
-                padding-top: 8px;
-                padding-bottom: 6px;
-                HorizontalLayout {
-                    height: 30px;
-                    padding-left: 10px;
-                    Section { text: "Bookmarks"; }
-                    Rectangle { horizontal-stretch: 1; }
-                    TextButton {
-                        kind: 2;
-                        icon: Glyphs.plus-sidebar;
-                        label: "New folder";
-                        clicked => { root.bookmark-folder(); }
-                    }
-                }
-                if root.bookmarks.length == 0: Text {
-                    height: 30px;
-                    x: 10px;
-                    text: "Press Ctrl+D on a page to bookmark it.";
-                    font-family: Theme.font-ui;
-                    font-size: 12px;
-                    color: Theme.dim;
-                    vertical-alignment: center;
-                }
-                for item[i] in root.bookmarks: BookmarkRow {
-                    item: item;
-                    clicked => { root.bookmark-clicked(i); }
-                    menu(x, y) => { root.bookmark-menu(i, x, y); }
-                }
-            }
             if root.loaded && root.rows.length == 0 && root.error != "": EmptyState {
                 glyph: Glyphs.clock;
                 title: "History is not available";
@@ -356,7 +321,7 @@ export component HistoryPage inherits Rectangle {
             }
             for row[i] in root.rows: VerticalLayout {
                 if row.first: VerticalLayout {
-                    padding-top: i == 0 ? (root.query == "" ? 22px : 8px) : 22px;
+                    padding-top: i == 0 ? 8px : 22px;
                     padding-bottom: 6px;
                     padding-left: 10px;
                     Section { text: row.day; }
@@ -507,6 +472,85 @@ export component HistoryPage inherits Rectangle {
         y: root.short ? 0px : head.height;
         view-h: root.short ? list.height : list.height - head.height;
         content-h: root.short ? list.content-height : list.content-height - head.height;
+        scrolled: list.content-y;
+    }
+}
+
+// The bookmarks page (the dock's Bookmarks, Ctrl+Shift+O), over the page area: a new folder, the folders and pages.
+export component BookmarksPage inherits Rectangle {
+    in property <[BookmarkItem]> bookmarks;
+    // What the store said went wrong ("": nothing).
+    in property <string> error;
+    callback bookmark-clicked(int);
+    callback bookmark-menu(int, length, length);
+    callback bookmark-folder();
+    callback close();
+    callback tip(string, length, length, length, length);
+    // Escape closes the page.
+    keys := FocusScope {
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    public function focus-list() { keys.focus(); }
+    // The head's close button's right end (window coordinates), for the e2e's layout check.
+    out property <length> close-right: page-head.close-right;
+    background: Theme.ground;
+    opacity: self.visible ? 1 : 0;
+    animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <length> col-w: PageColumn.width(root.width);
+
+    list := Flickable {
+        width: root.width;
+        height: root.height;
+        content-height: box.preferred-height + 32px;
+        box := VerticalLayout {
+            x: (root.width - root.col-w) / 2;
+            y: 0px;
+            width: root.col-w;
+            alignment: start;
+            padding-top: 24px;
+            page-head := PageHead {
+                title: "Bookmarks";
+                subtitle: "Pages you saved.";
+                glyph: Glyphs.bookmark;
+                compact: root.col-w < 300px;
+                close => { root.close(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            HorizontalLayout {
+                padding-top: 12px;
+                padding-bottom: 8px;
+                alignment: start;
+                TextButton {
+                    kind: 2;
+                    icon: Glyphs.plus-sidebar;
+                    label: "New folder";
+                    clicked => { root.bookmark-folder(); }
+                }
+            }
+            if root.bookmarks.length == 0: EmptyState {
+                glyph: Glyphs.bookmark;
+                title: root.error == "" ? "No bookmarks yet" : "Bookmarks are not available";
+                line: root.error == "" ? "Press Ctrl+D on a page to bookmark it."
+                    : "The browser's records could not be read: " + root.error;
+            }
+            for item[i] in root.bookmarks: BookmarkRow {
+                item: item;
+                clicked => { root.bookmark-clicked(i); }
+                menu(x, y) => { root.bookmark-menu(i, x, y); }
+            }
+        }
+    }
+    ViewThumb {
+        x: root.width - self.width - 3px;
+        view-h: list.height;
+        content-h: list.content-height;
         scrolled: list.content-y;
     }
 }

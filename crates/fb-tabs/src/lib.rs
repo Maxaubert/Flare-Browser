@@ -1,9 +1,10 @@
 //! fb-tabs: the pure tab logic of Flare Browser (adapted from Flare's `flare-tabs`). The page-tab list and
 //! its rules, the used list and the Ctrl walk, the drag state machine, the chord table and the sidebar's
 //! sizes, the saved session (`restore` reads and writes it as JSON, `tabs_store` keeps the file), and when tabs
-//! sleep (`sleep`), the browser's own pages as tabs (`app_tabs`), and the layout of split view (`split`). No Slint, no engine, no clock: the app calls it.
+//! sleep (`sleep`), the browser's own pages as tabs (`app_tabs`), the layout of split view (`split`), and where a tab dragged over the page goes (`drag_zone`). No Slint, no engine, no clock: the app calls it.
 
 pub mod app_tabs;
+pub mod drag_zone;
 pub mod keymap;
 pub mod model;
 pub mod restore;
