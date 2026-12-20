@@ -1,0 +1,334 @@
+//! The new tab page.
+
+use super::*;
+
+/// How long the page may take after its load to say it is ready, and in all to load, before the Slint page is used.
+pub(super) const NTP_READY_MS: u64 = 2000;
+
+const NTP_LOAD_MS: u64 = 10_000;
+
+impl Shell {
+    /// The tab `id` has a view (it is open and not asleep).
+    /// The new tab page is the web page (and it has not failed): Settings shows its own rows then.
+    pub fn web_ntp_active(&self) -> bool {
+        self.web_ntp_on()
+    }
+
+    /// The new tab page is the web page (and it has not failed).
+    fn web_ntp_on(&self) -> bool {
+        self.web_ntp && !self.ntp_failed
+    }
+
+    /// A blank tab shows the new tab page when it is not held for the start's extensions and no page opened it.
+    fn ntp_eligible(&self, id: &str) -> bool {
+        self.hold_tab.as_deref() != Some(id)
+            && !self.opening_by_page
+            && !self.page_opened.contains(id)
+            && self.app_page_of(id).is_none()
+    }
+
+    /// The address a view is first opened at: the page itself for a blank tab that shows the new tab page.
+    pub(super) fn ntp_first<'a>(&mut self, id: &str, first: &'a str) -> &'a str {
+        if self.web_ntp_on() && first.eq_ignore_ascii_case(START_PAGE) && self.ntp_eligible(id) {
+            self.ntp_nav.insert(id.to_string(), Instant::now());
+            return crate::ntp_page::URL;
+        }
+        first
+    }
+
+    /// Renames the engine's events for the new tab page's address to the blank page (the rest of the shell knows
+    /// one blank page, as before), and keeps which tabs are on the page now.
+    pub(super) fn alias_ntp(&mut self, e: WebEvent) -> WebEvent {
+        use crate::ntp_page::is_page;
+        if !self.web_ntp {
+            return e;
+        }
+        match e {
+            WebEvent::Loading { tab, url, nav } if is_page(&url) => WebEvent::Loading {
+                tab,
+                url: START_PAGE.into(),
+                nav,
+            },
+            WebEvent::Url { tab, url } => {
+                if is_page(&url) {
+                    // A new document: the bridge's context of an old one is not used.
+                    self.ntp_on.insert(tab.clone(), None);
+                    WebEvent::Url {
+                        tab,
+                        url: START_PAGE.into(),
+                    }
+                } else {
+                    self.ntp_on.remove(&tab);
+                    self.ntp_nav.remove(&tab);
+                    self.ntp_loaded.remove(&tab);
+                    WebEvent::Url { tab, url }
+                }
+            }
+            WebEvent::SameDocument { tab, url } if is_page(&url) => WebEvent::SameDocument {
+                tab,
+                url: START_PAGE.into(),
+            },
+            WebEvent::Loaded {
+                tab,
+                url,
+                ok,
+                status,
+                nav,
+            } if is_page(&url) => {
+                if ok {
+                    self.ntp_loaded.insert(tab.clone(), Instant::now());
+                } else if !self.ntp_failed {
+                    log::warn!(
+                        "the new tab page did not load ({status}, {url}): the Slint page is used"
+                    );
+                    self.ntp_failed = true;
+                }
+                WebEvent::Loaded {
+                    tab,
+                    url: START_PAGE.into(),
+                    ok,
+                    status,
+                    nav,
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// The new tab page's keeping: a blank tab in front that is not on the page yet goes there, and a page that does
+    /// not become ready makes the Slint page the fallback. True when something changed.
+    pub(super) fn ntp_sync(&mut self, now: Instant) -> bool {
+        if self.ntp_failed && !self.ntp_on.is_empty() {
+            for tab in std::mem::take(&mut self.ntp_on).into_keys() {
+                if self.has_view(&tab) {
+                    self.web.navigate(&tab, START_PAGE);
+                }
+            }
+        }
+        if !self.web_ntp_on() {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(a) = self.active().map(str::to_string)
+            && self
+                .pages
+                .get(&a)
+                .is_some_and(|p| p.url.eq_ignore_ascii_case(START_PAGE))
+            && self.ntp_eligible(&a)
+            && self.has_view(&a)
+            && !self.ntp_on.contains_key(&a)
+            && !self.ntp_nav.contains_key(&a)
+        {
+            self.ntp_nav.insert(a.clone(), now);
+            self.web.navigate(&a, crate::ntp_page::URL);
+            changed = true;
+        }
+        let late =
+            |at: &Instant, ms: u64| now.saturating_duration_since(*at) >= Duration::from_millis(ms);
+        let ready_late = self.ntp_loaded.values().any(|at| late(at, NTP_READY_MS));
+        let load_late = self
+            .ntp_nav
+            .iter()
+            .any(|(t, at)| !self.ntp_on.contains_key(t) && late(at, NTP_LOAD_MS));
+        if ready_late || load_late {
+            log::warn!(
+                "the new tab page did not answer in time (loaded: {}): the Slint page is used",
+                !ready_late
+            );
+            self.ntp_failed = true;
+            self.ntp_nav.clear();
+            self.ntp_loaded.clear();
+            // The views on the page go back to the blank page: the Slint page covers them now.
+            for tab in std::mem::take(&mut self.ntp_on).into_keys() {
+                if self.has_view(&tab) {
+                    self.web.navigate(&tab, START_PAGE);
+                }
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// The page said it is ready.
+    pub fn ntp_ready(&mut self, tab: &str) {
+        self.ntp_loaded.remove(tab);
+        self.ntp_nav.remove(tab);
+        // The page has painted: its picture is taken soon, so a switch away from it (or to it) has a real one.
+        if self.active() == Some(tab) {
+            self.thumbs.poke(Instant::now());
+        }
+    }
+
+    /// The tab `id` shows the web new tab page and the page has not said it is ready yet (a view just made, or still
+    /// loading). Its slide waits for the page like a woken tab's.
+    pub fn ntp_waiting(&self, id: &str) -> bool {
+        self.web_ntp_on() && (self.ntp_nav.contains_key(id) || self.ntp_loaded.contains_key(id))
+    }
+
+    /// The messages the page sent that the window has not handled yet (tab, text).
+    pub fn take_ntp_inbox(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.ntp_inbox)
+    }
+
+    /// The tabs on the page whose bridge has spoken.
+    pub fn ntp_tabs(&self) -> Vec<String> {
+        self.ntp_on
+            .iter()
+            .filter(|(_, c)| c.is_some())
+            .map(|(t, _)| t.clone())
+            .collect()
+    }
+
+    /// The web page is in use (served, and it has not failed).
+    pub fn ntp_in_use(&self) -> bool {
+        self.web_ntp_on()
+    }
+
+    /// Gives the page `js` to run in the bridge's world: only a tab that is on the page, with the context it spoke
+    /// from.
+    pub fn ntp_reply(&mut self, tab: &str, js: &str) {
+        if let Some(Some(context)) = self.ntp_on.get(tab).copied() {
+            self.web.bridge_reply(tab, context, js);
+        }
+    }
+
+    /// The page's search box or a typed address: the address bar's rule (a search for text, `http` and `https`
+    /// only) in the tab that asked. Nothing else opens.
+    pub fn ntp_open_text(&mut self, tab: &str, text: &str) -> Vec<UiAct> {
+        if !self.ntp_on.contains_key(tab) {
+            return Vec::new();
+        }
+        match address_or_search(text).ok().and_then(|u| from_records(&u)) {
+            Some(url) => {
+                self.go_to(tab, &url);
+                vec![UiAct::FocusPage]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// A click on one of the page's tiles: an address from the records (`http` and `https` only).
+    pub fn ntp_open_url(&mut self, tab: &str, url: &str) -> Vec<UiAct> {
+        if !self.ntp_on.contains_key(tab) {
+            return Vec::new();
+        }
+        match from_records(url) {
+            Some(url) => {
+                self.go_to(tab, &url);
+                vec![UiAct::FocusPage]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// The page shows: the most visited sites are asked for again.
+    pub fn ntp_refresh_tiles(&mut self) {
+        self.lib.ask_tiles();
+    }
+
+    /// The tab `id` shows the new tab page: it is in front, a web tab at the blank page, not held for the start's
+    /// extensions and not opened by a page. Its view stays hidden; the Slint page is drawn instead.
+    pub(super) fn newtab_covers(&self, id: &str) -> bool {
+        !self.web_ntp_on()
+            && self.active() == Some(id)
+            && self.app_page_of(id).is_none()
+            && self
+                .pages
+                .get(id)
+                .is_some_and(|p| p.url.eq_ignore_ascii_case(START_PAGE))
+            && self.hold_tab.as_deref() != Some(id)
+            && !self.page_opened.contains(id)
+            && !self.opening_by_page
+    }
+
+    /// A view made for `id` at `first` (the address its first load opens) is kept from showing: `first` is the
+    /// blank page of a tab not held and not opened by a page, and it is to be in front (`front`).
+    pub(super) fn newtab_blocks(&mut self, id: &str, first: &str, front: bool) -> bool {
+        let blocks = front
+            && !self.web_ntp_on()
+            && first.eq_ignore_ascii_case(START_PAGE)
+            && self.hold_tab.as_deref() != Some(id)
+            && !self.opening_by_page
+            && !self.page_opened.contains(id);
+        if blocks {
+            self.set_newtab_hidden(id);
+        }
+        blocks
+    }
+
+    /// The new tab page is up for `id`: the tiles are asked for again (a fresh list each time it shows).
+    fn set_newtab_hidden(&mut self, id: &str) {
+        if self.newtab_hidden.as_deref() != Some(id) {
+            self.lib.ask_tiles();
+            self.newtab_hidden = Some(id.to_string());
+        }
+    }
+
+    /// A click on a tile of the new tab page: the tab in front goes to the site's address (from the records: a web
+    /// page only).
+    pub fn open_tile(&mut self, url: &str) -> Vec<UiAct> {
+        let (Some(url), Some(id)) = (from_records(url), self.active().map(str::to_string)) else {
+            return Vec::new();
+        };
+        if !self.newtab_covers(&id) {
+            return Vec::new();
+        }
+        self.go_to(&id, &url);
+        vec![UiAct::FocusPage]
+    }
+
+    /// A show of the view of `id` is turned into a hide while the new tab page covers it (the page is Slint's).
+    pub(super) fn newtab_gate(&mut self, id: &str, on: bool) -> bool {
+        if on && self.newtab_covers(id) {
+            self.set_newtab_hidden(id);
+            return false;
+        }
+        on
+    }
+
+    /// Keeps the front blank tab's view hidden under the new tab page, and gives the view back (through the reveal,
+    /// once the window has drawn the page area without the new tab page) when the tab left the blank page.
+    pub(super) fn newtab_sync(&mut self) -> bool {
+        self.page_opened.retain(|id| self.pages.contains_key(id));
+        let want = self
+            .active()
+            .filter(|a| self.newtab_covers(a))
+            .map(str::to_string);
+        match want {
+            Some(a) => {
+                if self.newtab_hidden.as_deref() != Some(a.as_str()) {
+                    if self.has_view(&a) {
+                        self.web.set_visible(&a, false);
+                        self.log_shown(&a, false);
+                    }
+                    self.set_newtab_hidden(&a);
+                    return true;
+                }
+            }
+            None => {
+                // An overlay open over the page waits: the show comes after it.
+                if self.newtab_hidden.is_some() && !self.overlay_open() {
+                    let h = self.newtab_hidden.take().unwrap_or_default();
+                    if self.active() == Some(h.as_str())
+                        && self.has_view(&h)
+                        && self.app_page_of(&h).is_none()
+                        && self.reveal.is_none()
+                    {
+                        self.reveal = Some(Reveal {
+                            tab: h,
+                            focus: false,
+                            asked: false,
+                        });
+                    }
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// A Shopping searches widget looks at the history: the store is asked for the newest visits.
+    pub fn ntp_ask_shop(&mut self) {
+        self.lib.ask_shop();
+    }
+}

@@ -1,7 +1,7 @@
 //! The Ctrl+Tab switcher (look pick 9.15, checklist tabs.b; `ui/switcher.slint`): once Ctrl has been held for
 //! [`SHOW_AFTER`] after a Ctrl+Tab or Ctrl+Shift+Tab (a quick tap switches with no bar), a bar of the tabs in the order of the used list (most recent first), each with the small picture of
 //! its page taken when it was left (`thumbs.rs`; a tab with none shows its icon and colour), the tab the walk is on
-//! marked. Letting go of Ctrl ends the walk (`main.rs`' 50 ms tick), and the bar goes with it, after it has been up for at least 150 ms. The wait is counted
+//! marked. Letting go of Ctrl ends the walk (`startup.rs`' 50 ms tick), and the bar goes with it, after it has been up for at least 150 ms. The wait is counted
 //! from the walk's first press; later Tab presses redraw the bar at once (`sync` calls `switcher_tick`).
 //!
 //! The walk itself is `fb-tabs`' (it fronts each tab as the keys step); this is only the picture of it. The bar is
