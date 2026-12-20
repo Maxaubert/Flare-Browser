@@ -16,8 +16,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   saved session (`restore.rs` reads and writes `session.json`, `tabs_store.rs` keeps the file).
 - Profile files: `session.json` (tabs, front tab, sidebar, last 25 closed tabs), `window.json` (normal size,
   place, maximised), `browser.db` (history, bookmarks, downloads) and `site-icons.bin` (the sites' icons, at most
-  512 and 4 MiB; `fb-store/src/icons.rs`, a thread of its own; a clear of the history keeps only the bookmarked and
-  pinned sites'). The icons are not a table: an older build refuses a newer `user_version`. Restored tabs sleep (no view) until first picked; only
+  512 and 4 MiB; `fb-store/src/icons.rs`, a thread of its own; after a delete from the history, the icons of the sites it
+  no longer holds go, bar bookmarked, pinned and added ones). The icons are not a table: an older build refuses a
+  newer `user_version`. Restored tabs sleep (no view) until first picked; only
   the front tab loads.
 - The quit (`fb/src/quit.rs`): call `quit::ask`, never `slint::quit_event_loop` alone, and only after every file is
   written. winit's hidden window is guarded against `WM_CLOSE` (`fb_win::loop_window`): destroyed, every wake-up of the

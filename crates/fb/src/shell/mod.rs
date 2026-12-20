@@ -623,15 +623,6 @@ pub struct RecordsView {
     pub bookmark_menu_glyphs: Vec<&'static str>,
 }
 
-/// What a clear of the history takes from the saved site icons.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Forget {
-    /// Every site that is not bookmarked or pinned.
-    All,
-    /// One site, when it is not bookmarked or pinned.
-    Host(String),
-}
-
 /// The tab menu's rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuItem {
@@ -756,8 +747,6 @@ pub struct Shell {
     keep_awake: BTreeSet<String>,
     /// Tabs whose page plays sound.
     audio: BTreeSet<String>,
-    /// The saved icons' clears the window has yet to act on ([`Shell::take_forgets`]).
-    forgets: Vec<Forget>,
     /// Tabs the person silenced (the tab menu), for this run.
     muted: BTreeSet<String>,
     /// The counter every window's tab ids come from.
@@ -901,7 +890,6 @@ impl Shell {
             keep_awake: BTreeSet::new(),
             audio: BTreeSet::new(),
             muted: BTreeSet::new(),
-            forgets: Vec::new(),
             download_tabs: BTreeMap::new(),
             scroll: BTreeMap::new(),
             restore: BTreeMap::new(),

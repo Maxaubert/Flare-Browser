@@ -242,8 +242,8 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
 - Right-click menus (2026-12-20): every row has a line icon. The tab menu also has Duplicate tab, Copy link and
   Mute or Unmute tab (web tabs only; mute lasts for the run, through sleep and a move to another window). A new tab
   page tile's menu has Open in new tab (behind), Open in new window, Copy link, Rename (kept in `settings.json`) and
-  Remove. Sites' icons are kept in `site-icons.bin` for the next run; a clear of the history keeps only the
-  bookmarked and pinned sites'.
+  Remove. Sites' icons are kept in `site-icons.bin` for the next run; after a delete from the history the icons of
+  the sites it no longer holds go, bar bookmarked, pinned and added ones.
 - Split view (step 1, 2026-12-18): the tab menu's "Split with current tab" puts that tab right of the focused pane
   (up to 4 panes, none under 200 x 150 logical px; else the row is not offered; pinned tabs are never in a split),
   "Remove from split" and "Separate all" undo it. 8 px between panes, a 2 px accent ring around the focused one

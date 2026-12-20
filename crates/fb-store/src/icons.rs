@@ -213,7 +213,7 @@ impl IconStore {
         }
     }
 
-    /// Forgets every site not in `keep` (a clear of the history).
+    /// Forgets every site not in `keep` (after a delete from the history).
     pub fn retain(&self, keep: BTreeSet<String>) {
         self.send(Op::Retain(keep));
     }

@@ -128,35 +128,32 @@ impl NtpGlue {
         self.icons.retain(|h, _| keep.contains(h));
     }
 
-    pub fn drop_icon(&mut self, host: &str) {
-        self.icons.remove(host);
-    }
-
-    /// An icon from the disk, for a site none was seen for yet.
-    pub fn note_saved_icon(&mut self, host: &str, png: &[u8]) {
-        if !self.icons.contains_key(host) {
-            self.note_icon(host, png);
-        }
-    }
-
     /// Keeps a site's icon for its tile: PNG bytes only, small, and a bounded number of sites.
     pub fn note_icon(&mut self, host: &str, png: &[u8]) {
-        use base64::Engine as _;
         if host.is_empty()
             || png.len() > ICON_MAX
             || !png.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
         {
             return;
         }
-        if self.icons.len() >= ICONS_MAX && !self.icons.contains_key(host) {
-            self.icons.clear();
+        if self.icons.len() >= ICONS_MAX
+            && !self.icons.contains_key(host)
+            && let Some(other) = self.icons.keys().next().cloned()
+        {
+            // One makes room: the others stay (a tile it was for takes the saved icon).
+            self.icons.remove(&other);
         }
-        let url = format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(png)
-        );
-        self.icons.insert(host.to_string(), url);
+        self.icons.insert(host.to_string(), data_url(png));
     }
+}
+
+/// A PNG as the page takes it, never a thing it fetches.
+fn data_url(png: &[u8]) -> String {
+    use base64::Engine as _;
+    format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
+    )
 }
 
 /// `rgba(r,g,b,a)` for a palette colour.
@@ -248,7 +245,14 @@ impl Ctl {
                     "label": label,
                     "letter": page_look::monogram(key),
                     "tint": format!("rgb({r},{g},{b})"),
-                    "icon": self.ntp.icons.get(&icon_host).cloned().unwrap_or_default(),
+                    // Seen in this run, else saved by an earlier one.
+                    "icon": self
+                        .ntp
+                        .icons
+                        .get(&icon_host)
+                        .cloned()
+                        .or_else(|| self.saved_icons.get(&icon_host).map(|p| data_url(p)))
+                        .unwrap_or_default(),
                     "kind": kind,
                 }),
             )
@@ -1468,5 +1472,21 @@ fn price_work(
             }),
         ),
         None => fail("No price found on that page. Try a selector for the price (Options)."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_icon_at_the_cap_drops_one_and_keeps_the_rest() {
+        let profile = std::env::temp_dir().join("fb-ntp-icon-cap-test-not-made");
+        let mut n = NtpGlue::new(&profile, true);
+        for i in 0..=ICONS_MAX {
+            n.note_icon(&format!("s{i}.example"), b"\x89PNG\r\n\x1a\n");
+        }
+        assert_eq!(n.icons.len(), ICONS_MAX);
+        assert!(n.icons.contains_key(&format!("s{ICONS_MAX}.example")));
     }
 }

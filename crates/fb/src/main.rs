@@ -1545,22 +1545,21 @@ impl Ctl {
     /// The disk's icons arrived (soon after the start): the tiles, bookmarks and history rows take them.
     fn icons_loaded(&mut self, list: Vec<fb_store::Icon>) {
         for i in list {
-            self.ntp.note_saved_icon(&i.host, &i.png);
-            self.saved_icons.insert(i.host, i.png);
+            // One seen in this run already is newer than the disk's.
+            self.saved_icons.entry(i.host).or_insert(i.png);
         }
         self.site_icons_gen += 1;
         self.ntp_push_tiles("");
         self.each_window(Ctl::sync);
     }
 
-    /// A clear of the history takes the icons of the sites it covered, in memory and on disk, bar the bookmarked
-    /// and pinned ones.
+    /// After a delete from the history: the icons of the sites it no longer holds go, in memory and on disk, bar the
+    /// bookmarked, pinned and added ones.
     fn forget_icons(&mut self) {
-        let forgets = self.shell.take_forgets();
-        if forgets.is_empty() {
+        let Some(mut keep) = self.shell.take_remaining() else {
             return;
-        }
-        let mut keep = self.shell.kept_hosts();
+        };
+        keep.extend(self.shell.kept_hosts());
         keep.extend(
             self.win
                 .newtab
@@ -1569,23 +1568,10 @@ impl Ctl {
                 .iter()
                 .map(|u| page_look::host_of(u)),
         );
-        for f in forgets {
-            match f {
-                shell::Forget::All => {
-                    self.saved_icons.retain(|h, _| keep.contains(h));
-                    self.site_icons.retain(|h| keep.contains(h));
-                    self.ntp.keep_icons(&keep);
-                    self.icon_store.retain(keep.clone());
-                }
-                shell::Forget::Host(host) if !keep.contains(&host) => {
-                    self.saved_icons.remove(&host);
-                    self.site_icons.retain(|h| h != host);
-                    self.ntp.drop_icon(&host);
-                    self.icon_store.remove(&host);
-                }
-                shell::Forget::Host(_) => {}
-            }
-        }
+        self.saved_icons.retain(|h, _| keep.contains(h));
+        self.site_icons.retain(|h| keep.contains(h));
+        self.ntp.keep_icons(&keep);
+        self.icon_store.retain(keep);
         self.saved_marks.borrow_mut().clear();
         self.site_icons_gen += 1;
         self.ntp_push_tiles("");
@@ -2752,6 +2738,16 @@ impl Ctl {
                     if let Some(png) = for_tile {
                         self.ntp.note_icon(&host, &png);
                         self.icon_store.put(&host, &png);
+                        // The copy in memory follows the file, at most as many sites.
+                        if png.len() <= fb_store::icons::MAX_ICON && !host.is_empty() {
+                            if self.saved_icons.len() >= fb_store::icons::MAX_SITES
+                                && !self.saved_icons.contains_key(&host)
+                                && let Some(other) = self.saved_icons.keys().next().cloned()
+                            {
+                                self.saved_icons.remove(&other);
+                            }
+                            self.saved_icons.insert(host.clone(), png);
+                        }
                     }
                     self.icons
                         .insert(r.id.clone(), (r.favicon_gen, px, img.clone()));

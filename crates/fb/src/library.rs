@@ -17,6 +17,8 @@ pub const RECENT_ASK: usize = SUGGESTIONS_MAX * 2 + 2;
 pub const RECENT_BOOKMARKS_MIN: usize = 2;
 /// How many most-visited addresses the new tab asks the store for: more than it shows, as one site's pages count once.
 pub const TILES_ASK: usize = 60;
+/// The most addresses read to say which sites the history still holds.
+const REMAINING_ASK: usize = 50_000;
 /// How many tiles the new tab shows at most (look pick 10.3E): the largest of "how many tiles" (4, 8, 12).
 pub const TILES_MAX: usize = 12;
 /// How many rows the history page shows at most.
@@ -231,6 +233,9 @@ pub struct Library {
     generation: u64,
     /// The new tab's tiles: the question asked, and the store's answer (the most visited first).
     tiles_token: Option<u64>,
+    /// The question about the sites left after a delete, and its answer until it is taken.
+    remaining_token: Option<u64>,
+    remaining: Option<BTreeSet<String>>,
     tiles: Vec<HistoryEntry>,
     /// The Shopping searches widget's question (the newest visits) and the store's answer, as (address, time).
     shop_token: Option<u64>,
@@ -429,6 +434,15 @@ impl Library {
                 self.shop_rows = entries.into_iter().map(|e| (e.url, e.last_visit)).collect();
                 true
             }
+            Answer::Visited(rows) if self.remaining_token == Some(token) => {
+                self.remaining_token = None;
+                self.remaining = Some(
+                    rows.iter()
+                        .map(|r| crate::page_look::host_of(&r.url))
+                        .collect(),
+                );
+                true
+            }
             Answer::Visited(rows) if self.tiles_token == Some(token) => {
                 self.tiles_token = None;
                 self.tiles = rows;
@@ -625,6 +639,7 @@ impl Library {
         }
         self.write(vec![Write::DeleteUrl(url)]);
         self.refresh_history();
+        self.ask_remaining();
         true
     }
 
@@ -633,6 +648,21 @@ impl Library {
         self.changed();
         self.write(vec![Write::DeleteRange { from, to }]);
         self.refresh_history();
+        self.ask_remaining();
+    }
+
+    /// Asks which sites the history still holds (after a delete, in order behind it), so the saved icons of the
+    /// others can go.
+    fn ask_remaining(&mut self) {
+        let token = self.ask(Read::Visited {
+            limit: REMAINING_ASK,
+        });
+        self.remaining_token = Some(token);
+    }
+
+    /// The hosts the history holds, once after each delete's answer.
+    pub fn take_remaining(&mut self) -> Option<BTreeSet<String>> {
+        self.remaining.take()
     }
 
     /// Deletes all history.
@@ -643,6 +673,7 @@ impl Library {
         }
         self.write(vec![Write::ClearHistory]);
         self.refresh_history();
+        self.ask_remaining();
     }
 
     /// The address of the history page's row at `index`.

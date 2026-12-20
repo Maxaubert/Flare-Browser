@@ -902,9 +902,12 @@ fn mute_stays_with_the_tab_through_sleep_and_wake() {
     assert_eq!(s.muted_tabs(), ["t1"]);
     assert!(s.view().rows[0].muted);
     // Asleep (no view) and awake again: the new view is silent from the start.
+    loaded_all(&mut s);
     pick_row(&mut s, "t1", MenuItem::Sleep);
-    s.tick(Instant::now() + Duration::from_secs(5));
+    // The page's scroll read never answers here: past its time the tab sleeps without it.
+    s.tick(Instant::now() + Duration::from_secs(60));
     drain(&mut s, &seen);
+    assert!(fake.probe("t1").is_none(), "asleep: no view");
     s.pick("t1");
     drain(&mut s, &seen);
     assert!(fake.probe("t1").unwrap().muted);
@@ -942,13 +945,40 @@ fn a_tile_opens_behind_or_in_a_window_of_its_own() {
 }
 
 #[test]
-fn a_clear_of_the_history_keeps_bookmarked_and_pinned_sites() {
-    let (mut s, _fake, _seen) = three();
+fn a_delete_from_the_history_asks_which_sites_are_left() {
+    let (mut s, _fake, seen) = three();
     pick_row(&mut s, "t2", MenuItem::Pin);
     let pinned = crate::page_look::host_of(&s.page_of("t2").unwrap().url);
-    s.history_clear();
-    s.history_delete_last(60);
-    assert_eq!(s.take_forgets(), vec![Forget::All, Forget::All]);
-    assert!(s.take_forgets().is_empty());
     assert!(s.kept_hosts().contains(&pinned));
+    for delete in [
+        |s: &mut Shell| s.history_clear(),
+        |s: &mut Shell| s.history_delete_last(60),
+    ] {
+        drain(&mut s, &seen);
+        s.take_store_ops();
+        delete(&mut s);
+        let (token, read) = s
+            .take_store_ops()
+            .into_iter()
+            .filter_map(|op| match op {
+                StoreOp::Read { token, read } => Some((token, read)),
+                StoreOp::Write(_) => None,
+            })
+            .next_back()
+            .expect("a question");
+        assert!(matches!(read, fb_store::Read::Visited { .. }));
+        assert!(s.take_remaining().is_none(), "not before the answer");
+        s.on_store(
+            token,
+            fb_store::Answer::Visited(vec![fb_store::HistoryEntry {
+                url: "https://www.left.example/page".into(),
+                title: String::new(),
+                visits: 1,
+                last_visit: 1,
+            }]),
+        );
+        let left = s.take_remaining().expect("the answer");
+        assert_eq!(left.into_iter().collect::<Vec<_>>(), ["left.example"]);
+        assert!(s.take_remaining().is_none());
+    }
 }
