@@ -20,6 +20,7 @@ mod ext;
 mod ext_install;
 mod frames;
 mod layout;
+mod newtab_smooth;
 mod omni;
 mod pages;
 mod pages_nav;
@@ -132,6 +133,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("boot", boot, Needs::Nothing),
     ("tab-perf", tab_perf::perf, Needs::ByName),
     ("tab-spam", tab_spam::spam, Needs::ByName),
+    ("newtab-smooth", newtab_smooth::smooth, Needs::Nothing),
     ("reap", reap, Needs::Nothing),
     ("fail-exit", fail_exit, Needs::Nothing),
     ("ext-content-script", ext::content_script, Needs::Nothing),

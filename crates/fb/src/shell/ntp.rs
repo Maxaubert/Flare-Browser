@@ -235,6 +235,9 @@ impl Shell {
         self.ntp_loaded.remove(tab);
         self.ntp_nav.remove(tab);
         self.ntp_said.insert(tab.to_string());
+        if self.is_held(tab) {
+            self.place_held("ready", Instant::now());
+        }
         fb_win::diag::finish(tab, "ntp-ready");
         self.ntp_fails = 0;
         if self.ntp_fallback.remove(tab) {

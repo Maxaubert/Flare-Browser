@@ -52,6 +52,8 @@ pub(super) struct WinState {
     /// A web tab that took the front from a page tab: its view shows once the window has drawn the page area
     /// without that page ([`Shell::reveal`]).
     pub(super) reveal: Option<Reveal>,
+    /// A new tab page that waits unseen for its first paint (`hold.rs`).
+    pub(super) hold: Option<super::hold::Hold>,
     pub(super) air: Airspace,
     pub(super) popup: PageState,
     /// The bookmark the menu is open for.
@@ -116,6 +118,7 @@ impl WinState {
             full: None,
             focus_when_ready: None,
             reveal: None,
+            hold: None,
             air: Airspace {
                 phase: Phase::Live,
                 token: 0,

@@ -187,7 +187,8 @@ impl Shell {
             .win
             .shown
             .iter()
-            .filter(|id| !panes.iter().any(|(p, _)| p == *id))
+            // The old views a new tab waits over stay up (`hold.rs`).
+            .filter(|id| self.win.hold.is_none() && !panes.iter().any(|(p, _)| p == *id))
             .cloned()
             .collect();
         for id in stale {
@@ -219,7 +220,7 @@ impl Shell {
             if !self.pages.contains_key(&id) {
                 continue;
             }
-            if self.placed.get(&id) != Some(&area) {
+            if self.placed.get(&id) != Some(&area) && !self.is_held(&id) {
                 self.placed.insert(id.clone(), area);
                 self.web.set_bounds(&id, area);
             }

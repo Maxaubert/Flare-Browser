@@ -36,6 +36,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `browser.db`). Downloads go to the Downloads folder; under `--e2e` only to `<profile>\downloads`, and Open and
   Show in folder launch nothing there (they are noted in the state). The find bar (Ctrl+F, `ui/find.slint`) is a
   layout row above the page, never an overlay: the page stays live. The downloads list covers the page (still).
+- A new tab page never takes the screen unpainted (`shell/hold.rs`): the old view stays up, the new one is shown below
+  the window until `report_ready`, then moves over it; new tabs have no switch effect. The page shows nothing but the
+  ground before its state is in (`html.live`), has no entrance animations, and replaces a lost WebGL canvas
+  (docs/logging.md). e2e `newtab-smooth`.
 - `crates/fb-adblock`: ad blocking (adblock-rust 0.13.6, MPL-2.0, unmodified). Lists are fetched at run time with
   ETags into `<profile>\adblock\`, refreshed daily, the compiled engine cached; its own thread (`Worker`), and the
   switches on a second small thread that the quit waits for (`close_within`). Scriptlet resources are pinned to one

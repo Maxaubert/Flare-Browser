@@ -12,6 +12,7 @@ impl Shell {
             return;
         }
         self.win.bounds = bounds;
+        self.end_hold("resized");
         // A page tab has no view to place; the web tab in front next is placed when it comes.
         for (id, area) in self.panes() {
             if self.has_view(&id) {
@@ -89,8 +90,14 @@ impl Shell {
     /// The selected window's part of [`Shell::tick`].
     fn tick_window(&mut self, now: Instant) -> bool {
         let mut changed = false;
-        self.refresh_front_thumb(now);
+        // No picture of a view that waits unseen.
+        if self.win.hold.is_none() {
+            self.refresh_front_thumb(now);
+        }
         if self.ntp_sync(now) {
+            changed = true;
+        }
+        if self.hold_step(now) {
             changed = true;
         }
         if self.newtab_sync() {

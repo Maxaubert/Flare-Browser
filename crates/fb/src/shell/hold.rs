@@ -1,0 +1,142 @@
+//! A new tab page that is not painted yet never takes the screen.
+//!
+//! The page's view is a child window. With the old view hidden and the new one not painted, the window showed its own
+//! surface there: empty, black, or whatever Slint last drew under the views (an old still with the address list). So
+//! the old view stays up, and the new one is shown below the window's edge, where the engine paints it unseen, until
+//! the page says it is ready; then it takes its place, over the old one, which hides a moment later (a view moved in
+//! needs a frame or two before it shows at its new place).
+
+use super::*;
+
+/// The longest the old page stays up for a new one that does not say it is ready (ms): then the new one is shown as
+/// it is, its own ground.
+pub(super) const HOLD_MS: u64 = 2_000;
+
+/// How long the old page stays under the one that took its place (ms).
+pub(super) const SWAP_MS: u64 = 150;
+
+/// How far below its place a view waits: below any window.
+const PARK_Y: i32 = 20_000;
+
+/// The new front tab whose view waits below the window.
+#[derive(Debug)]
+pub(super) struct Hold {
+    pub(super) tab: String,
+    since: Instant,
+    /// Since when it is in its place, the old one still under it.
+    placed: Option<Instant>,
+}
+
+impl Shell {
+    /// The tab `id`'s view waits below the window.
+    pub(super) fn is_held(&self, id: &str) -> bool {
+        self.win
+            .hold
+            .as_ref()
+            .is_some_and(|h| h.tab == id && h.placed.is_none())
+    }
+
+    /// Another tab comes to the front than the one waiting: that one hides. The old views stay as they are, for the
+    /// front change to keep or hide. The answer is the tab that waited.
+    pub(super) fn drop_hold(&mut self) -> Option<String> {
+        let h = self.win.hold.take()?;
+        // In its place already: it is left like any tab.
+        if h.placed.is_some() {
+            return None;
+        }
+        if self.has_view(&h.tab) {
+            self.set_shown(&h.tab, false);
+            self.web.set_background(&h.tab, true);
+            let area = self.pane_of(&h.tab).unwrap_or(self.win.bounds);
+            self.placed.insert(h.tab.clone(), area);
+            self.web.set_bounds(&h.tab, area);
+        }
+        Some(h.tab)
+    }
+
+    /// The new front tab `id` can wait below the window: its new tab page is not ready, and another view is up to be
+    /// looked at meanwhile.
+    pub(super) fn can_hold(&self, id: &str) -> bool {
+        self.has_view(id)
+            && self.ntp_waiting(id)
+            && !self.front_in_split()
+            && !self.overlay_open()
+            && self.win.shown.iter().any(|v| v != id && self.has_view(v))
+    }
+
+    /// The view of `id` goes below the window, shown there so the page paints.
+    pub(super) fn start_hold(&mut self, id: &str) {
+        let area = self.pane_of(id).unwrap_or(self.win.bounds);
+        let parked = PhysRect {
+            y: area.y + PARK_Y,
+            ..area
+        };
+        self.placed.insert(id.to_string(), parked);
+        self.web.set_bounds(id, parked);
+        self.web.set_background(id, false);
+        if !self.win.shown.contains(id) {
+            self.set_shown(id, true);
+        }
+        log::debug!(target: diag::TARGET, "new tab waits unseen tab={id}");
+        self.win.hold = Some(Hold {
+            tab: id.to_string(),
+            since: Instant::now(),
+            placed: None,
+        });
+    }
+
+    /// The waiting view takes its place, over the old ones: they hide in [`SWAP_MS`] ([`Shell::hold_step`]).
+    pub(super) fn place_held(&mut self, why: &str, now: Instant) {
+        let Some(mut h) = self.win.hold.take() else {
+            return;
+        };
+        if h.placed.is_none() && self.has_view(&h.tab) {
+            let area = self.pane_of(&h.tab).unwrap_or(self.win.bounds);
+            self.placed.insert(h.tab.clone(), area);
+            self.web.set_bounds(&h.tab, area);
+            h.placed = Some(now);
+            log::debug!(
+                target: diag::TARGET,
+                "new tab shown ({why}) tab={} after_ms={}",
+                h.tab,
+                now.saturating_duration_since(h.since).as_millis()
+            );
+        }
+        self.win.hold = Some(h);
+    }
+
+    /// The waiting view takes its place and the old ones hide, at once.
+    pub(super) fn end_hold(&mut self, why: &str) {
+        if self.win.hold.is_none() {
+            return;
+        }
+        self.place_held(why, Instant::now());
+        self.win.hold = None;
+        self.sync_panes();
+    }
+
+    /// The waiting view is shown once its page is ready, is no longer the new tab page, or took too long; the old
+    /// ones hide after it.
+    pub(super) fn hold_step(&mut self, now: Instant) -> bool {
+        let Some(h) = &self.win.hold else {
+            return false;
+        };
+        if let Some(at) = h.placed {
+            if now.saturating_duration_since(at) < Duration::from_millis(SWAP_MS) {
+                return false;
+            }
+            self.end_hold("swapped");
+            return true;
+        }
+        if !self.has_view(&h.tab) {
+            self.end_hold("gone");
+        } else if !self.ntp_waiting(&h.tab) {
+            self.place_held("ready", now);
+        } else if now.saturating_duration_since(h.since) >= Duration::from_millis(HOLD_MS) {
+            self.place_held("late", now);
+        } else {
+            return false;
+        }
+        true
+    }
+}

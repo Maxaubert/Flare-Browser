@@ -237,7 +237,8 @@ fn an_idle_shell_asks_for_no_sync() {
     let (mut s, fake, seen) = web_ntp_shell();
     s.new_tab("http://127.0.0.1:1/b", Place::End, true);
     drain(&mut s, &seen);
-    on_ntp_page(&mut s, &seen, &fake);
+    let blank = on_ntp_page(&mut s, &seen, &fake);
+    s.ntp_ready(&blank);
     let start = Instant::now();
     let at = |ms: u64| start + Duration::from_millis(ms);
     // What the last events left owed.

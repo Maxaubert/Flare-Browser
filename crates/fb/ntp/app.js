@@ -64,7 +64,24 @@
   /* ----------------------------------------------------------------- wallpaper -------------------------------- */
   var canvas = $('wc'), layers = { plain: $('wplain'), soft: $('wsoft'), theme: $('wtheme'), img: $('wimg'), vid: $('wvid'), cv: canvas };
   var scrim = $('wscrim'), vid = layers.vid, img = layers.img;
-  var engine = new W.Engine(canvas, { onLost: function () { /* a lost context leaves the last frame; the page keeps working */ } });
+  /* The engine keeps only so many GPU contexts: with many new tab pages open the oldest page loses its own, and a lost
+     canvas is painted pale grey with a sad face over the whole page. It is taken off the screen at once, and a new one
+     is made when the page is looked at. */
+  function makeEngine() { return new W.Engine(canvas, { onLost: onLost }); }
+  function onLost() { canvas.style.display = 'none'; if (!document.hidden) setTimeout(revive, 0); }
+  function revive() {
+    if (!engine.lost || document.hidden) return;
+    var next = canvas.cloneNode(false);
+    next.style.display = '';
+    canvas.replaceWith(next);
+    canvas = layers.cv = next;
+    var mouse = engine.mouse;
+    engine = makeEngine();
+    engine.mouse = mouse;
+    if (window.__ntp) window.__ntp.engine = engine;
+    applyWall();
+  }
+  var engine = makeEngine();
   var posterTried = '';
 
   function mediaIsVideo(m) { return /\.(mp4|webm)$/.test(m); }
@@ -173,6 +190,7 @@
   document.addEventListener('visibilitychange', function () { if (document.hidden) flushSaves(); });
 
   document.addEventListener('visibilitychange', syncReasons);
+  document.addEventListener('visibilitychange', revive);
   if (window.matchMedia) {
     var mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (mq.addEventListener) mq.addEventListener('change', syncReasons);
@@ -354,7 +372,6 @@
 
   /* ======================================================================== the grid and the widgets (look N2) ======== */
   /* The entry motion runs once: an element that had it never runs it again (leaving edit mode replayed it). */
-  document.addEventListener('animationend', function (e) { if (e.animationName === 'giIn' || e.animationName === 'rise') e.target.classList.add('settled'); });
   var gridEl = $('grid'), geo = G.geometry(Math.max(320, gridEl.clientWidth || 1000));
   var cells = {};            // item id -> { el, kind, inst }
   var hist = new G.History(60);
@@ -1128,10 +1145,11 @@
     if (m.layout && !dragging) { S.layout = G.cleanLayout(m.layout); } /* a held card is saved by its drop */
     ensureDefault();
     applyTheme(); applyWall(); renderClock(); renderTiles();
-    ensureAll(S.layout.items).then(renderGrid);
+    var placed = ensureAll(S.layout.items).then(renderGrid);
     root.classList.toggle('perf', S.ui.perf || params.get('perf') === '1');
     perfArm();
     if (S.panel) buildPanel(true);
+    return placed;
   }
   pushes.push(function (m) {
     if (m.push === 'state') applyAll(m);
@@ -1146,11 +1164,19 @@
     told = true;
     send({ t: 'report_ready', ms: Math.round(performance.now() - started) });
   }
+  /* The page is drawn whole and at once: nothing of it shows before its settings and layout are in (ntp.css), and it
+     says ready only after a frame with them was painted (the app keeps the old tab up until then). A hidden page gets
+     no frames: the timer says it then. */
+  function show() {
+    void document.body.offsetWidth;
+    root.classList.add('live');
+    requestAnimationFrame(function () { requestAnimationFrame(ready); });
+    setTimeout(ready, 250);
+  }
   function onState(m) {
     if (S.live || !(m && m.ok)) return;
-    S.live = true; applyAll(m);
+    S.live = true; applyAll(m).then(show, show);
     if (m.edit === true) setTimeout(function () { if (!S.editing) setEditing(true); }, 450);
-    ready();
     send({ t: 'most_visited' }).then(function (r) { if (r && r.ok) { S.tiles = C.cleanTiles(r.tiles); if (typeof r.hidden === 'number') S.hidden = r.hidden | 0; renderTiles(); } });
   }
   /* Back or Forward onto a kept page runs no script again: it says ready again. */
@@ -1161,7 +1187,7 @@
     setTimeout(function () {
       if (S.live) return;
       if (tries < 5) boot(tries + 1);
-      else { applyAll({}); ready(); }
+      else { applyAll({}).then(show, show); }
     }, 400 << Math.min(tries, 3));
   }
   applyTheme(); applyWall(); renderClock(); renderTiles();

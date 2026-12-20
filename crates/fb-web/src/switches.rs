@@ -17,8 +17,9 @@ pub struct Switch {
 
 // `no-threaded-animation`, in full: with the compositor running animations, a renderer's main thread can wait for
 // ever in `cc::Animation::WaitForProtectedSequenceCompletion` while it cancels an animation of a page just hidden,
-// the compositor thread idle (seen in a dump, runtime 159.0.4402.72). With one renderer per site, every new tab page
-// was then grey until the browser restarted. The e2e `tab-spam` reproduces it. Scrolling stays on the compositor.
+// the compositor thread idle (seen in a dump, runtime 159.0.4402.72). With one renderer per site, new tab pages opened
+// after that in the same renderer showed only their ground (grey). The e2e `tab-spam` reproduces it. Scrolling stays
+// on the compositor.
 
 /// The Chromium features [`SWITCHES`]' `disable-features` turns off: network time queries, the optimization guide's
 /// hints and models (and the model download), and the media router's search for devices on the network. WebView2
@@ -37,7 +38,7 @@ pub const SWITCHES: &[Switch] = &[
     Switch {
         name: "no-threaded-animation",
         arg: "--disable-threaded-animation",
-        why: "a renderer deadlock: every new tab page grey until a restart (2026-12-20)",
+        why: "a renderer deadlock that left later new tab pages grey (2026-12-20)",
     },
     Switch {
         name: "no-background-networking",
@@ -120,7 +121,7 @@ mod tests {
         }
     }
 
-    /// Without this switch a renderer can deadlock as tabs are opened and closed fast (every new tab grey).
+    /// Without this switch a renderer can deadlock as tabs are opened and closed fast (later new tabs grey).
     #[test]
     fn animations_stay_off_the_compositor() {
         assert!(

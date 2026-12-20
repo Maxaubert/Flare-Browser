@@ -116,6 +116,10 @@ impl Shell {
         if self.win.bubble.is_some() && self.other_overlay_open() {
             self.win.bubble = None;
         }
+        // An overlay acts on the page in front: it takes its place first.
+        if self.overlay_open() {
+            self.end_hold("overlay");
+        }
         let Some(active) = self.active().map(str::to_string) else {
             return;
         };

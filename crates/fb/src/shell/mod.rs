@@ -94,6 +94,7 @@ mod air;
 mod drag;
 mod events;
 mod ext;
+mod hold;
 mod keys;
 mod nav;
 mod ntp;
@@ -1505,6 +1506,8 @@ impl Shell {
         self.make_view(&id, url, front);
         if front {
             self.front_changed(before.as_deref());
+            // A new tab appears as it is: the switch effect is for going between tabs that are there.
+            self.win.switch = None;
         }
         diag::part(&id, "handler", started.elapsed());
         id
@@ -1602,6 +1605,10 @@ impl Shell {
         diag::begin(diag::Kind::CloseTab, id);
         if self.win.menu.as_deref() == Some(id) {
             self.close_menu();
+        }
+        // The old page a new tab waits over is closing: the new one takes its place now.
+        if !self.is_held(id) && self.win.shown.contains(id) {
+            self.end_hold("old closed");
         }
         let mut acts = Vec::new();
         if self.win.tabs.len() == 1 {
@@ -1724,6 +1731,9 @@ impl Shell {
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
         self.win.switch = None;
+        // A tab that waited unseen is left again: it hides, and nothing moves from it.
+        let unseen = self.drop_hold();
+        let before_unseen = unseen.is_some() && unseen.as_deref() == before;
         // A page is drawn in the window now, or a view still waits for the window to draw over one.
         // A tab that showed the new tab page leaves it behind too: its pixels stay under a view shown at once.
         let from_newtab = self.win.newtab_hidden.take().is_some();
@@ -1753,12 +1763,15 @@ impl Shell {
         self.win.bookmark_menu = None;
         self.win.tool_menu = None;
         self.close_ext_popup("another tab in front");
+        // The new front tab's page is not painted yet and another view is up: that one stays until it is.
+        let holds = self.active().is_some_and(|a| self.can_hold(a));
         if let Some(b) = before
             && self.has_view(b)
+            && !before_unseen
         {
             self.ask_thumb(b);
             // A pane of the split shown now stays where it is.
-            if !self.is_visible(b) {
+            if !self.is_visible(b) && !holds {
                 self.set_shown(b, false);
                 self.web.set_background(b, true);
             }
@@ -1815,7 +1828,9 @@ impl Shell {
             self.win.air.phase = Phase::Still;
         } else {
             self.win.air.phase = Phase::Live;
-            if !woke {
+            if holds {
+                self.start_hold(&now);
+            } else if !woke {
                 // The window draws nothing under a view that shows: shown now, the page tab's pixels would stay
                 // under it, and the next tab to open would flash them (Max, 2026-12-12).
                 if over_page {
@@ -1841,6 +1856,9 @@ impl Shell {
         }
         // The other panes of a split, and any view left shown.
         self.sync_panes();
+        if before_unseen {
+            self.win.switch = None;
+        }
     }
 
     fn has_view(&self, id: &str) -> bool {

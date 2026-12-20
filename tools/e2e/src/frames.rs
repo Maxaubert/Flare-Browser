@@ -27,6 +27,8 @@ pub struct Frame {
     pub page_share: f64,
     /// The samples' mean colour.
     pub mean: [u8; 3],
+    /// Of the samples, the share that differs from the commonest colour: near 0 is an empty page area.
+    pub detail: f64,
 }
 
 /// Is `px` (r, g, b) the page's colour `want` in hue, at any brightness: its strongest channel is the same one and it
@@ -144,6 +146,7 @@ pub fn wall_ms() -> u64 {
 
 fn sample(px: &[u8], cw: i32, ch: i32, a: Area, want: [u8; 3]) -> Frame {
     let (mut n, mut hits, mut sum) = (0u64, 0u64, [0u64; 3]);
+    let mut seen = std::collections::HashMap::<[u8; 3], u64>::new();
     let x1 = (a.x + a.w).min(cw);
     let y1 = (a.y + a.h).min(ch);
     let mut y = a.y.max(0) + 6;
@@ -156,6 +159,7 @@ fn sample(px: &[u8], cw: i32, ch: i32, a: Area, want: [u8; 3]) -> Frame {
                     // BGRA.
                     let c = [p[2], p[1], p[0]];
                     n += 1;
+                    *seen.entry(c).or_insert(0) += 1;
                     hits += u64::from(same_hue(c, want));
                     for k in 0..3 {
                         sum[k] += u64::from(c[k]);
@@ -172,6 +176,7 @@ fn sample(px: &[u8], cw: i32, ch: i32, a: Area, want: [u8; 3]) -> Frame {
         ms: wall_ms(),
         page_share: if n == 0 { 0.0 } else { hits as f64 / n as f64 },
         mean,
+        detail: 1.0 - seen.values().copied().max().unwrap_or(0) as f64 / n1 as f64,
     }
 }
 

@@ -77,14 +77,30 @@ fault follows at `RTSSHooks64.dll` + 0x1490b6 (+ 0x1490af in the two older dumps
   crash, `.invalid` 2 crashes. The host is not the cause.
 - A way round it, not tested: in RTSS, add `msedgewebview2.exe` with the application detection level "None".
 
-## Every new tab grey until a restart (2026-12-20)
+## New tabs staying grey (2026-12-20)
 
 A renderer deadlocked. Its main thread waited in `cc::Animation::WaitForProtectedSequenceCompletion` while it
 cancelled an animation of a page just hidden, and its compositor thread sat idle. All new tab pages share one
-renderer (`--process-per-site`), so each later one was grey. In the log: `not done after 2 s` for every new tab,
+renderer (`--process-per-site`), so new tab pages opened after it in that renderer stayed grey. In the log: `not done after 2 s` for every new tab,
 with `view=visible=true`, `phase=Live`, `cover=false`, `effect=false`.
 
 - Fix: the engine switch `--disable-threaded-animation` (`fb-web/src/switches.rs`).
 - Test: `fb-e2e ... tab-spam` (by name). Without the fix it failed in 3 of 7 runs, with it in none of 10 (hidden
   desktop, this PC). `--engine-switch-off no-threaded-animation` turns the fix off.
 - Turning off `NonBlockingCommit` instead did not help (2 of 4 runs still failed).
+
+## New tabs flashing, and a pale grey new tab page with a sad face (2026-12-20)
+
+Three separate causes, found with a screen recording lined up with `fb.log` (log time = recording time + 31.2 s).
+
+- **Empty, black or old pictures before a new tab.** The old view hid before the new one had painted, so the main
+  window's own surface showed: black, the ground, or whatever Slint last drew under the views (an old still with the
+  address list). The tab switch effect lay over the same gap. Now the old view stays up and the new one waits below
+  the window until its page says ready (`shell/hold.rs`, at most 2 s); new tabs have no effect. In the log:
+  `new tab waits unseen`, `new tab shown (ready|late|...)`.
+- **Another wallpaper with parts out of place.** The page drew its default look before its settings came. Now nothing
+  but the ground shows until then (`html.live`), with no entrance animations.
+- **Pale grey sheet with a sad face.** A lost GPU canvas: the engine keeps a limited number of contexts, and every
+  new tab page of the one renderer holds one. The page now takes a lost canvas off the screen and makes a new one when
+  it is looked at.
+- Test: `fb-e2e ... newtab-smooth` records the page area while tabs open, also at key-repeat speed.

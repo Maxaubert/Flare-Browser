@@ -33,25 +33,81 @@ fn a_switch_is_noted_into_a_tab_still_loading_but_not_into_a_failed_one() {
     assert!(s.take_switch().is_none());
 }
 
+/// Past the moment the old view stays under the new one.
+fn later() -> Instant {
+    Instant::now() + Duration::from_millis(super::super::hold::SWAP_MS + 50)
+}
+
 #[test]
-fn a_new_blank_tab_on_the_web_page_slides_in_though_its_view_is_not_ready_yet() {
+fn a_new_tab_waits_unseen_until_its_page_is_ready_and_never_slides() {
     let (mut s, fake, seen) = web_ntp_shell();
     loaded_all(&mut s);
     let front = s.active().unwrap().to_string();
+    let area = fake.probe(&front).unwrap().bounds;
     let blank = on_ntp_page(&mut s, &seen, &fake);
-    // Ctrl+T: the view was just made (no Ready yet), yet the switch is noted and waits for the page.
-    assert_eq!(s.take_switch(), Some((front.clone(), blank.clone())));
-    assert!(s.ntp_waiting(&blank));
-    // The page says ready: it no longer waits, and a picture of it is wanted soon.
+    // Ctrl+T: the old page stays on show, the new view is shown below the window, nothing moves.
+    assert!(s.take_switch().is_none());
+    assert!(fake.probe(&front).unwrap().visible);
+    let waiting = fake.probe(&blank).unwrap();
+    assert!(waiting.visible && waiting.bounds.y >= area.y + area.h);
+    // Neither a tick nor its load ends that.
+    s.tick(Instant::now());
+    drain(&mut s, &seen);
+    assert!(fake.probe(&front).unwrap().visible);
     s.ntp_ready(&blank);
-    assert!(!s.ntp_waiting(&blank));
-    // And back to the web page, and again to the page (it is ready now): both are noted.
+    // It takes its place over the old one, which hides a moment later.
+    assert_eq!(fake.probe(&blank).unwrap().bounds, area);
+    assert!(fake.probe(&front).unwrap().visible);
+    s.tick(later());
+    assert!(!fake.probe(&front).unwrap().visible);
+    // Between tabs that are there, the switch still slides.
     s.pick(&front);
     drain(&mut s, &seen);
     assert_eq!(s.take_switch(), Some((blank.clone(), front.clone())));
     s.pick(&blank);
     drain(&mut s, &seen);
     assert_eq!(s.take_switch(), Some((front, blank)));
+}
+
+#[test]
+fn tabs_opened_faster_than_they_load_keep_the_same_old_page_up() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    loaded_all(&mut s);
+    let front = s.active().unwrap().to_string();
+    let first = on_ntp_page(&mut s, &seen, &fake);
+    let second = on_ntp_page(&mut s, &seen, &fake);
+    assert!(fake.probe(&front).unwrap().visible);
+    assert!(!fake.probe(&first).unwrap().visible);
+    assert!(fake.probe(&second).unwrap().visible);
+    // Closing the one that waits leaves the other waiting one in front: the old page stays.
+    s.close_tab(&second);
+    drain(&mut s, &seen);
+    assert!(s.take_switch().is_none());
+    assert!(fake.probe(&front).unwrap().visible);
+    assert!(fake.probe(&first).unwrap().visible);
+    s.ntp_ready(&first);
+    s.tick(later());
+    assert!(!fake.probe(&front).unwrap().visible);
+}
+
+#[test]
+fn a_page_that_never_says_ready_is_shown_anyway_and_a_close_of_the_old_one_shows_it() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    loaded_all(&mut s);
+    let front = s.active().unwrap().to_string();
+    let area = fake.probe(&front).unwrap().bounds;
+    let blank = on_ntp_page(&mut s, &seen, &fake);
+    s.tick(Instant::now() + Duration::from_millis(super::super::hold::HOLD_MS + 100));
+    assert_eq!(fake.probe(&blank).unwrap().bounds, area);
+    s.tick(Instant::now() + Duration::from_millis(super::super::hold::HOLD_MS + 500));
+    assert!(!fake.probe(&front).unwrap().visible);
+    s.pick(&front);
+    drain(&mut s, &seen);
+    let next = on_ntp_page(&mut s, &seen, &fake);
+    s.close_tab(&front);
+    drain(&mut s, &seen);
+    assert_eq!(fake.probe(&next).unwrap().bounds, area);
+    assert!(fake.probe(&next).unwrap().visible);
 }
 
 #[test]
