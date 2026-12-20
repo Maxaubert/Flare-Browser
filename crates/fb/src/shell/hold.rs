@@ -27,7 +27,7 @@ pub(super) const PAINT_MS: u64 = 100;
 pub(super) const OVERLAY_MS: u64 = 700;
 
 /// The longest a closed tab's page stays on the screen (ms).
-pub(super) const CLOSE_MS: u64 = 700;
+pub(super) const CLOSE_MS: u64 = 2_000;
 
 /// How far below its place a view waits: below any window.
 const PARK_Y: i32 = 20_000;
