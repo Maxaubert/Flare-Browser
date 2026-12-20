@@ -182,10 +182,13 @@ pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
     })?;
     // The close button of the second row (t2, in front): the tab used last before it (t3, also its right neighbour) takes the front.
     run.cmd(json!({"do": "close", "index": 1}))?;
-    let s = run.wait_for("t2 closed", WAIT, |s| {
+    run.wait_for("t2 closed", WAIT, |s| {
         ids(s) == ["t1", "t3"] && active(s) == "t3" && views_follow_front(s)
     })?;
-    check(s["controllers"] == 2, "the closed tab's view is gone", &s)?;
+    // Its view stays on the screen until t3's is painted, then goes.
+    run.wait_for("the closed tab's view gone", WAIT, |s| {
+        s["controllers"] == 2
+    })?;
     // Ctrl+W twice: the last tab is replaced by a fresh one.
     run.key("ctrl+w")?;
     run.wait_for("t3 closed", WAIT, |s| ids(s) == ["t1"] && active(s) == "t1")?;

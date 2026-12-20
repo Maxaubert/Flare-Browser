@@ -67,10 +67,13 @@
   /* The engine keeps only so many GPU contexts: with many new tab pages open the oldest page loses its own, and a lost
      canvas is painted pale grey with a sad face over the whole page. It is taken off the screen at once, and a new one
      is made when the page is looked at. */
-  function makeEngine() { return new W.Engine(canvas, { onLost: onLost }); }
+  function makeEngine() {
+    canvas.addEventListener('webglcontextrestored', function () { this.style.display = ''; });
+    return new W.Engine(canvas, { onLost: onLost });
+  }
   function onLost() { canvas.style.display = 'none'; if (!document.hidden) setTimeout(revive, 0); }
   function revive() {
-    if (!engine.lost || document.hidden) return;
+    if (!engine.lost || document.hidden) return; /* given back by the engine: shown again above */
     var next = canvas.cloneNode(false);
     next.style.display = '';
     canvas.replaceWith(next);
@@ -1176,6 +1179,7 @@
   function onState(m) {
     if (S.live || !(m && m.ok)) return;
     S.live = true; applyAll(m).then(show, show);
+    setTimeout(show, 600); /* a widget that is slow to install does not hold the page back */
     if (m.edit === true) setTimeout(function () { if (!S.editing) setEditing(true); }, 450);
     send({ t: 'most_visited' }).then(function (r) { if (r && r.ok) { S.tiles = C.cleanTiles(r.tiles); if (typeof r.hidden === 'number') S.hidden = r.hidden | 0; renderTiles(); } });
   }

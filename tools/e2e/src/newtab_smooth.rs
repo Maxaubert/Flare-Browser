@@ -13,6 +13,9 @@ use crate::{Ctx, Run, frames, shots};
 /// Under this share of samples off the commonest colour a frame is empty (the ground, black, one flat picture).
 const FLAT: f64 = 0.004;
 
+/// The green page's colour.
+const GREEN: [u8; 3] = [0x1f, 0xa0, 0x40];
+
 /// The front view's box, once it is shown and its page has had time to paint.
 fn area(run: &mut Run) -> Result<frames::Area, String> {
     let s = run.cmd(json!({"do": "noop"}))?;
@@ -60,7 +63,8 @@ fn shot(run: &mut Run, name: &str) -> Result<(), String> {
 
 /// The canvas of the page in front: is one up, and is its GPU context alive.
 const CANVAS: &str = "(function(){var c=document.getElementById('wc'),g=c.getContext('webgl2');\
-return {shown:getComputedStyle(c).display!=='none',alive:!!g&&!g.isContextLost()}})()";
+return {wall:c.classList.contains('on'),shown:getComputedStyle(c).display!=='none',\
+alive:!!g&&!g.isContextLost()}})()";
 
 /// How the page in front is drawn at first: the entrance animations of its parts, and what would show of it before
 /// its settings are in (the page is marked `live` only then).
@@ -74,7 +78,7 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
         OsString::from("--e2e-web-ntp"),
         OsString::from("--e2e-motion"),
     ];
-    let url = format!("{}/page-a", ctx.base);
+    let url = format!("{}/green", ctx.base);
     let mut run = Run::start_with(ctx, &url, &flags, crate::tab_perf::prepare)?;
     run.wait_for("the first page", Duration::from_secs(60), |s| {
         s["loaded"].as_u64().unwrap_or(0) >= 1
@@ -101,8 +105,22 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     }
     let a = area(&mut run)?;
     shot(&mut run, "newtab")?;
-    let rec = frames::Recorder::start(run.hwnd()?, a, [0, 0, 0]);
-    std::thread::sleep(Duration::from_millis(300));
+    // The address list open over the green page, then left by a tab switch: the window has last drawn the list over
+    // the page's still under the views, and must never show that again.
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    std::thread::sleep(Duration::from_secs(1));
+    // Recorded from here: the parked window keeps what it paints only while it is being read.
+    let rec = frames::Recorder::start(run.hwnd()?, a, GREEN);
+    run.cmd(json!({"do": "type", "text": "green"}))?;
+    run.wait_for(
+        "the list over the green page's still",
+        Duration::from_secs(10),
+        |s| s["overlay"]["phase"] == "still",
+    )?;
+    std::thread::sleep(Duration::from_millis(500));
+    run.cmd(json!({"do": "pick", "index": 1}))?;
+    std::thread::sleep(Duration::from_secs(2));
+    let from = frames::wall_ms();
     for _ in 0..5 {
         open(&mut run, 900, &mut listed)?;
     }
@@ -111,8 +129,15 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
         open(&mut run, 30, &mut listed)?;
     }
     std::thread::sleep(Duration::from_secs(3));
-    let frames = rec.finish()?;
+    let mut frames = rec.finish()?;
+    frames.retain(|f| f.ms >= from);
     let flat: Vec<&frames::Frame> = frames.iter().filter(|f| f.detail < FLAT).collect();
+    // The green page is on no tab the recording shows: its colour is the old picture.
+    let old = frames.iter().filter(|f| f.page_share > 0.05).count();
+    println!("frames with an old picture of another tab: {old}");
+    if old > 0 {
+        wrong.push(format!("{old} frames showed an old picture of another tab"));
+    }
     let least = frames.iter().map(|f| f.detail).fold(1.0, f64::min);
     println!(
         "{} frames, {} empty, least detail {least:.4}, list seen after {listed} opens",
@@ -136,13 +161,46 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     if listed > 0 {
         wrong.push(format!("an address list was open after {listed} new tabs"));
     }
+    // Closed again: one by one, then as fast as a held Ctrl+W, and closed while the next one is still on its way.
+    let rec = frames::Recorder::start(run.hwnd()?, a, [0, 0, 0]);
+    std::thread::sleep(Duration::from_millis(300));
+    let close = |run: &mut Run, then_ms: u64| -> Result<(), String> {
+        run.key("ctrl+w")?;
+        std::thread::sleep(Duration::from_millis(then_ms));
+        Ok(())
+    };
+    for _ in 0..4 {
+        close(&mut run, 700)?;
+    }
+    for _ in 0..6 {
+        close(&mut run, 30)?;
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    for _ in 0..4 {
+        open(&mut run, 60, &mut listed)?;
+        close(&mut run, 500)?;
+    }
+    let closing = rec.finish()?;
+    let bare = closing.iter().filter(|f| f.detail < FLAT).count();
+    println!("closing: {} frames, {bare} empty", closing.len());
+    if bare > 0 {
+        wrong.push(format!(
+            "{bare} of {} frames had an empty page area while tabs closed",
+            closing.len()
+        ));
+    }
+    // Opened again for the canvas checks below.
+    for _ in 0..10 {
+        open(&mut run, 400, &mut listed)?;
+    }
+    std::thread::sleep(Duration::from_secs(2));
     // The first new tab page, now long behind: more pages were opened than the engine keeps GPU contexts for.
     run.cmd(json!({"do": "pick", "index": 1}))?;
     std::thread::sleep(Duration::from_secs(2));
     let old: Value = run.script(false, CANVAS)?;
     println!("an old new tab page's canvas: {old}");
     shot(&mut run, "old-newtab")?;
-    if old["shown"] == true && old["alive"] != true {
+    if old["wall"] == true && (old["shown"] != true || old["alive"] != true) {
         wrong.push(format!("an old new tab page shows a lost canvas: {old}"));
     }
     // And a context lost while the page is looked at.
@@ -154,8 +212,15 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     let after: Value = run.script(false, CANVAS)?;
     println!("after a lost context: {after}");
     shot(&mut run, "lost-context")?;
-    if after["shown"] == true && after["alive"] != true {
+    if after["wall"] == true && (after["shown"] != true || after["alive"] != true) {
         wrong.push(format!("the lost canvas stayed up: {after}"));
+    }
+    let log =
+        std::fs::read_to_string(run.profile().join("logs").join("fb.log")).unwrap_or_default();
+    let late = log.matches("new tab shown (late)").count();
+    println!("new tabs shown late: {late}");
+    if late > 0 {
+        wrong.push(format!("{late} new tabs never said ready in time"));
     }
     run.quit()?;
     if wrong.is_empty() {

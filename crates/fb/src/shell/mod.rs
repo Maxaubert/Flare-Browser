@@ -1606,10 +1606,10 @@ impl Shell {
         if self.win.menu.as_deref() == Some(id) {
             self.close_menu();
         }
-        // The old page a new tab waits over is closing: the new one takes its place now.
-        if !self.is_held(id) && self.win.shown.contains(id) {
-            self.end_hold("old closed");
-        }
+        // Its view is on the screen: it stays there while the next front tab paints (`hold.rs`).
+        let on_screen = self.win.shown.contains(id)
+            && !self.is_held(id)
+            && self.win.tabs.split_of(id).is_none();
         let mut acts = Vec::new();
         if self.win.tabs.len() == 1 {
             self.new_tab(START_PAGE, Place::End, true);
@@ -1636,6 +1636,11 @@ impl Shell {
         // Closed at the end, once the next front tab has its view: the engine lets the browser go with its
         // last view, and waking a sleeping tab after that would start a whole new one (audit 2026-12-13, 1).
         let had_view = self.release_tab(id, index, pinned);
+        // The view to close stays up when it is on the screen; with no next view to wait for it goes below.
+        let lingers = had_view && on_screen && (closed.front_changed || self.win.hold.is_some());
+        if lingers {
+            self.win.closing.push(id.to_string());
+        }
         if closed.front_changed {
             self.front_changed(before.as_deref().filter(|b| *b != id));
             if acts.is_empty() {
@@ -1643,7 +1648,10 @@ impl Shell {
             }
         }
         self.perms.tab_closed(id);
-        if had_view {
+        if self.win.hold.is_none() {
+            self.close_lingering();
+        }
+        if had_view && !lingers {
             self.web.close(id);
         }
         // A pane closed beside the one in front: the others fill its space.
@@ -1800,6 +1808,7 @@ impl Shell {
             self.win.find.matches = None;
             self.win.find.error = None;
             self.sync_panes();
+            self.close_lingering();
             return;
         }
         // A suspended tab is woken (showing it would too); its idle clock starts again.
@@ -1858,6 +1867,9 @@ impl Shell {
         self.sync_panes();
         if before_unseen {
             self.win.switch = None;
+        }
+        if self.win.hold.is_none() {
+            self.close_lingering();
         }
     }
 

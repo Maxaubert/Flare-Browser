@@ -54,6 +54,8 @@ pub(super) struct WinState {
     pub(super) reveal: Option<Reveal>,
     /// A new tab page that waits unseen for its first paint (`hold.rs`).
     pub(super) hold: Option<super::hold::Hold>,
+    /// Views of closed tabs still on the screen while the next one paints.
+    pub(super) closing: Vec<String>,
     pub(super) air: Airspace,
     pub(super) popup: PageState,
     /// The bookmark the menu is open for.
@@ -119,6 +121,7 @@ impl WinState {
             focus_when_ready: None,
             reveal: None,
             hold: None,
+            closing: Vec::new(),
             air: Airspace {
                 phase: Phase::Live,
                 token: 0,

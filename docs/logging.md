@@ -96,7 +96,8 @@ Three separate causes, found with a screen recording lined up with `fb.log` (log
 - **Empty, black or old pictures before a new tab.** The old view hid before the new one had painted, so the main
   window's own surface showed: black, the ground, or whatever Slint last drew under the views (an old still with the
   address list). The tab switch effect lay over the same gap. Now the old view stays up and the new one waits below
-  the window until its page says ready (`shell/hold.rs`, at most 2 s); new tabs have no effect. In the log:
+  the window until its page says ready (`shell/hold.rs`, at most 4 s); new tabs have no effect. A closed front tab's
+  view stays up the same way until the next one is in place. In the log:
   `new tab waits unseen`, `new tab shown (ready|late|...)`.
 - **Another wallpaper with parts out of place.** The page drew its default look before its settings came. Now nothing
   but the ground shows until then (`html.live`), with no entrance animations.

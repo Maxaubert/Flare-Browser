@@ -5,15 +5,21 @@
 //! the old view stays up, and the new one is shown below the window's edge, where the engine paints it unseen, until
 //! the page says it is ready; then it takes its place, over the old one, which hides a moment later (a view moved in
 //! needs a frame or two before it shows at its new place).
+//!
+//! A close of the tab in front is the same: its view stays on the screen until the next one is painted and in place,
+//! and only then is it closed. A view shown again needs a moment before it has something to show, too.
 
 use super::*;
 
 /// The longest the old page stays up for a new one that does not say it is ready (ms): then the new one is shown as
 /// it is, its own ground.
-pub(super) const HOLD_MS: u64 = 2_000;
+pub(super) const HOLD_MS: u64 = 4_000;
 
 /// How long the old page stays under the one that took its place (ms).
 pub(super) const SWAP_MS: u64 = 150;
+
+/// How long a view shown again waits unseen for its picture, after a close (ms).
+pub(super) const PAINT_MS: u64 = 100;
 
 /// How far below its place a view waits: below any window.
 const PARK_Y: i32 = 20_000;
@@ -58,10 +64,20 @@ impl Shell {
     /// looked at meanwhile.
     pub(super) fn can_hold(&self, id: &str) -> bool {
         self.has_view(id)
-            && self.ntp_waiting(id)
+            && self.app_page_of(id).is_none()
+            && !self.newtab_covers(id)
             && !self.front_in_split()
             && !self.overlay_open()
-            && self.win.shown.iter().any(|v| v != id && self.has_view(v))
+            && (!self.win.closing.is_empty()
+                || (self.ntp_waiting(id)
+                    && self.win.shown.iter().any(|v| v != id && self.has_view(v))))
+    }
+
+    /// The views of closed tabs that stayed on the screen are closed.
+    pub(super) fn close_lingering(&mut self) {
+        for id in std::mem::take(&mut self.win.closing) {
+            self.web.close(&id);
+        }
     }
 
     /// The view of `id` goes below the window, shown there so the page paints.
@@ -113,6 +129,7 @@ impl Shell {
         self.place_held(why, Instant::now());
         self.win.hold = None;
         self.sync_panes();
+        self.close_lingering();
     }
 
     /// The waiting view is shown once its page is ready, is no longer the new tab page, or took too long; the old
@@ -130,7 +147,10 @@ impl Shell {
         }
         if !self.has_view(&h.tab) {
             self.end_hold("gone");
-        } else if !self.ntp_waiting(&h.tab) {
+        } else if !self.ntp_waiting(&h.tab)
+            && (self.win.closing.is_empty()
+                || now.saturating_duration_since(h.since) >= Duration::from_millis(PAINT_MS))
+        {
             self.place_held("ready", now);
         } else if now.saturating_duration_since(h.since) >= Duration::from_millis(HOLD_MS) {
             self.place_held("late", now);

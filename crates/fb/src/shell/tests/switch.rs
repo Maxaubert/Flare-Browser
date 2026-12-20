@@ -104,10 +104,34 @@ fn a_page_that_never_says_ready_is_shown_anyway_and_a_close_of_the_old_one_shows
     s.pick(&front);
     drain(&mut s, &seen);
     let next = on_ntp_page(&mut s, &seen, &fake);
+    // The old view is on the screen: closed, it stays there until the new page is in place.
     s.close_tab(&front);
     drain(&mut s, &seen);
+    assert!(fake.probe(&front).unwrap().visible);
+    s.ntp_ready(&next);
+    s.tick(later());
+    assert!(fake.probe(&front).is_none());
     assert_eq!(fake.probe(&next).unwrap().bounds, area);
     assert!(fake.probe(&next).unwrap().visible);
+}
+
+#[test]
+fn a_closed_front_tab_stays_on_screen_until_the_next_one_is_painted() {
+    let (mut s, fake, seen) = three();
+    loaded_all(&mut s);
+    let area = fake.probe("t3").unwrap().bounds;
+    s.close_tab("t3");
+    drain(&mut s, &seen);
+    let front = s.active().unwrap().to_string();
+    assert!(fake.probe("t3").unwrap().visible);
+    let next = fake.probe(&front).unwrap();
+    assert!(next.visible && next.bounds != area);
+    s.tick(Instant::now() + Duration::from_millis(super::super::hold::PAINT_MS + 10));
+    assert_eq!(fake.probe(&front).unwrap().bounds, area);
+    assert!(fake.probe("t3").is_some());
+    s.tick(later() + Duration::from_millis(super::super::hold::PAINT_MS));
+    assert!(fake.probe("t3").is_none());
+    assert!(s.take_switch().is_none());
 }
 
 #[test]

@@ -199,8 +199,11 @@ fn open_switch_close_keeps_the_order_and_the_front() {
     assert_eq!(s.active(), Some("t2"));
     s.close_index(1);
     assert_eq!(order(&s), ["t1", "t3"]);
-    // The right neighbour takes the front.
+    // The right neighbour takes the front; the closed view goes once it is painted.
     assert_eq!(s.active(), Some("t3"));
+    for ms in [200, 500] {
+        s.tick(Instant::now() + Duration::from_millis(ms));
+    }
     assert!(visible(&fake, "t3"));
     assert!(fake.probe("t2").is_none());
     assert_eq!(fake.controllers(), 2);
@@ -245,7 +248,9 @@ fn an_idle_shell_asks_for_no_sync() {
     s.tick(at(0));
     drain(&mut s, &seen);
     s.tick(at(50));
-    for i in 2..100 {
+    // The old view under the new tab page goes a moment after it.
+    s.tick(at(300));
+    for i in 7..100 {
         assert!(!s.tick(at(i * 50)), "tick {i} asked for a sync");
     }
 }
