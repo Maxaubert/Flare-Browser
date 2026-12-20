@@ -40,7 +40,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   the window until `report_ready`, then moves over it; new tabs have no switch effect. A closed front tab's view
   stays up the same way. The page shows nothing but the
   ground before its state is in (`html.live`), has no entrance animations, and replaces a lost WebGL canvas
-  (docs/logging.md). e2e `newtab-smooth`.
+  (docs/logging.md). An overlay waits up to 0.7 s for that page before its still. e2e `newtab-smooth`
+  (`FB_E2E_FRAME_DIR` keeps the recorded frames to look at).
 - `crates/fb-adblock`: ad blocking (adblock-rust 0.13.6, MPL-2.0, unmodified). Lists are fetched at run time with
   ETags into `<profile>\adblock\`, refreshed daily, the compiled engine cached; its own thread (`Worker`), and the
   switches on a second small thread that the quit waits for (`close_within`). Scriptlet resources are pinned to one

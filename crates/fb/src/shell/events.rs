@@ -100,6 +100,11 @@ impl Shell {
         if self.hold_step(now) {
             changed = true;
         }
+        if self.win.overlay_held && !self.overlay_waits(now) {
+            self.win.overlay_held = false;
+            self.follow_overlay(now);
+            changed = true;
+        }
         if self.newtab_sync() {
             changed = true;
         }

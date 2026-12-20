@@ -54,6 +54,8 @@ pub(super) struct WinState {
     pub(super) reveal: Option<Reveal>,
     /// A new tab page that waits unseen for its first paint (`hold.rs`).
     pub(super) hold: Option<super::hold::Hold>,
+    /// An overlay waits for that page: the tick covers the page area once it may.
+    pub(super) overlay_held: bool,
     /// Views of closed tabs still on the screen while the next one paints.
     pub(super) closing: Vec<String>,
     pub(super) air: Airspace,
@@ -121,6 +123,7 @@ impl WinState {
             focus_when_ready: None,
             reveal: None,
             hold: None,
+            overlay_held: false,
             closing: Vec::new(),
             air: Airspace {
                 phase: Phase::Live,

@@ -13,6 +13,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, HGDIOBJ, ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 /// `PW_CLIENTONLY | PW_RENDERFULLCONTENT`: the client area, as DWM composes it.
@@ -93,6 +96,9 @@ impl Drop for Recorder {
 
 fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<Frame>, String> {
     let hwnd = hwnd as HWND;
+    // Device pixels, as the areas are: unaware, a scaled screen gives only the window's top left part.
+    // SAFETY: a setting of this thread, which ends with the recording.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let mut rc = RECT {
         left: 0,
         top: 0,
@@ -120,9 +126,16 @@ fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<
         let len = usize::try_from(cw * ch).unwrap_or(0) * 4;
         let px = std::slice::from_raw_parts(bits, len);
         let mut frames = Vec::new();
+        // By hand: `FB_E2E_FRAME_DIR` keeps a small picture of the window at each change, to be looked at.
+        let dir = std::env::var_os("FB_E2E_FRAME_DIR");
+        let mut kept: Vec<(u64, crate::shots::Picture)> = Vec::new();
         while !stop.load(Ordering::SeqCst) {
             if PrintWindow(hwnd, dc, PW_FLAGS) != 0 {
-                frames.push(sample(px, cw, ch, a, want));
+                let f = sample(px, cw, ch, a, want);
+                if dir.is_some() {
+                    keep(&mut kept, f.ms, px, cw, ch);
+                }
+                frames.push(f);
             }
             // No pause: a window parked off screen keeps the app's GDI paints only while it is being read, and a
             // paint that lands between two reads is lost for good (softbuffer copies each changed area once). With
@@ -133,7 +146,40 @@ fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<
         DeleteObject(bmp as HGDIOBJ);
         DeleteDC(dc);
         ReleaseDC(std::ptr::null_mut(), screen);
+        if let Some(dir) = dir {
+            for (ms, pic) in &kept {
+                let path = std::path::Path::new(&dir).join(format!("{ms}.png"));
+                std::fs::write(path, crate::shots::png(pic))
+                    .map_err(|e| format!("a frame: {e}"))?;
+            }
+        }
         Ok(frames)
+    }
+}
+
+/// Adds the window at a quarter of its size, when it looks other than the picture kept last.
+fn keep(kept: &mut Vec<(u64, crate::shots::Picture)>, ms: u64, px: &[u8], cw: i32, ch: i32) {
+    let (w, h) = (cw / 4, ch / 4);
+    let mut bgra = Vec::with_capacity(usize::try_from(w * h * 4).unwrap_or(0));
+    for y in 0..h {
+        for x in 0..w {
+            let i = usize::try_from((y * 4 * cw + x * 4) * 4).unwrap_or(0);
+            bgra.extend_from_slice(px.get(i..i + 4).unwrap_or(&[0; 4]));
+        }
+    }
+    let other = kept.last().is_none_or(|(_, last)| {
+        let changed = last
+            .bgra
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(bgra.as_chunks::<4>().0)
+            .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 6))
+            .count();
+        changed * 100 > bgra.len() / 4
+    });
+    if other && kept.len() < 1500 {
+        kept.push((ms, crate::shots::Picture { w, h, bgra }));
     }
 }
 

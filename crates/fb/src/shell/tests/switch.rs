@@ -135,6 +135,49 @@ fn a_closed_front_tab_stays_on_screen_until_the_next_one_is_painted() {
 }
 
 #[test]
+fn typing_right_after_a_new_tab_takes_no_still_of_the_unpainted_page() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    loaded_all(&mut s);
+    let front = s.active().unwrap().to_string();
+    let area = fake.probe(&front).unwrap().bounds;
+    let blank = on_ntp_page(&mut s, &seen, &fake);
+    let asked = s.last_still_ask();
+    // An address typed at once, and the records' rows for it.
+    s.take_store_ops();
+    s.address_typed("gre");
+    let token = s
+        .take_store_ops()
+        .into_iter()
+        .rev()
+        .find_map(|o| match o {
+            crate::library::StoreOp::Read { token, .. } => Some(token),
+            crate::library::StoreOp::Write(_) => None,
+        })
+        .expect("the rows are asked for");
+    s.on_store(
+        token,
+        fb_store::Answer::Suggest(vec![fb_store::Suggestion {
+            url: "http://127.0.0.1:1/green".into(),
+            title: "Green".into(),
+            visits: 3,
+            bookmarked: false,
+            score: 1.0,
+        }]),
+    );
+    assert!(s.library().suggesting());
+    // The list waits with the page: the old view stays, no picture is asked for.
+    assert_eq!(s.last_still_ask(), asked);
+    assert!(fake.probe(&front).unwrap().visible);
+    assert!(fake.probe(&blank).unwrap().bounds != area);
+    // The page is ready: it takes its place, and only then is its picture taken.
+    s.ntp_ready(&blank);
+    assert_eq!(fake.probe(&blank).unwrap().bounds, area);
+    s.tick(Instant::now());
+    assert_ne!(s.last_still_ask(), asked);
+    assert!(!fake.probe(&front).unwrap().visible);
+}
+
+#[test]
 fn a_new_ordinary_tab_is_still_instant() {
     let (mut s, _fake, seen) = three();
     loaded_all(&mut s);

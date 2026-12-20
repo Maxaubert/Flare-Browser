@@ -332,7 +332,10 @@
     if (!gl) { this.stats.backend = 'none'; return; }
     this.stats.backend = 'webgl2';
     this.canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); self.lost = true; self.progs = {}; self._stop(); self.onLost(); }, false);
-    this.canvas.addEventListener('webglcontextrestored', function () { self.lost = false; self.progs = {}; self.buf = null; self._init2(); self._sync(); }, false);
+    this.canvas.addEventListener('webglcontextrestored', function () { self.lost = false; self.progs = {}; self.buf = null; self._init2();
+      /* The programs went with the context: without this one built again, nothing is drawn ever after. */
+      if (self.kind && SHADERS[self.kind]) { try { self._program(self.kind); } catch (err) { self.kind = null; } }
+      self._sync(); }, false);
     this._init2();
   };
 

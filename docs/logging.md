@@ -104,4 +104,11 @@ Three separate causes, found with a screen recording lined up with `fb.log` (log
 - **Pale grey sheet with a sad face.** A lost GPU canvas: the engine keeps a limited number of contexts, and every
   new tab page of the one renderer holds one. The page now takes a lost canvas off the screen and makes a new one when
   it is looked at.
-- Test: `fb-e2e ... newtab-smooth` records the page area while tabs open, also at key-repeat speed.
+- **A black wallpaper on a tab looked at again.** A context the engine gave back (`webglcontextrestored`) lost its
+  shader program, and it was never built again: the page drew nothing while it counted frames (`walls.js`).
+- **Black behind the list when typing right after Ctrl+T.** The list takes a still of the page, and the still was
+  taken of the unpainted one. The list now waits for the new page, at most 0.7 s (`hold.rs`, `OVERLAY_MS`).
+- Not fixed: the window keeps what it last drew under the views. Between two tabs that are both there, an old
+  still (with the address list) can show for a frame or two before the switch effect covers it.
+- Test: `fb-e2e ... newtab-smooth` records the page area while tabs open, also at key-repeat speed. By hand,
+  `FB_E2E_FRAME_DIR` keeps a small picture of every change and `FB_PERF_PROFILE` gives it a copy of a real look.

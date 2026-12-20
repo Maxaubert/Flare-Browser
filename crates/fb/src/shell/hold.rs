@@ -21,6 +21,10 @@ pub(super) const SWAP_MS: u64 = 150;
 /// How long a view shown again waits unseen for its picture, after a close (ms).
 pub(super) const PAINT_MS: u64 = 100;
 
+/// The longest an overlay (suggestions typed right after Ctrl+T) waits for the new page before it covers the page
+/// area (ms). Sooner, its still would be taken of a page with nothing painted.
+pub(super) const OVERLAY_MS: u64 = 700;
+
 /// How far below its place a view waits: below any window.
 const PARK_Y: i32 = 20_000;
 
@@ -40,6 +44,14 @@ impl Shell {
             .hold
             .as_ref()
             .is_some_and(|h| h.tab == id && h.placed.is_none())
+    }
+
+    /// The new view still waits unseen and is young enough for an overlay to wait with it.
+    pub(super) fn overlay_waits(&self, now: Instant) -> bool {
+        self.win.hold.as_ref().is_some_and(|h| {
+            h.placed.is_none()
+                && now.saturating_duration_since(h.since) < Duration::from_millis(OVERLAY_MS)
+        })
     }
 
     /// Another tab comes to the front than the one waiting: that one hides. The old views stay as they are, for the

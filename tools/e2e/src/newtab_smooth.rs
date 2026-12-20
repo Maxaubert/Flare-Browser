@@ -61,10 +61,13 @@ fn shot(run: &mut Run, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The canvas of the page in front: is one up, and is its GPU context alive.
+/// The canvas of the page in front: is one up, is its GPU context alive, and does a row of it hold more than one
+/// colour (`drawn`, read at once after a draw). A context given back with its program gone draws nothing.
 const CANVAS: &str = "(function(){var c=document.getElementById('wc'),g=c.getContext('webgl2');\
 return {wall:c.classList.contains('on'),shown:getComputedStyle(c).display!=='none',\
-alive:!!g&&!g.isContextLost()}})()";
+alive:!!g&&!g.isContextLost(),drawn:window.__ntp?(function(){var e=window.__ntp.engine,G=e.gl;e._draw(e.tAccum+8);\
+var b=new Uint8Array(c.width*4),n={};G.readPixels(0,c.height>>1,c.width,1,G.RGBA,G.UNSIGNED_BYTE,b);\
+for(var i=0;i<b.length;i+=4)n[b[i]+','+b[i+1]+','+b[i+2]]=1;return Object.keys(n).length>1})():null}})()";
 
 /// How the page in front is drawn at first: the entrance animations of its parts, and what would show of it before
 /// its settings are in (the page is marked `live` only then).
@@ -73,13 +76,25 @@ document.querySelector(s))},a=[q('.hero > .search').animationName,q('.gi').anima
 r.classList.remove('live');var v=[q('#page').visibility,q('#wc').visibility];r.classList.add('live');\
 return {moving:a.filter(function(n){return n!=='none'}).length,early:v.filter(function(n){return n!=='hidden'}).length}})()";
 
+/// The person's look, and their records when `FB_PERF_PROFILE` holds a copy of `browser.db`.
+fn prepare(profile: &std::path::Path) -> std::io::Result<()> {
+    crate::tab_perf::prepare(profile)?;
+    if let Some(from) = std::env::var_os("FB_PERF_PROFILE") {
+        let db = std::path::Path::new(&from).join("browser.db");
+        if db.is_file() {
+            std::fs::copy(db, profile.join("browser.db"))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     let flags = [
         OsString::from("--e2e-web-ntp"),
         OsString::from("--e2e-motion"),
     ];
     let url = format!("{}/green", ctx.base);
-    let mut run = Run::start_with(ctx, &url, &flags, crate::tab_perf::prepare)?;
+    let mut run = Run::start_with(ctx, &url, &flags, prepare)?;
     run.wait_for("the first page", Duration::from_secs(60), |s| {
         s["loaded"].as_u64().unwrap_or(0) >= 1
     })?;
@@ -189,6 +204,70 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
             closing.len()
         ));
     }
+    // Between tabs that are there, after the list was open over another page's still; then typing at once.
+    for _ in 0..3 {
+        open(&mut run, 900, &mut listed)?;
+    }
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    std::thread::sleep(Duration::from_secs(1));
+    let rec = frames::Recorder::start(run.hwnd()?, a, GREEN);
+    run.cmd(json!({"do": "type", "text": "green"}))?;
+    std::thread::sleep(Duration::from_secs(1));
+    run.cmd(json!({"do": "pick", "index": 1}))?;
+    std::thread::sleep(Duration::from_secs(2));
+    let from = frames::wall_ms();
+    for i in [2, 3, 1, 3, 2, 1] {
+        run.cmd(json!({"do": "pick", "index": i}))?;
+        std::thread::sleep(Duration::from_millis(600));
+    }
+    let switched_at = frames::wall_ms();
+    for wait in [0, 30, 100, 250] {
+        run.key("ctrl+t")?;
+        std::thread::sleep(Duration::from_millis(wait));
+        run.cmd(json!({"do": "type", "text": "gre"}))?;
+        let asked = frames::wall_ms();
+        let up = run.wait_for("the list over the new page", Duration::from_secs(5), |s| {
+            matches!(s["overlay"]["phase"].as_str(), Some("still" | "covering"))
+        });
+        println!(
+            "typed {wait} ms after Ctrl+T: list up {} ({} ms)",
+            up.is_ok(),
+            frames::wall_ms() - asked
+        );
+        if let Err(e) = up {
+            wrong.push(e.chars().take(200).collect());
+        }
+        std::thread::sleep(Duration::from_millis(600));
+        run.key("ctrl+w")?;
+        std::thread::sleep(Duration::from_millis(900));
+    }
+    let seen = rec.finish()?;
+    for (what, part) in [
+        (
+            "switching",
+            seen.iter()
+                .filter(|f| f.ms >= from && f.ms < switched_at)
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "typing at once",
+            seen.iter().filter(|f| f.ms >= switched_at).collect(),
+        ),
+    ] {
+        let bare = part.iter().filter(|f| f.detail < FLAT).count();
+        let old = part.iter().filter(|f| f.page_share > 0.05).count();
+        println!(
+            "{what}: {} frames, {bare} empty, {old} with an old picture",
+            part.len()
+        );
+        // The old picture is not held to: what the window last drew under the views can still show between two
+        // tabs that are there, under the switch effect on a real screen.
+        if what == "typing at once" && bare > 0 {
+            wrong.push(format!(
+                "{bare} empty frames while typing right after Ctrl+T"
+            ));
+        }
+    }
     // Opened again for the canvas checks below.
     for _ in 0..10 {
         open(&mut run, 400, &mut listed)?;
@@ -200,7 +279,8 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     let old: Value = run.script(false, CANVAS)?;
     println!("an old new tab page's canvas: {old}");
     shot(&mut run, "old-newtab")?;
-    if old["wall"] == true && (old["shown"] != true || old["alive"] != true) {
+    if old["wall"] == true && (old["shown"] != true || old["alive"] != true || old["drawn"] != true)
+    {
         wrong.push(format!("an old new tab page shows a lost canvas: {old}"));
     }
     // And a context lost while the page is looked at.
