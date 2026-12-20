@@ -211,10 +211,14 @@ impl Ctl {
         self.start_save(start);
     }
 
-    /// The address field on the settings page was typed in.
-    pub(crate) fn set_start_address(&mut self, text: &str) {
+    /// The address field on the settings page was typed in. What the field holds now is taken, not the text the
+    /// call was made with: calls that find the window busy are queued and may come out of order.
+    pub(crate) fn set_start_address(&mut self) {
+        let Some(app) = self.win.app.upgrade() else {
+            return;
+        };
         let mut start = self.shell.start_page().clone();
-        start.address = text.to_string();
+        start.address = app.get_start_address().to_string();
         self.start_save(start);
     }
 

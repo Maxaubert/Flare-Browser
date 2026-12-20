@@ -104,7 +104,10 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
     };
     check(
         saved["custom"] == true && saved["address"] == home.as_str(),
-        "settings.json keeps it",
+        &format!(
+            "settings.json keeps it: file {}",
+            std::fs::read_to_string(&file).unwrap_or_default()
+        ),
         &json!({"saved": saved, "state": s["settings"]["start"]}),
     )?;
     if let Some(dir) = std::env::var_os("FB_E2E_SHOT_DIR") {
