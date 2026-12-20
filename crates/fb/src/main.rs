@@ -702,6 +702,7 @@ impl Ctl {
         // An untouched new tab's page never takes the keys by itself (a site's autofocus): only a click on it does.
         if let WebEvent::Focus { tab, has: true } = &e
             && self.shell.is_untouched(tab)
+            && self.shell.active() == Some(tab.as_str())
         {
             if self.page_pressed() {
                 self.shell.touch(tab);
