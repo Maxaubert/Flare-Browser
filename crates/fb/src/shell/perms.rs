@@ -90,14 +90,128 @@ impl Shell {
         self.perms.set_open_now(camera, mic)
     }
 
-    /// The chip's Stop: the tab in front lets go of its camera and microphone (its page is loaded again, and denied
-    /// them until it leaves the site).
-    pub fn permission_stop(&mut self) {
-        let Some(tab) = self.active().map(String::from) else {
+    // ---- the address field's icons and their menu ----
+
+    /// The e2e's look at the last settled question.
+    pub fn last_permission_answer(&self) -> (u32, Option<(fb_web::PermissionKind, bool)>) {
+        self.perms.last_answer()
+    }
+
+    /// The page of `tab` is now at `url` (None: its process ended): the icon menu of another site is gone for good,
+    /// not only hidden until the page comes back.
+    pub(super) fn site_menu_moved(&mut self, tab: &str, url: Option<&str>) {
+        let origin = url.and_then(fb_web::walls::origin_of);
+        if self.active() == Some(tab)
+            && self
+                .win
+                .site_menu
+                .as_ref()
+                .is_some_and(|(o, _)| Some(o) != origin.as_ref())
+        {
+            self.close_site_menu();
+        }
+    }
+
+    /// The origin of the page in front (None: not a web page): of the document that runs (its committed address), not
+    /// of one still on its way, whose address the field already shows.
+    fn front_origin(&self) -> Option<String> {
+        if self.internal_page().is_some() {
+            return None;
+        }
+        let page = self.pages.get(self.active()?)?;
+        let url = if page.committed.is_empty() {
+            &page.url
+        } else {
+            &page.committed
+        };
+        fb_web::walls::origin_of(url)
+    }
+
+    /// The icons in the address field: the front page's site's.
+    pub(super) fn site_permissions(&self) -> Vec<SiteItem> {
+        match (self.active(), self.front_origin()) {
+            (Some(tab), Some(origin)) => self.perms.site(tab, &origin),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A click on the address field's icon at `index`: its menu, over the live page.
+    pub fn open_site_menu(&mut self, index: usize) {
+        let (Some(origin), Some(item)) = (
+            self.front_origin(),
+            self.site_permissions().get(index).copied(),
+        ) else {
             return;
         };
-        if self.perms.stop(&tab) {
-            self.web.go(&tab, Nav::Reload);
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        self.menu_opens();
+        self.win.site_menu = Some((origin, item.kind));
+        self.follow_overlay(Instant::now());
+    }
+
+    /// The open icon menu's rows and their marks, while the page in front is still that site's.
+    pub(super) fn site_menu(&self) -> Option<SiteMenu> {
+        let (origin, kind) = self.win.site_menu.as_ref()?;
+        if self.front_origin().as_ref() != Some(origin) {
+            return None;
         }
+        // Forgotten meanwhile: the menu has nothing to say.
+        let item = self
+            .site_permissions()
+            .into_iter()
+            .find(|i| i.kind == *kind)?;
+        let mark = |on: bool| if on { "check" } else { "" };
+        let note = if item.granted {
+            "Block or Ask reloads page"
+        } else {
+            "Reload if it does not retry"
+        };
+        Some(SiteMenu {
+            items: vec![
+                item.label(),
+                "Allow".into(),
+                "Block".into(),
+                "Ask next time".into(),
+                note.into(),
+            ],
+            glyphs: vec![
+                "head",
+                mark(item.saved == Some(true)),
+                mark(item.saved == Some(false)),
+                mark(item.saved.is_none()),
+                "note",
+            ],
+        })
+    }
+
+    /// The icon menu closes with no pick.
+    pub fn close_site_menu(&mut self) {
+        if self.win.site_menu.take().is_some() {
+            self.follow_overlay(Instant::now());
+        }
+    }
+
+    /// A row of the icon menu (1 Allow, 2 Block, 3 Ask next time). A tab that loses a grant is loaded again.
+    pub fn site_menu_pick(&mut self, row: usize) {
+        let setting = match row {
+            1 => Setting::Allow,
+            2 => Setting::Block,
+            3 => Setting::Ask,
+            _ => return,
+        };
+        // Only for the site the menu was opened on and still names.
+        let open = self.site_menu().and(self.win.site_menu.clone());
+        self.close_site_menu();
+        let Some((origin, kind)) = open else {
+            return;
+        };
+        for tab in self.perms.set(&origin, kind, setting) {
+            if self.has_view(&tab) {
+                self.web.go(&tab, Nav::Reload);
+            }
+        }
+        self.flush_perms();
     }
 }

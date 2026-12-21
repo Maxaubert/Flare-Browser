@@ -1,5 +1,5 @@
 //! Site permissions (look pick 16A): what a page asked for (camera, microphone, location, clipboard), the answers
-//! the person gave, and what the drawer and the sidebar's chip say about it. Pure: the shell feeds it the engine's
+//! the person gave, and what the drawer and the address field's icons say about it. Pure: the shell feeds it the engine's
 //! events and hands what it decides to the engine and the store.
 //!
 //! Rules (spec section 7, section 13): only the origin the engine names is asked about, and it is an http(s)
@@ -60,14 +60,45 @@ pub struct DrawerView {
     pub more: usize,
 }
 
-/// What the chip at the sidebar's foot shows. `tone`: 0 in use, 1 allowed, 2 blocked.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ChipView {
-    pub text: String,
-    pub tone: i32,
-    pub stop: bool,
-    /// The device is open now (Windows' consent store says so): the dot gets its stepping ring.
-    pub in_use: bool,
+/// How a kind of permission stands for the site in front (its icon in the address field).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Allowed,
+    Blocked,
+    /// Allowed, and the camera or microphone is open now (Windows' consent store says so).
+    InUse,
+}
+
+/// One icon: a kind the site has a saved answer for, or that this tab was allowed or denied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SiteItem {
+    pub kind: PermissionKind,
+    pub state: State,
+    /// The saved answer (true always allow, false block); None: the site is asked next time.
+    pub saved: Option<bool>,
+    /// The tab holds a grant now: taking it away loads the page again.
+    pub granted: bool,
+}
+
+impl SiteItem {
+    /// The icon's tooltip and the menu's head: "Location allowed".
+    pub fn label(&self) -> String {
+        let word = match self.state {
+            State::InUse => "in use",
+            State::Blocked => "blocked",
+            State::Allowed if self.saved.is_none() => "allowed for now",
+            State::Allowed => "allowed",
+        };
+        format!("{} {word}", name(self.kind))
+    }
+}
+
+/// What the person picked in an icon's menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Allow,
+    Block,
+    Ask,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,12 +117,13 @@ pub struct Permissions {
     pending: Vec<Request>,
     /// Allowed now, until the tab leaves the origin or closes.
     grants: Vec<Held>,
-    /// Blocked by the person's pick, shown on the chip until the tab leaves the origin.
+    /// Blocked by the person's pick, shown in the address field until the tab leaves the origin.
     blocks: Vec<Held>,
-    /// Stopped by the person's Stop: asked about again only after the tab leaves the origin.
-    stopped: Vec<Held>,
     ops: Vec<StoreOp>,
     answers: Vec<(u64, bool)>,
+    /// How many questions were settled, and how the last one was (the e2e reads it: what a page then gets also
+    /// depends on the PC, Windows' location may be off).
+    settled: (u32, Option<(PermissionKind, bool)>),
     /// What Windows says is open now (camera, microphone). Per process, not per tab: see `fb_win::capture_use`.
     open_now: (bool, bool),
 }
@@ -115,33 +147,9 @@ fn name(kind: PermissionKind) -> &'static str {
     }
 }
 
-/// Camera and microphone can stay on: they get the "in use" sign and a Stop.
+/// Camera and microphone can stay on: they get the "in use" sign.
 fn is_live(kind: PermissionKind) -> bool {
     matches!(kind, PermissionKind::Camera | PermissionKind::Microphone)
-}
-
-/// "Camera", "Camera and microphone" (the first word capital).
-fn names(kinds: &[PermissionKind]) -> String {
-    let mut ks = kinds.to_vec();
-    ks.sort();
-    ks.dedup();
-    let words: Vec<&str> = ks.iter().map(|k| name(*k)).collect();
-    match words.as_slice() {
-        [] => String::new(),
-        [a] => (*a).to_string(),
-        [rest @ .., last] => format!("{} and {}", rest.join(", "), last.to_lowercase()),
-    }
-}
-
-/// The chip's words while the device is open: short, so the line and Stop fit the narrowest sidebar ("Camera and mic";
-/// one device keeps "Camera in use").
-fn in_use_text(busy: &[PermissionKind]) -> String {
-    let all = names(busy);
-    if all.contains(" and ") {
-        all.replace("microphone", "mic").replace(", ", " and ")
-    } else {
-        format!("{all} in use")
-    }
 }
 
 impl Permissions {
@@ -177,10 +185,6 @@ impl Permissions {
             origin: origin.to_string(),
             kind,
         };
-        if self.stopped.contains(&held) {
-            self.answers.push((id, false));
-            return;
-        }
         if self.loaded
             && let Some(allow) = self.saved.get(&(origin.to_string(), kind)).copied()
         {
@@ -197,6 +201,7 @@ impl Permissions {
 
     fn settle(&mut self, held: Held, id: u64, allow: bool, by_person: bool) {
         self.answers.push((id, allow));
+        self.settled = (self.settled.0.wrapping_add(1), Some((held.kind, allow)));
         if allow {
             self.blocks.retain(|b| *b != held);
             if !self.grants.contains(&held) {
@@ -264,7 +269,6 @@ impl Permissions {
         self.pending.retain(|r| r.tab != tab);
         self.grants.retain(|g| g.tab != tab);
         self.blocks.retain(|g| g.tab != tab);
-        self.stopped.retain(|g| g.tab != tab);
     }
 
     /// The tab's page is now at `url` (a navigation began or ended). What belonged to another origin ends: a
@@ -284,19 +288,6 @@ impl Permissions {
         }
         self.grants.retain(|g| g.tab != tab || same(&g.origin));
         self.blocks.retain(|g| g.tab != tab || same(&g.origin));
-        self.stopped.retain(|g| g.tab != tab || same(&g.origin));
-    }
-
-    /// The person pressed Stop on the chip of `tab`: its camera and microphone grants end. The page is to be
-    /// reloaded (the streams end with it) and is denied these kinds until it leaves the origin.
-    pub fn stop(&mut self, tab: &str) -> bool {
-        let (live, rest): (Vec<Held>, Vec<Held>) = std::mem::take(&mut self.grants)
-            .into_iter()
-            .partition(|g| g.tab == tab && is_live(g.kind));
-        self.grants = rest;
-        let any = !live.is_empty();
-        self.stopped.extend(live);
-        any
     }
 
     /// The drawer for `tab`.
@@ -322,49 +313,93 @@ impl Permissions {
         }
     }
 
-    /// The chip for `tab`.
-    pub fn chip(&self, tab: &str) -> Option<ChipView> {
-        let mine = |v: &[Held]| -> Vec<PermissionKind> {
-            v.iter().filter(|h| h.tab == tab).map(|h| h.kind).collect()
+    /// The icons for `tab`'s page at `origin`, in the kinds' order.
+    pub fn site(&self, tab: &str, origin: &str) -> Vec<SiteItem> {
+        use PermissionKind::*;
+        let has = |v: &[Held], kind| {
+            v.iter()
+                .any(|h| h.tab == tab && h.origin == origin && h.kind == kind)
         };
-        let grants = mine(&self.grants);
-        let live: Vec<PermissionKind> = grants.iter().copied().filter(|k| is_live(*k)).collect();
-        let busy: Vec<PermissionKind> = live
-            .iter()
-            .copied()
-            .filter(|k| self.is_open_now(*k))
-            .collect();
-        if !busy.is_empty() {
-            return Some(ChipView {
-                text: in_use_text(&busy),
-                tone: 0,
-                stop: true,
-                in_use: true,
-            });
+        [Camera, Microphone, Location, Clipboard]
+            .into_iter()
+            .filter_map(|kind| {
+                let saved = self.saved.get(&(origin.to_string(), kind)).copied();
+                let granted = has(&self.grants, kind);
+                let state = if granted && self.is_open_now(kind) {
+                    State::InUse
+                } else if granted {
+                    State::Allowed
+                } else if has(&self.blocks, kind) {
+                    State::Blocked
+                } else if saved? {
+                    State::Allowed
+                } else {
+                    State::Blocked
+                };
+                Some(SiteItem {
+                    kind,
+                    state,
+                    saved,
+                    granted,
+                })
+            })
+            .collect()
+    }
+
+    /// The person's pick in an icon's menu, for `origin` in every tab: saved (or forgotten), and the questions of it
+    /// that wait are answered. Gives the tabs whose page holds a grant that was taken away: they are to be loaded
+    /// again (the engine keeps what it gave until then, and a camera's stream goes on).
+    pub fn set(&mut self, origin: &str, kind: PermissionKind, setting: Setting) -> Vec<String> {
+        let of = |h: &Held| h.origin == origin && h.kind == kind;
+        let key = (origin.to_string(), kind);
+        let allow = match setting {
+            Setting::Allow => Some(true),
+            Setting::Block => Some(false),
+            Setting::Ask => None,
+        };
+        match allow {
+            Some(allow) => {
+                self.saved.insert(key, allow);
+                self.ops
+                    .push(StoreOp::Write(Write::PutPermission(PermissionRow {
+                        origin: origin.to_string(),
+                        kind: kind.word().to_string(),
+                        allow,
+                    })));
+            }
+            None => {
+                self.saved.remove(&key);
+                self.ops.push(StoreOp::Write(Write::RemovePermission {
+                    origin: origin.to_string(),
+                    kind: kind.word().to_string(),
+                }));
+            }
         }
-        if !live.is_empty() {
-            return Some(ChipView {
-                text: format!("{} allowed", names(&live)),
-                tone: 1,
-                stop: true,
-                in_use: false,
-            });
+        let mut reload = Vec::new();
+        if allow != Some(true) {
+            for g in self.grants.iter().filter(|g| of(g)) {
+                if !reload.contains(&g.tab) {
+                    reload.push(g.tab.clone());
+                }
+            }
+            self.grants.retain(|g| !of(g));
         }
-        if !grants.is_empty() {
-            return Some(ChipView {
-                text: format!("{} allowed", names(&grants)),
-                tone: 1,
-                stop: false,
-                in_use: false,
-            });
+        self.blocks.retain(|g| !of(g));
+        if let Some(allow) = allow {
+            let (waiting, rest): (Vec<Request>, Vec<Request>) = std::mem::take(&mut self.pending)
+                .into_iter()
+                .partition(|q| q.origin == origin && q.kind == kind);
+            self.pending = rest;
+            for q in waiting {
+                let held = Held {
+                    tab: q.tab,
+                    origin: q.origin,
+                    kind: q.kind,
+                };
+                self.settle(held, q.id, allow, false);
+            }
         }
-        let blocks = mine(&self.blocks);
-        (!blocks.is_empty()).then(|| ChipView {
-            text: format!("{} blocked", names(&blocks)),
-            tone: 2,
-            stop: false,
-            in_use: false,
-        })
+        reload
     }
 
     /// Does any tab hold a camera or microphone grant? Only then is the consent store read (once a second).
@@ -385,6 +420,11 @@ impl Permissions {
             PermissionKind::Microphone => self.open_now.1,
             _ => false,
         }
+    }
+
+    /// How many questions were settled, and the last one's kind and answer.
+    pub fn last_answer(&self) -> (u32, Option<(PermissionKind, bool)>) {
+        self.settled
     }
 
     /// The answers to give the engine (taken).
@@ -489,7 +529,10 @@ mod tests {
         assert_eq!(p.take_answers(), [(3, false)]);
         p.request("t1", 5, Microphone, A);
         assert_eq!(p.take_answers(), [(5, false)]);
-        assert_eq!(p.chip("t1").unwrap().tone, 1);
+        assert_eq!(
+            labels(&p, "t1", A),
+            ["Camera allowed", "Microphone blocked"]
+        );
     }
 
     #[test]
@@ -534,56 +577,82 @@ mod tests {
         p.request("t3", 3, Camera, A);
         p.choose(3, Choice::Once);
         p.tab_moved("t3", Some(A));
-        assert!(p.chip("t3").is_some() && p.holds("t3"));
+        assert!(!p.site("t3", A).is_empty() && p.holds("t3"));
         p.tab_moved("t3", None);
-        assert!(p.chip("t3").is_none() && !p.holds("t3"));
+        assert!(p.site("t3", A).is_empty() && !p.holds("t3"));
+    }
+
+    fn labels(p: &Permissions, tab: &str, origin: &str) -> Vec<String> {
+        p.site(tab, origin).iter().map(SiteItem::label).collect()
     }
 
     #[test]
-    fn the_chip_says_in_use_allowed_or_blocked() {
+    fn the_icons_say_allowed_blocked_or_in_use() {
         let mut p = ready();
+        assert!(p.site("t1", A).is_empty());
         p.request("t1", 1, Camera, A);
         p.request("t1", 2, Microphone, A);
         p.request("t1", 3, Location, A);
         p.choose(1, Choice::Once);
-        p.choose(2, Choice::Once);
+        p.choose(2, Choice::Always);
         p.choose(3, Choice::Block);
-        let c = p.chip("t1").unwrap();
         assert_eq!(
-            (c.text.as_str(), c.tone, c.stop),
-            ("Camera and microphone allowed", 1, true)
+            labels(&p, "t1", A),
+            [
+                "Camera allowed for now",
+                "Microphone allowed",
+                "Location blocked"
+            ]
         );
-        // Windows says the camera is open: the chip says in use, with the ring.
+        // Another tab of the site shows what is saved, not this tab's allow-once; another site shows nothing.
+        assert_eq!(
+            labels(&p, "t2", A),
+            ["Microphone allowed", "Location blocked"]
+        );
+        assert!(p.site("t1", "https://other.example").is_empty());
         assert!(p.holds_live());
         assert!(p.set_open_now(true, false));
         assert!(!p.set_open_now(true, false));
-        let c = p.chip("t1").unwrap();
-        assert_eq!(
-            (c.text.as_str(), c.tone, c.in_use),
-            ("Camera in use", 0, true)
-        );
-        // Both open: the words are short so the line and Stop fit the narrowest sidebar.
-        assert!(p.set_open_now(true, true));
-        let c = p.chip("t1").unwrap();
-        assert_eq!((c.text.as_str(), c.tone), ("Camera and mic", 0));
-        assert!(p.set_open_now(true, false));
-        // The device is open but this tab holds no grant for it: nothing is claimed.
-        assert!(p.set_open_now(false, false));
-        assert!(p.chip("t2").is_none());
-        // Stop ends the camera and microphone, and the page is denied them until it leaves.
-        assert!(p.stop("t1"));
-        assert_eq!(p.chip("t1").unwrap().text, "Location blocked");
+        assert_eq!(labels(&p, "t1", A)[0], "Camera in use");
+        // Open on this PC, but this tab holds no grant: nothing is claimed.
+        assert_eq!(labels(&p, "t2", A)[0], "Microphone allowed");
+    }
+
+    #[test]
+    fn a_pick_in_the_menu_is_saved_and_takes_grants_away() {
+        let mut p = ready();
+        p.request("t1", 1, Camera, A);
+        p.request("t2", 2, Camera, A);
+        p.choose(1, Choice::Once);
+        p.choose(2, Choice::Once);
         p.take_answers();
+        p.take_ops();
+        // Block: saved, and both tabs that hold it are to load again.
+        assert_eq!(p.set(A, Camera, Setting::Block), ["t1", "t2"]);
+        assert_eq!(labels(&p, "t1", A), ["Camera blocked"]);
+        assert!(!p.holds("t1"));
+        p.request("t1", 3, Camera, A);
+        assert_eq!(p.take_answers(), [(3, false)]);
+        // Allow again: nothing to load again, and the next request is allowed.
+        assert!(p.set(A, Camera, Setting::Allow).is_empty());
         p.request("t1", 4, Camera, A);
-        assert_eq!(p.take_answers(), [(4, false)]);
-        assert!(!p.stop("t1"));
-        let mut q = ready();
-        q.request("t1", 1, Clipboard, A);
-        q.choose(1, Choice::Once);
-        let c = q.chip("t1").unwrap();
+        assert_eq!(p.take_answers(), [(4, true)]);
+        p.take_ops();
+        // Ask next time: forgotten, the icon goes, and the next request asks.
+        assert_eq!(p.set(A, Camera, Setting::Ask), ["t1"]);
         assert_eq!(
-            (c.text.as_str(), c.tone, c.stop),
-            ("Clipboard allowed", 1, false)
+            p.take_ops(),
+            [StoreOp::Write(Write::RemovePermission {
+                origin: A.into(),
+                kind: "camera".into()
+            })]
         );
+        assert!(p.site("t1", A).is_empty());
+        p.request("t1", 5, Camera, A);
+        assert!(p.take_answers().is_empty() && p.drawer("t1").open);
+        // A pick answers a question that waits.
+        p.set(A, Camera, Setting::Block);
+        assert_eq!(p.take_answers(), [(5, false)]);
+        assert!(!p.drawer("t1").open);
     }
 }

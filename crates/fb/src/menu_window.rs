@@ -3,7 +3,7 @@
 //! as the downloads card is (`downloads_popup.rs`: the window's Slint snapshot on a layered window of ours).
 //!
 //! - Which menu shows is what the main window's own properties say (`menu-open`, `bookmark-menu-items`,
-//!   `tool-menu-items` and their places); [`Ctl::sync_menu_window`] follows them at each sync.
+//!   `tool-menu-items`, `site-menu-items` and their places); [`Ctl::sync_menu_window`] follows them at each sync.
 //! - The window is the panel's size, so a press on the main window beside it is the main window's: it closes the menu
 //!   (`Ctl::menu_press_outside`) and then does what it does there, so a right click on another item opens that item's
 //!   menu in the same gesture.
@@ -49,6 +49,8 @@ pub enum Kind {
     Tab,
     Bookmark,
     Tool,
+    /// An address field permission icon's.
+    Site,
 }
 
 /// What the menu shows and where it was asked for: a change draws it again.
@@ -124,6 +126,16 @@ fn wanted(app: &AppWindow) -> Option<Want> {
             flags: [false; 9],
         });
     }
+    let site = list(app.get_site_menu_items());
+    if !site.is_empty() {
+        return Some(Want {
+            kind: Kind::Site,
+            at: (app.get_site_menu_x(), app.get_site_menu_y()),
+            items: site,
+            glyphs: list(app.get_site_menu_glyphs()),
+            flags: [false; 9],
+        });
+    }
     let tool = list(app.get_tool_menu_items());
     (!tool.is_empty()).then(|| Want {
         kind: Kind::Tool,
@@ -149,6 +161,8 @@ fn wire(w: &PopupMenu, app: &AppWindow, win: WinId) {
         };
         if app.get_bookmark_menu_items().row_count() > 0 {
             app.invoke_bookmark_menu_picked(i);
+        } else if app.get_site_menu_items().row_count() > 0 {
+            app.invoke_site_menu_picked(i);
         } else {
             app.invoke_tool_menu_picked(i);
         }
@@ -401,6 +415,27 @@ impl Ctl {
         }
         self.win.menu_win.want = None;
         self.win.menu_win.rect = None;
+    }
+
+    /// The e2e's state of the permission icon's menu: its rows, their marks and its box; and a picture of it.
+    pub(crate) fn site_menu_json(&self) -> serde_json::Value {
+        let m = &self.win.menu_win;
+        match (&m.want, m.rect) {
+            (Some(w), Some((x, y, width, height))) if w.kind == Kind::Site => serde_json::json!({
+                "items": w.items.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                "glyphs": w.glyphs.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                "rect": [x, y, width, height],
+            }),
+            _ => serde_json::Value::Null,
+        }
+    }
+
+    pub(crate) fn menu_window(&self) -> Option<&PopupMenu> {
+        self.win
+            .menu_win
+            .window
+            .as_ref()
+            .filter(|_| self.menu_is_up())
     }
 
     /// A menu shows now.

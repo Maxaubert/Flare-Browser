@@ -96,6 +96,8 @@ pub(crate) struct WinUi {
     pub(crate) shown: Shown,
     /// Where the bookmark menu opens (logical pixels, window coordinates).
     pub(crate) bookmark_menu_at: (f32, f32),
+    /// Where an address field permission icon's menu was asked for.
+    pub(crate) site_menu_at: (f32, f32),
     /// The downloads list's count as last handed to the window.
     pub(crate) downloads_shown: Option<u64>,
     /// The still's cover while the page's view hides (PR 15, [`still_cover`]), its timer, and when covers were
@@ -189,6 +191,7 @@ impl WinUi {
             window_saved: None,
             shown: Shown::default(),
             bookmark_menu_at: (0.0, 0.0),
+            site_menu_at: (0.0, 0.0),
             downloads_shown: None,
             cover: None,
             cover_timer: Rc::new(slint::Timer::default()),

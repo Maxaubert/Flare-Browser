@@ -155,6 +155,10 @@ pub enum Cmd {
     ClickPage,
     /// A left click through the window on the toolbar's address field (it types there: no centered bar, PR 13).
     ClickAddress,
+    /// The permission drawer's button (0 Allow once, 1 Allow always, 2 Block), as its click.
+    PermChoose(i32),
+    /// A picture of the open menu's window, written to this path.
+    MenuShot(String),
     /// Ctrl+F's bar opens and the text is typed into its field.
     Find(String),
     /// The find bar's next and previous buttons.
@@ -740,6 +744,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             dy: i32::try_from(v["dy"].as_i64()?).ok()?,
         },
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
+        "menu-shot" => Cmd::MenuShot(v["path"].as_str()?.to_string()),
+        "perm-choose" => Cmd::PermChoose(i32::try_from(index("button")?).ok()?),
         "downloads-popup-shot" => Cmd::DownloadsPopupShot(v["path"].as_str()?.to_string()),
         "settings-glow" => Cmd::SettingsGlow,
         "chord" => Cmd::Chord {

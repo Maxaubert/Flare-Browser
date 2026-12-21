@@ -295,21 +295,9 @@ fn the_permission_drawer_pushes_the_page_over() {
     }
 }
 
-/// The chip at the sidebar's foot shows its text and keeps the foot's buttons in the window.
+/// The drawer and the address field's permission icons draw (a picture under `FB_LOOK_SHOT_DIR` when it is set).
 #[test]
-fn the_permission_chip_fits_the_sidebar_foot() {
-    let app = window(1, 1100, 500, false, 0, true);
-    app.set_perm_chip("Camera on".into());
-    app.set_perm_stop(true);
-    app.set_perm_tone(0);
-    let f = app.get_layout_facts();
-    check_sidebar(&app, "with the chip", 500.0);
-    assert!(f.page_w > 100.0);
-}
-
-/// The drawer and the chip draw (a picture under `FB_LOOK_SHOT_DIR` when it is set).
-#[test]
-fn the_permission_drawer_and_chip_draw() {
+fn the_permission_drawer_and_icons_draw() {
     let app = window(1, 900, 560, false, 0, true);
     app.global::<crate::Motion>().set_reduce(true);
     app.set_perm_site("meet.example".into());
@@ -317,9 +305,52 @@ fn the_permission_drawer_and_chip_draw() {
     app.set_perm_text("wants to use your camera.".into());
     app.set_perm_more(1);
     app.set_perm_open(true);
-    app.set_perm_chip("Camera on".into());
-    app.set_perm_stop(true);
+    app.set_perm_icons(slint::ModelRc::new(slint::VecModel::from(
+        (0..4)
+            .map(|k| crate::PermIcon {
+                kind: k,
+                tone: k % 3,
+                tip: "Camera allowed".into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
     save_png("permission-drawer", &app);
+}
+
+/// All four permission icons never take the address's text away: a narrow field shows fewer.
+#[test]
+fn a_narrow_address_field_shows_only_the_icons_that_fit() {
+    let mut counts = std::collections::BTreeSet::new();
+    for look in [0, 1] {
+        let app = window(look, 1100, 500, false, 0, true);
+        app.global::<crate::Motion>().set_reduce(true);
+        app.set_can_star(true);
+        app.set_security(1);
+        app.set_perm_icons(slint::ModelRc::new(slint::VecModel::from(
+            (0..4)
+                .map(|kind| crate::PermIcon {
+                    kind,
+                    tone: 0,
+                    tip: "Camera allowed".into(),
+                })
+                .collect::<Vec<_>>(),
+        )));
+        for w in (360..=1100).step_by(4) {
+            app.window().set_size(slint::PhysicalSize::new(w, 500));
+            let (field, icons) = (app.get_field_w(), app.get_perm_w());
+            counts.insert((icons / 22.0).round() as i32);
+            assert!(
+                icons <= 0.0 || field - icons >= 128.0 - SLACK,
+                "look {look}, {w} wide: icons {icons} in a field of {field}"
+            );
+        }
+        assert!(
+            (app.get_perm_w() - 88.0).abs() < SLACK,
+            "all four when wide"
+        );
+    }
+    println!("icon counts seen: {counts:?}");
+    assert!(counts.iter().any(|n| (1..4).contains(n)), "{counts:?}");
 }
 
 /// Look picks 10.3E and 10.7A: the new tab page draws its eight backgrounds and the tiles in the page area.
@@ -1622,8 +1653,6 @@ fn h5_every_theme_pictures() {
             app.set_perm_text("wants to use your camera.".into());
             app.set_perm_more(1);
             app.set_perm_open(true);
-            app.set_perm_chip("Camera on".into());
-            app.set_perm_stop(true);
             save_png(&format!("h5-{tone}-{w}x{h}-permission"), &app);
         }
         // A tooltip (the tab's menu is a window of its own, below).

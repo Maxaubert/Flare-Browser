@@ -64,6 +64,8 @@ pub(super) struct WinState {
     pub(super) bookmark_menu: Option<i64>,
     /// The toolbar tool whose right-click menu is open (PR 30).
     pub(super) tool_menu: Option<crate::toolbar::Tool>,
+    /// The address field icon whose menu is open: the site and the kind.
+    pub(super) site_menu: Option<(String, fb_web::PermissionKind)>,
     /// The settings page is open over the page area (PR 24).
     pub(super) settings_open: bool,
     /// The first-run setup page is open over the page area (look H4).
@@ -144,6 +146,7 @@ impl WinState {
             popup: PageState::default(),
             bookmark_menu: None,
             tool_menu: None,
+            site_menu: None,
             settings_open: false,
             setup_open: false,
             bookmarks_open: false,
