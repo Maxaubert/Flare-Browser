@@ -91,7 +91,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   its load it shows 300 ms far right of the window (the engine calls a view made hidden "visible"; only a show and a
   hide stop its page), Ctrl+T gives it a tab, the old page stays until it reports a frame. Made 1 s after the last new
   tab, replaced after an hour, none for 5 minutes after one fails. A change of widget storage drops every spare
-  (`spares_stale`): it drew the old text and could save it back. e2e `newtab-preload`; `newtab-time` (by name)
+  (`spares_stale`): it drew the old text and could save it back.
+  Repeats double the wait before the next one (3 s up to 5 min). e2e `newtab-preload`; `newtab-time` (by name)
   measures, also against an older exe.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at

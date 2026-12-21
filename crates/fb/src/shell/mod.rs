@@ -820,6 +820,8 @@ pub struct Shell {
     opening_start: bool,
     /// A spare new tab page failed: none is made before this.
     spare_off: Option<Instant>,
+    /// When a spare last went out of date, and how long the next one waits (`spare.rs`).
+    spare_stale: Option<(Instant, u64)>,
     /// The new tab page is a web page in the tab's own view (look N1): served from the app, with the page bridge.
     /// The tab's address stays `about:blank` for everything else in the shell (the engine's events for the page's
     /// address are renamed, [`Shell::alias_ntp`]).
@@ -935,6 +937,7 @@ impl Shell {
             start_page: Default::default(),
             opening_start: false,
             spare_off: None,
+            spare_stale: None,
             web_ntp: false,
             ntp_down: None,
             ntp_said: BTreeSet::new(),

@@ -33,6 +33,13 @@ const PARK_X: i32 = 20_000;
 /// between two saves of a widget someone is typing in.
 pub(super) const STALE_MS: u64 = 3_000;
 
+/// A widget may save on a timer. Each spare that goes out of date within [`STALE_CALM_MS`] of the one before doubles
+/// the wait, up to this: a view is then made and thrown away once in five minutes at most.
+const STALE_MAX_MS: u64 = 5 * 60_000;
+
+/// So long without a spare going out of date, and the wait is [`STALE_MS`] again (ms).
+const STALE_CALM_MS: u64 = 15 * 60_000;
+
 /// A front page that goes on loading this long past the delay does not hold the spare back (ms).
 const BUSY_MS: u64 = 10_000;
 
@@ -103,12 +110,23 @@ impl Shell {
     /// What a widget keeps changed (notes typed in another tab, a to-do, a reset): a spare drew it before, would
     /// show the old text and could save it over the new one. Every window's goes; `by`, if it is a spare itself,
     /// changes nothing (its own page's saves as it loads).
-    pub(crate) fn spares_stale(&mut self, by: Option<&str>) {
+    pub(crate) fn spares_stale(&mut self, by: Option<&str>, now: Instant) {
         if by.is_some_and(|t| self.is_spare(t)) {
             return;
         }
-        let after = Some(Instant::now() + Duration::from_millis(STALE_MS));
         let back = self.win_id;
+        if self.win.spare.is_some() || self.parked.values().any(|w| w.spare.is_some()) {
+            let soon = self.spare_stale.is_some_and(|(at, _)| {
+                now.saturating_duration_since(at) < Duration::from_millis(STALE_CALM_MS)
+            });
+            let wait = match self.spare_stale {
+                Some((_, last)) if soon => (last * 2).min(STALE_MAX_MS),
+                _ => STALE_MS,
+            };
+            self.spare_stale = Some((now, wait));
+        }
+        let wait = self.spare_stale.map_or(STALE_MS, |(_, wait)| wait);
+        let after = Some(now + Duration::from_millis(wait));
         for id in self.windows() {
             if self.select(id) {
                 self.drop_spare();

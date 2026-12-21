@@ -229,9 +229,9 @@ fn a_spare_drawn_before_a_widget_saved_is_made_again() {
     let spare = made(&mut s, &seen);
     answers(&mut s, &seen, &spare);
     // Its own page's saves as it loads change nothing, or it would be made over and over.
-    s.spares_stale(Some(&spare));
+    s.spares_stale(Some(&spare), Instant::now());
     assert!(s.spare().is_some());
-    s.spares_stale(Some("t1"));
+    s.spares_stale(Some("t1"), Instant::now());
     assert!(s.spare().is_none());
     assert!(fake.view(&Slot::page(&spare)).is_none());
     // Not while the person still types: a quiet moment first.
@@ -241,6 +241,27 @@ fn a_spare_drawn_before_a_widget_saved_is_made_again() {
     s.tick(quiet());
     drain(&mut s, &seen);
     assert_ne!(s.spare().expect("a fresh one").0, spare);
+}
+
+#[test]
+fn a_widget_that_saves_on_a_timer_does_not_keep_making_views() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    let spare = made(&mut s, &seen);
+    answers(&mut s, &seen, &spare);
+    // The front page has loaded, so nothing else holds a spare back.
+    answers(&mut s, &seen, "t1");
+    let mut now = Instant::now();
+    // Ten minutes of a save every 4 s.
+    for _ in 0..150 {
+        now += Duration::from_secs(4);
+        s.spares_stale(Some("t1"), now);
+        s.tick(now + Duration::from_millis(3_500));
+        drain(&mut s, &seen);
+        if let Some(id) = s.spare().map(|(id, _)| id.to_string()) {
+            s.ntp_ready(&id);
+        }
+    }
+    assert!(opens(&fake) <= 3, "{} views", opens(&fake));
 }
 
 #[test]

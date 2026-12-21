@@ -380,7 +380,7 @@ impl Ctl {
         });
         self.ntp_push("state", body, None);
         // The push does not carry what the widgets stored.
-        self.shell.spares_stale(None);
+        self.shell.spares_stale(None, Instant::now());
         self.ntp.note = "The layout and the widgets are back to the start.".into();
         self.sync();
     }
@@ -390,7 +390,7 @@ impl Ctl {
         let n = self.ntp.wstore.forget_price_history();
         if n > 0 {
             self.ntp_save_wstore();
-            self.shell.spares_stale(None);
+            self.shell.spares_stale(None, Instant::now());
         }
         self.ntp.note = match n {
             0 => "There was no price history to clear.".into(),
@@ -406,7 +406,7 @@ impl Ctl {
             .wstore
             .hide_shop_searches(now_secs().saturating_mul(1000));
         self.ntp_save_wstore();
-        self.shell.spares_stale(None);
+        self.shell.spares_stale(None, Instant::now());
         self.ntp.note =
             "The shopping searches list is empty now. Your history is untouched.".into();
         self.sync();
@@ -533,7 +533,7 @@ impl Ctl {
                 if res.is_ok() {
                     self.ntp.wstore_dirty.get_or_insert_with(Instant::now);
                     if self.ntp.wstore.all(&wid) != before {
-                        self.shell.spares_stale(Some(tab));
+                        self.shell.spares_stale(Some(tab), Instant::now());
                     }
                 }
                 self.ntp_answer_result(tab, id, res);
@@ -544,7 +544,7 @@ impl Ctl {
                     self.ntp.wstore.remove(&wid, &key);
                     self.ntp.wstore_dirty.get_or_insert_with(Instant::now);
                     if self.ntp.wstore.all(&wid) != before {
-                        self.shell.spares_stale(Some(tab));
+                        self.shell.spares_stale(Some(tab), Instant::now());
                     }
                 }
                 self.ntp_answer_result(tab, id, Ok(()));
