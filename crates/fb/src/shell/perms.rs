@@ -112,13 +112,19 @@ impl Shell {
         }
     }
 
-    /// The origin of the page in front (None: not a web page).
+    /// The origin of the page in front (None: not a web page): of the document that runs (its committed address), not
+    /// of one still on its way, whose address the field already shows.
     fn front_origin(&self) -> Option<String> {
         if self.internal_page().is_some() {
             return None;
         }
         let page = self.pages.get(self.active()?)?;
-        fb_web::walls::origin_of(&page.url)
+        let url = if page.committed.is_empty() {
+            &page.url
+        } else {
+            &page.committed
+        };
+        fb_web::walls::origin_of(url)
     }
 
     /// The icons in the address field: the front page's site's.

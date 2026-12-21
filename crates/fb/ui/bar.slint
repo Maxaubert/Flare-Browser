@@ -495,11 +495,13 @@ export component WebBar inherits Rectangle {
                 overflow: elide;
             }
         }
-        // The permission icons: icons only, so each has a tooltip. A narrow field leaves them out, as the star.
+        // The permission icons: icons only, so each has a tooltip. A narrow field shows only the first ones that leave
+        // the address 64 px of text (128 px with the lock and the star), camera and microphone before the others.
         perm-row := Rectangle {
+            property <int> shown: max(0, min(root.perms.length, floor((parent.width - Px.snap(128px)) / Px.snap(22px))));
             x: parent.width - self.width - (star.visible ? Px.snap(27px) : Px.snap(5px));
             y: (parent.height - self.height) / 2;
-            width: parent.width >= Px.snap(150px) ? root.perms.length * Px.snap(22px) : 0px;
+            width: self.shown * Px.snap(22px);
             height: Px.snap(22px);
             clip: true;
             for p[i] in root.perms: PermButton {

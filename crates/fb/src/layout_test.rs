@@ -317,6 +317,42 @@ fn the_permission_drawer_and_icons_draw() {
     save_png("permission-drawer", &app);
 }
 
+/// All four permission icons never take the address's text away: a narrow field shows fewer.
+#[test]
+fn a_narrow_address_field_shows_only_the_icons_that_fit() {
+    let mut counts = std::collections::BTreeSet::new();
+    for look in [0, 1] {
+        let app = window(look, 1100, 500, false, 0, true);
+        app.global::<crate::Motion>().set_reduce(true);
+        app.set_can_star(true);
+        app.set_security(1);
+        app.set_perm_icons(slint::ModelRc::new(slint::VecModel::from(
+            (0..4)
+                .map(|kind| crate::PermIcon {
+                    kind,
+                    tone: 0,
+                    tip: "Camera allowed".into(),
+                })
+                .collect::<Vec<_>>(),
+        )));
+        for w in (360..=1100).step_by(4) {
+            app.window().set_size(slint::PhysicalSize::new(w, 500));
+            let (field, icons) = (app.get_field_w(), app.get_perm_w());
+            counts.insert((icons / 22.0).round() as i32);
+            assert!(
+                icons <= 0.0 || field - icons >= 128.0 - SLACK,
+                "look {look}, {w} wide: icons {icons} in a field of {field}"
+            );
+        }
+        assert!(
+            (app.get_perm_w() - 88.0).abs() < SLACK,
+            "all four when wide"
+        );
+    }
+    println!("icon counts seen: {counts:?}");
+    assert!(counts.iter().any(|n| (1..4).contains(n)), "{counts:?}");
+}
+
 /// Look picks 10.3E and 10.7A: the new tab page draws its eight backgrounds and the tiles in the page area.
 #[test]
 fn the_new_tab_page_draws_each_background_and_its_tiles() {

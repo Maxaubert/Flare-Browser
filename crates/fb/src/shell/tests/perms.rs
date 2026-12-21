@@ -159,6 +159,30 @@ fn the_icons_menu_blocks_and_forgets_and_reloads_a_page_that_held_the_grant() {
 }
 
 #[test]
+fn a_navigation_on_its_way_keeps_the_icons_of_the_page_that_runs() {
+    use fb_web::PermissionKind::Camera;
+    let (mut s, fake, _) = three();
+    s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+    s.on_event(WebEvent::Url {
+        tab: "t3".into(),
+        url: format!("{ORIGIN}/c"),
+    });
+    ask(&mut s, "t3", 1, Camera);
+    s.permission_choose(0);
+    s.take_store_ops();
+    // Typed, not there yet: the old document and its camera still run.
+    assert!(s.submit_address("https://next.example/"));
+    assert_eq!(icons(&s), ["Camera allowed for now"]);
+    s.open_site_menu(0);
+    s.site_menu_pick(2);
+    assert!(fake.calls().contains(&Call::Go("t3".into(), Nav::Reload)));
+    assert!(s.take_store_ops().iter().any(|o| matches!(
+        o,
+        StoreOp::Write(fb_store::Write::PutPermission(r)) if r.origin == ORIGIN && !r.allow
+    )));
+}
+
+#[test]
 fn the_icons_menu_closes_when_the_page_goes_to_another_site_or_another_tab_comes() {
     use fb_web::PermissionKind::Location;
     let (mut s, _, _) = three();
