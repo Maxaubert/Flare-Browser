@@ -143,17 +143,20 @@ fn scenario(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     run.wait_for("the allowed icon", WAIT, |s| {
         icons(s) == ["Location allowed"] && s["perm"]["icons"][0]["tone"] == 0
     })?;
-    // The same document asks again: no question, and it is not refused (the PC may still have no position).
-    run.script(false, "window.fbSame = 1")?;
+    // The same document asks again: no question, and the app tells the engine yes. What the page then gets also
+    // depends on the PC (Windows' location may be off), so it is only printed.
+    let before = run.cmd(json!({"do": "noop"}))?["perm"]["answered"][0]
+        .as_u64()
+        .unwrap_or(0);
     run.script(false, ASK)?;
-    let answer = run.script_until(false, "an answer", ANSWER, WAIT, |v| v != "waiting")?;
-    check(
-        answer != "code1",
-        &format!("Allow takes effect with no reload (the page got {answer})"),
-        &s,
-    )?;
-    let s = run.cmd(json!({"do": "noop"}))?;
+    let s = run.wait_for("the app's yes with no reload", WAIT, |s| {
+        let a = &s["perm"]["answered"];
+        a[0].as_u64().unwrap_or(0) > before && a[1] == "location" && a[2] == true
+    })?;
     check(s["perm"]["drawer"] == false, "no question after Allow", &s)?;
+    let answer = run.script_until(false, "an answer", ANSWER, WAIT, |v| v != "waiting")?;
+    println!("    the page got {answer}");
+    let s = run.cmd(json!({"do": "noop"}))?;
 
     let (x, y) = icon_at(&s)?;
     run.cmd(json!({"do": "hover-at", "x": x, "y": y}))?;
@@ -169,6 +172,7 @@ fn scenario(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     )?;
 
     // Block takes the grant away: the page loads again (its mark is gone) and is refused.
+    run.script(false, "window.fbSame = 1")?;
     let menu = open_menu(&mut run, "Location allowed")?;
     check(
         menu["perm"]["menu"]["items"][4] == "Block or Ask reloads page",

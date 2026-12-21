@@ -121,6 +121,9 @@ pub struct Permissions {
     blocks: Vec<Held>,
     ops: Vec<StoreOp>,
     answers: Vec<(u64, bool)>,
+    /// How many questions were settled, and how the last one was (the e2e reads it: what a page then gets also
+    /// depends on the PC, Windows' location may be off).
+    settled: (u32, Option<(PermissionKind, bool)>),
     /// What Windows says is open now (camera, microphone). Per process, not per tab: see `fb_win::capture_use`.
     open_now: (bool, bool),
 }
@@ -198,6 +201,7 @@ impl Permissions {
 
     fn settle(&mut self, held: Held, id: u64, allow: bool, by_person: bool) {
         self.answers.push((id, allow));
+        self.settled = (self.settled.0.wrapping_add(1), Some((held.kind, allow)));
         if allow {
             self.blocks.retain(|b| *b != held);
             if !self.grants.contains(&held) {
@@ -416,6 +420,11 @@ impl Permissions {
             PermissionKind::Microphone => self.open_now.1,
             _ => false,
         }
+    }
+
+    /// How many questions were settled, and the last one's kind and answer.
+    pub fn last_answer(&self) -> (u32, Option<(PermissionKind, bool)>) {
+        self.settled
     }
 
     /// The answers to give the engine (taken).

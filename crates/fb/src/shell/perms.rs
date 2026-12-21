@@ -92,6 +92,26 @@ impl Shell {
 
     // ---- the address field's icons and their menu ----
 
+    /// The e2e's look at the last settled question.
+    pub fn last_permission_answer(&self) -> (u32, Option<(fb_web::PermissionKind, bool)>) {
+        self.perms.last_answer()
+    }
+
+    /// The page of `tab` is now at `url` (None: its process ended): the icon menu of another site is gone for good,
+    /// not only hidden until the page comes back.
+    pub(super) fn site_menu_moved(&mut self, tab: &str, url: Option<&str>) {
+        let origin = url.and_then(fb_web::walls::origin_of);
+        if self.active() == Some(tab)
+            && self
+                .win
+                .site_menu
+                .as_ref()
+                .is_some_and(|(o, _)| Some(o) != origin.as_ref())
+        {
+            self.close_site_menu();
+        }
+    }
+
     /// The origin of the page in front (None: not a web page).
     fn front_origin(&self) -> Option<String> {
         if self.internal_page().is_some() {

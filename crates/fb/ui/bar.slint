@@ -437,7 +437,7 @@ export component WebBar inherits Rectangle {
         }
         FocusScope {
             x: root.security != 0 ? Px.snap(30px) : Px.snap(10px);
-            width: parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px)) - perm-row.width;
+            width: max(0px, parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px)) - perm-row.width);
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {

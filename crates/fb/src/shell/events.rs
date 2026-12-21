@@ -484,10 +484,15 @@ impl Shell {
         };
         // The page went to another origin, or its process ended: what was asked of it, or allowed it, ends.
         match &e {
-            WebEvent::Url { url, .. } => self
-                .perms
-                .tab_moved(&tab, fb_web::walls::origin_of(url).as_deref()),
-            WebEvent::Gone { .. } => self.perms.tab_moved(&tab, None),
+            WebEvent::Url { url, .. } => {
+                self.perms
+                    .tab_moved(&tab, fb_web::walls::origin_of(url).as_deref());
+                self.site_menu_moved(&tab, Some(url));
+            }
+            WebEvent::Gone { .. } => {
+                self.perms.tab_moved(&tab, None);
+                self.site_menu_moved(&tab, None);
+            }
             _ => {}
         }
         self.flush_perms();

@@ -172,6 +172,12 @@ fn the_icons_menu_closes_when_the_page_goes_to_another_site_or_another_tab_comes
         url: "https://elsewhere.example/".into(),
     });
     assert!(s.view().site_menu.is_none() && icons(&s).is_empty());
+    // Back at the site, the menu does not come back unasked.
+    s.on_event(WebEvent::Url {
+        tab: "t3".into(),
+        url: format!("{ORIGIN}/"),
+    });
+    assert!(s.view().site_menu.is_none() && icons(&s) == ["Location allowed"]);
     s.pick("t2");
     // The saved answer shows on every tab of the site.
     assert_eq!(icons(&s), ["Location allowed"]);

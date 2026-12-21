@@ -470,6 +470,7 @@ impl Ctl {
         // Site permissions: the drawer's question, the address field's icons (their place) and an icon's menu.
         {
             use slint::Model;
+            let (n, last) = self.shell.last_permission_answer();
             state["perm"] = serde_json::json!({
                 "drawer": app.get_perm_open(),
                 "text": app.get_perm_text().to_string(),
@@ -479,6 +480,8 @@ impl Ctl {
                     "kind": i.kind, "tone": i.tone, "tip": i.tip.to_string(),
                 })).collect::<Vec<_>>(),
                 "menu": self.site_menu_json(),
+                // What the app last told the engine: how many so far, the kind and yes or no.
+                "answered": [n, last.map(|(k, _)| k.word()), last.map(|(_, a)| a)],
             });
         }
         state["drag"] = self.drag_json();
