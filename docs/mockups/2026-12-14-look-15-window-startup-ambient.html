@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flare Browser look, page 15: the window itself, startup and ambient feel</title>
+<style>
+@property --gc{syntax:'<color>';inherits:true;initial-value:#fe8f34}
+@property --hc{syntax:'<color>';inherits:true;initial-value:#6aa8ff}
+:root{color-scheme:dark;--bg:#0e0e10;--tx:#e8e6e1;--mu:#a8a59c;--card:#151517;--ln:#26262b;--a:#fe8f34;
+--g:#171717;--s:#131313;--m:#1f1f1e;--t:#dedacf;--t2:#c2bfb5;--d:#929089;--d2:#716f6a;--hv:#ffffff0f;--hv2:#ffffff1c;--dv:#ffffff12;--fd:#ffffff0a;--fr:#ffffff1f;--pgc:#242423;--jl:#2b2b2b;
+--wall:radial-gradient(70% 60% at 15% 10%,#3d4f9a 0,transparent 60%),radial-gradient(60% 60% at 90% 90%,#9a3d62 0,transparent 60%),radial-gradient(50% 50% at 70% 20%,#b8652a 0,transparent 55%),linear-gradient(135deg,#1a2042,#2b1a33)}
+body.light{color-scheme:light;--bg:#ecebe7;--tx:#1d1c1a;--mu:#5f5d57;--card:#fbfaf7;--ln:#dcdad3;--g:#f4f3ef;--s:#e8e6e0;--m:#ffffff;--t:#24231f;--t2:#3d3b36;--d:#6f6c65;--d2:#a09d95;--hv:#0000000d;--hv2:#00000017;--dv:#00000014;--fd:#0000000a;--fr:#00000024;--pgc:#ffffff;--jl:#f3f3f3;
+--wall:radial-gradient(70% 60% at 15% 10%,#a9c1ff 0,transparent 60%),radial-gradient(60% 60% at 90% 90%,#ffb3cf 0,transparent 60%),radial-gradient(50% 50% at 70% 20%,#ffd2a8 0,transparent 55%),linear-gradient(135deg,#dfe6ff,#f6e3ee)}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:52px}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.hd{max-width:1240px;margin:0 auto;padding:24px 20px 10px}
+.hd h1{font:650 23px/1.2 "Segoe UI Variable Display","Segoe UI",system-ui;margin:0 0 4px}
+.hd h1 span{color:var(--mu);font-weight:400}
+.hd p{margin:2px 0;color:var(--mu)}
+.hrow{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:10px;font-size:12px;color:var(--mu)}
+.bdg{display:inline-flex;align-items:center;font:700 10px/1 "Segoe UI",system-ui;letter-spacing:.05em;padding:3px 6px;border-radius:4px;color:#0e0e10;white-space:nowrap}
+.bdg.REAL{background:#3ecf8e}.bdg.RUST{background:#f6a25b}.bdg.MICA{background:#6aa8ff}.bdg.STILL{background:#b48cff}.bdg.STRETCH{background:#ff6b6b}.bdg.ok{background:#f2c94c}
+.nav{position:sticky;top:0;z-index:60;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--ln)}
+.nav div{max-width:1240px;margin:0 auto;padding:6px 20px;display:flex;flex-wrap:wrap;gap:2px}
+.nav a{color:var(--mu);text-decoration:none;font-size:12px;padding:3px 8px;border-radius:999px}
+.nav a:hover{background:var(--hv);color:var(--tx)}
+.seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--hv);gap:2px}
+.seg button{border:0;background:none;color:var(--mu);font:inherit;font-size:12px;padding:3px 10px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--card);color:var(--tx);box-shadow:0 1px 2px #0004}
+main{max-width:1240px;margin:0 auto;padding:0 20px 80px}
+.sec{padding-top:26px}
+.sh{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--ln);padding-bottom:8px;margin-bottom:14px}
+.sh h2{margin:0;font:650 18px/1.2 "Segoe UI Variable Display","Segoe UI"}.sh h2 b{color:var(--a)}
+.sh p{margin:0;color:var(--mu);flex:1;min-width:240px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:14px}
+.v{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.v.wide{grid-column:1/-1}
+.vh{display:flex;align-items:baseline;gap:8px}
+.num{font:700 15px/1 "Segoe UI Variable Display","Segoe UI";color:var(--a)}
+.nm{font-weight:600}
+.meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.lx{font:11px "Cascadia Mono",Consolas,monospace;color:var(--mu)}
+.sc{position:relative;height:236px;border-radius:9px;background:var(--bg);overflow:hidden;display:grid;place-items:center;padding:14px}
+.v.wide .sc{height:390px}
+.hon{margin:0;font-size:12px;color:var(--mu)}
+.vf{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fl{font-size:11.5px;color:var(--mu);flex:1 1 140px;font-style:italic}
+.btn{border:1px solid var(--ln);background:var(--hv);color:var(--tx);font:inherit;font-size:12px;padding:3px 10px;border-radius:7px;cursor:pointer}
+.btn:hover{border-color:var(--a)}.btn.on{border-color:var(--a);color:var(--a)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.err{position:absolute;inset:auto 8px 8px;background:#ff6b6b;color:#111;padding:4px 8px;border-radius:6px;font-size:12px}
+.rng{display:inline-flex;align-items:center;gap:6px;font:12px "Cascadia Mono",Consolas,monospace;color:var(--mu)}
+.rng input{width:130px;accent-color:var(--a)}
+.ro{position:absolute;top:8px;right:8px;z-index:21;font:11px "Cascadia Mono",Consolas,monospace;background:var(--m);color:var(--t2);padding:3px 7px;border-radius:5px;box-shadow:0 0 0 1px var(--fr)}
+
+/* ---------- the mini window ---------- */
+.w{--sw:70px;position:relative;width:100%;height:100%;display:grid;grid-template-columns:var(--sw) minmax(0,1fr);background:var(--g);color:var(--t);border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px var(--fr),0 14px 34px #0008;font-size:10.5px;line-height:1.2;user-select:none;-webkit-user-select:none;transition:grid-template-columns .15s cubic-bezier(0,0,0,1)}
+.sc>.w{position:absolute;inset:14px;width:auto;height:auto;margin:auto}
+.w.sm{--sw:54px}.w.noside{grid-template-columns:minmax(0,1fr)}
+.sb{background:var(--s);padding:30px 5px 5px;display:flex;flex-direction:column;gap:2px;min-width:0;position:relative;z-index:1;overflow:hidden}
+.pins{display:flex;gap:3px;margin-bottom:4px;flex:none}
+.pins i{flex:1;height:16px;border-radius:5px;background:var(--hv);display:grid;place-items:center}
+.pins i::after{content:'';width:7px;height:7px;border-radius:2px;background:var(--pc)}
+.tab{display:flex;align-items:center;gap:5px;height:19px;padding:0 5px;border-radius:5px;color:var(--t2);flex:none;min-width:0;position:relative}
+.tab:hover{background:var(--hv)}.tab.on{background:var(--hv2);color:var(--t)}
+.tab b{width:9px;height:9px;border-radius:3px;flex:none;background:var(--c)}
+.tab span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.tab.nt{color:var(--d)}.tab.nt .ic{width:9px;height:9px}
+.ft{margin-top:auto;display:flex;gap:2px;color:var(--d);flex:none}
+.ft span{width:18px;height:18px;display:grid;place-items:center;border-radius:4px}
+.mn{display:flex;flex-direction:column;min-width:0;position:relative;z-index:1}
+.tr{height:30px;flex:none;display:flex;align-items:center;gap:2px;padding-left:4px;min-width:0;transition:height .15s cubic-bezier(0,0,0,1),opacity .15s}
+.ib{width:19px;height:19px;flex:none;display:grid;place-items:center;border-radius:4px;color:var(--d)}
+.ib:hover{background:var(--hv);color:var(--t)}
+.ib.ov{display:none}
+.ad{flex:1;min-width:0;height:20px;border-radius:5px;background:var(--fd);display:flex;align-items:center;gap:4px;padding:0 6px;color:var(--t2);font-size:10px;margin:0 3px}
+.ad span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.pg{flex:1;margin:0 5px 5px 0;border-radius:6px;background:var(--pgc);padding:12px;display:flex;flex-direction:column;gap:6px;min-height:0;overflow:hidden;position:relative;transition:margin .15s,border-radius .15s}
+.pg>i{display:block;height:5px;border-radius:3px;background:var(--t);opacity:.13;width:82%;flex:none}
+.pg>i.h{height:10px;width:48%;opacity:.28}.pg>i.q{width:60%}
+.pg .im{height:34px;border-radius:5px;background:linear-gradient(120deg,#fe8f3433,#6aa8ff33);flex:none}
+.ic{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.sm{width:10px;height:10px}.ic.lg{width:16px;height:16px}.ic.dots3{stroke-width:2.6}
+.wc{display:flex;align-self:stretch;margin-left:auto;flex:none;position:relative}
+.wc b{display:grid;place-items:center;width:28px;color:var(--t2);position:relative;transition:background-color 83ms linear,color 83ms linear}
+.wc b .ic{width:10px;height:10px;stroke-width:1.2}
+.big .tr{height:36px}.big .wc b{width:40px}.big .sb{padding-top:36px}
+/* desk */
+.dk{position:absolute;inset:0;background:var(--wall);background-attachment:fixed;overflow:hidden}
+.dk>.w{position:absolute;width:250px;height:150px;left:calc(50% - 125px);top:18px}
+.w.anim{transition:left .2s cubic-bezier(.1,.9,.2,1),top .2s cubic-bezier(.1,.9,.2,1),width .2s cubic-bezier(.1,.9,.2,1),height .2s cubic-bezier(.1,.9,.2,1),border-radius .2s,box-shadow .15s,grid-template-columns .15s}
+.w.maxed,.w.snapped{border-radius:0}
+.tbar{position:absolute;left:0;right:0;bottom:0;height:26px;background:color-mix(in srgb,var(--m) 84%,transparent);backdrop-filter:blur(16px);border-top:1px solid var(--dv);display:flex;align-items:center;justify-content:center;gap:4px;z-index:20}
+.ti{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;position:relative;background:var(--hv);font-style:normal}
+.ti em{width:9px;height:9px;border-radius:2px;background:var(--c)}
+.ti.app{background:#1d1d1f;color:var(--a)}
+.ti.on::after{content:'';position:absolute;bottom:-3px;left:7px;right:7px;height:2px;border-radius:2px;background:var(--d)}
+.ti.on.fg::after{background:var(--a);left:5px;right:5px}
+.ti.win{background:none}
+.ti.win::before{content:'';width:11px;height:11px;background:linear-gradient(#4cc2ff 0 0) 0 0/5px 5px no-repeat,linear-gradient(#4cc2ff 0 0) 6px 0/5px 5px no-repeat,linear-gradient(#4cc2ff 0 0) 0 6px/5px 5px no-repeat,linear-gradient(#4cc2ff 0 0) 6px 6px/5px 5px no-repeat}
+.clk{position:absolute;right:8px;font-size:9px;color:var(--t2);text-align:right;line-height:1.15}
+.tbar.big{height:40px;gap:6px}
+.tbar.big .ti{width:30px;height:30px;border-radius:6px}.tbar.big .ti .ic{width:18px;height:18px}.tbar.big .ti em{width:14px;height:14px}
+.tbar.big .ti.win::before{transform:scale(1.4)}
+.tbar.big .ti.on::after{bottom:-4px;left:11px;right:11px}.tbar.big .ti.on.fg::after{left:9px;right:9px}
+
+/* 15.1 window buttons */
+.wc.flat b:hover{background:var(--hv)}.wc.flat b:active{background:var(--hv2)}
+.wc.flat .cl:hover{background:#c42b1c;color:#fff}.wc.flat .cl:active{background:#c42b1cd0}
+.wc.red{gap:2px;padding-right:4px}.wc.red b{align-self:center;height:24px;border-radius:6px;width:32px}
+.wc.red b:hover{background:var(--hv)}.wc.red .cl:hover{background:#fb2c36cc;color:#fff;transition-duration:150ms}
+.wc.red b:active{background:var(--hv2)}.wc.red .cl:active{background:#c81e27}.wc.red b:active .ic{transform:translateY(1px)}
+.wc.dots{align-self:center;gap:8px;padding:0 12px}
+.wc.dots b,.big .wc.dots b{width:12px;height:12px;border-radius:50%}
+.wc.dots .mi{background:#febc2e}.wc.dots .mx{background:#28c840}.wc.dots .cl{background:#ff5f57}
+.wc.dots .ic{width:8px;height:8px;stroke:#0009;stroke-width:1.8;opacity:0;transition:opacity 83ms}
+.wc.dots:hover .ic{opacity:1}
+.ina .wc.dots b{background:var(--hv2)}
+.wc.pill{align-self:center;margin:0 8px;padding:2px;border-radius:999px;background:var(--fd);box-shadow:inset 0 0 0 1px var(--fr),inset 0 1px 0 #ffffff14}
+.wc.pill b,.big .wc.pill b{width:28px;height:22px;border-radius:999px;z-index:1}
+.wc.pill .hl{position:absolute;top:2px;left:2px;width:28px;height:22px;border-radius:999px;background:var(--hv2);opacity:0;transition:left .15s cubic-bezier(0,0,0,1),opacity .15s,background-color .15s}
+.wc.pill .hl.red{background:#fb2c36cc}.wc.pill .cl:hover{color:#fff}
+.wc.ol{align-self:center;gap:6px;padding:0 10px}
+.wc.ol b,.big .wc.ol b{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--d2);transition:all .15s cubic-bezier(0,0,0,1)}
+.wc.ol b:hover{box-shadow:inset 0 0 0 1px var(--t2);background:var(--hv)}
+.wc.ol .cl:hover{background:#fb2c36;box-shadow:inset 0 0 0 1px #fb2c36;color:#fff}
+.wc.ol b:active,.big .wc.ol b:active{width:18px;height:18px;margin:1px}
+.wc.acc b:hover{background:var(--hv)}
+.wc.acc b::after{content:'';position:absolute;bottom:4px;left:50%;right:50%;height:2px;border-radius:2px;background:var(--a);transition:left .15s cubic-bezier(0,0,0,1),right .15s cubic-bezier(0,0,0,1)}
+.wc.acc b:hover::after{left:28%;right:28%}
+.wc.acc .cl::after{background:#fb2c36}.wc.acc .cl:hover{color:#fb2c36}
+.wc.ghost b::before{content:'';position:absolute;left:calc(50% - 1.5px);top:calc(50% - 1.5px);width:3px;height:3px;border-radius:50%;background:var(--d2);transition:opacity .15s}
+.wc.ghost .ic{opacity:0;transition:opacity .15s}
+.tr:hover .wc.ghost .ic{opacity:1}.tr:hover .wc.ghost b::before{opacity:0}
+.wc.ghost b:hover{background:var(--hv)}.wc.ghost .cl:hover{background:#c42b1c;color:#fff}
+.hring{position:absolute;inset:0;margin:auto;width:26px;height:26px;transform:rotate(-90deg);fill:none;stroke:var(--a);stroke-width:2;stroke-dasharray:69.1;stroke-dashoffset:69.1;pointer-events:none}
+.htip{position:absolute;top:60px;right:18px;z-index:9;background:var(--m);color:var(--t);padding:5px 9px;border-radius:5px;font-size:11px;opacity:0;transition:opacity .15s;box-shadow:0 0 0 1px var(--fr),0 4px 12px #0006;pointer-events:none}
+.htip::before{content:'';position:absolute;top:-4px;right:16px;width:8px;height:8px;background:var(--m);transform:rotate(45deg);box-shadow:-1px -1px 0 var(--fr)}
+.htip.on{opacity:1}
+.snf{position:absolute;z-index:25;width:186px;padding:8px;display:grid;grid-template-columns:repeat(3,1fr);gap:7px;background:var(--m);border-radius:8px;box-shadow:0 0 0 1px var(--fr),0 10px 28px #0009;opacity:0;transform:translateY(-4px);pointer-events:none;transition:opacity .15s,transform .15s cubic-bezier(0,0,0,1)}
+.snf.on{opacity:1;transform:none;pointer-events:auto}
+.lay{position:relative;height:32px}
+.lay i{position:absolute;border:1.5px solid transparent;background:var(--hv2);background-clip:padding-box;border-radius:4px;cursor:pointer;transition:background-color 83ms}
+.lay i:hover{background-color:var(--a)}
+
+/* 15.2 open and close */
+.cells{position:absolute;inset:0;display:grid;grid-template-columns:repeat(12,1fr);z-index:5;pointer-events:none}
+.cells i{background:var(--wall);background-attachment:fixed;opacity:0;transition:opacity 60ms linear}
+.cnt{position:absolute;left:50%;top:93px;transform:translate(-50%,-50%);background:var(--m);color:var(--t);padding:6px 12px;border-radius:999px;font-size:11px;z-index:22;opacity:0;transition:opacity .15s;box-shadow:0 0 0 1px var(--fr),0 6px 18px #0008;white-space:nowrap}
+.cnt.on{opacity:1}
+.seam{position:absolute;left:calc(50% - 125px);top:92px;width:250px;height:2px;background:linear-gradient(90deg,transparent,var(--a),#fff,var(--a),transparent);opacity:0;z-index:6;pointer-events:none}
+
+/* 15.3 focus */
+.acl{position:absolute;left:0;right:0;top:0;height:2px;background:var(--a);z-index:4;transition:background-color .15s,opacity .15s}
+.ina .acl{background:var(--d2);opacity:.45}
+.accl .tab.on{box-shadow:inset 2px 0 0 var(--a)}.ina.accl .tab.on{box-shadow:inset 2px 0 0 var(--d2)}
+.desat .tab b,.desat .pins i::after{transition:filter .15s,opacity .15s}
+.ina.desat .tab b,.ina.desat .pins i::after{filter:grayscale(1);opacity:.55}
+.ina.desat .tab{color:var(--d)}.ina.desat .tab.on{background:var(--hv)}
+.w.mica{background:transparent}
+.w.mica::before,.w.mica::after{content:'';position:absolute;inset:0;z-index:0;transition:opacity .3s}
+.w.mica::before{background:var(--wall);background-attachment:fixed;filter:saturate(1.3)}
+.w.mica::after{background:var(--g);opacity:.8}
+.w.mica .sb{background:#0000002e}
+body.light .w.mica .sb{background:#ffffff40}
+.w.mica.ina::before{opacity:0}.w.mica.ina::after{opacity:1}
+.quiet .tr .ib,.quiet .wc,.quiet .ad{transition:opacity .15s}
+.ina.quiet .tr .ib,.ina.quiet .wc{opacity:.35}.ina.quiet .ad{opacity:.6}
+.ina.quiet .tab.on{background:none;box-shadow:inset 0 0 0 1px var(--hv2)}
+.bz{position:absolute;left:8px;bottom:27px;width:54px;height:2px;background:var(--hv2);border-radius:2px;overflow:hidden;z-index:2}
+.bz i{display:block;height:100%;width:40%;background:var(--a);animation:sweep 1.6s linear infinite}
+.snd{display:inline-flex;gap:1px;align-items:flex-end;height:8px;flex:none}
+.snd u{width:2px;background:var(--a);border-radius:1px;animation:eq .9s ease-in-out infinite}
+.snd u:nth-child(2){animation-delay:-.3s}.snd u:nth-child(3){animation-delay:-.6s}
+@keyframes eq{0%,100%{height:3px}50%{height:8px}}
+.busy .tr,.busy .sb .tab:not(.au){transition:opacity .15s}
+.ina.busy .tr{opacity:.45}.ina.busy .sb .tab:not(.au){opacity:.5}
+
+/* 15.4 resize and snap */
+.rz{position:absolute;z-index:8}
+.rz.r{right:0;top:0;bottom:10px;width:6px;cursor:ew-resize}.rz.b{bottom:0;left:0;right:10px;height:6px;cursor:ns-resize}.rz.rb{right:0;bottom:0;width:10px;height:10px;cursor:nwse-resize}
+.rz::after{content:'';position:absolute;background:var(--a);opacity:0;transition:opacity .15s}
+.rz.r::after{right:1px;top:14%;bottom:14%;width:2px;border-radius:2px}.rz.b::after{bottom:1px;left:14%;right:14%;height:2px;border-radius:2px}
+.rz.rb::after{inset:0;background:none;border:solid var(--a);border-width:0 2px 2px 0;border-bottom-right-radius:8px}
+.band .rz:hover::after,.band .rz.hot::after{opacity:.9}
+.eg{position:absolute;z-index:7;pointer-events:none;opacity:0;transition:opacity .15s}
+.eg.r{right:0;top:0;bottom:0;width:18px;background:linear-gradient(to left,color-mix(in srgb,var(--a) 55%,transparent),transparent)}
+.eg.b{left:0;right:0;bottom:0;height:18px;background:linear-gradient(to top,color-mix(in srgb,var(--a) 55%,transparent),transparent)}
+.rs-r .eg.r,.rs-rb .eg.r,.rs-b .eg.b,.rs-rb .eg.b{opacity:1}
+.szp{position:absolute;z-index:9;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--m);color:var(--t);font:600 11px "Cascadia Mono",Consolas,monospace;padding:4px 8px;border-radius:6px;opacity:0;transition:opacity .15s;pointer-events:none;box-shadow:0 0 0 1px var(--fr),0 4px 14px #0007;white-space:nowrap}
+.rs .szp{opacity:1}
+.noglow .eg,.noglow .szp{display:none}
+.snp{position:absolute;z-index:15;left:40%;top:40%;width:20%;height:20%;border-radius:8px;background:color-mix(in srgb,var(--t) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--t) 40%,transparent);opacity:0;transition:all .15s cubic-bezier(0,0,0,1);pointer-events:none;backdrop-filter:blur(6px)}
+.snp.on{opacity:1}
+.bdl{box-shadow:0 0 0 1px color-mix(in srgb,var(--t) 38%,transparent),0 14px 34px #0008}
+.bdl.maxed{box-shadow:0 0 0 1px transparent,0 0 0 #0000}
+
+/* 15.5 border */
+.dk>.w.f5{width:270px;height:160px;left:calc(50% - 135px);top:22px}
+.b-acc{box-shadow:0 0 0 1px #fe8f3473,0 14px 34px #0008}.b-acc.ina{box-shadow:0 0 0 1px var(--fr),0 14px 34px #0008}
+.b-none{box-shadow:0 14px 34px #0009}
+.b-lit{box-shadow:0 0 0 1px var(--dv),0 14px 34px #0008}
+.b-lit::before{content:'';position:absolute;left:0;right:0;top:0;height:1px;z-index:5;background:linear-gradient(90deg,transparent,#ffffff60 25%,#ffffffb0 50%,#ffffff60 75%,transparent)}
+.halo{position:absolute;left:calc(50% - 165px);top:0;width:330px;height:206px;background:radial-gradient(closest-side,var(--hc),transparent);opacity:.65;filter:blur(14px);transition:--hc .3s}
+.arc{background:color-mix(in srgb,#6aa8ff 7%,var(--g))}.arc .sb{background:transparent}
+.arc .pg{margin:0 8px 8px 0;border-radius:10px;box-shadow:0 0 0 1px var(--dv),0 4px 14px #0005}
+.edge .pg{margin:0;border-radius:0}.edge .tr{box-shadow:inset 0 -1px 0 var(--dv)}.edge .sb{box-shadow:inset -1px 0 0 var(--dv)}
+
+/* 15.6 top row */
+.s6{--sw:60px}
+.ad.pill{flex:0 1 48%;margin:0 auto;border-radius:999px;justify-content:center;text-align:center;transition:flex-basis .15s cubic-bezier(0,0,0,1),background-color .15s,box-shadow .15s;cursor:text}
+.ad.pill:hover{flex-basis:60%;background:var(--hv)}.ad.pill.foc{flex-basis:82%;box-shadow:inset 0 0 0 1px var(--a)}
+.thin .tr{height:22px}.thin .sb{padding-top:6px}.s6c{--sw:86px}
+.snv{display:flex;gap:1px;margin-bottom:3px;flex:none}
+.sad{margin:0 0 5px;flex:none;height:20px}
+.ptl{flex:1;text-align:center;color:var(--d);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cap{display:flex;padding:1px;border-radius:999px;background:var(--fd);box-shadow:inset 0 0 0 1px var(--fr),inset 0 1px 0 #ffffff12;flex:none}
+.cap .ib{border-radius:999px}.capr .ad{border-radius:999px;box-shadow:inset 0 0 0 1px var(--fr)}
+.ah .tr{overflow:hidden}.ah .pg{overflow-y:auto;scrollbar-width:thin}
+.w.hid .tr{height:0;opacity:0}
+.cmp{justify-content:center;cursor:text}
+.cmp .dom{flex:none;display:flex;gap:4px;align-items:center}
+.cmp input{display:none;flex:1;min-width:0;background:none;border:0;color:var(--t);font:inherit;outline:none;padding:0}
+.cmp.ed .dom{display:none}.cmp.ed input{display:block}.cmp.ed{box-shadow:inset 0 0 0 1px var(--a);background:var(--g)}
+
+/* 15.7 sidebar */
+.sline .sb{background:var(--g);box-shadow:inset -1px 0 0 var(--dv)}
+.flt{background:linear-gradient(135deg,color-mix(in srgb,#6aa8ff 14%,var(--g)),color-mix(in srgb,#fe8f34 10%,var(--g)))}
+.flt .sb{margin:5px;border-radius:9px;background:var(--s);box-shadow:0 0 0 1px var(--dv),0 6px 16px #0006;padding-top:6px}
+.w7e{--sw:88px}
+.tab.th{height:auto;flex-direction:column;align-items:stretch;padding:4px;gap:3px}
+.tp{height:30px;border-radius:4px;background:linear-gradient(160deg,color-mix(in srgb,var(--c) 45%,var(--pgc)),var(--pgc) 70%);padding:5px;display:flex;flex-direction:column;gap:3px}
+.tp i{height:3px;border-radius:2px;background:var(--t);opacity:.22;width:70%}
+.tab.th.zz .tp{filter:grayscale(.8);opacity:.6}
+.tab.th span{font-size:9.5px}
+.rail7{--sw:30px}.rail7 .pins{flex-direction:column}
+.rail7 .tab span,.rail7 .ft span+span{display:none}
+.rail7:has(.sb:hover){--sw:96px}.rail7 .sb:hover .tab span{display:block}.rail7 .sb:hover .pins{flex-direction:row}
+.rt{grid-template-columns:minmax(0,1fr) var(--sw)}.rt .sb{order:2;padding-top:0}.rt .mn{order:1}.rt .pg{margin:0 0 5px 5px}
+.rt .sb .wc{margin:0 -5px 6px auto;height:26px}.rt .sb .wc b{width:21px}
+
+/* 15.8 startup */
+.spl{position:absolute;inset:0;z-index:10;background:var(--g);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;opacity:0;pointer-events:none}
+.lg2{width:58px;height:58px;fill:none;stroke:var(--a);stroke-width:.55;stroke-linecap:round;stroke-linejoin:round}
+.lg2 .lf{fill:var(--a);fill-opacity:0}
+.spl b{font:600 13px "Segoe UI Variable Display","Segoe UI";letter-spacing:.02em;opacity:0}
+.hln{position:absolute;top:0;left:0;height:2px;width:0;background:var(--a);box-shadow:0 0 8px var(--a);z-index:6;border-radius:0 2px 2px 0}
+.rl{display:flex;flex-direction:column;gap:2px}
+.tab.ld b{background:none;border:1.5px solid var(--a);border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+.tab.zz::after{content:'z';font-size:8px;color:var(--d);margin-left:auto}
+.w8d{--sw:100px}
+.bnr{flex:none;display:flex;flex-direction:column;gap:3px;background:var(--m);color:var(--t);padding:5px 6px;border-radius:6px;font-size:9.5px;box-shadow:0 0 0 1px var(--fr);margin-bottom:5px;opacity:0}
+.bnr u{display:block;height:2px;border-radius:2px;background:var(--hv2);text-decoration:none;overflow:hidden}
+.bnr u s{display:block;height:100%;width:0;background:var(--a)}
+.crash{margin:auto;width:84%;background:var(--m);border-radius:10px;padding:12px;box-shadow:0 0 0 1px var(--fr),0 10px 26px #0007;display:flex;flex-direction:column;gap:6px;color:var(--t)}
+.crash h4{margin:0;font-size:12px}.crash p{margin:0;color:var(--d);font-size:10px}
+.crash .fv{display:flex;gap:3px}.crash .fv i{width:10px;height:10px;border-radius:3px;background:var(--c)}
+.crash .bt{display:flex;gap:6px;margin-top:2px}
+.crash button{font:inherit;font-size:10.5px;border:0;border-radius:6px;padding:4px 10px;cursor:pointer;background:var(--hv2);color:var(--t)}
+.crash button.pr{background:var(--a);color:#1a1205;font-weight:600}
+.skel .tab span,.skel .ad span{color:transparent;border-radius:3px;background:linear-gradient(100deg,var(--hv) 38%,var(--hv2) 50%,var(--hv) 62%) 0 0/200px 100%;animation:shim 1.4s linear infinite;height:7px}
+.skel .tab b,.skel .pins i::after{background:var(--hv2)}
+.tab span,.ad span{transition:color .15s}
+
+/* 15.9 ambient */
+.amb{position:absolute;inset:0;z-index:0;pointer-events:none;background:radial-gradient(90% 55% at 0 0,color-mix(in srgb,var(--gc) 32%,transparent),transparent 70%),radial-gradient(60% 40% at 100% 100%,color-mix(in srgb,var(--gc) 18%,transparent),transparent 70%);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gc) 40%,transparent);transition:--gc .15s}
+.gl9 .sb{background:color-mix(in srgb,var(--s) 60%,transparent)}
+.brl{color:var(--a)}
+.idle .brl{animation:breathe 4s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:.35}50%{opacity:1}}
+.fm .sb,.fm .tr{opacity:.12;transition:opacity .15s}.fm .sb:hover,.fm .tr:hover{opacity:1}
+.aur{flex:1;position:relative;overflow:hidden;border-radius:6px;margin:4px 0;opacity:.3;-webkit-mask:radial-gradient(ellipse 90% 80% at 50% 70%,#000 20%,transparent 75%);mask:radial-gradient(ellipse 90% 80% at 50% 70%,#000 20%,transparent 75%);filter:blur(7px) saturate(1.5)}
+.aur i{position:absolute;left:0;top:0;width:500%;height:100%}
+.aur .c{background:repeating-linear-gradient(100deg,#2bffb0 10%,#3de0ff 15%,#7b8bff 20%,#c084fc 25%,#2bd3a0 30%) 0 50%/40% 100%;animation:drC 14.667s linear infinite}
+.aur .d{background:repeating-linear-gradient(100deg,var(--s) 0%,var(--s) 7%,transparent 10%,transparent 12%,var(--s) 16%) 0 50%/60% 200%;animation:drD 11s linear infinite}
+@keyframes drC{to{transform:translateX(-40%)}}@keyframes drD{to{transform:translateX(-60%)}}
+
+/* 15.10 taskbar */
+.dk>.w.tw{width:210px;height:118px;left:calc(50% - 105px);top:16px}
+.tpb{position:absolute;left:5px;right:5px;bottom:3px;height:3px;border-radius:2px;background:#ffffff26;overflow:hidden;opacity:0;transition:opacity .2s;text-decoration:none}
+.tpb s{display:block;height:100%;width:var(--p,0%);background:var(--pc,#3ccf6b);border-radius:2px}
+.tpb.on{opacity:1}.tpb.ind s{width:35%;animation:sweep 1.35s ease-in-out infinite}
+.tbg{position:absolute;right:-4px;bottom:-3px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--a);color:#1a1205;font:700 9px/15px "Segoe UI";text-align:center;text-decoration:none;box-shadow:0 0 0 2px var(--m);display:none}
+.tbg.on{display:block}
+.ti.fl{animation:flash .45s 3 ease-in-out}
+@keyframes flash{50%{background:#f7630c}}
+.ti.att{background:color-mix(in srgb,#f7630c 45%,#1d1d1f)}
+.tbar .ti.att::after{background:#f7630c;left:6px;right:6px}
+.tpv{position:absolute;bottom:48px;left:50%;transform:translateX(-50%);background:var(--jl);border-radius:8px;padding:7px;box-shadow:0 0 0 1px var(--fr),0 10px 28px #0009;z-index:25;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;display:flex;gap:8px;color:var(--t)}
+.tpv.on{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(-2px)}
+.tpc{display:flex;flex-direction:column;gap:5px;width:150px}
+.tpt{display:flex;gap:5px;align-items:center;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--a)}
+.tpt span{color:var(--t);overflow:hidden;text-overflow:ellipsis}
+.tpi{width:150px;height:88px;overflow:hidden;border-radius:4px;position:relative}
+.tpi .w{width:300px;height:176px;transform:scale(.5);transform-origin:0 0;box-shadow:none}
+.tpm{height:88px;border-radius:4px;background:linear-gradient(160deg,color-mix(in srgb,var(--c) 45%,var(--pgc)),var(--pgc) 65%);padding:10px;display:flex;flex-direction:column;gap:5px}
+.tpm i{height:4px;border-radius:2px;background:var(--t);opacity:.2;width:70%}
+.tpbt{display:flex;justify-content:center;gap:4px}
+.tpbt b{width:26px;height:20px;display:grid;place-items:center;border-radius:4px;color:var(--t2)}
+.tpbt b:hover{background:var(--hv2)}
+
+/* 15.11 jump list, tray, toast */
+.jlc{position:absolute;left:0;right:0;top:0;bottom:40px;overflow:hidden;pointer-events:none;z-index:24}
+.jl{position:absolute;bottom:6px;left:calc(50% - 100px);width:200px;background:var(--jl);color:var(--t);border-radius:8px;padding:5px;box-shadow:0 0 0 1px var(--fr),0 10px 30px #000a;pointer-events:auto;font-size:11px;display:none}
+.jl.on{display:block}
+.jl h5{margin:4px 8px 2px;font-size:10px;font-weight:600;color:var(--d)}
+.jl div{display:flex;align-items:center;gap:7px;padding:4px 8px;border-radius:4px}
+.jl div:hover{background:var(--hv2)}
+.jl div em{width:10px;height:10px;border-radius:3px;background:var(--c);flex:none}
+.jl hr{border:0;border-top:1px solid var(--dv);margin:4px 0}
+.tray{position:absolute;right:62px;display:flex;gap:2px;align-items:center;color:var(--t2)}
+.tray i{width:22px;height:26px;display:grid;place-items:center;border-radius:4px;font-style:normal;position:relative}
+.tray i:hover{background:var(--hv)}
+.tray .tfl{color:var(--a)}
+.tray .tfl svg.rg{position:absolute;inset:0;margin:auto;width:20px;height:20px;transform:rotate(-90deg);fill:none;stroke:var(--a);stroke-width:1.6;stroke-dasharray:56.5;stroke-dashoffset:20}
+.tcard{position:absolute;right:10px;bottom:48px;width:220px;background:var(--m);color:var(--t);border-radius:10px;padding:10px;box-shadow:0 0 0 1px var(--fr),0 12px 30px #000a;z-index:25;display:none;flex-direction:column;gap:6px;font-size:11px}
+.tcard.on{display:flex}
+.tcard h4{margin:0;font-size:12px;display:flex;gap:6px;align-items:center}
+.tcard .row{display:flex;justify-content:space-between;align-items:center;padding:4px 6px;border-radius:5px}
+.tcard .row:hover{background:var(--hv)}
+.tcard kbd{font:10px "Cascadia Mono",monospace;color:var(--d)}
+.pbar{height:3px;border-radius:2px;background:var(--hv2);overflow:hidden}.pbar i{display:block;height:100%;width:64%;background:var(--a)}
+.sw{width:24px;height:14px;border-radius:7px;background:var(--a);position:relative;flex:none}.sw::after{content:'';position:absolute;right:2px;top:2px;width:10px;height:10px;border-radius:50%;background:#fff}
+.toast{position:absolute;right:10px;bottom:50px;width:250px;background:var(--jl);color:var(--t);border-radius:8px;padding:10px;box-shadow:0 0 0 1px var(--fr),0 12px 30px #000a;z-index:25;display:flex;flex-direction:column;gap:5px;font-size:11px;transform:translateX(120%)}
+.toast .ap{display:flex;gap:6px;align-items:center;color:var(--d);font-size:10px}.toast .ap .ic{color:var(--a)}
+.toast b{font-size:12px}.toast p{margin:0;color:var(--t2)}
+.toast .bt{display:flex;gap:6px}.toast .bt span{flex:1;text-align:center;padding:4px;border-radius:4px;background:var(--hv2)}
+
+/* 15.12 multi window */
+.ghost{position:absolute;z-index:30;pointer-events:none;border-radius:6px;background:var(--m);box-shadow:0 0 0 1px var(--fr),0 10px 24px #0008;overflow:hidden;color:var(--t);font-size:10.5px}
+.gt{display:flex;align-items:center;gap:5px;height:19px;padding:0 5px;white-space:nowrap}
+.gt b{width:9px;height:9px;border-radius:3px;background:var(--c);flex:none}
+.gw{position:absolute;left:0;right:0;top:19px;bottom:0;background:var(--pgc);opacity:0;transition:opacity .15s;padding:8px;display:flex;flex-direction:column;gap:5px}
+.ghost.big .gw{opacity:1}.gw i{height:4px;border-radius:2px;background:var(--t);opacity:.15}
+.tab.ph{opacity:.3}
+.w.drop .sb{box-shadow:inset 0 0 0 1.5px var(--a);background:color-mix(in srgb,var(--a) 9%,var(--s))}
+.ins{position:absolute;left:6px;right:6px;height:2px;border-radius:2px;background:var(--a);box-shadow:0 0 6px var(--a);pointer-events:none;display:none;z-index:3}
+.dk>.w.c12{width:210px;height:130px}
+.dk>.w.dw{width:150px;height:150px;top:20px}
+
+/* 15.13 compact */
+.w.nf .f1,.w.nr .r1,.w.tin .tl{display:none}.w.tin .ov{display:grid}
+.w.rail{--sw:28px}.w.rail .tab span{display:none}.w.rail .pins{flex-direction:column}.w.rail .ft{flex-direction:column}
+.ovm{position:absolute;right:62px;top:28px;width:150px;background:var(--m);border-radius:8px;padding:4px;box-shadow:0 0 0 1px var(--fr),0 10px 26px #0009;z-index:12;display:none;font-size:10.5px}
+.ovm.on{display:block}
+.ovm div{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:5px;color:var(--t)}
+.ovm div:hover{background:var(--hv2)}.ovm div small{margin-left:auto;color:var(--d)}
+.drw{position:absolute;left:0;top:0;bottom:0;width:112px;background:var(--s);z-index:12;padding:8px 5px;display:flex;flex-direction:column;gap:2px;transform:translateX(-100%);transition:transform .15s cubic-bezier(0,0,0,1);box-shadow:1px 0 0 var(--fr),8px 0 24px #0007}
+.drw.on{transform:none}
+.scr{position:absolute;inset:0;z-index:11;background:#0007;opacity:0;pointer-events:none;transition:opacity .15s;display:flex;align-items:flex-end;justify-content:flex-end;padding:8px;color:#fff;font-size:9px}
+.scr.on{opacity:1;pointer-events:auto}
+
+/* 15.14 moods */
+.dk>.w.mood{width:540px;height:310px;left:24px;top:24px}
+.w.mood{--mr:8px;--md:150ms;--me:cubic-bezier(0,0,0,1);--rh:20px;--sw:88px;border-radius:var(--mr);font-size:11px;transition:border-radius var(--md),grid-template-columns var(--md) var(--me),background-color var(--md)}
+.mood .sb{isolation:isolate}
+.mood .tab{height:var(--rh);border-radius:calc(var(--mr) - 2px);transition:height var(--md) var(--me),border-radius var(--md)}
+.mood .tab.on{background:none}
+.mood .sel{position:absolute;left:5px;right:5px;top:0;height:20px;border-radius:calc(var(--mr) - 2px);background:var(--hv2);transition:top var(--md) var(--me),height var(--md) var(--me),border-radius var(--md);z-index:-1}
+.mood .ad,.mood .pg{border-radius:calc(var(--mr) - 2px);transition:border-radius var(--md)}
+.mood .ad{height:calc(var(--rh) + 2px)}
+.mood.glass{background:color-mix(in srgb,var(--g) 52%,transparent);backdrop-filter:blur(30px) saturate(1.4)}
+.mood.glass .sb{background:transparent}
+.mood.pro{font-size:10px}
+.mm{position:absolute;top:34px;left:120px;width:190px;padding:5px;background:var(--m);color:var(--t);border-radius:var(--mr);box-shadow:0 0 0 1px var(--fr),0 12px 30px #0009;z-index:9;display:none}
+.mm.on{display:block}
+.glass .mm{background:color-mix(in srgb,var(--m) 55%,transparent);backdrop-filter:blur(var(--blur,20px)) saturate(1.5)}
+.mm div{padding:0 8px;height:var(--rh);display:flex;align-items:center;border-radius:calc(var(--mr) - 3px)}
+.mm div:hover{background:var(--hv2)}
+.mrd{position:absolute;right:20px;top:24px;width:min(380px,calc(100% - 600px));min-width:250px;background:var(--m);color:var(--t);border-radius:12px;padding:12px 14px;box-shadow:0 0 0 1px var(--fr),0 12px 30px #0008;font-size:12px}
+.mrd h4{margin:0 0 6px;font:650 15px "Segoe UI Variable Display","Segoe UI"}
+.mrd p{margin:0 0 8px;color:var(--t2);font-size:11.5px}
+.mrd table{width:100%;border-collapse:collapse}
+.mrd td{padding:4px 0;border-top:1px solid var(--dv)}.mrd td:last-child{text-align:right;font:12px "Cascadia Mono",Consolas,monospace;color:var(--a)}
+
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes sweep{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+@keyframes shim{from{background-position:-200px 0}to{background-position:200px 0}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header class="hd">
+  <h1>Flare Browser look, page 15 <span>the window itself, startup and ambient feel</span></h1>
+  <p>The frame, its buttons, how it opens, sleeps, wakes, snaps, glows and shows up on the taskbar. Every scene is live: hover, drag, click, or press its button.</p>
+  <div class="hrow">
+    <span class="seg" id="theme"><button class="on" data-t="dark">Dark</button><button data-t="light">Light</button></span>
+    <span><span class="bdg REAL">REAL</span> Slint animate or plain drawing, cheap</span>
+    <span><span class="bdg RUST">RUST</span> stepped in Rust, more work</span>
+    <span><span class="bdg MICA">MICA</span> Windows 11 Mica or acrylic through DWM, needs a spike</span>
+    <span><span class="bdg STILL">STILL</span> over a frozen page picture</span>
+    <span><span class="bdg STRETCH">STRETCH</span> hard, maybe never</span>
+    <span><span class="bdg ok">NEEDS OK: &gt;150 ms</span> longer than the motion cap</span>
+  </div>
+</header>
+<nav class="nav"><div></div></nav>
+<main></main>
+<script>
+'use strict';
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const FL='cubic-bezier(0,0,0,1)',FX='cubic-bezier(1,0,1,1)',OUT='cubic-bezier(.16,1,.3,1)';
+const outE=t=>1-Math.pow(1-t,3);
+function A(el,kf,ms,ease,o){return el.animate(kf,Object.assign({duration:RM?1:ms,easing:ease||FL,fill:'both'},o||{}))}
+function clr(el){el.getAnimations().forEach(a=>a.cancel())}
+function tween(ms,fn,ease){ease=ease||outE;return new Promise(res=>{if(RM||!ms){fn(1,1);res();return}const t0=performance.now();const f=n=>{const k=Math.max(0,Math.min(1,(n-t0)/ms));fn(ease(k),k);if(k<1)requestAnimationFrame(f);else res()};requestAnimationFrame(f)})}
+const I={min:'M3.5 8h9',max:'M4.5 4.5h7v7h-7z',rest:'M4.5 6.5h5v5h-5zM6.5 6.5v-2h5v5h-2',close:'M4.5 4.5l7 7M11.5 4.5l-7 7',
+back:'M9.5 3.5L5 8l4.5 4.5',fwd:'M6.5 3.5L11 8l-4.5 4.5',rel:'M12.5 8a4.5 4.5 0 1 1-1.4-3.3M12.5 2.8v2.4h-2.4',
+star:'M8 2.4l1.7 3.5 3.8.5-2.8 2.6.7 3.8L8 11l-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z',shield:'M8 2l5 2v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z',
+ext:'M3 6h3V4.5a1.5 1.5 0 0 1 3 0V6h3v3h-1.5a1.5 1.5 0 0 0 0 3H12v1.5H3z',dl:'M8 2.5v8M4.5 7.5L8 11l3.5-3.5M3 13.5h10',term:'M3 4.5l3 3-3 3M8 11h5',
+gear:'M8 5.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 1 0 0-4.8zM8 1.8v1.7M8 12.5v1.7M1.8 8h1.7M12.5 8h1.7M3.6 3.6l1.2 1.2M11.2 11.2l1.2 1.2M3.6 12.4l1.2-1.2M11.2 4.8l1.2-1.2',
+plus:'M8 3.5v9M3.5 8h9',side:'M2.5 3.5h11v9h-11zM6 3.5v9',more:'M3.5 8h.01M8 8h.01M12.5 8h.01',lock:'M4.5 7.5h7v6h-7zM6 7.5V5.5a2 2 0 0 1 4 0v2',
+search:'M7 3a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM10 10l3.5 3.5',flame:'M8 1.5c1.6 2.4 4.5 4.2 4.5 7.6a4.5 4.5 0 0 1-9 0c0-2.1 1-3.4 2.2-4.4 0 1.6.8 2.6 1.7 2.8C7 5.7 7.3 3.6 8 1.5z',
+ring:'M8 1.8a6.2 6.2 0 1 1 0 12.4a6.2 6.2 0 1 1 0-12.4',flm:'M8 4.2c1 1.6 2.8 2.7 2.8 4.9a2.8 2.8 0 0 1-5.6 0c0-1.3.6-2.1 1.4-2.8 0 1 .5 1.6 1.1 1.8C7.3 6.9 7.5 5.5 8 4.2z',
+wifi:'M2.5 6.5a8 8 0 0 1 11 0M4.5 8.7a5 5 0 0 1 7 0M6.5 10.9a2 2 0 0 1 3 0',vol:'M3 6.5h2.5L9 3.5v9L5.5 9.5H3zM11 6a3 3 0 0 1 0 4',up:'M4.5 10l3.5-3.5 3.5 3.5',
+nwin:'M2.5 4.5h9v8h-9zM5 4.5v-2h8.5v7.5h-2',moon:'M12.8 9.8A5.3 5.3 0 0 1 6.2 3.2a5.3 5.3 0 1 0 6.6 6.6z'};
+const ic=(n,c)=>`<svg class="ic ${c||''}" viewBox="0 0 16 16" aria-hidden="true"><path d="${I[n]}"/></svg>`;
+const COL=['#6aa8ff','#3ecf8e','#fe8f34','#b48cff','#ff6b6b','#f2c94c','#4dd0e1','#ff8fc7'];
+const TT=['Flare docs','GitHub · Flare','Inbox (3)','Maps','YouTube','The Verge','Wikipedia','Spotify','Figma','Notes'];
+const tab=(i,on,x)=>`<div class="tab${on?' on':''}${x||''}" style="--c:${COL[i%8]}"><b></b><span>${TT[i%10]}</span></div>`;
+const PINS=`<div class="pins"><i style="--pc:#ff6b6b"></i><i style="--pc:#3ecf8e"></i><i style="--pc:#6aa8ff"></i></div>`;
+const NT=`<div class="tab nt">${ic('plus')}<span>New tab</span></div>`;
+const tabs=(n,on)=>PINS+Array.from({length:n},(_,i)=>tab(i,i===on)).join('')+NT;
+const FOOT=`<div class="ft"><span>${ic('gear')}</span><span>${ic('side')}</span></div>`;
+const ctl=t=>`<div class="wc ${t}">${t.indexOf('pill')>-1?'<i class="hl"></i>':''}<b class="mi">${ic('min')}</b><b class="mx">${ic('max')}</b><b class="cl">${ic('close')}</b></div>`;
+const AD=t=>`<div class="ad">${ic('lock','sm')}<span>${t||'flare.dev/docs'}</span>${ic('star','sm')}</div>`;
+const TRF=c=>`<span class="ib">${ic('back')}</span><span class="ib f1">${ic('fwd')}</span><span class="ib r1">${ic('rel')}</span>${AD()}<span class="ib tl">${ic('shield')}</span><span class="ib tl">${ic('ext')}</span><span class="ib tl">${ic('dl')}</span><span class="ib ov">${ic('more','dots3')}</span>${c?ctl(c):''}`;
+const TRL=c=>`<span class="ib">${ic('back')}</span>${AD()}${c?ctl(c):''}`;
+const PG=`<i class="h"></i><i></i><i class="q"></i><div class="im"></div><i></i><i class="q"></i>`;
+function W(o){o=o||{};const side=o.side!==false,c=o.ctl===undefined?'flat':o.ctl;
+ return `<div class="w${side?'':' noside'} ${o.c||''}"${o.s?` style="${o.s}"`:''}>${o.pre||''}${side?`<div class="sb">${o.sb!==undefined?o.sb:tabs(o.n===undefined?5:o.n,o.on===undefined?1:o.on)}${o.foot===false?'':FOOT}</div>`:''}<div class="mn"><div class="tr">${o.tr!==undefined?o.tr:(o.lite?TRL(c):TRF(c))}</div><div class="pg">${o.pg!==undefined?o.pg:PG}</div></div>${o.x||''}</div>`}
+const TBAR=`<div class="tbar"><i class="ti win"></i><i class="ti"><em style="--c:#f2c94c"></em></i><i class="ti"><em style="--c:#4cc2ff"></em></i><i class="ti app on fg">${ic('flame')}</i><i class="ti"><em style="--c:#3ecf8e"></em></i><span class="clk">21:40</span></div>`;
+const TBG=x=>`<div class="tbar big"><i class="ti win"></i><i class="ti"><em style="--c:#f2c94c"></em></i><i class="ti"><em style="--c:#4cc2ff"></em></i><i class="ti app on fg">${ic('flame')}<u class="tpb"><s></s></u><u class="tbg"></u></i><i class="ti"><em style="--c:#3ecf8e"></em></i>${x||''}<span class="clk">21:40<br>14.12.2026</span></div>`;
+const DK=(inner,x)=>`<div class="dk">${inner}${TBAR}${x||''}</div>`;
+const SEC=[];
+function sec(n,t,short,why,ctrl){SEC.push({n,t,short,why,ctrl,v:[]})}
+function v(l,name,b,lex,feel,note,h,init,o){SEC[SEC.length-1].v.push(Object.assign({l,name,b,lex,feel,note,h,init},o||{}))}
+function addBtn(art,label,fn){const b=document.createElement('button');b.className='btn';b.textContent=label;b.addEventListener('click',()=>{try{fn(b)}catch(er){console.error(er)}});const vf=$('.vf',art),rp=$('.rp',vf);vf.insertBefore(b,rp);return b}
+function addEl(art,html){const vf=$('.vf',art),rp=$('.rp',vf);rp.insertAdjacentHTML('beforebegin',html);return rp.previousElementSibling}
+const tog=e=>{const w=$('.w',e);return()=>w.classList.toggle('ina')};
+function place(el,l,t,w,h){Object.assign(el.style,{left:l+'px',top:t+'px',width:w+'px',height:h+'px'})}
+
+/* ================= 15.1 ================= */
+sec(1,'The window buttons','Buttons','Minimize, maximize and close are touched all day. They set the tone of the whole frame. Hover and press them.');
+const S1=t=>W({n:4,c:'big',tr:`<span class="ib">${ic('back')}</span><span class="ib">${ic('rel')}</span>${AD()}${ctl(t)}`});
+function pillInit(e){$$('.wc.pill',e).forEach(p=>{const h=$('.hl',p);$$('b',p).forEach(b=>b.addEventListener('mouseenter',()=>{h.style.left=b.offsetLeft+'px';h.style.opacity=1;h.classList.toggle('red',b.classList.contains('cl'))}));p.addEventListener('mouseleave',()=>{h.style.opacity=0})})}
+v('A','Windows 11 flat','REAL','own idea (Fluent caption buttons)','Explorer, Settings, Notepad',"Wide flat cells, a soft grey on hover, Windows red (#c42b1c) on close, an 83 ms colour fade.",S1('flat'));
+v('B','Flare red close with a press dip','REAL','press-feedback','Edge, a touch warmer',"Rounded cells. Close turns Flare red (#fb2c36cc) in 150 ms; a press darkens it and drops the cross 1 px.",S1('red'));
+v('C','Round dots, macOS-like','REAL','own idea (macOS traffic lights)','Safari or Arc on a Mac',"Three 12 px dots on the right. Glyphs show only while the pointer is over the group. The dots go grey when the window is behind.",S1('dots'));
+v('D','Glass pill with a gliding highlight','REAL','sliding-tab-indicator, interactive-glass-button','iOS 26 toolbars, visionOS',"One capsule; the highlight glides from button to button in 150 ms and turns red on close. A plain translucent fill: no blur behind it.",S1('pill'),e=>{pillInit(e)});
+v('E','Outline rings','REAL','own idea','A camera app, Linear',"Thin rings that fill on hover; close fills red. A press makes the ring 2 px smaller (a real size change, not a scale).",S1('ol'));
+const LAY=[[[0,0,.5,1],[.5,0,.5,1]],[[0,0,.66,1],[.66,0,.34,1]],[[0,0,.333,1],[.333,0,.334,1],[.667,0,.333,1]],[[0,0,.5,1],[.5,0,.5,.5],[.5,.5,.5,.5]],[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]],[[0,0,.25,1],[.25,0,.5,1],[.75,0,.25,1]]];
+function snapInit(e){const d=$('.dk',e),w=$('.w',d),mx=$('.mx',w),f=$('.snf',d);let t;w.classList.add('own');
+ f.innerHTML=LAY.map(L=>`<div class="lay">${L.map(z=>`<i style="left:${z[0]*100}%;top:${z[1]*100}%;width:${z[2]*100}%;height:${z[3]*100}%" data-z="${z.join(',')}"></i>`).join('')}</div>`).join('');
+ const show=()=>{const dr=d.getBoundingClientRect(),br=mx.getBoundingClientRect();f.style.left=Math.max(4,Math.min(dr.width-192,br.left-dr.left-90))+'px';f.style.top=(br.bottom-dr.top+4)+'px';f.classList.add('on')};
+ mx.addEventListener('mouseenter',()=>{clearTimeout(t);t=setTimeout(show,RM?0:350)});
+ mx.addEventListener('mouseleave',()=>{clearTimeout(t);t=setTimeout(()=>{if(!f.matches(':hover'))f.classList.remove('on')},220)});
+ f.addEventListener('mouseleave',()=>f.classList.remove('on'));
+ f.addEventListener('click',ev=>{const z=ev.target.closest('i[data-z]');if(!z)return;const q=z.dataset.z.split(',').map(Number),DW=d.clientWidth,DH=d.clientHeight-26;w.classList.add('anim','snapped');place(w,q[0]*DW,q[1]*DH,q[2]*DW,q[3]*DH);f.classList.remove('on')});
+ return()=>{w.classList.add('anim');w.classList.remove('snapped');place(w,(d.clientWidth-250)/2,18,250,150)}}
+v('F','Snap layouts on maximize hover','REAL','own idea (Windows 11 snap layouts), ipados-flick-to-tile-window','Every Windows 11 app',"Windows draws this flyout itself when our hit test answers HTMAXBUTTON over the button. Today the whole window is client area, so this is a small Rust change. Rest on maximize, then pick a zone.",DK(W({n:4,lite:true,c:'sm'}),'<div class="snf"></div>'),snapInit,{btn:'Reset'});
+v('G','Accent underline','REAL','own idea','A game launcher menu',"A 2 px orange line grows from the middle under the hovered button (150 ms). Close gets a red line and a red cross, no red block.",S1('acc'));
+v('H','Hidden until you reach for them','REAL','own idea','Zen, Arc in focus mode',"Only three faint dots show. The glyphs fade in (150 ms) when the pointer enters the top row.",S1('ghost'));
+function holdInit(e){const w=$('.w',e),c=$('.cl',w),tip=$('.htip',e);c.insertAdjacentHTML('beforeend','<svg class="hring" viewBox="0 0 28 28"><circle cx="14" cy="14" r="11"/></svg>');const r=$('circle',c);let an=null,tt;
+ const say=(s,ms)=>{tip.textContent=s;tip.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>tip.classList.remove('on'),ms)};
+ c.addEventListener('pointerdown',ev=>{ev.preventDefault();tip.classList.remove('on');an=r.animate([{strokeDashoffset:69.1},{strokeDashoffset:0}],{duration:600,easing:'linear',fill:'forwards'});an.onfinish=async()=>{an=null;await A(w,[{opacity:1},{opacity:0}],120,FX).finished;say('Closed. 24 tabs saved for next time',1400);await sleep(1400);r.getAnimations().forEach(a=>a.cancel());A(w,[{opacity:0},{opacity:1}],150)}});
+ const stop=()=>{if(!an)return;an.cancel();an=null;say('Hold to close 24 tabs',1400)};
+ c.addEventListener('pointerup',stop);c.addEventListener('pointerleave',stop)}
+v('I','Hold to close many tabs','RUST','hold-to-confirm-button','Steam hold-to-quit, a phone power-off',"With 20+ tabs open, close needs a 600 ms hold while a ring fills round the cross (a hold time, not motion). A quick click shows a tip. The ring is an arc drawn in Rust.",S1('flat')+'<div class="htip"></div>',holdInit);
+
+/* ================= 15.2 ================= */
+sec(2,'Window open and close','Open / close','The first and last frame of a session. Windows already animates the frame; the question is what we add inside it.');
+const D2=c=>DK(W({n:4,lite:true,c:'sm '+(c||'')}));
+v('A','Windows default zoom','REAL','own idea (DWM open and close)','Every Windows app',"DWM zooms the frame up from about 94 % and fades it (its own timing, about 200 ms, estimated). We do nothing: it is free.",D2(),e=>{const w=$('.w',e);return async()=>{await A(w,[{opacity:1,transform:'none'},{opacity:0,transform:'scale(.96)'}],120,FX).finished;await sleep(260);A(w,[{opacity:0,transform:'scale(.94)'},{opacity:1,transform:'none'}],200,'cubic-bezier(.1,.9,.2,1)')}},{auto:1});
+v('B','Chrome settles in','REAL','scroll-reveal, windows-start-menu','Windows 11 Settings opening',"The frame shows at once. The sidebar and top row fade in and rise 6 px in 150 ms (Slint). The page appears when WebView2 is ready, with no fade: a live page cannot fade.",D2(),e=>{const w=$('.w',e),parts=$$('.sb,.tr',w),pg=$('.pg',w);return()=>{parts.forEach(p=>A(p,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],150));A(pg,[{opacity:0},{opacity:0,offset:.99},{opacity:1}],420,'linear')}});
+v('C','Scale-in faked with size','STRETCH','own idea','A game menu popping open',"The window grows from 88 % to full size in 150 ms. No scale exists, so the real window would be resized every frame, and WebView2 re-lays out each time: jank is likely.",D2(),e=>{const d=$('.dk',e),w=$('.w',d);return()=>{const cx=d.clientWidth/2;return tween(150,k=>{const s=.88+.12*k;place(w,cx-125*s,93-75*s,250*s,150*s);w.style.opacity=Math.min(1,k*2)})}});
+v('D','Bloom from the taskbar icon','REAL','genie-effect, dock-launch-bounce','macOS Dock, Windows restore',"Windows already flies a window out of its taskbar button on restore (DWM, free). On a fresh launch it only zooms; a launch bloom would be STRETCH. The icon hops 4 px.",D2(),e=>{const d=$('.dk',e),w=$('.w',d),icn=$('.ti.app',d);return async()=>{const dr=d.getBoundingClientRect(),ir=icn.getBoundingClientRect(),fr={l:ir.left-dr.left,t:ir.top-dr.top,w:ir.width,h:ir.height},to={l:(d.clientWidth-250)/2,t:18,w:250,h:150};
+ await tween(160,k=>{const L=(a,b)=>a+(b-a)*k;place(w,L(to.l,fr.l),L(to.t,fr.t),L(to.w,fr.w),L(to.h,fr.h));w.style.opacity=1-k*.8},t=>t*t);w.style.opacity=0;await sleep(400);
+ A(icn,[{transform:'none'},{transform:'translateY(-4px)'},{transform:'none'}],240,'ease-out');
+ await tween(240,k=>{const L=(a,b)=>a+(b-a)*k;place(w,L(fr.l,to.l),L(fr.t,to.t),L(fr.w,to.w),L(fr.h,to.h));w.style.opacity=Math.min(1,.2+k*1.6)})}},{btn:'Minimize, then restore'});
+v('E','Vertical fold','STRETCH','own idea','A sci-fi game panel',"The window unfolds from a lit seam in the middle (220 ms). Needs the window clipped while it grows: no clipping of the live page exists.",D2()+'',e=>{const d=$('.dk',e),w=$('.w',d);d.insertAdjacentHTML('beforeend','<i class="seam"></i>');const s=$('.seam',d);return()=>{A(w,[{clipPath:'inset(50% 0 50% 0)',opacity:.6},{clipPath:'inset(0 0 0 0)',opacity:1}],220,OUT);A(s,[{opacity:1,transform:'scaleX(.3)'},{opacity:1,transform:'scaleX(1)',offset:.4},{opacity:0,transform:'scaleX(1)'}],300,'ease-out')}},{ok:1,auto:1});
+v('F','Quick fade on close','REAL','windows-start-menu (Fluent exit curve)','Closing any Windows app',"DWM fades and shrinks the frame by about 3 % in about 120 ms on cubic-bezier(1,0,1,1). Free; we only make sure nothing flashes white first.",D2(),e=>{const w=$('.w',e);return async()=>{await A(w,[{opacity:1,transform:'none'},{opacity:0,transform:'scale(.97)'}],120,FX).finished;await sleep(700);A(w,[{opacity:0},{opacity:1}],150)}},{btn:'Close'});
+v('G','Dissolve with a tab count','RUST','own idea, text-shimmer','A game saving before quit',"A pill says how many tabs close and that they are saved; then the frame dissolves in blocks (about 340 ms). The blocks would be stepped in Rust over a layered copy of the window.",D2()+'',e=>{const d=$('.dk',e),w=$('.w',d);d.insertAdjacentHTML('beforeend','<div class="cnt"></div>');const c=$('.cnt',d),g=document.createElement('div');g.className='cells';g.innerHTML='<i></i>'.repeat(84);w.appendChild(g);const cells=$$('i',g);
+ return async()=>{c.textContent='Closing 14 tabs';c.classList.add('on');await sleep(520);cells.map((x,i)=>i).sort(()=>Math.random()-.5).forEach((ix,j)=>{cells[ix].style.transitionDelay=(RM?0:j*4)+'ms';cells[ix].style.opacity=1});await sleep(RM?30:420);w.style.visibility='hidden';c.textContent='14 tabs saved for next time';await sleep(1100);c.classList.remove('on');await sleep(400);cells.forEach(x=>{x.style.transitionDelay='0ms';x.style.opacity=0});w.style.visibility='';A(w,[{opacity:0},{opacity:1}],150)}},{ok:1,btn:'Close'});
+
+/* ================= 15.3 ================= */
+sec(3,'Focus and unfocus','Focus','How the window says it is behind another app. Use the switch to send every window in this section behind.',s=>{const box=$('.sctl',s);box.innerHTML='<span class="seg"><button class="on" data-m="0">In front</button><button data-m="1">Behind</button><button data-m="a">Auto</button></span>';let t=null;const set=on=>$$('.w',s).forEach(w=>w.classList.toggle('ina',on));box.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;$$('button',box).forEach(x=>x.classList.toggle('on',x===b));clearInterval(t);if(b.dataset.m==='a'){let on=true;set(on);t=setInterval(()=>{on=!on;set(on)},1600)}else set(b.dataset.m==='1')})});
+v('A','The accent line dims','REAL','own idea','VS Code title bar',"A 2 px orange line along the top and on the front tab. Behind, both turn grey at 45 % in 150 ms.",W({c:'accl',pre:'<i class="acl"></i>'}),tog,{btn:'Switch'});
+v('B','The sidebar loses its colour','RUST','own idea','macOS dimming a window behind',"Favicons go grey and titles dim. Slint cannot desaturate a picture, so Rust keeps a grey copy of each favicon.",W({c:'desat'}),tog,{btn:'Switch'});
+v('C','Mica goes flat when behind','MICA','glassmorphism (feas.mica)','Windows 11 File Explorer',"In front, the wallpaper tints the ground through Mica. Behind, Windows itself swaps Mica for a flat colour (about 300 ms, its timing). Needs the Mica spike.",DK(W({n:4,lite:true,c:'sm mica'})),tog,{btn:'Switch'});
+v('D','Quiet chrome','REAL','own idea','Windows 11 Settings behind',"Behind, the tool and window buttons fade to 35 % and the front tab becomes an outline. Tabs stay readable.",W({c:'quiet'}),tog,{btn:'Switch'});
+v('E','Behind, but still busy','REAL','border-beam, variable-color-fill','A music player in the background',"Everything goes quiet except what is working: the playing tab keeps its sound bars and a download hairline keeps moving in the sidebar foot.",W({c:'busy',sb:PINS+[0,1,2,3,4].map(i=>tab(i,i===1,i===4?' au':'')).join('').replace('YouTube</span></div>','YouTube</span><em class="snd"><u></u><u></u><u></u></em></div>')+NT,x:'<div class="bz"><i></i></div>'}),tog,{btn:'Switch'});
+
+/* ================= 15.4 ================= */
+sec(4,'Maximize, restore, snap and resize','Max / snap','The moments when the frame changes shape. Windows does much of it; we decide the details at the edge.');
+function maxer(e,cb){const d=$('.dk',e),w=$('.w',d),b=$('.mx',w);let m=false;w.classList.add('anim','own');const go=()=>{m=!m;const H=d.clientHeight-26;if(m)place(w,0,0,d.clientWidth,H);else place(w,(d.clientWidth-250)/2,18,250,150);w.classList.toggle('maxed',m);b.innerHTML=ic(m?'rest':'max');if(cb)cb(m)};b.addEventListener('click',go);return go}
+v('A','Corners come and go','REAL','own idea (Windows 11 rounding)','Any Windows 11 app',"Windows rounds the frame 8 px and drops the rounding when maximized or snapped. DWM does it; we only keep our own drawing square at the edge.",DK(W({n:4,lite:true,c:'sm'}),'<span class="ro">radius 8 px</span>'),e=>maxer(e,m=>{$('.ro',e).textContent='radius '+(m?0:8)+' px'}),{btn:'Maximize / restore'});
+v('B','A 1 px border that fades','REAL','own idea','Edge, Windows Terminal',"A light hairline frames the restored window. Maximized, there is no edge to show, so it fades out in 150 ms. DWM can set the border colour (DWMWA_BORDER_COLOR).",DK(W({n:4,lite:true,c:'sm bdl'})),e=>maxer(e),{btn:'Maximize / restore'});
+const RZ='<i class="rz r" data-e="r"></i><i class="rz b" data-e="b"></i><i class="rz rb" data-e="rb"></i><i class="eg r"></i><i class="eg b"></i><span class="szp">1300 × 780</span>';
+function resizer(e){const d=$('.dk',e),w=$('.w',d),pill=$('.szp',w);let st=null;const sz=()=>{pill.textContent=Math.round(w.offsetWidth*5.2)+' × '+Math.round(w.offsetHeight*5.2)};
+ $$('.rz',w).forEach(h=>h.addEventListener('pointerdown',ev=>{ev.preventDefault();h.setPointerCapture(ev.pointerId);st={h:h.dataset.e,x:ev.clientX,y:ev.clientY,w:w.offsetWidth,hh:w.offsetHeight};w.classList.add('rs','rs-'+st.h);sz()}));
+ w.addEventListener('pointermove',ev=>{if(!st)return;if(st.h.indexOf('r')>-1)w.style.width=Math.max(150,Math.min(d.clientWidth-w.offsetLeft-4,st.w+ev.clientX-st.x))+'px';if(st.h.indexOf('b')>-1)w.style.height=Math.max(90,Math.min(d.clientHeight-30-w.offsetTop,st.hh+ev.clientY-st.y))+'px';sz()});
+ const up=()=>{if(!st)return;w.classList.remove('rs','rs-r','rs-b','rs-rb');st=null};w.addEventListener('pointerup',up);w.addEventListener('pointercancel',up);return{d,w,sz}}
+v('C','Edge glow while resizing','REAL','cursor-glow-border, resizable-split-pane','Figma resizing a frame',"While you drag an edge, a soft orange glow sits on it and a size pill shows the window size. It is inside our own client area, so Slint can draw it. Drag the right or bottom edge.",DK(W({n:4,lite:true,c:'sm',s:'left:16px',x:RZ})),e=>{const r=resizer(e);return async()=>{r.w.classList.add('rs','rs-r');r.sz();const w0=r.w.offsetWidth;await tween(500,k=>{r.w.style.width=w0+60*k+'px';r.sz()});await tween(400,k=>{r.w.style.width=w0+60*(1-k)+'px';r.sz()});await sleep(200);r.w.classList.remove('rs','rs-r')}},{btn:'Demo'});
+v('D','Resize band hover','REAL','own idea','Blender area edges',"Hovering the invisible 6 px band shows a short orange hairline, an L at the corner. It tells you the edge is grabbable before you press.",DK(W({n:4,lite:true,c:'sm band noglow',s:'left:16px',x:RZ})),e=>{const r=resizer(e);return async()=>{for(const h of $$('.rz',r.w)){h.classList.add('hot');await sleep(450);h.classList.remove('hot')}}},{btn:'Show bands'});
+function snapDrag(e){const d=$('.dk',e),w=$('.w',d),tr=$('.tr',w),pv=$('.snp',d);let st=null,z=null;w.classList.add('own');const H=()=>d.clientHeight-26;
+ const R={l:()=>[0,0,d.clientWidth/2,H()],r:()=>[d.clientWidth/2,0,d.clientWidth/2,H()],t:()=>[0,0,d.clientWidth,H()]};
+ tr.addEventListener('pointerdown',ev=>{if(ev.target.closest('.wc'))return;ev.preventDefault();tr.setPointerCapture(ev.pointerId);w.classList.remove('anim');if(w.classList.contains('snapped')){w.classList.remove('snapped');const dr=d.getBoundingClientRect();place(w,ev.clientX-dr.left-125,0,250,150)}st={x:ev.clientX-w.offsetLeft,y:ev.clientY-w.offsetTop}});
+ tr.addEventListener('pointermove',ev=>{if(!st)return;const dr=d.getBoundingClientRect(),px=ev.clientX-dr.left,py=ev.clientY-dr.top;w.style.left=(ev.clientX-st.x)+'px';w.style.top=Math.max(-4,ev.clientY-st.y)+'px';z=px<16?'l':px>d.clientWidth-16?'r':py<10?'t':null;if(z){const q=R[z]();place(pv,q[0]+6,q[1]+6,q[2]-12,q[3]-12);pv.classList.add('on')}else pv.classList.remove('on')});
+ const up=()=>{if(!st)return;st=null;pv.classList.remove('on');if(z){w.classList.add('anim','snapped');const q=R[z]();place(w,q[0],q[1],q[2],q[3])}z=null};tr.addEventListener('pointerup',up);tr.addEventListener('pointercancel',up);
+ return()=>{w.classList.add('anim');w.classList.remove('snapped');place(w,(d.clientWidth-250)/2,18,250,150)}}
+v('E','Drag to an edge to snap','REAL','ipados-flick-to-tile-window','Aero Snap on Windows',"Drag the top row to the left, right or top edge: a preview shows the half or full screen, and release snaps. Windows does all of it if our hit test answers HTCAPTION on the top row.",DK(W({n:4,lite:true,c:'sm'}),'<div class="snp"></div>'),snapDrag,{btn:'Reset'});
+
+/* ================= 15.5 ================= */
+sec(5,'Rounded corners and the border','Border','Four ways to finish the edge, and the page as an inset card or edge to edge. The switch sets the page in A to D.',s=>{const box=$('.sctl',s);box.innerHTML='<span class="seg"><button class="on" data-m="0">Inset page card</button><button data-m="1">Edge to edge</button></span>';box.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;$$('button',box).forEach(x=>x.classList.toggle('on',x===b));$$('.w.f5:not(.arc):not(.edgeF)',s).forEach(w=>w.classList.toggle('edge',b.dataset.m==='1'))})});
+const D5=c=>DK(W({n:4,lite:true,c:'sm f5 '+c}));
+v('A','Hairline accent','REAL','own idea','Windows Terminal with accent borders on',"A 1 px orange border at 45 % in front, grey behind. DWM draws it (DWMWA_BORDER_COLOR), so it costs nothing.",D5('b-acc'),tog,{btn:'Front / behind'});
+v('B','No border at all','REAL','own idea','A borderless game window',"Only the Windows shadow separates the window from the desktop. DWMWA_BORDER_COLOR set to none.",D5('b-none'));
+v('C','A lit top edge','REAL','spotlight-reveal','A MacBook bezel, Vision Pro panels',"A 1 px highlight that is brightest in the middle of the top edge, like light falling from above. A gradient line drawn by Slint.",D5('b-lit'));
+v('D','A coloured halo from the front tab','STRETCH','palette-tinted-backdrop, bloom-glow','Ambilight behind a TV',"A soft glow around the window in the front tab colour; click a tab. It lies outside our window, so it needs a second layered window drawn in Rust under ours.",DK('<div class="halo"></div>'+W({n:4,lite:true,c:'sm f5 b-none'})),e=>{const h=$('.halo',e),w=$('.w',e);w.addEventListener('tabpick',ev=>h.style.setProperty('--hc',ev.detail));h.style.setProperty('--hc',COL[1]);return()=>{const t=$$('.tab:not(.nt)',w),i=t.findIndex(x=>x.classList.contains('on'));t[(i+1)%t.length].click()}},{btn:'Next tab'});
+v('E','Arc-like inset page card','REAL','own idea','Arc, Zen',"The page is a card with a 10 px radius and margins on a lightly tinted ground. The page corners use set_view_corners, which already exists.",D5('arc'));
+v('F','Edge to edge','REAL','own idea','Chrome, Firefox',"The page fills to the frame. Hairlines split it from the sidebar and top row. Most room for the page.",D5('edge edgeF'));
+
+/* ================= 15.6 ================= */
+sec(6,'Top row layouts','Top row','Where the address sits and how the tools group. Each row is a real Slint layout.');
+v('A','Centered address pill','REAL','search-pill-expand','Safari on a Mac, Arc',"A centered pill that widens on hover and much more on click (150 ms width change). Click it.",W({c:'s6',tr:`<span class="ib">${ic('back')}</span><span class="ib">${ic('fwd')}</span><span class="ib">${ic('rel')}</span><div class="ad pill"><span>flare.dev/docs</span></div><span class="ib">${ic('shield')}</span><span class="ib">${ic('dl')}</span>${ctl('flat')}`}),e=>{const p=$('.ad.pill',e);p.addEventListener('click',()=>p.classList.toggle('foc'));return()=>p.classList.toggle('foc')},{btn:'Focus it'});
+v('B','Left aligned, full width','REAL','own idea','Chrome, Edge (today)',"The address field fills all room between the nav and the tools. Longest URLs, calmest look.",W({c:'s6'}));
+v('C','Address in the sidebar, slim top','REAL','own idea','Arc on Windows',"Nav and address move to the sidebar top; the top row shrinks to a 22 px strip with the page title and the window buttons.",W({c:'s6c thin',sb:`<div class="snv"><span class="ib">${ic('back')}</span><span class="ib">${ic('fwd')}</span><span class="ib">${ic('rel')}</span></div><div class="ad sad"><span>flare.dev</span></div>`+tabs(4,1),tr:`<span class="ptl">Flare docs · Getting started</span>${ctl('flat')}`}));
+v('D','Tools in glass capsules','REAL','glass-toolbar-morph, interactive-glass-button','iOS 26 Safari toolbar',"Nav, tools and window buttons sit in three capsules with a light rim. Plain translucent fills, no blur.",W({c:'s6 capr',tr:`<div class="cap"><span class="ib">${ic('back')}</span><span class="ib">${ic('fwd')}</span><span class="ib">${ic('rel')}</span></div>${AD()}<div class="cap"><span class="ib">${ic('shield')}</span><span class="ib">${ic('ext')}</span><span class="ib">${ic('dl')}</span></div>${ctl('pill')}`}),e=>{pillInit(e)});
+v('E','Auto-hide on scroll','RUST','sticky-header','Safari on iPhone, Edge mobile',"Scroll down and the top row folds away (150 ms); scroll up or touch the top edge to get it back. WebView2 gets resized each step and a page script reports the scroll.",W({c:'s6 ah',pg:PG+PG+PG+PG}),e=>{const w=$('.w',e),pg=$('.pg',w),mn=$('.mn',w);let last=0;pg.addEventListener('scroll',()=>{const y=pg.scrollTop;if(y>last+2&&y>20)w.classList.add('hid');else if(y<last-2||y<10)w.classList.remove('hid');last=y});mn.addEventListener('mousemove',ev=>{if(ev.clientY-mn.getBoundingClientRect().top<8)w.classList.remove('hid')});return async()=>{pg.scrollTo({top:170,behavior:RM?'auto':'smooth'});await sleep(1100);pg.scrollTo({top:0,behavior:RM?'auto':'smooth'})}},{btn:'Scroll'});
+v('F','Domain only, full URL on click','REAL','floating-label-input','Safari compact tab bar',"The field shows only the lock and the domain, centered. A click turns it into the full URL, all selected.",W({c:'s6',tr:`<span class="ib">${ic('back')}</span><span class="ib">${ic('fwd')}</span><div class="ad cmp"><span class="dom">${ic('lock','sm')}flare.dev</span><input value="https://flare.dev/docs/getting-started" spellcheck="false" aria-label="Address"></div><span class="ib">${ic('dl')}</span>${ctl('flat')}`}),e=>{const a=$('.cmp',e),inp=$('input',a);const on=()=>{a.classList.add('ed');inp.focus({preventScroll:true});inp.select()};a.addEventListener('click',on);inp.addEventListener('blur',()=>a.classList.remove('ed'));return()=>{if(a.classList.contains('ed'))inp.blur();else on()}},{btn:'Click the field'});
+
+/* ================= 15.7 ================= */
+sec(7,'The sidebar look','Sidebar','Width, how it meets the page, and other modes. The sidebar is the face of the browser.');
+v('A','Width presets','REAL','segmented-control','Edge vertical tabs',"Three sizes: 180, 236 and 300 px. The change slides in 150 ms (side_slide.rs already steps this).",W(),(e,art)=>{const w=$('.w',e),ro=document.createElement('span');ro.className='ro';e.appendChild(ro);const P={S:[54,180],M:[72,236],L:[96,300]};let bs=[];const set=k=>{w.style.setProperty('--sw',P[k][0]+'px');ro.textContent='sidebar '+P[k][1]+' px';bs.forEach(b=>b.classList.toggle('on',b.textContent===k))};bs=['S','M','L'].map(k=>addBtn(art,k,()=>set(k)));set('M');let i=1;return()=>{i=(i+1)%3;set('SML'[i])}},{btn:'Next size'});
+v('B','Same ground, a hairline','REAL','own idea','VS Code activity bar',"Sidebar and page share one colour; a 1 px line splits them.",W({c:'sline'}));
+v('C','A soft step, no line','REAL','own idea (today)','Flare Browser today, Arc',"The sidebar is one shade darker (#131313 on #171717). No line. This is how it looks now.",W());
+v('D','A floating card','REAL','own idea','Zen, Arc spaces',"The sidebar is a rounded card floating on a lightly tinted ground, 5 px from the edges. Its shadow would be a 9-slice picture, since Slint has no box-shadow.",W({c:'flt'}));
+v('E','Tab thumbnails','RUST','android-recents-carousel','Safari tab overview, Vivaldi',"Each tab shows a small picture of its page. Rust takes a capture when you leave a tab (CapturePreview); sleeping tabs keep the last one, greyed.",W({c:'w7e',sb:PINS+[0,1,2,3].map(i=>`<div class="tab th${i===1?' on':''}${i>2?' zz':''}" style="--c:${COL[i]}"><div class="tp"><i></i><i style="width:50%"></i></div><span>${TT[i]}</span></div>`).join('')}));
+v('F','Rail with peek','REAL','own idea','VS Code, Teams rail',"A 30 px rail of icons. Hover it and it slides open to full width in 150 ms, pushing the page (the page view follows each step).",W({c:'rail7'}));
+v('G','Sidebar on the right','REAL','own idea','Vivaldi, Edge panel',"The tab list moves right; the window buttons sit on top of it. Good for people who keep the mouse right.",W({c:'rt',sb:ctl('flat')+tabs(5,1),tr:TRF('')}));
+
+/* ================= 15.8 ================= */
+sec(8,'Startup and splash','Startup','The first second. The goal: feel instant, and show where your tabs went.');
+v('A','Logo draw-on splash','RUST','own idea (stroke draw)','Game studio logo stings',"The ring and flame draw themselves (520 ms), fill, then the name. Only worth it if start takes over 400 ms. Slint paths have no dash, so Rust steps the path.",W({x:`<div class="spl"><svg viewBox="0 0 16 16" class="lg2"><path class="lc" d="${I.ring}"/><path class="lf" d="${I.flm}"/></svg><b>Flare Browser</b></div>`}),e=>{const sp=$('.spl',e),ps=$$('path',sp),wm=$('b',sp);return async()=>{[sp,wm].concat(ps).forEach(clr);A(sp,[{opacity:1},{opacity:1}],1);ps.forEach(p=>{const L=p.getTotalLength();p.style.strokeDasharray=L;A(p,[{strokeDashoffset:L},{strokeDashoffset:0}],520,'cubic-bezier(.65,0,.35,1)')});A(ps[1],[{fillOpacity:0},{fillOpacity:0,offset:.75},{fillOpacity:1}],700,'linear');A(wm,[{opacity:0,transform:'translateY(4px)'},{opacity:0,offset:.6},{opacity:1,transform:'none'}],760);await sleep(1300);A(sp,[{opacity:1},{opacity:0}],150)}},{ok:1,auto:1});
+v('B','A progress hairline','REAL','progress-bar, scroll-progress-bar','Safari loading line',"A 2 px orange line at the top: a fast 30 %, a slow crawl to 72 %, then done in 150 ms and it fades. Tabs brighten when ready.",W({x:'<i class="hln"></i>'}),e=>{const h=$('.hln',e),tb=$('.sb',e);return async()=>{clr(h);clr(tb);A(tb,[{opacity:.25},{opacity:.25}],1);await tween(300,k=>{h.style.width=30*k+'%'});await tween(1400,k=>{h.style.width=30+42*k+'%'},t=>1-Math.pow(1-t,4));A(tb,[{opacity:.25},{opacity:1}],150);await tween(150,k=>{h.style.width=72+28*k+'%'});await A(h,[{opacity:1},{opacity:0}],200).finished;clr(h);h.style.width=0}},{auto:1});
+function stag(rl,n){rl.innerHTML='';for(let i=0;i<n;i++){rl.insertAdjacentHTML('beforeend',tab(i,i===1,i===1?' ld':' zz'));A(rl.lastElementChild,[{opacity:0,transform:'translateY(5px)'},{opacity:i===1?1:.6,transform:'none'}],120,FL,{delay:RM?0:i*35})}rl.insertAdjacentHTML('beforeend',NT);setTimeout(()=>{const f=$('.ld',rl);if(f)f.classList.remove('ld')},800)}
+v('C','Tabs come back one by one','REAL','animated-list, scroll-reveal','iOS home screen after a restart',"Saved tabs fade in and rise 5 px, 35 ms apart (each fade 120 ms, the whole run about 360 ms). The front tab spins while it loads; the rest arrive asleep, dimmed.",W({sb:PINS+'<div class="rl"></div>'}),e=>{const rl=$('.rl',e);return()=>stag(rl,8)},{ok:1,auto:1});
+v('D','Restoring-session banner','REAL','count-up-number, odometer-number','Steam updating games',"A small card at the sidebar top counts the tabs back, then says how many sleep until picked, and goes after 2 s.",W({c:'w8d',sb:'<div class="bnr"><span class="bt">Restoring tabs</span><u><s></s></u></div>'+tabs(5,1)}),e=>{const b=$('.bnr',e),t=$('.bt',b),s=$('s',b);return async()=>{clr(b);A(b,[{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'none'}],150);await tween(700,k=>{t.textContent='Restoring '+Math.round(23*k)+' of 23';s.style.width=100*k+'%'},x=>x);t.textContent='23 tabs back, 22 asleep';await sleep(2000);A(b,[{opacity:1},{opacity:0}],150)}},{auto:1});
+v('E','Restore after a crash','REAL','modal-dialog, empty-state','Chrome Restore pages?, Word recovery',"Drawn as an app page while no web page is loaded yet, like Settings. Restore brings the tabs back one by one; Start fresh leaves a new tab.",W({sb:PINS+'<div class="rl"></div>',pg:`<div class="crash"><h4>Flare Browser closed unexpectedly</h4><p>14 tabs in 2 windows were open.</p><div class="fv">${COL.map(c=>`<i style="--c:${c}"></i>`).join('')}</div><div class="bt"><button class="pr">Restore</button><button>Start fresh</button></div></div>`}),e=>{const c=$('.crash',e),rl=$('.rl',e);const done=async rs=>{await A(c,[{opacity:1},{opacity:0,transform:'translateY(4px)'}],120,FX).finished;c.style.visibility='hidden';if(rs)stag(rl,8);else{rl.innerHTML=tab(0,true).replace('Flare docs','New tab')}};$('.pr',c).addEventListener('click',()=>done(true));$('button:not(.pr)',c).addEventListener('click',()=>done(false));return()=>{rl.innerHTML='';clr(c);c.style.visibility='';A(c,[{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],150)}},{btn:'Reset'});
+v('F','Skeleton before the titles','RUST','skeleton-loader','YouTube loading, Slack start',"The chrome draws at once with shimmering bars where titles will be, then the words fade in (150 ms). The moving shimmer is a gradient stepped on a timer.",W({c:'skel'}),e=>{const w=$('.w',e);setTimeout(()=>w.classList.remove('skel'),1400);return async()=>{w.classList.add('skel');await sleep(1300);w.classList.remove('skel')}});
+
+/* ================= 15.9 ================= */
+sec(9,'Idle and ambient','Ambient','The feel when nothing happens. Quiet signs of life, never noise.');
+v('A','Glow in the front tab colour','RUST','palette-tinted-backdrop','Arc spaces, Ambilight',"A soft wash in the front tab colour at the top-left and bottom-right, plus a faint rim. Gradients are Slint; the colour is picked from the favicon in Rust. Click a tab.",W({c:'gl9',pre:'<div class="amb"></div>'}),e=>{const w=$('.w',e),a=$('.amb',w);w.addEventListener('tabpick',ev=>a.style.setProperty('--gc',ev.detail));a.style.setProperty('--gc',COL[1]);return()=>{const t=$$('.tab:not(.nt)',w),i=t.findIndex(x=>x.classList.contains('on'));t[(i+1)%t.length].click()}},{btn:'Next tab'});
+v('B','A breathing logo at the foot','REAL','own idea','A MacBook sleep light',"After 2 s with no pointer, the flame in the sidebar foot breathes on a 4 s loop. Any move stops it.",W({sb:tabs(5,1)+`<div class="ft"><span>${ic('gear')}</span><span class="brl">${ic('flame')}</span></div>`,foot:false}),e=>{const w=$('.w',e);let t;const arm=()=>{w.classList.remove('idle');clearTimeout(t);t=setTimeout(()=>w.classList.add('idle'),2000)};e.addEventListener('pointermove',arm);arm();return()=>w.classList.add('idle')},{ok:1,btn:'Go idle'});
+v('C','Night dim','REAL','own idea','Windows night light, f.lux',"From 21:00 the chrome dims and warms a little; from 06:00 it is back. A theme token swap in Slint. The page stays as the site draws it.",W(),(e,art)=>{const w=$('.w',e),ch=$$('.sb,.tr',w),lab=addEl(art,'<label class="rng"><span>18:00</span><input type="range" min="18" max="30" step=".25" value="18" aria-label="Time of day"></label>'),inp=$('input',lab),sp=$('span',lab);const set=hr=>{const k=hr<21?0:hr<23?(hr-21)/2:hr<29?1:30-hr;ch.forEach(c=>{c.style.filter=k?`brightness(${1-.3*k}) sepia(${.45*k}) saturate(${1-.2*k})`:''});const h=Math.floor(hr)%24,m=Math.round((hr%1)*60);sp.textContent=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')};inp.addEventListener('input',()=>set(+inp.value));return()=>tween(3000,k=>{inp.value=18+12*k;set(+inp.value)},x=>x)},{btn:'Run a night'});
+v('D','Focus mode','REAL','own idea','iA Writer focus, Zen compact',"Chrome fades to 12 % and comes back on hover in 150 ms. For reading and presenting.",W(),e=>{const w=$('.w',e);return()=>w.classList.toggle('fm')},{btn:'Focus mode on / off'});
+v('E','Aurora in the empty sidebar','RUST','aurora-background','Arc empty space, a lock screen',"Under the last tab, a very faint aurora drifts (14.7 s and 11 s loops) at 30 %. Stepped in Rust as a picture; costs a redraw per frame, so only while idle.",W({sb:tabs(3,1)+'<div class="aur"><i class="c"></i><i class="d"></i></div>'}),null,{ok:1});
+
+/* ================= 15.10 ================= */
+sec(10,'The taskbar icon','Taskbar','Windows can show progress, a badge and attention on our taskbar button. Most of it is free.');
+const D10=x=>`<div class="dk">${W({n:3,lite:true,c:'sm tw'})}${TBG()}${x||''}</div>`;
+v('A','Download progress on the icon','REAL','progress-bar','Edge or Chrome downloading',"Windows draws the bar across our button (ITaskbarList3::SetProgressValue). We only send the number.",D10(),e=>{const p=$('.tpb',e),s=$('s',p);return async()=>{p.classList.remove('ind');p.style.setProperty('--pc','#3ccf6b');p.classList.add('on');await tween(2400,k=>s.style.width=100*k+'%',x=>x);await sleep(300);p.classList.remove('on')}},{auto:1});
+v('B','A badge count','RUST','badge','Mail and Teams badges',"A small orange count on the icon, for downloads done or agent messages. Rust draws a 16 px overlay icon (SetOverlayIcon); Windows shows it with no pop.",D10(),(e,art)=>{const b=$('.tbg',e);let n=0;const set=()=>{b.textContent=n>9?'9+':n;b.classList.toggle('on',n>0)};addBtn(art,'+1',()=>{n++;set()});addBtn(art,'Clear',()=>{n=0;set()});n=3;set()},{});
+v('C','Paused, error and busy states','REAL','progress-bar (indeterminate)','Explorer copying files',"Windows colours the bar itself: green normal, yellow paused, red error, and a moving piece when the length is unknown.",D10(),(e,art)=>{const p=$('.tpb',e),s=$('s',p);p.classList.add('on');s.style.width='62%';const st={Normal:'#3ccf6b',Paused:'#f2c94c',Error:'#ff5f57',Busy:'#3ccf6b'};Object.keys(st).forEach(k=>addBtn(art,k,()=>{p.style.setProperty('--pc',st[k]);p.classList.toggle('ind',k==='Busy');s.style.width=k==='Busy'?'':'62%'}))});
+v('D','Ask for attention','REAL','ping-notification-dot','Teams when a call comes in',"When a download ends while Flare is behind, the button flashes three times and stays lit until you come back (FlashWindowEx). Windows picks the colour. Click the icon to clear.",D10(),e=>{const i=$('.ti.app',e);i.addEventListener('click',()=>i.classList.remove('att','fl'));return async()=>{i.classList.remove('fl','att');void i.offsetWidth;i.classList.add('fl');await sleep(RM?20:1400);i.classList.remove('fl');i.classList.add('att')}},{btn:'Download ends'});
+v('E','Buttons under the preview','REAL','own idea (thumbnail toolbar)','Media players in the taskbar preview',"Hover the icon: Windows shows the preview, and under it up to 7 buttons we choose (ThumbBarAddButtons): Back, New tab, Downloads.",D10(`<div class="tpv"><div class="tpc"><div class="tpt">${ic('flame','sm')}<span>Flare docs - Flare Browser</span></div><div class="tpi">${W({n:4,lite:true})}</div><div class="tpbt"><b>${ic('back')}</b><b>${ic('plus')}</b><b>${ic('dl')}</b></div></div></div>`),e=>{const i=$('.ti.app',e),p=$('.tpv',e);let t;const on=()=>{clearTimeout(t);p.classList.add('on')},off=()=>{t=setTimeout(()=>{if(!p.matches(':hover'))p.classList.remove('on')},200)};i.addEventListener('mouseenter',on);i.addEventListener('mouseleave',off);p.addEventListener('mouseleave',off);p.addEventListener('mouseenter',on);return()=>p.classList.toggle('on')},{btn:'Show preview'});
+v('F','Each tab as its own preview','RUST','own idea','Old Edge and IE tab previews',"Hover shows one card per open tab, and a click picks that tab. Rust hands Windows a picture per tab (DwmSetIconicThumbnail). Many tabs make a wide strip.",D10(`<div class="tpv">${[0,1,4].map(i=>`<div class="tpc" style="--c:${COL[i]};width:110px"><div class="tpt"><span>${TT[i]}</span></div><div class="tpm"><i></i><i style="width:50%"></i><i></i></div></div>`).join('')}</div>`),e=>{const i=$('.ti.app',e),p=$('.tpv',e);let t;const on=()=>{clearTimeout(t);p.classList.add('on')},off=()=>{t=setTimeout(()=>{if(!p.matches(':hover'))p.classList.remove('on')},200)};i.addEventListener('mouseenter',on);i.addEventListener('mouseleave',off);p.addEventListener('mouseleave',off);p.addEventListener('mouseenter',on);return()=>p.classList.toggle('on')},{btn:'Show previews'});
+
+/* ================= 15.11 ================= */
+sec(11,'Jump list, tray and toasts','Jump list / tray','The browser outside its window: right-click menus, the tray and Windows notifications.');
+const JL=`<div class="jlc"><div class="jl"><h5>Pinned</h5><div><em style="--c:#6aa8ff"></em>Flare docs</div><div><em style="--c:#3ecf8e"></em>GitHub</div><h5>Recently closed</h5><div><em style="--c:#fe8f34"></em>Inbox (3)</div><div><em style="--c:#b48cff"></em>Maps</div><h5>Tasks</h5><div>${ic('nwin','sm')}New window</div><div>${ic('lock','sm')}New private window</div><div>${ic('dl','sm')}Downloads</div><hr><div>${ic('flame','sm')}Flare Browser</div><div>${ic('close','sm')}Close window</div></div></div>`;
+v('A','Jump list','REAL','windows-start-menu (165 ms rise)','Right-clicking Edge in the taskbar',"Windows draws it in its own style (ICustomDestinationList); we fill the lists: pinned sites, recently closed, tasks. Click or right-click the icon.",`<div class="dk">${TBG()}${JL}</div>`,e=>{const i=$('.ti.app',e),j=$('.jl',e);const t=()=>{const on=!j.classList.contains('on');j.classList.toggle('on',on);if(on)A(j,[{transform:'translateY(110%)'},{transform:'none'}],165)};i.addEventListener('click',t);i.addEventListener('contextmenu',ev=>{ev.preventDefault();t()});return t},{btn:'Open / close'});
+v('B','Tray icon with our own card','RUST','windows-taskbar-flyout, circular-progress-ring','OneDrive, Discord in the tray',"A tray flame with a download ring. A click opens our own card (a Slint window) with downloads, quick message and keep-running. Shell_NotifyIcon plus our popup.",`<div class="dk">${TBG(`<span class="tray"><i>${ic('up','sm')}</i><i class="tfl">${ic('flame','sm')}<svg class="rg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9"/></svg></i><i>${ic('wifi','sm')}</i><i>${ic('vol','sm')}</i></span>`)}<div class="tcard"><h4>${ic('flame')}Flare Browser</h4><div class="row"><span>2 downloads</span><span>64 %</span></div><div class="pbar"><i></i></div><div class="row"><span>Quick message</span><kbd>Ctrl+Space</kbd></div><div class="row"><span>New window</span><kbd>Ctrl+N</kbd></div><div class="row"><span>Keep running when closed</span><span class="sw"></span></div></div></div>`,e=>{const f=$('.tfl',e),c=$('.tcard',e);const t=()=>{const on=!c.classList.contains('on');c.classList.toggle('on',on);if(on)A(c,[{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],150)};f.addEventListener('click',t);return t},{btn:'Open / close'});
+v('C','A Windows toast after close','REAL','toast, notification-swipe-dismiss-snap-back','OneDrive still syncing',"When you close with a download running, Windows shows our toast: still running, with Open and Quit now. Windows draws and animates it; we pick the words.",`<div class="dk">${TBG()}<div class="toast"><div class="ap">${ic('flame','sm')}Flare Browser</div><b>Still running in the background</b><p>1 download is finishing. Flare quits when it is done.</p><div class="bt"><span>Open</span><span>Quit now</span></div></div></div>`,e=>{const t=$('.toast',e);return async()=>{clr(t);await A(t,[{transform:'translateX(120%)'},{transform:'none'}],267,'cubic-bezier(.1,.9,.2,1)').finished;await sleep(3200);A(t,[{transform:'none',opacity:1},{transform:'translateX(20%)',opacity:0}],167,FX)}},{btn:'Close with a download',auto:1});
+
+/* ================= 15.12 ================= */
+sec(12,'More than one window','Multi-window','New windows, tabs torn out into windows, and tabs moved between windows.');
+v('A','A new window cascades','REAL','own idea','Explorer Ctrl+N',"Each new window opens 18 px right and 14 px down from the last; the old one goes quiet behind (15.3D). DWM animates the open.",'<div class="dk"></div>',e=>{const d=$('.dk',e);d.insertAdjacentHTML('beforeend',TBAR);let n=0;const add=()=>{const x=(d.clientWidth-210)/2-18+18*n,y=10+14*n;$$('.w',d).forEach(w=>w.classList.add('ina'));d.insertAdjacentHTML('beforeend',W({n:3,lite:true,c:'sm c12 quiet'}));const w=$$('.w',d).pop();place(w,x,y,210,130);d.appendChild($('.tbar',d));A(w,[{opacity:0,transform:'scale(.95)'},{opacity:1,transform:'none'}],200,'cubic-bezier(.1,.9,.2,1)');n++};add();return()=>{if(n>=3){$$('.w',d).forEach(w=>w.remove());n=0}add()}},{btn:'Ctrl+N'});
+function tearInit(e){const H=e.innerHTML;function setup(){const d=$('.dk',e),w=$('.w',d);let g=null;
+ const move=ev=>{if(!g)return;const px=ev.clientX-g.dr.left,py=ev.clientY-g.dr.top,out=Math.max(0,px-(w.offsetLeft+w.offsetWidth),w.offsetLeft-px,w.offsetTop-py,py-(w.offsetTop+w.offsetHeight)),k=Math.min(1,out/60);g.k=k;place(g.gh,px-g.ox,py-g.oy,64+86*k,19+77*k);g.gh.classList.toggle('big',k>.35)};
+ $$('.tab:not(.nt)',w).forEach(t=>t.addEventListener('pointerdown',ev=>{ev.preventDefault();const dr=d.getBoundingClientRect(),tr=t.getBoundingClientRect(),gh=document.createElement('div');gh.className='ghost';gh.innerHTML=`<div class="gt">${t.innerHTML}</div><div class="gw"><i></i><i style="width:60%"></i><i></i></div>`;gh.style.setProperty('--c',t.style.getPropertyValue('--c'));d.appendChild(gh);t.classList.add('ph');t.setPointerCapture(ev.pointerId);g={t,gh,dr,ox:ev.clientX-tr.left,oy:ev.clientY-tr.top,k:0};move(ev)}));
+ w.addEventListener('pointermove',move);
+ w.addEventListener('pointerup',async()=>{if(!g)return;const G=g;g=null;if(G.k>.6){const L=G.gh.offsetLeft,T=G.gh.offsetTop;G.gh.remove();const i=COL.indexOf(G.t.style.getPropertyValue('--c').trim());d.insertAdjacentHTML('beforeend',W({sb:tab(i<0?0:i,true)+NT,lite:true,c:'sm'}));const nw=$$('.w',d).pop();place(nw,Math.min(L,d.clientWidth-160),Math.min(T,d.clientHeight-130),150,100);A(nw,[{opacity:.7},{opacity:1}],150);d.appendChild($('.tbar',d));const was=G.t.classList.contains('on');G.t.remove();if(was){const f=$('.tab:not(.nt)',w);if(f)f.classList.add('on')}}else{const tr=G.t.getBoundingClientRect();await A(G.gh,[{left:G.gh.style.left,top:G.gh.style.top},{left:(tr.left-G.dr.left)+'px',top:(tr.top-G.dr.top)+'px'}],150).finished;G.gh.remove();G.t.classList.remove('ph')}})}
+ setup();return()=>{e.innerHTML=H;setup()}}
+v('B','Tear a tab out into a window','RUST','drag-preview, spring-shared-element','Chrome tab tear-off',"Drag a tab out of the window: the tab ghost grows into a little window as you leave the edge. Let go far enough out and it becomes a window there. The ghost is a layered window drawn in Rust.",DK(W({n:5,lite:true,c:'sm',s:'left:14px;width:200px'})),tearInit,{btn:'Reset'});
+function moveInit(e){const H=e.innerHTML;function setup(){const d=$('.dk',e),ws=$$('.w',d),w1=ws[0],w2=ws[1],sb2=$('.sb',w2),ins=document.createElement('i');ins.className='ins';sb2.appendChild(ins);let g=null,idx=-1;
+ const rows=()=>$$('.tab:not(.nt)',sb2);
+ const move=ev=>{if(!g)return;const px=ev.clientX-g.dr.left,py=ev.clientY-g.dr.top;place(g.gh,px-g.ox,py-g.oy,64,19);const r=sb2.getBoundingClientRect();if(ev.clientX>=r.left&&ev.clientX<=r.right&&ev.clientY>=r.top&&ev.clientY<=r.bottom){w2.classList.add('drop');const R=rows();idx=R.findIndex(x=>{const q=x.getBoundingClientRect();return ev.clientY<q.top+q.height/2});if(idx<0)idx=R.length;const ref=R[idx]||$('.tab.nt',sb2);ins.style.top=(ref.offsetTop-2)+'px';ins.style.display='block'}else{w2.classList.remove('drop');ins.style.display='none';idx=-1}};
+ $$('.tab:not(.nt)',w1).forEach(t=>t.addEventListener('pointerdown',ev=>{ev.preventDefault();const dr=d.getBoundingClientRect(),tr=t.getBoundingClientRect(),gh=document.createElement('div');gh.className='ghost';gh.innerHTML=`<div class="gt">${t.innerHTML}</div>`;gh.style.setProperty('--c',t.style.getPropertyValue('--c'));d.appendChild(gh);t.classList.add('ph');t.setPointerCapture(ev.pointerId);g={t,gh,dr,ox:ev.clientX-tr.left,oy:ev.clientY-tr.top};move(ev)}));
+ w1.addEventListener('pointermove',move);
+ w1.addEventListener('pointerup',async()=>{if(!g)return;const G=g;g=null;ins.style.display='none';w2.classList.remove('drop');if(idx>-1){G.gh.remove();G.t.classList.remove('ph');const R=rows(),ref=R[idx]||$('.tab.nt',sb2);const was=G.t.classList.contains('on');rows().forEach(x=>x.classList.remove('on'));sb2.insertBefore(G.t,ref);G.t.classList.add('on');A(G.t,[{background:'color-mix(in srgb,var(--a) 35%,transparent)'},{background:'var(--hv2)'}],400,'ease-out',{fill:'none'});if(was){const f=$('.tab:not(.nt)',w1);if(f)f.classList.add('on')}}else{const tr=G.t.getBoundingClientRect();await A(G.gh,[{left:G.gh.style.left,top:G.gh.style.top},{left:(tr.left-G.dr.left)+'px',top:(tr.top-G.dr.top)+'px'}],150).finished;G.gh.remove();G.t.classList.remove('ph')}idx=-1})}
+ setup();return()=>{e.innerHTML=H;setup()}}
+v('C','Move a tab between windows','RUST','drag-indicator, drag-autoscroll','Chrome or Edge dragging tabs across',"Drag a tab from the left window to the right one: its sidebar lights up and an orange line shows the drop slot. Needs a shared drag between two windows in Rust.",DK(W({n:4,lite:true,c:'sm dw',s:'left:10px'})+W({n:3,lite:true,c:'sm dw',s:'left:auto;right:10px',on:0})),moveInit,{btn:'Reset'});
+
+/* ================= 15.13 ================= */
+sec(13,'Compact and narrow','Compact','What the window does when it gets small, as the app already does (PR 20). Drag the width.');
+const fitW=(w,px)=>{w.style.width=px+'px';w.classList.toggle('nf',px<310);w.classList.toggle('nr',px<275);w.classList.toggle('rail',px<240);w.classList.toggle('tin',px<215)};
+v('A','The window folds as it narrows','REAL','own idea (LayoutFacts)','Phone-width Edge, Windows Settings',"Under set widths: Forward goes, then Reload, the sidebar becomes a rail, then the tools fold into a more button.",W({s:'width:330px;height:190px'}),(e,art)=>{const w=$('.w',e),lab=addEl(art,'<label class="rng"><span>1320 px</span><input type="range" min="170" max="330" value="330" aria-label="Window width"></label>'),inp=$('input',lab),sp=$('span',lab);const set=x=>{fitW(w,x);sp.textContent=x*4+' px'};inp.addEventListener('input',()=>set(+inp.value));return()=>tween(2400,k=>{const x=Math.round(330-160*Math.sin(Math.PI*k));inp.value=x;set(x)},x=>x)},{btn:'Sweep'});
+v('B','Tools in a more menu','REAL','dropdown-menu, popover','Edge overflow menu',"On a narrow window, the tools hide behind one button. Its menu is a popup window like the others and opens in 150 ms.",W({c:'tin nf',s:'width:240px;height:190px',x:`<div class="ovm"><div>${ic('shield','sm')}Shield<small>1,204</small></div><div>${ic('ext','sm')}Extensions<small>3</small></div><div>${ic('dl','sm')}Downloads<small>2</small></div><div>${ic('term','sm')}Terminal<small>Ctrl+\`</small></div></div>`}),e=>{const b=$('.ov',e),m=$('.ovm',e);const t=()=>{const on=!m.classList.contains('on');m.classList.toggle('on',on);if(on)A(m,[{opacity:0,transform:'translateY(-4px)'},{opacity:1,transform:'none'}],150)};b.addEventListener('click',t);return t},{btn:'Open / close'});
+v('C','The sidebar as a drawer','STILL','drawer, backdrop','Material apps on a phone',"At the smallest size there is no sidebar; a button slides it in over the page. The page is a frozen picture while the drawer is open, because nothing can draw over a live page.",W({side:false,s:'width:240px;height:190px',tr:`<span class="ib sdt">${ic('side')}</span>${AD()}${ctl('flat')}`,x:`<div class="scr"><span>frozen picture</span></div><div class="drw">${tabs(5,1)}</div>`}),e=>{const b=$('.sdt',e),dr=$('.drw',e),s=$('.scr',e);const t=()=>{const on=!dr.classList.contains('on');dr.classList.toggle('on',on);s.classList.toggle('on',on)};b.addEventListener('click',t);s.addEventListener('click',t);return t},{btn:'Open / close'});
+
+/* ================= 15.14 ================= */
+sec(14,'One switch for the whole mood','Mood','A proof that one set of tokens can change the whole feel live. Every number shown is what the app would use.');
+const MOODS={
+ Calm:{ms:150,e:'cubic-bezier(0,0,0,1)',en:'Fluent decelerate',r:8,rh:20,real:26,sw:88,side:236,blur:0,b:'REAL',c:'',d:'Today, refined: soft steps, one curve, no surprises.'},
+ Playful:{ms:150,e:'cubic-bezier(.34,1.56,.64,1)',en:'spring, 8 % overshoot',r:14,rh:23,real:30,sw:96,side:260,blur:0,b:'RUST',c:'',d:'Round and bouncy. The overshoot is a spring, stepped in Rust.'},
+ Pro:{ms:83,e:'cubic-bezier(.2,0,0,1)',en:'short standard',r:4,rh:17,real:22,sw:76,side:204,blur:0,b:'REAL',c:'pro',d:'Dense and fast: more tabs on screen, motion you barely notice.'},
+ Glass:{ms:150,e:'cubic-bezier(0,0,0,1)',en:'Fluent decelerate',r:12,rh:21,real:28,sw:92,side:248,blur:20,b:'MICA',c:'glass',d:'Mica ground and acrylic popups. Popups are separate windows, so DWM blurs behind them.'}};
+v('A','Calm, Playful, Pro, Glass','REAL','segmented-control, sliding-tab-indicator, theme-toggle-reveal','Changing a phone theme',"Pick a mood, then Play a moment: the tab highlight slides and a menu opens with that mood's timing. The badge in the panel says what each mood needs.",`<div class="dk">${W({n:7,c:'mood',x:`<div class="mm"><div>New tab</div><div>New window</div><div>Bookmarks</div><div>History</div><div>Settings</div></div>`})}<div class="mrd"></div></div>`,(e,art)=>{const w=$('.w',e),sb=$('.sb',w),rd=$('.mrd',e),mm=$('.mm',w);sb.insertAdjacentHTML('afterbegin','<i class="sel"></i>');const sel=$('.sel',sb);let M=MOODS.Calm,bs=[];
+ const pos=()=>{const t=$('.tab.on',sb);if(t){sel.style.top=t.offsetTop+'px';sel.style.height=t.offsetHeight+'px'}};
+ const set=k=>{M=MOODS[k];w.classList.remove('pro','glass');if(M.c)w.classList.add(M.c);const st=w.style;st.setProperty('--mr',M.r+'px');st.setProperty('--md',(RM?1:M.ms)+'ms');st.setProperty('--me',M.e);st.setProperty('--rh',M.rh+'px');st.setProperty('--sw',M.sw+'px');st.setProperty('--blur',M.blur+'px');
+  rd.innerHTML=`<h4>${k} <span class="bdg ${M.b}">${M.b}</span></h4><p>${M.d}</p><table><tr><td>Motion</td><td>${M.ms} ms</td></tr><tr><td>Curve</td><td>${M.en}</td></tr><tr><td>Corner radius</td><td>${M.r} px</td></tr><tr><td>Tab row height</td><td>${M.real} px</td></tr><tr><td>Sidebar width</td><td>${M.side} px</td></tr><tr><td>Blur</td><td>${M.blur?M.blur+' px, popups only':'none'}</td></tr></table>`;
+  bs.forEach(b=>b.classList.toggle('on',b.textContent===k));pos();setTimeout(pos,M.ms+40)};
+ w.addEventListener('tabpick',()=>pos());
+ bs=Object.keys(MOODS).map(k=>addBtn(art,k,()=>set(k)));set('Calm');
+ return async()=>{const t=$$('.tab:not(.nt)',sb),i=t.findIndex(x=>x.classList.contains('on'));t[(i+2)%t.length].click();await sleep(M.ms+120);mm.classList.add('on');A(mm,[{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'none'}],M.ms,M.e);await sleep(1300);await A(mm,[{opacity:1},{opacity:0}],Math.round(M.ms*.8),FX).finished;mm.classList.remove('on')}},{wide:1,btn:'Play a moment'});
+
+/* ================= render ================= */
+const navBox=$('.nav div'),mainEl=$('main');
+SEC.forEach(s=>{navBox.insertAdjacentHTML('beforeend',`<a href="#s${s.n}">15.${s.n} ${s.short}</a>`);
+ const se=document.createElement('section');se.className='sec';se.id='s'+s.n;se.innerHTML=`<div class="sh"><h2><b>15.${s.n}</b> ${s.t}</h2><p>${s.why}</p><span class="sctl"></span></div><div class="grid"></div>`;mainEl.appendChild(se);const grid=$('.grid',se);
+ s.v.forEach(x=>{const art=document.createElement('article');art.className='v'+(x.wide?' wide':'');art.id=`v15-${s.n}${x.l}`;
+  art.innerHTML=`<div class="vh"><span class="num">15.${s.n}${x.l}</span><span class="nm">${x.name}</span></div><div class="meta"><span class="bdg ${x.b}">${x.b}</span>${x.ok?'<span class="bdg ok">NEEDS OK: &gt;150 ms</span>':''}<span class="lx">${x.lex}</span></div><div class="sc">${x.h}</div><p class="hon">${x.note}</p><div class="vf"><span class="fl">Feels like: ${x.feel}</span><button class="btn rp">${x.btn||'Replay'}</button></div>`;
+  grid.appendChild(art);const sc=$('.sc',art),rp=$('.rp',art);
+  try{const p=x.init?x.init(sc,art):null;if(typeof p==='function'){rp.addEventListener('click',()=>{try{p()}catch(er){console.error(er)}});if(x.auto){const io=new IntersectionObserver(en=>{if(en[0].isIntersecting){io.disconnect();setTimeout(()=>{try{p()}catch(er){console.error(er)}},250)}},{threshold:.6});io.observe(sc)}}else rp.remove()}
+  catch(er){console.error('15.'+s.n+x.l,er);sc.insertAdjacentHTML('beforeend','<div class="err">This scene failed to start.</div>');rp.remove()}});
+ if(s.ctrl){try{s.ctrl(se)}catch(er){console.error(er)}}});
+document.addEventListener('click',ev=>{const t=ev.target.closest('.w .tab');if(t&&!t.classList.contains('nt')&&!t.closest('.drw')){const sb=t.parentElement;$$('.tab.on',sb).forEach(x=>x.classList.remove('on'));t.classList.add('on');t.dispatchEvent(new CustomEvent('tabpick',{bubbles:true,detail:t.style.getPropertyValue('--c').trim()}))}
+ const m=ev.target.closest('.wc .mx');if(m&&!m.closest('.own')){m.classList.toggle('r');m.innerHTML=ic(m.classList.contains('r')?'rest':'max')}});
+$('#theme').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;$$('#theme button').forEach(x=>x.classList.toggle('on',x===b));document.body.classList.toggle('light',b.dataset.t==='light')});
+</script>
+</body>
+</html>

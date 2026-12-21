@@ -1,0 +1,295 @@
+<section class="frag" id="frag-newtab" data-title="New tab and backgrounds">
+<style>
+#frag-newtab{--nt-g:#171717;--nt-sd:#131313;--nt-pp:#1f1f1e;--nt-tx:#dedacf;--nt-ts:#c2bfb5;--nt-dm:#929089;--nt-hv:#ffffff0f;--nt-hh:#ffffff1c;--nt-ln:#ffffff12;--nt-ln2:#ffffff1a;--nt-fd:#ffffff0a;--nt-ac:#fe8f34;--nt-acs:rgba(254,143,52,.16)}
+#frag-newtab .nt-sc{position:relative;overflow:hidden;border-radius:9px;background:var(--nt-g);border:1px solid var(--nt-ln);color:var(--nt-tx);user-select:none;width:280px;height:160px;font-size:12px}
+#frag-newtab .nt-sc>canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#frag-newtab .nt-ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;pointer-events:none;padding:10px}
+#frag-newtab .nt-pe,#frag-newtab .nt-ov input,#frag-newtab .nt-ov button{pointer-events:auto}
+#frag-newtab .nt-ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+#frag-newtab .nt-fv{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:var(--c);color:#fff;font:700 11px/1 "Segoe UI";font-style:normal;flex:none}
+#frag-newtab .nt-sf{display:flex;align-items:center;gap:6px;width:86%;height:28px;padding:0 8px;border-radius:7px;background:var(--nt-pp);border:1px solid var(--nt-ln2);color:var(--nt-dm);font-size:11px;transition:border-color .15s}
+#frag-newtab .nt-sf input{flex:1;min-width:0;border:0;background:transparent;outline:0;color:var(--nt-tx);font:inherit}
+#frag-newtab .nt-sf:focus-within{border-color:var(--nt-ac)}
+#frag-newtab .nt-tg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;width:94%}
+#frag-newtab .nt-tl{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 2px 5px;border-radius:9px;background:var(--nt-fd);border:1px solid transparent;color:var(--nt-ts);font-size:10px;cursor:pointer;transition:transform .15s cubic-bezier(0,0,0,1),background-color .15s,border-color .15s;white-space:nowrap;overflow:hidden}
+#frag-newtab .nt-tl>span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#frag-newtab .nt-tl:hover{transform:translateY(-3px);background-color:var(--nt-hv);border-color:var(--nt-ln2);color:var(--nt-tx)}
+#frag-newtab .nt-s1 .nt-fv{width:28px;height:28px;border-radius:50%;font-size:13px}
+#frag-newtab .nt-s2 .nt-tl{background:color-mix(in srgb,var(--c) 12%,transparent);gap:1px;padding:5px 2px 4px}
+#frag-newtab .nt-s2 .nt-tl b{font:600 22px/1 "Segoe UI";color:var(--c);transition:transform .15s}
+#frag-newtab .nt-s2 .nt-tl em{font-style:normal;font-size:8.5px;color:var(--nt-dm);height:0;opacity:0;transition:opacity .15s}
+#frag-newtab .nt-s2 .nt-tl:hover b{transform:translateY(-2px)}
+#frag-newtab .nt-s2 .nt-tl:hover em{height:auto;opacity:1}
+#frag-newtab .nt-s3 .nt-tl::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;background:radial-gradient(70px circle at var(--mx,-99px) var(--my,-99px),var(--nt-ac),transparent 70%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+#frag-newtab .nt-s3 .nt-tl::after{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(90px circle at var(--mx,-99px) var(--my,-99px),var(--nt-acs),transparent 70%);pointer-events:none}
+#frag-newtab .nt-dock{display:flex;align-items:flex-end;gap:5px;height:66px;padding:0 10px 7px;border-radius:12px;background:var(--nt-fd);border:1px solid var(--nt-ln2)}
+#frag-newtab .nt-dock span{display:grid;place-items:center;width:32px;height:32px}
+#frag-newtab .nt-dock .nt-fv{width:24px;height:24px}
+#frag-newtab .nt-hint{font-size:10.5px;color:var(--nt-dm)}
+#frag-newtab .nt-ed{font-size:11px;color:var(--nt-ts);max-width:230px;text-align:center}
+#frag-newtab .nt-btn{border:1px solid var(--nt-ln2);background:var(--nt-hv);border-radius:6px;padding:2px 9px;font-size:11px;cursor:pointer;color:var(--nt-tx);font-family:inherit}
+#frag-newtab .nt-btn:hover{background:var(--nt-hh)}
+#frag-newtab .nt-rp{position:absolute;right:6px;top:6px;z-index:5;pointer-events:auto}
+#frag-newtab .nt-desk{position:absolute;inset:0;display:grid;place-items:center;background:linear-gradient(140deg,#2b3a55,#6b4a5e 55%,#c9845a)}
+#frag-newtab .nt-mw{position:relative;width:88%;height:82%;display:flex;border-radius:6px;overflow:hidden;background:var(--nt-g);outline:1px solid var(--nt-ln2)}
+#frag-newtab .nt-mws{width:28%;background:var(--nt-sd);padding:20px 5px 5px;display:flex;flex-direction:column;gap:3px}
+#frag-newtab .nt-mwr{display:flex;align-items:center;gap:4px;height:14px;padding:0 4px;border-radius:3px}
+#frag-newtab .nt-mwr.on{background:var(--nt-hh)}
+#frag-newtab .nt-mwr i{width:7px;height:7px;border-radius:2px;flex:none}
+#frag-newtab .nt-mwr b{height:3px;border-radius:2px;background:var(--nt-dm);opacity:.5}
+#frag-newtab .nt-mwm{flex:1;display:flex;flex-direction:column;min-width:0}
+#frag-newtab .nt-mwt{height:20px;display:flex;align-items:center;gap:4px;padding:0 5px}
+#frag-newtab .nt-mwt i{width:7px;height:7px;border-radius:2px;background:var(--nt-hh)}
+#frag-newtab .nt-mwa{flex:1;height:11px;border-radius:3px;background:var(--nt-fd);border:1px solid var(--nt-ln)}
+#frag-newtab .nt-mwp{position:relative;flex:1;margin:0 5px 5px 0;border-radius:4px;background:var(--nt-pp);border:1px solid var(--nt-ln);overflow:hidden}
+#frag-newtab .nt-art{padding:8px 10px;display:flex;flex-direction:column;gap:4px}
+#frag-newtab .nt-art b{display:block;height:7px;width:62%;background:var(--nt-tx);opacity:.7;border-radius:3px}
+#frag-newtab .nt-art i{display:block;height:4px;background:var(--nt-dm);opacity:.4;border-radius:2px}
+#frag-newtab .nt-art u{display:block;height:20px;border-radius:3px;background:linear-gradient(120deg,#e8722a66,#7b8bff55)}
+#frag-newtab .nt-chip{position:absolute;right:6px;bottom:6px;font-size:9.5px;padding:2px 7px;border-radius:9px;background:var(--nt-pp);border:1px solid var(--nt-ln2);color:var(--nt-ts)}
+#frag-newtab .nt-mws,#frag-newtab .nt-mwm,#frag-newtab .nt-splo{transition:opacity .15s}
+#frag-newtab .nt-sa .nt-mws,#frag-newtab .nt-sa .nt-mwm{opacity:0}
+#frag-newtab .nt-sa.s2 .nt-mws,#frag-newtab .nt-sa.s2 .nt-mwm{opacity:1}
+#frag-newtab .nt-splo{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);opacity:0;z-index:2}
+#frag-newtab .s1 .nt-splo{opacity:1}
+#frag-newtab .s2 .nt-splo{opacity:0}
+#frag-newtab .nt-sc2 .nt-mwr,#frag-newtab .nt-sc2 .nt-mwt,#frag-newtab .nt-sc2 .nt-mwp{opacity:0;transform:translateX(-6px);transition:opacity .15s,transform .15s cubic-bezier(0,0,0,1)}
+#frag-newtab .nt-sc2 .nt-mwr:nth-child(2){transition-delay:30ms}
+#frag-newtab .nt-sc2 .nt-mwr:nth-child(3){transition-delay:60ms}
+#frag-newtab .nt-sc2 .nt-mwr:nth-child(4){transition-delay:90ms}
+#frag-newtab .nt-sc2.s1 .nt-mwr,#frag-newtab .nt-sc2.s2 .nt-mwt,#frag-newtab .nt-sc2.s3 .nt-mwp{opacity:1;transform:none}
+#frag-newtab .nt-sf2 .nt-mwp .nt-art{transition:opacity .15s,filter .15s;opacity:.35;filter:grayscale(1)}
+#frag-newtab .nt-sf2.s2 .nt-mwp .nt-art{opacity:1;filter:none}
+#frag-newtab .nt-sf2 .nt-chip{transition:opacity .15s}
+#frag-newtab .nt-sf2.s2 .nt-chip{opacity:0}
+#frag-newtab .nt-lp{position:absolute;inset:0;display:flex;flex-direction:column}
+#frag-newtab .nt-lpb{position:relative;height:26px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px;font-size:10.5px;color:var(--nt-dm);border-bottom:1px solid var(--nt-ln)}
+#frag-newtab .nt-prog{position:absolute;left:0;bottom:-1px;height:2px;width:0;background:var(--nt-ac);opacity:0}
+#frag-newtab .nt-loading .nt-prog{width:80%;opacity:1;transition:width 1.5s cubic-bezier(.1,.6,.3,1)}
+#frag-newtab .nt-done .nt-prog{width:100%;opacity:0;transition:width .15s,opacity .3s .15s}
+#frag-newtab .nt-lpa{position:relative;flex:1;background:var(--nt-g)}
+#frag-newtab .nt-ph,#frag-newtab .nt-pg{position:absolute;inset:0}
+#frag-newtab .nt-pg{opacity:0;background:var(--nt-pp)}
+#frag-newtab .nt-done .nt-pg{opacity:1;transition:opacity .15s}
+#frag-newtab .nt-done .nt-ph{opacity:0;transition:opacity .15s}
+#frag-newtab .nt-skel{padding:12px;display:flex;flex-direction:column;gap:7px}
+#frag-newtab .nt-skel b,#frag-newtab .nt-skel i{display:block;border-radius:4px;height:7px;background:linear-gradient(100deg,var(--nt-fd) 38%,var(--nt-hh) 50%,var(--nt-fd) 62%) 0 0/400px 100% var(--nt-fd);animation:nt-skl 1.8s linear infinite}
+#frag-newtab .nt-skel b{height:12px;width:60%}
+@keyframes nt-skl{from{background-position:-200px 0}to{background-position:200px 0}}
+#frag-newtab .nt-wm{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--nt-dm);font-size:11px}
+#frag-newtab .nt-wm .nt-fv{width:70px;height:70px;border-radius:18px;font-size:36px;opacity:.09}
+#frag-newtab .nt-tone{position:absolute;inset:0;background:color-mix(in srgb,#e8722a 14%,var(--nt-g))}
+#frag-newtab .nt-tc{display:flex;flex-direction:column;gap:3px;padding:10px 14px;border-radius:12px;background:var(--nt-pp);border:1px solid var(--nt-ln2);min-width:190px}
+#frag-newtab .nt-tc>b{font:300 30px/1 "Segoe UI"}
+#frag-newtab .nt-tc>span{font-size:11px;color:var(--nt-ts)}
+#frag-newtab .nt-tc em{font-style:normal;color:var(--nt-ac);font-size:11px}
+#frag-newtab .nt-ring{width:92px;height:92px;transform:rotate(-90deg)}
+#frag-newtab .nt-ring circle{fill:none;stroke:var(--nt-hh);stroke-width:7}
+#frag-newtab .nt-ring .rf{stroke:var(--nt-ac);stroke-linecap:round;stroke-dasharray:100}
+#frag-newtab .nt-rl{position:absolute;display:flex;flex-direction:column;align-items:center;font-size:10px;color:var(--nt-dm)}
+#frag-newtab .nt-rl b{font-size:17px;font-weight:400;color:var(--nt-tx)}
+#frag-newtab .nt-roll{display:flex;align-items:center;font:300 36px/1 "Segoe UI";font-variant-numeric:tabular-nums}
+#frag-newtab .nt-roll span{display:block;height:1.2em;overflow:hidden}
+#frag-newtab .nt-roll i{display:block;height:1.2em;line-height:1.2em;font-style:normal;transform:translateY(calc(var(--d,0) * -1.2em));transition:transform .15s cubic-bezier(0,0,0,1)}
+#frag-newtab .nt-roll em{font-style:normal;opacity:.5;padding:0 2px}
+#frag-newtab .nt-qc{font:300 30px/1 "Segoe UI";color:#fff;text-shadow:0 1px 8px rgba(0,0,0,.35)}
+#frag-newtab .nt-tag{position:absolute;left:6px;top:6px;font-size:9.5px;padding:2px 6px;border-radius:4px;background:rgba(0,0,0,.5);color:#eee;pointer-events:none;z-index:3}
+@media (prefers-reduced-motion:reduce){#frag-newtab *,#frag-newtab *::before,#frag-newtab *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+</style>
+<h2>New tab and backgrounds</h2>
+<p class="lede">The new tab's background, tiles and Today card, plus how the window opens and how a page starts to paint.</p>
+
+
+
+
+
+<div class="dec" data-decision="newtab.3" data-title="Tile style for your sites">
+  <p class="why">Same grid, four looks.</p>
+  <div class="opts">
+    <div class="opt" data-option="10.3E"><div class="demo"><div class="nt-sc" data-nt="tiles" data-cls="nt-s1"></div></div>
+      <div class="meta"><b>10.3E</b> Favicon on a card <span class="badge">REAL</span> <i>feels like Chrome's shortcuts, cleaner. Hover lifts 3 px.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.3F"><div class="demo"><div class="nt-sc" data-nt="tiles" data-cls="nt-s2"></div></div>
+      <div class="meta"><b>10.3F</b> Big letter <span class="badge">REAL</span> <i>feels like Windows Phone tiles. No favicon needed; hover shows the address.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.3G"><div class="demo"><div class="nt-sc" data-nt="tiles" data-cls="nt-s3"></div></div>
+      <div class="meta"><b>10.3G</b> Glass card, edge lights at the pointer <span class="badge">RUST</span> <i>feels like Linear's website cards. Unproven in Slint.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.3H"><div class="demo"><div class="nt-sc" data-nt="dock"></div></div>
+      <div class="meta"><b>10.3H</b> A dock that grows <span class="badge">REAL</span> <i>feels like the macOS Dock. Move along the row.</i> <button class="pick" type="button">Pick</button></div></div>
+  </div>
+</div>
+
+<div class="dec" data-decision="newtab.5" data-title="The window as it opens">
+  <p class="why">The first second after a double-click. Click a demo to replay it.</p>
+  <div class="opts">
+    <div class="opt" data-option="10.5A"><div class="demo"><div class="nt-sc" data-nt="splash" data-k="a"></div></div>
+      <div class="meta"><b>10.5A</b> Logo, then the window <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Windows 11 Settings opening. About 530 ms end to end.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.5C"><div class="demo"><div class="nt-sc" data-nt="splash" data-k="c"></div></div>
+      <div class="meta"><b>10.5C</b> Build in, piece by piece <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like a stage when the lights come up. About 300 ms.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.5F"><div class="demo"><div class="nt-sc" data-nt="splash" data-k="f"></div></div>
+      <div class="meta"><b>10.5F</b> Last session, at once <span class="badge">STILL</span> <i>feels like a phone app switcher. A saved picture shows dimmed, the live page fades in.</i> <button class="pick" type="button">Pick</button></div></div>
+  </div>
+</div>
+
+<div class="dec" data-decision="newtab.6" data-title="What you see before a page paints">
+  <p class="why">Today the page area is white until the site paints. Click a demo to reload.</p>
+  <div class="opts">
+    <div class="opt" data-option="10.6A"><div class="demo"><div class="nt-sc" data-nt="load" data-k="a"></div></div>
+      <div class="meta"><b>10.6A</b> Blank, the right colour <span class="badge">REAL</span> <i>feels like nothing at all, which is the point. No white flash.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.6B"><div class="demo"><div class="nt-sc" data-nt="load" data-k="b"></div></div>
+      <div class="meta"><b>10.6B</b> Skeleton shimmer <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like YouTube loading. Grey bars with a sweeping band.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.6D"><div class="demo"><div class="nt-sc" data-nt="load" data-k="d"></div></div>
+      <div class="meta"><b>10.6D</b> Favicon watermark <span class="badge">REAL</span> <i>feels like a book cover before you open it.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.6E"><div class="demo"><div class="nt-sc" data-nt="load" data-k="e"></div></div>
+      <div class="meta"><b>10.6E</b> The site's own colour <span class="badge">REAL</span> <i>feels like walking into a room already lit. Uses the colour seen last time.</i> <button class="pick" type="button">Pick</button></div></div>
+  </div>
+</div>
+
+<div class="dec" data-decision="newtab.7" data-title="Today card style (if you keep the Today card)">
+  <p class="why">Time, date and one countdown, all local.</p>
+  <div class="opts">
+    <div class="opt" data-option="10.9A"><div class="demo"><div class="nt-sc" data-nt="today" data-k="a"></div></div>
+      <div class="meta"><b>10.9A</b> Compact card <span class="badge">REAL</span> <i>feels like a desk calendar.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.9B"><div class="demo"><div class="nt-sc" data-nt="today" data-k="b"></div></div>
+      <div class="meta"><b>10.9B</b> Ring countdown <span class="badge">REAL</span> <i>feels like Apple Watch rings. Fills as the work day passes.</i> <button class="pick" type="button">Pick</button></div></div>
+    <div class="opt" data-option="10.9C"><div class="demo"><div class="nt-sc" data-nt="today" data-k="c"></div></div>
+      <div class="meta"><b>10.9C</b> Rolling digits <span class="badge">REAL</span> <i>feels like an airport departure board.</i> <button class="pick" type="button">Pick</button></div></div>
+  </div>
+</div>
+
+<div class="inc"><h3>Included, untick what you do not want</h3>
+  <label><input type="checkbox" checked data-include="newtab.a"> Wallpaper picker in Settings: a grid of swatches with a live mini window <small>(from 10.7A)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.b"> All the other backgrounds (aurora, stars, waves, dot grid and more) offered in that picker <small>(from 10.2)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.c"> Take accent colours from your Windows wallpaper <small>(from 10.7C)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.d"> A different wallpaper for dawn, day, dusk and night <small>(from 10.7D)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.e"> Picture strength and Calm sliders <small>(from 10.7E)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.f"> Battery Saver forces the background to Static <small>(from 10.2)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.g"> Add a tile with the plus tile <small>(from 10.3A)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.h"> Drag tiles to reorder <small>(from 10.3B)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.i"> Edit mode: tiles wobble, a minus removes, Undo brings back <small>(from 10.3C)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.j"> Folder tiles (drop one tile on another) <small>(from 10.3D)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.k"> A Today card on the new tab <small>(from 10.9)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.l"> First-run welcome: look, import, ad blocking <small>(from 10.5D)</small></label>
+  <label><input type="checkbox" checked data-include="newtab.m"> Auto theme: light by day, dark around sunset <small>(from 10.10C)</small></label>
+</div>
+
+<script>(function(){ try {
+  var root = document.getElementById('frag-newtab'); if (!root) return;
+  var RM = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function q(s, r) { return (r || root).querySelector(s); }
+  function qa(s, r) { return [].slice.call((r || root).querySelectorAll(s)); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function cl(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function rgba(a, al) { return 'rgba(' + (a[0] | 0) + ',' + (a[1] | 0) + ',' + (a[2] | 0) + ',' + (al == null ? 1 : al) + ')'; }
+  function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  function mo(o, a, b, t) { o[0] = a[0] + (b[0] - a[0]) * t; o[1] = a[1] + (b[1] - a[1]) * t; o[2] = a[2] + (b[2] - a[2]) * t; }
+  function hsh(x, y) { var n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); }
+  function vn(x, y) { var xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), a = hsh(xi, yi), b = hsh(xi + 1, yi), c = hsh(xi, yi + 1), d = hsh(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
+  function fbm(x, y) { return vn(x, y) * .5 + vn(x * 2.03 + 5.2, y * 2.03 + 1.3) * .25 + vn(x * 4.1 + 9.7, y * 4.1 + 3.1) * .125; }
+  var P = { bg: [23, 23, 23], deep: [12, 12, 14], fg: [222, 218, 207], ac: [254, 143, 52] }, O = [0, 0, 0], O2 = [0, 0, 0];
+  var SITES = [['GitHub', '#6e7681', 'G', 'github.com'], ['YouTube', '#ff4e45', 'Y', 'youtube.com'], ['Gmail', '#ea4335', 'M', 'mail.google.com'], ['Wikipedia', '#8a8a8a', 'W', 'wikipedia.org'], ['Figma', '#a259ff', 'F', 'figma.com'], ['Reddit', '#ff5700', 'R', 'reddit.com'], ['Maps', '#34a853', 'M', 'maps.google.com'], ['Docs', '#4285f4', 'D', 'docs.google.com']];
+  var IC = { search: 'M7 12.5A5.5 5.5 0 1 0 7 1.5a5.5 5.5 0 0 0 0 11zM11 11l3.5 3.5', clock: 'M8 14.5A6.5 6.5 0 1 0 8 1.5a6.5 6.5 0 0 0 0 13zM8 4.5V8l2.5 1.5', reload: 'M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5' };
+  function ic(n, sz) { return '<svg class="nt-ic" viewBox="0 0 16 16"' + (sz ? ' style="width:' + sz + 'px;height:' + sz + 'px"' : '') + '><path d="' + IC[n] + '"/></svg>'; }
+  var LOGO = '<svg viewBox="0 0 16 16" style="width:30px;height:30px"><path fill="#fe8f34" d="M8 1.5c.5 2.5 3.5 3.8 3.5 7.2A3.5 3.5 0 0 1 8 14.5a3.5 3.5 0 0 1-3.5-3.6c0-1.6.9-2.6 1.6-3.3.1 1.2.7 1.9 1.4 2.1C7 7.3 7.4 4 8 1.5z"/></svg>';
+  function fv(s) { return '<i class="nt-fv" style="--c:' + s[1] + '">' + s[2] + '</i>'; }
+  function tile(s) { return '<span class="nt-tl" title="' + s[3] + '">' + fv(s) + '<span>' + s[0] + '</span></span>'; }
+  function sf() { return '<label class="nt-sf nt-pe">' + ic('search') + '<input placeholder="Search or type an address"></label>'; }
+  function add(p, html) { p.insertAdjacentHTML('beforeend', html); return p.lastElementChild; }
+
+  /* one rAF loop; only demos on screen tick */
+  var LOOPS = [];
+  var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (es) { es.forEach(function (e) { (e.target._ntl || []).forEach(function (o) { o.vis = e.isIntersecting; if (o.vis && o.onShow) o.onShow(); }); }); }) : null;
+  function loop(el, fn, onShow) { var o = { fn: fn, vis: !io, onShow: onShow }; (el._ntl = el._ntl || []).push(o); if (io) io.observe(el); LOOPS.push(o); return o; }
+  function tick(now) { for (var i = 0; i < LOOPS.length; i++) { var o = LOOPS[i]; if (o.vis && !o.off && o.fn) { try { o.fn(now); } catch (e) { o.off = 1; } } } requestAnimationFrame(tick); }
+  requestAnimationFrame(tick);
+
+  /* backgrounds: a low-res pixel field scaled up, like Rust pixels into a Slint Image */
+  var AUR = [[43, 255, 176], [61, 224, 255], [123, 139, 255], [192, 132, 252], [43, 211, 160]], MESHC = [[254, 143, 52], [123, 139, 255], [43, 211, 160], [192, 132, 252]];
+  var SKY = [[0, [8, 10, 26], [22, 20, 48]], [5, [20, 22, 50], [90, 60, 90]], [6.5, [90, 100, 170], [255, 160, 110]], [9, [110, 160, 225], [200, 225, 250]], [15, [100, 150, 220], [210, 225, 245]], [18, [70, 60, 130], [255, 130, 80]], [19.5, [30, 25, 70], [140, 70, 100]], [21, [10, 12, 32], [30, 24, 60]], [24, [8, 10, 26], [22, 20, 48]]];
+  function skyAt(hr) { hr = ((hr % 24) + 24) % 24; for (var i = 0; i < SKY.length - 1; i++) if (hr <= SKY[i + 1][0]) { var a = SKY[i], b = SKY[i + 1], f = (hr - a[0]) / (b[0] - a[0]); return [mix(a[1], b[1], f), mix(a[2], b[2], f)]; } return [SKY[0][1], SKY[0][2]]; }
+  function field(s, k, f) {
+    var w = Math.max(2, Math.ceil(s.w / k)), h = Math.max(2, Math.ceil(s.h / k));
+    if (!s.off || s.off.width !== w || s.off.height !== h) { s.off = document.createElement('canvas'); s.off.width = w; s.off.height = h; s.oc = s.off.getContext('2d'); s.img = s.oc.createImageData(w, h); }
+    var d = s.img.data, i = 0;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) { f(x / w, y / h, O); d[i] = O[0]; d[i + 1] = O[1]; d[i + 2] = O[2]; d[i + 3] = 255; i += 4; }
+    s.oc.putImageData(s.img, 0, 0); s.x.imageSmoothingEnabled = true; s.x.drawImage(s.off, 0, 0, s.w, s.h);
+  }
+  var BG = {
+    aurora: function (s, t) { var T = t * .00004, px = s.p.in ? s.p.x / s.w - .5 : 0; field(s, 5, function (u, v, o) { var n = fbm(u * 2.2 + T * 3, v * 1.6 - T), cy = .3 + .13 * Math.sin(u * 3.1 + T * 4 + n * 2) + px * .12 * (1 - u); var I = Math.exp(-Math.pow((v - cy) / (.09 + .09 * n), 2)) * (.6 + .4 * Math.sin(u * 14 + T * 9 + n * 6)); I = I < 0 ? 0 : I * (1 - v * .5); var ci = ((u * 1.3 + n * .7 + T * .5) % 1) * 4, i0 = ci | 0, f = ci - i0; mo(O2, AUR[i0 % 5], AUR[(i0 + 1) % 5], f); mo(o, P.deep, O2, I * .85); }); },
+    mesh: function (s, t) { var T = t * .00012, pt = [], ar = s.w / s.h; for (var i = 0; i < 4; i++) pt.push([.5 + .38 * Math.sin(T * (1 + i * .31) + i * 1.7), .5 + .36 * Math.cos(T * (.8 + i * .23) + i * 2.3)]); if (s.p.in) { pt[0][0] = s.p.x / s.w; pt[0][1] = s.p.y / s.h; } field(s, 6, function (u, v, o) { var sw = 0, r = 0, g = 0, b = 0; for (var i = 0; i < 4; i++) { var dx = (u - pt[i][0]) * ar, dy = v - pt[i][1], w = 1 / (dx * dx + dy * dy + .03); sw += w; r += w * MESHC[i][0]; g += w * MESHC[i][1]; b += w * MESHC[i][2]; } O2[0] = r / sw; O2[1] = g / sw; O2[2] = b / sw; mo(o, P.deep, O2, .55); }); },
+    spot: function (s, t) { var x = s.x, w = s.w, h = s.h, px = s.p.in ? s.p.x : w * .5 + Math.sin(t * .0005) * w * .25, py = s.p.in ? s.p.y : h * .45; x.fillStyle = 'rgb(9,9,10)'; x.fillRect(0, 0, w, h); var g = x.createRadialGradient(px, py, 0, px, py, 150); g.addColorStop(0, rgba(P.ac, .18)); g.addColorStop(1, rgba(P.ac, 0)); x.fillStyle = g; x.fillRect(0, 0, w, h); for (var Y = 8; Y < h; Y += 14) for (var X = 8; X < w; X += 14) { var dx = X - px, dy = Y - py, a = .05 + .55 * Math.exp(-(dx * dx + dy * dy) / 7000); x.fillStyle = rgba(P.fg, a); x.fillRect(X - .75, Y - .75, 1.5, 1.5); } },
+    sky: function (s) { var x = s.x, w = s.w, h = s.h, d = new Date(), hr = s.p.in ? s.p.x / w * 24 : d.getHours() + d.getMinutes() / 60; var c = skyAt(hr), g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, rgba(c[0])); g.addColorStop(1, rgba(c[1])); x.fillStyle = g; x.fillRect(0, 0, w, h); var day = hr >= 6 && hr <= 18, f = day ? (hr - 6) / 12 : ((hr + 6) % 24) / 12, X = w * (.08 + .84 * f), Y = h * .88 - Math.sin(f * Math.PI) * h * .62; x.fillStyle = day ? 'rgba(255,214,150,.95)' : 'rgba(235,235,255,.85)'; x.beginPath(); x.arc(X, Y, day ? 11 : 8, 0, 7); x.fill(); x.fillStyle = 'rgba(6,6,8,.7)'; x.fillRect(0, h * .9, w, h * .1); x.fillStyle = 'rgba(255,255,255,.85)'; x.font = '600 11px Segoe UI'; x.fillText(pad(Math.floor(hr)) + ':' + pad(Math.floor((hr % 1) * 60)), 8, h - 5); }
+  };
+  function bgMount(sc, name, mode) {
+    var c = document.createElement('canvas'); sc.insertBefore(c, sc.firstChild);
+    var s = { c: c, x: c.getContext('2d'), w: 0, h: 0, p: { x: -999, y: -999, in: false }, lt: 0, last: -1e9, dirty: 1, mode: RM && mode === 'live' ? 'slow' : mode };
+    if (RM && name === 'sky') s.mode = 'live';
+    function fit() { var r = sc.getBoundingClientRect(), dp = Math.min(1.5, window.devicePixelRatio || 1), w = Math.max(10, Math.round(r.width)), h = Math.max(10, Math.round(r.height)); if (w === s.w && h === s.h) return; s.w = w; s.h = h; c.width = Math.round(w * dp); c.height = Math.round(h * dp); s.x.setTransform(dp, 0, 0, dp, 0, 0); s.dirty = 1; }
+    fit(); if (window.ResizeObserver) new ResizeObserver(fit).observe(sc);
+    sc.addEventListener('pointermove', function (e) { var r = sc.getBoundingClientRect(); s.p.x = e.clientX - r.left; s.p.y = e.clientY - r.top; s.p.in = true; s.dirty = 1; });
+    sc.addEventListener('pointerleave', function () { s.p.in = false; s.dirty = 1; });
+    loop(sc, function (now) {
+      if (s.w < 11) { fit(); return; }
+      if (s.mode === 'live') { var dt = Math.min(50, now - (s.prev || now)); s.prev = now; s.lt += dt; if (!RM || s.dirty) BG[name](s, s.lt); s.dirty = 0; }
+      else if (s.mode === 'slow') { if (now - s.last > 3000 || s.dirty) { s.last = now; s.lt += 24000; BG[name](s, s.lt); s.dirty = 0; } }
+      else if (s.dirty) { BG[name](s, 8000); s.dirty = 0; }
+    });
+    return s;
+  }
+  function clockText() { var d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  var CLK = [];
+  setInterval(function () { var v = clockText(); CLK.forEach(function (e) { if (e.textContent !== v) e.textContent = v; }); }, 1000);
+
+  /* replay helper: runs when the demo comes into view, and on click */
+  function replayable(sc, run) {
+    var b = add(sc, '<button class="nt-btn nt-rp" type="button">Replay</button>');
+    b.addEventListener('click', function (e) { e.stopPropagation(); run(); });
+    sc.addEventListener('click', function (e) { if (!e.target.closest('button,input')) run(); });
+    var seen = false; loop(sc, null, function () { if (!seen) { seen = true; run(); } });
+    run();
+  }
+  function seq(sc, steps) { (sc._tm || []).forEach(clearTimeout); sc._tm = steps.map(function (s) { return setTimeout(s[1], RM ? 0 : s[0]); }); }
+
+  var ART = '<div class="nt-art"><b></b><i></i><i style="width:92%"></i><i style="width:85%"></i><u></u><i style="width:40%"></i></div>';
+  function mini(cls, page) { return '<div class="nt-mw ' + cls + '"><div class="nt-mws">' + [0, 1, 2, 3].map(function (i) { return '<div class="nt-mwr' + (i === 1 ? ' on' : '') + '"><i style="background:' + SITES[i][1] + '"></i><b style="width:' + (42 + i * 14) + '%"></b></div>'; }).join('') + '</div><div class="nt-mwm"><div class="nt-mwt"><i></i><i></i><span class="nt-mwa"></span></div><div class="nt-mwp">' + page + '</div></div></div>'; }
+
+  var INIT = {
+    bg: function (sc) {
+      bgMount(sc, sc.getAttribute('data-bg'), sc.getAttribute('data-mode'));
+      var e = add(sc, '<div class="nt-ov"><div class="nt-qc"></div>' + sf() + '</div>'); var c = q('.nt-qc', e); c.textContent = clockText(); CLK.push(c);
+      if (sc.getAttribute('data-bg') === 'sky') add(sc, '<span class="nt-tag">hover to scrub the day</span>');
+    },
+    tiles: function (sc) {
+      var cls = sc.getAttribute('data-cls'), html;
+      if (cls === 'nt-s2') html = SITES.map(function (s) { return '<span class="nt-tl" style="--c:' + s[1] + '"><b>' + s[2] + '</b><span>' + s[0] + '</span><em>' + s[3] + '</em></span>'; }).join('');
+      else html = SITES.map(tile).join('');
+      var g = add(sc, '<div class="nt-ov"><div class="nt-tg nt-pe ' + cls + '">' + html + '</div></div>').firstChild;
+      if (cls === 'nt-s3') sc.addEventListener('pointermove', function (e) { qa('.nt-tl', g).forEach(function (t) { var r = t.getBoundingClientRect(); t.style.setProperty('--mx', (e.clientX - r.left) + 'px'); t.style.setProperty('--my', (e.clientY - r.top) + 'px'); }); });
+    },
+    dock: function (sc) {
+      var d = add(sc, '<div class="nt-ov"><div class="nt-dock nt-pe">' + SITES.slice(0, 6).map(function (s) { return '<span title="' + s[0] + '">' + fv(s) + '</span>'; }).join('') + '</div><div class="nt-hint">move along the row</div></div>').firstChild, a = qa('span', d);
+      function set(mx) { a.forEach(function (e) { var r = e.getBoundingClientRect(), c = r.left + r.width / 2, k = mx == null ? 0 : Math.max(0, 1 - Math.abs(mx - c) / 70), s = 32 + 22 * k * k; e.style.width = e.style.height = s + 'px'; var f = e.firstChild; f.style.width = f.style.height = (s - 8) + 'px'; f.style.fontSize = (s * .38) + 'px'; }); }
+      d.addEventListener('pointermove', function (e) { set(e.clientX); }); d.addEventListener('pointerleave', function () { set(null); }); set(null);
+    },
+    splash: function (sc) {
+      var k = sc.getAttribute('data-k'), cls = { a: 'nt-sa', c: 'nt-sc2', f: 'nt-sf2' }[k], steps = { a: [[0, 's1'], [380, 's2']], c: [[0, 's1'], [200, 's2'], [320, 's3']], f: [[0, 's1'], [900, 's2']] }[k];
+      add(sc, '<div class="nt-desk">' + mini(cls, ART + (k === 'f' ? '<span class="nt-chip">Loading the live page</span>' : '')) + '</div>');
+      var w = q('.nt-mw', sc); if (k === 'a') add(w, '<div class="nt-splo">' + LOGO + '</div>');
+      replayable(sc, function () { w.className = 'nt-mw ' + cls; void w.offsetWidth; seq(sc, steps.map(function (s) { return [s[0] + 250, function () { w.classList.add(s[1]); }]; })); });
+    },
+    load: function (sc) {
+      var k = sc.getAttribute('data-k'), ph = { a: '', b: '<div class="nt-skel"><b></b><i></i><i></i><i></i><i style="width:50%"></i></div>', d: '<div class="nt-wm"><i class="nt-fv" style="--c:#e8722a">F</i><span>fieldnotes.blog</span></div>', e: '<div class="nt-tone"></div>' }[k];
+      var lp = add(sc, '<div class="nt-lp"><div class="nt-lpb"><span class="nt-prog"></span>' + ic('reload') + '<span>fieldnotes.blog/winter-light</span></div><div class="nt-lpa"><div class="nt-ph">' + ph + '</div><div class="nt-pg">' + ART + '</div></div></div>');
+      replayable(sc, function () { lp.classList.remove('nt-done', 'nt-loading'); void lp.offsetWidth; lp.classList.add('nt-loading'); seq(sc, [[1600, function () { lp.classList.remove('nt-loading'); lp.classList.add('nt-done'); }]]); });
+    },
+    today: function (sc) {
+      var k = sc.getAttribute('data-k'), o = add(sc, '<div class="nt-ov"></div>'), f;
+      function until() { var d = new Date(), e = new Date(d); e.setHours(17, 0, 0, 0); if (e < d) e.setDate(e.getDate() + 1); var m = Math.round((e - d) / 60000); return Math.floor(m / 60) + ' h ' + pad(m % 60) + ' min'; }
+      function date() { return new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }); }
+      if (k === 'a') { o.innerHTML = '<div class="nt-tc"><b></b><span></span><em></em></div>'; f = function () { q('b', o).textContent = clockText(); q('span', o).textContent = date(); q('em', o).textContent = until() + ' until 17:00'; }; }
+      else if (k === 'b') { o.innerHTML = '<svg class="nt-ring" viewBox="0 0 40 40"><circle cx="20" cy="20" r="15.9"/><circle class="rf" cx="20" cy="20" r="15.9" pathLength="100"/></svg><div class="nt-rl"><b></b><span>of the work day</span></div>'; f = function () { var d = new Date(), h = d.getHours() + d.getMinutes() / 60, p = cl((h - 9) / 8, 0, 1); q('.rf', o).style.strokeDashoffset = 100 - p * 100; q('.nt-rl b', o).textContent = Math.round(p * 100) + ' %'; }; }
+      else { o.innerHTML = '<div class="nt-roll"></div><span class="nt-ed"></span>'; var R = q('.nt-roll', o), cols = []; [0, 1, null, 2, 3, null, 4, 5].forEach(function (x) { if (x == null) { add(R, '<em>:</em>'); return; } var sp = add(R, '<span></span>'), col = add(sp, '<div></div>'); for (var n = 0; n < 10; n++) add(col, '<i>' + n + '</i>'); cols.push(col); }); f = function () { var d = new Date(), s = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()); cols.forEach(function (c, i) { qa('i', c).forEach(function (e) { e.style.setProperty('--d', s[i]); }); }); q('.nt-ed', o).textContent = date(); }; }
+      f(); setInterval(function () { try { f(); } catch (e) {} }, 1000);
+    }
+  };
+  qa('[data-nt]').forEach(function (sc) { try { INIT[sc.getAttribute('data-nt')](sc); } catch (e) { sc.textContent = 'This demo failed: ' + e.message; } });
+} catch(e){} })();</script>
+</section>
