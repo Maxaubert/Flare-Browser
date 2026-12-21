@@ -116,6 +116,7 @@ mod windows;
 use air::Airspace;
 pub use drag::{DestFrame, DragShown, Landing, Over};
 pub use ext::{EXT_TIMEOUT, EXT_TIMEOUT_ERROR, ExtPlan, ExtState, extension_url};
+pub use glance::GlanceShown;
 use keys::page_vk;
 #[cfg(test)]
 use nav::icon_site_matches;
@@ -134,7 +135,6 @@ use sleep::ScrollRead;
 #[cfg(test)]
 use sleep::{SCROLL_READ, scroll_of};
 pub use split::SplitShown;
-pub use glance::GlanceShown;
 
 use win::WinState;
 pub use win::{MAIN_WINDOW, WinId};

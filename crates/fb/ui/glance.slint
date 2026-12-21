@@ -66,10 +66,8 @@ export component GlanceLayer inherits Rectangle {
     Timer {
         running: root.open && root.leaving;
         interval: max(1ms, Motion.d(130ms));
-        triggered => {
-            self.running = false;
-            root.left();
-        }
+        // The window closes the popup, which stops the timer.
+        triggered => { root.left(); }
     }
 
     if root.open: TouchArea {

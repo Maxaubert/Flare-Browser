@@ -94,7 +94,12 @@ impl Shell {
 
     /// [`Shell::shown_tab`]'s page.
     pub fn shown_page(&self) -> &PageState {
-        match self.win.glance.as_ref().and_then(|g| self.pages.get(&g.tab)) {
+        match self
+            .win
+            .glance
+            .as_ref()
+            .and_then(|g| self.pages.get(&g.tab))
+        {
             Some(p) => p,
             None => self.page(),
         }

@@ -64,7 +64,10 @@ fn a_pinned_tab_alone_opens_a_popup_by_its_links_to_another_site() {
     let (mut s, fake, seen) = one();
     // Not pinned (the page's script is behind): the link goes on in the tab.
     assert_eq!(ask(&mut s, &seen, "t1", OTHER, false), None);
-    assert!(fake.calls().contains(&Call::Navigate("t1".into(), OTHER.into())));
+    assert!(
+        fake.calls()
+            .contains(&Call::Navigate("t1".into(), OTHER.into()))
+    );
     s.on_event(WebEvent::Url {
         tab: "t1".into(),
         url: A.into(),
@@ -72,7 +75,10 @@ fn a_pinned_tab_alone_opens_a_popup_by_its_links_to_another_site() {
     s.toggle_pin("t1");
     assert!(fake.calls().contains(&Call::LinkGlance("t1".into(), true)));
     // Its own site stays in the tab too.
-    assert_eq!(ask(&mut s, &seen, "t1", "http://www.one.example/b", false), None);
+    assert_eq!(
+        ask(&mut s, &seen, "t1", "http://www.one.example/b", false),
+        None
+    );
     s.on_event(WebEvent::Url {
         tab: "t1".into(),
         url: A.into(),
@@ -266,7 +272,10 @@ fn the_card_and_its_buttons_stay_inside_the_page_area() {
             let c = glance_card(area, scale).expect("a card");
             assert!(c.x > area.x && c.y > area.y && c.bottom() < area.bottom());
             // The buttons: 8 px past the card, 32 px wide, three of them.
-            assert!(c.right() + k(8) + k(32) <= area.right(), "{w}x{h} at {scale}");
+            assert!(
+                c.right() + k(8) + k(32) <= area.right(),
+                "{w}x{h} at {scale}"
+            );
             assert!(c.y + k(112) <= area.bottom(), "{w}x{h} at {scale}");
         }
         let tiny = PhysRect {

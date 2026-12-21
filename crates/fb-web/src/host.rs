@@ -38,18 +38,20 @@ use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AddScriptToExecuteOnDocumentCreatedCompletedHandler, ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler, AcceleratorKeyPressedEventHandler, BrowserExtensionEnableCompletedHandler,
-    BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
-    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, CoreWebView2EnvironmentOptions,
+    AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
+    BytesReceivedChangedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
+    CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    ContextMenuRequestedEventHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DocumentTitleChangedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler,
-    FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler,
-    FindMatchCountChangedEventHandler, FindStartCompletedHandler, FocusChangedEventHandler,
-    GetFaviconCompletedHandler, HistoryChangedEventHandler,
-    IsDocumentPlayingAudioChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    CustomItemSelectedEventHandler, DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
+    ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
+    FindStartCompletedHandler, FocusChangedEventHandler, GetFaviconCompletedHandler,
+    HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
+    LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
     StateChangedEventHandler, TrySuspendCompletedHandler, WindowCloseRequestedEventHandler,
@@ -2367,16 +2369,18 @@ type LinkGlance = Rc<RefCell<HashMap<String, Option<String>>>>;
 
 /// Has the engine run `js` at the start of every document of the view; `then` gets the script's id.
 fn add_document_script(webview: &ICoreWebView2, js: &str, then: impl FnOnce(String) + 'static) {
-    let h = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |err, id| {
-        match err {
-            Ok(()) => then(id),
-            Err(e) => log::warn!("a page script could not be added: {}", e.message()),
-        }
-        Ok(())
-    }));
+    let h =
+        AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |err, id| {
+            match err {
+                Ok(()) => then(id),
+                Err(e) => log::warn!("a page script could not be added: {}", e.message()),
+            }
+            Ok(())
+        }));
     let js = wide(js);
     // SAFETY: a live view and handler; `js` is NUL-terminated and outlives the call.
-    if let Err(e) = unsafe { webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(js.as_ptr()), &h) } {
+    if let Err(e) = unsafe { webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(js.as_ptr()), &h) }
+    {
         log::warn!("a page script could not be added: {}", e.message());
     }
 }
