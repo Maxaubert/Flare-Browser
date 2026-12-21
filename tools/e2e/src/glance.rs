@@ -202,6 +202,14 @@ pub fn dark(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     shot(ctx, &mut run, "glance-split-dark")?;
+    // None of the Alt+clicks above started a download, late ones included.
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(
+        s["marks"]["download_rows"] == 0
+            && s["downloads"]["items"].as_array().is_some_and(Vec::is_empty),
+        "Alt+click started a download",
+        &s,
+    )?;
     run.quit()
 }
 
