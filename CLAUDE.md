@@ -223,6 +223,12 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   merge that touches the engine, tabs or terminal: `fb-ram --exe target/release/FlareBrowser.exe --runs 3 --out <tmp>`,
   then copy the table into `docs/ram.md`. CI runs `--quick` only. Results: [docs/ram.md](docs/ram.md).
 
+- Settings look (2026-12-21, "calm cards"): `Card`, `GroupTitle` and `MoreRow` in `ui/page.slint`; a short title, at
+  most one short line. Rarely used rows sit behind "More options" (`look-more`, `newtab-more` in `settings.slint`,
+  `credits-open` in `shield.slint`). The search matches `SettingsKeys` only, not the text on screen: a new or renamed
+  row puts its words there. A note or error is never folded away. Pictures: `h3_settings_pictures` with
+  `FB_LOOK_SHOT_DIR`.
+
 ## Build rules (from docs/plan.md, every PR)
 1. Own target folder: `export CARGO_TARGET_DIR=<repo>/target` (`<repo>` is the main checkout's absolute
    path, not a worktree's: one shared target) in every shell before cargo (the session may point it at Flare's). Never pass `--target-dir`.

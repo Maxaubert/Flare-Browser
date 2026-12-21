@@ -210,10 +210,9 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
             tool: Tool::Ext(e.id.clone()),
             title: e.name.clone(),
             line: if e.enabled {
-                "An extension's button: a click opens its popup.".to_string()
+                "An extension's button.".to_string()
             } else {
-                "An extension's button. The extension is turned off, so it shows once it is on."
-                    .to_string()
+                "The extension is off. Its button shows once it is on.".to_string()
             },
             on: e.pinned,
             locked: false,
@@ -223,8 +222,7 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
     out.push(Row {
         tool: Tool::Downloads,
         title: "Downloads".into(),
-        line: "The downloads list, and how far downloads are. Ctrl+J opens it without the button."
-            .into(),
+        line: "Ctrl+J opens the list too.".into(),
         on: pins.downloads,
         locked: false,
         icon: None,
@@ -232,7 +230,7 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
     out.push(Row {
         tool: Tool::Terminal,
         title: "Terminal".into(),
-        line: format!("Opens and hides the terminal panel. {term_key} does it without the button."),
+        line: format!("{term_key} opens it too."),
         on: pins.terminal,
         locked: false,
         icon: None,
@@ -240,7 +238,7 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
     out.push(Row {
         tool: Tool::Settings,
         title: "Settings".into(),
-        line: "At the bottom of the sidebar, so these settings can always be reached.".into(),
+        line: "Always at the bottom of the sidebar.".into(),
         on: true,
         locked: true,
         icon: None,

@@ -8,12 +8,12 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { PageHead, Section, Ink, PageColumn, Icon, TextButton, Field } from "page.slint";
+import { PageHead, Ink, PageColumn, Icon, TextButton, Field, Card, GroupTitle, MoreRow } from "page.slint";
 import { SwitchRow } from "shield.slint";
 import { Segmented, FloatField, Slider } from "controls.slint";
 import { WallpaperPicker, NewThumb } from "newtab.slint";
 import { Accordion } from "accordion.slint";
-import { ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow } from "appearance.slint";
+import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow } from "appearance.slint";
 
 // The settings search (pick 6.4A): whether every word of the query is in a text (a case-blind substring match). Rust
 // answers it (`settings_find.rs`): Slint's strings have no "contains".
@@ -23,37 +23,37 @@ export global SettingsFind {
 
 // What each searchable row answers to, besides its title: the words a person may type.
 export global SettingsKeys {
-    out property <string> theme: "theme appearance light dark oled black cream noctua look mode";
-    out property <string> dock-style: "dock style colours tiles foot rainbow outline glyph tint theme";
-    out property <string> setup: "run setup again first run welcome wizard start over defaults";
+    out property <string> theme: "theme appearance light dark oled black cream noctua look mode colours";
+    out property <string> dock-style: "dock style colours tiles foot rainbow outline glyph tint theme dock tiles";
+    out property <string> setup: "run setup again first run welcome wizard start over defaults pick theme accent colour layout again step first-run";
     out property <string> sun: "switch with the sun sunrise sunset auto day night system follow windows";
     out property <string> place: "place for the sun city oslo bergen tromso stockholm copenhagen helsinki london berlin new york los angeles tokyo sydney custom location";
     out property <string> accent: "accent colour hue swatch hex own colour buttons chosen tab";
-    out property <string> tint: "background colour tint hue swatch strength ground sidebar";
-    out property <string> material: "window material solid mica backdrop wallpaper windows 11";
+    out property <string> tint: "background colour tint hue swatch strength ground sidebar sidebar ground page";
+    out property <string> material: "window material solid mica backdrop wallpaper windows 11 experimental wallpaper";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill flat row";
     out property <string> hide-fwd: "hide forward button back arrow next navigation layout when it cannot go";
-    out property <string> tab-slide: "tab switch effect slide fade animation another tab page";
-    out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong";
-    out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake";
-    out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions";
+    out property <string> tab-slide: "tab switch effect slide fade animation another tab page rises fades switch";
+    out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
+    out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
+    out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
     out property <string> nt-start: "new tab page custom address url default home start page open website";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
-    out property <string> nt-pic: "new tab picture wallpaper choose file image photo";
-    out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus";
-    out property <string> nt-hidden: "new tab hidden sites show again bring back tiles";
-    out property <string> nt-edit: "new tab customize edit mode widgets layout wallpaper video weather";
+    out property <string> nt-pic: "new tab picture wallpaper choose file image photo dark layer";
+    out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus your added";
+    out property <string> nt-hidden: "new tab hidden sites show again bring back tiles history";
+    out property <string> nt-edit: "new tab customize edit mode widgets layout wallpaper video weather video pictures widgets layouts name wallpaper and widgets";
     out property <string> nt-reset: "new tab reset widgets layout start over default";
-    out property <string> nt-privacy: "new tab privacy clear price history prices shopping searches amazon prisjakt";
-    out property <string> bg-search: "search bar background centered address ctrl+l dim blur";
-    out property <string> bg-quick: "quick message bar background dim blur";
-    out property <string> downloads: "downloads folder files where saved ctrl+j";
-    out property <string> ai-actions: "let ai act in tabs browse click type fill forms";
-    out property <string> ai-glow: "show when ai works in a page glow pointer";
-    out property <string> term-start: "new terminal tabs start with shell codex antigravity agy custom command";
-    out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset";
+    out property <string> nt-privacy: "new tab privacy clear price history prices shopping searches amazon prisjakt products latest list";
+    out property <string> bg-search: "search bar background centered address ctrl+l dim blur behind";
+    out property <string> bg-quick: "quick message bar background dim blur behind ctrl+space";
+    out property <string> downloads: "downloads folder files where saved ctrl+j list open show in folder saved in your downloads folder";
+    out property <string> ai-actions: "let ai act in tabs browse click type fill forms read buy pay send sign in delete open pages terminal";
+    out property <string> ai-glow: "show when ai works in a page glow pointer labelled mark";
+    out property <string> term-start: "new terminal tabs start with shell codex antigravity agy custom command antigravity helper tool tabs already open";
+    out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt";
     out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
-    out property <string> files: "profile files settings.json session.json browser.db saved";
+    out property <string> files: "profile files settings.json session.json browser.db saved profile folder window size place history bookmarks downloads sleep window.json saved in the profile folder";
 }
 
 // The sections of the settings page, in the list's order.
@@ -259,27 +259,6 @@ component RowHead inherits VerticalLayout {
     }
 }
 
-// Pick 6.3-S1: a group of rows in one plain card with thin lines between them.
-component Card inherits Rectangle {
-    background: Ink.surface;
-    border-radius: 10px;
-    border-width: Px.hair();
-    border-color: Theme.divider;
-    VerticalLayout {
-        alignment: start;
-        @children
-    }
-}
-
-// A small heading over a card.
-component GroupTitle inherits VerticalLayout {
-    in property <string> text;
-    padding-top: 22px;
-    padding-bottom: 8px;
-    padding-left: 4px;
-    Section { text: root.text; }
-}
-
 // A row of a card: its title and help at the left (the help wraps), and its control at the right. The control gives
 // its own width, so a longer help line takes the rest.
 component Row inherits Rectangle {
@@ -288,19 +267,17 @@ component Row inherits Rectangle {
     in property <bool> line-error;
     in property <bool> divider;
     // A search match (6.4A): a faint accent tint.
-    in property <bool> tinted;
     in property <bool> enabled: true;
-    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
     if root.divider: Rectangle {
-        x: 16px;
+        x: 18px;
         y: 0px;
-        width: parent.width - 16px;
+        width: parent.width - 18px;
         height: Px.hair();
         background: Ink.line;
     }
     HorizontalLayout {
-        padding: 14px;
-        padding-left: 16px;
+        padding: 16px;
+        padding-left: 18px;
         spacing: 16px;
         RowHead {
             horizontal-stretch: 1;
@@ -322,19 +299,17 @@ component StackRow inherits Rectangle {
     in property <string> line;
     in property <bool> line-error;
     in property <bool> divider;
-    in property <bool> tinted;
-    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
     if root.divider: Rectangle {
-        x: 16px;
+        x: 18px;
         y: 0px;
-        width: parent.width - 16px;
+        width: parent.width - 18px;
         height: Px.hair();
         background: Ink.line;
     }
     VerticalLayout {
-        padding: 14px;
-        padding-left: 16px;
-        spacing: 10px;
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 12px;
         RowHead {
             title: root.title;
             line: root.line;
@@ -382,7 +357,6 @@ component DropdownRow inherits Rectangle {
     in property <string> title;
     in property <string> line;
     in property <bool> divider;
-    in property <bool> tinted;
     in property <[string]> options;
     // A last entry that is not in `options` (the place typed into settings.json); "" for none.
     in property <string> extra;
@@ -395,7 +369,6 @@ component DropdownRow inherits Rectangle {
             title: root.title;
             line: root.line;
             divider: root.divider;
-            tinted: root.tinted;
             Rectangle {
                 width: 190px;
                 height: 32px;
@@ -572,24 +545,22 @@ export component WindowLookTiles inherits Rectangle {
     in property <int> chosen;
     in property <string> note;
     in property <bool> divider;
-    in property <bool> tinted;
     callback picked(int);
-    out property <[string]> captions: ["Every look has the same sidebar, with the dock at its foot. Here the address row sits beside the sidebar and the page runs edge to edge.", "The same sidebar. Flat window buttons, the page as a rounded card, Back and Forward at the left, the address as a pill.", "The same sidebar. The same row as Inset, the page edge to edge, thin lines between the parts."];
-    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
+    out property <[string]> captions: ["Address row beside the sidebar.", "The page as a rounded card.", "Edge to edge, thin lines."];
     if root.divider: Rectangle {
-        x: 16px;
+        x: 18px;
         y: 0px;
-        width: parent.width - 16px;
+        width: parent.width - 18px;
         height: Px.hair();
         background: Ink.line;
     }
     VerticalLayout {
-        padding: 14px;
-        padding-left: 16px;
-        spacing: 10px;
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 12px;
         RowHead {
             title: "Window look";
-            line: root.note != "" ? root.note : "How the window is arranged.";
+            line: root.note;
             line-error: root.note != "";
         }
         HorizontalLayout {
@@ -818,11 +789,36 @@ export component SettingsPage inherits Rectangle {
     pure function shows(sec: int, keys: string) -> bool {
         return root.query == "" ? root.section == sec : SettingsFind.hit(keys, root.query);
     }
-    property <bool> g-theme: root.shows(0, SettingsKeys.theme) || root.shows(0, SettingsKeys.dock-style) || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place))) || root.shows(0, SettingsKeys.setup);
-    property <bool> g-colours: root.shows(0, SettingsKeys.accent) || root.shows(0, SettingsKeys.tint) || root.shows(0, SettingsKeys.material);
+    // "More options" at a card's foot (Look, New tab): its rows show when it is open, and in a search that finds them.
+    in-out property <bool> look-more;
+    in-out property <bool> newtab-more;
+    changed newtab-more => { root.reset-armed = false; }
+    pure function extra(sec: int, keys: string, open: bool) -> bool {
+        return root.query == "" ? root.section == sec && open : SettingsFind.hit(keys, root.query);
+    }
+    property <bool> l-theme: root.shows(0, SettingsKeys.theme);
+    property <bool> l-accent: root.shows(0, SettingsKeys.accent);
+    property <bool> l-tint: root.shows(0, SettingsKeys.tint);
+    property <bool> l-dock: root.extra(0, SettingsKeys.dock-style, root.look-more);
+    // A note about the material is never folded away.
+    property <bool> l-material: root.extra(0, SettingsKeys.material, root.look-more)
+        || (root.query == "" && root.section == 0 && Appear.material-note != "");
+    property <bool> l-setup: root.extra(0, SettingsKeys.setup, root.look-more);
+    property <int> look-hidden: Appear.material-note != "" ? 2 : 3;
+    property <bool> g-theme: root.l-theme || root.l-accent || root.l-tint || root.l-dock || root.l-material || root.l-setup
+        || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place)));
     property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd);
     property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep);
-    property <bool> g-newtab: root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic) || root.shows(3, SettingsKeys.nt-count) || root.shows(3, SettingsKeys.nt-hidden) || (root.newtab-web && (root.shows(3, SettingsKeys.nt-edit) || root.shows(3, SettingsKeys.nt-reset) || root.shows(3, SettingsKeys.nt-privacy)));
+    property <bool> n-edit: root.newtab-web && root.shows(3, SettingsKeys.nt-edit);
+    property <bool> n-above-count: root.n-edit
+        || (!root.newtab-web && (root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic)));
+    property <bool> n-above-reset: root.n-above-count || root.shows(3, SettingsKeys.nt-count) || root.shows(3, SettingsKeys.nt-hidden);
+    property <bool> n-reset: root.newtab-web && root.extra(3, SettingsKeys.nt-reset, root.newtab-more);
+    property <bool> n-prices: root.newtab-web && root.extra(3, SettingsKeys.nt-privacy, root.newtab-more);
+    // What the last clearing said is never folded away.
+    property <bool> n-shop: root.newtab-web && (root.extra(3, SettingsKeys.nt-privacy, root.newtab-more)
+        || (root.query == "" && root.section == 3 && root.newtab-note != ""));
+    property <bool> g-newtab: root.n-above-reset || root.n-reset || root.n-prices || root.n-shop;
     property <bool> g-bars: root.shows(4, SettingsKeys.bg-search) || root.shows(4, SettingsKeys.bg-quick);
     property <bool> g-ai: root.shows(7, SettingsKeys.ai-actions) || root.shows(7, SettingsKeys.ai-glow);
     // The boxes the e2e reads are made always and shown (or kept at no height) by these.
@@ -832,7 +828,7 @@ export component SettingsPage inherits Rectangle {
     // the wait for a new key ends when they go.
     property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
     property <bool> g-advanced: root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
-    property <bool> any-match: root.start-shows || root.g-theme || root.g-colours || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
+    property <bool> any-match: root.start-shows || root.g-theme || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
         || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.shows(4, SettingsKeys.downloads);
     // The heading of a group: with a search on, it names its section too.
     pure function heading(section-name: string, text: string) -> string {
@@ -915,7 +911,7 @@ export component SettingsPage inherits Rectangle {
             page-head := PageHead {
                 title: root.query != "" ? "Search results" : SettingsSections.names[root.section];
                 compact: body.width < 300px;
-                subtitle: root.section == 1 && root.query == "" ? "Check what the title bar shows. A right click on a button there unpins it." : "Changes are saved at once.";
+                subtitle: root.section == 1 && root.query == "" ? "A right click on a title bar button also unpins it." : "Saved as you change.";
                 glyph: root.query != "" ? Glyphs.search : SettingsSections.glyphs[root.section];
                 close => { root.close(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
@@ -935,21 +931,22 @@ export component SettingsPage inherits Rectangle {
             }
 
             // ---- Look ----
-            if root.g-theme: GroupTitle { text: root.heading("Look", "Appearance"); }
+            if root.g-theme: GroupTitle { text: root.heading("Look", "Theme"); }
             if root.g-theme: Card {
-                if root.shows(0, SettingsKeys.theme): ThemeTiles {
-                    tinted: root.query != "";
+                tinted: root.query != "";
+                if root.l-theme: ThemeTiles {
                     chosen: root.appearance;
                     note: root.appearance-note;
                     picked(i) => { root.appearance-picked(i); }
                 }
-                if root.shows(0, SettingsKeys.dock-style): DockStyleRow {
-                    divider: root.shows(0, SettingsKeys.theme);
-                    tinted: root.query != "";
+                if root.l-accent: AccentRow {
+                    divider: root.l-theme;
+                }
+                if root.l-tint: TintRow {
+                    divider: root.l-theme || root.l-accent;
                 }
                 if SettingsSections.sun-offered && root.shows(0, SettingsKeys.sun): SwitchRow {
-                    divider: root.shows(0, SettingsKeys.theme);
-                    tinted: root.query != "";
+                    divider: root.l-theme || root.l-accent || root.l-tint;
                     title: "Switch with the sun";
                     line: root.sun-theme
                         ? "With System chosen: light by day, dark after sunset, from the place below. Windows' own setting is not used."
@@ -958,8 +955,7 @@ export component SettingsPage inherits Rectangle {
                     toggled => { root.sun-theme-toggled(); }
                 }
                 if SettingsSections.sun-offered && root.shows(0, SettingsKeys.place): DropdownRow {
-                    divider: root.shows(0, SettingsKeys.theme) || root.shows(0, SettingsKeys.sun);
-                    tinted: root.query != "";
+                    divider: root.l-theme || root.l-accent || root.l-tint || root.shows(0, SettingsKeys.sun);
                     title: "Place for the sun";
                     line: "Where sunrise and sunset are worked out.";
                     open <=> root.place-open;
@@ -968,44 +964,37 @@ export component SettingsPage inherits Rectangle {
                     chosen: root.sun-place;
                     picked(i) => { root.sun-place-picked(i); }
                 }
-                if root.shows(0, SettingsKeys.setup): Row {
-                    divider: root.shows(0, SettingsKeys.theme) || root.shows(0, SettingsKeys.dock-style);
-                    tinted: root.query != "";
+                if root.l-dock: DockStyleRow {
+                    divider: root.l-theme || root.l-accent || root.l-tint;
+                }
+                if root.l-material: MaterialRow {
+                    divider: root.l-theme || root.l-accent || root.l-tint || root.l-dock;
+                }
+                if root.l-setup: Row {
+                    divider: root.l-theme || root.l-accent || root.l-tint || root.l-dock || root.l-material;
                     title: "First-run setup";
-                    line: "Pick the theme, accent colour and layout again, one step at a time.";
                     TextButton {
                         label: "Run setup again";
                         clicked => { root.run-setup(); }
                     }
                 }
-            }
-            if root.g-colours: GroupTitle { text: root.heading("Look", "Colours"); }
-            if root.g-colours: Card {
-                if root.shows(0, SettingsKeys.accent): AccentRow {
-                    tinted: root.query != "";
-                }
-                if root.shows(0, SettingsKeys.tint): TintRow {
-                    divider: root.shows(0, SettingsKeys.accent);
-                    tinted: root.query != "";
-                }
-                if root.shows(0, SettingsKeys.material): MaterialRow {
-                    divider: root.shows(0, SettingsKeys.accent) || root.shows(0, SettingsKeys.tint);
-                    tinted: root.query != "";
+                if root.query == "": MoreRow {
+                    label: root.look-more ? "Fewer options" : "More options (" + root.look-hidden + ")";
+                    open: root.look-more;
+                    toggled => { root.look-more = !root.look-more; }
                 }
             }
             if root.g-window: GroupTitle { text: root.heading("Look", "Window"); }
             if root.g-window: Card {
+                tinted: root.query != "";
                 if root.shows(0, SettingsKeys.window-look): WindowLookTiles {
-                    tinted: root.query != "";
                     chosen: root.window-look;
                     note: root.window-look-note;
                     picked(i) => { root.window-look-picked(i); }
                 }
                 if root.shows(0, SettingsKeys.hide-fwd): SwitchRow {
                     divider: root.shows(0, SettingsKeys.window-look);
-                    tinted: root.query != "";
                     title: "Hide Forward when it cannot go";
-                    line: "Off: Forward is always next to Back, dimmed until the page can go forward. On: it shows only when it can.";
                     checked: root.hide-forward;
                     toggled => { root.hide-forward-toggled(); }
                 }
@@ -1017,11 +1006,11 @@ export component SettingsPage inherits Rectangle {
                 visible: root.toolbar-shown;
                 height: root.toolbar-shown ? toolbar-body.preferred-height : 0px;
                 toolbar-body := VerticalLayout {
-                    GroupTitle { text: root.heading("Layout", "In the title bar"); }
+                    GroupTitle { text: root.heading("Layout", "Tools in the title bar"); }
                     tool-list := Rectangle {
                         height: root.toolbar-items.length * ToolbarRows.row-h;
                         background: Ink.surface;
-                        border-radius: 10px;
+                        border-radius: 12px;
                         border-width: Px.hair();
                         border-color: Theme.divider;
                         for item[i] in root.toolbar-items: Rectangle {
@@ -1088,7 +1077,7 @@ export component SettingsPage inherits Rectangle {
                         padding-top: 10px;
                         padding-left: 4px;
                         Text {
-                            text: "Unpinned tools keep their keys. Extensions can also be pinned in the Extensions section. The sidebar, the address pill and the page card are chosen under Look, Window look.";
+                            text: "Unpinned tools keep their keys.";
                             font-family: Theme.font-ui;
                             font-size: 11.5px;
                             color: Theme.dim;
@@ -1101,30 +1090,22 @@ export component SettingsPage inherits Rectangle {
             // ---- Tabs ----
             if root.g-tabs: GroupTitle { text: root.heading("Tabs", "Switching and sleeping"); }
             if root.g-tabs: Card {
+                tinted: root.query != "";
                 if root.shows(2, SettingsKeys.tab-slide): SwitchRow {
-                    tinted: root.query != "";
                     title: "Tab switch effect";
-                    line: root.tab-slide
-                        ? "The new page rises into place and the one you leave fades out when you switch tab."
-                        : "Switching tab changes the page at once.";
                     checked: root.tab-slide;
                     toggled => { root.tab-slide-toggled(); }
                 }
                 if root.shows(2, SettingsKeys.tab-colours): SwitchRow {
                     divider: root.shows(2, SettingsKeys.tab-slide);
-                    tinted: root.query != "";
                     title: "Coloured tabs";
-                    line: root.tab-colours
-                        ? "Each tab row takes a wash of its site's colour, from the site's icon. Needs the Inset or Quiet Pro window."
-                        : "Tab rows are plain.";
+                    line: "Each site's colour. Needs the Inset or Quiet Pro window.";
                     checked: root.tab-colours;
                     toggled => { root.tab-colours-toggled(); }
                 }
                 if root.shows(2, SettingsKeys.tab-colours) && root.tab-colours: Row {
                     divider: true;
-                    tinted: root.query != "";
                     title: "Colour strength";
-                    line: "How much of the colour shows. The text always stays easy to read.";
                     Segmented {
                         width: 220px;
                         labels: SettingsSections.tab-colour-labels;
@@ -1134,9 +1115,8 @@ export component SettingsPage inherits Rectangle {
                 }
                 if root.shows(2, SettingsKeys.tab-sleep): StackRow {
                     divider: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours);
-                    tinted: root.query != "";
                     title: "Tab sleeping";
-                    line: "Tabs you have not used for a while sleep to save memory and wake when you pick them. The times and the pinned tabs' rule are in settings.json, under sleep.";
+                    line: "Unused tabs sleep to save memory. Times: settings.json, under sleep.";
                 }
             }
 
@@ -1149,14 +1129,12 @@ export component SettingsPage inherits Rectangle {
                     alignment: start;
                     GroupTitle { text: root.heading("New tab", "Opens"); }
                     Card {
+                        tinted: root.query != "";
                         Row {
-                            tinted: root.query != "";
                             title: "New tab page";
-                            line: root.start-custom
-                                ? "New tabs open your address. The address field stays empty and ready to type."
-                                : "New tabs open the browser's own page.";
                             start-mode := Segmented {
-                                width: 236px;
+                                // Narrower on a narrow page, so the title beside it keeps one line.
+                                width: root.narrow ? 196px : 236px;
                                 labels: ["Default", "Custom address"];
                                 chosen: root.start-custom ? 1 : 0;
                                 picked(i) => { root.start-mode-picked(i); }
@@ -1167,9 +1145,8 @@ export component SettingsPage inherits Rectangle {
                             height: root.start-custom ? address-row.preferred-height : 0px;
                             address-row := StackRow {
                                 divider: true;
-                                tinted: root.query != "";
                                 title: "Address";
-                                line: root.start-error != "" ? root.start-error : "A web address, for example example.com.";
+                                line: root.start-error;
                                 line-error: root.start-error != "";
                                 start-field := Field {
                                     glyph: Glyphs.plus-sidebar;
@@ -1183,19 +1160,11 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
             }
-            if root.g-newtab: GroupTitle { text: root.heading("New tab", "New tab page"); }
+            if root.g-newtab: GroupTitle { text: root.heading("New tab", "Page"); }
             if root.g-newtab: Card {
+                tinted: root.query != "";
                 if !root.newtab-web && root.shows(3, SettingsKeys.nt-bg): StackRow {
-                    tinted: root.query != "";
                     title: "Background";
-                    line: root.newtab-background == 0 ? "One flat colour, the page's own."
-                        : root.newtab-background == 1 ? "A soft glow in the accent colour."
-                        : root.newtab-background == 2 ? "Your own picture, under a dark layer so the tiles stay easy to read."
-                        : root.newtab-background == 3 ? "The window's colour. It changes with the theme."
-                        : root.newtab-background == 4 ? "Soft bands of colour that drift."
-                        : root.newtab-background == 5 ? "Stars that stream slowly out from the middle."
-                        : root.newtab-background == 6 ? "Thin lines that roll like waves."
-                        : "A grid of dots under a soft light.";
                     WallpaperPicker {
                         chosen: root.newtab-background;
                         thumbs: root.newtab-thumbs;
@@ -1205,7 +1174,6 @@ export component SettingsPage inherits Rectangle {
                 }
                 if !root.newtab-web && root.shows(3, SettingsKeys.nt-pic): Row {
                     divider: root.shows(3, SettingsKeys.nt-bg);
-                    tinted: root.query != "";
                     title: "Picture";
                     line: root.newtab-line;
                     line-error: root.newtab-line-error;
@@ -1214,10 +1182,9 @@ export component SettingsPage inherits Rectangle {
                         clicked => { root.newtab-choose(); }
                     }
                 }
-                if root.newtab-web && root.shows(3, SettingsKeys.nt-edit): Row {
-                    tinted: root.query != "";
-                    title: "Customize the new tab";
-                    line: "Wallpaper (pictures, video, moving backgrounds), widgets, layouts and your name. It opens a new tab in edit mode.";
+                if root.n-edit: Row {
+                    title: "Wallpaper and widgets";
+                    line: "Opens a new tab in edit mode.";
                     TextButton {
                         kind: 0;
                         label: "Customize...";
@@ -1225,10 +1192,8 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
                 if root.shows(3, SettingsKeys.nt-count): Row {
-                    divider: root.newtab-web ? root.shows(3, SettingsKeys.nt-edit) : (root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic));
-                    tinted: root.query != "";
+                    divider: root.n-above-count;
                     title: "How many tiles";
-                    line: "Your most visited sites, and the ones you add with the plus tile.";
                     Segmented {
                         width: 168px;
                         labels: SettingsSections.newtab-count-labels;
@@ -1237,24 +1202,21 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
                 if root.shows(3, SettingsKeys.nt-hidden): Row {
-                    divider: root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic) || root.shows(3, SettingsKeys.nt-count);
-                    tinted: root.query != "";
+                    divider: root.n-above-count || root.shows(3, SettingsKeys.nt-count);
                     title: "Hidden sites";
-                    line: root.newtab-hidden == 0 ? "None. The x on a tile hides that site; its history stays."
-                        : root.newtab-hidden == 1 ? "1 site is hidden from the tiles. Its history stays."
-                        : root.newtab-hidden + " sites are hidden from the tiles. Their history stays.";
+                    line: root.newtab-hidden == 0 ? "None. The x on a tile hides a site; its history stays."
+                        : root.newtab-hidden == 1 ? "1 site hidden. Its history stays."
+                        : root.newtab-hidden + " sites hidden. Their history stays.";
                     if root.newtab-hidden > 0: TextButton {
                         label: "Show hidden sites";
                         clicked => { root.newtab-unhide(); }
                     }
                 }
-                if root.newtab-web && root.shows(3, SettingsKeys.nt-reset): Row {
-                    divider: true;
-                    tinted: root.query != "";
-                    title: "Widgets";
-                    line: root.newtab-widgets == 0 ? "None on the page. Add them in edit mode."
-                        : root.newtab-widgets == 1 ? "1 widget on the page. Reset puts the page back to its start layout and forgets what widgets stored."
-                        : root.newtab-widgets + " widgets on the page. Reset puts the page back to its start layout and forgets what widgets stored.";
+                if root.n-reset: Row {
+                    divider: root.n-above-reset;
+                    title: "Reset widgets";
+                    line: (root.newtab-widgets == 0 ? "No widgets. " : root.newtab-widgets == 1 ? "1 widget. " : root.newtab-widgets + " widgets. ")
+                        + "Restores the start layout and forgets what widgets stored.";
                     TextButton {
                         danger: root.reset-armed;
                         label: root.reset-armed ? "Click again to reset" : "Reset the page...";
@@ -1264,35 +1226,38 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                 }
-                if root.newtab-web && root.shows(3, SettingsKeys.nt-privacy): Row {
-                    divider: true;
-                    tinted: root.query != "";
+                if root.n-prices: Row {
+                    divider: root.n-above-reset || root.n-reset;
                     title: "Price history";
-                    line: "Price watch keeps up to 90 prices per product in this profile. Clearing keeps the products and the latest price.";
+                    line: "Up to 90 prices per product. Clearing keeps the products and latest price.";
                     TextButton {
                         label: "Clear price history";
                         clicked => { root.reset-armed = false; root.newtab-forget-prices(); }
                     }
                 }
-                if root.newtab-web && root.shows(3, SettingsKeys.nt-privacy): Row {
-                    divider: true;
-                    tinted: root.query != "";
+                if root.n-shop: Row {
+                    divider: root.n-above-reset || root.n-reset || root.n-prices;
                     title: "Shopping searches list";
-                    line: root.newtab-note != "" ? root.newtab-note : "The widget lists searches found in your history. Clearing empties the list; your history is not touched.";
+                    line: root.newtab-note != "" ? root.newtab-note : "Found in your history. Clearing the list leaves history alone.";
                     TextButton {
                         label: "Clear the list";
                         clicked => { root.reset-armed = false; root.newtab-hide-shop(); }
                     }
+                }
+                if root.newtab-web && root.query == "": MoreRow {
+                    label: root.newtab-more ? "Fewer options" : "More options (" + (root.newtab-note != "" ? 2 : 3) + ")";
+                    open: root.newtab-more;
+                    toggled => { root.newtab-more = !root.newtab-more; }
                 }
             }
 
             // ---- Search and Downloads ----
             if root.g-bars: GroupTitle { text: root.heading("Search and Downloads", "Behind the bars"); }
             if root.g-bars: Card {
+                tinted: root.query != "";
                 if root.shows(4, SettingsKeys.bg-search): Row {
-                    tinted: root.query != "";
                     title: "Search bar background";
-                    line: root.backdrop-note != "" ? root.backdrop-note : "What shows over the page behind the centered address bar (Ctrl+L).";
+                    line: root.backdrop-note;
                     line-error: root.backdrop-note != "";
                     Segmented {
                         width: 256px;
@@ -1303,9 +1268,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 if root.shows(4, SettingsKeys.bg-quick): Row {
                     divider: root.shows(4, SettingsKeys.bg-search);
-                    tinted: root.query != "";
                     title: "Quick message bar background";
-                    line: "What shows over the page behind the quick message bar (" + root.quick-key + ").";
                     Segmented {
                         width: 256px;
                         labels: SettingsSections.backdrop-labels;
@@ -1316,35 +1279,32 @@ export component SettingsPage inherits Rectangle {
             }
             if root.shows(4, SettingsKeys.downloads): GroupTitle { text: root.heading("Search and Downloads", "Downloads"); }
             if root.shows(4, SettingsKeys.downloads): Card {
+                tinted: root.query != "";
                 StackRow {
-                    tinted: root.query != "";
-                    title: "Where files go";
-                    line: "Downloads go to your Downloads folder. Ctrl+J opens the list of them, with Open and Show in folder.";
+                    title: "Saved in your Downloads folder";
+                    line: "Ctrl+J lists them.";
                 }
             }
 
             // ---- Terminal and AI ----
             if root.g-ai: GroupTitle { text: root.heading("Terminal and AI", "AI in the terminal"); }
             if root.g-ai: Card {
+                tinted: root.query != "";
                 // PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in tabs,
                 // instead let ai act in tabs"): the page names no AI in its words.
                 if root.shows(7, SettingsKeys.ai-actions): SwitchRow {
-                    tinted: root.query != "";
                     title: "Let AI act in tabs";
                     line: root.helper-actions
-                        ? "The AI in the terminal can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
-                        : "The AI can only read pages. Turn this on to let it browse for you.";
+                        ? "It can open pages, click, type and fill forms. It asks before it buys, pays, sends, signs in or deletes."
+                        : "The AI can only read pages.";
                     checked: root.helper-actions;
                     toggled => { root.helper-actions-toggled(); }
                 }
                 // PR 25: the glow around the page and the AI's pointer while it works.
                 if root.shows(7, SettingsKeys.ai-glow): SwitchRow {
                     divider: root.shows(7, SettingsKeys.ai-actions);
-                    tinted: root.query != "";
                     title: "Show when AI works in a page";
-                    line: root.helper-glow
-                        ? "A glow around the page while the AI works, and a labelled pointer where it clicks and types."
-                        : "No glow and no pointer: the AI works in pages without a mark.";
+                    line: "A glow and a pointer on the page.";
                     checked: root.helper-glow;
                     toggled => { root.helper-glow-toggled(); }
                 }
@@ -1356,16 +1316,13 @@ export component SettingsPage inherits Rectangle {
                 terminal-body := VerticalLayout {
                     GroupTitle { text: root.heading("Terminal and AI", "New terminal tabs"); }
                     Card {
+                        tinted: root.query != "";
                         StackRow {
-                            tinted: root.query != "";
                             title: "Start with";
                             line-error: root.start-note != "";
                             line: root.start-note != "" ? root.start-note
-                                : root.term-start == 1 ? "Each new tab starts this tool in its shell with the browser's helper, so the AI can read and use the page in front."
-                                : root.term-start == 2 ? "Each new tab runs codex in its shell."
-                                : root.term-start == 3 ? "Each new tab runs agy, Google's Antigravity command line, in its shell."
-                                : root.term-start == 4 ? "Each new tab runs this command in its shell, as if you typed it."
-                                : "Each new tab opens the shell only.";
+                                : root.term-start == 1 ? "Starts with the browser's helper: the AI can read and use the page in front."
+                                : "";
                             VerticalLayout {
                                 spacing: 10px;
                                 // The tools' names are the one place the page names an AI (PR 30): the choice must
@@ -1394,7 +1351,7 @@ export component SettingsPage inherits Rectangle {
                                     escape => { root.close(); }
                                 }
                                 Text {
-                                    text: "Tabs already open are not changed. If the command is not found, the shell says so and stays open.";
+                                    text: "Tabs already open are not changed.";
                                     font-family: Theme.font-ui;
                                     font-size: 11.5px;
                                     color: Theme.dim;
@@ -1417,7 +1374,7 @@ export component SettingsPage inherits Rectangle {
                         term-key-row := KeyRow {
                             title: "Open and hide the terminal";
                             line: root.key-note != "" ? root.key-note
-                                : "Works from pages, the address bar and the terminal itself. An F key works alone; other keys need Ctrl or Alt.";
+                                : "An F key works alone. Other keys need Ctrl or Alt.";
                             line-error: root.key-note-error;
                             key: root.term-key;
                             key-default: root.term-key-default;
@@ -1432,7 +1389,7 @@ export component SettingsPage inherits Rectangle {
                             divider: true;
                             title: "Open the quick message bar";
                             line: root.quick-key-note != "" ? root.quick-key-note
-                                : "Works on every page, even one that uses the key itself. The terminal keeps it while you type there.";
+                                : "The terminal keeps this key while you type there.";
                             line-error: root.quick-key-note-error;
                             key: root.quick-key;
                             key-default: root.quick-key-default;
@@ -1447,6 +1404,7 @@ export component SettingsPage inherits Rectangle {
             }
 
             // ---- Advanced: rarely used, folded until opened (a search opens what it finds).
+            Rectangle { height: root.g-advanced ? 22px : 0px; }
             if root.shows(9, SettingsKeys.custom-agent): Accordion {
                 title: "Quick message agent";
                 open <=> root.agent-open;
@@ -1455,7 +1413,7 @@ export component SettingsPage inherits Rectangle {
                     StackRow {
                         title: "Custom agent";
                         line: root.custom-note != "" ? root.custom-note
-                            : "The quick message bar's agent menu lists it once it has a name and a command. The built-in agents need nothing here: their models come from their own command lines.";
+                            : "The quick message bar lists it once it has a name and a command.";
                         line-error: root.custom-note != "";
                         HorizontalLayout {
                             spacing: 8px;
@@ -1505,7 +1463,7 @@ export component SettingsPage inherits Rectangle {
                     StackRow {
                         divider: true;
                         title: "Models";
-                        line: "One per line, as the agent names them. The bar lists Default first, which starts the agent with no model named.";
+                        line: "One per line. Default names no model.";
                         Rectangle {
                             height: 96px;
                             border-radius: 8px;
@@ -1534,8 +1492,8 @@ export component SettingsPage inherits Rectangle {
                         divider: true;
                         title: "How a model is chosen";
                         line: root.custom-how == 0
-                            ? "The agent restarts with the model as a start flag. {model} stands for its name."
-                            : "The line is typed into the running agent before your message. {model} stands for its name.";
+                            ? "The agent restarts with this flag. {model} is the name."
+                            : "Typed into the agent before your message. {model} is the name.";
                         Segmented {
                             labels: ["Start flag", "Command in the session"];
                             chosen: root.custom-how;
@@ -1564,8 +1522,8 @@ export component SettingsPage inherits Rectangle {
                 forced: root.query != "";
                 Card {
                     StackRow {
-                        title: "Where it is all kept";
-                        line: "Every change is saved at once in the profile folder: settings.json (these choices, the sleep times, the sun's own place), session.json (tabs), window.json (size and place) and browser.db (history, bookmarks, downloads).";
+                        title: "Saved in the profile folder";
+                        line: "settings.json (settings), session.json (tabs), window.json (window), browser.db (history, bookmarks, downloads).";
                     }
                 }
             }
