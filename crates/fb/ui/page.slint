@@ -338,10 +338,16 @@ export component Section inherits Text {
 
 // The calm cards of the settings pages (2026-12-21): a small capitals heading over a soft card of rows.
 export component Card inherits Rectangle {
+    // A search tints its hits: the whole card, as every row left in it is one.
+    in property <bool> tinted;
     background: Ink.surface;
     border-radius: 12px;
     border-width: Px.hair();
     border-color: Theme.divider;
+    if root.tinted: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.accent.with-alpha(0.07);
+    }
     VerticalLayout {
         alignment: start;
         @children

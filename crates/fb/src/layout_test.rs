@@ -1127,6 +1127,16 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     save_png(&name("s5-shield"), &app);
     app.set_settings_credits_open(true);
     save_png(&name("s5-shield-credits"), &app);
+    // The credits' wrapped height is worked out from their length: seen on the narrowest page too.
+    let narrow = h3_settings_window(t, 560, 1100, 0);
+    narrow.set_settings_open(false);
+    narrow.set_shield_open(true);
+    narrow.set_shield_site("example.com".into());
+    narrow.set_shield_notice(app.get_shield_notice());
+    narrow.set_shield_credits(app.get_shield_credits());
+    narrow.set_shield_lists(app.get_shield_lists());
+    narrow.set_settings_credits_open(true);
+    save_png(&name("s5-shield-credits-narrow"), &narrow);
     let app = h3_settings_window(t, w, h, 0);
     app.set_settings_open(false);
     app.set_extensions_open(true);

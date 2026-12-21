@@ -185,10 +185,6 @@ component LookRow inherits Rectangle {
     in property <string> line;
     in property <bool> line-error;
     in property <bool> divider;
-    in property <bool> tinted;
-    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
-    // Rounded as the card is, so a tint at its end does not stick out of the corner.
-    border-radius: 12px;
     if root.divider: Rectangle {
         x: 18px;
         y: 0px;

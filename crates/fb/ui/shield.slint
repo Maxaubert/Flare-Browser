@@ -19,11 +19,7 @@ export component SwitchRow inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> divider;
     // A search match (settings 6.4A): a faint accent tint.
-    in property <bool> tinted;
     callback toggled();
-    background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
-    // Rounded as the card is, so a tint at its end does not stick out of the corner.
-    border-radius: 12px;
     if root.divider: Rectangle {
         x: 18px;
         y: 0px;
