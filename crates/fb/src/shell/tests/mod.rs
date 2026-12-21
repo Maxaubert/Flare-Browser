@@ -7,6 +7,7 @@ mod air;
 mod drag;
 mod events;
 mod ext;
+mod glance;
 mod keys;
 mod nav;
 mod ntp;

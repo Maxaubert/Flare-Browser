@@ -104,6 +104,8 @@ pub(super) struct WinState {
     /// The blank tab whose view is hidden under the new tab page, or that was kept from showing by it (the view
     /// shows again, through [`Shell::reveal`], once the tab leaves the blank page).
     pub(super) newtab_hidden: Option<String>,
+    /// The link popup over the front tab (`glance.rs`).
+    pub(super) glance: Option<super::glance::Glance>,
 }
 
 impl WinState {
@@ -173,6 +175,7 @@ impl WinState {
             app_tabs: AppTabs::new(),
             typed_over_page: false,
             newtab_hidden: None,
+            glance: None,
         }
     }
 }
@@ -199,7 +202,9 @@ impl Shell {
     /// The window that has the tab `tab` (None: no window's list has it).
     pub fn window_of(&self, tab: &str) -> Option<WinId> {
         let has = |w: &WinState| {
-            w.tabs.get(tab).is_some() || w.spare.as_ref().is_some_and(|s| s.tab == tab)
+            w.tabs.get(tab).is_some()
+                || w.spare.as_ref().is_some_and(|s| s.tab == tab)
+                || w.glance.as_ref().is_some_and(|g| g.tab == tab)
         };
         if has(&self.win) {
             return Some(self.win_id);

@@ -277,6 +277,9 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
         })
     });
     let go = |nav: Nav| move || with_win(win, move |c| c.nav_button(nav));
+    app.on_glance_dismiss(move || with_win(win, Ctl::glance_dismiss));
+    app.on_glance_left(move || with_win(win, Ctl::glance_left));
+    app.on_glance_keep(move |split| with_win(win, move |c| c.glance_keep(split)));
     app.on_back(go(Nav::Back));
     app.on_forward(go(Nav::Forward));
     app.on_reload(go(Nav::Reload));
@@ -366,6 +369,16 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
                     a.invoke_bookmark_menu_dismissed();
                     return true;
                 }
+            }
+            // Escape with the link popup up and the keys in the window: it closes.
+            if vk == keymap::vk::ESCAPE
+                && !(ctrl || shift || alt)
+                && let Some(a) = weak.upgrade()
+                && a.get_glance_open()
+                && !a.get_address_focused()
+            {
+                a.invoke_glance_dismiss();
+                return true;
             }
             let key = Key::new(vk, ctrl, shift, alt);
             if !Shell::takes_key(&key) {

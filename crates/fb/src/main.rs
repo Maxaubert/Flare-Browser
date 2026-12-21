@@ -816,6 +816,7 @@ impl Ctl {
                     // The bar's window opens over the live page and takes the keys (`omni_window.rs`).
                     self.open_omni_window(fresh);
                 }
+                UiAct::LeaveGlance => self.glance_dismiss(),
                 UiAct::FocusPage => {
                     // The keys go to the page on purpose (Escape, Enter, a click beside the suggestions).
                     self.shell.touch_front();
@@ -2035,6 +2036,18 @@ impl Ctl {
             app.set_menu_muted(v.rows.get(i).is_some_and(|r| r.muted));
         }
         self.show_split(&app, v.split.as_ref());
+        let glance = v.glance.as_ref();
+        app.set_glance_open(glance.is_some());
+        app.set_glance_leaving(glance.is_some_and(|g| g.leaving));
+        app.set_glance_can_split(glance.is_some_and(|g| g.can_split));
+        if let Some(g) = glance {
+            app.set_glance_card(PaneBox {
+                x: g.card.x,
+                y: g.card.y,
+                w: g.card.w,
+                h: g.card.h,
+            });
+        }
         self.sync_drag(&app);
         // A bar set to Blur or Both shows the still blurred (`backdrop_glue`): made once per still on a thread of its
         // own; the view stays up until it comes (the shell waits for it), and the sharp still is decoded only when

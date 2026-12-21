@@ -134,6 +134,10 @@ impl Shell {
     /// Sends the tab `id` to `url`. While the probe tab waits for the extension, the new address replaces
     /// the held one, so the engine's answer does not overwrite it.
     pub(super) fn go_to(&mut self, id: &str, url: &str) {
+        // The tab under the popup is sent somewhere (the address field, a bookmark): the popup ends.
+        if self.glance().is_some_and(|(_, owner)| owner == id) {
+            self.close_glance();
+        }
         // A page tab that goes somewhere (its address field, a bookmark, a history row) becomes a web tab in its
         // place: the browser's page has no view to send.
         if self.app_page_of(id).is_some() {
@@ -362,7 +366,7 @@ impl Shell {
     /// Back, forward, reload and stop of the tab in front. A page tab (Settings, History, Bookmarks, Downloads) has none of
     /// them: its page is the browser's own. The answer says who takes the keys.
     pub fn go(&mut self, nav: Nav) -> Vec<UiAct> {
-        let Some(id) = self.active().map(str::to_string) else {
+        let Some(id) = self.shown_tab().map(str::to_string) else {
             return Vec::new();
         };
         if self.app_page_of(&id).is_some() {
@@ -577,6 +581,9 @@ impl Shell {
 
     /// The page of [`Shell::site_tab`] (an empty one when there is none).
     pub(super) fn site_page(&self) -> &PageState {
+        if self.win.glance.is_some() {
+            return self.shown_page();
+        }
         match self.site_tab().and_then(|id| self.pages.get(&id)) {
             Some(p) => p,
             None => self.page(),

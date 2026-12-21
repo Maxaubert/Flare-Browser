@@ -10,6 +10,7 @@ import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton, PermIcon } from 
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
+import { GlanceLayer } from "glance.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
 import { ShieldPage } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
@@ -822,6 +823,14 @@ export component AppWindow inherits Window {
     callback close-clicked();
     // The page area changed size or place: Rust moves the web view.
     callback page-moved();
+    // The link popup over the page (glance.slint). The card is in device pixels from the page area's corner.
+    in property <bool> glance-open;
+    in property <bool> glance-leaving;
+    in property <bool> glance-can-split;
+    in property <PaneBox> glance-card;
+    callback glance-dismiss();
+    callback glance-left();
+    callback glance-keep(bool);
     // The sidebar.
     callback tab-pressed(int, length, length);
     callback tab-moved(length, length);
@@ -1336,6 +1345,24 @@ export component AppWindow inherits Window {
                             toolbar-items: root.toolbar-items;
                             toolbar-toggled(i) => { root.toolbar-toggled(i); }
                             close => { root.settings-close(); }
+                            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                        }
+                        // The link popup: over everything in the page area.
+                        GlanceLayer {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width;
+                            height: parent.height;
+                            open: root.glance-open;
+                            leaving: root.glance-leaving;
+                            can-split: root.glance-can-split;
+                            card-x: (root.page-x - root.page-l + root.glance-card.x) * 1phx;
+                            card-y: (root.page-y - root.page-t + root.glance-card.y) * 1phx;
+                            card-w: root.glance-card.w * 1phx;
+                            card-h: root.glance-card.h * 1phx;
+                            dismiss => { root.glance-dismiss(); }
+                            left => { root.glance-left(); }
+                            keep(split) => { root.glance-keep(split); }
                             tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                         }
                         // The page hides behind its still while the suggestions show: a click on it is a way out

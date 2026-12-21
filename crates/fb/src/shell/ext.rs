@@ -387,6 +387,8 @@ impl Shell {
             self.note_popup("no-popup: the dialog is open".to_string());
             return vec![UiAct::FocusDialog];
         }
+        // An extension acts on the front tab: the popup over it ends first.
+        self.close_glance();
         let reopen = self
             .win
             .ext_popup
@@ -486,7 +488,7 @@ impl Shell {
             };
             self.web.run_view_script(&Slot::overlay(&tab), id, js);
         } else {
-            let tab = self.active().unwrap_or_default().to_string();
+            let tab = self.shown_tab().unwrap_or_default().to_string();
             self.web.run_view_script(&Slot::page(&tab), id, js);
         }
     }
@@ -494,7 +496,7 @@ impl Shell {
     /// Calls a DevTools Protocol method of the tab in front for the e2e (a click the page sees as the
     /// person's); the answer is kept by id with the scripts'.
     pub fn run_cdp(&mut self, id: u64, method: &str, params: &str) {
-        let tab = self.active().unwrap_or_default().to_string();
+        let tab = self.shown_tab().unwrap_or_default().to_string();
         self.web.cdp(&tab, id, method, params);
     }
 

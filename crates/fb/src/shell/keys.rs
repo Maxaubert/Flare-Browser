@@ -17,10 +17,14 @@ impl Shell {
 
     /// Hands the page's key hook the chord table: a chord never reaches the page.
     pub fn take_keys(&mut self) {
+        let glance = std::rc::Rc::clone(&self.glance_keys);
         self.web
-            .set_key_filter(std::rc::Rc::new(|k: &fb_web::KeyPress| {
+            .set_key_filter(std::rc::Rc::new(move |k: &fb_web::KeyPress| {
                 Shell::takes_key(&Key::new(page_vk(k), k.ctrl, k.shift, k.alt))
                     || Shell::popup_takes(k)
+                    || (glance.get()
+                        && k.vk == fb_tabs::keymap::vk::ESCAPE
+                        && !(k.ctrl || k.shift || k.alt))
             }));
     }
 
@@ -42,6 +46,13 @@ impl Shell {
             && let Some(acts) = self.escape_drag()
         {
             return acts;
+        }
+        if k.vk == fb_tabs::keymap::vk::ESCAPE
+            && !(k.ctrl || k.shift || k.alt)
+            && self.win.glance.is_some()
+            && !self.overlay_open()
+        {
+            return vec![UiAct::LeaveGlance];
         }
         let Some(chord) = chord_of(k) else {
             return Vec::new();
@@ -74,6 +85,26 @@ impl Shell {
         self.close_menu();
         self.close_bookmark_menu();
         let before = self.active().map(str::to_string);
+        // The link popup in front: the keys are about it, or end it.
+        if self.win.glance.is_some() {
+            match chord {
+                Chord::CloseTab => return self.close_glance(),
+                // The find bar searches the front tab, which is covered.
+                Chord::Find | Chord::FindNext | Chord::FindPrevious => return Vec::new(),
+                // Another page, or the field: the popup ends first.
+                Chord::NewTab
+                | Chord::ReopenTab
+                | Chord::Address
+                | Chord::History
+                | Chord::Bookmarks
+                | Chord::Downloads
+                | Chord::Settings => {
+                    self.close_glance();
+                }
+                // These act on the popup (reload, back, the star), or change the tab, which ends it.
+                _ => {}
+            }
+        }
         match chord {
             Chord::NewTab => return self.new_blank_tab(),
             Chord::ReopenTab => return self.reopen_closed(),

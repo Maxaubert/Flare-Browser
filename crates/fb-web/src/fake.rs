@@ -38,6 +38,8 @@ pub enum Call {
     Resume(String),
     /// `mute` of the tab's page.
     Muted(String, bool),
+    /// `set_link_glance` of the tab's page.
+    LinkGlance(String, bool),
     /// `set_background` of the tab's page.
     Background(String, bool),
     /// `set_page_look`: the scheme and the background.
@@ -401,6 +403,13 @@ impl WebBackend for FakeWeb {
         if let Some(v) = s.views.get_mut(&Slot::page(tab)) {
             v.muted = muted;
         }
+    }
+
+    fn set_link_glance(&mut self, tab: &str, on: bool) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::LinkGlance(tab.into(), on));
     }
 
     fn close_view(&mut self, slot: &Slot) {

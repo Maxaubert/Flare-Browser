@@ -86,6 +86,7 @@ impl Shell {
                 self.web.answer_download(*id, None);
             }
             WebEvent::NewTab { tab, .. } if self.is_spare(tab) => {}
+            WebEvent::Glance { tab, .. } if self.is_spare(tab) => {}
             _ => return false,
         }
         true
@@ -149,6 +150,7 @@ impl Shell {
             && self.settle_at.is_none()
             && self.win.hold.is_none()
             && self.win.closing.is_empty()
+            && self.win.glance.is_none()
             // A view made now could take the keys from a toolbar popup, and close it.
             && self.win.ext_popup.is_none()
             && self.win.bounds.w > 0

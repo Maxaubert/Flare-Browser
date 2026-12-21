@@ -181,6 +181,32 @@ impl Ctl {
         }
     }
 
+    /// A click beside the link popup, its Close, or Escape: the close animation, or at once where nothing of the
+    /// popup is drawn yet.
+    pub(crate) fn glance_dismiss(&mut self) {
+        if self.shell.glance_shown().is_some() {
+            self.shell.leave_glance();
+        } else {
+            let acts = self.shell.close_glance();
+            self.apply(acts);
+        }
+        self.sync();
+    }
+
+    /// The close animation ran out.
+    pub(crate) fn glance_left(&mut self) {
+        let acts = self.shell.close_glance();
+        self.apply(acts);
+        self.sync();
+    }
+
+    /// "Open as tab", or "Open in split".
+    pub(crate) fn glance_keep(&mut self, split: bool) {
+        let acts = self.shell.keep_glance(split);
+        self.apply(acts);
+        self.sync();
+    }
+
     /// A left press on the main window: in a split, a pane with no view of its own takes the focus by it.
     pub(crate) fn pane_press(&mut self) {
         let mut p = POINT { x: 0, y: 0 };

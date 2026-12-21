@@ -35,6 +35,9 @@ impl Shell {
 
     /// The tab whose question the drawer shows: the focused pane's first, else another visible pane's.
     pub(super) fn perm_tab(&self) -> Option<&str> {
+        if let Some(g) = &self.win.glance {
+            return Some(g.tab.as_str());
+        }
         let active = self.active()?;
         if self.perms.front_request(active).is_some() || !self.front_in_split() {
             return Some(active);
