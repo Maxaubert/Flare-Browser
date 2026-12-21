@@ -540,6 +540,7 @@ impl Shell {
             self.doc_seq += 1;
             p.doc_gen = self.doc_seq;
         }
+        let p_untouched = p.untouched;
         match e {
             WebEvent::Ready { .. } => {
                 p.ready = true;
@@ -556,6 +557,10 @@ impl Shell {
                 if self.win.focus_when_ready.as_deref() == Some(tab.as_str()) {
                     self.win.focus_when_ready = None;
                     if self.active() == Some(tab.as_str()) {
+                        // An untouched new tab: its field may hold typed text by now, kept as it is.
+                        if p_untouched {
+                            return vec![UiAct::HoldAddress];
+                        }
                         return vec![self.focus_front()];
                     }
                 }
@@ -599,7 +604,10 @@ impl Shell {
                 // 2026-12-06, 3). A step that only changes the `#fragment` is not (an anchor, a scroll-spy), and a
                 // tab's steps count at most once a second, the newest after (review of PR 19, 4): a page that moves
                 // its address as you pan or scroll must not flood the history.
-                if recordable(&url) && without_fragment(&p.visited) != without_fragment(&url) {
+                if p.untouched {
+                    p.visited.clone_from(&url);
+                } else if recordable(&url) && without_fragment(&p.visited) != without_fragment(&url)
+                {
                     p.visited.clone_from(&url);
                     let title = p.title.clone();
                     let now = (self.clock)();
@@ -639,6 +647,9 @@ impl Shell {
             }
             WebEvent::Loaded { ok, url, nav, .. } => {
                 p.loading = false;
+                if p.start_load {
+                    p.start_done.get_or_insert_with(Instant::now);
+                }
                 if ok {
                     // A document committed (a reload changes no address, so it raises no `Url`).
                     p.blocked_kept = None;
@@ -658,7 +669,12 @@ impl Shell {
                         p.committed.clone()
                     };
                     // A `#fragment` step's `Loaded` is no new page (review of PR 19, 4).
-                    if recordable(&at) && without_fragment(&p.visited) != without_fragment(&at) {
+                    // Nor is a new tab's own page a visit (it would fill the history and the top tiles).
+                    if p.untouched || (p.start_load && p.loaded == 1) {
+                        p.visited.clone_from(&at);
+                    } else if recordable(&at)
+                        && without_fragment(&p.visited) != without_fragment(&at)
+                    {
                         p.visited.clone_from(&at);
                         let title = p.title.clone();
                         let now = (self.clock)();

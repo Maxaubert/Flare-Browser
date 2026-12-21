@@ -85,7 +85,7 @@ impl Shell {
             && !self.front_in_split()
             && !self.overlay_open()
             && (!self.win.closing.is_empty()
-                || (self.ntp_waiting(id)
+                || ((self.ntp_waiting(id) || self.start_waiting(id, Instant::now()))
                     && self.win.shown.iter().any(|v| v != id && self.has_view(v))))
     }
 
@@ -164,6 +164,7 @@ impl Shell {
         if !self.has_view(&h.tab) {
             self.end_hold("gone");
         } else if !self.ntp_waiting(&h.tab)
+            && !self.start_waiting(&h.tab, now)
             && (self.win.closing.is_empty()
                 || now.saturating_duration_since(h.since) >= Duration::from_millis(PAINT_MS))
         {

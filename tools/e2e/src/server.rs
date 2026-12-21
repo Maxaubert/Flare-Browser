@@ -216,6 +216,14 @@ var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; 
         "fb-e2e tall",
         "<p id=\"top\">A tall page for the sleep test's scroll position.</p><div style=\"height:6000px\"></div><p>The end.</p>",
     ),
+    // A page that grabs for the keys: a focused field, and `focus()` again late (the last with a new title).
+    (
+        "/focus-grab",
+        "fb-e2e focus grab",
+        "<style>body{margin:0}div{height:200px;background:#2060c0}</style><input id=\"i\" autofocus><div></div><p>A page that wants the keys.</p><script>\
+var i = document.getElementById('i'); function grab() { window.focus(); i.blur(); i.focus(); } grab(); addEventListener('load', grab); \
+setTimeout(grab, 300); setTimeout(grab, 1500); setTimeout(function () { grab(); document.title = 'fb-e2e grabbed'; }, 2500);</script>",
+    ),
     // Two pages filled with one strong colour each (PR 15): a frame that shows anything else in the page area while
     // the centered bar opens (the window's ground, a page from before) is seen at once.
     (

@@ -1,0 +1,302 @@
+//! A new tab at the person's own address (Max, 2026-12-20: "add an option in settings to set any page as the new tab
+//! page ... have it still open the url bar empty on new tab so that you can immediately start typing").
+//!
+//! - `newtab-url`: the address is set through the settings page's New tab section; a new tab opens it with an empty
+//!   address field that has the keys, no frame of the page area is empty on the way, the load is no visit, a click on
+//!   the page or Escape shows the address, Enter takes the tab elsewhere, and a restart keeps the setting.
+//! - `newtab-url-focus` (hidden desktop, `--e2e-focus`): the page grabs for the keys (`autofocus`, late `focus()`);
+//!   typed keys, delivered as Windows delivers them, still land in the address field.
+
+use std::ffi::OsString;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::settings_cog::section;
+use crate::tabs::{WAIT, check, front_title};
+use crate::{Ctx, Run, frames};
+
+/// The settings list's New tab entry (`settings_nav.rs`).
+const NEW_TAB: usize = 3;
+/// The title `/focus-grab` takes after its last grab for the keys.
+const GRABBED: &str = "fb-e2e grabbed";
+/// What the page's own field holds (nothing typed may reach it) and whether the page has the keys.
+const PAGE: &str = "({value: document.getElementById('i').value, focus: document.hasFocus()})";
+
+fn front_url(s: &Value) -> &str {
+    s["tabs"]
+        .as_array()
+        .and_then(|t| t.iter().find(|t| t["id"] == s["active"]))
+        .and_then(|t| t["url"].as_str())
+        .unwrap_or("")
+}
+
+fn start_at(run: &mut Run) -> Result<Value, String> {
+    run.key("ctrl+t")?;
+    run.wait_for(
+        "the new tab page grabbed for the keys",
+        Duration::from_secs(30),
+        |s| front_title(s, GRABBED) && s["loading"] != true,
+    )?;
+    std::thread::sleep(Duration::from_millis(500));
+    run.cmd(json!({"do": "noop"}))
+}
+
+fn empty_field(s: &Value) -> Result<(), String> {
+    check(
+        s["ui"]["address"] == "" && s["bar"]["address"] == "" && s["ui"]["address_focused"] == true,
+        "a new tab's address field is empty and has the keys",
+        s,
+    )
+}
+
+fn click_at(run: &mut Run, b: &Value, across: f64) -> Result<Value, String> {
+    let f = |i: usize| b[i].as_f64().unwrap_or(0.0);
+    let x = (f(0) + f(2) * across).round() as i64;
+    let y = (f(1) + f(3) / 2.0).round() as i64;
+    run.cmd(json!({"do": "click-at", "x": x, "y": y}))
+}
+
+pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
+    let home = format!("{}/focus-grab", ctx.base);
+    let other = format!("{}/page-b", ctx.base);
+    // The first page has something to see, so that a frame without it counts as empty.
+    let mut run = Run::start(ctx, &format!("{home}?first"))?;
+    run.wait_for("the first page", Duration::from_secs(60), |s| {
+        front_title(s, GRABBED)
+    })?;
+    // Through the settings page, as a person does.
+    run.cmd(json!({"do": "settings"}))?;
+    run.wait_for("the settings page", WAIT, |s| {
+        s["internal_page"] == "Settings" && s["settings"]["any"] == true
+    })?;
+    let s = section(&mut run, NEW_TAB, "Settings")?;
+    check(
+        s["settings"]["start"]["custom"] == false,
+        "the default page is chosen at first",
+        &s,
+    )?;
+    // The row's place once the section's entrance is over.
+    std::thread::sleep(Duration::from_millis(500));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    let s = click_at(&mut run, &s["settings"]["start"]["mode_box"], 0.75)?;
+    check(
+        s["settings"]["start"]["custom"] == true,
+        "a click chooses Custom address",
+        &s,
+    )?;
+    std::thread::sleep(Duration::from_millis(400));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    click_at(&mut run, &s["settings"]["start"]["field_box"], 0.5)?;
+    run.cmd(json!({"do": "type-here", "text": home}))?;
+    let s = run.wait_for("the typed address taken", WAIT, |s| {
+        s["settings"]["start"]["address"] == home.as_str() && s["settings"]["start"]["error"] == ""
+    })?;
+    let file = run.profile().join("settings.json");
+    let t0 = std::time::Instant::now();
+    let saved = loop {
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let v: Value = serde_json::from_str(&text).unwrap_or_default();
+        if v["new_tab_address"]["address"] == home.as_str() || t0.elapsed() > WAIT {
+            break v["new_tab_address"].clone();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    check(
+        saved["custom"] == true && saved["address"] == home.as_str(),
+        &format!(
+            "settings.json keeps it: file {}",
+            std::fs::read_to_string(&file).unwrap_or_default()
+        ),
+        &json!({"saved": saved, "state": s["settings"]["start"]}),
+    )?;
+    if let Some(dir) = std::env::var_os("FB_E2E_SHOT_DIR") {
+        std::thread::sleep(Duration::from_millis(500));
+        let path = std::path::Path::new(&dir).join("newtab-url-settings.png");
+        run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
+    }
+    run.key("ctrl+w")?;
+    let s = run.wait_for("back on the first page", WAIT, |s| front_title(s, GRABBED))?;
+    std::thread::sleep(Duration::from_millis(500));
+
+    // No empty frame on the way to the new tab, and typing at once goes to the field.
+    let b = s["tabs"][0]["probe"]["bounds"].clone();
+    let n = |i: usize| {
+        b[i].as_i64()
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(0)
+    };
+    let area = frames::Area {
+        x: n(0),
+        y: n(1),
+        w: n(2),
+        h: n(3),
+        skip: (0, 0),
+    };
+    let rec = frames::Recorder::start(run.hwnd()?, area, [0, 0, 0]);
+    std::thread::sleep(Duration::from_millis(500));
+    let s = start_at(&mut run)?;
+    std::thread::sleep(Duration::from_millis(500));
+    let seen = rec.finish()?;
+    let bare = seen.iter().filter(|f| f.detail < 0.004).count();
+    println!("  opening: {} frames, {bare} empty", seen.len());
+    check(
+        seen.len() > 10 && bare == 0,
+        "no frame of the page area was empty",
+        &json!({"frames": seen.len(), "empty": bare}),
+    )?;
+    empty_field(&s)?;
+    check(front_url(&s) == home, "the new tab is at the address", &s)?;
+    let s = run.cmd(json!({"do": "type-here", "text": "pag"}))?;
+    check(s["ui"]["address"] == "pag", "typing lands in the field", &s)?;
+    let page: Value = run.script(false, PAGE)?;
+    check(page["value"] == "", "nothing typed reached the page", &page)?;
+
+    // Escape: the field is the page's again.
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("Escape shows the address", WAIT, |s| {
+        s["ui"]["address"] == home.as_str() && s["ui"]["address_focused"] == false
+    })?;
+
+    // The page taking the keys by itself changes nothing; a click on it does.
+    let s = start_at(&mut run)?;
+    let tab = s["active"].clone();
+    let s = run.cmd(json!({"do": "pane-focus", "tab": tab}))?;
+    empty_field(&s)?;
+    run.cmd(json!({"do": "click-page"}))?;
+    run.wait_for("a click on the page shows the address", WAIT, |s| {
+        s["ui"]["address"] == home.as_str() && s["ui"]["address_focused"] == false
+    })?;
+
+    // Enter takes the new tab elsewhere.
+    let tabs = start_at(&mut run)?["tabs"].as_array().map_or(0, Vec::len);
+    run.cmd(json!({"do": "type-here", "text": other}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("Enter opens in the new tab", WAIT, |s| {
+        front_title(s, "fb-e2e page b")
+    })?;
+    check(
+        s["tabs"].as_array().map_or(0, Vec::len) == tabs,
+        "in the same tab",
+        &s,
+    )?;
+
+    // The new tab's own page is no visit.
+    run.key("ctrl+h")?;
+    let s = run.wait_for("the history", WAIT, |s| {
+        s["records"]["history"]["loaded"] == true
+    })?;
+    let entries = &s["records"]["history"]["entries"];
+    let urls: Vec<&str> = entries
+        .as_array()
+        .map(|e| e.iter().filter_map(|e| e["url"].as_str()).collect())
+        .unwrap_or_default();
+    check(
+        urls.contains(&other.as_str()) && !urls.contains(&home.as_str()),
+        "the history has the typed page and not the new tab's",
+        entries,
+    )?;
+
+    // A restart keeps it.
+    run.quit()?;
+    let profile = run.take_profile()?;
+    let mut run = Run::start_on(ctx, "", &[] as &[OsString], profile)?;
+    run.wait_for("the session back", Duration::from_secs(60), |s| {
+        s["tabs"].as_array().is_some_and(|t| t.len() > 1)
+    })?;
+    std::thread::sleep(Duration::from_secs(2));
+    let s = start_at(&mut run)?;
+    empty_field(&s)?;
+    check(front_url(&s) == home, "the address after a restart", &s)?;
+    run.quit()
+}
+
+/// Types `text` as Windows delivers it: each key goes to the window that has the keys, and shows in the field.
+/// (A key is sent again when it does not show: on the hidden desktop the window's caption may flash, and while it
+/// does the field is without the keys half of the time and drops what was typed, as with the default new tab.)
+fn os_type(run: &mut Run, text: &str) -> Result<(), String> {
+    for c in text.chars() {
+        let mut shown = false;
+        for attempt in 0..30 {
+            let s = run.cmd(json!({"do": "os-key", "key": c.to_string()}))?;
+            check(
+                s["keys_class"] == "Window Class",
+                "the keys are the window's, not the page's",
+                &json!({"keys_class": s["keys_class"], "ui": s["ui"]}),
+            )?;
+            // Looked at soon, before a flash takes it; the key's release (150 ms) is waited out after.
+            std::thread::sleep(Duration::from_millis(60));
+            let s = run.cmd(json!({"do": "noop"}))?;
+            shown = s["ui"]["address"].as_str().is_some_and(|d| d.ends_with(c));
+            // Not in step with the flashing.
+            std::thread::sleep(Duration::from_millis(160 + attempt * 41 % 300));
+            if shown {
+                break;
+            }
+        }
+        if !shown {
+            return Err(format!("the key {c} never showed in the address field"));
+        }
+    }
+    Ok(())
+}
+
+fn page_has_no_keys(run: &mut Run) -> Result<(), String> {
+    let page: Value = run.script(false, PAGE)?;
+    println!("  the page: {page}");
+    check(
+        page["value"] == "" && page["focus"] == false,
+        "the page never had the keys",
+        &page,
+    )
+}
+
+pub fn keeps_the_keys(ctx: &Ctx) -> Result<(), String> {
+    let home = format!("{}/focus-grab", ctx.base);
+    let flags: Vec<OsString> = vec!["--e2e-focus".into()];
+    let settings = json!({"new_tab_address": {"custom": true, "address": home}});
+    let profile = tempfile::Builder::new()
+        .prefix("fb-e2e-")
+        .tempdir()
+        .map_err(|e| format!("a profile folder: {e}"))?;
+    std::fs::write(profile.path().join("settings.json"), settings.to_string())
+        .map_err(|e| format!("settings.json: {e}"))?;
+    // A start with nothing to restore and no address: the first tab is a new tab.
+    let mut run = Run::start_on(ctx, "", &flags, profile)?;
+    let grabbed = |run: &mut Run| {
+        run.wait_for(
+            "the page grabbed for the keys",
+            Duration::from_secs(60),
+            |s| front_title(s, GRABBED) && s["loading"] != true,
+        )?;
+        std::thread::sleep(Duration::from_secs(1));
+        run.cmd(json!({"do": "noop"}))
+    };
+    let s = grabbed(&mut run)?;
+    check(
+        s["ui"]["address"] == "" && s["keys_class"] == "Window Class",
+        "a first start: the empty field has the keys",
+        &s,
+    )?;
+    os_type(&mut run, "ab")?;
+    page_has_no_keys(&mut run)?;
+    // A new tab, typed into while its page is still on its way, and again after its last grab.
+    run.key("ctrl+t")?;
+    os_type(&mut run, "cd")?;
+    grabbed(&mut run)?;
+    os_type(&mut run, "ef")?;
+    page_has_no_keys(&mut run)?;
+    // Escape gives the page its keys back.
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("Escape shows the address", WAIT, |s| {
+        s["ui"]["address"] == home.as_str()
+    })?;
+    std::thread::sleep(Duration::from_millis(300));
+    let page: Value = run.script(false, PAGE)?;
+    check(
+        page["focus"] == true,
+        "after Escape the page has the keys",
+        &page,
+    )?;
+    run.quit()
+}

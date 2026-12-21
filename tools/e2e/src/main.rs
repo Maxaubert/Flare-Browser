@@ -21,6 +21,7 @@ mod ext_install;
 mod frames;
 mod layout;
 mod newtab_smooth;
+mod newtab_url;
 mod omni;
 mod pages;
 mod pages_nav;
@@ -202,6 +203,12 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("omni-window", omni::window, Needs::Nothing),
     ("omni-recents", omni::recents, Needs::Nothing),
     ("sidebar-newtab", tabs::new_tab_row, Needs::Nothing),
+    ("newtab-url", newtab_url::set_and_use, Needs::Nothing),
+    (
+        "newtab-url-focus",
+        newtab_url::keeps_the_keys,
+        Needs::HiddenDesktop,
+    ),
     ("backdrop-blur", quick::backdrop_blur, Needs::Nothing),
     ("quick-face-look", quick::face_look, Needs::Nothing),
     ("quick-bar", quick::bar, Needs::Nothing),

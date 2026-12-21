@@ -37,6 +37,7 @@ export global SettingsKeys {
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong";
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake";
     out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions";
+    out property <string> nt-start: "new tab page custom address url default home start page open website";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
     out property <string> nt-pic: "new tab picture wallpaper choose file image photo";
     out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus";
@@ -785,6 +786,24 @@ export component SettingsPage inherits Rectangle {
     callback newtab-forget-prices();
     callback newtab-hide-shop();
     property <bool> reset-armed;
+    // What a new tab opens (`start_page.rs`): the default page or the person's address, its text and why it is
+    // refused ("" when it is not).
+    in property <bool> start-custom;
+    in-out property <string> start-address;
+    in property <string> start-error;
+    callback start-mode-picked(int);
+    callback start-address-edited(string);
+    // The two choices' box and the address field's (window coordinates), for the e2e's clicks.
+    out property <length> start-mode-x: start-mode.absolute-position.x;
+    out property <length> start-mode-y: start-mode.absolute-position.y;
+    out property <length> start-mode-w: start-shows ? start-mode.width : 0px;
+    out property <length> start-mode-h: start-mode.height;
+    out property <length> start-field-x: start-field.absolute-position.x;
+    out property <length> start-field-y: start-field.absolute-position.y;
+    out property <length> start-field-w: start-shows && start-custom ? start-field.width : 0px;
+    out property <length> start-field-h: start-field.height;
+    out property <bool> start-field-focused: start-field.focused;
+    property <bool> start-shows: root.shows(3, SettingsKeys.nt-start);
     // The Toolbar section (PR 30): every tool with its box, and a box flipped (its row).
     in property <[ToolbarItem]> toolbar-items;
     callback toolbar-toggled(int);
@@ -813,7 +832,7 @@ export component SettingsPage inherits Rectangle {
     // the wait for a new key ends when they go.
     property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
     property <bool> g-advanced: root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
-    property <bool> any-match: root.g-theme || root.g-colours || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
+    property <bool> any-match: root.start-shows || root.g-theme || root.g-colours || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
         || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.shows(4, SettingsKeys.downloads);
     // The heading of a group: with a search on, it names its section too.
     pure function heading(section-name: string, text: string) -> string {
@@ -859,7 +878,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     public function focus-page() { keys.focus(); }
-    out property <bool> page-has-focus: keys.has-focus || command.focused || root.find-focused;
+    out property <bool> page-has-focus: keys.has-focus || command.focused || root.find-focused || start-field.focused;
     property <bool> find-focused;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
@@ -1122,6 +1141,48 @@ export component SettingsPage inherits Rectangle {
             }
 
             // ---- New tab ----
+            // What a new tab opens. Made always (the e2e reads its boxes), at no height while it does not show.
+            Rectangle {
+                visible: root.start-shows;
+                height: root.start-shows ? start-body.preferred-height : 0px;
+                start-body := VerticalLayout {
+                    alignment: start;
+                    GroupTitle { text: root.heading("New tab", "Opens"); }
+                    Card {
+                        Row {
+                            tinted: root.query != "";
+                            title: "New tab page";
+                            line: root.start-custom
+                                ? "New tabs open your address. The address field stays empty and ready to type."
+                                : "New tabs open the browser's own page.";
+                            start-mode := Segmented {
+                                width: 236px;
+                                labels: ["Default", "Custom address"];
+                                chosen: root.start-custom ? 1 : 0;
+                                picked(i) => { root.start-mode-picked(i); }
+                            }
+                        }
+                        Rectangle {
+                            visible: root.start-custom;
+                            height: root.start-custom ? address-row.preferred-height : 0px;
+                            address-row := StackRow {
+                                divider: true;
+                                tinted: root.query != "";
+                                title: "Address";
+                                line: root.start-error != "" ? root.start-error : "A web address, for example example.com.";
+                                line-error: root.start-error != "";
+                                start-field := Field {
+                                    glyph: Glyphs.plus-sidebar;
+                                    placeholder: "example.com";
+                                    text <=> root.start-address;
+                                    edited(t) => { root.start-address-edited(t); }
+                                    escape => { root.close(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if root.g-newtab: GroupTitle { text: root.heading("New tab", "New tab page"); }
             if root.g-newtab: Card {
                 if !root.newtab-web && root.shows(3, SettingsKeys.nt-bg): StackRow {

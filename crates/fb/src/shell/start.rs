@@ -1,0 +1,65 @@
+//! New blank tabs at the person's own address (`start_page.rs`). Such a tab is "untouched" until the person clicks
+//! its page, presses Escape or sends it somewhere: until then the address field is empty and has the keys, the page
+//! never takes them by itself, and the page's load is no visit.
+
+use super::*;
+use crate::start_page::StartPage;
+
+impl Shell {
+    /// The new tab page the shell starts with.
+    pub fn with_start_page(mut self, start: StartPage) -> Self {
+        self.start_page = start;
+        self
+    }
+
+    /// The new tab page as set.
+    pub fn start_page(&self) -> &StartPage {
+        &self.start_page
+    }
+
+    /// The settings page changed it: the next new tab follows, in every window. Tabs already open are left.
+    pub fn set_start_page(&mut self, start: StartPage) {
+        self.start_page = start;
+    }
+
+    /// Opens a new blank tab: at the person's address when one is set (the tab is then untouched), else the blank
+    /// page. The answer is its id.
+    pub(super) fn new_start_tab(&mut self, place: Place, front: bool) -> String {
+        let custom = self.start_page.url();
+        self.opening_start = custom.is_some();
+        let id = self.new_tab(custom.as_deref().unwrap_or(START_PAGE), place, front);
+        self.opening_start = false;
+        id
+    }
+
+    /// The tab `id` is a new tab at the person's address that nothing was done with yet.
+    pub fn is_untouched(&self, id: &str) -> bool {
+        self.pages.get(id).is_some_and(|p| p.untouched)
+    }
+
+    /// The person took the tab `id`'s page: its address shows from now on.
+    pub fn touch(&mut self, id: &str) {
+        if let Some(p) = self.pages.get_mut(id) {
+            p.untouched = false;
+        }
+    }
+
+    /// [`Shell::touch`] for the tab in front.
+    pub fn touch_front(&mut self) {
+        if let Some(id) = self.active().map(str::to_string) {
+            self.touch(&id);
+        }
+    }
+
+    /// The new tab at the person's address has nothing painted yet: it waits unseen as the new tab page does
+    /// (`hold.rs`). A moment after its load ended, however it ended, it counts as painted.
+    pub(super) fn start_waiting(&self, id: &str, now: Instant) -> bool {
+        self.pages.get(id).is_some_and(|p| {
+            p.start_load
+                && p.failed.is_none()
+                && p.start_done.is_none_or(|at| {
+                    now.saturating_duration_since(at) < Duration::from_millis(hold::PAINT_MS)
+                })
+        })
+    }
+}

@@ -259,6 +259,21 @@ export component AppWindow inherits Window {
     in property <NewThumb> newtab-preview;
     in property <int> newtab-count;
     in property <int> newtab-hidden;
+    // What a new tab opens (the settings page's New tab section).
+    in property <bool> start-custom;
+    in-out property <string> start-address;
+    in property <string> start-error;
+    callback start-mode-picked(int);
+    callback start-address-edited(string);
+    out property <length> start-mode-x: settings.start-mode-x;
+    out property <length> start-mode-y: settings.start-mode-y;
+    out property <length> start-mode-w: settings.start-mode-w;
+    out property <length> start-mode-h: settings.start-mode-h;
+    out property <length> start-field-x: settings.start-field-x;
+    out property <length> start-field-y: settings.start-field-y;
+    out property <length> start-field-w: settings.start-field-w;
+    out property <length> start-field-h: settings.start-field-h;
+    out property <bool> start-field-focused: settings.start-field-focused;
     // The plus tile takes an address (the window clears it once the site is added); a failed one says why.
     in-out property <bool> newtab-adding;
     in property <string> newtab-add-note;
@@ -1287,6 +1302,11 @@ export component AppWindow inherits Window {
                             newtab-preview: root.newtab-preview;
                             newtab-count: root.newtab-count;
                             newtab-hidden: root.newtab-hidden;
+                            start-custom: root.start-custom;
+                            start-address <=> root.start-address;
+                            start-error: root.start-error;
+                            start-mode-picked(i) => { root.start-mode-picked(i); }
+                            start-address-edited(t) => { root.start-address-edited(t); }
                             newtab-background-picked(i) => { root.newtab-background-picked(i); }
                             newtab-choose => { root.newtab-choose(); }
                             newtab-count-picked(i) => { root.newtab-count-picked(i); }

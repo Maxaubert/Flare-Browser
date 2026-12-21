@@ -101,6 +101,7 @@ mod side_slide;
 mod site_icons;
 mod sleep_settings;
 mod split_glue;
+mod start_page;
 mod startup;
 mod still_blur;
 mod still_cover;
@@ -698,6 +699,19 @@ impl Ctl {
         }
         // A blocked request only moves the shield's count, and an ad-heavy page has hundreds: they share one sync.
         let count_only = matches!(e, WebEvent::Blocked { .. });
+        // An untouched new tab's page never takes the keys by itself (a site's autofocus): only a click on it does.
+        if let WebEvent::Focus { tab, has: true } = &e
+            && self.shell.is_untouched(tab)
+            && self.shell.active() == Some(tab.as_str())
+        {
+            if self.page_pressed() {
+                self.shell.touch(tab);
+            } else {
+                log::debug!("a new tab's page took the keys by itself: taken back tab={tab}");
+                self.keys_back();
+                return;
+            }
+        }
         // A click on the page takes the keys from the address pill (clicked inline, Escape or a click elsewhere ends
         // it): the pill narrows again. Only a real focus move; the e2e window never moves the keys.
         if matches!(e, WebEvent::Focus { has: true, .. })
@@ -720,22 +734,64 @@ impl Ctl {
         self.apply(acts);
     }
 
+    /// The window takes the keys from the page's child window (never under --e2e: the parked window must not be
+    /// activated).
+    fn keys_back(&self) {
+        if self.real_focus {
+            // SAFETY: SetFocus on our own live window, from its own thread.
+            unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.win.hwnd as *mut _);
+            }
+        }
+    }
+
+    /// A mouse button is down over the page area, or was pressed there since the last look (the low bit, which this
+    /// look clears): how a click on the page is told from a page that takes the keys by itself.
+    fn page_pressed(&self) -> bool {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        let mut pressed = false;
+        for button in [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON] {
+            // SAFETY: only reads the button's state.
+            let s = unsafe { GetAsyncKeyState(i32::from(button)) };
+            pressed |= s < 0 || s & 1 != 0;
+        }
+        let Some(app) = self.win.app.upgrade() else {
+            return false;
+        };
+        let (mut origin, mut at) = (POINT { x: 0, y: 0 }, POINT { x: 0, y: 0 });
+        // SAFETY: both calls write the point they are given; the window is our own.
+        let found = unsafe {
+            ClientToScreen(self.win.hwnd as _, &raw mut origin) != 0
+                && GetCursorPos(&raw mut at) != 0
+        };
+        let page = page_rect(&app);
+        let (x, y) = (at.x - origin.x - page.x, at.y - origin.y - page.y);
+        pressed && found && x >= 0 && y >= 0 && x < page.w && y < page.h
+    }
+
     /// Carries out what the shell asked of the window, then shows its state.
     fn apply(&mut self, acts: Vec<UiAct>) {
         for act in acts {
             match act {
                 UiAct::FocusAddress => {
+                    // A click made before (on the sidebar's New tab row) is not one on the page that follows.
+                    self.page_pressed();
+                    // The window takes the keys from the page's child window first.
+                    self.keys_back();
                     if let Some(app) = self.win.app.upgrade() {
-                        // The window takes the keys from the page's child window first (never under --e2e: the
-                        // parked window must not be activated).
-                        if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
-                        }
+                        app.invoke_focus_address();
+                    }
+                }
+                UiAct::HoldAddress => {
+                    self.keys_back();
+                    if let Some(app) = self.win.app.upgrade()
+                        && !app.get_address_focused()
+                    {
                         app.invoke_focus_address();
                     }
                 }
@@ -757,6 +813,8 @@ impl Ctl {
                     self.open_omni_window(fresh);
                 }
                 UiAct::FocusPage => {
+                    // The keys go to the page on purpose (Escape, Enter, a click beside the suggestions).
+                    self.shell.touch_front();
                     if let Some(app) = self.win.app.upgrade() {
                         app.invoke_blur_address();
                     }

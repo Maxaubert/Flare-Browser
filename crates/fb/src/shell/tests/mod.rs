@@ -18,6 +18,7 @@ mod records;
 mod shield;
 mod sleep;
 mod split;
+mod start;
 mod switch;
 mod windows;
 
