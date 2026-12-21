@@ -214,7 +214,7 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
 /// Types `text` as Windows delivers it: each key goes to the window that has the keys, and shows in the field.
 /// (A key is sent again when it does not show: on the hidden desktop the window's caption may flash, and while it
 /// does the field is without the keys half of the time and drops what was typed, as with the default new tab.)
-fn os_type(run: &mut Run, text: &str) -> Result<(), String> {
+pub(crate) fn os_type(run: &mut Run, text: &str) -> Result<(), String> {
     for c in text.chars() {
         let mut shown = false;
         for attempt in 0..30 {

@@ -64,6 +64,10 @@ unsafe extern "system" fn child(hwnd: HWND, lparam: LPARAM) -> i32 {
                 y: r.top,
             };
             ScreenToClient(f.main, &raw mut at);
+            // The new tab page made ahead paints for a moment far to the right of the window (`shell/spare.rs`).
+            if at.x >= 15_000 {
+                return 1;
+            }
             f.out.push(format!(
                 "{},{},{}x{}",
                 at.x,

@@ -21,6 +21,7 @@ mod ext;
 mod ext_install;
 mod frames;
 mod layout;
+mod newtab_preload;
 mod newtab_smooth;
 mod newtab_url;
 mod omni;
@@ -137,6 +138,13 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tab-perf", tab_perf::perf, Needs::ByName),
     ("tab-spam", tab_spam::spam, Needs::ByName),
     ("newtab-smooth", newtab_smooth::smooth, Needs::Nothing),
+    ("newtab-preload", newtab_preload::preload, Needs::Nothing),
+    ("newtab-time", newtab_preload::time, Needs::ByName),
+    (
+        "newtab-preload-focus",
+        newtab_preload::focus,
+        Needs::HiddenDesktop,
+    ),
     ("reap", reap, Needs::Nothing),
     ("fail-exit", fail_exit, Needs::Nothing),
     ("ext-content-script", ext::content_script, Needs::Nothing),

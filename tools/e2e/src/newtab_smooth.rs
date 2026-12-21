@@ -17,7 +17,7 @@ const FLAT: f64 = 0.004;
 const GREEN: [u8; 3] = [0x1f, 0xa0, 0x40];
 
 /// The front view's box, once it is shown and its page has had time to paint.
-fn area(run: &mut Run) -> Result<frames::Area, String> {
+pub(crate) fn area(run: &mut Run) -> Result<frames::Area, String> {
     let s = run.cmd(json!({"do": "noop"}))?;
     let front = s["active"].clone();
     let b: Vec<i32> = s["tabs"]

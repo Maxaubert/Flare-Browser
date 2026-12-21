@@ -157,6 +157,10 @@ impl Shell {
         self.ntp_loaded.remove(tab);
         self.ntp_on.remove(tab);
         self.ntp_fallback.insert(tab.to_string());
+        // A spare that failed is only thrown away (`spare.rs`): no tab showed it, so it says nothing against the page.
+        if self.is_spare(tab) {
+            return;
+        }
         if self.has_view(tab) {
             self.web.navigate(tab, START_PAGE);
         }
@@ -285,7 +289,8 @@ impl Shell {
     /// The page's search box or a typed address: the address bar's rule (a search for text, `http` and `https`
     /// only) in the tab that asked. Nothing else opens.
     pub fn ntp_open_text(&mut self, tab: &str, text: &str) -> Vec<UiAct> {
-        if !self.ntp_on.contains_key(tab) {
+        // A spare goes nowhere by itself: a widget of it would visit a site for a tab nobody opened.
+        if !self.ntp_on.contains_key(tab) || self.is_spare(tab) {
             return Vec::new();
         }
         match address_or_search(text).ok().and_then(|u| from_records(&u)) {
@@ -299,7 +304,8 @@ impl Shell {
 
     /// A click on one of the page's tiles: an address from the records (`http` and `https` only).
     pub fn ntp_open_url(&mut self, tab: &str, url: &str) -> Vec<UiAct> {
-        if !self.ntp_on.contains_key(tab) {
+        // A spare goes nowhere by itself: a widget of it would visit a site for a tab nobody opened.
+        if !self.ntp_on.contains_key(tab) || self.is_spare(tab) {
             return Vec::new();
         }
         match from_records(url) {

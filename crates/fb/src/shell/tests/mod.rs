@@ -17,6 +17,7 @@ mod quick;
 mod records;
 mod shield;
 mod sleep;
+mod spare;
 mod split;
 mod start;
 mod switch;

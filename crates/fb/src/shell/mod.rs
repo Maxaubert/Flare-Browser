@@ -105,6 +105,7 @@ mod quick;
 mod records;
 mod shield;
 mod sleep;
+mod spare;
 mod split;
 mod start;
 mod switch;
@@ -817,6 +818,10 @@ pub struct Shell {
     start_page: crate::start_page::StartPage,
     /// The tab being made is a new one at that address.
     opening_start: bool,
+    /// A spare new tab page failed: none is made before this.
+    spare_off: Option<Instant>,
+    /// When a spare last went out of date, and how long the next one waits (`spare.rs`).
+    spare_stale: Option<(Instant, u64)>,
     /// The new tab page is a web page in the tab's own view (look N1): served from the app, with the page bridge.
     /// The tab's address stays `about:blank` for everything else in the shell (the engine's events for the page's
     /// address are renamed, [`Shell::alias_ntp`]).
@@ -931,6 +936,8 @@ impl Shell {
             opening_by_page: false,
             start_page: Default::default(),
             opening_start: false,
+            spare_off: None,
+            spare_stale: None,
             web_ntp: false,
             ntp_down: None,
             ntp_said: BTreeSet::new(),
@@ -1573,6 +1580,8 @@ impl Shell {
 
     /// Opens a new tab at `url`; `front` brings it to the front. The answer is its id.
     pub fn new_tab(&mut self, url: &str, place: Place, front: bool) -> String {
+        // Not while tabs are being opened: the next spare waits for a quiet moment.
+        self.spare_later(Instant::now());
         let before = self.active().map(str::to_string);
         let id = self.win.tabs.open(&place, front);
         let started = Instant::now();

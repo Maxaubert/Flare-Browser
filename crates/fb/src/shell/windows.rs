@@ -154,6 +154,8 @@ impl Shell {
         }
         self.clear_across();
         self.win.incoming = None;
+        // Its new tab page made ahead goes with it: a view whose window went first is dead.
+        self.drop_spare();
         self.close_menu();
         self.close_ext_popup("its window closed");
         for (index, tab) in self.win.tabs.ids().into_iter().enumerate() {

@@ -295,7 +295,11 @@ fn a_tab_closed_or_put_to_sleep_before_its_page_answers_times_nothing_out() {
         s.tick(Instant::now());
         s.tick(after(NTP_LOAD_MS));
         assert!(s.ntp_fallback.is_empty(), "{loaded} {sleeps}");
-        assert!(s.ntp_nav.is_empty() && s.ntp_loaded.is_empty());
+        // Nothing owed but by the page made ahead (`spare.rs`).
+        assert!(
+            (s.ntp_nav.keys().chain(s.ntp_loaded.keys())).all(|t| s.is_spare(t)),
+            "{loaded} {sleeps}"
+        );
         assert!(s.ntp_in_use());
     }
 }

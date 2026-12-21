@@ -136,7 +136,7 @@ pub fn perf(ctx: &Ctx) -> Result<(), String> {
 }
 
 /// The `key=number` parts of every action line, summed up by the action's kind.
-fn report(log: &str) {
+pub(crate) fn report(log: &str) {
     let mut parts: BTreeMap<(String, String), Vec<u64>> = BTreeMap::new();
     let (mut other, mut stills) = (Vec::new(), Vec::new());
     for line in log.lines() {
