@@ -206,7 +206,9 @@ pub fn dark(ctx: &Ctx) -> Result<(), String> {
     let s = run.cmd(json!({"do": "noop"}))?;
     check(
         s["marks"]["download_rows"] == 0
-            && s["downloads"]["items"].as_array().is_some_and(Vec::is_empty),
+            && s["downloads"]["items"]
+                .as_array()
+                .is_some_and(Vec::is_empty),
         "Alt+click started a download",
         &s,
     )?;
