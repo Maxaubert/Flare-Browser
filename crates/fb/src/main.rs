@@ -2281,12 +2281,11 @@ impl Ctl {
         let now = Instant::now();
         let picture = |id: &str| {
             let pic = self.shell.slide_picture(id, now);
-            let kind = tab_slide::cover_kind(pic.map(|m| (m.width, m.height)), (r.w, r.h));
+            let kind = tab_slide::cover_kind(pic.as_ref().map(|m| m.size()), (r.w, r.h));
             let real = pic
                 .filter(|_| kind == tab_slide::CoverKind::Picture)
-                .and_then(|m| {
-                    still_cover::StillPixels::from_rgba(m.width, m.height, m.pixels.clone())
-                });
+                .and_then(|m| m.pixels())
+                .and_then(|m| still_cover::StillPixels::from_rgba(m.width, m.height, m.pixels));
             if let Some(s) = real {
                 return (s, tab_slide::CoverKind::Picture);
             }
