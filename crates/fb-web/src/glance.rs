@@ -55,8 +55,8 @@ const PINNED: &str = r#"
   if (window.top !== window) return;
   const site = (h) => h.toLowerCase().replace(/^www\./, '');
   // A link to a sign-in stays in the tab: the sign-in comes back to this page, and may need what it keeps.
-  const signIn = (u) => /^(login|signin|auth|accounts?|sso|id|idp|oauth)\./i.test(u.hostname)
-    || /\/(log-?in|sign-?in|oauth2?|authorize|sso|saml2?|auth)(\/|$|\.)/i.test(u.pathname)
+  const signIn = (u) => /^(login|signin|auth|accounts?|sso|idp|oauth)\./i.test(u.hostname)
+    || /\/(log[-_]?in|sign[-_]?in|oauth2?|authorize|sso|saml2?|auth)(\/|$|\.)/i.test(u.pathname)
     || ['client_id', 'redirect_uri', 'response_type', 'SAMLRequest'].some((k) => u.searchParams.has(k));
   const last = (e) => {
     if (!e.isTrusted || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
@@ -71,11 +71,17 @@ const PINNED: &str = r#"
     stop.call(e);
     open(u.href, '__LINK__');
   };
-  window.addEventListener('click', () => {
+  const arm = () => {
     window.removeEventListener('click', last);
     window.addEventListener('click', last, { once: true });
-  }, true);
+  };
+  window.addEventListener('click', arm, true);
+  // The tab is pinned no longer: the document on show lets its clicks be.
+  window.addEventListener('fb-glance-off', () => window.removeEventListener('click', arm, true), { once: true });
 "#;
+
+/// Ends the pinned rule in the document on show. A page could send it itself: its clicks then just stay its own.
+pub const PINNED_OFF: &str = "window.dispatchEvent(new Event('fb-glance-off'));";
 
 fn wrap(body: &str) -> String {
     format!("(() => {{{HELPERS}{body}}})();")
@@ -135,5 +141,8 @@ mod tests {
         }
         assert!(alt_script().contains("'fb-glance')"));
         assert!(pinned_script().contains("'fb-glance-link')"));
+        assert!(
+            pinned_script().contains("'fb-glance-off'") && PINNED_OFF.contains("'fb-glance-off'")
+        );
     }
 }

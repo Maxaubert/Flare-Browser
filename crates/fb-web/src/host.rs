@@ -2866,11 +2866,15 @@ impl WebBackend for WebHost {
                 // The document on show gets it too.
                 run_in_page(&l.webview, &crate::glance::pinned_script());
             }
-        } else if let Some(Some(id)) = self.link_glance.borrow_mut().remove(tab)
-            && let Some(l) = self.live(&slot)
-        {
-            // The document on show keeps its script; the app lets such a click go on in the tab.
-            remove_document_script(&l.webview, &id);
+        } else {
+            let had = self.link_glance.borrow_mut().remove(tab);
+            if let (Some(id), Some(l)) = (had, self.live(&slot)) {
+                if let Some(id) = id {
+                    remove_document_script(&l.webview, &id);
+                }
+                // The document on show has the script still: its clicks are the page's again.
+                run_in_page(&l.webview, crate::glance::PINNED_OFF);
+            }
         }
     }
 
