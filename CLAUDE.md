@@ -41,7 +41,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   layout row above the page, never an overlay: the page stays live. The downloads list covers the page (still).
 - A new tab page never takes the screen unpainted (`shell/hold.rs`): the old view stays up, the new one is shown below
   the window until `report_ready`, then moves over it; new tabs have no switch effect. A closed front tab's view
-  stays up the same way. The page shows nothing but the
+  stays up the same way, until the next page answers that it has painted (two animation frames, `PAINTED`; 2 s at most). The page shows nothing but the
   ground before its state is in (`html.live`), has no entrance animations, and replaces a lost WebGL canvas
   (docs/logging.md). An overlay waits up to 0.7 s for that page before its still. e2e `newtab-smooth`
   (`FB_E2E_FRAME_DIR` keeps the recorded frames to look at).

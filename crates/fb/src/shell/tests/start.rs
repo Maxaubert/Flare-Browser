@@ -122,12 +122,15 @@ fn the_last_tab_closed_gives_a_new_one_and_an_untouched_tab_is_not_reopened() {
 #[test]
 fn the_old_page_stays_until_the_new_one_has_loaded() {
     let (mut s, fake, seen, id) = open_new();
+    // The page answers when asked whether it has painted.
+    answers(&fake);
     let now = Instant::now();
     s.tick(now);
     assert!(visible(&fake, "t1"), "the old page is still up");
     drain_events(&mut s, &seen);
     s.on_event(loaded_in(&id, HOME));
     s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + 10));
+    drain_events(&mut s, &seen);
     s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + hold::SWAP_MS + 20));
     assert!(!visible(&fake, "t1"));
     assert!(visible(&fake, &id));

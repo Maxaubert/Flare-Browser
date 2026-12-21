@@ -8,7 +8,12 @@
 //!
 //! A close of the tab in front is the same: its view stays on the screen until the next one is painted and in place,
 //! and only then is it closed. A view shown again needs a moment before it has something to show, too. A closed page
-//! is muted while it waits, and it never waits longer than [`CLOSE_MS`].
+//! is muted while it waits, and it never waits longer than [`CLOSE_MS`] for
+//! each of the two (a page that let the first run out is not asked to wait for again).
+//!
+//! "Has it painted" is asked of the page, not guessed by a time: it answers after two animation frames
+//! ([`PAINTED`]), once while it waits unseen and once in its place. On a busy PC a fixed wait ran out first, and the
+//! window was empty for a frame when the closed page went (issue 134).
 
 use super::*;
 
@@ -19,7 +24,7 @@ pub(super) const HOLD_MS: u64 = 4_000;
 /// How long the old page stays under the one that took its place (ms).
 pub(super) const SWAP_MS: u64 = 150;
 
-/// How long a view shown again waits unseen for its picture, after a close (ms).
+/// The shortest a view shown again waits unseen for its picture, after a close (ms).
 pub(super) const PAINT_MS: u64 = 100;
 
 /// The longest an overlay (suggestions typed right after Ctrl+T) waits for the new page before it covers the page
@@ -28,6 +33,10 @@ pub(super) const OVERLAY_MS: u64 = 700;
 
 /// The longest a closed tab's page stays on the screen (ms).
 pub(super) const CLOSE_MS: u64 = 2_000;
+
+/// Answers once the page has made two frames: the first is on its way to the screen by then. The engine takes calls in
+/// order, so the frames come after the show or the move asked for just before.
+const PAINTED: &str = r#"{"expression":"new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))","awaitPromise":true,"returnByValue":true,"silent":true}"#;
 
 /// How far below its place a view waits: below any window.
 const PARK_Y: i32 = 20_000;
@@ -39,6 +48,9 @@ pub(super) struct Hold {
     since: Instant,
     /// Since when it is in its place, the old one still under it.
     placed: Option<Instant>,
+    /// The number of the last [`PAINTED`] asked of it, and whether it was answered.
+    asked: u64,
+    painted: bool,
 }
 
 impl Shell {
@@ -114,7 +126,32 @@ impl Shell {
             tab: id.to_string(),
             since: Instant::now(),
             placed: None,
+            asked: 0,
+            painted: false,
         });
+        self.ask_painted();
+    }
+
+    /// Asks the waiting view to say when it has painted, from now on.
+    fn ask_painted(&mut self) {
+        let Some(h) = self.win.hold.as_mut() else {
+            return;
+        };
+        self.own_seq += 1;
+        h.asked = self.own_seq;
+        h.painted = false;
+        self.web.cdp(&h.tab, h.asked, "Runtime.evaluate", PAINTED);
+    }
+
+    /// The answer to the [`PAINTED`] numbered `id`, in whichever window asked. A page that cannot answer (it failed,
+    /// or went to another address meanwhile) is not waited for.
+    pub(super) fn painted(&mut self, id: u64) {
+        let holds = std::iter::once(&mut self.win).chain(self.parked.values_mut());
+        for h in holds.filter_map(|w| w.hold.as_mut()) {
+            if h.asked == id {
+                h.painted = true;
+            }
+        }
     }
 
     /// The waiting view takes its place, over the old ones: they hide in [`SWAP_MS`] ([`Shell::hold_step`]).
@@ -133,6 +170,9 @@ impl Shell {
                 h.tab,
                 now.saturating_duration_since(h.since).as_millis()
             );
+            self.win.hold = Some(h);
+            self.ask_painted();
+            return;
         }
         self.win.hold = Some(h);
     }
@@ -155,7 +195,10 @@ impl Shell {
             return false;
         };
         if let Some(at) = h.placed {
-            if now.saturating_duration_since(at) < Duration::from_millis(SWAP_MS) {
+            let up = now.saturating_duration_since(at);
+            if up < Duration::from_millis(SWAP_MS)
+                || (!h.painted && up < Duration::from_millis(CLOSE_MS))
+            {
                 return false;
             }
             self.end_hold("swapped");
@@ -166,7 +209,8 @@ impl Shell {
         } else if !self.ntp_waiting(&h.tab)
             && !self.start_waiting(&h.tab, now)
             && (self.win.closing.is_empty()
-                || now.saturating_duration_since(h.since) >= Duration::from_millis(PAINT_MS))
+                || (h.painted
+                    && now.saturating_duration_since(h.since) >= Duration::from_millis(PAINT_MS)))
         {
             self.place_held("ready", now);
         } else if now.saturating_duration_since(h.since)
@@ -177,6 +221,10 @@ impl Shell {
             })
         {
             self.place_held("late", now);
+            // It had its time: no second wait for its answer.
+            if let Some(h) = self.win.hold.as_mut() {
+                h.painted = true;
+            }
         } else {
             return false;
         }

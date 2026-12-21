@@ -12,6 +12,7 @@ mod keys;
 mod nav;
 mod ntp;
 mod omni;
+mod painted;
 mod perms;
 mod popup;
 mod quick;
@@ -37,6 +38,11 @@ fn shell_with(folder: Option<PathBuf>) -> (Shell, FakeWeb, Seen) {
     let keep = Arc::clone(&seen);
     let fake = FakeWeb::new(Arc::new(move |e| keep.lock().unwrap().push(e)));
     (Shell::new(Box::new(fake.clone()), folder), fake, seen)
+}
+
+/// The pages answer every DevTools call at once (the shell asks whether a page has painted, `hold.rs`).
+fn answers(fake: &FakeWeb) {
+    fake.state.borrow_mut().cdp = Some(Box::new(|_, _| Ok("{}".into())));
 }
 
 /// The theme reaches the engine through the shell (look plan P2).
@@ -196,7 +202,8 @@ fn only_the_front_tab_is_visible() {
 
 #[test]
 fn open_switch_close_keeps_the_order_and_the_front() {
-    let (mut s, fake, _) = three();
+    let (mut s, fake, seen) = three();
+    answers(&fake);
     assert_eq!(order(&s), ["t1", "t2", "t3"]);
     s.pick("t2");
     assert_eq!(s.active(), Some("t2"));
@@ -205,6 +212,7 @@ fn open_switch_close_keeps_the_order_and_the_front() {
     // The right neighbour takes the front; the closed view goes once it is painted.
     assert_eq!(s.active(), Some("t3"));
     for ms in [200, 500] {
+        drain(&mut s, &seen);
         s.tick(Instant::now() + Duration::from_millis(ms));
     }
     assert!(visible(&fake, "t3"));
@@ -241,6 +249,7 @@ fn on_ntp_page(s: &mut Shell, seen: &Seen, fake: &FakeWeb) -> String {
 #[test]
 fn an_idle_shell_asks_for_no_sync() {
     let (mut s, fake, seen) = web_ntp_shell();
+    answers(&fake);
     s.new_tab("http://127.0.0.1:1/b", Place::End, true);
     drain(&mut s, &seen);
     let blank = on_ntp_page(&mut s, &seen, &fake);
@@ -251,6 +260,7 @@ fn an_idle_shell_asks_for_no_sync() {
     s.tick(at(0));
     drain(&mut s, &seen);
     s.tick(at(50));
+    drain(&mut s, &seen);
     // The old view under the new tab page goes a moment after it.
     s.tick(at(300));
     for i in 7..100 {

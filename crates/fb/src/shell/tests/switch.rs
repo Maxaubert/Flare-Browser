@@ -41,6 +41,7 @@ fn later() -> Instant {
 #[test]
 fn a_new_tab_waits_unseen_until_its_page_is_ready_and_never_slides() {
     let (mut s, fake, seen) = web_ntp_shell();
+    answers(&fake);
     loaded_all(&mut s);
     let front = s.active().unwrap().to_string();
     let area = fake.probe(&front).unwrap().bounds;
@@ -58,6 +59,7 @@ fn a_new_tab_waits_unseen_until_its_page_is_ready_and_never_slides() {
     // It takes its place over the old one, which hides a moment later.
     assert_eq!(fake.probe(&blank).unwrap().bounds, area);
     assert!(fake.probe(&front).unwrap().visible);
+    drain(&mut s, &seen);
     s.tick(later());
     assert!(!fake.probe(&front).unwrap().visible);
     // Between tabs that are there, the switch still slides.
@@ -72,6 +74,7 @@ fn a_new_tab_waits_unseen_until_its_page_is_ready_and_never_slides() {
 #[test]
 fn tabs_opened_faster_than_they_load_keep_the_same_old_page_up() {
     let (mut s, fake, seen) = web_ntp_shell();
+    answers(&fake);
     loaded_all(&mut s);
     let front = s.active().unwrap().to_string();
     let first = on_ntp_page(&mut s, &seen, &fake);
@@ -86,6 +89,7 @@ fn tabs_opened_faster_than_they_load_keep_the_same_old_page_up() {
     assert!(fake.probe(&front).unwrap().visible);
     assert!(fake.probe(&first).unwrap().visible);
     s.ntp_ready(&first);
+    drain(&mut s, &seen);
     s.tick(later());
     assert!(!fake.probe(&front).unwrap().visible);
 }
@@ -93,12 +97,14 @@ fn tabs_opened_faster_than_they_load_keep_the_same_old_page_up() {
 #[test]
 fn a_page_that_never_says_ready_is_shown_anyway_and_a_close_of_the_old_one_shows_it() {
     let (mut s, fake, seen) = web_ntp_shell();
+    answers(&fake);
     loaded_all(&mut s);
     let front = s.active().unwrap().to_string();
     let area = fake.probe(&front).unwrap().bounds;
     let blank = on_ntp_page(&mut s, &seen, &fake);
     s.tick(Instant::now() + Duration::from_millis(super::super::hold::HOLD_MS + 100));
     assert_eq!(fake.probe(&blank).unwrap().bounds, area);
+    drain(&mut s, &seen);
     s.tick(Instant::now() + Duration::from_millis(super::super::hold::HOLD_MS + 500));
     assert!(!fake.probe(&front).unwrap().visible);
     s.pick(&front);
@@ -109,6 +115,7 @@ fn a_page_that_never_says_ready_is_shown_anyway_and_a_close_of_the_old_one_shows
     drain(&mut s, &seen);
     assert!(fake.probe(&front).unwrap().visible);
     s.ntp_ready(&next);
+    drain(&mut s, &seen);
     s.tick(later());
     assert!(fake.probe(&front).is_none());
     assert_eq!(fake.probe(&next).unwrap().bounds, area);
@@ -118,6 +125,7 @@ fn a_page_that_never_says_ready_is_shown_anyway_and_a_close_of_the_old_one_shows
 #[test]
 fn a_closed_front_tab_stays_on_screen_until_the_next_one_is_painted() {
     let (mut s, fake, seen) = three();
+    answers(&fake);
     loaded_all(&mut s);
     let area = fake.probe("t3").unwrap().bounds;
     s.close_tab("t3");
@@ -129,6 +137,7 @@ fn a_closed_front_tab_stays_on_screen_until_the_next_one_is_painted() {
     s.tick(Instant::now() + Duration::from_millis(super::super::hold::PAINT_MS + 10));
     assert_eq!(fake.probe(&front).unwrap().bounds, area);
     assert!(fake.probe("t3").is_some());
+    drain(&mut s, &seen);
     s.tick(later() + Duration::from_millis(super::super::hold::PAINT_MS));
     assert!(fake.probe("t3").is_none());
     assert!(s.take_switch().is_none());
@@ -137,10 +146,12 @@ fn a_closed_front_tab_stays_on_screen_until_the_next_one_is_painted() {
 #[test]
 fn a_closed_page_is_muted_and_waits_no_longer_than_its_limit() {
     let (mut s, fake, seen) = web_ntp_shell();
+    answers(&fake);
     loaded_all(&mut s);
     let front = s.active().unwrap().to_string();
     let next = on_ntp_page(&mut s, &seen, &fake);
     s.ntp_ready(&next);
+    drain(&mut s, &seen);
     s.tick(later());
     s.pick(&front);
     drain(&mut s, &seen);
@@ -152,6 +163,7 @@ fn a_closed_page_is_muted_and_waits_no_longer_than_its_limit() {
     assert!(fake.calls().contains(&Call::Muted(front.clone(), true)));
     let cap = Duration::from_millis(super::super::hold::CLOSE_MS + 100);
     s.tick(Instant::now() + cap);
+    drain(&mut s, &seen);
     s.tick(Instant::now() + cap + Duration::from_millis(super::super::hold::SWAP_MS + 50));
     assert!(fake.probe(&front).is_none());
     assert!(fake.probe(&blank).unwrap().visible);
