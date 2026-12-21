@@ -6,7 +6,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile } from "sidebar.slint";
-import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton } from "bar.slint";
+import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton, PermIcon } from "bar.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
@@ -323,18 +323,23 @@ export component AppWindow inherits Window {
     in property <int> dl-active;
     in property <float> dl-fraction: -1;
     in property <bool> dl-done;
-    // Site permissions (16A): the drawer at the sidebar's edge, and the chip at its foot.
+    // Site permissions (16A): the drawer at the sidebar's edge, the address field's icons, and an icon's menu.
     in property <bool> perm-open;
     in property <string> perm-site;
     in property <string> perm-letter;
     in property <string> perm-text;
     in property <int> perm-more;
-    in property <string> perm-chip;
-    in property <int> perm-tone;
-    in property <bool> perm-stop;
-    in property <bool> perm-in-use;
     callback perm-choose(int);
-    callback perm-stop-clicked();
+    in property <[PermIcon]> perm-icons;
+    callback perm-icon(int, length, length, length, length);
+    in property <[string]> site-menu-items;
+    in property <[string]> site-menu-glyphs;
+    in property <length> site-menu-x;
+    in property <length> site-menu-y;
+    callback site-menu-picked(int);
+    callback site-menu-dismissed();
+    out property <length> perm-x: bar.perm-x;
+    out property <length> perm-w: bar.perm-w;
     // The ad blocker: the shield button's count and the shield page (PR 7).
     in property <bool> shield-open;
     in property <int> shield-count;
@@ -1014,11 +1019,6 @@ export component AppWindow inherits Window {
                     shield => { root.shield-clicked(); }
                     terminal => { root.terminal-clicked(); }
                     downloads => { root.foot-downloads(); }
-                    perm-chip: root.perm-chip;
-                    perm-tone: root.perm-tone;
-                    perm-stop: root.perm-stop;
-                    perm-in-use: root.perm-in-use;
-                    perm-stop-clicked => { root.perm-stop-clicked(); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 }
                 // The permission question (16A): it opens at the sidebar's edge and pushes the page over.
@@ -1508,6 +1508,8 @@ export component AppWindow inherits Window {
                 suggest-move(d) => { root.suggest-move(d); }
                 blurred => { root.address-blurred(); }
                 star-clicked => { root.star-clicked(); }
+                perms: root.perm-icons;
+                perm-clicked(i, x, y, w, h) => { root.perm-icon(i, x, y, w, h); }
                 back => { root.back(); }
                 forward => { root.forward(); }
                 reload => { root.reload(); }

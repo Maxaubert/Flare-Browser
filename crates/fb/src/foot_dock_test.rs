@@ -385,11 +385,7 @@ fn the_dock_fits_the_smallest_window() {
         d.move_to(centre(last).0, centre(last).1);
         d.run(300);
         inside(&d, side, "smallest, hover");
-        d.app.set_perm_chip("Camera on".into());
-        d.app.set_perm_stop(true);
-        d.run(100);
-        inside(&d, side, "smallest, chip");
-        // Grown, the dock stays under the chip.
+        // Grown, the dock stays where it stood.
         let top = d.buttons()[0].1;
         for i in 0..7 {
             let (x, y) = centre(d.buttons()[i]);

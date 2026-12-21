@@ -1061,6 +1061,43 @@ impl Ctl {
         }
     }
 
+    /// The address field's permission icons and the open icon's menu (each set only when it changed: a new model
+    /// makes new buttons, which would drop a hover).
+    fn show_site_permissions(&mut self, app: &AppWindow, v: &ShellView) {
+        use slint::Model;
+        let icons: Vec<PermIcon> = v
+            .site_perms
+            .iter()
+            .map(|i| PermIcon {
+                kind: i.kind as i32,
+                tone: match i.state {
+                    permissions::State::Allowed => 0,
+                    permissions::State::Blocked => 1,
+                    permissions::State::InUse => 2,
+                },
+                tip: i.label().into(),
+            })
+            .collect();
+        if !app.get_perm_icons().iter().eq(icons.iter().cloned()) {
+            app.set_perm_icons(slint::ModelRc::new(slint::VecModel::from(icons)));
+        }
+        let (items, glyphs): (Vec<slint::SharedString>, Vec<slint::SharedString>) =
+            v.site_menu.as_ref().map_or_else(Default::default, |m| {
+                (
+                    m.items.iter().map(Into::into).collect(),
+                    m.glyphs.iter().map(|g| (*g).into()).collect(),
+                )
+            });
+        if !app.get_site_menu_items().iter().eq(items.iter().cloned())
+            || !app.get_site_menu_glyphs().iter().eq(glyphs.iter().cloned())
+        {
+            app.set_site_menu_x(self.win.site_menu_at.0);
+            app.set_site_menu_y(self.win.site_menu_at.1);
+            app.set_site_menu_glyphs(slint::ModelRc::new(slint::VecModel::from(glyphs)));
+            app.set_site_menu_items(slint::ModelRc::new(slint::VecModel::from(items)));
+        }
+    }
+
     /// Shows the find bar and the downloads (the list only when it changed).
     fn show_find_and_downloads(&mut self, app: &AppWindow, v: &ShellView) {
         app.set_find_open(v.find.open);
@@ -1071,16 +1108,12 @@ impl Ctl {
         app.set_dl_active(i32::try_from(v.downloads_mark.active).unwrap_or(i32::MAX));
         app.set_dl_fraction(v.downloads_mark.fraction.unwrap_or(-1.0));
         app.set_dl_done(v.downloads_mark.done);
-        let chip = v.perm_chip.clone().unwrap_or_default();
         app.set_perm_open(v.perm_drawer.open);
         app.set_perm_site(v.perm_drawer.site.as_str().into());
         app.set_perm_letter(v.perm_drawer.letter.as_str().into());
         app.set_perm_text(v.perm_drawer.text.as_str().into());
         app.set_perm_more(i32::try_from(v.perm_drawer.more).unwrap_or(i32::MAX));
-        app.set_perm_chip(chip.text.as_str().into());
-        app.set_perm_tone(chip.tone);
-        app.set_perm_stop(chip.stop);
-        app.set_perm_in_use(chip.in_use);
+        self.show_site_permissions(app, v);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
         if self.win.downloads_shown == Some(d.generation()) {

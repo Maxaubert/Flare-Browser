@@ -17,6 +17,53 @@ export struct ExtButtonItem {
     open: bool,
 }
 
+// One site permission of the page in front (its icon in the address field). `kind`: 0 camera, 1 microphone,
+// 2 location, 3 clipboard. `tone`: 0 allowed, 1 blocked (struck through), 2 in use (red).
+export struct PermIcon {
+    kind: int,
+    tone: int,
+    tip: string,
+}
+
+component PermButton inherits Rectangle {
+    in property <PermIcon> item;
+    callback activated();
+    callback hovered(bool);
+    property <bool> over: ta.has-hover;
+    changed over => { root.hovered(root.over); }
+    property <bool> off: root.item.tone == 1;
+    width: Px.snap(22px);
+    height: Px.snap(22px);
+    border-radius: Theme.radius-button;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.item.tip;
+    accessible-action-default => { root.activated(); }
+    Path {
+        x: (parent.width - 13px) / 2 - self.stroke-width / 2;
+        y: (parent.height - 13px) / 2 - self.stroke-width / 2;
+        width: 13px + self.stroke-width;
+        height: 13px + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.item.kind == 0 ? (root.off ? Glyphs.camera-off : Glyphs.camera)
+            : root.item.kind == 1 ? (root.off ? Glyphs.mic-off : Glyphs.mic)
+            : root.item.kind == 2 ? (root.off ? Glyphs.location-off : Glyphs.location)
+            : (root.off ? Glyphs.clipboard-off : Glyphs.clipboard);
+        fill: transparent;
+        stroke: root.item.tone == 2 ? Theme.close-flat : ta.has-hover ? Theme.text : root.off ? Theme.dim2 : Theme.icon;
+        stroke-width: 1.8 * 13px / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    ta := TouchArea {
+        clicked => { root.activated(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.hovered(false); }
+        }
+    }
+}
+
 // An extension's button: an icon only, so it has a tooltip (its title).
 component ExtButton inherits Rectangle {
     in property <ExtButtonItem> item;
@@ -286,6 +333,12 @@ export component WebBar inherits Rectangle {
     callback suggest-move(int);
     callback blurred();
     callback star-clicked();
+    // The site's permission icons, left of the star; a click on one (its place) with its box in the window.
+    in property <[PermIcon]> perms;
+    callback perm-clicked(int, length, length, length, length);
+    // The first icon's left end in the window (each next one is 22 px further), and the room they take (0: none shown).
+    out property <length> perm-x: perm-row.absolute-position.x;
+    out property <length> perm-w: perm-row.width;
     // Nothing draws past the bar's end, under the tools (a narrow window).
     clip: true;
     // The star's pop and burst (4.9B): 0 at rest, run up to 1 when the page becomes bookmarked.
@@ -384,7 +437,7 @@ export component WebBar inherits Rectangle {
         }
         FocusScope {
             x: root.security != 0 ? Px.snap(30px) : Px.snap(10px);
-            width: parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px));
+            width: parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px)) - perm-row.width;
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {
@@ -440,6 +493,21 @@ export component WebBar inherits Rectangle {
                 horizontal-alignment: root.bare && !input.has-focus ? TextHorizontalAlignment.center : TextHorizontalAlignment.left;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+        }
+        // The permission icons: icons only, so each has a tooltip. A narrow field leaves them out, as the star.
+        perm-row := Rectangle {
+            x: parent.width - self.width - (star.visible ? Px.snap(27px) : Px.snap(5px));
+            y: (parent.height - self.height) / 2;
+            width: parent.width >= Px.snap(150px) ? root.perms.length * Px.snap(22px) : 0px;
+            height: Px.snap(22px);
+            clip: true;
+            for p[i] in root.perms: PermButton {
+                x: i * Px.snap(22px);
+                y: 0px;
+                item: p;
+                activated => { root.perm-clicked(i, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+                hovered(on) => { root.tip(on ? p.tip : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
             }
         }
         // The star: an icon only, so it has a tooltip.

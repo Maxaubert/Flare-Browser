@@ -15,13 +15,25 @@ every permission was denied with no question.
   Nothing is allowed before the saved answers are read. A question ends when its tab closes or the page goes to
   another origin (denied). Only the tab in front shows its question; a tab with a question or a grant never sleeps.
 - The drawer (`ui/permission.slint`) is a column between the sidebar and the page. It pushes the page over (150 ms
-  width, none when Windows animations are off). The chip above the sidebar foot says what the tab in front has:
-  "Camera on" with Stop, "Location allowed", or "Camera blocked".
+  width, none when Windows animations are off).
+
+## The address field's icons (2026-12-21)
+Max: "don't show that; you can have an icon in the url bar and you can click it to readjust the setting for that".
+The chip above the sidebar foot ("Location allowed") is gone. The drawer's question stays.
+
+- One icon per kind, left of the star, for the page in front: the site has a saved answer, or this tab was allowed
+  or denied. No icon otherwise. Blocked is struck through and dimmed; a camera or microphone that is open now is red.
+  The tooltip says it ("Location allowed", "Location allowed for now", "Camera blocked", "Camera in use"). A field
+  too narrow (under 150 px) leaves them out.
+- A click opens a menu (the native menu window): Allow, Block, Ask next time, the saved answer marked. It acts on
+  the site in every tab. Block and Ask next time load again each tab that held a grant (the only way to take a
+  camera's stream or an engine grant back); Allow loads nothing, and the menu says to reload if the page does not
+  ask again. Ask next time deletes the saved row.
+- The chip's Stop is gone with it: Block in the menu does that job (and saves the block).
 
 ## Limits
 - WebView2 has no call that says a camera or microphone stream is running, so "on" means allowed for this page
-  until it leaves the site, not a live stream. Stop reloads the page and denies it camera and microphone until it
-  leaves the origin.
+  until it leaves the site, not a live stream. "In use" comes from Windows' consent store, per PC, not per tab.
 - Notifications are not asked about: a grant may let the engine show Windows toasts, which was not checked. They stay denied.
 - A request from a frame of another site is denied, not asked.
-- The e2e suite has no scenario for the drawer yet (it was not run for this PR).
+- e2e `permission-icon` (and `-light`) covers the location; camera, microphone and clipboard are unit-tested only.

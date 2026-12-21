@@ -87,7 +87,7 @@ use crate::extensions::{DialogView, EngineOp, ExtDone, ExtJob, Extensions, Settl
 use crate::library::{
     BookmarkAct, BookmarkRow, HistoryPage, Library, Picked, StoreOp, TabHit, match_tabs, now_ms,
 };
-use crate::permissions::{ChipView, Choice, DrawerView, PERMISSIONS_TOKEN, Permissions};
+use crate::permissions::{Choice, DrawerView, PERMISSIONS_TOKEN, Permissions, Setting, SiteItem};
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
 mod air;
@@ -513,6 +513,13 @@ pub struct RowView {
 }
 
 /// What the window shows, read after each call.
+/// An address field icon's menu: its rows' words and marks (`head` and `note` rows are not picked).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteMenu {
+    pub items: Vec<String>,
+    pub glyphs: Vec<&'static str>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShellView {
     pub rows: Vec<RowView>,
@@ -544,8 +551,9 @@ pub struct ShellView {
     pub downloads_mark: Mark,
     /// The permission drawer (16A): the question of the tab in front.
     pub perm_drawer: DrawerView,
-    /// The permission chip at the sidebar's foot: what the tab in front was allowed or denied.
-    pub perm_chip: Option<ChipView>,
+    /// The permission icons in the address field, and the open icon's menu.
+    pub site_perms: Vec<SiteItem>,
+    pub site_menu: Option<SiteMenu>,
     /// The shield button and page.
     pub shield: ShieldView,
     /// The extensions page is open.
@@ -1479,7 +1487,8 @@ impl Shell {
                 self.note_perm_shown(d.open);
                 d
             },
-            perm_chip: self.active().and_then(|t| self.perms.chip(t)),
+            site_perms: self.site_permissions(),
+            site_menu: self.site_menu(),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
             shield: {
                 let site = self.site_page();
@@ -1846,6 +1855,7 @@ impl Shell {
         self.win.bubble = None;
         self.win.bookmark_menu = None;
         self.win.tool_menu = None;
+        self.win.site_menu = None;
         self.close_ext_popup("another tab in front");
         // The new front tab's page is not painted yet and another view is up: that one stays until it is.
         let holds = self.active().is_some_and(|a| self.can_hold(a));
@@ -1963,6 +1973,7 @@ impl Shell {
         self.menu_opens();
         self.win.menu = Some(id.to_string());
         self.win.tool_menu = None;
+        self.win.site_menu = None;
         self.follow_overlay(now);
     }
 

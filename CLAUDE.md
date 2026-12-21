@@ -183,6 +183,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `new_tab` also holds `still`, `tiles` (4, 8, 12), `hidden` hosts (cap 100) and `added` sites (cap 12, `normalize_url`): read with
   checks. A tile's x hides a host (an added site is removed); one TouchArea per tile reads the x from the click's place.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
+- Site permissions ([docs/permissions.md](docs/permissions.md)): a drawer asks; after that an icon per kind in the
+  address field (`ui/bar.slint` `PermIcon`, menu Allow / Block / Ask next time in `shell/perms.rs`), no note at the
+  sidebar's foot (Max, 2026-12-21). e2e `permission-icon`.
 - `crates/fb-theme`: theme tokens (copied from Flare). `look.rs` is the chrome `Palette` (dark today): every colour in `ui/*.slint` is a `Theme` token, set only through `crates/fb/src/look.rs` (`apply_theme`, `join` for popup windows); no literal colours in `.slint`.
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
   `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`

@@ -295,21 +295,9 @@ fn the_permission_drawer_pushes_the_page_over() {
     }
 }
 
-/// The chip at the sidebar's foot shows its text and keeps the foot's buttons in the window.
+/// The drawer and the address field's permission icons draw (a picture under `FB_LOOK_SHOT_DIR` when it is set).
 #[test]
-fn the_permission_chip_fits_the_sidebar_foot() {
-    let app = window(1, 1100, 500, false, 0, true);
-    app.set_perm_chip("Camera on".into());
-    app.set_perm_stop(true);
-    app.set_perm_tone(0);
-    let f = app.get_layout_facts();
-    check_sidebar(&app, "with the chip", 500.0);
-    assert!(f.page_w > 100.0);
-}
-
-/// The drawer and the chip draw (a picture under `FB_LOOK_SHOT_DIR` when it is set).
-#[test]
-fn the_permission_drawer_and_chip_draw() {
+fn the_permission_drawer_and_icons_draw() {
     let app = window(1, 900, 560, false, 0, true);
     app.global::<crate::Motion>().set_reduce(true);
     app.set_perm_site("meet.example".into());
@@ -317,8 +305,15 @@ fn the_permission_drawer_and_chip_draw() {
     app.set_perm_text("wants to use your camera.".into());
     app.set_perm_more(1);
     app.set_perm_open(true);
-    app.set_perm_chip("Camera on".into());
-    app.set_perm_stop(true);
+    app.set_perm_icons(slint::ModelRc::new(slint::VecModel::from(
+        (0..4)
+            .map(|k| crate::PermIcon {
+                kind: k,
+                tone: k % 3,
+                tip: "Camera allowed".into(),
+            })
+            .collect::<Vec<_>>(),
+    )));
     save_png("permission-drawer", &app);
 }
 
@@ -1622,8 +1617,6 @@ fn h5_every_theme_pictures() {
             app.set_perm_text("wants to use your camera.".into());
             app.set_perm_more(1);
             app.set_perm_open(true);
-            app.set_perm_chip("Camera on".into());
-            app.set_perm_stop(true);
             save_png(&format!("h5-{tone}-{w}x{h}-permission"), &app);
         }
         // A tooltip (the tab's menu is a window of its own, below).

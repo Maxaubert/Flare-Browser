@@ -354,6 +354,10 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
                     a.invoke_menu_dismissed();
                     return true;
                 }
+                if a.get_site_menu_items().row_count() > 0 {
+                    a.invoke_site_menu_dismissed();
+                    return true;
+                }
                 if a.get_tool_menu_items().row_count() > 0 {
                     a.invoke_tool_menu_dismissed();
                     return true;
@@ -732,11 +736,26 @@ fn wire_settings(app: &AppWindow, win: WinId) {
             c.sync();
         })
     });
-    app.on_perm_stop_clicked(move || {
-        with_win(win, |c| {
-            c.shell.permission_stop();
+    app.on_perm_icon(move |i, x, y, w, h| {
+        with_win(win, move |c| {
+            c.hide_tip();
+            // Under the icon, its right end at the icon's (the menu is 208 px wide).
+            c.win.site_menu_at = ((x + w - 208.0).max(4.0), y + h + 4.0);
+            c.shell.open_site_menu(row_index(i));
             c.sync();
-        })
+        });
+    });
+    app.on_site_menu_picked(move |i| {
+        with_win(win, move |c| {
+            c.shell.site_menu_pick(row_index(i));
+            c.sync();
+        });
+    });
+    app.on_site_menu_dismissed(move || {
+        with_win(win, |c| {
+            c.shell.close_site_menu();
+            c.sync();
+        });
     });
     app.on_settings_clicked(move || {
         with_win(win, |c| {

@@ -250,16 +250,18 @@ impl Shell {
         };
         self.close_menu();
         self.menu_opens();
+        self.win.site_menu = None;
         self.win.bookmark_menu = Some(row.id);
         self.follow_overlay(Instant::now());
     }
 
-    /// The bookmark menu closes, and the toolbar's menu with it (PR 30): every place that ends the one (a page, a
+    /// The bookmark menu closes, and the toolbar's and a permission icon's menus with it (PR 30): every place that ends the one (a page, a
     /// menu or the centered bar opening) ends the other too.
     pub fn close_bookmark_menu(&mut self) {
         let bookmark = self.win.bookmark_menu.take().is_some();
         let tool = self.win.tool_menu.take().is_some();
-        if bookmark || tool {
+        let site = self.win.site_menu.take().is_some();
+        if bookmark || tool || site {
             self.follow_overlay(Instant::now());
         }
     }

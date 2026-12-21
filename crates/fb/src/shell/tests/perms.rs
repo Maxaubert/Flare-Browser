@@ -35,7 +35,7 @@ fn a_permission_question_opens_the_drawer_and_the_answer_goes_to_the_engine() {
     assert!(v.perm_drawer.open);
     assert_eq!(v.perm_drawer.site, "http://127.0.0.1:1");
     assert_eq!(v.perm_drawer.text, "wants to use your camera.");
-    // Allow always: the engine is told, the answer is saved, the chip says it is on.
+    // Allow always: the engine is told, the answer is saved, the address field shows its icon.
     s.permission_choose(1);
     assert_eq!(answered(&fake), [(1, true)]);
     assert!(s.take_store_ops().iter().any(|o| matches!(
@@ -44,13 +44,11 @@ fn a_permission_question_opens_the_drawer_and_the_answer_goes_to_the_engine() {
     )));
     let v = s.view();
     assert!(!v.perm_drawer.open);
-    let chip = v.perm_chip.unwrap();
-    assert_eq!((chip.text.as_str(), chip.stop), ("Camera allowed", true));
+    assert_eq!(icons(&s), ["Camera allowed"]);
     // The consent store says the camera is open (the poll's answer): in use.
     s.set_capture_source(Box::new(OpenNow));
     s.tick(Instant::now() + Duration::from_secs(2));
-    let chip = s.view().perm_chip.unwrap();
-    assert_eq!((chip.text.as_str(), chip.in_use), ("Camera in use", true));
+    assert_eq!(icons(&s), ["Camera in use"]);
 }
 
 #[test]
@@ -102,27 +100,82 @@ fn a_question_ends_with_its_tab_and_with_a_move_to_another_site() {
     assert!(answered(&fake).contains(&(7, false)));
 }
 
+fn icons(s: &Shell) -> Vec<String> {
+    s.view().site_perms.iter().map(|i| i.label()).collect()
+}
+
 #[test]
-fn stop_reloads_the_page_and_a_tab_with_a_question_or_a_grant_does_not_sleep() {
-    use fb_web::PermissionKind::{Camera, Clipboard};
-    let (mut s, fake, _) = three();
+fn a_tab_with_a_question_or_a_grant_does_not_sleep() {
+    use fb_web::PermissionKind::Clipboard;
+    let (mut s, _, _) = three();
     s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
     ask(&mut s, "t2", 1, Clipboard);
     assert!(!s.can_sleep_now("t2"));
-    s.pick("t3");
-    ask(&mut s, "t3", 2, Camera);
+}
+
+#[test]
+fn the_icons_menu_blocks_and_forgets_and_reloads_a_page_that_held_the_grant() {
+    use fb_web::PermissionKind::Camera;
+    let (mut s, fake, _) = three();
+    s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+    assert!(icons(&s).is_empty());
+    ask(&mut s, "t3", 1, Camera);
     s.permission_choose(0);
-    assert_eq!(answered(&fake), [(2, true)]);
-    // Allow once is not saved.
-    assert!(
-        !s.take_store_ops()
-            .iter()
-            .any(|o| matches!(o, StoreOp::Write(fb_store::Write::PutPermission(_))))
+    assert_eq!(icons(&s), ["Camera allowed for now"]);
+    s.take_store_ops();
+    // Allow once: nothing is saved, so "Ask next time" is the marked row.
+    s.open_site_menu(0);
+    let menu = s.view().site_menu.unwrap();
+    assert_eq!(
+        menu.items,
+        [
+            "Camera allowed for now",
+            "Allow",
+            "Block",
+            "Ask next time",
+            "Block or Ask reloads page"
+        ]
     );
-    s.permission_stop();
+    assert_eq!(menu.glyphs, ["head", "", "", "check", "note"]);
+    // The head and the note are not picked.
+    s.site_menu_pick(0);
+    assert!(s.view().site_menu.is_some());
+    s.site_menu_pick(2);
+    assert!(s.view().site_menu.is_none());
     assert!(fake.calls().contains(&Call::Go("t3".into(), Nav::Reload)));
-    assert!(s.view().perm_chip.is_none());
-    // It is denied what it was stopped from, until it leaves.
+    assert_eq!(icons(&s), ["Camera blocked"]);
+    assert!(s.take_store_ops().iter().any(|o| matches!(
+        o,
+        StoreOp::Write(fb_store::Write::PutPermission(r)) if !r.allow && r.kind == "camera"
+    )));
+    ask(&mut s, "t3", 2, Camera);
+    assert!(answered(&fake).contains(&(2, false)));
+    // Ask next time: the icon goes and the next request asks.
+    s.open_site_menu(0);
+    s.site_menu_pick(3);
+    assert!(icons(&s).is_empty());
     ask(&mut s, "t3", 3, Camera);
-    assert!(answered(&fake).contains(&(3, false)));
+    assert!(s.view().perm_drawer.open);
+}
+
+#[test]
+fn the_icons_menu_closes_when_the_page_goes_to_another_site_or_another_tab_comes() {
+    use fb_web::PermissionKind::Location;
+    let (mut s, _, _) = three();
+    s.on_store(PERMISSIONS_TOKEN, fb_store::Answer::Permissions(Vec::new()));
+    ask(&mut s, "t3", 1, Location);
+    s.permission_choose(1);
+    s.open_site_menu(0);
+    assert!(s.view().site_menu.is_some());
+    s.on_event(WebEvent::Url {
+        tab: "t3".into(),
+        url: "https://elsewhere.example/".into(),
+    });
+    assert!(s.view().site_menu.is_none() && icons(&s).is_empty());
+    s.pick("t2");
+    // The saved answer shows on every tab of the site.
+    assert_eq!(icons(&s), ["Location allowed"]);
+    s.open_site_menu(0);
+    s.pick("t1");
+    assert!(s.view().site_menu.is_none());
 }

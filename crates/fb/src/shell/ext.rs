@@ -551,6 +551,7 @@ impl Shell {
     pub fn open_tool_menu(&mut self, tool: crate::toolbar::Tool) {
         self.close_menu();
         self.win.bookmark_menu = None;
+        self.win.site_menu = None;
         self.end_suggest();
         self.menu_opens();
         self.win.tool_menu = Some(tool);

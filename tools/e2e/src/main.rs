@@ -26,6 +26,7 @@ mod newtab_url;
 mod omni;
 mod pages;
 mod pages_nav;
+mod permission_icon;
 mod popup_size;
 mod quick;
 mod quick_flicker;
@@ -207,6 +208,12 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     (
         "address-autofill-light",
         address_fill::light,
+        Needs::Nothing,
+    ),
+    ("permission-icon", permission_icon::dark, Needs::Nothing),
+    (
+        "permission-icon-light",
+        permission_icon::light,
         Needs::Nothing,
     ),
     ("sidebar-newtab", tabs::new_tab_row, Needs::Nothing),

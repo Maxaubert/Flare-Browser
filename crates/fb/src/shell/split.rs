@@ -279,6 +279,7 @@ impl Shell {
         self.win.quick = Omni::Closed;
         self.win.bookmark_menu = None;
         self.win.tool_menu = None;
+        self.win.site_menu = None;
         self.win.typed_over_page = false;
         self.close_ext_popup("another pane took the keys");
         if let Some(b) = before.as_deref()

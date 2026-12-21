@@ -467,6 +467,20 @@ impl Ctl {
             "applied_gen": app.get_fill_gen(),
         });
         state["dl_popup"] = self.dl_popup_json();
+        // Site permissions: the drawer's question, the address field's icons (their place) and an icon's menu.
+        {
+            use slint::Model;
+            state["perm"] = serde_json::json!({
+                "drawer": app.get_perm_open(),
+                "text": app.get_perm_text().to_string(),
+                "x": app.get_perm_x(),
+                "w": app.get_perm_w(),
+                "icons": app.get_perm_icons().iter().map(|i| serde_json::json!({
+                    "kind": i.kind, "tone": i.tone, "tip": i.tip.to_string(),
+                })).collect::<Vec<_>>(),
+                "menu": self.site_menu_json(),
+            });
+        }
         state["drag"] = self.drag_json();
         // The old keys, from the bar's window (the e2e's scenarios read them).
         let ow = state["omni"]["window"].clone();
@@ -1087,6 +1101,12 @@ impl Ctl {
                 w.dispatch_event(WindowEvent::PointerExited);
             }
             Cmd::Snapshot(path) => self.snapshot = snapshot(&app, Path::new(&path)),
+            Cmd::PermChoose(button) => self.shell.permission_choose(button),
+            Cmd::MenuShot(path) => {
+                if let Some(w) = self.menu_window() {
+                    let _ = write_shot(w.window(), Path::new(&path));
+                }
+            }
             Cmd::DownloadsPopupShot(path) => {
                 if let Some(w) = self.win.dpop.window.as_ref() {
                     let _ = write_shot(w.window(), Path::new(&path));
