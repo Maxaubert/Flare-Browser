@@ -851,7 +851,7 @@ pub struct Shell {
     /// The front window has a link popup: the page's key hook takes Escape (it answers at once, with no borrow).
     glance_keys: Rc<std::cell::Cell<bool>>,
     /// Views of ended popups kept until the downloads they started end, by download.
-    glance_lingering: BTreeMap<u64, String>,
+    glance_lingering: BTreeMap<u64, (WinId, String)>,
     /// The tabs whose page has the pinned link rule.
     linked: BTreeSet<String>,
     /// The radius of the pages' corners (`set_page_corners`).

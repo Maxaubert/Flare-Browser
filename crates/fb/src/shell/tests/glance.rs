@@ -62,27 +62,21 @@ fn the_popup_is_a_live_view_over_the_covered_page_and_no_tab() {
 #[test]
 fn a_pinned_tab_alone_opens_a_popup_by_its_links_to_another_site() {
     let (mut s, fake, seen) = one();
-    // Not pinned (the page's script is behind): the link goes on in the tab.
+    // Not pinned: the request is a new window's, a new tab. The page it came from stays.
     assert_eq!(ask(&mut s, &seen, "t1", OTHER, false), None);
-    assert!(
-        fake.calls()
-            .contains(&Call::Navigate("t1".into(), OTHER.into()))
-    );
-    s.on_event(WebEvent::Url {
-        tab: "t1".into(),
-        url: A.into(),
-    });
+    assert_eq!(s.tabs().len(), 2);
+    assert!(!fake.calls().iter().any(|c| matches!(c, Call::Navigate(..))));
+    s.pick("t1");
+    drain(&mut s, &seen);
     s.toggle_pin("t1");
     assert!(fake.calls().contains(&Call::LinkGlance("t1".into(), true)));
-    // Its own site stays in the tab too.
+    // Its own site opens no popup either.
     assert_eq!(
         ask(&mut s, &seen, "t1", "http://www.one.example/b", false),
         None
     );
-    s.on_event(WebEvent::Url {
-        tab: "t1".into(),
-        url: A.into(),
-    });
+    s.pick("t1");
+    drain(&mut s, &seen);
     assert!(ask(&mut s, &seen, "t1", OTHER, false).is_some());
     s.close_glance();
     s.toggle_pin("t1");
@@ -243,6 +237,91 @@ fn a_link_that_is_a_file_leaves_no_empty_card_and_keeps_its_download() {
         state: fb_web::DownloadState::Done,
     });
     assert!(closed(&fake, &g));
+}
+
+#[test]
+fn the_site_icons_speak_for_the_popup_not_the_page_under_it() {
+    let (mut s, _fake, seen) = one();
+    s.on_event(WebEvent::Permission {
+        tab: "t1".into(),
+        id: 1,
+        kind: fb_web::PermissionKind::Location,
+        origin: "http://one.example".into(),
+    });
+    s.permission_choose(1);
+    assert!(!s.view().site_perms.is_empty(), "the page's own icon");
+    ask(&mut s, &seen, "t1", OTHER, true).unwrap();
+    assert!(
+        s.view().site_perms.is_empty(),
+        "not on another site's popup"
+    );
+    s.close_glance();
+    assert!(!s.view().site_perms.is_empty());
+}
+
+#[test]
+fn in_full_screen_escape_is_left_to_the_popups_page() {
+    let (mut s, _fake, seen) = one();
+    let g = ask(&mut s, &seen, "t1", OTHER, true).unwrap();
+    assert!(s.glance_keys.get());
+    s.on_event(WebEvent::FullScreen {
+        tab: g.clone(),
+        on: true,
+    });
+    assert!(!s.glance_keys.get());
+    s.on_event(WebEvent::FullScreen { tab: g, on: false });
+    assert!(s.glance_keys.get());
+}
+
+#[test]
+fn a_window_closed_takes_its_popup_and_a_popups_downloading_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, fake, seen) = shell_with(Some(dir.path().into()));
+    s.open(A, rect(800));
+    drain(&mut s, &seen);
+    let w = s.new_window().expect("a second window");
+    assert!(s.select(w));
+    s.place(rect(800));
+    s.new_tab("http://one.example/b", Place::End, true);
+    drain(&mut s, &seen);
+    let tab = s.active().unwrap().to_string();
+    let file = ask(&mut s, &seen, &tab, "http://two.example/f.zip", true).unwrap();
+    s.on_event(WebEvent::Download {
+        tab: file.clone(),
+        id: 1,
+        file: "f.zip".into(),
+        host: "two.example".into(),
+        url: "http://two.example/f.zip".into(),
+    });
+    let open = ask(&mut s, &seen, &tab, OTHER, true).unwrap();
+    assert!(!closed(&fake, &file));
+    assert!(s.close_window(w));
+    assert!(closed(&fake, &file) && closed(&fake, &open));
+    assert!(s.glance().is_none() && s.glance_lingering.is_empty());
+}
+
+#[test]
+fn a_quit_with_a_popup_up_saves_only_the_tabs() {
+    let (mut s, _fake, seen) = one();
+    ask(&mut s, &seen, "t1", OTHER, true).unwrap();
+    let saved = s.session();
+    assert_eq!(saved.tabs.len(), 1);
+    assert_eq!(saved.tabs[0].url, A);
+}
+
+#[test]
+fn a_pinned_tabs_popup_kept_as_a_tab_is_not_pinned() {
+    let (mut s, _fake, seen) = one();
+    s.new_tab("http://one.example/b", Place::End, true);
+    drain(&mut s, &seen);
+    s.toggle_pin("t1");
+    s.toggle_pin("t2");
+    s.pick("t1");
+    drain(&mut s, &seen);
+    let g = ask(&mut s, &seen, "t1", OTHER, false).unwrap();
+    s.keep_glance(false);
+    assert_eq!(order(&s), ["t1".to_string(), "t2".to_string(), g.clone()]);
+    assert!(s.tabs().get(&g).is_some_and(|t| !t.pinned));
 }
 
 #[test]

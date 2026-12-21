@@ -142,8 +142,8 @@ impl Shell {
         if !self.is_visible(tab) || self.app_page_of(tab).is_some() {
             return Vec::new();
         }
-        // A pinned tab's rule. The page's script may be behind (the tab was just unpinned), and a tab that is not
-        // pinned, or a link on its own site, goes where the click would have taken it.
+        // A pinned tab's rule. A tab that is not pinned, or a link on its own site, gets a new tab, as for any request
+        // for a window: a frame of the page can make this one, and it must not move the page around it.
         if !asked {
             let pinned = self.win.tabs.get(tab).is_some_and(|t| t.pinned);
             let same = self
@@ -151,8 +151,9 @@ impl Shell {
                 .get(tab)
                 .is_some_and(|p| icon_site_matches(url, &p.url));
             if !pinned || same {
-                self.go_to(tab, url);
-                return Vec::new();
+                let id = self.new_tab_by_page(url, tab.to_string());
+                self.win.focus_when_ready = Some(id);
+                return vec![UiAct::FocusPage];
             }
         }
         self.open_glance(tab, url)
@@ -203,10 +204,12 @@ impl Shell {
     /// Keeps the popup's view in step: placed at the card, shown once the page under it is covered and nothing
     /// else lies over the page area.
     pub(super) fn glance_step(&mut self) {
-        let has_front = self
+        // In full screen Escape is the page's: it leaves full screen first.
+        let takes_escape = self
             .state_of(self.front)
-            .is_some_and(|w| w.glance.is_some());
-        self.glance_keys.set(has_front);
+            .and_then(|w| w.glance.as_ref())
+            .is_some_and(|g| !g.full);
+        self.glance_keys.set(takes_escape);
         let Some(g) = self.win.glance.as_ref() else {
             return;
         };
@@ -268,13 +271,26 @@ impl Shell {
             self.web.set_visible(&g.tab, false);
             self.web.set_muted(&g.tab, true);
             for id in downloads {
-                self.glance_lingering.insert(id, g.tab.clone());
+                self.glance_lingering
+                    .insert(id, (self.win_id, g.tab.clone()));
             }
         } else {
             self.web.close(&g.tab);
         }
         self.glance_keys.set(false);
         true
+    }
+
+    /// The views ended popups left in the window `win` for their downloads go with it, as its tabs' views do.
+    pub(super) fn close_glance_lingering(&mut self, win: WinId) {
+        let gone: BTreeSet<String> = (self.glance_lingering.values())
+            .filter(|(w, _)| *w == win)
+            .map(|(_, tab)| tab.clone())
+            .collect();
+        self.glance_lingering.retain(|_, (w, _)| *w != win);
+        for tab in gone {
+            self.web.close(&tab);
+        }
     }
 
     /// Ends the popup: back to the page under it, which takes the keys.

@@ -431,8 +431,8 @@ impl Shell {
                 if state.ended() {
                     self.download_tabs.remove(&id);
                     // An ended popup's view goes once the last download it started has ended.
-                    if let Some(tab) = self.glance_lingering.remove(&id) {
-                        if self.glance_lingering.values().any(|t| *t == tab) {
+                    if let Some((_, tab)) = self.glance_lingering.remove(&id) {
+                        if self.glance_lingering.values().any(|(_, t)| *t == tab) {
                             log::debug!("the popup's view waits for another download");
                         } else {
                             self.web.close(&tab);

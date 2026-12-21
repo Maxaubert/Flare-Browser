@@ -7,7 +7,8 @@
 //! new tab, and the address field shows the popup's site.
 //!
 //! Only a person's click (`isTrusted`) on a link counts: a redirect or a script's navigation raises no click, so
-//! a sign-in that sends the page elsewhere is left alone.
+//! a sign-in that sends the page elsewhere is left alone. A pinned tab's link that looks like a sign-in (its host, path
+//! or query) stays in the tab too.
 
 /// The window name of an explicit request (Alt+click).
 pub const NAME_ASKED: &str = "fb-glance";
@@ -53,6 +54,10 @@ const ALT: &str = r#"
 const PINNED: &str = r#"
   if (window.top !== window) return;
   const site = (h) => h.toLowerCase().replace(/^www\./, '');
+  // A link to a sign-in stays in the tab: the sign-in comes back to this page, and may need what it keeps.
+  const signIn = (u) => /^(login|signin|auth|accounts?|sso|id|idp|oauth)\./i.test(u.hostname)
+    || /\/(log-?in|sign-?in|oauth2?|authorize|sso|saml2?|auth)(\/|$|\.)/i.test(u.pathname)
+    || ['client_id', 'redirect_uri', 'response_type', 'SAMLRequest'].some((k) => u.searchParams.has(k));
   const last = (e) => {
     if (!e.isTrusted || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
     const a = linkOf(e);
@@ -62,6 +67,7 @@ const PINNED: &str = r#"
     if (t && t !== '_self' && t !== '_blank' && t !== '_top' && t !== '_parent') return;
     const u = urlOf(a);
     if (!u || !/^https?:$/.test(location.protocol) || site(u.hostname) === site(location.hostname)) return;
+    if (signIn(u)) return;
     stop.call(e);
     open(u.href, '__LINK__');
   };

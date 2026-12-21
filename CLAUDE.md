@@ -177,7 +177,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   link to another site open a live view over a dimmed still (`shell/glance.rs`, `ui/glance.slint`,
   `fb-web/src/glance.rs`). It is no tab until "Open as tab" or "Open in split" (same view, no reload). The click is
   seen by a script in the page's own world (`window.open` with our window name), so a page can ask for a popup itself
-  after a click. e2e `glance`, `glance-light`, `glance-pinned` (the menu item is not driven).
+  after a click. The pinned rule's window name counts only for a pinned tab's view, and a pinned tab's sign-in link (by
+  host, path or query) stays in the tab. e2e `glance`, `glance-light`, `glance-pinned` (the menu item is not driven).
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan: `docs/arch-split-plan.md` (`main.rs` and `shell/` done; `url.rs`

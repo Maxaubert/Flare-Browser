@@ -104,7 +104,7 @@ impl Shell {
     /// not only hidden until the page comes back.
     pub(super) fn site_menu_moved(&mut self, tab: &str, url: Option<&str>) {
         let origin = url.and_then(fb_web::walls::origin_of);
-        if self.active() == Some(tab)
+        if self.shown_tab() == Some(tab)
             && self
                 .win
                 .site_menu
@@ -115,13 +115,13 @@ impl Shell {
         }
     }
 
-    /// The origin of the page in front (None: not a web page): of the document that runs (its committed address), not
+    /// The origin of the page the person looks at (a link popup's, else the front tab's; None: not a web page): of the document that runs (its committed address), not
     /// of one still on its way, whose address the field already shows.
     fn front_origin(&self) -> Option<String> {
         if self.internal_page().is_some() {
             return None;
         }
-        let page = self.pages.get(self.active()?)?;
+        let page = self.pages.get(self.shown_tab()?)?;
         let url = if page.committed.is_empty() {
             &page.url
         } else {
@@ -132,7 +132,7 @@ impl Shell {
 
     /// The icons in the address field: the front page's site's.
     pub(super) fn site_permissions(&self) -> Vec<SiteItem> {
-        match (self.active(), self.front_origin()) {
+        match (self.shown_tab(), self.front_origin()) {
             (Some(tab), Some(origin)) => self.perms.site(tab, &origin),
             _ => Vec::new(),
         }

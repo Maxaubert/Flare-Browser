@@ -1434,7 +1434,16 @@ impl WebHost {
                 watch_requests(&webview, true);
             }
         }
-        take_new_windows(&webview, ViewSink::new(&self.sink, slot), app_links.clone());
+        // Only a tab's page may ask for the link popup.
+        let glance = slot
+            .is_page()
+            .then(|| (Rc::clone(&self.link_glance), slot.owner.clone()));
+        take_new_windows(
+            &webview,
+            ViewSink::new(&self.sink, slot),
+            app_links.clone(),
+            glance,
+        );
         if slot.is_page() {
             add_document_script(&webview, &crate::glance::alt_script(), |_| {});
             // A view made again (a wake, a reload after a crash) starts its pinned script anew.
@@ -2288,7 +2297,12 @@ fn hear_audio(webview: &ICoreWebView2, sink: ViewSink) {
 /// tab beside the page ([`WebEvent::NewTab`]); a request no click started, or an address that may not open,
 /// opens nothing. The new tab is a page of its own, so `window.opener` is not kept. Every request is noted for
 /// the log by site.
-fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) {
+fn take_new_windows(
+    webview: &ICoreWebView2,
+    events: ViewSink,
+    links: AppLinks,
+    glance: Option<(LinkGlance, String)>,
+) {
     let h = NewWindowRequestedEventHandler::create(Box::new(move |w, args| {
         let (Some(w), Some(args)) = (w, args) else {
             return Ok(());
@@ -2311,7 +2325,14 @@ fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) 
             )
         };
         // The link popup's own request ([`crate::glance`]): no window, no tab.
-        if let Some(asked) = crate::glance::request(name.as_deref(), &uri, user) {
+        // The pinned rule's name counts only while the tab is pinned: a frame that names it elsewhere gets what any
+        // other request for a window gets.
+        let popup = crate::glance::request(name.as_deref(), &uri, user).filter(|asked| {
+            glance
+                .as_ref()
+                .is_some_and(|(linked, tab)| *asked || linked.borrow().contains_key(tab))
+        });
+        if let Some(asked) = popup {
             // SAFETY: `args` is live.
             let _ = unsafe { args.SetHandled(true) };
             events.send(|tab| WebEvent::Glance {
