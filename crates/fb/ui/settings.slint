@@ -1234,7 +1234,7 @@ export component SettingsPage inherits Rectangle {
                     divider: root.n-above-count || root.shows(3, SettingsKeys.nt-count);
                     tinted: root.query != "";
                     title: "Hidden sites";
-                    line: root.newtab-hidden == 0 ? "None. The x on a tile hides a site."
+                    line: root.newtab-hidden == 0 ? "None. The x on a tile hides a site; its history stays."
                         : root.newtab-hidden == 1 ? "1 site hidden. Its history stays."
                         : root.newtab-hidden + " sites hidden. Their history stays.";
                     if root.newtab-hidden > 0: TextButton {
@@ -1261,7 +1261,7 @@ export component SettingsPage inherits Rectangle {
                     divider: root.n-above-reset || root.n-reset;
                     tinted: root.query != "";
                     title: "Price history";
-                    line: "Clearing keeps the products and their latest price.";
+                    line: "Up to 90 prices per product. Clearing keeps the products and latest price.";
                     TextButton {
                         label: "Clear price history";
                         clicked => { root.reset-armed = false; root.newtab-forget-prices(); }
@@ -1271,7 +1271,7 @@ export component SettingsPage inherits Rectangle {
                     divider: root.n-above-reset || root.n-reset || root.n-prices;
                     tinted: root.query != "";
                     title: "Shopping searches list";
-                    line: root.newtab-note != "" ? root.newtab-note : "Clearing empties the list. Your history stays.";
+                    line: root.newtab-note != "" ? root.newtab-note : "Found in your history. Clearing the list leaves history alone.";
                     TextButton {
                         label: "Clear the list";
                         clicked => { root.reset-armed = false; root.newtab-hide-shop(); }
@@ -1329,7 +1329,7 @@ export component SettingsPage inherits Rectangle {
                     tinted: root.query != "";
                     title: "Let AI act in tabs";
                     line: root.helper-actions
-                        ? "It can click and type. It asks before it buys, pays, sends, signs in or deletes."
+                        ? "It can open pages, click, type and fill forms. It asks before it buys, pays, sends, signs in or deletes."
                         : "The AI can only read pages.";
                     checked: root.helper-actions;
                     toggled => { root.helper-actions-toggled(); }
