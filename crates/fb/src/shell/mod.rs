@@ -94,6 +94,7 @@ mod air;
 mod drag;
 mod events;
 mod ext;
+mod glance;
 mod hold;
 mod keys;
 mod nav;
@@ -115,6 +116,7 @@ mod windows;
 use air::Airspace;
 pub use drag::{DestFrame, DragShown, Landing, Over};
 pub use ext::{EXT_TIMEOUT, EXT_TIMEOUT_ERROR, ExtPlan, ExtState, extension_url};
+pub use glance::GlanceShown;
 use keys::page_vk;
 #[cfg(test)]
 use nav::icon_site_matches;
@@ -229,6 +231,8 @@ pub enum UiAct {
     /// Enter in the quick message bar: the text goes to the AI session in the terminal panel, which stays closed
     /// (`quick_glue.rs`).
     QuickSend(String),
+    /// Escape ends the link popup: its close animation plays, then [`Shell::close_glance`].
+    LeaveGlance,
 }
 
 /// What a tab's page has said so far.
@@ -574,6 +578,8 @@ pub struct ShellView {
     pub quick: bool,
     /// The panes of the split shown now (None: the tab in front is shown alone).
     pub split: Option<SplitShown>,
+    /// The link popup, once the page under it is covered.
+    pub glance: Option<GlanceShown>,
 }
 
 /// The Chrome Web Store as the shell uses it (PR 11): its home page, and which pages count as its detail pages.
@@ -842,6 +848,14 @@ pub struct Shell {
     ntp_fails: u32,
     /// Messages of the page not yet handled by the window (tab, text).
     ntp_inbox: Vec<(String, String)>,
+    /// The front window has a link popup: the page's key hook takes Escape (it answers at once, with no borrow).
+    glance_keys: Rc<std::cell::Cell<bool>>,
+    /// Views of ended popups kept until the downloads they started end, by download.
+    glance_lingering: BTreeMap<u64, (WinId, String)>,
+    /// The tabs whose page has the pinned link rule.
+    linked: BTreeSet<String>,
+    /// The radius of the pages' corners (`set_page_corners`).
+    page_corners: f64,
 }
 
 /// The pages' bridges together: the new tab page's and the Chrome Web Store's.
@@ -946,6 +960,10 @@ impl Shell {
             ntp_on: BTreeMap::new(),
             ntp_nav: BTreeMap::new(),
             ntp_loaded: BTreeMap::new(),
+            glance_keys: Rc::default(),
+            glance_lingering: BTreeMap::new(),
+            linked: BTreeSet::new(),
+            page_corners: 0.0,
             ntp_inbox: Vec::new(),
         }
     }
@@ -1220,6 +1238,7 @@ impl Shell {
         diag::waits(id);
         self.web.open(id, first, area, visible);
         self.keep_muted(id);
+        self.sync_link_glance();
         if visible {
             self.win.shown.insert(id.to_string());
             self.log_shown(id, true);
@@ -1265,6 +1284,7 @@ impl Shell {
         }
         self.web.open(id, first, area, visible);
         self.keep_muted(id);
+        self.sync_link_glance();
         if visible {
             self.win.shown.insert(id.to_string());
             self.log_shown(id, true);
@@ -1432,7 +1452,8 @@ impl Shell {
                 }
             })
             .collect();
-        let page = self.page();
+        // The link popup's page speaks for the field, the lock and the buttons: the person sees which site it is on.
+        let page = self.shown_page();
         // An internal page is the tab's page while it is up (PR 16): the field and the title name it, Back leaves
         // it, and it has no lock and no star.
         let internal = self.internal_page();
@@ -1515,6 +1536,7 @@ impl Shell {
             omni: self.win.omni == Omni::Open,
             quick: self.win.quick == Omni::Open,
             split: self.split_shown(),
+            glance: self.glance_shown(),
         }
     }
 
@@ -1751,6 +1773,9 @@ impl Shell {
     /// Lets go of what the app keeps of the tab `id`, taken out of the selected window's list at `index`: it
     /// joins the closed tabs. True when it has a view, which the caller closes.
     pub(super) fn release_tab(&mut self, id: &str, index: Option<usize>, pinned: bool) -> bool {
+        if self.glance().is_some_and(|(_, owner)| owner == id) {
+            self.drop_glance();
+        }
         let had_view = self.has_view(id);
         self.asleep.remove(id);
         // The view's own mute stays: a lingering page goes on silent.
@@ -1818,6 +1843,7 @@ impl Shell {
             }
             // A pinned tab leaves its split.
             self.sync_panes();
+            self.sync_link_glance();
             if !pinned {
                 self.forget_unkept_icons();
             }
@@ -1832,6 +1858,8 @@ impl Shell {
     /// The tab in front changed from `before`: the old view hides, the new one is placed and shown (or
     /// stays hidden under an open overlay).
     fn front_changed(&mut self, before: Option<&str>) {
+        // The link popup belongs to the page before.
+        self.drop_glance();
         self.win.switch = None;
         // A tab that waited unseen is left again: it hides, and nothing moves from it.
         let unseen = self.drop_hold();
@@ -2125,6 +2153,7 @@ impl Shell {
 
     /// Rounds the corners of the pages' views to `radius` device pixels (the window look with a page card, P4).
     pub fn set_page_corners(&mut self, radius: f64) {
+        self.page_corners = radius;
         self.web.set_page_corners(radius);
     }
 }

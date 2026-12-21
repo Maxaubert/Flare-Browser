@@ -1,0 +1,118 @@
+// The link popup (Glance, shell/glance.rs): the page's still dimmed, the card the popup's view sits on, and its
+// buttons in a column beside it. The view is a window of its own above the card: it shows once the card has grown.
+
+import { Theme, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+
+component GlanceButton inherits Rectangle {
+    in property <string> path;
+    in property <string> label;
+    in property <bool> live: true;
+    callback activated();
+    callback tip(string, length, length, length, length);
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: Theme.ground;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: Theme.shadow-soft;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { if root.live { root.activated(); } }
+    Rectangle {
+        border-radius: 16px;
+        background: touch.has-hover && root.live ? Theme.hover-hi : transparent;
+    }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.path;
+        stroke: root.live ? Theme.text : Theme.dim2;
+        stroke-width: 1.5px;
+        fill: transparent;
+    }
+    touch := TouchArea {
+        clicked => { if root.live { root.activated(); } }
+        changed has-hover => {
+            root.tip(self.has-hover ? root.label : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
+    }
+}
+
+export component GlanceLayer inherits Rectangle {
+    in property <bool> open;
+    in property <bool> leaving;
+    in property <bool> can-split;
+    in property <length> card-x;
+    in property <length> card-y;
+    in property <length> card-w;
+    in property <length> card-h;
+    // A click beside the card, or Close.
+    callback dismiss();
+    // The close animation ran out.
+    callback left();
+    // "Open as tab" (false), "Open in split" (true).
+    callback keep(bool);
+    callback tip(string, length, length, length, length);
+
+    // 0: gone, 1: there.
+    property <float> grown: root.open && !root.leaving ? 1 : 0;
+    animate grown { duration: Motion.d(130ms); easing: ease-out; }
+    property <float> size: 0.92 + 0.08 * root.grown;
+    visible: root.open;
+
+    Timer {
+        running: root.open && root.leaving;
+        interval: max(1ms, Motion.d(130ms));
+        // The window closes the popup, which stops the timer.
+        triggered => { root.left(); }
+    }
+
+    if root.open: TouchArea {
+        clicked => { root.dismiss(); }
+        Rectangle {
+            background: Theme.scrim-base.with-alpha(0.45 * root.grown);
+        }
+    }
+    if root.open: Rectangle {
+        x: root.card-x + (root.card-w - self.width) / 2;
+        y: root.card-y + (root.card-h - self.height) / 2;
+        width: root.card-w * root.size;
+        height: root.card-h * root.size;
+        border-radius: 10px;
+        background: Theme.ground;
+        opacity: root.grown;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: Theme.shadow-pop;
+        // A click on the card (while its view is not up) is not a click beside it.
+        TouchArea { }
+    }
+    if root.open: VerticalLayout {
+        x: root.card-x + root.card-w + 8px;
+        y: root.card-y;
+        width: 32px;
+        height: 112px;
+        spacing: 8px;
+        GlanceButton {
+            path: Glyphs.close;
+            label: "Close (Esc)";
+            activated => { root.dismiss(); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        }
+        GlanceButton {
+            path: Glyphs.link-out;
+            label: "Open as tab";
+            activated => { root.keep(false); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        }
+        GlanceButton {
+            path: Glyphs.split;
+            label: root.can-split ? "Open in split" : "Open in split (not for a pinned tab)";
+            live: root.can-split;
+            activated => { root.keep(true); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        }
+    }
+}

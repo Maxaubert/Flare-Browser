@@ -156,6 +156,8 @@ impl Shell {
         self.win.incoming = None;
         // Its new tab page made ahead goes with it: a view whose window went first is dead.
         self.drop_spare();
+        self.drop_glance();
+        self.close_glance_lingering(id);
         self.close_menu();
         self.close_ext_popup("its window closed");
         for (index, tab) in self.win.tabs.ids().into_iter().enumerate() {
@@ -216,6 +218,10 @@ impl Shell {
         };
         if from == dest || !self.select(from) {
             return false;
+        }
+        // A popup does not move with its tab.
+        if self.glance().is_some_and(|(_, owner)| owner == id) {
+            self.close_glance();
         }
         let page = self.app_page_of(id);
         let pinned = self.win.tabs.get(id).is_some_and(|t| t.pinned);

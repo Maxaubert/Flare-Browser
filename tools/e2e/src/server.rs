@@ -170,6 +170,21 @@ const PAGES: &[(&str, &str, &str)] = &[
         "fb-e2e ext page",
         "<p id=\"ext\">A page for the extension probe's content script.</p>",
     ),
+    // The link popup's page: `?o=` is another site's base address.
+    (
+        "/glance",
+        "fb-e2e glance",
+        "<style>a,button{display:inline-block;padding:14px;margin:4px}</style>\
+<a id=\"alt\" href=\"/page-b\">alt</a><a id=\"same\" href=\"/page-b\">same site</a><a id=\"self\">this page</a>\
+<a id=\"redirect\">redirect</a><button id=\"jump\">script</button><a id=\"handled\">handled</a><a id=\"other\">other site</a>\
+<a id=\"blank\" target=\"_blank\">new window</a><script>const o = new URLSearchParams(location.search).get('o');\
+document.getElementById('self').href = location.href;\
+document.getElementById('redirect').href = '/redirect?to=' + o + '/page-a';\
+document.getElementById('jump').onclick = () => { location.href = o + '/page-a'; };\
+const h = document.getElementById('handled'); h.href = o + '/page-c';\
+h.addEventListener('click', (e) => { e.preventDefault(); location.href = o + '/page-a'; });\
+document.getElementById('other').href = o + '/page-c'; document.getElementById('blank').href = o + '/page-c';</script>",
+    ),
     ("/page-a", "fb-e2e page a", "<p>Page A.</p>"),
     ("/page-b", "fb-e2e page b", "<p>Page B.</p>"),
     ("/page-c", "fb-e2e page c", "<p>Page C.</p>"),

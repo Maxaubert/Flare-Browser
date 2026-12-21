@@ -275,6 +275,13 @@ pub enum WebEvent {
         tab: String,
         url: String,
     },
+    /// The person asked for a link in a popup over the page ([`crate::glance`]): `asked` for Alt+click and the
+    /// context menu's item, false for a pinned tab's click on a link to another site. `url` is http or https.
+    Glance {
+        tab: String,
+        url: String,
+        asked: bool,
+    },
     /// The page's icon changed: its PNG bytes, or None when the page has none or it could not be read. `url` is the
     /// page's address when the engine said the icon changed (the bytes come later, and the tab may have gone on to
     /// another site by then): the icon belongs to that address's site.
@@ -416,6 +423,7 @@ impl WebEvent {
             | WebEvent::Title { tab, .. }
             | WebEvent::History { tab, .. }
             | WebEvent::NewTab { tab, .. }
+            | WebEvent::Glance { tab, .. }
             | WebEvent::Favicon { tab, .. }
             | WebEvent::Refused { tab, .. }
             | WebEvent::AppLink { tab, .. }
@@ -599,6 +607,7 @@ impl WebEvent {
             WebEvent::Title { .. } => "Title",
             WebEvent::History { .. } => "History",
             WebEvent::NewTab { .. } => "NewTab",
+            WebEvent::Glance { .. } => "Glance",
             WebEvent::Favicon { .. } => "Favicon",
             WebEvent::Refused { .. } => "Refused",
             WebEvent::AppLink { .. } => "AppLink",
@@ -772,6 +781,9 @@ pub trait WebBackend {
         self.set_view_visible(&Slot::page(tab), visible);
     }
     fn set_view_bounds(&mut self, slot: &Slot, bounds: PhysRect);
+    /// The tab's page asks for a popup on a plain click on a link to another site (a pinned tab), or no longer.
+    /// Alt+click needs no call: every page has it.
+    fn set_link_glance(&mut self, _tab: &str, _on: bool) {}
     fn set_view_visible(&mut self, slot: &Slot, visible: bool);
     /// The window the pages sit in moved (or changed monitor or size): the browser must be told, or the
     /// popups it draws (a select's list, the IME's candidates, its menus) keep the old screen position.

@@ -38,18 +38,20 @@ use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, BrowserExtensionEnableCompletedHandler,
-    BrowserExtensionRemoveCompletedHandler, BytesReceivedChangedEventHandler,
-    CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, CoreWebView2EnvironmentOptions,
+    AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
+    BytesReceivedChangedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
+    CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    ContextMenuRequestedEventHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DocumentTitleChangedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler,
-    FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler,
-    FindMatchCountChangedEventHandler, FindStartCompletedHandler, FocusChangedEventHandler,
-    GetFaviconCompletedHandler, HistoryChangedEventHandler,
-    IsDocumentPlayingAudioChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    CustomItemSelectedEventHandler, DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
+    ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
+    FindStartCompletedHandler, FocusChangedEventHandler, GetFaviconCompletedHandler,
+    HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
+    LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
     StateChangedEventHandler, TrySuspendCompletedHandler, WindowCloseRequestedEventHandler,
@@ -412,6 +414,9 @@ pub struct WebHost {
     /// The scheme pages are told and the default background of each view (`set_page_look`): kept for views made
     /// later.
     look: Cell<PageLook>,
+    /// The tabs whose page asks for a popup on a plain click on a link to another site (`set_link_glance`), each with
+    /// its script's id once the engine has said it. Kept across a tab's views.
+    link_glance: LinkGlance,
     /// The radius of every page view's rounded corners (look plan P4, the inset page card; `set_page_corners`), device
     /// px: kept for the views made later. 0: square.
     page_corners: f64,
@@ -701,6 +706,7 @@ impl WebHost {
             bridge: Rc::default(),
             site: Rc::default(),
             look: Cell::new(PageLook::default()),
+            link_glance: LinkGlance::default(),
             page_corners: 0.0,
         }
     }
@@ -1428,7 +1434,27 @@ impl WebHost {
                 watch_requests(&webview, true);
             }
         }
-        take_new_windows(&webview, ViewSink::new(&self.sink, slot), app_links.clone());
+        // Only a tab's page may ask for the link popup.
+        let glance = slot
+            .is_page()
+            .then(|| (Rc::clone(&self.link_glance), slot.owner.clone()));
+        take_new_windows(
+            &webview,
+            ViewSink::new(&self.sink, slot),
+            app_links.clone(),
+            glance,
+        );
+        if slot.is_page() {
+            add_document_script(&webview, &crate::glance::alt_script(), |_| {});
+            // A view made again (a wake, a reload after a crash) starts its pinned script anew.
+            if let Some(id) = self.link_glance.borrow_mut().get_mut(&slot.owner) {
+                *id = None;
+                add_pinned_script(&webview, &slot.owner, &self.link_glance);
+            }
+            if let Some(Env::Ready(env)) = &self.state.env {
+                offer_glance(&webview, env, ViewSink::new(&self.sink, slot));
+            }
+        }
         read_favicons(&webview, ViewSink::new(&self.sink, slot));
         ask_external_uris(&webview, app_links);
         self.hold_permissions(&webview, slot);
@@ -2271,7 +2297,12 @@ fn hear_audio(webview: &ICoreWebView2, sink: ViewSink) {
 /// tab beside the page ([`WebEvent::NewTab`]); a request no click started, or an address that may not open,
 /// opens nothing. The new tab is a page of its own, so `window.opener` is not kept. Every request is noted for
 /// the log by site.
-fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) {
+fn take_new_windows(
+    webview: &ICoreWebView2,
+    events: ViewSink,
+    links: AppLinks,
+    glance: Option<(LinkGlance, String)>,
+) {
     let h = NewWindowRequestedEventHandler::create(Box::new(move |w, args| {
         let (Some(w), Some(args)) = (w, args) else {
             return Ok(());
@@ -2293,6 +2324,24 @@ fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) 
                 name,
             )
         };
+        // The link popup's own request ([`crate::glance`]): no window, no tab.
+        // The pinned rule's name counts only while the tab is pinned: a frame that names it elsewhere gets what any
+        // other request for a window gets.
+        let popup = crate::glance::request(name.as_deref(), &uri, user).filter(|asked| {
+            glance
+                .as_ref()
+                .is_some_and(|(linked, tab)| *asked || linked.borrow().contains_key(tab))
+        });
+        if let Some(asked) = popup {
+            // SAFETY: `args` is live.
+            let _ = unsafe { args.SetHandled(true) };
+            events.send(|tab| WebEvent::Glance {
+                tab,
+                url: uri,
+                asked,
+            });
+            return Ok(());
+        }
         // A link to an app in a new window (`target=_blank` to `bankid:`) opens no window: it is asked about.
         if !navigation_allowed(&uri) && links.offer(&uri, &from) {
             // SAFETY: `args` is live.
@@ -2334,6 +2383,102 @@ fn take_new_windows(webview: &ICoreWebView2, events: ViewSink, links: AppLinks) 
     let mut token = 0i64;
     // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
     let _ = unsafe { webview.add_NewWindowRequested(&h, &mut token) };
+}
+
+/// The script ids of the pinned tabs' link scripts, by tab.
+type LinkGlance = Rc<RefCell<HashMap<String, Option<String>>>>;
+
+/// Has the engine run `js` at the start of every document of the view; `then` gets the script's id.
+fn add_document_script(webview: &ICoreWebView2, js: &str, then: impl FnOnce(String) + 'static) {
+    let h =
+        AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |err, id| {
+            match err {
+                Ok(()) => then(id),
+                Err(e) => log::warn!("a page script could not be added: {}", e.message()),
+            }
+            Ok(())
+        }));
+    let js = wide(js);
+    // SAFETY: a live view and handler; `js` is NUL-terminated and outlives the call.
+    if let Err(e) = unsafe { webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(js.as_ptr()), &h) }
+    {
+        log::warn!("a page script could not be added: {}", e.message());
+    }
+}
+
+fn remove_document_script(webview: &ICoreWebView2, id: &str) {
+    let id = wide(id);
+    // SAFETY: a live view; `id` is NUL-terminated and outlives the call.
+    let _ = unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(id.as_ptr())) };
+}
+
+/// Runs `js` in the document on show; nothing waits for it.
+fn run_in_page(webview: &ICoreWebView2, js: &str) {
+    let h = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+    let js = wide(js);
+    // SAFETY: a live view and handler; `js` is NUL-terminated and outlives the call.
+    let _ = unsafe { webview.ExecuteScript(PCWSTR(js.as_ptr()), &h) };
+}
+
+fn add_pinned_script(webview: &ICoreWebView2, tab: &str, wanted: &LinkGlance) {
+    let (view, tab, wanted) = (webview.clone(), tab.to_string(), Rc::clone(wanted));
+    add_document_script(webview, &crate::glance::pinned_script(), move |id| {
+        match wanted.borrow_mut().get_mut(&tab) {
+            Some(slot) => *slot = Some(id),
+            // Unpinned while the engine was at it.
+            None => remove_document_script(&view, &id),
+        }
+    });
+}
+
+/// The context menu of a web link gets "Open link in popup".
+fn offer_glance(webview: &ICoreWebView2, env: &ICoreWebView2Environment, events: ViewSink) {
+    let (Ok(w11), Ok(env9)) = (
+        webview.cast::<ICoreWebView2_11>(),
+        env.cast::<ICoreWebView2Environment9>(),
+    ) else {
+        return;
+    };
+    let h = ContextMenuRequestedEventHandler::create(Box::new(move |_w, args| {
+        let Some(args) = args else { return Ok(()) };
+        // SAFETY: `args` is the live argument of this callback, and what it hands out is live with it.
+        unsafe {
+            let target = args.ContextMenuTarget()?;
+            if !get_bool(|b| target.HasLinkUri(b)) {
+                return Ok(());
+            }
+            let uri = get_string(|p| target.LinkUri(p));
+            if !crate::glance::is_web(&uri) {
+                return Ok(());
+            }
+            let label = wide("Open link in popup");
+            let item = env9.CreateContextMenuItem(
+                PCWSTR(label.as_ptr()),
+                None,
+                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+            )?;
+            let events = events.clone();
+            let picked = CustomItemSelectedEventHandler::create(Box::new(move |_item, _a| {
+                let url = uri.clone();
+                events.send(|tab| WebEvent::Glance {
+                    tab,
+                    url,
+                    asked: true,
+                });
+                Ok(())
+            }));
+            let mut token = 0i64;
+            item.add_CustomItemSelected(&picked, &mut token)?;
+            let items = args.MenuItems()?;
+            let mut count = 0u32;
+            items.Count(&mut count)?;
+            items.InsertValueAtIndex(count.min(1), &item)?;
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: `w11` and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { w11.add_ContextMenuRequested(&h, &mut token) };
 }
 
 /// Where a page's request for a window goes, once [`popup_plan`] decided it.
@@ -2706,6 +2851,30 @@ impl WebBackend for WebHost {
             && let Some(l) = self.live(&slot)
         {
             set_memory_low(&l.webview, background);
+        }
+    }
+
+    fn set_link_glance(&mut self, tab: &str, on: bool) {
+        let slot = Slot::page(tab);
+        if on {
+            if self.link_glance.borrow().contains_key(tab) {
+                return;
+            }
+            self.link_glance.borrow_mut().insert(tab.to_string(), None);
+            if let Some(l) = self.live(&slot) {
+                add_pinned_script(&l.webview, tab, &self.link_glance);
+                // The document on show gets it too.
+                run_in_page(&l.webview, &crate::glance::pinned_script());
+            }
+        } else {
+            let had = self.link_glance.borrow_mut().remove(tab);
+            if let (Some(id), Some(l)) = (had, self.live(&slot)) {
+                if let Some(id) = id {
+                    remove_document_script(&l.webview, &id);
+                }
+                // The document on show has the script still: its clicks are the page's again.
+                run_in_page(&l.webview, crate::glance::PINNED_OFF);
+            }
         }
     }
 

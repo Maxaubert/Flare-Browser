@@ -111,6 +111,11 @@ impl Shell {
 
     /// Moves the front tab's view toward what the overlays want (spec section 3).
     pub(super) fn follow_overlay(&mut self, now: Instant) {
+        self.follow_air(now);
+        self.glance_step();
+    }
+
+    fn follow_air(&mut self, now: Instant) {
         // Another overlay ends the added bubble: the bubble's catch of clicks on the page area must never sit over
         // the extensions page, a menu or the dialog.
         if self.win.bubble.is_some() && self.other_overlay_open() {
@@ -124,6 +129,9 @@ impl Shell {
                 return;
             }
             self.end_hold("overlay");
+        }
+        if self.win.glance.is_some() {
+            self.end_hold("glance");
         }
         let Some(active) = self.active().map(str::to_string) else {
             return;
@@ -139,7 +147,8 @@ impl Shell {
             self.win.air.drawn = None;
             return;
         }
-        let want = if self.overlay_open() {
+        // The page under the link popup is covered as under an overlay; the popup's own view is no pane.
+        let want = if self.overlay_open() || self.win.glance.is_some() {
             // A popup is a view of its own above the page: it would stay over the Slint overlay.
             if self.win.ext_popup.is_some() {
                 let why = format!("an overlay opened ({})", self.overlay_names().join(", "));
@@ -287,6 +296,7 @@ impl Shell {
                 self.win.uncovered_hide = true;
             }
             self.apply_air(&acts, now);
+            self.glance_step();
         }
     }
 
@@ -346,6 +356,7 @@ impl Shell {
         self.win.air.drawn = None;
         self.log_hide(how);
         self.apply_air(&acts, Instant::now());
+        self.glance_step();
         true
     }
 

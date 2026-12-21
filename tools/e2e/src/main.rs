@@ -20,6 +20,7 @@ mod downloads;
 mod ext;
 mod ext_install;
 mod frames;
+mod glance;
 mod layout;
 mod newtab_preload;
 mod newtab_smooth;
@@ -218,6 +219,9 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         address_fill::light,
         Needs::Nothing,
     ),
+    ("glance", glance::dark, Needs::Nothing),
+    ("glance-light", glance::light, Needs::Nothing),
+    ("glance-pinned", glance::pinned, Needs::Nothing),
     ("permission-icon", permission_icon::dark, Needs::Nothing),
     (
         "permission-icon-light",

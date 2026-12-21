@@ -22,6 +22,7 @@ impl Shell {
         }
         // A window that became too small for the split shows the focused pane alone, and back.
         self.sync_panes();
+        self.glance_step();
         if let Some(tab) = self.ext_tab.clone()
             && self.ext_state.popup_url.is_some()
         {
@@ -49,7 +50,7 @@ impl Shell {
             r.focus = true;
             return;
         }
-        if let Some(id) = self.active().map(str::to_string)
+        if let Some(id) = self.shown_tab().map(str::to_string)
             && self.has_view(&id)
         {
             self.web.focus(&id);
@@ -192,9 +193,11 @@ impl Shell {
         for id in self.windows() {
             if self.select(id) {
                 changed |= self.tick_window(now);
+                self.glance_step();
             }
         }
         self.select(back);
+        self.sync_link_glance();
         if let Some(at) = self.asked_at
             && now.saturating_duration_since(at) >= EXT_TIMEOUT
         {
@@ -221,6 +224,29 @@ impl Shell {
     pub fn on_event(&mut self, e: WebEvent) -> Vec<UiAct> {
         if self.spare_refuses(&e) {
             return Vec::new();
+        }
+        let of_glance = |s: &Shell, tab: &str| s.glance().is_some_and(|(g, _)| g == tab);
+        match &e {
+            // A new window the popup's page asks for stays in the popup.
+            WebEvent::NewTab { tab, url } if of_glance(self, tab) => {
+                let (tab, url) = (tab.clone(), url.clone());
+                self.go_to(&tab, &url);
+                return Vec::new();
+            }
+            WebEvent::FullScreen { tab, on } if of_glance(self, tab) => {
+                self.glance_full(*on);
+                return Vec::new();
+            }
+            // `window.close()` in the popup ends it (a sign-in's last step).
+            WebEvent::Note { tab, note }
+                if of_glance(self, tab) && note.kind() == fb_web::NoteKind::CloseIgnored =>
+            {
+                return self.close_glance();
+            }
+            WebEvent::Gone { tab, .. } | WebEvent::Failed { tab, .. } if of_glance(self, tab) => {
+                return self.close_glance();
+            }
+            _ => {}
         }
         match e {
             WebEvent::Pump => self.web.pump(),
@@ -362,6 +388,7 @@ impl Shell {
                 self.win.focus_when_ready = Some(id);
                 return vec![UiAct::FocusPage];
             }
+            WebEvent::Glance { tab, url, asked } => return self.on_glance(&tab, &url, asked),
             WebEvent::Permission {
                 tab,
                 id,
@@ -384,6 +411,11 @@ impl Shell {
                 // The page stays where it was, so the bar shows its address again, and its count.
                 self.back_to_committed(&tab);
                 self.keep_blocked_count(&tab);
+                // A popup whose link was a file has nothing to show.
+                let empty = self.pages.get(&tab).is_some_and(|p| p.committed.is_empty());
+                if empty && self.glance().is_some_and(|(g, _)| g == tab) {
+                    return self.close_glance();
+                }
             }
             WebEvent::DownloadProgress {
                 id,
@@ -398,6 +430,14 @@ impl Shell {
                 self.download_moved(id, state.ended(), finished);
                 if state.ended() {
                     self.download_tabs.remove(&id);
+                    // An ended popup's view goes once the last download it started has ended.
+                    if let Some((_, tab)) = self.glance_lingering.remove(&id) {
+                        if self.glance_lingering.values().any(|(_, t)| *t == tab) {
+                            log::debug!("the popup's view waits for another download");
+                        } else {
+                            self.web.close(&tab);
+                        }
+                    }
                 }
             }
             WebEvent::Found { tab, seq, result } => {

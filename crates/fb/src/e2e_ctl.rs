@@ -507,6 +507,27 @@ impl Ctl {
         // the view was seen hidden, and whether the view was seen shown at the show; a still with no cover is a
         // line "no-cover: <why>".
         state["covers"] = serde_json::json!(self.win.cover_log);
+        // The link popup: its view, card and page, and what the window draws of it.
+        state["glance"] = match (self.shell.glance(), self.shell.glance_view()) {
+            (Some((id, owner)), Some((card, visible))) => {
+                let probe = self.shell.view_probe(id);
+                let page = self.shell.page_of(id);
+                serde_json::json!({
+                    "id": id,
+                    "owner": owner,
+                    "card": [card.x, card.y, card.w, card.h],
+                    "visible": visible,
+                    "view_visible": probe.as_ref().is_some_and(|p| p.visible),
+                    "bounds": probe.map(|p| [p.bounds.x, p.bounds.y, p.bounds.w, p.bounds.h]),
+                    "url": page.map(|p| p.url.clone()),
+                    "title": page.map(|p| p.title.clone()),
+                    "loaded": page.map(|p| p.loaded),
+                    "drawn": app.get_glance_open(),
+                    "can_split": app.get_glance_can_split(),
+                })
+            }
+            _ => serde_json::Value::Null,
+        };
         state["cover_up"] = serde_json::json!(self.win.cover.is_some());
         // The marks the pages draw (PR 12): how many rows show a site's or an extension's own icon.
         let with_icon = |n: usize, has: &dyn Fn(usize) -> bool| (0..n).filter(|&i| has(i)).count();

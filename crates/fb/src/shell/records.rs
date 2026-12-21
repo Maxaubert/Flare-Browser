@@ -108,7 +108,7 @@ impl Shell {
 
     /// The address the star is for: the page in front's, when it is an `http` or `https` page.
     pub(super) fn star_url(&self) -> Option<String> {
-        let p = self.page();
+        let p = self.shown_page();
         let url = if p.committed.is_empty() {
             &p.url
         } else {
@@ -121,7 +121,7 @@ impl Shell {
     /// bookmarked now (None: it cannot be, or the bookmarks are not read yet).
     pub fn toggle_star(&mut self) -> Option<bool> {
         let url = self.star_url()?;
-        let title = self.page().title.clone();
+        let title = self.shown_page().title.clone();
         let starred = self.lib.toggle_star(&url, &title);
         if starred == Some(false) {
             self.forget_unkept_icons();

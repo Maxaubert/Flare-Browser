@@ -273,6 +273,7 @@ impl Shell {
         if !self.win.tabs.pick(id) {
             return;
         }
+        self.drop_glance();
         self.win.switch = None;
         self.lib.end_suggest();
         self.win.omni = Omni::Closed;
@@ -303,7 +304,7 @@ impl Shell {
     /// blank page) takes the focus by it; a web pane says so itself when its view takes the keys.
     pub fn split_click(&mut self, x: i32, y: i32) -> Vec<UiAct> {
         // With no web pane nothing is stilled: a list, dialog or bubble over the page area takes its own click.
-        if self.overlay_open() {
+        if self.overlay_open() || self.win.glance.is_some() {
             return Vec::new();
         }
         let Some(boxes) = self.split_boxes() else {
