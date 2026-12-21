@@ -29,6 +29,10 @@ pub(super) const SHOW_MS: u64 = 400;
 /// below it (`hold.rs`), so the e2e can tell them apart.
 const PARK_X: i32 = 20_000;
 
+/// After what a spare has drawn went out of date, how long before another is made (ms): longer than the pause
+/// between two saves of a widget someone is typing in.
+pub(super) const STALE_MS: u64 = 3_000;
+
 /// A front page that goes on loading this long past the delay does not hold the spare back (ms).
 const BUSY_MS: u64 = 10_000;
 
@@ -96,6 +100,24 @@ impl Shell {
         // Its page's bookkeeping goes at the next `ntp_prune`.
     }
 
+    /// What a widget keeps changed (notes typed in another tab, a to-do, a reset): a spare drew it before, would
+    /// show the old text and could save it over the new one. Every window's goes; `by`, if it is a spare itself,
+    /// changes nothing (its own page's saves as it loads).
+    pub(crate) fn spares_stale(&mut self, by: Option<&str>) {
+        if by.is_some_and(|t| self.is_spare(t)) {
+            return;
+        }
+        let after = Some(Instant::now() + Duration::from_millis(STALE_MS));
+        let back = self.win_id;
+        for id in self.windows() {
+            if self.select(id) {
+                self.drop_spare();
+                self.win.spare_after = after;
+            }
+        }
+        self.select(back);
+    }
+
     /// New tabs open our own web page, so one is worth having ahead.
     fn spare_wanted(&self) -> bool {
         self.web_ntp_active() && self.start_page.url().is_none() && self.ext.is_none()
@@ -109,6 +131,8 @@ impl Shell {
             && self.settle_at.is_none()
             && self.win.hold.is_none()
             && self.win.closing.is_empty()
+            // A view made now could take the keys from a toolbar popup, and close it.
+            && self.win.ext_popup.is_none()
             && self.win.bounds.w > 0
             && self.win.bounds.h > 0
             && self.active().is_some_and(|a| {

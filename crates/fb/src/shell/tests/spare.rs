@@ -223,6 +223,51 @@ fn what_a_spare_asks_for_is_refused() {
 }
 
 #[test]
+fn a_spare_drawn_before_a_widget_saved_is_made_again() {
+    use crate::shell::spare::STALE_MS;
+    let (mut s, fake, seen) = web_ntp_shell();
+    let spare = made(&mut s, &seen);
+    answers(&mut s, &seen, &spare);
+    // Its own page's saves as it loads change nothing, or it would be made over and over.
+    s.spares_stale(Some(&spare));
+    assert!(s.spare().is_some());
+    s.spares_stale(Some("t1"));
+    assert!(s.spare().is_none());
+    assert!(fake.view(&Slot::page(&spare)).is_none());
+    // Not while the person still types: a quiet moment first.
+    s.tick(Instant::now() + Duration::from_millis(STALE_MS - 500));
+    assert!(s.spare().is_none());
+    // (One tick: a second, later than a load may take, would give the new one up.)
+    s.tick(quiet());
+    drain(&mut s, &seen);
+    assert_ne!(s.spare().expect("a fresh one").0, spare);
+}
+
+#[test]
+fn a_spare_goes_nowhere_by_itself() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    let spare = made(&mut s, &seen);
+    answers(&mut s, &seen, &spare);
+    assert!(s.ntp_open_url(&spare, "https://example.com/").is_empty());
+    assert!(s.ntp_open_text(&spare, "example.com").is_empty());
+    assert_eq!(
+        fake.view(&Slot::page(&spare)).unwrap().url,
+        crate::ntp_page::URL
+    );
+}
+
+#[test]
+fn a_spare_in_a_window_behind_goes_with_its_window() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    let spare = made(&mut s, &seen);
+    let two = s.new_window().expect("a second window");
+    assert!(s.move_tab("t1", two));
+    assert_eq!(s.selected(), two);
+    assert!(s.close_window(MAIN_WINDOW));
+    assert!(fake.view(&Slot::page(&spare)).is_none());
+}
+
+#[test]
 fn closing_a_window_closes_its_spare() {
     let (mut s, fake, seen) = web_ntp_shell();
     let two = s.new_window().expect("a second window");

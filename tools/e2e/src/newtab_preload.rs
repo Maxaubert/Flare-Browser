@@ -155,6 +155,20 @@ pub fn focus(ctx: &Ctx) -> Result<(), String> {
     if page != false {
         return Err("the new tab's page has the keys".into());
     }
+    // The next spare is made and warms up while the address is being typed: the keys stay in the field.
+    let before = run.cmd(json!({"do": "noop"}))?["keys_class"].clone();
+    std::thread::sleep(Duration::from_secs(4));
+    os_type(&mut run, "cd")?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    if s["spare"]["ready"] != true {
+        return Err(format!("no next spare: {}", s["spare"]));
+    }
+    if s["keys_class"] != before || s["ui"]["address"] != "abcd" {
+        return Err(format!(
+            "the refill moved the keys: {before} to {}, {}",
+            s["keys_class"], s["ui"]
+        ));
+    }
     run.quit()
 }
 
