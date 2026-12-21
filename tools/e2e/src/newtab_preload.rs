@@ -1,0 +1,263 @@
+//! `newtab-preload`: a new tab page is made ahead, hidden, and Ctrl+T gives it a tab; another is made after.
+//! `newtab-time` (by name only) measures a new tab, then memory and CPU at rest. It asks nothing of the app a build
+//! without the preload lacks, so the same runner measures an older exe (`--exe`).
+//!
+//! `newtab-time` environment: `FB_NT_RUNS` (15), `FB_NT_WALL` (a wallpaper's id, such as `aurora`).
+
+use std::ffi::OsString;
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::newtab_smooth::area;
+use crate::newtab_url::os_type;
+use crate::{Ctx, Run, frames};
+
+const GREEN: [u8; 3] = [0x1f, 0xa0, 0x40];
+
+/// The same as `newtab-smooth`'s: under this share of odd samples a frame is empty.
+const FLAT: f64 = 0.004;
+
+fn flags() -> [OsString; 2] {
+    [
+        OsString::from("--e2e-web-ntp"),
+        OsString::from("--e2e-motion"),
+    ]
+}
+
+/// The first page is up, alone.
+fn start(ctx: &Ctx, prepare: fn(&Path) -> std::io::Result<()>) -> Result<Run, String> {
+    let url = format!("{}/green", ctx.base);
+    let mut run = Run::start_with(ctx, &url, &flags(), prepare)?;
+    run.wait_for("the first page", Duration::from_secs(60), |s| {
+        s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    std::thread::sleep(Duration::from_secs(3));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    if s["tabs"].as_array().is_some_and(|t| t.len() > 1) {
+        run.key("ctrl+w")?;
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    Ok(run)
+}
+
+fn tabs(s: &Value) -> usize {
+    s["tabs"].as_array().map_or(0, Vec::len)
+}
+
+fn spare(run: &mut Run, other_than: &str) -> Result<String, String> {
+    let s = run.wait_for("a new tab page made ahead", Duration::from_secs(30), |s| {
+        s["spare"]["ready"] == true && s["spare"]["id"] != other_than
+    })?;
+    if s["spare"]["visible"] != false {
+        return Err(format!("the spare shows: {}", s["spare"]));
+    }
+    Ok(s["spare"]["id"].as_str().unwrap_or_default().to_string())
+}
+
+/// How its document came to be, and what it is now.
+const BORN: &str = "(function(){var v=performance.getEntriesByType('visibility-state');\
+return {seen:v.map(function(e){return e.name}),now:document.visibilityState,live:document.documentElement.classList.contains('live')}})()";
+
+pub fn preload(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, |_| Ok(()))?;
+    let first = spare(&mut run, "")?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    if tabs(&s) != 1 || s["controllers"] != 2 {
+        return Err(format!(
+            "the spare must be one view more and no tab: {} tabs, {} views",
+            tabs(&s),
+            s["controllers"]
+        ));
+    }
+    let front = area(&mut run)?;
+    run.key("ctrl+t")?;
+    let s = run.wait_for("the spare in front", Duration::from_secs(10), |s| {
+        s["active"] == first.as_str()
+    })?;
+    if tabs(&s) != 2 {
+        return Err(format!("{} tabs after Ctrl+T", tabs(&s)));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let at = area(&mut run)?;
+    if (at.x, at.y, at.w, at.h) != (front.x, front.y, front.w, front.h) {
+        return Err(format!("the new tab page is not in its place: {at:?}"));
+    }
+    let born: Value = run.script(false, BORN)?;
+    let seen: Vec<&str> = born["seen"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    // It stood hidden before its tab showed it.
+    let stood = seen.ends_with(&["hidden", "visible"]);
+    if !stood || born["now"] != "visible" || born["live"] != true {
+        return Err(format!(
+            "not a page that stood hidden and now shows: {born}"
+        ));
+    }
+    // Typing right after Ctrl+T goes to the empty address field.
+    run.cmd(json!({"do": "type-here", "text": "abc"}))?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    if s["ui"]["address"] != "abc" || s["ui"]["address_focused"] != true {
+        return Err(format!("typing went elsewhere: {}", s["ui"]));
+    }
+    run.key("esc")?;
+    // Another is made, and the next tab takes that one.
+    let second = spare(&mut run, &first)?;
+    run.key("ctrl+t")?;
+    run.wait_for("the next spare in front", Duration::from_secs(10), |s| {
+        s["active"] == second.as_str()
+    })?;
+    // Closed tabs and the quit leave nothing behind.
+    spare(&mut run, &second)?;
+    run.key("ctrl+w")?;
+    run.key("ctrl+w")?;
+    std::thread::sleep(Duration::from_secs(2));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    if tabs(&s) != 1 || s["controllers"] != 2 {
+        return Err(format!(
+            "after the closes: {} tabs, {} views",
+            tabs(&s),
+            s["controllers"]
+        ));
+    }
+    run.quit()
+}
+
+/// The real keyboard focus (a hidden desktop): a page made ahead never takes it, and what is typed right after
+/// Ctrl+T lands in the address field.
+pub fn focus(ctx: &Ctx) -> Result<(), String> {
+    let url = format!("{}/green", ctx.base);
+    let mut flags = flags().to_vec();
+    flags.push(OsString::from("--e2e-focus"));
+    let mut run = Run::start_with(ctx, &url, &flags, |_| Ok(()))?;
+    run.wait_for("the first page", Duration::from_secs(60), |s| {
+        s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    let before = run.cmd(json!({"do": "noop"}))?["keys_class"].clone();
+    let first = spare(&mut run, "")?;
+    let after = run.cmd(json!({"do": "noop"}))?["keys_class"].clone();
+    println!("  the keys before the spare: {before}, after: {after}");
+    if before != after {
+        return Err(format!("the spare moved the keys: {before} to {after}"));
+    }
+    run.key("ctrl+t")?;
+    os_type(&mut run, "ab")?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    if s["active"] != first.as_str() || s["ui"]["address"] != "ab" {
+        return Err(format!(
+            "typing after Ctrl+T: active {}, {}",
+            s["active"], s["ui"]
+        ));
+    }
+    let page: Value = run.script(false, "document.hasFocus()")?;
+    if page != false {
+        return Err("the new tab's page has the keys".into());
+    }
+    run.quit()
+}
+
+/// The processes' CPU seconds so far.
+fn cpu_seconds(pids: &[u32]) -> Result<f64, String> {
+    let ids = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let out = std::process::Command::new("pwsh")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!("(Get-Process -Id {ids} -ErrorAction SilentlyContinue | Measure-Object -Sum CPU).Sum.ToString([cultureinfo]::InvariantCulture)"),
+        ])
+        .output()
+        .map_err(|e| format!("pwsh: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.trim()
+        .parse()
+        .map_err(|e| format!("CPU time {text:?}: {e}"))
+}
+
+fn wall(profile: &Path) -> std::io::Result<()> {
+    crate::tab_perf::prepare(profile)?;
+    if let Ok(kind) = std::env::var("FB_NT_WALL") {
+        std::fs::write(
+            profile.join("newtab-page.json"),
+            json!({"wall": {"kind": kind}}).to_string(),
+        )?;
+    }
+    Ok(())
+}
+
+pub fn time(ctx: &Ctx) -> Result<(), String> {
+    let runs: usize = std::env::var("FB_NT_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(15);
+    let mut run = start(ctx, wall)?;
+    let mut times = Vec::new();
+    for i in 0..runs {
+        std::thread::sleep(Duration::from_secs(3));
+        let a = area(&mut run)?;
+        let rec = frames::Recorder::start(run.hwnd()?, a, GREEN);
+        std::thread::sleep(Duration::from_millis(200));
+        let from = frames::wall_ms();
+        run.key("ctrl+t")?;
+        std::thread::sleep(Duration::from_millis(1500));
+        let frames = rec.finish()?;
+        let painted = frames
+            .iter()
+            .find(|f| f.ms >= from && f.page_share < 0.05 && f.detail >= FLAT)
+            .ok_or("the new tab page never showed")?;
+        times.push(painted.ms - from);
+        if i == 0 {
+            let wall = run.script(false, "window.__ntp?window.__ntp.report().kind:null")?;
+            println!("the wallpaper: {wall}");
+        }
+        run.key("ctrl+w")?;
+    }
+    println!("ms from Ctrl+T to the page on screen: {times:?}");
+    times.sort_unstable();
+    println!(
+        "median {} ms, least {}, most {}",
+        times[times.len() / 2],
+        times[0],
+        times[times.len() - 1]
+    );
+    // At rest, a web page in front.
+    std::thread::sleep(Duration::from_secs(20));
+    // The median of five looks, two seconds apart.
+    let (mut ws, mut commit) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        let job = run.job.as_ref().ok_or("no job")?;
+        let mem = fb_win::mem::of_job(job).map_err(|e| format!("the memory: {e}"))?;
+        ws.push(mem.private_ws());
+        commit.push(mem.procs.iter().map(|p| p.private_commit).sum::<u64>());
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    ws.sort_unstable();
+    commit.sort_unstable();
+    let pids = run.job_pids()?;
+    let before = cpu_seconds(&pids)?;
+    std::thread::sleep(Duration::from_secs(30));
+    let used = cpu_seconds(&pids)? - before;
+    println!(
+        "at rest: {} processes, private working set {:.1} MB, private commit {:.1} MB, CPU {:.2} s in 30 s",
+        pids.len(),
+        ws[2] as f64 / 1048576.0,
+        commit[2] as f64 / 1048576.0,
+        used
+    );
+    let log = run.profile().join("logs").join("fb.log");
+    run.quit()?;
+    let text = std::fs::read_to_string(&log).map_err(|e| format!("the log: {e}"))?;
+    crate::tab_perf::report(&text);
+    // How long each new page waited unseen before it took its place, and why it did (`hold.rs`).
+    for line in text.lines().filter(|l| l.contains("new tab shown (")) {
+        if let Some(at) = line.find("new tab shown (") {
+            println!("  {}", &line[at..]);
+        }
+    }
+    Ok(())
+}

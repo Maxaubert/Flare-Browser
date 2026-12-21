@@ -112,6 +112,16 @@ impl TabModel {
     /// Opens a tab at `place`; `front` puts it in front. The answer is its id.
     pub fn open(&mut self, place: &Place, front: bool) -> String {
         let id = self.ids.next();
+        self.open_as(id, place, front)
+    }
+
+    /// An id for a view made ahead of its tab: no tab has it until [`TabModel::open_as`] gives it one.
+    pub fn reserve_id(&self) -> String {
+        self.ids.next()
+    }
+
+    /// [`TabModel::open`] with an id [`TabModel::reserve_id`] gave.
+    pub fn open_as(&mut self, id: String, place: &Place, front: bool) -> String {
         // A tab opened beside a member of a split goes after the whole group.
         let after_group = match place {
             Place::After(opener) => self

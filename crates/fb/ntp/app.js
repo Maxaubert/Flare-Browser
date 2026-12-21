@@ -1241,6 +1241,14 @@
   }
   /* Back or Forward onto a kept page runs no script again: it says ready again. */
   window.addEventListener('pageshow', function (e) { if (e.persisted && S.live) { told = false; ready(); } });
+  /* A page shown again (one made ahead of its tab, above all) says ready once more, after a frame: the app keeps the
+     old tab up until then. */
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden || !S.live) return;
+    told = false;
+    requestAnimationFrame(function () { requestAnimationFrame(ready); });
+    setTimeout(ready, 250);
+  });
   /* A slow PC answers late: every ask stays open, the next one waits longer, and the page reports ready either way. */
   function boot(tries) {
     send({ t: 'get_state' }, 60000).then(onState);

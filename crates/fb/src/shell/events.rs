@@ -97,6 +97,9 @@ impl Shell {
         if self.ntp_sync(now) {
             changed = true;
         }
+        if self.spare_tick(now) {
+            changed = true;
+        }
         if self.hold_step(now) {
             changed = true;
         }
@@ -216,6 +219,9 @@ impl Shell {
 
     /// Takes in one event of the engine. A key the page handed over may ask the window for something.
     pub fn on_event(&mut self, e: WebEvent) -> Vec<UiAct> {
+        if self.spare_refuses(&e) {
+            return Vec::new();
+        }
         match e {
             WebEvent::Pump => self.web.pump(),
             WebEvent::Runtime(r) => {

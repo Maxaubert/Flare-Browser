@@ -157,6 +157,10 @@ impl Shell {
         self.ntp_loaded.remove(tab);
         self.ntp_on.remove(tab);
         self.ntp_fallback.insert(tab.to_string());
+        // A spare that failed is only thrown away (`spare.rs`): no tab showed it, so it says nothing against the page.
+        if self.is_spare(tab) {
+            return;
+        }
         if self.has_view(tab) {
             self.web.navigate(tab, START_PAGE);
         }

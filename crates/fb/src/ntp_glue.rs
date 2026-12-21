@@ -357,6 +357,8 @@ impl Ctl {
     /// "Customize": a new tab that opens in edit mode.
     pub(crate) fn ntp_settings_customize(&mut self) {
         self.ntp.edit_next = Some(Instant::now());
+        // A page made ahead has its state already and would not open in edit mode.
+        self.shell.drop_spare();
         let acts = self.shell.new_blank_tab();
         self.apply(acts);
     }

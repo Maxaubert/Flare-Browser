@@ -86,6 +86,12 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - New tab editor and widgets (look N2, [docs/newtab-widgets.md](docs/newtab-widgets.md)): sandboxed iframes with no network of their own; `widget.fetch` goes through `ntp_fetch.rs` (https, public addresses only, checked at connect time). `tools/ntp/security.mjs` is the hostile widget check (by hand, headless Edge); `tools/ntp/test.mjs` runs under nextest.
 - Diagnostics (`fb-win/src/diag.rs`): action timings, UI stall watchdog, panics, log rotation in `<profile>\logs\fb.log`;
   no addresses, titles or typed text in it. How to read it and measure tabs: [docs/logging.md](docs/logging.md).
+- New tab made ahead (`shell/spare.rs`, as Firefox preloads): one hidden view per window with our own page only
+  (never the person's new tab address), in `pages` and the ntp maps but in no tab list, so app pushes reach it. After
+  its load it shows 300 ms far right of the window (the engine calls a view made hidden "visible"; only a show and a
+  hide stop its page), Ctrl+T gives it a tab, the old page stays until it reports a frame. Made 1 s after the last new
+  tab, replaced after an hour, none for 5 minutes after one fails. e2e `newtab-preload`; `newtab-time` (by name)
+  measures, also against an older exe.
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size

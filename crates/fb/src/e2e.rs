@@ -1449,6 +1449,15 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     );
     v["walking"] = json!(shell.walking());
     v["controllers"] = json!(web.controllers());
+    // The new tab page made ahead: in no tab list, its view hidden.
+    v["spare"] = shell.spare().map_or(Value::Null, |(id, ready)| {
+        let probe = web.probe(id);
+        json!({
+            "id": id,
+            "ready": ready,
+            "visible": probe.as_ref().map(|p| p.visible),
+        })
+    });
     let sc = shell.sleep_config();
     v["sleep"] = json!({
         "on": sc.on,

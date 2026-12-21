@@ -58,6 +58,12 @@ pub(super) struct WinState {
     pub(super) overlay_held: bool,
     /// Views of closed tabs still on the screen while the next one paints.
     pub(super) closing: Vec<String>,
+    /// The new tab page made ahead of its tab (`spare.rs`).
+    pub(super) spare: Option<super::spare::Spare>,
+    /// A spare just taken for a tab, whose view waits for its page's frame (`spare.rs`).
+    pub(super) taken: Option<(String, Instant)>,
+    /// No spare is made before this (`spare.rs`).
+    pub(super) spare_after: Option<Instant>,
     pub(super) air: Airspace,
     pub(super) popup: PageState,
     /// The bookmark the menu is open for.
@@ -127,6 +133,9 @@ impl WinState {
             hold: None,
             overlay_held: false,
             closing: Vec::new(),
+            spare: None,
+            spare_after: None,
+            taken: None,
             air: Airspace {
                 phase: Phase::Live,
                 token: 0,
@@ -189,12 +198,12 @@ impl Shell {
 
     /// The window that has the tab `tab` (None: no window's list has it).
     pub fn window_of(&self, tab: &str) -> Option<WinId> {
-        if self.win.tabs.get(tab).is_some() {
+        let has = |w: &WinState| {
+            w.tabs.get(tab).is_some() || w.spare.as_ref().is_some_and(|s| s.tab == tab)
+        };
+        if has(&self.win) {
             return Some(self.win_id);
         }
-        self.parked
-            .iter()
-            .find(|(_, w)| w.tabs.get(tab).is_some())
-            .map(|(id, _)| *id)
+        self.parked.iter().find(|(_, w)| has(w)).map(|(id, _)| *id)
     }
 }
