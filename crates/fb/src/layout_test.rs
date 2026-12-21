@@ -1072,6 +1072,81 @@ fn fill_newtab_thumbs(app: &crate::AppWindow) {
     app.set_newtab_preview(thumb(Some(Waves), 192, 130));
 }
 
+/// The pictures of the calm cards (2026-12-21): the two pages beside the list, each "More options" row open, and a
+/// search whose one hit is a row behind such a row.
+fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
+    let name = |n: &str| format!("h3-{tone}-{w}x{h}-{n}");
+    let down = |app: &crate::AppWindow, n: &str| {
+        settle();
+        let page_h = app.get_layout_facts().page_h;
+        app.set_settings_scroll_y(-(app.get_settings_content_h() - page_h).max(0.0));
+        save_png(&name(n), app);
+    };
+    for web in [false, true] {
+        let app = h3_settings_window(t, w, h, 3);
+        app.set_newtab_web(web);
+        app.set_newtab_widgets(3);
+        save_png(&name(if web { "newtab-web" } else { "newtab-plain" }), &app);
+        app.set_settings_newtab_more(true);
+        down(
+            &app,
+            if web {
+                "newtab-web-more"
+            } else {
+                "newtab-plain-more"
+            },
+        );
+    }
+    let app = h3_settings_window(t, w, h, 0);
+    app.set_settings_look_more(true);
+    save_png(&name("look-more"), &app);
+    down(&app, "look-more-foot");
+    for (q, n) in [("mica", "find-material"), ("price", "find-price")] {
+        let app = h3_settings_window(t, w, h, 1);
+        app.set_newtab_web(true);
+        app.set_settings_query(q.into());
+        save_png(&name(n), &app);
+    }
+    let app = h3_settings_window(t, w, h, 0);
+    app.set_settings_open(false);
+    app.set_shield_open(true);
+    app.set_shield_site("example.com".into());
+    app.set_shield_site_on(true);
+    app.set_shield_all_on(true);
+    app.set_shield_count(12);
+    app.set_shield_lists("2 lists, checked today.".into());
+    app.set_shield_about("Flare Browser".into());
+    app.set_shield_notice(
+        "Ad blocking uses adblock-rust, unmodified, under the Mozilla Public License 2.0. Its source is on GitHub."
+            .into(),
+    );
+    app.set_shield_credits(slint::ModelRc::new(slint::VecModel::from(vec![
+        "EasyList authors".into(),
+        "uBlock Origin authors".into(),
+    ])));
+    save_png(&name("s5-shield"), &app);
+    app.set_settings_credits_open(true);
+    save_png(&name("s5-shield-credits"), &app);
+    let app = h3_settings_window(t, w, h, 0);
+    app.set_settings_open(false);
+    app.set_extensions_open(true);
+    app.set_ext_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        crate::ExtRowItem {
+            name: "Bitwarden".into(),
+            version: "2026.1.0".into(),
+            enabled: true,
+            pinned: true,
+            has_action: true,
+            has_options: true,
+            permissions: "Can use: storage, tabs, every site".into(),
+            source: "Chrome Web Store".into(),
+            has_icon: false,
+            icon: Default::default(),
+        },
+    ])));
+    save_png(&name("s6-extensions"), &app);
+}
+
 /// Round H3: the settings page inside the real window, every section, as pictures (the harness that looks at it).
 /// Set `FB_LOOK_SHOT_DIR`. Each long section is drawn in steps down its scroll. `FB_H3_SECTION` keeps one section,
 /// `FB_H3_FAST` one size.
@@ -1094,6 +1169,8 @@ fn h3_settings_pictures() {
     ] {
         let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
         t.appearance = a;
+        // A red accent, so what takes the accent is easy to tell from what does not.
+        t.custom.accent = fb_theme::custom::parse_hex("#f04f4f");
         let l = t.look();
         crate::look::apply_theme(&l.palette, dark, false);
         for (w, h) in sizes.iter().copied() {
@@ -1117,6 +1194,7 @@ fn h3_settings_pictures() {
             if only.is_some() {
                 continue;
             }
+            cards_pictures(&t, tone, w, h);
             // The place list open, the search, Advanced opened, and a narrow window (the list across the top).
             let app = h3_settings_window(&t, w, h, 0);
             app.set_settings_place_open(true);
@@ -2585,7 +2663,18 @@ fn the_dock_style_pickers_send_all_five_styles() {
                     .write_image_data(shot.as_bytes())
                     .unwrap();
             }
-            scan_dock_styles(app.window(), &picked, w, h);
+            // On the settings page the chips are behind Look's "More options": open it, and scroll down to them (a
+            // click of the scan on that row, under the chips, folds them away again, so it is opened at each step).
+            for scroll in [0.0f32, 300.0, 600.0] {
+                if !setup {
+                    app.set_settings_look_more(true);
+                    settle();
+                    app.set_settings_scroll_y(-scroll);
+                    settle();
+                    let _ = app.window().take_snapshot().expect("a snapshot");
+                }
+                scan_dock_styles(app.window(), &picked, w, h);
+            }
             let mut got = picked.borrow().clone();
             got.sort_unstable();
             got.dedup();

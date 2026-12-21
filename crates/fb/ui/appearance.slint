@@ -52,7 +52,7 @@ component SectionHead inherits VerticalLayout {
     in property <bool> line-error;
     spacing: 2px;
     alignment: start;
-    Text {
+    if root.title != "": Text {
         text: root.title;
         font-family: Theme.font-ui;
         font-size: 13px;
@@ -187,19 +187,21 @@ component LookRow inherits Rectangle {
     in property <bool> divider;
     in property <bool> tinted;
     background: root.tinted ? Theme.accent.with-alpha(0.07) : transparent;
+    // Rounded as the card is, so a tint at its end does not stick out of the corner.
+    border-radius: 12px;
     if root.divider: Rectangle {
-        x: 16px;
+        x: 18px;
         y: 0px;
-        width: parent.width - 16px;
+        width: parent.width - 18px;
         height: Px.hair();
         background: Theme.divider;
     }
     VerticalLayout {
-        padding: 14px;
-        padding-left: 16px;
-        padding-right: 16px;
-        spacing: 10px;
-        SectionHead {
+        padding: 16px;
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 12px;
+        if root.title != "" || root.line != "": SectionHead {
             title: root.title;
             line: root.line;
             line-error: root.line-error;
@@ -236,16 +238,17 @@ export component DotGrid inherits VerticalLayout {
     }
 }
 
-// The theme: a grid of small previews, four to a row, two on a narrow column.
+// The theme: a grid of small previews, all in one row where they fit, else three or two to a row.
 export component ThemeTiles inherits LookRow {
     // The theme in force (an index into the grid) and a failed save, in red.
     in property <int> chosen;
     in property <string> note;
     callback picked(int);
-    title: "Theme";
-    line: root.note != "" ? root.note : Appear.theme-line;
+    // The card's heading names it: only an error is said here.
+    title: "";
+    line: root.note;
     line-error: root.note != "";
-    property <int> cols: root.width >= 480px ? 4 : 2;
+    property <int> cols: root.width >= 520px ? max(1, Appear.themes.length) : root.width >= 340px ? 3 : 2;
     property <int> rows: Appear.themes.length > 0 ? ceil(Appear.themes.length / root.cols) : 1;
     VerticalLayout {
         spacing: 8px;
@@ -268,7 +271,7 @@ export component ThemeTiles inherits LookRow {
 // The accent colour: ten swatches, the theme's own, and a field for a typed colour.
 export component AccentRow inherits LookRow {
     title: "Accent colour";
-    line: Appear.accent-note != "" ? Appear.accent-note : "The colour of the chosen tab, buttons and switches. The text on it turns dark or light by itself.";
+    line: Appear.accent-note;
     line-error: Appear.accent-note != "";
     DotGrid {
         fills: Appear.accents;
@@ -300,7 +303,6 @@ export component AccentRow inherits LookRow {
 // The background colour: a hue to lean the ground toward (None first) and how strongly.
 export component TintRow inherits LookRow {
     title: "Background colour";
-    line: "Leans the ground and the sidebar toward a hue. The page area follows it.";
     DotGrid {
         fills: Appear.tints;
         names: Appear.tint-names;
@@ -309,6 +311,8 @@ export component TintRow inherits LookRow {
         picked(i) => { Appear.tint-picked(i); }
     }
     HorizontalLayout {
+        // The slider keeps room for its knob beside the track: pulled back, so the track starts under the swatches.
+        padding-left: -20px;
         alignment: start;
         Slider {
             width: 300px;
@@ -323,7 +327,7 @@ export component TintRow inherits LookRow {
 // The window material: Solid or Mica (experimental).
 export component MaterialRow inherits LookRow {
     title: "Window material";
-    line: Appear.material-note != "" ? Appear.material-note : "Solid is a plain ground. Mica shows your wallpaper through the window (Windows 11).";
+    line: Appear.material-note != "" ? Appear.material-note : "Mica shows your wallpaper through (Windows 11).";
     line-error: Appear.material-note != "";
     HorizontalLayout {
         alignment: start;
@@ -369,6 +373,6 @@ export component DockStyleChips inherits Rectangle {
 
 export component DockStyleRow inherits LookRow {
     title: "Dock style";
-    line: "The colours of the dock's tiles. Each theme keeps its own choice.";
+    line: "The colours of the dock's tiles.";
     DockStyleChips { }
 }
