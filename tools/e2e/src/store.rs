@@ -259,8 +259,12 @@ pub fn suggest_input(ctx: &Ctx) -> Result<(), String> {
     run.key("ctrl+t")?;
     run.wait_for("a third tab in front", WAIT, |s| tabs(s).len() == 3)?;
     run.cmd(json!({"do": "keys", "text": "nav 1"}))?;
-    run.wait_for("the suggestion in the third tab", WAIT, |s| {
-        suggests(s, &nav)
+    // Nav 1 is open in the second tab, so the list offers that tab ("Switch to tab") as the centered bar does, and
+    // Enter on the row brings the tab to the front.
+    run.wait_for("the open tab offered in the third tab", WAIT, |s| {
+        records(s)["tab_hits"]
+            .as_array()
+            .is_some_and(|h| h.len() == 1 && h[0]["url"] == nav.as_str())
     })?;
     run.cmd(json!({"do": "press", "key": "down"}))?;
     run.wait_for("the row picked", WAIT, |s| {

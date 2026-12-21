@@ -597,7 +597,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "type-here" => Cmd::TypeHere(v["text"].as_str()?.to_string()),
         "press" => {
             let key = v["key"].as_str()?;
-            if !matches!(key, "down" | "up" | "home" | "end" | "enter" | "escape") {
+            if !matches!(
+                key,
+                "down" | "up" | "home" | "end" | "enter" | "escape" | "backspace"
+            ) {
                 return None;
             }
             Cmd::Press(key.to_string())

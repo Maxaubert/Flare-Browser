@@ -251,11 +251,28 @@ export component WebBar inherits Rectangle {
     // keys.
     in property <bool> bare: false;
     out property <bool> input-has-focus: input.has-focus;
+    // The text selected in the field (byte offsets, the e2e reads them).
+    out property <int> sel-anchor: input.anchor-position-byte-offset;
+    out property <int> sel-cursor: input.cursor-position-byte-offset;
     // The field's place in the window and its width, for the suggestion list under it.
     out property <length> field-x: field.absolute-position.x;
     out property <length> field-w: field.width;
     // The bar's right end, for the e2e's place check.
     out property <length> bar-right: root.absolute-position.x + root.width;
+    // Inline autofill (shared with the centered bar): the app offers `fill-text` for the text `fill-typed` (the rest
+    // of an address after it, selected from byte `fill-from` to `fill-to`) and counts `fill-gen` up. It only goes in
+    // while the field still holds exactly what was typed, so a key typed meanwhile is never overwritten.
+    in property <string> fill-typed;
+    in property <string> fill-text;
+    in property <int> fill-from;
+    in property <int> fill-to;
+    in property <int> fill-gen;
+    changed fill-gen => {
+        if (input.has-focus && root.fill-text != "" && input.text == root.fill-typed) {
+            root.draft = root.fill-text;
+            input.set-selection-offsets(root.fill-from, root.fill-to);
+        }
+    }
     callback back();
     callback forward();
     callback reload();

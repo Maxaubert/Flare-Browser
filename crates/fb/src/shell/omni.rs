@@ -31,23 +31,21 @@ impl Shell {
         }
         self.lib_win = self.win_id;
         self.lib.typed(text, now);
-        // The centered bar offers the open tabs that match too ("Switch to tab").
-        if self.win.omni == Omni::Open {
-            let front = self.active();
-            let tabs: Vec<(&str, &str, &str)> = self
-                .win
-                .tabs
-                .tabs()
-                .iter()
-                .filter_map(|t| {
-                    self.pages
-                        .get(&t.id)
-                        .map(|p| (t.id.as_str(), p.url.as_str(), p.title.as_str()))
-                })
-                .collect();
-            let hits = match_tabs(text, tabs, front, START_PAGE);
-            self.lib.set_tab_hits(hits);
-        }
+        // Both fields offer the open tabs that match too ("Switch to tab"): one list, one rule.
+        let front = self.active();
+        let tabs: Vec<(&str, &str, &str)> = self
+            .win
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|t| {
+                self.pages
+                    .get(&t.id)
+                    .map(|p| (t.id.as_str(), p.url.as_str(), p.title.as_str()))
+            })
+            .collect();
+        let hits = match_tabs(text, tabs, front, START_PAGE);
+        self.lib.set_tab_hits(hits);
         self.follow_overlay(Instant::now());
     }
 

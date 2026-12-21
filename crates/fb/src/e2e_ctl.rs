@@ -458,6 +458,14 @@ impl Ctl {
         let mut state = e2e::shell_json(self.win.hwnd, &self.shell, &park, &ui);
         state["launched"] = serde_json::json!(self.launched);
         state["omni"]["window"] = self.omni_window_json();
+        // The toolbar field as typed in: its text and the selection (the autofilled rest is selected).
+        state["field"] = serde_json::json!({
+            "text": app.get_draft().to_string(),
+            "selection": [app.get_draft_anchor(), app.get_draft_cursor()],
+            "offered": self.win.shown.fill,
+            "offered_gen": self.win.shown.fill_gen,
+            "applied_gen": app.get_fill_gen(),
+        });
         state["dl_popup"] = self.dl_popup_json();
         state["drag"] = self.drag_json();
         // The old keys, from the bar's window (the e2e's scenarios read them).
@@ -781,6 +789,7 @@ impl Ctl {
                     "home" => Key::Home,
                     "end" => Key::End,
                     "enter" => Key::Return,
+                    "backspace" => Key::Backspace,
                     _ => Key::Escape,
                 };
                 let target = match (self.keys_window(), self.win.term.window.as_ref()) {

@@ -87,6 +87,9 @@ struct Suggest {
     answered: bool,
     /// How many of `items` are recent pages (the bookmarks follow).
     recent_n: usize,
+    /// The last edit made the text longer (typed or pasted, not a Backspace or Delete): only then is the rest of
+    /// an address filled in after it.
+    grew: bool,
 }
 
 impl Suggest {
@@ -701,8 +704,14 @@ impl Library {
             return;
         }
         if text == self.suggest.text && self.suggest.recent.is_none() {
+            // The same text again: the filled-in rest was taken away (Backspace), so it is not offered again.
+            if self.suggest.grew {
+                self.suggest.grew = false;
+                self.changed();
+            }
             return;
         }
+        let grew = text.len() > self.suggest.text.len();
         // From the recent pages to matches: the recent rows go at once (they do not match the text).
         if self.suggest.recent.take().is_some() {
             self.suggest = Suggest::default();
@@ -713,6 +722,7 @@ impl Library {
             limit: SUGGESTIONS_MAX,
         });
         self.suggest.text = text.to_string();
+        self.suggest.grew = grew;
         self.suggest.token = token;
         // The row picked was for the old text: Enter now opens what was typed, not that row.
         self.suggest.selected = None;
@@ -832,6 +842,22 @@ impl Library {
         } else {
             ""
         }
+    }
+
+    /// Inline autofill, shared by the address field and the centered bar: the text typed and the text the field
+    /// should hold, the rest of the best matching address selected after what was typed (see `autofill.rs`).
+    /// None while the person deletes, picks a row with the arrows, or no address starts with the text.
+    pub fn autofill(&self) -> Option<(String, String)> {
+        if !self.suggesting()
+            || self.suggest.recent.is_some()
+            || !self.suggest.grew
+            || self.suggest.selected.is_some()
+        {
+            return None;
+        }
+        let typed = &self.suggest.text;
+        crate::autofill::complete(typed, self.suggest.answer.iter().map(|s| s.url.as_str()))
+            .map(|full| (typed.clone(), full))
     }
 
     /// The records' rows (after the open tabs' rows).
@@ -1441,6 +1467,31 @@ mod tests {
             ops.last(),
             Some(StoreOp::Write(Write::Visit { .. }))
         ));
+    }
+
+    #[test]
+    fn autofill_waits_for_the_answer_and_stops_when_the_person_deletes() {
+        let mut l = loaded();
+        l.typed("exa", 1);
+        assert_eq!(l.autofill(), None, "no answer yet");
+        let (token, _) = last_read(&mut l);
+        let sug = Suggestion {
+            url: "https://www.example.com/x".into(),
+            title: String::new(),
+            visits: 2,
+            bookmarked: false,
+            score: 1.0,
+        };
+        assert!(l.on_answer(token, Answer::Suggest(vec![sug])));
+        assert_eq!(l.autofill(), Some(("exa".into(), "example.com".into())));
+        let g = l.generation();
+        // Backspace on the filled rest: the same text again.
+        l.typed("exa", 2);
+        assert_eq!(l.autofill(), None);
+        assert_ne!(l.generation(), g, "the window is told");
+        // One letter shorter is a deletion too.
+        l.typed("ex", 3);
+        assert_eq!(l.autofill(), None);
     }
 
     #[test]

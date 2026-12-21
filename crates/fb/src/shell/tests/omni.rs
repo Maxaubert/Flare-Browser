@@ -241,15 +241,6 @@ fn the_centered_bar_offers_the_open_tabs_first_and_switches_to_one() {
 }
 
 #[test]
-fn the_toolbar_fields_list_has_no_open_tabs() {
-    let (mut s, _, seen) = three();
-    drain(&mut s, &seen);
-    s.address_typed("127.0.0.1 /a");
-    assert!(s.records().tab_hits.is_empty());
-    assert_eq!(s.omni(), Omni::Closed);
-}
-
-#[test]
 fn another_chord_from_the_centered_bar_closes_it_at_once() {
     let (mut s, fake, seen) = three();
     s.open_omni();
@@ -438,4 +429,85 @@ fn a_click_away_from_the_list_closes_it_and_the_page_comes_back() {
     assert!(s.records().suggestions.is_empty());
     drain(&mut s, &seen);
     assert_eq!(s.phase(), Phase::Live);
+}
+
+fn host_sug(u: &str) -> Suggestion {
+    Suggestion {
+        url: u.into(),
+        title: String::new(),
+        visits: 3,
+        bookmarked: false,
+        score: 1.0,
+    }
+}
+
+/// Max, 2026-12-20: the toolbar's field did not fill in the rest of an address and showed fewer rows than the
+/// centered bar. Both fields take the same rule, so the same text gives the same fill and the same rows.
+#[test]
+fn both_fields_fill_in_the_rest_of_an_address_by_one_rule() {
+    for centered in [false, true] {
+        let (mut s, _fake, seen) = records();
+        s.open("http://127.0.0.1:1/a", rect(800));
+        drain(&mut s, &seen);
+        if centered {
+            s.open_omni();
+            drain(&mut s, &seen);
+        }
+        s.address_typed("exa");
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            Answer::Suggest(vec![
+                host_sug("https://other.org/"),
+                host_sug("https://www.example.com/docs"),
+            ]),
+        );
+        assert_eq!(
+            s.records().autofill,
+            Some(("exa".into(), "example.com".into())),
+            "centered: {centered}"
+        );
+        // The same text again (Backspace took the filled rest away): nothing is offered again.
+        s.address_typed("exa");
+        assert_eq!(s.records().autofill, None, "centered: {centered}");
+        // Typing on fills again; deleting a letter does not; the arrows picking a row stop it.
+        s.address_typed("exam");
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            Answer::Suggest(vec![host_sug("https://www.example.com/docs")]),
+        );
+        assert_eq!(
+            s.records().autofill,
+            Some(("exam".into(), "example.com".into()))
+        );
+        s.address_typed("exa");
+        assert_eq!(s.records().autofill, None, "a shorter text: {centered}");
+        s.address_typed("exam");
+        let (token, _) = last_read(&mut s);
+        s.on_store(
+            token,
+            Answer::Suggest(vec![host_sug("https://www.example.com/docs")]),
+        );
+        s.suggest_move(1);
+        assert_eq!(s.records().autofill, None, "a row picked: {centered}");
+    }
+}
+
+/// The toolbar's field offers the open tabs that match too, as the centered bar does.
+#[test]
+fn the_toolbar_field_offers_open_tabs_like_the_centered_bar() {
+    let mut rows = Vec::new();
+    for centered in [false, true] {
+        let (mut s, _, seen) = three();
+        s.set_clock(clock);
+        if centered {
+            s.open_omni();
+        }
+        drain(&mut s, &seen);
+        s.address_typed("127.0.0.1 /a");
+        rows.push(s.records().tab_hits);
+    }
+    assert!(!rows[0].is_empty(), "the toolbar's list has the tab");
+    assert_eq!(rows[0], rows[1], "one rule for both fields");
 }
