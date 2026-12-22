@@ -223,6 +223,29 @@ fn the_chosen_icon_is_on_every_new_tab_and_the_sites_own_is_the_sites() {
     assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Globe.number()));
 }
 
+/// The browser's own new tab page, as it really is: with a title, and taken from the one made ahead.
+#[test]
+fn the_default_page_has_the_chosen_icon_until_the_tab_goes_somewhere() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    let id = on_ntp_page(&mut s, &seen, &fake);
+    title(&mut s, &id, "New tab");
+    assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Home.number()));
+    assert!(s.submit_address("http://127.0.0.1:1/news"));
+    land(&mut s, &id, "http://127.0.0.1:1/news");
+    title(&mut s, &id, "News");
+    assert_eq!(front_row(&s), ("News".into(), 0));
+    // One made ahead.
+    let (mut s, _fake, seen) = web_ntp_shell();
+    s.tick(Instant::now() + Duration::from_millis(1_100));
+    s.tick(Instant::now() + Duration::from_secs(20));
+    drain(&mut s, &seen);
+    let spare = s.spare().expect("a spare").0.to_string();
+    title(&mut s, &spare, "New tab");
+    s.on_key(&ctrl(vk::T), false);
+    assert_eq!(s.active(), Some(spare.as_str()));
+    assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Home.number()));
+}
+
 /// Closed while it is in its place but has not said it painted there: the page under it was the only thing on the
 /// screen, so it must not go below the window to wait (issue 134).
 #[test]

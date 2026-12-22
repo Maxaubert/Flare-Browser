@@ -59,10 +59,9 @@ impl Shell {
 
     /// The browser's own icon the row of the tab `id` has as a new tab; 0 for any other tab, or for the site's icon.
     pub fn start_icon(&self, id: &str) -> i32 {
+        // The web new tab page has a title of its own ("New tab"); a blank page a site opened is the site's.
         let blank = |p: &PageState| {
-            p.url.eq_ignore_ascii_case(START_PAGE)
-                && p.title.trim().is_empty()
-                && !self.page_opened.contains(id)
+            p.url.eq_ignore_ascii_case(START_PAGE) && !self.page_opened.contains(id)
         };
         let new = self.app_page_of(id).is_none()
             && (self.pages.get(id)).is_some_and(|p| p.failed.is_none() && (p.new_tab || blank(p)));
