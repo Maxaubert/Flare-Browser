@@ -2,6 +2,7 @@
 //! put into one picture for the page area, and a click in a pane that has no view of its own.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use slint::ComponentHandle;
 use windows_sys::Win32::Foundation::{HWND, POINT};
@@ -10,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::png_image::{self, Rgba};
 use crate::shell::{InternalPage, SplitShown};
-use crate::{AppWindow, Ctl, GapBox, PaneBox, Theme};
+use crate::{AppWindow, Ctl, GapBox, PaneBox, Theme, glance_fade, with_win};
 use fb_web::url::PhysRect;
 
 /// What the page area's still is made from.
@@ -184,8 +185,12 @@ impl Ctl {
     /// A click beside the link popup, its Close, or Escape: the close animation, or at once where nothing of the
     /// popup is drawn yet.
     pub(crate) fn glance_dismiss(&mut self) {
-        if self.shell.glance_shown().is_some() {
+        if self.shell.glance_shown().is_some_and(|g| !g.leaving) {
+            self.fade_glance();
             self.shell.leave_glance();
+        } else if self.shell.glance_shown().is_some() {
+            // On its way out already.
+            return;
         } else {
             let acts = self.shell.close_glance();
             self.apply(acts);
@@ -193,8 +198,89 @@ impl Ctl {
         self.sync();
     }
 
+    /// The card has grown: its view shows over it.
+    pub(crate) fn glance_arrived(&mut self) {
+        self.shell.glance_arrived();
+        self.sync();
+    }
+
+    /// The link popup's way in begins once the page's still is drawn and its cover is gone, not unseen under them.
+    pub(crate) fn glance_begins(&mut self, app: &AppWindow) {
+        let up = self.win.cover.is_none();
+        let shown = self.shell.glance_shown().filter(|g| up && !g.leaving);
+        let id = self.shell.glance().map(|(id, _)| id.to_string());
+        if id.is_none() {
+            self.win.glance_in = None;
+        }
+        if shown.is_some() && self.win.glance_in != id {
+            self.win.glance_in = id;
+            let still = !self.e2e && crate::glow::reduced_motion();
+            self.win.glance_fade =
+                self.shell
+                    .glance_view()
+                    .filter(|_| !still)
+                    .and_then(|(c, _)| {
+                        let ground = app.global::<Theme>().get_ground();
+                        let radius = (10.0 * app.window().scale_factor()).round() as i32;
+                        glance_fade::Fade::grow(
+                            self.win.hwnd,
+                            (c.x, c.y, c.w, c.h),
+                            [ground.red(), ground.green(), ground.blue()],
+                            radius,
+                        )
+                    });
+            app.set_glance_pictured(self.win.glance_fade.is_some());
+            self.start_glance_steps();
+        }
+        app.set_glance_uncovered(up);
+    }
+
+    fn start_glance_steps(&mut self) {
+        if self.win.glance_fade.is_none() {
+            return;
+        }
+        let win = self.win_id;
+        self.win.glance_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(8),
+            move || with_win(win, Ctl::glance_fade_step),
+        );
+    }
+
+    /// The card with its page starts to fade as a picture, over the view that is about to hide.
+    fn fade_glance(&mut self) {
+        let Some(app) = self.win.app.upgrade() else {
+            return;
+        };
+        self.win.glance_fade = None;
+        let still = !self.e2e && crate::glow::reduced_motion();
+        if let Some((card, true)) = self.shell.glance_view()
+            && !still
+        {
+            let _span = crate::diag::span("glance-shot");
+            let at = (card.x, card.y, card.w, card.h);
+            self.win.glance_fade = glance_fade::shot(self.win.hwnd, at)
+                .and_then(|px| glance_fade::Fade::start(self.win.hwnd, at, &px));
+        }
+        app.set_glance_pictured(self.win.glance_fade.is_some());
+        self.start_glance_steps();
+    }
+
+    fn glance_fade_step(&mut self) {
+        if !self
+            .win
+            .glance_fade
+            .as_ref()
+            .is_some_and(glance_fade::Fade::step)
+        {
+            self.win.glance_fade = None;
+            self.win.glance_timer.stop();
+        }
+    }
+
     /// The close animation ran out.
     pub(crate) fn glance_left(&mut self) {
+        self.win.glance_fade = None;
         let acts = self.shell.close_glance();
         self.apply(acts);
         self.sync();
@@ -202,6 +288,7 @@ impl Ctl {
 
     /// "Open as tab", or "Open in split".
     pub(crate) fn glance_keep(&mut self, split: bool) {
+        self.win.glance_fade = None;
         let acts = self.shell.keep_glance(split);
         self.apply(acts);
         self.sync();

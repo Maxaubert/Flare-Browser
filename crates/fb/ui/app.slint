@@ -829,7 +829,10 @@ export component AppWindow inherits Window {
     callback page-moved();
     // The link popup over the page (glance.slint). The card is in device pixels from the page area's corner.
     in property <bool> glance-open;
+    in property <bool> glance-uncovered;
     in property <bool> glance-leaving;
+    in property <bool> glance-pictured;
+    callback glance-arrived();
     in property <bool> glance-can-split;
     in property <PaneBox> glance-card;
     callback glance-dismiss();
@@ -1359,7 +1362,10 @@ export component AppWindow inherits Window {
                             width: parent.width;
                             height: parent.height;
                             open: root.glance-open;
+                            uncovered: root.glance-uncovered;
                             leaving: root.glance-leaving;
+                            pictured: root.glance-pictured;
+                            arrived => { root.glance-arrived(); }
                             can-split: root.glance-can-split;
                             card-x: (root.page-x - root.page-l + root.glance-card.x) * 1phx;
                             card-y: (root.page-y - root.page-t + root.glance-card.y) * 1phx;

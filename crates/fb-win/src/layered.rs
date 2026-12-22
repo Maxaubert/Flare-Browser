@@ -217,6 +217,21 @@ impl Canvas {
         }
     }
 
+    /// Shows the picture's top left `w` by `h` part on the window `hwnd`, its corner at `at` (screen px), at `alpha`: a
+    /// picture of one colour is a box of any size up to its own this way. Err with why not.
+    pub fn show_part(
+        &self,
+        hwnd: isize,
+        at: POINT,
+        (w, h): (i32, i32),
+        alpha: u8,
+    ) -> Result<(), &'static str> {
+        if w <= 0 || h <= 0 || w > self.w || h > self.h {
+            return Err("no-part");
+        }
+        self.put(hwnd, at, SIZE { cx: w, cy: h }, 0, alpha)
+    }
+
     /// Shows `rows` rows of the picture from row `src_y` on the window `hwnd`, its top left corner at `at` (screen
     /// px), at `alpha` (0 to 255) over what is under it. The window takes the size `w` by `rows` here, so it never
     /// leaves the box the caller put `at` in. Err with why not.
@@ -235,6 +250,17 @@ impl Canvas {
             cx: self.w,
             cy: rows,
         };
+        self.put(hwnd, at, size, src_y, alpha)
+    }
+
+    fn put(
+        &self,
+        hwnd: isize,
+        at: POINT,
+        size: SIZE,
+        src_y: i32,
+        alpha: u8,
+    ) -> Result<(), &'static str> {
         let src = POINT { x: 0, y: src_y };
         let blend = BLENDFUNCTION {
             BlendOp: u8::try_from(AC_SRC_OVER).unwrap_or(0),

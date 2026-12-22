@@ -130,10 +130,11 @@ impl Ctl {
     }
 
     /// The still shown now should be blurred: a bar set to Blur or Both is open (or fading): the centered address bar
-    /// by the search row, the quick message bar by its own.
+    /// by the search row, the quick message bar by its own. The link popup always blurs the page behind it.
     pub(crate) fn still_wants_blur(&self) -> bool {
         (self.shell.omni() != shell::Omni::Closed && self.win.backdrop.search().blurs())
             || (self.shell.quick() != shell::Omni::Closed && self.win.backdrop.quick().blurs())
+            || self.shell.glance().is_some()
     }
 
     /// Starts the blur of the still `generation` unless it is made or running.

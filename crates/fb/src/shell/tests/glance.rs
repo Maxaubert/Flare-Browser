@@ -27,7 +27,30 @@ fn ask(s: &mut Shell, seen: &Seen, tab: &str, url: &str, asked: bool) -> Option<
         asked,
     });
     drain(s, seen);
+    s.glance_arrived();
     s.glance().map(|(g, _)| g.to_string())
+}
+
+#[test]
+fn the_view_waits_for_the_card_to_grow_and_hides_as_it_leaves() {
+    let (mut s, fake, seen) = one();
+    s.on_event(WebEvent::Glance {
+        tab: "t1".into(),
+        url: OTHER.into(),
+        asked: true,
+    });
+    drain(&mut s, &seen);
+    let g = s.glance().unwrap().0.to_string();
+    assert!(s.glance_shown().is_some() && !visible(&fake, &g));
+    s.glance_arrived();
+    assert!(visible(&fake, &g));
+    s.leave_glance();
+    assert!(!visible(&fake, &g));
+    s.glance_arrived();
+    assert!(
+        !visible(&fake, &g),
+        "a late end of the way in shows nothing"
+    );
 }
 
 fn key(s: &mut Shell, k: Key) -> Vec<UiAct> {
