@@ -202,6 +202,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   otherwise). The settings' swatch grid and mini window (`WallpaperPicker`) show `Wallpaper` layers with thumbs made on a thread.
   `new_tab` also holds `still`, `tiles` (4, 8, 12), `hidden` hosts (cap 100) and `added` sites (cap 12, `normalize_url`): read with
   checks. A tile's x hides a host (an added site is removed); one TouchArea per tile reads the x from the click's place.
+- `tools/import-browser` (PR 5): reads Zen and Chrome profiles from copies and writes the `--import-file` JSON ([README](tools/import-browser/README.md)); counts mode first, Chrome v20 (app-bound) cookies are counted and never copied, no value is ever printed. Not in the app or installer.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - Site permissions ([docs/permissions.md](docs/permissions.md)): a drawer asks; after that an icon per kind in the
   address field (`ui/bar.slint` `PermIcon`, menu Allow / Block / Ask next time in `shell/perms.rs`), no note at the
