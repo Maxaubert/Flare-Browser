@@ -57,7 +57,7 @@ impl Shell {
 
     /// The mid-size picture of the tab `id` for the tab switch's slide: taken when its page had the address and
     /// navigation it has now, up to [`crate::thumbs::SLIDE_AGE`] old.
-    pub fn slide_picture(&self, id: &str, now: Instant) -> Option<&crate::png_image::Rgba> {
+    pub fn slide_picture(&self, id: &str, now: Instant) -> Option<crate::thumbs::Slide<'_>> {
         self.thumbs.slide(id, &self.thumb_tag(id), now)
     }
 

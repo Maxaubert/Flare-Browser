@@ -24,8 +24,12 @@ const ASKS_MAX: usize = 4;
 /// The longer side of a mid-size picture (the tab switch's slide, 9.14C): big enough to lie under the page for a
 /// moment, small enough to keep a few (1280 x 800 is 4 MB).
 pub const MID_MAX: u32 = 1280;
-/// The most mid-size pictures kept (the tabs seen last): 8 x 4 MB at most, in memory only.
+/// The most mid-size pictures kept (the tabs seen last), in memory only.
 pub const MID_KEEP: usize = 8;
+/// Of those, how many of the newest are kept as plain pixels, 4 MB each: the tab in front and the one left last, which
+/// most switches go between. The others are kept packed (a fast PNG) and unpacked when they are shown. All eight as
+/// pixels held 32 MB, half of the app's own memory (issue 136).
+pub const MID_PLAIN: usize = 2;
 /// The oldest a mid-size picture may be for the tab switch's slide. It moves for a fifth of a second and fades into
 /// the live page, so an older picture of the same page is still far better than a plain colour.
 pub const SLIDE_AGE: Duration = Duration::from_secs(30 * 60);
@@ -88,8 +92,25 @@ fn decode_picture(bytes: &[u8]) -> Option<Rgba> {
     })
 }
 
-/// A tab's answer: the tab, the token, the small picture, the mid-size one and the tag asked with.
-type Done = (String, u64, Option<Rgba>, Option<Rgba>, String);
+/// A mid-size picture: its size, its pixels while it is among the newest, and the same packed.
+struct Mid {
+    at: Instant,
+    /// What the page was when it was taken.
+    tag: String,
+    size: (u32, u32),
+    plain: Option<Rgba>,
+    packed: Option<Vec<u8>>,
+}
+
+/// A tab's answer: the tab, the token, the small picture, the mid-size one with its packed form, and the tag asked
+/// with.
+type Done = (
+    String,
+    u64,
+    Option<Rgba>,
+    Option<(Rgba, Option<Vec<u8>>)>,
+    String,
+);
 
 pub struct Thumbs {
     /// Tab id to its picture and a count that changes each time the picture does.
@@ -98,8 +119,8 @@ pub struct Thumbs {
     asked: BTreeMap<u64, String>,
     /// What the page was when each ask was made (its address and navigation), by token.
     tags: BTreeMap<u64, String>,
-    /// A few bigger pictures: the tab to when it was taken, the tag it was taken under and the picture.
-    mids: BTreeMap<String, (Instant, String, Rgba)>,
+    /// A few bigger pictures, by tab.
+    mids: BTreeMap<String, Mid>,
     next: u64,
     gen_counter: u64,
     last_refresh: Option<std::time::Instant>,
@@ -114,6 +135,23 @@ pub struct Thumbs {
     poked: Option<Instant>,
     tx: Sender<Done>,
     rx: Receiver<Done>,
+}
+
+/// A tab's mid-size picture, for the slide.
+pub struct Slide<'a>(&'a Mid);
+
+impl Slide<'_> {
+    pub fn size(&self) -> (u32, u32) {
+        self.0.size
+    }
+
+    /// Its pixels, unpacked if need be.
+    pub fn pixels(&self) -> Option<Rgba> {
+        self.0.plain.clone().or_else(|| {
+            let (w, h) = self.0.size;
+            png_image::decode_png(self.0.packed.as_deref()?, u64::from(w) * u64::from(h))
+        })
+    }
 }
 
 impl Default for Thumbs {
@@ -170,12 +208,12 @@ impl Thumbs {
     }
 
     /// The mid-size picture of `tab` for the tab switch's slide: when it was taken under `tag`, no longer ago than
-    /// [`SLIDE_AGE`] at `now`.
-    pub fn slide(&self, tab: &str, tag: &str, now: Instant) -> Option<&Rgba> {
+    /// [`SLIDE_AGE`] at `now`. Its size and a way to its pixels: a packed one is unpacked only when it is used.
+    pub fn slide(&self, tab: &str, tag: &str, now: Instant) -> Option<Slide<'_>> {
         self.mids
             .get(tab)
-            .filter(|(at, t, _)| t == tag && now.saturating_duration_since(*at) <= SLIDE_AGE)
-            .map(|(_, _, img)| img)
+            .filter(|m| m.tag == tag && now.saturating_duration_since(m.at) <= SLIDE_AGE)
+            .map(Slide)
     }
 
     /// Wants a picture of the front tab [`SETTLE`] after `now` (a load ended): it comes with the next tick that is
@@ -233,7 +271,11 @@ impl Thumbs {
             let mid = full
                 .as_ref()
                 .filter(|_| !tag.is_empty())
-                .map(|i| png_image::shrink(i.clone(), MID_MAX));
+                .map(|i| png_image::shrink(i.clone(), MID_MAX))
+                .map(|m| {
+                    let packed = png_image::encode_png_fast(&m);
+                    (m, packed)
+                });
             let img = full.map(|i| png_image::shrink(i, THUMB_MAX));
             let _ = tx.send((tab, token, img, mid, tag));
         });
@@ -248,8 +290,18 @@ impl Thumbs {
                 && ids.contains(&tab)
             {
                 self.gen_counter += 1;
-                if let Some(mid) = mid {
-                    self.mids.insert(tab.clone(), (Instant::now(), tag, mid));
+                if let Some((mid, packed)) = mid {
+                    self.mids.insert(
+                        tab.clone(),
+                        Mid {
+                            at: Instant::now(),
+                            tag,
+                            size: (mid.width, mid.height),
+                            plain: Some(mid),
+                            packed,
+                        },
+                    );
+                    self.pack_old();
                 }
                 if self
                     .kept
@@ -274,7 +326,7 @@ impl Thumbs {
             let oldest = self
                 .mids
                 .iter()
-                .min_by_key(|(_, (at, _, _))| *at)
+                .min_by_key(|(_, m)| m.at)
                 .map(|(t, _)| t.clone());
             match oldest {
                 Some(t) => self.mids.remove(&t),
@@ -290,6 +342,20 @@ impl Thumbs {
             }
         }
         changed || self.kept.len() != before
+    }
+
+    /// Only the [`MID_PLAIN`] newest mid-size pictures keep their pixels.
+    fn pack_old(&mut self) {
+        let mut newest: Vec<Instant> = self.mids.values().map(|m| m.at).collect();
+        newest.sort_unstable_by(|a, b| b.cmp(a));
+        let Some(limit) = newest.get(MID_PLAIN - 1).copied() else {
+            return;
+        };
+        for m in self.mids.values_mut() {
+            if m.at < limit && m.packed.is_some() {
+                m.plain = None;
+            }
+        }
     }
 
     /// The picture of a tab and its count.
@@ -434,7 +500,17 @@ mod tests {
         // Only the MID_KEEP taken last stay; the picture is cut to MID_MAX on its longer side.
         assert!(t.slide("m0", "m0#1", now).is_none());
         let img = t.slide(&last, &format!("{last}#1"), now).expect("kept");
-        assert_eq!((img.width, img.height), (MID_MAX, MID_MAX / 2));
+        assert_eq!(img.size(), (MID_MAX, MID_MAX / 2));
+        // The newest are plain pixels, the others packed; both give the same picture.
+        let plain = t.mids.values().filter(|m| m.plain.is_some()).count();
+        assert_eq!((t.mids.len(), plain), (MID_KEEP, MID_PLAIN));
+        let (new, old) = (
+            img.pixels().expect("plain"),
+            t.slide("m1", "m1#1", now)
+                .and_then(|s| s.pixels())
+                .expect("packed"),
+        );
+        assert!(new == old, "packing changed the picture");
         // The same page only, and not older than the slide's limit.
         let tag = format!("{last}#1");
         assert!(t.slide(&last, &tag, now + SLIDE_AGE / 2).is_some());

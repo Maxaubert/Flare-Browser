@@ -79,7 +79,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Restore card after a crash (look pick window.p): `crash.rs` (`running.marker` in the profile, written at start, removed at
   a clean quit or log-off; not used under `--e2e`), `crash_glue.rs`, `ui/crash_card.slint`. After a bad end the start opens
   one blank tab with the card over it and saves nothing until Restore or Start fresh (copy to `session.crashed.json`).
-- Tab switch slide (look G2, 9.14C): `tab_slide.rs` (plan, guards, the pop-up over the page area; setting `tab_switch_effect`, on by default). The old tab's mid-size picture (`thumbs.rs` `slide`, same address and navigation, at most 30 minutes old) slides 25 % and fades in 150 ms; the new view does not move. Never under `--e2e`, reduced motion or an overlay; `take_switch` in `shell/switch.rs` says when it may.
+- Tab switch slide (look G2, 9.14C): `tab_slide.rs` (plan, guards, the pop-up over the page area; setting `tab_switch_effect`, on by default). The old tab's mid-size picture (`thumbs.rs` `slide`, same address and navigation, at most 30 minutes old; only the 2 newest are raw pixels, the others PNG: `MID_PLAIN`) slides 25 % and fades in 150 ms; the new view does not move. Never under `--e2e`, reduced motion or an overlay; `take_switch` in `shell/switch.rs` says when it may.
 - Setup (look M3): `ui/setup.slint` is a full-window overlay (no sidebar, no top row) with ONE theme picker (step 2); its ground is
   `newtab_art::setup_mesh`, drawn at 2 fps by `setup_glue.rs` (still under reduce motion, never under `--e2e`). Keys: Enter, Esc, arrows,
   Backspace. `Motion.slow` is for the pictures' tests only. Pictures: `m3_setup_pictures`, `m3_setup_transition_sheet` (`FB_LOOK_SHOT_DIR`).

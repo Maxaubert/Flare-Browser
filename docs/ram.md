@@ -140,6 +140,46 @@ The levers, one by one:
 
 The empty start is 7 processes: the app, and WebView2's browser, GPU, network, storage, crashpad and one renderer.
 
+## Growth since 13 December (issue 136, looked at 2026-12-22)
+
+The full run of 2026-12-20 (`fb-ram --runs 3`, from the issue) against 2026-12-13:
+
+| Scenario | 13 Dec (MiB) | 20 Dec (MiB) |
+|---|---:|---:|
+| 1 tab, whole tree | 114.6 | 139.5 |
+| 10 tabs, whole tree | 272.5 | 317.5 |
+| 10 tabs, 9 at level 2 | 151.6 | 169.6 |
+| 10 tabs, `FlareBrowser.exe` alone | 27.6 | 57.7 |
+
+CI builds of the days between, `FlareBrowser.exe` alone (one `--quick` run each, several at once, so only big steps
+mean something):
+
+| Build | 1 tab (MiB) | 10 tabs (MiB) |
+|---|---:|---:|
+| 15 Dec, first | 33.5 | 37.0 |
+| 15 Dec, second | 33.9 | 51.0 |
+| 16 Dec | 38.0 | 61.1 |
+| 18 Dec | 36.4 | 77.5 |
+| 19 Dec | 40.3 | 80.7 |
+| 21 Dec (main) | 39.3 | 77.9 |
+
+So the app's own growth is per tab. A large part is the mid-size pictures for the tab switch's slide (`thumbs.rs`): up
+to 8 of them, about 4 to 6 MiB each as raw pixels. Now the 2 newest stay raw and the others are kept as PNG (95 and
+310 KiB for two test pictures) and unpacked when a slide needs one (3 to 5 ms).
+
+Before and after, the same quick build profile, `--quick`:
+
+| Scenario | Before (MiB) | After (MiB) |
+|---|---:|---:|
+| 1 tab, app alone (2 runs each) | 39.0 | 38.8 to 39.8 |
+| 10 tabs, app alone (4 before, 8 after) | 78.4 to 79.6 | 50.2 to 52.4 |
+| 10 tabs, whole tree (4 before, 8 after) | 328.8 to 329.7 | 299.0 to 305.3 |
+
+- With 9 tabs at level 2 the whole tree is 176 to 180 MiB after, 205 to 208 before. Some runs of both builds read about
+  90 to 110 MiB more (3 of 8 after, 1 of 10 before) with no more commit: memory not trimmed yet when it was looked at.
+- Not explained: the app alone with 1 tab (about 39 MiB) and the rest of the growth from 1 to 10 tabs (about 12 MiB).
+- `fb-ram` does not turn on the web new tab page or its preloaded tab, so their cost is not in these rows.
+
 ## Open
 
 - Real Edge with the same pages is not measured: the tool would have to start `msedge.exe`, which shows a window
