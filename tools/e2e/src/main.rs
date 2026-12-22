@@ -21,6 +21,7 @@ mod ext;
 mod ext_install;
 mod frames;
 mod glance;
+mod import;
 mod layout;
 mod newtab_preload;
 mod newtab_smooth;
@@ -297,6 +298,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("session-kill", session::kill, Needs::Nothing),
     ("session-handoff", session::handoff, Needs::Nothing),
     ("session-lazy-20", session::lazy_twenty, Needs::Nothing),
+    ("import-file", import::file, Needs::Nothing),
     ("store-history", store::history, Needs::Nothing),
     ("store-bookmark", store::bookmark, Needs::Nothing),
     ("store-suggest", store::suggest, Needs::Nothing),

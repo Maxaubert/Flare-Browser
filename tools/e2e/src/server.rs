@@ -316,6 +316,8 @@ pub fn page(path: &str) -> Option<String> {
 /// The login cookie `/login` sets: a lasting one (a session cookie may end with the browser).
 pub const LOGIN_COOKIE: &str = "fb_login=yes";
 /// `/whoami`'s titles.
+/// The title of `/cookie-echo`.
+pub const COOKIE_ECHO: &str = "fb-e2e cookie echo";
 pub const LOGGED_IN: &str = "fb-e2e logged in";
 pub const LOGGED_OUT: &str = "fb-e2e logged out";
 /// `/tone`'s title, before its colour (`fb-e2e tone 121212`).
@@ -373,6 +375,15 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             format!("Set-Cookie: {LOGIN_COOKIE}; Max-Age=86400; Path=/; HttpOnly\r\n"),
             html(LOGIN_DONE, "<p>Logged in.</p>"),
         ),
+        // The import's check: the request's Cookie header, as the server saw it (an HttpOnly cookie shows here only).
+        "/cookie-echo" => {
+            let shown = cookie.replace('&', "&amp;").replace('<', "&lt;");
+            (
+                "200 OK",
+                String::new(),
+                html(COOKIE_ECHO, &format!("<pre id=\"hdr\">{shown}</pre>")),
+            )
+        }
         "/whoami" => {
             let logged_in = cookie.split(';').any(|c| c.trim() == LOGIN_COOKIE);
             let title = if logged_in { LOGGED_IN } else { LOGGED_OUT };

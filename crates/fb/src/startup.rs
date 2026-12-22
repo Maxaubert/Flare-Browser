@@ -135,7 +135,7 @@ fn wait_for_engine(job: &Job) {
 /// Dispatches the messages waiting for this thread's windows, without blocking: at most 64 per call, as a
 /// window whose event loop has ended can be sent the same message again and again (a paint it never
 /// validates), and draining to empty would then never end.
-fn pump_messages() {
+pub(crate) fn pump_messages() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
     };

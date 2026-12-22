@@ -183,6 +183,87 @@ pub(crate) fn record_visit(
     })
 }
 
+/// One address from another browser: how often it was visited there and when last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportVisit {
+    pub url: String,
+    pub title: String,
+    /// The visits there (1 or more).
+    pub visits: u32,
+    /// The last visit (ms since the Unix epoch, above 0).
+    pub last_visit: i64,
+}
+
+/// Merges rows of one address into one (visits added, the newest time, the title of the newest row that has
+/// one), so a batch never holds an address twice. The order of first appearance is kept.
+pub fn merge_visits(rows: Vec<ImportVisit>) -> Vec<ImportVisit> {
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut out: Vec<ImportVisit> = Vec::with_capacity(rows.len());
+    for r in rows {
+        match at.get(&r.url) {
+            Some(&i) => {
+                let o = &mut out[i];
+                o.visits = o.visits.saturating_add(r.visits);
+                if r.last_visit >= o.last_visit && !r.title.is_empty() {
+                    o.title = r.title;
+                }
+                o.last_visit = o.last_visit.max(r.last_visit);
+            }
+            None => {
+                at.insert(r.url.clone(), out.len());
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
+/// Puts a batch of addresses from another browser in, all or none. An address the store holds keeps its title (a
+/// title is taken only where the store has none) and gets the larger count and the later time, so a second run of
+/// the same batch changes nothing. A row with no web address, an over-long address, no visit or no time is left out.
+/// The visit row of the last time is made (once), so a range delete still finds the address.
+pub(crate) fn import_visits(conn: &Connection, rows: &[ImportVisit]) -> rusqlite::Result<()> {
+    atomic(conn, |tx| {
+        for r in rows {
+            if !crate::web_address(&r.url)
+                || r.url.chars().count() > URL_MAX
+                || r.visits == 0
+                || r.last_visit <= 0
+            {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO urls (url, title) VALUES (?1, ?2)
+             ON CONFLICT (url) DO UPDATE SET title = CASE WHEN title = '' THEN ?2 ELSE title END",
+                params![r.url, cap(&r.title, TITLE_MAX)],
+            )?;
+            let id: i64 =
+                tx.query_row("SELECT id FROM urls WHERE url = ?1", [&r.url], |x| x.get(0))?;
+            let there: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM visits WHERE url_id = ?1 AND time = ?2)",
+                params![id, r.last_visit],
+                |x| x.get(0),
+            )?;
+            let mut seq = None;
+            if !there {
+                tx.execute(
+                    "INSERT INTO visits (url_id, time) VALUES (?1, ?2)",
+                    params![id, r.last_visit],
+                )?;
+                seq = Some(tx.last_insert_rowid());
+            }
+            tx.execute(
+                "UPDATE urls SET visit_count = MAX(visit_count, ?2),
+                 last_seq = CASE WHEN ?4 IS NOT NULL AND ?3 >= last_visit THEN ?4 ELSE last_seq END,
+                 last_visit = MAX(last_visit, ?3)
+             WHERE id = ?1",
+                params![id, i64::from(r.visits), r.last_visit, seq],
+            )?;
+        }
+        Ok(())
+    })
+}
+
 /// The page at `url` has a new title.
 pub(crate) fn set_title(conn: &Connection, url: &str, title: &str) -> rusqlite::Result<()> {
     if title.is_empty() {
@@ -514,5 +595,101 @@ mod tests {
         // The search still needs every word.
         assert_eq!(search(&c, "rare common", 10).unwrap().len(), 1);
         assert!(search(&c, "rare common zzzz", 10).unwrap().is_empty());
+    }
+
+    fn iv(url: &str, title: &str, visits: u32, last: i64) -> ImportVisit {
+        ImportVisit {
+            url: url.into(),
+            title: title.into(),
+            visits,
+            last_visit: last,
+        }
+    }
+
+    #[test]
+    fn an_imported_address_keeps_its_count_and_time() {
+        let c = db();
+        import_visits(&c, &[iv("https://a.example/", "A", 7, 5000)]).unwrap();
+        let rows = search(&c, "", 10).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].visits, 7);
+        assert_eq!(rows[0].last_visit, 5000);
+        assert_eq!(rows[0].title, "A");
+    }
+
+    #[test]
+    fn the_same_batch_twice_changes_nothing() {
+        let c = db();
+        let batch = [
+            iv("https://a.example/", "A", 7, 5000),
+            iv("https://b.example/", "B", 1, 4000),
+        ];
+        import_visits(&c, &batch).unwrap();
+        import_visits(&c, &batch).unwrap();
+        let rows = search(&c, "", 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].visits, 7, "not doubled");
+        let n: i64 = c
+            .query_row("SELECT COUNT(*) FROM visits", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2, "one visit row each, not four");
+    }
+
+    #[test]
+    fn an_imported_address_the_store_has_keeps_its_title_and_takes_the_larger_numbers() {
+        let c = db();
+        record_visit(&c, "https://a.example/", "Mine", 9000).unwrap();
+        import_visits(&c, &[iv("https://a.example/", "Theirs", 4, 5000)]).unwrap();
+        let rows = search(&c, "", 10).unwrap();
+        assert_eq!(rows[0].title, "Mine");
+        assert_eq!(rows[0].visits, 4, "the larger of 1 and 4");
+        assert_eq!(rows[0].last_visit, 9000, "the later time");
+        // A store row with no title takes the imported one.
+        record_visit(&c, "https://b.example/", "", 100).unwrap();
+        import_visits(&c, &[iv("https://b.example/", "Theirs", 1, 50)]).unwrap();
+        let b = search(&c, "b.example", 10).unwrap();
+        assert_eq!(b[0].title, "Theirs");
+    }
+
+    #[test]
+    fn an_imported_row_that_is_not_a_web_page_or_has_no_visit_is_left_out() {
+        let c = db();
+        import_visits(
+            &c,
+            &[
+                iv("file:///C:/x", "x", 1, 10),
+                iv("javascript:alert(1)", "x", 1, 10),
+                iv("https://a.example/", "x", 0, 10),
+                iv("https://b.example/", "x", 1, 0),
+                iv("https://ok.example/", "ok", 1, 10),
+            ],
+        )
+        .unwrap();
+        let rows = search(&c, "", 10).unwrap();
+        assert_eq!(urls(&rows), ["https://ok.example/"]);
+    }
+
+    #[test]
+    fn an_imported_address_can_be_deleted_by_its_time() {
+        let c = db();
+        import_visits(&c, &[iv("https://a.example/", "A", 7, 5000)]).unwrap();
+        delete_range(&c, 4000, 6000).unwrap();
+        assert!(search(&c, "", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rows_of_one_address_in_a_batch_are_merged() {
+        let merged = merge_visits(vec![
+            iv("https://a.example/", "Old", 2, 100),
+            iv("https://b.example/", "B", 1, 50),
+            iv("https://a.example/", "New", 3, 300),
+            iv("https://a.example/", "", 1, 200),
+        ]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].url, "https://a.example/");
+        assert_eq!(merged[0].visits, 6);
+        assert_eq!(merged[0].last_visit, 300);
+        assert_eq!(merged[0].title, "New");
+        assert_eq!(merged[1].url, "https://b.example/");
     }
 }

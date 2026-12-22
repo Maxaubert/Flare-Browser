@@ -67,6 +67,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Brave's `dist/resources.json` (checked 2026-12-05) holds 34 Brave-only resources (consent rejecters, YouTube
   fixes), not uBlock Origin's scriptlets (`set-constant` and the like): most uBO `+js(...)` rules find no resource.
 - ureq with `native-tls-no-default` must be given `RootCerts::PlatformVerifier`: its default (WebPki) panics.
+- One-off import (PR 4, spec 6.1): `--import-file <path>` with `--user-data-dir` only (else refused, exit 2), `--import-dry-run`.
+  No app, no window: `import_run.rs` reads the file with `read_capped`, deletes it, checks it (`import_file.rs`), puts
+  history and bookmarks in the store (`Write::ImportVisits`, `Bookmarks::import`) and cookies through
+  `WebBackend::import_cookies` (a hidden view in a never-shown window), waits for the engine to end, writes
+  `<profile>\import-report.json` (counts only) and exits. Never log or print a cookie value. e2e `import-file`.
 - Pages as tabs (2026-12-12): Settings, History, Bookmarks and Downloads open as tabs (`fb-tabs/src/app_tabs.rs`, `AppPage` in
   `shell/mod.rs`), with no view: the Slint page draws in the page area while its tab is in front. Spec section 7.
 - Theme (look P2): `fb-theme/src/look.rs` has `Palette::dark/light` and `Appearance` (Dark, OLED, Light, Cream, Noctua; Liquid glass is removed and a saved `glass` reads as Dark); `theme_glue.rs` saves it as `appearance` in `settings.json`, follows Windows (`ThemeChanged`) and calls `look::apply_theme` (all windows, DWM frames, a 150 ms cross-fade stepped in Rust) and `WebBackend::set_page_look`. Tooltips stay dark (`tip-*` tokens).

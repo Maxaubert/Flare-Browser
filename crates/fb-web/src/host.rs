@@ -47,11 +47,11 @@ use webview2_com::{
     CustomItemSelectedEventHandler, DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
     ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
-    FindStartCompletedHandler, FocusChangedEventHandler, GetFaviconCompletedHandler,
-    HistoryChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
-    LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-    PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    FindStartCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
+    GetFaviconCompletedHandler, HistoryChangedEventHandler,
+    IsDocumentPlayingAudioChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
     StateChangedEventHandler, TrySuspendCompletedHandler, WindowCloseRequestedEventHandler,
@@ -73,9 +73,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 
 use crate::backend::{
-    ColorScheme, ControllerProbe, DownloadControl, DownloadState, ExtChange, FindAsk, FindMatches,
-    KeyFilter, KeyPress, LoadedExtension, Nav, NoteKind, PageBridge, PageLook, PageScripts,
-    RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent, WebNote,
+    ColorScheme, ControllerProbe, CookieImport, CookieSameSite, DownloadControl, DownloadState,
+    ExtChange, FindAsk, FindMatches, ImportCookie, KeyFilter, KeyPress, LoadedExtension, Nav,
+    NoteKind, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend,
+    WebEvent, WebNote,
 };
 use crate::bridge::DocBridge;
 use crate::filter::{DocScripts, MainDocument, filter_requests, watch_requests};
@@ -560,6 +561,38 @@ impl WebHost {
             .and_then(|w| unsafe { w.Profile() })
             .and_then(|p| p.cast::<ICoreWebView2Profile7>())
             .map_err(|e| format!("the runtime has no extension support: {}", e.message()))
+    }
+
+    /// The profile's cookie manager, reached through any live view.
+    fn cookie_manager(&self) -> Result<ICoreWebView2CookieManager, String> {
+        let Some(webview) = self
+            .state
+            .views
+            .values()
+            .find_map(|v| v.live.as_ref().map(|l| l.webview.clone()))
+        else {
+            return Err("no web view yet".to_string());
+        };
+        webview
+            .cast::<ICoreWebView2_2>()
+            // SAFETY: `webview` is a live COM object.
+            .and_then(|w| unsafe { w.CookieManager() })
+            .map_err(|e| format!("the runtime has no cookie manager: {}", e.message()))
+    }
+
+    /// Puts each cookie in the profile (`AddOrUpdateCookie`, one call each, on this thread). A cookie the engine
+    /// refuses is counted by its place; no value or name is logged.
+    fn add_cookies(&self, cookies: &[ImportCookie]) -> Result<CookieImport, String> {
+        let manager = self.cookie_manager()?;
+        let mut done = CookieImport::default();
+        for (i, c) in cookies.iter().enumerate() {
+            if add_cookie(&manager, c).is_ok() {
+                done.added += 1;
+            } else {
+                done.refused.push(i);
+            }
+        }
+        Ok(done)
     }
 
     /// Reads the profile's extension list and hands it to `then` (on the UI thread, inside the engine's
@@ -3412,6 +3445,35 @@ impl WebBackend for WebHost {
         self.change_extension(id, ExtChange::Removed);
     }
 
+    fn import_cookies(&mut self, id: u64, cookies: Vec<ImportCookie>) {
+        // `AddOrUpdateCookie` only sends a cookie on its way. The jar is read after it, so the answer comes once they
+        // are in: an engine closed before that lost them all.
+        let sink = self.sink.clone();
+        let asked = self.add_cookies(&cookies).and_then(|mut done| {
+            let manager = self.cookie_manager()?;
+            let h = GetCookiesCompletedHandler::create(Box::new(move |err, list| {
+                let result = err
+                    .and_then(|()| lasting_cookies(list))
+                    .map(|n| {
+                        done.lasting = n;
+                        std::mem::take(&mut done)
+                    })
+                    .map_err(|e| format!("the cookies could not be read back: {}", e.message()));
+                sink(WebEvent::CookiesImported { id, result });
+                Ok(())
+            }));
+            // SAFETY: a live COM object; a null address asks for every cookie.
+            unsafe { manager.GetCookies(PCWSTR::null(), &h) }
+                .map_err(|e| format!("the cookies could not be read back: {}", e.message()))
+        });
+        if let Err(why) = asked {
+            (self.sink)(WebEvent::CookiesImported {
+                id,
+                result: Err(why),
+            });
+        }
+    }
+
     fn probe_view(&self, slot: &Slot) -> Option<ControllerProbe> {
         let l = self.live(slot)?;
         let mut r = RECT::default();
@@ -3451,6 +3513,54 @@ impl WebBackend for WebHost {
             suspended,
             memory_low,
         })
+    }
+}
+
+/// How many cookies of the list have an expiry.
+fn lasting_cookies(list: Option<ICoreWebView2CookieList>) -> windows::core::Result<usize> {
+    let Some(list) = list else {
+        return Ok(0);
+    };
+    let (mut count, mut lasting) = (0u32, 0);
+    // SAFETY: live COM objects; the out values are locals that outlive the calls.
+    unsafe {
+        list.Count(&mut count)?;
+        for i in 0..count {
+            let mut session = BOOL::default();
+            list.GetValueAtIndex(i)?.IsSession(&mut session)?;
+            lasting += usize::from(!session.as_bool());
+        }
+    }
+    Ok(lasting)
+}
+
+/// One cookie into the profile: created with its name, value, host and path, then its flags and expiry. No expiry
+/// is a session cookie (the cookie object's own default).
+fn add_cookie(manager: &ICoreWebView2CookieManager, c: &ImportCookie) -> windows::core::Result<()> {
+    let (name, value, host, path) = (wide(&c.name), wide(&c.value), wide(&c.host), wide(&c.path));
+    // SAFETY: `manager` is live; the four strings are NUL-terminated and outlive the call.
+    let cookie = unsafe {
+        manager.CreateCookie(
+            PCWSTR(name.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            PCWSTR(host.as_ptr()),
+            PCWSTR(path.as_ptr()),
+        )?
+    };
+    let same_site = match c.same_site {
+        CookieSameSite::None => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_NONE,
+        CookieSameSite::Strict => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT,
+        CookieSameSite::Lax | CookieSameSite::Unspecified => COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX,
+    };
+    // SAFETY: `cookie` and `manager` are live COM objects owned here.
+    unsafe {
+        cookie.SetIsSecure(c.secure)?;
+        cookie.SetIsHttpOnly(c.http_only)?;
+        cookie.SetSameSite(same_site)?;
+        if let Some(expires) = c.expires {
+            cookie.SetExpires(expires)?;
+        }
+        manager.AddOrUpdateCookie(&cookie)
     }
 }
 

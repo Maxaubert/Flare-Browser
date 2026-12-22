@@ -26,6 +26,12 @@
 //! is a stock WebView2: no switches, no low memory target for pages behind, no sleeping. Same rule: only with `--e2e`
 //! and an explicit `--user-data-dir` ([`Args::ram_flags`]).
 //!
+//! The one-off import (PR 4, docs/downloads-popup-and-import.md part 2): `--import-file <path>` reads a JSON file the
+//! by-hand import tool wrote (`import_file.rs`), puts its cookies, history and bookmarks in the profile, deletes the
+//! file and ends (`import_run.rs`); `--import-dry-run` only checks it and writes the counts. It is accepted ONLY with an
+//! explicit `--user-data-dir` ([`Args::import`]): without one the launch is refused, never run on the default profile
+//! by a slip. There is no window: it is not `--e2e`, and it never starts the app.
+//!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
 //! hook writes the page's state into `<profile>\e2e\` (see `e2e.rs`). A `--user-data-dir` value may
@@ -61,6 +67,10 @@ pub struct Args {
     pub ram_baseline: bool,
     /// `--e2e-focus`: the e2e window takes the keys for real (only on a hidden desktop, PR 16).
     pub e2e_focus: bool,
+    /// `--import-file <path>`: a file of cookies, history and bookmarks to import and delete ([`Args::import`]).
+    pub import_file: Option<PathBuf>,
+    /// `--import-dry-run`: check the import file and write the counts only; nothing is written to the profile.
+    pub import_dry_run: bool,
     /// `--e2e-web-ntp`: the new tab is the web page under `--e2e` too (a normal run always has it; the older e2e
     /// scenarios of the Slint page keep it off).
     pub e2e_web_ntp: bool,
@@ -90,6 +100,16 @@ impl Args {
                 out.ram_baseline = true;
             } else if a == "--e2e-focus" {
                 out.e2e_focus = true;
+            } else if a == "--import-dry-run" {
+                out.import_dry_run = true;
+            } else if a == "--import-file" {
+                if let Some(file) = it.next_if(|d| !d.is_empty() && !d.starts_with('-')) {
+                    out.import_file = Some(absolute_dir(file));
+                }
+            } else if let Some(file) = a.strip_prefix("--import-file=") {
+                if !file.is_empty() {
+                    out.import_file = Some(absolute_dir(file));
+                }
             } else if a == "--setup" {
                 out.setup = true;
             } else if a == "--e2e-motion" {
@@ -155,6 +175,19 @@ impl Args {
 }
 
 impl Args {
+    /// The import to run: its file, and whether it is a dry run. Only with an explicit `--user-data-dir`.
+    pub fn import(&self) -> Option<(&std::path::Path, bool)> {
+        match (&self.import_file, &self.user_data_dir) {
+            (Some(file), Some(_)) => Some((file, self.import_dry_run)),
+            _ => None,
+        }
+    }
+
+    /// `--import-file` was given with no `--user-data-dir`: the launch is refused (and the file is left alone).
+    pub fn import_refused(&self) -> bool {
+        self.import_file.is_some() && self.user_data_dir.is_none()
+    }
+
     /// The extension the probe flags ask for, and whether to open its popup: only in the e2e mode on a
     /// profile of its own. Otherwise the flags are ignored (the caller logs that).
     pub fn probe_extension(&self) -> Option<(&std::path::Path, bool)> {
@@ -536,5 +569,34 @@ mod tests {
         );
         assert_eq!(given_url("javascript:alert(1)"), None);
         assert_eq!(given_url("file:///C:/x"), None);
+    }
+
+    #[test]
+    fn the_import_runs_only_with_an_explicit_profile_folder() {
+        let a = parse(&[
+            "--import-file",
+            r"C:\t\i.json",
+            "--user-data-dir",
+            r"C:\t\p",
+        ]);
+        let (file, dry) = a.import().unwrap();
+        assert_eq!(file, std::path::Path::new(r"C:\t\i.json"));
+        assert!(!dry && !a.import_refused());
+        let a = parse(&[
+            r"--import-file=C:\t\i.json",
+            "--import-dry-run",
+            r"--user-data-dir=C:\t\p",
+        ]);
+        assert!(a.import().is_some_and(|(_, dry)| dry));
+        // No profile folder: refused, never the default profile.
+        let a = parse(&["--import-file", r"C:\t\i.json"]);
+        assert!(a.import().is_none() && a.import_refused());
+        assert!(parse(&["--import-file", r"C:\t\i.json", "--e2e"]).import_refused());
+        // No file: nothing to run, and nothing refused; a dry-run flag alone does nothing.
+        let a = parse(&["--user-data-dir", r"C:\t\p", "--import-dry-run"]);
+        assert!(a.import().is_none() && !a.import_refused());
+        // A flag after the name is not the file.
+        let a = parse(&["--import-file", "--e2e", "--user-data-dir", r"C:\t\p"]);
+        assert!(a.import().is_none() && a.e2e);
     }
 }
