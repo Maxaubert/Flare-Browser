@@ -175,6 +175,17 @@ Before and after, the same quick build profile, `--quick`:
 | 10 tabs, app alone (4 before, 8 after) | 78.4 to 79.6 | 50.2 to 52.4 |
 | 10 tabs, whole tree (4 before, 8 after) | 328.8 to 329.7 | 299.0 to 305.3 |
 
+The full run after it, 2026-12-22 (`--runs 3`, commit aea89c7, release build, WebView2 159.0.4402.72):
+
+| Scenario | Whole tree (MiB) | `FlareBrowser.exe` alone (MiB) | Stock WebView2 (MiB) |
+|---|---:|---:|---:|
+| Empty start | 94.6 | 33.3 | 97.9 |
+| 1 tab | 141.9 | 39.4 | 145.2 |
+| 10 tabs, 10 sites | 303.1 | 48.8 | 433.1 |
+| 10 tabs, 9 at level 1 | 305.5 | 50.1 | 433.1 |
+| 10 tabs, 9 at level 2 | 170.7 | 48.2 | 433.1 |
+| 20 restored tabs, 1 awake | 141.0 | 40.2 | n/a |
+
 - With 9 tabs at level 2 the whole tree is 176 to 180 MiB after, 205 to 208 before. Some runs of both builds read about
   90 to 110 MiB more (3 of 8 after, 1 of 10 before) with no more commit: memory not trimmed yet when it was looked at.
 - Not explained: the app alone with 1 tab (about 39 MiB) and the rest of the growth from 1 to 10 tabs (about 12 MiB).
