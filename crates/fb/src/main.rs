@@ -1869,15 +1869,11 @@ impl Ctl {
             if let Some(app) = self.win.app.upgrade() {
                 app.set_page_bare(true);
             }
-            // Another cover may take its place at once: looked at after this turn.
-            let win = self.win_id;
-            slint::Timer::single_shot(Duration::ZERO, move || {
-                with_win(win, |c| {
-                    if let Some(app) = c.win.app.upgrade() {
-                        c.glance_begins(&app);
-                    }
-                });
-            });
+            // The link popup waits for this. Another cover may take its place at once: looked at after this turn.
+            if self.shell.glance().is_some() {
+                let win = self.win_id;
+                slint::Timer::single_shot(Duration::ZERO, move || with_win(win, Ctl::sync));
+            }
         }
     }
 

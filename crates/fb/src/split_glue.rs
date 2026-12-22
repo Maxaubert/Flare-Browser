@@ -202,12 +202,15 @@ impl Ctl {
     pub(crate) fn glance_arrived(&mut self) {
         self.shell.glance_arrived();
         self.sync();
+        self.write_state();
     }
 
     /// The link popup's way in begins once the page's still is drawn and its cover is gone, not unseen under them.
     pub(crate) fn glance_begins(&mut self, app: &AppWindow) {
         let up = self.win.cover.is_none();
-        let shown = self.shell.glance_shown().filter(|g| up && !g.leaving);
+        // Only once the window was told of it: a card moved in over a popup it does not draw would end at nothing.
+        let shown =
+            (self.shell.glance_shown()).filter(|g| up && !g.leaving && app.get_glance_open());
         let id = self.shell.glance().map(|(id, _)| id.to_string());
         if id.is_none() {
             self.win.glance_in = None;
@@ -261,6 +264,7 @@ impl Ctl {
             let at = (card.x, card.y, card.w, card.h);
             self.win.glance_fade = glance_fade::shot(self.win.hwnd, at)
                 .and_then(|px| glance_fade::Fade::start(self.win.hwnd, at, &px));
+            log::debug!(target: crate::diag::TARGET, "link popup leaves as a picture: {}", self.win.glance_fade.is_some());
         }
         app.set_glance_pictured(self.win.glance_fade.is_some());
         self.start_glance_steps();
