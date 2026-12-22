@@ -13,7 +13,8 @@
 //!
 //! "Has it painted" is asked of the page, not guessed by a time: it answers after two animation frames
 //! ([`PAINTED`]), once while it waits unseen and once in its place. On a busy PC a fixed wait ran out first, and the
-//! window was empty for a frame when the closed page went (issue 134).
+//! window was empty for a frame when the closed page went (issue 134). A page that shows in its place already never
+//! goes away to wait ([`Shell::under_hold`]).
 
 use super::*;
 
@@ -51,6 +52,8 @@ pub(super) struct Hold {
     /// The number of the last [`PAINTED`] asked of it, and whether it was answered.
     asked: u64,
     painted: bool,
+    /// The views on the screen when it began to wait.
+    under: Vec<String>,
 }
 
 impl Shell {
@@ -101,6 +104,16 @@ impl Shell {
                     && self.win.shown.iter().any(|v| v != id && self.has_view(v))))
     }
 
+    /// The view of `id` is on the screen under the one that waits or comes in (that one is closed before it is done).
+    /// It has its picture, and it is all there is to see: moved away to wait, it left the window empty.
+    pub(super) fn under_hold(&self, id: &str) -> bool {
+        self.win
+            .hold
+            .as_ref()
+            .is_some_and(|h| h.under.iter().any(|u| u == id))
+            && self.win.shown.contains(id)
+    }
+
     /// The views of closed tabs that stayed on the screen are closed.
     pub(super) fn close_lingering(&mut self) {
         for id in std::mem::take(&mut self.win.closing) {
@@ -122,12 +135,17 @@ impl Shell {
             self.set_shown(id, true);
         }
         log::debug!(target: diag::TARGET, "new tab waits unseen tab={id}");
+        let under = (self.win.shown.iter())
+            .filter(|v| *v != id)
+            .cloned()
+            .collect();
         self.win.hold = Some(Hold {
             tab: id.to_string(),
             since: Instant::now(),
             placed: None,
             asked: 0,
             painted: false,
+            under,
         });
         self.ask_painted();
     }

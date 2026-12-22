@@ -202,6 +202,9 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     let closing = rec.finish()?;
     let bare = closing.iter().filter(|f| f.detail < FLAT).count();
     println!("closing: {} frames, {bare} empty", closing.len());
+    for f in closing.iter().filter(|f| f.detail < FLAT) {
+        println!("  empty at {} (frame clock, ms), mean {:?}", f.ms, f.mean);
+    }
     if bare > 0 {
         wrong.push(format!(
             "{bare} of {} frames had an empty page area while tabs closed",

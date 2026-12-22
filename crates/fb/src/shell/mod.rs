@@ -1865,6 +1865,7 @@ impl Shell {
             self.end_full();
         }
         self.win.switch = None;
+        let under = self.active().is_some_and(|a| self.under_hold(a));
         // A tab that waited unseen is left again: it hides, and nothing moves from it.
         let unseen = self.drop_hold();
         let before_unseen = unseen.is_some() && unseen.as_deref() == before;
@@ -1899,7 +1900,7 @@ impl Shell {
         self.win.site_menu = None;
         self.close_ext_popup("another tab in front");
         // The new front tab's page is not painted yet and another view is up: that one stays until it is.
-        let holds = self.active().is_some_and(|a| self.can_hold(a));
+        let holds = !under && self.active().is_some_and(|a| self.can_hold(a));
         if let Some(b) = before
             && self.has_view(b)
             && !before_unseen
