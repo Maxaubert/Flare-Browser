@@ -45,7 +45,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   ground before its state is in (`html.live`), has no entrance animations, and replaces a lost WebGL canvas
   (docs/logging.md). An overlay waits up to 0.7 s for that page before its still. e2e `newtab-smooth`
   (`FB_E2E_FRAME_DIR` keeps the recorded frames to look at).
-- `crates/fb-adblock`: ad blocking (adblock-rust 0.13.6, MPL-2.0, unmodified). Lists are fetched at run time with
+- `crates/fb-adblock`: ad blocking (adblock-rust 0.13.7, MPL-2.0, unmodified). Lists are fetched at run time with
   ETags into `<profile>\adblock\`, refreshed daily, the compiled engine cached; its own thread (`Worker`), and the
   switches on a second small thread that the quit waits for (`close_within`). Scriptlet resources are pinned to one
   commit of brave/adblock-resources with its SHA-256 (`lists::RESOURCES_COMMIT`); a new version is a change there.

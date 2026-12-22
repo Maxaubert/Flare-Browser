@@ -156,15 +156,15 @@ tools, not to the loader, and nothing of them ships.
 - SQLite's C source is compiled into the exe. Its authors put it in the public domain
   (https://sqlite.org/copyright.html). Its header says: "The author disclaims copyright to this source code."
 
-## adblock-rust 0.13.6 (crate `adblock`)
+## adblock-rust 0.13.7 (crate `adblock`)
 
 - Made by Brave Software, Inc. and the adblock-rust contributors.
 - Licence: Mozilla Public License 2.0 (MPL-2.0). The full text is below.
-- Source code: https://github.com/brave/adblock-rust (the 0.13.6 release on crates.io:
-  https://crates.io/crates/adblock/0.13.6).
+- Source code: https://github.com/brave/adblock-rust (the 0.13.7 release on crates.io:
+  https://crates.io/crates/adblock/0.13.7).
 - Flare Browser uses it unmodified, as a library (`crates/fb-adblock`). No file of it was changed. The MPL-2.0
   covers those files only; the rest of Flare Browser keeps its own licence.
-- Pinned with `=0.13.6` in the workspace `Cargo.toml`. `deny.toml` allows MPL-2.0 for this crate only.
+- Pinned with `=0.13.7` in the workspace `Cargo.toml`. `deny.toml` allows MPL-2.0 for this crate only.
 
 ## Filter lists and scriptlet resources (not bundled)
 

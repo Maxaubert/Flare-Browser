@@ -303,7 +303,7 @@ Between windows (tab drag step 5):
 
 ## 9. Ad and tracker blocking
 
-- Engine: **adblock-rust** (crate `adblock` 0.13.6, by Brave). Licence MPL-2.0, checked in its LICENSE and Cargo.toml. We use it unmodified, so the app can stay proprietary. We ship the MPL notice.
+- Engine: **adblock-rust** (crate `adblock` 0.13.7, by Brave). Licence MPL-2.0, checked in its LICENSE and Cargo.toml. We use it unmodified, so the app can stay proprietary. We ship the MPL notice.
 - Network blocking: a `WebResourceRequested` filter on `*`. For each request the app asks the engine with the request URL, the tab's page URL and the resource type. A match gets an empty error response.
 - Cosmetic blocking: per page, the app asks the engine for hide rules and scriptlets and injects them with `AddScriptToExecuteOnDocumentCreated`.
 - Lists: EasyList, EasyPrivacy and the uBlock filter lists. Their licences are GPLv3 or CC BY-SA, so **the lists are never committed and never bundled**. The app fetches them on first run and then once a day, with ETag checks. The compiled engine is cached on disk for a fast start. An About page credits the list authors.
