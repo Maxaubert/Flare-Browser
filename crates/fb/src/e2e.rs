@@ -1137,6 +1137,9 @@ pub fn tabs_json(shell: &Shell) -> Value {
                         Some(u32::from_be_bytes(b.get(16..20)?.try_into().ok()?))
                     }));
                 v["opened"] = json!(page.opened);
+                // A new tab: its row says so and may have the browser's own icon.
+                v["new_tab"] = json!(page.new_tab);
+                v["start_icon"] = json!(shell.start_icon(&t.id));
                 v["asleep"] = json!(shell.is_asleep(&t.id));
                 v["sleep"] = json!(shell.sleep_level(&t.id).word());
                 v["keep_awake"] = json!(shell.kept_awake(&t.id));

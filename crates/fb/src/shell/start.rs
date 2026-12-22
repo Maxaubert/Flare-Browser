@@ -5,6 +5,19 @@
 use super::*;
 use crate::start_page::StartPage;
 
+impl PageState {
+    /// The page is about to be at `url`. A new tab the person has clicked in is one no longer once its page changes; until
+    /// then the site itself moved it (a sign-in, a language), and it stays a new tab.
+    pub(super) fn moves_to(&mut self, url: &str) {
+        if !self.untouched
+            && !self.committed.is_empty()
+            && without_fragment(&self.committed) != without_fragment(url)
+        {
+            self.new_tab = false;
+        }
+    }
+}
+
 impl Shell {
     /// The new tab page the shell starts with.
     pub fn with_start_page(mut self, start: StartPage) -> Self {
@@ -37,6 +50,27 @@ impl Shell {
         let id = self.new_tab(custom.as_deref().unwrap_or(START_PAGE), place, front);
         self.opening_start = false;
         id
+    }
+
+    /// The title the row of the web tab `id` has.
+    pub(super) fn web_title(&self, id: &str) -> String {
+        self.pages.get(id).map_or(String::new(), tab_title)
+    }
+
+    /// The browser's own icon the row of the tab `id` has as a new tab; 0 for any other tab, or for the site's icon.
+    pub fn start_icon(&self, id: &str) -> i32 {
+        let blank = |p: &PageState| {
+            p.url.eq_ignore_ascii_case(START_PAGE)
+                && p.title.trim().is_empty()
+                && !self.page_opened.contains(id)
+        };
+        let new = self.app_page_of(id).is_none()
+            && (self.pages.get(id)).is_some_and(|p| p.failed.is_none() && (p.new_tab || blank(p)));
+        if new {
+            self.start_page.icon.number()
+        } else {
+            0
+        }
     }
 
     /// The tab `id` is a new tab at the person's address that nothing was done with yet.

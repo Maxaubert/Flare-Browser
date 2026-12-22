@@ -759,7 +759,7 @@ component SideRow inherits Rectangle {
             y: (parent.height - 16px) / 2;
             icon: root.tab.icon;
             has-icon: root.tab.has-icon;
-            glyph: root.tab.page == 1 ? Glyphs.cog : root.tab.page == 2 ? Glyphs.clock : root.tab.page == 3 ? Glyphs.download : root.tab.page == 4 ? Glyphs.moon : root.tab.page == 5 ? Glyphs.bookmark : "";
+            glyph: Glyphs.page(root.tab.page);
             // No loading or sleep marks on the row (Max, 2026-12-12: "remove the dot and moon that shows in the tab
             // bar to indicate loading or sleeping and other stuff if there's that too"): the icon and title stay as is.
             dim: false;

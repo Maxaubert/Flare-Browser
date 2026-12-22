@@ -151,6 +151,7 @@ fn the_persons_own_address_is_never_made_ahead() {
     s.set_start_page(StartPage {
         custom: true,
         address: "example.com".into(),
+        ..StartPage::default()
     });
     s.tick(quiet());
     assert!(s.spare().is_none());

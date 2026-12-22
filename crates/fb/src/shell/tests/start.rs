@@ -1,7 +1,7 @@
 //! Tests of `shell/start.rs`.
 
 use super::*;
-use crate::start_page::StartPage;
+use crate::start_page::{StartIcon, StartPage};
 use fb_store::Write;
 
 const HOME: &str = "http://127.0.0.1:1/home";
@@ -11,6 +11,7 @@ fn custom() -> (Shell, FakeWeb, Seen) {
     let s = s.with_start_page(StartPage {
         custom: true,
         address: HOME.into(),
+        ..StartPage::default()
     });
     (s, fake, seen)
 }
@@ -159,6 +160,67 @@ fn a_page_that_never_loads_holds_the_old_one_no_longer_than_any() {
     assert!(!visible(&fake, "t1"));
     assert!(visible(&fake, &id));
     assert_eq!(s.view().address, "");
+}
+
+/// The row of the tab in front: its title and the number of the browser's own icon.
+fn front_row(s: &Shell) -> (String, i32) {
+    let v = s.view();
+    let r = v.rows.iter().find(|r| r.active).unwrap();
+    (r.title.clone(), r.start_icon)
+}
+
+fn title(s: &mut Shell, tab: &str, title: &str) {
+    s.on_event(WebEvent::Title {
+        tab: tab.into(),
+        title: title.into(),
+    });
+}
+
+/// Issue 129.
+#[test]
+fn a_new_tab_at_an_address_says_new_tab_until_the_person_goes_somewhere_in_it() {
+    let (mut s, _fake, _seen, id) = open_new();
+    let new = ("New tab".to_string(), StartIcon::Home.number());
+    land(&mut s, &id, HOME);
+    title(&mut s, &id, "My site");
+    assert_eq!(front_row(&s), new);
+    assert_eq!(s.view().window_title, "New tab");
+    // The site moves by itself, then a click with no step: still a new tab.
+    land(&mut s, &id, "http://127.0.0.1:1/home/en");
+    s.touch_front();
+    land(&mut s, &id, "http://127.0.0.1:1/home/en#top");
+    assert_eq!(front_row(&s), new);
+    // A link on it.
+    land(&mut s, &id, "http://127.0.0.1:1/news");
+    title(&mut s, &id, "News");
+    assert_eq!(front_row(&s), ("News".into(), 0));
+    assert_eq!(s.view().window_title, "News");
+    // An address typed in a fresh one, even the same.
+    s.on_key(&ctrl(vk::T), false);
+    let id = s.active().unwrap().to_string();
+    assert_eq!(front_row(&s), new);
+    assert!(s.submit_address(HOME));
+    land(&mut s, &id, HOME);
+    title(&mut s, &id, "My site");
+    assert_eq!(front_row(&s), ("My site".into(), 0));
+}
+
+#[test]
+fn the_chosen_icon_is_on_every_new_tab_and_the_sites_own_is_the_sites() {
+    let (mut s, _fake, _seen, _id) = open_new();
+    let mut start = s.start_page().clone();
+    start.icon = StartIcon::Star;
+    s.set_start_page(start.clone());
+    assert_eq!(front_row(&s).1, StartIcon::Star.number());
+    start.icon = StartIcon::Site;
+    s.set_start_page(start.clone());
+    assert_eq!(front_row(&s), ("New tab".into(), 0));
+    // The default page's too.
+    start.custom = false;
+    start.icon = StartIcon::Globe;
+    s.set_start_page(start);
+    s.new_blank_tab();
+    assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Globe.number()));
 }
 
 /// Closed while it is in its place but has not said it painted there: the page under it was the only thing on the

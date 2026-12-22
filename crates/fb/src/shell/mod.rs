@@ -262,6 +262,8 @@ pub struct PageState {
     pub start_load: bool,
     /// When that first load ended.
     pub start_done: Option<Instant>,
+    /// It still is a new tab to the person: its row says so, whatever the page's own title (issue 129).
+    pub new_tab: bool,
     /// The colour the site gave the tab's row, as the window last worked it out (saved in the tab's session entry).
     pub tint: Option<SavedTint>,
     /// Pop-ups the page opened as tabs.
@@ -500,6 +502,8 @@ pub struct RowView {
     pub can_sleep: bool,
     /// The browser's own page the tab shows (a page tab), for its icon; None for a web tab.
     pub app_page: Option<AppPage>,
+    /// It is a new tab with one of the browser's own icons ([`StartIcon::number`]); 0 for any other tab.
+    pub start_icon: i32,
     /// The page's address and the ads blocked in it, for the row's hover card (pick 9.8A).
     pub url: String,
     pub blocked: u32,
@@ -1270,6 +1274,7 @@ impl Shell {
                 // Not the blank page the start's extensions wait on.
                 untouched: self.opening_start,
                 start_load: self.opening_start,
+                new_tab: self.opening_start,
                 ..PageState::default()
             },
         );
@@ -1338,6 +1343,7 @@ impl Shell {
             untouched: false,
             start_load: false,
             start_done: None,
+            new_tab: false,
             opened: 0,
             committed: String::new(),
             nav: 0,
@@ -1418,7 +1424,7 @@ impl Shell {
                 let app_page = self.app_page_of(&t.id);
                 let title = match app_page {
                     Some(a) => a.title().to_string(),
-                    None => page.map_or(String::new(), tab_title),
+                    None => self.web_title(&t.id),
                 };
                 RowView {
                     id: t.id.clone(),
@@ -1440,6 +1446,7 @@ impl Shell {
                     keep_awake: self.keep_awake.contains(&t.id),
                     can_sleep: self.can_sleep_now(&t.id),
                     app_page,
+                    start_icon: self.start_icon(&t.id),
                     url: page.map_or(String::new(), |p| p.url.clone()),
                     blocked: page.map_or(0, |p| p.blocked),
                     group,
@@ -1461,6 +1468,7 @@ impl Shell {
         let window_title = match (&page.failed, internal) {
             (_, Some(p)) => p.label().to_string(),
             (Some(_), _) if !page.ready => "The page could not be opened".to_string(),
+            _ if page.new_tab => nav::NEW_TAB.to_string(),
             _ if page.title.is_empty() => fb_win::names::PRODUCT_TITLE.to_string(),
             _ => page.title.clone(),
         };

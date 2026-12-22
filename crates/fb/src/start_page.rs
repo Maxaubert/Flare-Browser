@@ -1,7 +1,8 @@
 //! What a new blank tab opens: the blank new tab page, or the person's own address (the settings page's "New tab
 //! page" row). Kept in `settings.json` under its own key, `new_tab_address`:
 //! `{"custom": true, "address": "example.com"}`. The text is kept as typed; it counts only while it reads as a web
-//! address, by the address field's own rule, else new tabs are as by default.
+//! address, by the address field's own rule, else new tabs are as by default. `icon` in the same object is the icon a
+//! new tab's row has, whichever page it opens ([`StartIcon`]).
 
 use std::path::Path;
 
@@ -15,12 +16,66 @@ pub const SETTINGS_KEY: &str = "new_tab_address";
 pub const BAD_ADDRESS: &str =
     "That is not a web address. New tabs open the default page until it is one.";
 
+/// A new tab's icon, until the person goes somewhere in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StartIcon {
+    #[default]
+    Home,
+    Globe,
+    Star,
+    /// The icon of the site at the person's address (the default page has none: the globe).
+    Site,
+}
+
+impl StartIcon {
+    /// In the order of the settings page's choices.
+    const ALL: [(StartIcon, &'static str); 4] = [
+        (StartIcon::Home, "home"),
+        (StartIcon::Globe, "globe"),
+        (StartIcon::Star, "star"),
+        (StartIcon::Site, "site"),
+    ];
+
+    pub fn from_index(i: i32) -> StartIcon {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i))
+            .map_or(StartIcon::Home, |(icon, _)| *icon)
+    }
+
+    pub fn index(self) -> i32 {
+        self as i32
+    }
+
+    fn word(self) -> &'static str {
+        Self::ALL[self as usize].1
+    }
+
+    fn from_word(w: &str) -> StartIcon {
+        Self::ALL
+            .iter()
+            .find(|(_, word)| *word == w)
+            .map_or(StartIcon::Home, |(icon, _)| *icon)
+    }
+
+    /// The number the window draws it by (`Glyphs.page`, after the browser's own pages'); 0: the site's icon.
+    pub fn number(self) -> i32 {
+        match self {
+            StartIcon::Home => 11,
+            StartIcon::Globe => 12,
+            StartIcon::Star => 13,
+            StartIcon::Site => 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StartPage {
     /// "Custom address" is chosen.
     pub custom: bool,
     /// The field's text.
     pub address: String,
+    pub icon: StartIcon,
 }
 
 /// The web address `text` names, as the address field would open it. None for anything it would search for or
@@ -53,11 +108,12 @@ impl StartPage {
         Self {
             custom: v["custom"].as_bool().unwrap_or(false),
             address: v["address"].as_str().unwrap_or_default().to_string(),
+            icon: StartIcon::from_word(v["icon"].as_str().unwrap_or_default()),
         }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({ "custom": self.custom, "address": self.address })
+        json!({ "custom": self.custom, "address": self.address, "icon": self.icon.word() })
     }
 }
 
@@ -107,6 +163,7 @@ mod tests {
         let mut p = StartPage {
             custom: true,
             address: "cat videos".into(),
+            icon: StartIcon::Star,
         };
         assert_eq!((p.url(), p.error()), (None, BAD_ADDRESS));
         p.address.clear();
@@ -116,5 +173,22 @@ mod tests {
         assert_eq!(StartPage::from_json(&p.to_json()), p);
         p.custom = false;
         assert_eq!(p.url(), None);
+    }
+
+    #[test]
+    fn every_icon_is_kept_and_an_unknown_one_is_the_default() {
+        for (i, (icon, _)) in StartIcon::ALL.iter().enumerate() {
+            let i = i32::try_from(i).unwrap();
+            assert_eq!((icon.index(), StartIcon::from_index(i)), (i, *icon));
+            let p = StartPage {
+                icon: *icon,
+                ..StartPage::default()
+            };
+            assert_eq!(StartPage::from_json(&p.to_json()), p);
+        }
+        assert_eq!(StartIcon::from_index(-1), StartIcon::Home);
+        assert_eq!(StartIcon::from_index(9), StartIcon::Home);
+        let old = StartPage::from_json(&json!({"custom": true, "address": "a.b", "icon": 7}));
+        assert_eq!(old.icon, StartIcon::Home);
     }
 }

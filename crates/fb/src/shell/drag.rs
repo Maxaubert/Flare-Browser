@@ -650,7 +650,7 @@ impl Shell {
     fn drag_title(&self, id: &str) -> String {
         match self.app_page_of(id) {
             Some(page) => page.title().to_string(),
-            None => self.pages.get(id).map_or(String::new(), tab_title),
+            None => self.web_title(id),
         }
     }
 

@@ -211,6 +211,13 @@ impl Ctl {
         self.start_save(start);
     }
 
+    /// The new tab icon on the settings page, for every window at once.
+    pub(crate) fn set_start_icon(&mut self, which: i32) {
+        let mut start = self.shell.start_page().clone();
+        start.icon = start_page::StartIcon::from_index(which);
+        self.start_save(start);
+    }
+
     /// The address field on the settings page was typed in. What the field holds now is taken, not the text the
     /// call was made with: calls that find the window busy are queued and may come out of order.
     pub(crate) fn set_start_address(&mut self) {
@@ -533,6 +540,7 @@ impl Ctl {
         app.set_newtab_hidden(i32::try_from(prefs.hidden.len()).unwrap_or(i32::MAX));
         let start = self.shell.start_page();
         app.set_start_custom(start.custom);
+        app.set_start_icon(start.icon.index());
         app.set_start_error(start.error().into());
         // Not under the person's typing: an edit still queued would be typed over.
         if !app.get_start_field_focused() && app.get_start_address().as_str() != start.address {

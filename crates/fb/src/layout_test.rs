@@ -1775,6 +1775,7 @@ fn h5_every_theme_pictures() {
             has_thumb: false,
             tint: slint::Color::from_rgb_u8(r, 90, 140),
             letter: title[..1].into(),
+            page: if title == "Docs" { 11 } else { 0 },
             marked,
         };
         sw.set_items(slint::ModelRc::new(slint::VecModel::from(vec![
