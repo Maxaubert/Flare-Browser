@@ -3,7 +3,7 @@
 //! pure parts are `helper.rs`, `act_web.rs` and `act_job.rs`; the pipe is `fb_win::helper_pipe`.
 //!
 //! A request comes in on a pipe thread. Its token is checked there; the method then runs on the UI thread (through
-//! `with_ctl`), and the pipe thread waits for its answer ([`helper::answer_wait`]). A page's text, a picture of the
+//! `with_app`), and the pipe thread waits for its answer ([`helper::answer_wait`]). A page's text, a picture of the
 //! page and the DevTools Protocol answers of an action come back later, as the engine's answers
 //! (`Shell::take_helper`); they are matched to the waiting request or the running action by id. The actions' clock
 //! is the window's 50 ms tick ([`Ctl::helper_tick`]).
@@ -22,7 +22,7 @@ use crate::act_web::{self, Button, WaitFor};
 use crate::glow;
 use crate::helper;
 use crate::shell::{HELPER_IDS, HelperDone};
-use crate::{Ctl, with_ctl};
+use crate::{Ctl, with_app};
 use fb_web::url::Phase;
 use fb_win::helper_pipe::{Handler, HelperServer};
 use fb_win::names;
@@ -566,7 +566,7 @@ fn serve(line: &str, token: &str) -> String {
     let wait = helper::answer_wait(&method, &params);
     let (tx, rx) = channel::<String>();
     let posted = slint::invoke_from_event_loop(move || {
-        with_ctl(move |c| c.helper_request(&method, &params, tx));
+        with_app(move |c| c.helper_request(&method, &params, tx));
     });
     if posted.is_err() {
         return helper::answer_err("the browser is closing");
@@ -656,6 +656,17 @@ fn op_of(method: &str, p: &Value) -> Result<Op, String> {
 
 impl Ctl {
     /// One helper request on the UI thread; the answer goes to `tx` now or when the engine answers.
+    /// Runs `f` on the window whose terminal the request came from (a closed or unnamed one: the window selected).
+    fn in_sender<T>(&mut self, params: &Value, f: impl FnOnce(&mut Self) -> T) -> T {
+        let back = self.win_id;
+        if let Some(n) = helper::sender_window(params) {
+            self.select(crate::shell::WinId(n));
+        }
+        let r = f(self);
+        self.select(back);
+        r
+    }
+
     pub(crate) fn helper_request(&mut self, method: &str, params: &Value, tx: Sender<String>) {
         let host = &mut self.helper;
         host.served += 1;
@@ -721,7 +732,7 @@ impl Ctl {
                 self.glow_kick();
                 if params["phase"] == "stop" {
                     // The quick message bar's turn ends: its card from Claude's last message when none came.
-                    self.quick_turn_stop(params);
+                    self.in_sender(params, |c| c.quick_turn_stop(params));
                 }
                 helper::answer_ok(json!({ "glow": on }))
             }
@@ -737,7 +748,8 @@ impl Ctl {
                     self.glow_kick();
                 }
                 // Whether the quick message bar sent this prompt: its note then asks for the card.
-                let quick = start && self.quick_turn_start(params["prompt"].as_str());
+                let quick = start
+                    && self.in_sender(params, |c| c.quick_turn_start(params["prompt"].as_str()));
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
@@ -749,16 +761,16 @@ impl Ctl {
                     "quick": quick,
                 }))
             }
-            "card" => match self.helper_card(params) {
+            "card" => match self.in_sender(params, |c| c.helper_card(params)) {
                 Ok(()) => helper::answer_ok(json!({ "shown": true })),
                 Err(e) => helper::answer_err(&e),
             },
-            "question" => match self.helper_question(params) {
+            "question" => match self.in_sender(params, |c| c.helper_question(params)) {
                 Ok(()) => helper::answer_ok(json!({})),
                 Err(e) => helper::answer_err(&e),
             },
             "notice" => {
-                self.helper_notice(params);
+                self.in_sender(params, |c| c.helper_notice(params));
                 helper::answer_ok(json!({}))
             }
             "session" => match self.helper_session(params) {

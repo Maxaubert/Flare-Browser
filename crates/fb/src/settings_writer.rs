@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use crate::{Ctl, with_ctl};
+use crate::{Ctl, with_app};
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -54,11 +54,13 @@ pub fn later(
 ) {
     run(Box::new(move || {
         let Err(e) = save() else {
+            // The other windows hold copies of some settings.
+            let _ = slint::invoke_from_event_loop(|| with_app(Ctl::prefs_changed));
             return;
         };
         log::warn!("{what}: {e}");
         // No event loop (a test, or the window has gone): the log line is all.
-        let _ = slint::invoke_from_event_loop(move || with_ctl(move |c| failed(c, e)));
+        let _ = slint::invoke_from_event_loop(move || with_app(move |c| failed(c, e)));
     }));
 }
 

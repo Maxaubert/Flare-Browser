@@ -76,7 +76,7 @@ Slint cannot draw a menu or a dropdown over the page. Each kind of UI has a fixe
 |---|---|
 | Sidebar, address bar, find bar, downloads bar, terminal dock | They take layout space. The page rectangle shrinks (`SetBounds`). Nothing overlaps. |
 | Settings, History, Downloads (since 2026-12-12) | Tabs of their own with no web view: the Slint page is drawn in the page area while its tab is in front, so nothing covers a page and no still is needed (section 7). |
-| Address suggestions, menus, dialogs over the page | Flare's proven pattern: capture a still image of the page, hide the web view, show the still in Slint, draw the overlay on top. Restore the web view on close. A still later than 250 ms is waited for (the page stays shown) up to 1.5 s, then given up on (PR 23). For that wait an unseen owned window over the page area drops clicks, so none reaches a page the person cannot see is still live. |
+| Address suggestions, dialogs over the page (the tab, bookmark and tool menus are windows of their own: the page stays live, `menu_window.rs`) | Flare's proven pattern: capture a still image of the page, hide the web view, show the still in Slint, draw the overlay on top. Restore the web view on close. A still later than 250 ms is waited for (the page stays shown) up to 1.5 s, then given up on (PR 23). For that wait an unseen owned window over the page area drops clicks, so none reaches a page the person cannot see is still live. |
 | The glow while Claude works, Claude's pointer (PR 25) | Layered windows of their own over the page area's four edges (only as deep as the glow reaches) and a small one for the pointer, owned by the main window, click-through, never activated: nothing goes into the page. Shown only while the front page is live (not under a still, not a page tab such as Settings, not under an extension's toolbar popup). |
 | Tooltips | A small layered window of their own, owned by the main window, above the page's view: no clicks, no keys, never the focus, drawn at the window's scale (PR 23). The page is never hidden or stilled for a tooltip. None shows while another app is in front; a long text is cut at 280 characters and 6 lines. |
 | Extension popups, permission prompts with web content | A second small WebView2 view. It is also a child window, placed above the page in z-order. |
@@ -250,17 +250,27 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   The "new tab" row sits right under the last tab and scrolls with the list (Max, 2026-12-11); the bookmarks stay at
   the sidebar's foot. A tab opened in front at the list's end scrolls the list to its end, so the new tab and the row
   stay in view.
+- New tab page (Max, 2026-12-20): settings, New tab, "Default" or "Custom address" (http and https, the address
+  bar's own reading; `new_tab_address` in `settings.json`; an empty or unreadable one is the default). With an
+  address, every new blank tab (Ctrl+T, the sidebar row, menus, the last tab closed, a start with nothing to restore)
+  loads it. Until the page is clicked, Escape is pressed or the tab is sent somewhere, the address field stays empty
+  and keeps the keys (the page's autofocus does not take them), that load is no history visit and Ctrl+Shift+T does
+  not reopen it. Restored tabs, links and duplicates are ordinary tabs.
+- A new tab's row (issue 129, 2026-12-22): it says "New tab" whatever the site's own title, in the list, the switcher and
+  the window's title, until the person goes somewhere in it (a link, an address). A move the site makes by itself before
+  the first click keeps it. Its icon is chosen in settings, New tab, "New tab icon": Home (default), Globe, Star, or
+  the site's own (custom address only); it counts for the default page too. After a restart the tab is an ordinary one.
 - The address bar shows the URL, accepts a URL or a search, and shows suggestions from history and bookmarks.
   The centered bar (Ctrl+L) opens with a list: the recent pages, newest first (one row per page, not the page in
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for
   bookmarks when there are some. An emptied field shows that list again; typed text lists matching open tabs, then
   matching history and bookmarks (Max, 2026-12-11: "I just see an empty search bar when I open it").
-- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J.
+- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Shift+O.
 - The browser's own pages open as tabs (Max, 2026-12-12: "also settings and other different things should open as
-  tabs when you click them"). Settings (the cog, Ctrl+,), History (Ctrl+H) and Downloads (its button, Ctrl+J) each get
+  tabs when you click them"). Settings (the cog, Ctrl+,), History (Ctrl+H), Bookmarks (the dock, Ctrl+Shift+O; 2026-12-18, a page of its own, no longer at the top of History) and Downloads (its button, Ctrl+J) each get
   one tab, right after the tab in front; opening the page again switches to its tab. Extensions and Ad blocking are
   sections of the settings page, so their ways in (the shield's deep link, the extensions command) open the settings
-  tab at that section. The row has the page's glyph (cog, clock, download arrow) and title. The page is a Slint view
+  tab at that section. The row has the page's glyph (cog, clock, ribbon, download arrow) and title. The page is a Slint view
   drawn in the page area while its tab is in front (no web view, no still), and keeps its state (section, search
   text, scroll) while the person is on another tab. The address field shows the page's name ("Settings"); Back,
   Forward and Reload are off. An address entered there (or a bookmark, a history row, Claude's `navigate`) turns the
@@ -272,9 +282,62 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   they are not kept for Ctrl+Shift+T. The ad blocking section is about the web tab used last; its site switch reloads
   that tab behind. An extension's toolbar popup does not open while a page tab is in front. Menus, popovers,
   dialogs, the find bar, the centered bar (Ctrl+L) and the quick message bar (Ctrl+Space) stay overlays.
+- Right-click menus (2026-12-20): every row has a line icon. The tab menu also has Duplicate tab, Copy link and
+  Mute or Unmute tab (web tabs only; mute lasts for the run, through sleep and a move to another window). A new tab
+  page tile's menu has Open in new tab (behind), Open in new window, Copy link, Rename (kept in `settings.json`) and
+  Remove. Sites' icons are kept in `site-icons.bin` for the next run; after a delete from the history the icons of
+  the sites it no longer holds go, bar bookmarked, pinned and added ones.
+- Split view (step 1, 2026-12-18): the tab menu's "Split with current tab" puts that tab right of the focused pane
+  (up to 4 panes, none under 200 x 150 logical px; else the row is not offered; pinned tabs are never in a split),
+  "Remove from split" and "Separate all" undo it. 8 px between panes, a 2 px accent ring around the focused one
+  (darker accent ink on a light ground), and in the sidebar one shared ground with a thin bar at its left. The focused
+  pane is the front tab for everything (address bar, find, permissions, the helper, extensions). Visible panes never
+  sleep and are stilled and hidden together. History, Downloads and Settings tabs may be panes; an address typed there
+  gives the pane to the web tab. A page in full screen (from a pane too) gets the whole monitor: see below. A window too small for every pane shows the
+  focused one alone and keeps the split. Splits are saved and restored. Drag a gap to resize, double click
+  it for equal sizes.
+- Drag to split (step 2): a tab dragged along the sidebar only reorders. Over the page area the tab that was in front
+  (the one used before it, when the front tab itself is dragged) shows with a preview of the new pane: the nearest of
+  the four sides of the pane under the pointer, or in a split's outer 8 % (at least 24 px) an edge of the whole layout;
+  past the limits "Replace". A release splits there. A pill with the icon and title follows the pointer. A release over
+  the top row, find bar or docked terminal, Escape or a right click changes nothing (outside the window: below). A pinned tab
+  stays pinned and a copy goes in; with one tab only, a new tab takes the other side.
+- Full screen (issue 132): a page that asks for it (a video's button) has the whole monitor: the window goes full
+  screen and only the page shows. The monitor fades to black for the change and back, as in Chrome (150 ms to black, 80 ms when leaving, 280 ms back; not with
+  Windows' animations off). A banner near the top says "<site> – To exit full screen, press Esc" with Chrome's times
+  (350 ms in, 3.8 s there, 700 ms out). It also ends with another tab in front, a permission question, a bar or page
+  opened by its key, or a closed or failed page. The link popup's page can do the same; Escape then ends the full screen
+  first, the popup next. F11 for the whole browser is not built.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
-- Permissions (camera, location, notifications) follow `walls.rs`: deny by default, ask in the UI.
+- Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.
+
+Windows (tab drag step 4):
+- A tab let go outside the window, or "Move to new window" in the tab menu, gets a window of its own. Outside the
+  window the drag's chip is a small window picture. The only tab of a window takes its window along (a drag moves it).
+  The page moves as it is (`put_ParentWindow`), it is not loaded again. No window is destroyed before its views left
+  or closed.
+- Each window has its own tabs, sidebar, address bar, terminal, menus and popups. Settings, pins, the foot dock, the
+  theme, history, bookmarks, downloads, extensions and ad blocking are the app's and show in every window.
+- A window's close, or closing its last tab, closes that window only; its tabs join the closed tabs. The last
+  window's close quits. Closes asked for within 150 ms that cover every window are a quit, so all are kept.
+- A second launch opens its address in the window used last.
+- `session.json` version 2 keeps every window (`windows`, each with its tabs and place; the top level repeats the
+  window used last for an older build). A file of another version is copied to `session.json.v<N>` before the first
+  write; if the copy cannot be made, nothing is written. Nothing is saved while the windows of a restore are still
+  being made. A saved window that is not back yet (or that could not be made) stays in every save.
+
+Between windows (tab drag step 5):
+- Outside its window, a dragged tab over another Flare window acts as over its own: on the sidebar the rows make a gap
+  and the release moves it there (pinned in the pinned block, never between a split's rows); on the page the preview
+  shows and the release splits there (a pinned tab leaves a copy in the split and stays). Over its top row, find bar or
+  terminal nothing happens. Another program's window in between counts as outside. The window a move leaves empty
+  closes. The page is not loaded again.
+- The preview fades out over the new pane (100 ms, not with Windows' animations off), and a split's group ground in the
+  sidebar fades in.
+- The only tab of a maximised window dropped on another screen is maximised there.
+- The downloads toast shows in the window the download started in; the extensions' dialog and added bubble stay in the
+  window the install was asked in.
 
 ## 8. Downloads and find
 
@@ -283,7 +346,7 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
 
 ## 9. Ad and tracker blocking
 
-- Engine: **adblock-rust** (crate `adblock` 0.13.6, by Brave). Licence MPL-2.0, checked in its LICENSE and Cargo.toml. We use it unmodified, so the app can stay proprietary. We ship the MPL notice.
+- Engine: **adblock-rust** (crate `adblock` 0.13.7, by Brave). Licence MPL-2.0, checked in its LICENSE and Cargo.toml. We use it unmodified, so the app can stay proprietary. We ship the MPL notice.
 - Network blocking: a `WebResourceRequested` filter on `*`. For each request the app asks the engine with the request URL, the tab's page URL and the resource type. A match gets an empty error response.
 - Cosmetic blocking: per page, the app asks the engine for hide rules and scriptlets and injects them with `AddScriptToExecuteOnDocumentCreated`.
 - Lists: EasyList, EasyPrivacy and the uBlock filter lists. Their licences are GPLv3 or CC BY-SA, so **the lists are never committed and never bundled**. The app fetches them on first run and then once a day, with ETag checks. The compiled engine is cached on disk for a fast start. An About page credits the list authors.

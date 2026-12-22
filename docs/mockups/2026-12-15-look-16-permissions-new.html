@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flare Browser look, page 16: new permission prompts</title>
+<style>
+:root{color-scheme:dark;--bg:#0e0e10;--tx:#e8e6e1;--mu:#a8a59c;--card:#151517;--ln:#26262b;--a:#fe8f34;
+--g:#171717;--s:#131313;--m:#1f1f1e;--t:#dedacf;--t2:#c2bfb5;--d:#929089;--hv:#ffffff0f;--hv2:#ffffff1c;--dv:#ffffff12;--fd:#ffffff0a;--fr:#ffffff1f;--pgc:#242423;--ok:#3ecf8e;--no:#ff6b6b}
+body.light{color-scheme:light;--bg:#ecebe7;--tx:#1d1c1a;--mu:#5f5d57;--card:#fbfaf7;--ln:#dcdad3;--g:#f4f3ef;--s:#e8e6e0;--m:#ffffff;--t:#24231f;--t2:#3d3b36;--d:#6f6c65;--hv:#0000000d;--hv2:#00000017;--dv:#00000014;--fd:#0000000a;--fr:#00000024;--pgc:#ffffff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.45 "Segoe UI",system-ui,sans-serif}
+.hd{max-width:1240px;margin:0 auto;padding:24px 20px 10px}
+.hd h1{font:650 23px/1.2 "Segoe UI",system-ui;margin:0 0 4px}.hd h1 span{color:var(--mu);font-weight:400}
+.hd p{margin:2px 0;color:var(--mu)}
+.bar{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--bg) 92%,transparent);border-bottom:1px solid var(--ln)}
+.bar div{max-width:1240px;margin:0 auto;padding:7px 20px;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12px;color:var(--mu)}
+.seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--hv);gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:none;color:var(--mu);font:inherit;font-size:12px;padding:3px 10px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--card);color:var(--tx);box-shadow:0 1px 2px #0004}
+.bdg{display:inline-flex;font:700 10px/1 "Segoe UI";letter-spacing:.05em;padding:3px 6px;border-radius:4px;color:#0e0e10;white-space:nowrap}
+.bdg.REAL{background:#3ecf8e}.bdg.RUST{background:#f6a25b}.bdg.MICA{background:#6aa8ff}.bdg.STILL{background:#b48cff}.bdg.STRETCH{background:#ff6b6b}.bdg.ok{background:#f2c94c}
+main{max-width:1240px;margin:0 auto;padding:14px 20px 80px;display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}
+.v{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.vh{display:flex;align-items:baseline;gap:8px}.num{font:700 15px/1 "Segoe UI";color:var(--a)}.nm{font-weight:600}
+.meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.fl{font-size:11.5px;color:var(--mu);font-style:italic;margin:0}
+.sc{position:relative;height:268px;border-radius:9px;background:var(--bg);overflow:hidden;padding:10px}
+.btn{border:1px solid var(--ln);background:var(--hv);color:var(--tx);font:inherit;font-size:12px;padding:3px 10px;border-radius:7px;cursor:pointer}
+.btn:hover{border-color:var(--a)}
+button:focus-visible{outline:2px solid var(--a);outline-offset:2px}
+.vf{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.st{font-size:12px;color:var(--mu);flex:1 1 200px}
+.st b{color:var(--tx)}
+.hon{margin:0;font-size:12px;color:var(--mu)}
+/* mini window */
+.w{position:relative;width:100%;height:100%;display:flex;background:var(--g);color:var(--t);border-radius:8px;overflow:hidden;box-shadow:0 0 0 1px var(--fr),0 14px 34px #0008;font-size:10px;line-height:1.2;user-select:none}
+.sb{width:88px;flex:none;background:var(--s);padding:30px 5px 5px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.tab{display:flex;align-items:center;gap:5px;height:19px;padding:0 5px;border-radius:5px;color:var(--t2);flex:none;position:relative}
+.tab.on{background:var(--hv2);color:var(--t)}
+.tab b{width:9px;height:9px;border-radius:3px;flex:none;background:var(--c)}
+.tab span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+.mn{display:flex;flex-direction:column;min-width:0;flex:1;position:relative}
+.tr{height:30px;flex:none;display:flex;align-items:center;gap:1px;padding-left:4px}
+.ib{width:19px;height:19px;flex:none;display:grid;place-items:center;border-radius:4px;color:var(--d)}
+.ad{flex:0 1 52%;margin:0 auto;height:20px;border-radius:999px;background:var(--fd);display:flex;align-items:center;gap:4px;padding:0 8px;color:var(--t2);justify-content:center;position:relative;min-width:0}
+.ad span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wc{display:flex;align-self:stretch;flex:none}
+.wc b{display:grid;place-items:center;width:24px;color:var(--t2)}.wc b .ic{width:9px;height:9px;stroke-width:1.2}
+.pg{flex:1;margin:0 5px 5px 0;border-radius:8px;background:var(--pgc);padding:10px;display:flex;flex-direction:column;gap:5px;min-height:0;overflow:hidden;position:relative}
+.pg>i{display:block;height:4px;border-radius:2px;background:var(--t);opacity:.13;width:80%;flex:none}.pg>i.h{height:8px;width:44%;opacity:.28}
+.pg .vid{height:50px;border-radius:5px;background:linear-gradient(120deg,#fe8f3433,#6aa8ff33);flex:none;display:grid;place-items:center;color:var(--d)}
+.ic{width:11px;height:11px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ic.lg{width:30px;height:30px;stroke-width:1.3}.ic.md{width:15px;height:15px}.ic.sm{width:9px;height:9px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--u,#ff5a4f);flex:none}
+.dot.p{animation:pl 1.4s steps(4) infinite}
+@keyframes pl{50%{opacity:.35}}
+/* shared prompt bits */
+.q{font-size:10px;color:var(--t)}.q small{display:block;color:var(--d);font-size:9px}
+.cb{display:flex;gap:3px;flex-wrap:wrap}
+.cb button{border:0;font:inherit;font-size:9.5px;padding:3px 7px;border-radius:5px;background:var(--hv2);color:var(--t);cursor:pointer}
+.cb button:hover{background:var(--a);color:#111}.cb button.bl:hover{background:var(--no)}
+.cb.col{flex-direction:column}.cb.col button{text-align:left}
+.pop{animation:pop .2s ease-out both}
+@keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.frz{position:absolute;inset:0;background:#0000009e;display:grid;place-items:center;animation:fd .12s linear both;z-index:4}
+body.light .frz{background:#0000006a}
+.frz em{position:absolute;left:5px;bottom:4px;font-style:normal;font-size:8.5px;color:#fffa}
+@keyframes fd{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}}
+/* A drawer */
+.dr{width:0;flex:none;background:var(--s);overflow:hidden;box-shadow:inset 1px 0 0 var(--dv)}
+.dr.open{animation:dr .2s cubic-bezier(0,0,0,1) both;width:112px}
+@keyframes dr{from{width:0}}
+.dr>div{width:112px;padding:34px 7px 7px;display:flex;flex-direction:column;gap:7px}
+.chip{display:flex;align-items:center;gap:5px;padding:4px 6px;border-radius:6px;background:var(--hv2);color:var(--t);margin-top:auto}
+.chip button{margin-left:auto;border:0;background:var(--hv2);color:var(--t);border-radius:4px;font:inherit;font-size:9px;padding:1px 5px}
+/* B grown pill */
+.ad.grow{flex:0 1 86%;height:46px;border-radius:14px;flex-direction:column;align-items:stretch;justify-content:center;gap:4px;padding:5px 9px;background:var(--m);box-shadow:0 0 0 1px var(--a);animation:gw .15s cubic-bezier(0,0,0,1) both;z-index:3}
+@keyframes gw{from{flex-basis:52%;height:20px}}
+.ad.grow .row{display:flex;align-items:center;gap:5px}
+.tr.tall{height:56px}
+/* D toasts */
+.ts{position:absolute;right:7px;bottom:7px;width:158px;display:flex;flex-direction:column;gap:4px;z-index:5}
+.t1{background:var(--m);border-radius:8px;padding:6px 7px;box-shadow:0 0 0 1px var(--fr),0 6px 16px #0007;display:flex;flex-direction:column;gap:5px;animation:tsl .2s cubic-bezier(0,0,0,1) both}
+.t1.q2{opacity:.55;transform:scale(1);padding:4px 7px;font-size:9px}
+@keyframes tsl{from{transform:translateX(30px);opacity:0}}
+.t1 .r{display:flex;gap:5px;align-items:center}
+/* E chips */
+.ch{display:flex;align-items:center;justify-content:center;width:16px;height:14px;border-radius:999px;background:var(--hv2);position:relative;flex:none}
+.ch.ask{box-shadow:0 0 0 1.5px var(--a)}
+.ch.ask .ic{color:var(--a)}
+.ch .dot{position:absolute;right:-1px;top:-1px;width:5px;height:5px}
+.ad.e{justify-content:flex-start;gap:5px;padding:0 5px}.ad.e span{flex:1;text-align:center}
+.menu{position:absolute;left:8px;top:30px;width:150px;background:var(--m);border-radius:8px;padding:7px;box-shadow:0 0 0 1px var(--fr),0 8px 20px #0008;z-index:5;display:flex;flex-direction:column;gap:5px;animation:pop .12s both}
+/* F orb */
+.card{position:absolute;right:8px;top:8px;width:150px;background:var(--m);border-radius:10px;padding:8px;box-shadow:0 0 0 1px var(--fr),0 8px 20px #0008;display:flex;flex-direction:column;gap:6px;z-index:5;animation:pop .2s both}
+.fav{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#6aa8ff,#b48cff);display:grid;place-items:center;font:700 13px "Segoe UI";color:#111;flex:none}
+.orb{position:absolute;right:8px;top:8px;height:22px;border-radius:999px;background:var(--m);box-shadow:0 0 0 1px var(--fr);display:flex;align-items:center;gap:4px;padding:0 7px;z-index:5;animation:pop .15s both}
+.mt{display:flex;gap:1.5px;align-items:center;height:10px}.mt i{width:2px;background:var(--u,#ff5a4f);border-radius:1px;height:3px;animation:mt .6s steps(3) infinite}
+.mt i:nth-child(2){animation-delay:.2s}.mt i:nth-child(3){animation-delay:.4s}.mt i:nth-child(4){animation-delay:.1s}
+@keyframes mt{50%{height:9px}}
+/* G tab question */
+.tab.q3{height:auto;flex-direction:column;align-items:stretch;gap:4px;padding:4px 5px 5px;background:var(--hv2);animation:pop .15s both}
+.tab.q3 .l1{display:flex;align-items:center;gap:5px}
+.tab .tg{font-size:8px;padding:1px 3px;border-radius:3px;background:var(--u,#ff5a4f);color:#111;font-weight:700}
+.tab .ring{width:9px;height:9px;border-radius:3px;border:1.5px solid var(--u,#ff5a4f);flex:none;animation:pl 1.4s steps(4) infinite}
+/* H strip */
+.sp{height:22px;margin:0 5px 4px 0;border-radius:6px;background:var(--m);box-shadow:inset 0 0 0 1px var(--fr);display:flex;align-items:center;gap:6px;padding:0 8px;position:relative;overflow:hidden;animation:pop .15s both;flex:none}
+.sp kbd{font:600 9px "Segoe UI";background:var(--hv2);border-radius:3px;padding:1px 4px;box-shadow:inset 0 -1px 0 var(--fr);margin-right:2px}
+.sp u{position:absolute;left:0;bottom:0;height:2px;background:var(--a);width:100%;animation:cd 8s linear both}
+@keyframes cd{to{width:0}}
+.live{height:2px;flex:none;margin:0 5px 3px 0;border-radius:2px;background:var(--u,#ff5a4f);animation:pop .15s both}
+</style>
+</head>
+<body>
+<div class="hd">
+<h1>Flare look, page 16 <span>New ways to ask for camera, mic, location and more</span></h1>
+<p>Eight new ideas. Each one shows the ask, the three choices, the result, and how you see that a site uses the camera or mic now.</p>
+<p>The old ideas (bubble, row above page, sidebar card, red dot, ring) are not repeated. Locked choices stay: buttons 15.1A, inset page card 15.5E, centered address pill 15.6A, tab rows 9.1E.</p>
+<p>Flare cannot do live blur over a live page, shadows, scale or shaders. A prompt that sits over the page needs a frozen picture of the page (STILL). A prompt that moves the layout is REAL.</p>
+</div>
+<div class="bar"><div>
+<span>Permission:</span><span class="seg" id="sp"></span>
+<span>Colours:</span><span class="seg" id="sc"><button data-m="dark" class="on">Dark</button><button data-m="light">Light</button><button data-m="sys">System</button></span>
+<span><span class="bdg REAL">REAL</span> Slint draws it today</span><span><span class="bdg RUST">RUST</span> stepped drawing</span><span><span class="bdg STILL">STILL</span> frozen page picture</span>
+</div></div>
+<main id="main"></main>
+<script>
+var I={
+cam:'<path d="M3 7h11a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3z"/><path d="M15 10l6-3v10l-6-3"/>',
+mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+pin:'<path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+bell:'<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4"/>',
+clip:'<rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5V3h6v2"/>',
+lock:'<rect x="6" y="11" width="12" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/>',
+back:'<path d="M15 5l-7 7 7 7"/>',fwd:'<path d="M9 5l7 7-7 7"/>',rel:'<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/>',
+min:'<path d="M5 12h14"/>',max:'<rect x="6" y="6" width="12" height="12" rx="1"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>'};
+function ic(n,c){return '<svg class="ic '+(c||'')+'" viewBox="0 0 24 24">'+I[n]+'</svg>';}
+var P={camera:{n:'Camera',v:'use your camera',i:'cam',live:1,u:'#ff5a4f'},
+microphone:{n:'Microphone',v:'use your microphone',i:'mic',live:1,u:'#ff5a4f'},
+location:{n:'Location',v:'know where you are',i:'pin',live:1,u:'#6aa8ff'},
+notifications:{n:'Notifications',v:'send you notifications',i:'bell',live:0,u:'#f2c94c'},
+clipboard:{n:'Clipboard',v:'read text you copied',i:'clip',live:0,u:'#f2c94c'}};
+var perm='camera',SITE='meet.example';
+function btns(){return '<button data-c="once">Allow once</button><button data-c="always">Allow always</button><button data-c="block" class="bl">Block</button>';}
+function win(p){
+ var tabs='<div class="tab" style="--c:#6aa8ff"><b></b><span>Inbox</span></div>'+
+ (p.tabq||'<div class="tab on" style="--c:#b48cff;--u:'+P[perm].u+'">'+(p.ring?'<i class="ring"></i>':'<b></b>')+'<span>'+SITE+'</span>'+(p.tabx||'')+'</div>')+
+ '<div class="tab" style="--c:#3ecf8e"><b></b><span>Docs</span></div>';
+ return '<div class="w" style="--u:'+P[perm].u+'"><div class="sb">'+tabs+(p.side||'')+'</div>'+(p.drawer||'')+
+ '<div class="mn"><div class="tr'+(p.tall?' tall':'')+'"><span class="ib">'+ic('back')+'</span><span class="ib">'+ic('fwd')+'</span><span class="ib">'+ic('rel')+'</span>'+
+ '<div class="ad'+(p.pcls?' '+p.pcls:'')+'">'+(p.addr||ic('lock','sm')+'<span>'+SITE+'</span>')+'</div>'+
+ '<div class="wc"><b>'+ic('min')+'</b><b>'+ic('max')+'</b><b>'+ic('x')+'</b></div></div>'+(p.above||'')+
+ '<div class="pg"><i class="h"></i><div class="vid">'+ic('cam','md')+'</div><i></i><i style="width:62%"></i><i style="width:70%"></i>'+(p.over||'')+'</div></div></div>';
+}
+function use(s){return s.ph==2&&s.ch!='block'&&P[perm].live;}
+function blocked(s){return s.ph==2&&s.ch=='block';}
+var V=[
+{id:'A',name:'Drawer from the sidebar edge',feels:'feels like a side panel in a code editor that pushes your work over',b:['REAL','ok'],mo:'drawer slides 200 ms',
+ note:function(s){return use(s)?'In use: a chip at the sidebar foot says "'+P[perm].n+' on" with a Stop button. It stays while the site uses it.':'After: the drawer closes. '+(blocked(s)?'A grey chip says "'+P[perm].n+' blocked".':'A quiet chip says "'+P[perm].n+' allowed".');},
+ r:function(s){var d='';if(s.ph==1)d='<div class="dr open"><div><div class="fav" style="width:20px;height:20px;font-size:10px">M</div><div class="q">'+SITE+' wants to '+P[perm].v+'.<small>Pick one.</small></div><div class="cb col">'+btns()+'</div></div></div>';
+  var side='';if(s.ph==2)side='<div class="chip pop" style="--u:'+P[perm].u+'">'+(blocked(s)?ic('x','sm'):'<i class="dot'+(P[perm].live?' p':'')+'"></i>')+'<span>'+P[perm].n+(blocked(s)?' blocked':P[perm].live?' on':' allowed')+'</span>'+(use(s)?'<button>Stop</button>':'')+'</div>';
+  return win({drawer:d||'<div class="dr"></div>',side:side});}},
+{id:'B',name:'The address pill grows into the question',feels:'feels like a Dynamic Island that opens under your thumb',b:['REAL'],mo:'pill grows 150 ms',
+ note:function(s){return use(s)?'In use: a '+P[perm].n.toLowerCase()+' glyph with a pulsing dot sits inside the pill, left of the site name. Click it to stop.':'After: the pill shrinks back. '+(blocked(s)?'A crossed glyph stays in the pill.':'A calm glyph stays in the pill.');},
+ r:function(s){if(s.ph==1)return win({tall:1,pcls:'grow',addr:'<div class="row">'+ic(P[perm].i,'md')+'<span class="q">'+SITE+' wants to '+P[perm].v+'</span></div><div class="cb">'+btns()+'</div>'});
+  var g=s.ph==2?'<span class="ch" style="--u:'+P[perm].u+'">'+ic(blocked(s)?'x':P[perm].i,'sm')+(use(s)?'<i class="dot p"></i>':'')+'</span>':'';
+  return win({pcls:'e',addr:g+ic('lock','sm')+'<span>'+SITE+'</span>'});}},
+{id:'C',name:'Big sheet over a frozen page',feels:'feels like a phone permission screen, one thing at a time',b:['STILL'],mo:'sheet fades 120 ms',
+ note:function(s){return use(s)?'In use: the tab gets a pulsing ring and a "'+P[perm].n.slice(0,3).toUpperCase()+'" tag, and the pill gets a coloured glyph.':'After: the sheet closes and the page is live again. '+(blocked(s)?'The pill shows a crossed glyph.':'The tab shows nothing extra.');},
+ r:function(s){var o='';if(s.ph==1)o='<div class="frz"><div style="background:var(--m);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;align-items:center;gap:6px;width:170px;box-shadow:0 0 0 1px var(--fr)">'+ic(P[perm].i,'lg')+'<div class="q" style="text-align:center">'+SITE+'<small>wants to '+P[perm].v+'</small></div><div class="cb col" style="width:100%">'+btns()+'</div></div><em>frozen picture of the page</em></div>';
+  var tx=use(s)?'<span class="tg">'+P[perm].n.slice(0,3).toUpperCase()+'</span>':'';
+  var g=s.ph==2?'<span class="ch" style="--u:'+P[perm].u+'">'+ic(blocked(s)?'x':P[perm].i,'sm')+'</span>':'';
+  return win({over:o,ring:use(s),tabx:tx,pcls:'e',addr:g+ic('lock','sm')+'<span>'+SITE+'</span>'});}},
+{id:'D',name:'Toast stack in the page corner',feels:'feels like a chat app, with a second ask waiting behind',b:['STILL','ok'],mo:'toast slides 200 ms',
+ note:function(s){return use(s)?'In use: the toast stays as a small "'+P[perm].n+' is on" card with a Stop button.':'After: '+(blocked(s)?'a short toast says "Blocked. Undo" and goes away.':'the toast fades after 2 s.');},
+ r:function(s){var o='';if(s.ph==1)o='<div class="ts"><div class="t1"><div class="r">'+ic(P[perm].i,'md')+'<span class="q">'+SITE+'<small>wants to '+P[perm].v+'</small></span></div><div class="cb">'+btns()+'</div></div><div class="t1 q2">1 more ask is waiting</div></div>';
+  if(s.ph==2)o='<div class="ts"><div class="t1"><div class="r">'+(blocked(s)?ic('x','md'):'<i class="dot'+(P[perm].live?' p':'')+'"></i>')+'<span class="q">'+(blocked(s)?'Blocked. ':P[perm].live?P[perm].n+' is on':'Allowed')+'</span>'+(blocked(s)?'<span class="cb"><button>Undo</button></span>':use(s)?'<span class="cb"><button>Stop</button></span>':'')+'</div></div></div>';
+  return win({over:o});}},
+{id:'E',name:'Icon chips inside the address pill',feels:'feels like the lock and shield icons you already tap',b:['STILL'],mo:'menu fades 120 ms',
+ note:function(s){return use(s)?'In use: the chip turns solid with a pulsing dot. Tap it to see "Stop" and "Block".':'After: the chip goes quiet. '+(blocked(s)?'It shows a cross.':'It stays as a plain glyph.');},
+ r:function(s){var chips='';if(s.ph==1)chips='<span class="ch ask">'+ic(P[perm].i,'sm')+'</span>';if(s.ph==2)chips='<span class="ch" style="--u:'+P[perm].u+'">'+ic(blocked(s)?'x':P[perm].i,'sm')+(use(s)?'<i class="dot p"></i>':'')+'</span>';
+  var m='';if(s.ph==1)m='<div class="menu"><div class="q">'+SITE+' wants to '+P[perm].v+'<small>Tap a chip any time to change it.</small></div><div class="cb">'+btns()+'</div></div>';
+  return win({pcls:'e',addr:chips+ic('lock','sm')+'<span>'+SITE+'</span>',over:m});}},
+{id:'F',name:'Pinned card with the site face, then a tiny orb',feels:'feels like a call app: a card first, then a small live badge',b:['STILL','RUST','ok'],mo:'card 200 ms, meter loops',
+ note:function(s){return use(s)?'In use: the card shrinks to an orb in the corner with a stepped level meter. Click the orb to stop.':'After: the card goes away. '+(blocked(s)?'An orb shows a cross for 3 s.':'No orb, because it has no live use.');},
+ r:function(s){var o='';if(s.ph==1)o='<div class="card"><div style="display:flex;gap:7px;align-items:center"><div class="fav">M</div><div class="q">'+SITE+'<small>wants to '+P[perm].v+'</small></div></div><div class="cb">'+btns()+'</div></div>';
+  if(s.ph==2&&(use(s)||blocked(s)))o='<div class="orb">'+(blocked(s)?ic('x','sm'):ic(P[perm].i,'sm')+'<span class="mt"><i></i><i></i><i></i><i></i></span>')+'</div>';
+  return win({over:o});}},
+{id:'G',name:'The question lives inside the tab row',feels:'feels like a note stuck on the tab that asked',b:['REAL'],mo:'row grows 150 ms',
+ note:function(s){return use(s)?'In use: the tab icon becomes a pulsing ring and a "'+P[perm].n.slice(0,3).toUpperCase()+'" tag shows. This also works for tabs in the background.':'After: the row shrinks back. '+(blocked(s)?'No tag. The site cannot ask again for now.':'No tag.');},
+ r:function(s){var q='';if(s.ph==1)q='<div class="tab q3 on" style="--c:#b48cff"><div class="l1"><b></b><span>'+SITE+'</span></div><div class="q" style="font-size:9px">Use '+P[perm].n.toLowerCase()+'?</div><div class="cb col">'+btns()+'</div></div>';
+  return win({tabq:q,ring:use(s),tabx:use(s)?'<span class="tg">'+P[perm].n.slice(0,3).toUpperCase()+'</span>':''});}},
+{id:'H',name:'Key strip: press Y, A or N',feels:'feels like a vim prompt, fast with no mouse',b:['REAL','ok'],mo:'8 s timer bar',
+ note:function(s){return use(s)?'In use: a thin 2 px coloured line sits on top of the page card. The tab has a ring.':'After: the strip folds away. No answer in 8 s means "ask me later", not Block.'+(blocked(s)?' The site stays blocked.':'');},
+ r:function(s){var a=s.ph==1?'<div class="sp"><span class="q">'+SITE+' wants '+P[perm].n.toLowerCase()+'</span><span style="margin-left:auto"><kbd>Y</kbd>once <kbd>A</kbd>always <kbd>N</kbd>block</span><u></u></div>':(use(s)?'<div class="live"></div>':'');
+  return win({above:a,ring:use(s)});}}
+];
+var st={};
+function key(v){return v.id}
+function build(){
+ var m=document.getElementById('main');m.innerHTML='';
+ V.forEach(function(v){
+  st[v.id]={ph:0,ch:null};
+  var d=document.createElement('div');d.className='v';d.id='v'+v.id;
+  d.innerHTML='<div class="vh"><span class="num">16'+v.id+'</span><span class="nm">'+v.name+'</span></div><div class="meta">'+v.b.map(function(b){return '<span class="bdg '+(b=='ok'?'ok':b)+'">'+(b=='ok'?'NEEDS OK &gt;150 ms':b)+'</span>';}).join('')+'<span style="font-size:11px;color:var(--mu)">'+v.mo+'</span></div><p class="fl">'+v.feels+'</p><div class="sc" tabindex="0"></div><div class="vf"><button class="btn" data-r="1">Replay</button><span class="st"></span></div>';
+  m.appendChild(d);
+  d.addEventListener('click',function(e){var c=e.target.closest('[data-c]');if(c&&st[v.id].ph==1){st[v.id]={ph:2,ch:c.getAttribute('data-c')};draw(v);}
+   if(e.target.closest('[data-r]'))replay(v);});
+  d.querySelector('.sc').addEventListener('keydown',function(e){if(v.id!='H'||st.H.ph!=1)return;var k=e.key.toLowerCase(),c={y:'once',a:'always',n:'block'}[k];if(c){st.H={ph:2,ch:c};draw(v);}});
+  replay(v);
+ });
+}
+var tm={};
+function replay(v){clearTimeout(tm[v.id]);st[v.id]={ph:0,ch:null};draw(v);tm[v.id]=setTimeout(function(){if(st[v.id].ph==0){st[v.id].ph=1;draw(v);}},500);}
+function draw(v){var d=document.getElementById('v'+v.id),s=st[v.id];d.querySelector('.sc').innerHTML=v.r(s);
+ var t;if(s.ph==0)t='<b>Before.</b> The page loads. The site has not asked yet.';
+ else if(s.ph==1)t='<b>Ask.</b> '+(v.id=='H'?'Click the scene, then press Y, A or N. Or click a button.':'Pick a choice.');
+ else t='<b>'+({once:'Allow once',always:'Allow always',block:'Block'})[s.ch]+'.</b> '+v.note(s);
+ d.querySelector('.st').innerHTML=t;}
+function redraw(){V.forEach(function(v){draw(v);});}
+var sp=document.getElementById('sp');
+Object.keys(P).forEach(function(k){var b=document.createElement('button');b.textContent=P[k].n;b.setAttribute('data-p',k);if(k==perm)b.className='on';sp.appendChild(b);});
+sp.addEventListener('click',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-p');if(!k)return;perm=k;[].forEach.call(sp.children,function(b){b.className=b.getAttribute('data-p')==k?'on':'';});V.forEach(replay);});
+function theme(m){var l=m=='light'||(m=='sys'&&matchMedia('(prefers-color-scheme:light)').matches);document.body.classList.toggle('light',l);[].forEach.call(document.getElementById('sc').children,function(b){b.className=b.getAttribute('data-m')==m?'on':'';});}
+document.getElementById('sc').addEventListener('click',function(e){var m=e.target.getAttribute('data-m');if(m)theme(m);});
+build();
+</script>
+</body>
+</html>

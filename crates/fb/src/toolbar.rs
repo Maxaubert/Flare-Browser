@@ -13,6 +13,8 @@
 
 use serde_json::{Value, json};
 
+use crate::foot_dock::Item;
+
 /// The `settings.json` key.
 pub const SETTINGS_KEY: &str = "toolbar";
 
@@ -25,6 +27,17 @@ pub enum Tool {
     Settings,
     /// An extension's button, by the extension's id.
     Ext(String),
+    /// A tile of the foot dock (a right click on it): where it can move, and the tools that could still be added.
+    Dock {
+        item: Item,
+        left: bool,
+        right: bool,
+        add: Vec<Item>,
+    },
+    /// The foot dock's "+" tile: the tools that could be added.
+    DockAdd(Vec<Item>),
+    /// A button of this toolbar for a tool the dock does not hold (History, Bookmarks, Shield, Extensions): it can go back.
+    Bar(Item),
 }
 
 /// What a row of a tool's menu does.
@@ -36,6 +49,13 @@ pub enum MenuAct {
     ToolbarSettings,
     /// Opens the settings page's Extensions section (an extension's button).
     Manage,
+    /// Takes a tile out of the foot dock (its button is then in this toolbar).
+    RemoveFromDock,
+    /// Moves a tile one place in the dock.
+    MoveLeft,
+    MoveRight,
+    /// Puts a tool in the foot dock (it leaves this toolbar).
+    AddToDock(Item),
 }
 
 /// The rows of `tool`'s menu: what each does and its words.
@@ -51,7 +71,61 @@ pub fn menu(tool: &Tool) -> Vec<(MenuAct, &'static str)> {
             (MenuAct::Unpin, "Unpin from the toolbar"),
             (MenuAct::Manage, "Manage in Settings"),
         ],
+        Tool::Dock {
+            item,
+            left,
+            right,
+            add,
+        } => {
+            let mut rows = Vec::new();
+            if *left {
+                rows.push((MenuAct::MoveLeft, "Move left"));
+            }
+            if *right {
+                rows.push((MenuAct::MoveRight, "Move right"));
+            }
+            rows.push((MenuAct::RemoveFromDock, "Remove from the dock"));
+            if *item == Item::Settings {
+                rows.push((MenuAct::ToolbarSettings, "Toolbar settings"));
+            }
+            rows.extend(add.iter().map(|i| (MenuAct::AddToDock(*i), i.add_label())));
+            rows
+        }
+        Tool::DockAdd(add) => add
+            .iter()
+            .map(|i| (MenuAct::AddToDock(*i), i.add_label()))
+            .collect(),
+        Tool::Bar(item) => vec![
+            (MenuAct::AddToDock(*item), "Move to the dock"),
+            (MenuAct::ToolbarSettings, "Toolbar settings"),
+        ],
     }
+}
+
+/// The name of the icon each row of `tool`'s menu shows (`ui/menus.slint`, `MenuGlyph`), in [`menu`]'s order.
+pub fn glyphs(tool: &Tool) -> Vec<&'static str> {
+    menu(tool)
+        .into_iter()
+        .map(|(act, _)| match act {
+            MenuAct::Unpin => "unpin",
+            MenuAct::ToolbarSettings => "toolbar",
+            MenuAct::Manage => "manage",
+            MenuAct::RemoveFromDock => "undock",
+            MenuAct::MoveLeft => "left",
+            MenuAct::MoveRight => "right",
+            // "Move to the dock" shows the dock; an "Add ..." row the tool it adds.
+            MenuAct::AddToDock(_) if matches!(tool, Tool::Bar(_)) => "dock",
+            MenuAct::AddToDock(item) => match item {
+                Item::Settings => "settings",
+                Item::History => "history",
+                Item::Downloads => "downloads",
+                Item::Shield => "shield",
+                Item::Terminal => "terminal",
+                Item::Extensions => "extensions",
+                Item::Bookmarks => "bookmarks",
+            },
+        })
+        .collect()
 }
 
 /// The built-in tools' pins.
@@ -76,7 +150,7 @@ impl Pins {
         match tool {
             Tool::Downloads => self.downloads = on,
             Tool::Terminal => self.terminal = on,
-            Tool::Settings | Tool::Ext(_) => return false,
+            _ => return false,
         }
         true
     }
@@ -136,10 +210,9 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
             tool: Tool::Ext(e.id.clone()),
             title: e.name.clone(),
             line: if e.enabled {
-                "An extension's button: a click opens its popup.".to_string()
+                "An extension's button.".to_string()
             } else {
-                "An extension's button. The extension is turned off, so it shows once it is on."
-                    .to_string()
+                "The extension is off. Its button shows once it is on.".to_string()
             },
             on: e.pinned,
             locked: false,
@@ -149,8 +222,7 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
     out.push(Row {
         tool: Tool::Downloads,
         title: "Downloads".into(),
-        line: "The downloads list, and how far downloads are. Ctrl+J opens it without the button."
-            .into(),
+        line: "Ctrl+J opens the list too.".into(),
         on: pins.downloads,
         locked: false,
         icon: None,
@@ -158,7 +230,7 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
     out.push(Row {
         tool: Tool::Terminal,
         title: "Terminal".into(),
-        line: format!("Opens and hides the terminal panel. {term_key} does it without the button."),
+        line: format!("{term_key} opens it too."),
         on: pins.terminal,
         locked: false,
         icon: None,
@@ -166,7 +238,7 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
     out.push(Row {
         tool: Tool::Settings,
         title: "Settings".into(),
-        line: "At the bottom of the sidebar, so these settings can always be reached.".into(),
+        line: "Always at the bottom of the sidebar.".into(),
         on: true,
         locked: true,
         icon: None,
@@ -266,6 +338,49 @@ mod tests {
     }
 
     #[test]
+    fn the_dock_s_menus_offer_moves_removal_and_the_missing_tools() {
+        let words = |t: &Tool| menu(t).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
+        let tile = |item, left, right, add: &[Item]| Tool::Dock {
+            item,
+            left,
+            right,
+            add: add.to_vec(),
+        };
+        // The first tile cannot move left, the last not right; Settings' menu leads to the Toolbar section.
+        assert_eq!(
+            words(&tile(Item::Settings, false, true, &[])),
+            ["Move right", "Remove from the dock", "Toolbar settings"]
+        );
+        assert_eq!(
+            words(&tile(Item::Shield, true, false, &[Item::Extensions])),
+            ["Move left", "Remove from the dock", "Add Extensions"]
+        );
+        assert_eq!(
+            menu(&tile(Item::Terminal, true, true, &[]))[0].0,
+            MenuAct::MoveLeft
+        );
+        // The "+" tile lists what can be added; a toolbar button of a tool the dock lacks can go back to it.
+        assert_eq!(
+            menu(&Tool::DockAdd(vec![Item::History, Item::Terminal])),
+            [
+                (MenuAct::AddToDock(Item::History), "Add History"),
+                (MenuAct::AddToDock(Item::Terminal), "Add Terminal")
+            ]
+        );
+        assert!(menu(&Tool::DockAdd(vec![])).is_empty());
+        assert_eq!(
+            words(&Tool::Bar(Item::History)),
+            ["Move to the dock", "Toolbar settings"]
+        );
+        // Only Downloads and Terminal take an Unpin, as before.
+        assert!(
+            !menu(&tile(Item::Downloads, true, true, &[]))
+                .iter()
+                .any(|(a, _)| *a == MenuAct::Unpin)
+        );
+    }
+
+    #[test]
     fn saving_keeps_the_other_keys() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("settings.json");
@@ -280,5 +395,21 @@ mod tests {
             crate::settings_file::read(&f).get("terminal"),
             json!({"place": "left"})
         );
+    }
+
+    #[test]
+    fn every_menu_row_has_an_icon() {
+        for t in [
+            Tool::Downloads,
+            Tool::Settings,
+            Tool::Ext("x".into()),
+            Tool::DockAdd(Item::ALL.to_vec()),
+            Tool::Bar(Item::History),
+        ] {
+            let g = glyphs(&t);
+            assert_eq!(g.len(), menu(&t).len(), "{t:?}");
+            assert!(g.iter().all(|g| !g.is_empty()));
+        }
+        assert_eq!(glyphs(&Tool::Bar(Item::History))[0], "dock");
     }
 }

@@ -36,7 +36,7 @@ pub fn credits(lists: &[ListSource], resources: Option<&ListSource>) -> Vec<Stri
 }
 
 /// adblock-rust's notice, as the About section shows it (the full text is in THIRD-PARTY-NOTICES.md).
-pub const ENGINE_NOTICE: &str = "Ad blocking uses adblock-rust 0.13.6 by Brave Software, unmodified, under the \
+pub const ENGINE_NOTICE: &str = "Ad blocking uses adblock-rust 0.13.7 by Brave Software, unmodified, under the \
 Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). Its source code is at \
 https://github.com/brave/adblock-rust.";
 
@@ -159,6 +159,7 @@ impl Shield {
         }
     }
 
+    #[cfg(test)]
     pub fn is_open(&self) -> bool {
         self.open
     }

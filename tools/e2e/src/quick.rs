@@ -953,7 +953,9 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
         front_title(s, "fb-e2e nav 1")
     })?;
-    // New tabs start the stand-in from now on (set after the launch, so nothing started it in the background).
+    // New tabs start the stand-in from now on (set after the launch, so nothing started it in the background). The
+    // launch's background start runs 1.5 s after it: wait that out, or a fast page load lets it see the new choice.
+    std::thread::sleep(Duration::from_secs(2));
     let s = run.cmd(json!({"do": "term-start", "index": 4, "command": lines(ctx)}))?;
     check(
         s["term"]["made"] == false,

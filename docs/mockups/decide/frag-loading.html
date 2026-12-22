@@ -1,0 +1,422 @@
+<section class="frag" id="frag-loading" data-title="Page loading and reading">
+<style>
+#frag-loading{
+[hidden]{display:none!important}
+.fl-w{position:relative;width:268px;height:158px;background:#1b1b1a;border:1px solid var(--line);border-radius:8px;overflow:hidden;font:11px/1.3 "Segoe UI",system-ui,sans-serif;color:var(--text)}
+.fl-top{position:absolute;left:0;right:0;top:0;height:30px;display:flex;align-items:center;gap:3px;padding:0 6px;background:#202020;user-select:none;z-index:4}
+.fl-ib{position:relative;width:20px;height:20px;flex:none;border-radius:5px;display:grid;place-items:center;color:var(--dim);background:none;border:0;padding:0;cursor:pointer}
+.fl-ib:hover{background:#2e2e2d;color:var(--text)}
+svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.fl-ad{flex:1;min-width:0;height:20px;border-radius:6px;background:#2a2a29;display:flex;align-items:center;gap:5px;padding:0 7px;position:relative;overflow:hidden}
+.fl-fv{width:10px;height:10px;border-radius:3px;background:#5b8def;flex:none;display:block}
+.fl-u{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10.5px}
+.fl-u b{color:var(--text);font-weight:500}
+.fl-pg{position:absolute;left:0;right:0;top:30px;bottom:0;background:#f4f1ea;color:#2a2722;overflow:hidden}
+.fl-pv{position:absolute;inset:0;background:#f4f1ea;will-change:transform,opacity}
+.fl-art{padding:9px 12px;font-family:Georgia,serif}
+.fl-art h4{margin:0 0 3px;font:600 12.5px/1.25 Georgia,serif;color:#1d1b17}
+.fl-by{font:9px "Segoe UI",sans-serif;color:#8a857a;margin-bottom:6px}
+.fl-art p{margin:0 0 6px;font-size:9.5px;line-height:1.5;color:#4a463e}
+.fl-art a{color:#c2541a;text-decoration:underline;cursor:pointer}
+.fl-im{height:34px;border-radius:4px;margin:0 0 6px;background:#c9b48a}
+.fl-ctl{position:absolute;right:6px;bottom:6px;display:flex;gap:4px;z-index:6;user-select:none}
+.fl-b{font:10.5px "Segoe UI",sans-serif;background:#2a2a29;color:var(--text);border:1px solid #3d3d3b;border-radius:5px;padding:2px 8px;cursor:pointer}
+.fl-b:hover{border-color:var(--accent)}
+.fl-ld{position:absolute;pointer-events:none;transition:opacity .2s;z-index:5}
+.fl-ld i{position:relative;display:block;height:100%;width:calc(var(--p,0) * 100%);background:var(--accent);border-radius:2px}
+[data-st=idle] .fl-ld,[data-st=idle] .fl-fr svg{opacity:0;transition:none}
+[data-st=fail] .fl-ld i{background:#ff5d5d}
+.fl-kA .fl-ld{left:6px;right:6px;bottom:0;height:2px}
+.fl-kA[data-st=done] .fl-ld i{animation:fl-wf .3s}
+.fl-kA[data-st=done] .fl-ld{opacity:0;transition:opacity .3s .3s}
+.fl-kB .fl-ld{left:0;right:0;top:0;height:2px;overflow:hidden}
+.fl-kB .fl-ld i{background:linear-gradient(90deg,#ff6a2b,var(--accent),#ffc46b)}
+.fl-kB[data-st=done] .fl-ld i{animation:fl-outR .35s .1s forwards}
+.fl-kE .fl-ld{left:0;right:0;top:29px;height:2px}
+.fl-kE .fl-ld i{background:linear-gradient(90deg,transparent,rgba(254,143,52,.6) 60%,var(--accent) 92%,#fff)}
+.fl-kE .fl-ld i::after{content:"";position:absolute;right:-14px;top:-7px;width:28px;height:16px;background:radial-gradient(closest-side,#fff9,rgba(254,143,52,.5) 45%,transparent)}
+.fl-kE[data-st=fail] .fl-ld i::after{background:radial-gradient(closest-side,#fff9,rgba(255,93,93,.5) 45%,transparent)}
+.fl-kE[data-st=done] .fl-ld{opacity:0;transition:opacity .35s .2s}
+.fl-fr{position:relative;width:16px;height:16px;display:grid;place-items:center;flex:none}
+.fl-fr svg{position:absolute;inset:0;width:16px;height:16px;stroke-width:2;transition:opacity .3s .3s}
+.fl-fr .fl-fv{width:8px;height:8px}
+.fl-rt{stroke:rgba(255,255,255,.12)}
+.fl-ra{stroke:var(--accent);stroke-dasharray:100;transform:rotate(-90deg);transform-box:fill-box;transform-origin:center}
+[data-st=fail] .fl-ra{stroke:#ff5d5d}
+.fl-kG[data-st=done] .fl-fr svg{opacity:0}
+.fl-fo{animation:fl-fo .16s forwards}
+.fl-fi{animation:fl-fi .16s}
+.fl-sol{animation:fl-sol .16s cubic-bezier(.2,0,0,1) forwards}
+.fl-sor{animation:fl-sor .16s cubic-bezier(.2,0,0,1) forwards}
+.fl-sil{animation:fl-sil .16s cubic-bezier(.2,0,0,1)}
+.fl-sir{animation:fl-sir .16s cubic-bezier(.2,0,0,1)}
+.fl-cr{animation:fl-cr .24s cubic-bezier(.6,0,.2,1)}
+.fl-cl{animation:fl-cl .24s cubic-bezier(.6,0,.2,1)}
+.fl-ced{position:absolute;top:0;bottom:0;width:3px;background:var(--accent);z-index:3;left:100%;animation:fl-ced .24s cubic-bezier(.6,0,.2,1) forwards}
+.fl-ced.l{left:0;animation-name:fl-cedl}
+.fl-sb{position:absolute;left:0;top:30px;bottom:0;width:84px;background:#1d1d1c;padding:4px;display:flex;flex-direction:column;gap:2px}
+.fl-pgs{left:84px}
+.fl-tr{display:flex;align-items:center;gap:5px;padding:4px 5px;border-radius:5px;color:var(--dim);font-size:10px;cursor:pointer;white-space:nowrap;overflow:hidden}
+.fl-tr span{flex:1;overflow:hidden;text-overflow:ellipsis}
+.fl-tr.on{background:#2c2c2b;color:var(--text)}
+.fl-tr .fl-ib{width:16px;height:16px}
+.fl-tr .fl-ib svg{width:11px;height:11px}
+.fl-sbf{margin-top:auto;font-size:9px;color:var(--dim);padding:5px 4px;border-top:1px solid var(--line);min-height:44px;word-break:break-all;line-height:1.3}
+.fl-sbf b{color:var(--text);font-weight:500}
+.fl-hm{position:absolute;left:4px;top:30px;width:206px;background:#262625;border:1px solid #3a3a38;border-radius:8px;padding:4px;z-index:8;user-select:none}
+.fl-hm.in{animation:fl-pop .14s ease-out}
+.fl-hA.in .fl-hi{animation:fl-pop .14s backwards}
+.fl-hA.in .fl-hi:nth-child(2){animation-delay:.03s}
+.fl-hA.in .fl-hi:nth-child(3){animation-delay:.06s}
+.fl-hA.in .fl-hi:nth-child(4){animation-delay:.09s}
+.fl-hi{display:flex;gap:6px;align-items:center;padding:3px 4px;border-radius:5px;cursor:pointer}
+.fl-hi:hover{background:#333331}
+.fl-th{width:30px;height:19px;border-radius:3px;flex:none;display:block}
+.fl-hi span{display:flex;flex-direction:column;min-width:0}
+.fl-hm b{font-weight:500;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fl-hm small{font-size:9px;color:var(--dim)}
+.fl-hD .fl-th{width:10px;height:10px}
+.fl-cards{position:relative;height:46px;transition:height .22s cubic-bezier(.2,0,0,1)}
+.fl-hB:hover .fl-cards{height:106px}
+.fl-cd{position:absolute;left:calc(var(--j) * 4px);right:calc(var(--j) * 4px);top:calc(var(--j) * 5px);height:24px;display:flex;gap:6px;align-items:center;padding:2px 4px;background:#30302e;border:1px solid #454543;border-radius:6px;cursor:pointer;transition:top .22s cubic-bezier(.3,1.3,.5,1),left .22s,right .22s}
+.fl-hB:hover .fl-cd{top:calc(var(--j) * 26px);left:0;right:0}
+.fl-cd:hover{border-color:var(--accent)}
+.fl-cd .fl-th{width:26px;height:16px}
+.fl-hC{width:250px}
+.fl-strip{display:flex;gap:4px}
+.fl-fs{flex:1;height:42px;border-radius:4px;border:1px solid transparent;cursor:pointer;padding:1px}
+.fl-fs .fl-th{width:100%;height:100%}
+.fl-fs.on{border-color:var(--accent)}
+.fl-tl{display:flex;justify-content:space-around;margin:6px 0 4px;border-top:1px solid #444}
+.fl-tl i{width:6px;height:6px;border-radius:50%;background:#555;margin-top:-3.5px}
+.fl-tl i.on{background:var(--accent)}
+.fl-cap{font-size:10px;padding:0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fl-sv{position:absolute;inset:0;overflow-y:auto;scrollbar-width:none}
+.fl-sv::-webkit-scrollbar{display:none}
+.fl-osb{position:absolute;right:2px;top:4px;bottom:4px;width:12px;z-index:3}
+.fl-osb b{position:absolute;right:0;width:3px;border-radius:4px;background:rgba(0,0,0,.35);opacity:0;transition:opacity .3s,width .12s;cursor:pointer}
+.fl-osb.act b,.fl-osb:hover b{opacity:1}
+.fl-oB:hover b,.fl-oB.drag b{width:8px;background:rgba(0,0,0,.5)}
+.fl-oN{right:0;top:0;bottom:0;width:10px;background:#e6e2d9}
+.fl-oN b,.fl-oN:hover b{opacity:1;width:6px;right:2px;background:#b3aea3;border-radius:3px}
+.fl-oN b:hover{background:#8f8a80}
+.fl-oC b{width:8px;opacity:1;background:rgba(0,0,0,.16);border-radius:3px}
+.fl-tk{position:absolute;right:0;width:8px;height:2px;background:var(--accent);pointer-events:none}
+.fl-tk.im{background:#7a8fa6;height:4px}
+.fl-fb{position:absolute;left:0;right:0;top:30px;height:24px;background:#232322;display:flex;align-items:center;gap:4px;padding:0 6px;border-bottom:1px solid var(--line);z-index:4}
+.fl-fq{flex:1;background:#2c2c2b;border-radius:4px;padding:1px 6px;font-size:10px;border:1px solid var(--accent)}
+.fl-fc{font-size:10px;color:var(--dim);font-variant-numeric:tabular-nums;min-width:26px;text-align:right}
+.fl-pgf{top:54px}
+.fl-find mark{color:inherit;background:none;border-radius:2px;padding:0 1px}
+.fl-fA mark{background:#ffe600;color:#222}
+.fl-fA mark.cur{background:#ff9632}
+.fl-fB mark{background:rgba(254,143,52,.3)}
+.fl-fB mark.cur{background:#fe8f34;color:#1a0f05;animation:fl-pl .45s 2}
+.fl-fC mark{border-bottom:2px solid #fe8f34;border-radius:0;transition:background .15s}
+.fl-fC mark.cur{background:rgba(254,143,52,.25);border-radius:6px;border-bottom-color:transparent}
+.fl-fD,.fl-fD h4,.fl-fD p{color:#c3beb4}
+.fl-fD mark{background:#fff;color:#2a2722}
+.fl-fD mark.cur{background:#fe8f34;color:#1a0f05}
+.fl-pg.fl-tx{user-select:text}
+.fl-sm{position:absolute;z-index:8;display:flex;flex-wrap:wrap;gap:1px;background:#2a2a29;border:1px solid #3d3d3b;border-radius:9px;padding:3px;color:var(--text);max-width:220px;user-select:none}
+.fl-sm.in{animation:fl-pop .12s ease-out}
+.fl-sm button{display:flex;align-items:center;gap:3px;background:none;border:0;color:inherit;font:10px "Segoe UI",sans-serif;padding:3px 5px;border-radius:6px;cursor:pointer}
+.fl-sm button:hover{background:#363634}
+.fl-sm svg{width:11px;height:11px}
+.fl-pt::after{content:"";position:absolute;left:50%;bottom:-6px;margin-left:-6px;border:6px solid transparent;border-bottom:0;border-top-color:#2a2a29}
+.fl-sm .fl-ask{background:var(--accent);color:#1a0f05;font-weight:600}
+.fl-sm .fl-ask:hover{background:#ffa458}
+.fl-ans{flex-basis:100%;font-size:10px;line-height:1.4;padding:4px 5px 2px;color:var(--text)}
+.fl-shim{background:linear-gradient(90deg,#777 30%,#fff 50%,#777 70%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:fl-sh 1.2s linear infinite}
+.fl-mp{flex:none;display:flex;align-items:center;gap:5px;height:20px;padding:0 4px 0 7px;border-radius:10px;background:#2f2a25;border:1px solid rgba(254,143,52,.35);color:var(--text);font:10px "Segoe UI",sans-serif;cursor:pointer}
+.fl-wv{display:flex;align-items:center;gap:1.5px;height:10px}
+.fl-wv i{width:2px;height:10px;background:var(--accent);border-radius:1px;animation:fl-wv .8s ease-in-out infinite alternate}
+.fl-wv i:nth-child(2){animation-delay:-.3s}.fl-wv i:nth-child(3){animation-delay:-.55s}.fl-wv i:nth-child(4){animation-delay:-.15s}
+.paused .fl-wv i{animation-play-state:paused}
+.fl-mp .fl-ib{width:16px;height:16px}
+.fl-vid{height:62px;border-radius:5px;background:linear-gradient(120deg,#3b2a5c,#c2541a 60%,#f2b45a)}
+.fl-blob{position:absolute;inset:0;background:radial-gradient(circle at 20% 30%,#5b8def,transparent 45%),radial-gradient(circle at 75% 60%,#fe8f34,transparent 45%),radial-gradient(circle at 45% 90%,#5fd38d,transparent 40%),#f4f1ea}
+.fl-mc{position:absolute;right:8px;bottom:8px;width:176px;padding:7px;border-radius:9px;background:rgba(36,36,36,.55);-webkit-backdrop-filter:blur(18px) saturate(1.6);backdrop-filter:blur(18px) saturate(1.6);border:1px solid rgba(255,255,255,.14);color:#fff;display:grid;grid-template-columns:30px 1fr 22px;gap:7px;align-items:center}
+.fl-mc .fl-th{width:30px;height:30px;border-radius:5px;background:linear-gradient(120deg,#3b2a5c,#c2541a)}
+.fl-mc b{font-weight:600;font-size:10.5px;display:block}
+.fl-mc small{font-size:9px;opacity:.7}
+.fl-mc .fl-ib{color:#fff}
+.fl-bar{grid-column:1/-1;height:2px;background:rgba(255,255,255,.2);border-radius:2px;overflow:hidden}
+.fl-bar i{display:block;height:100%;width:30%;background:#fff;animation:fl-bar 20s linear infinite}
+.paused .fl-bar i{animation-play-state:paused}
+.fl-stp{position:absolute;left:5px;bottom:5px;max-width:200px;padding:2px 8px;border-radius:8px;background:#2a2a29;border:1px solid #3d3d3b;color:var(--text);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .12s;pointer-events:none;z-index:6}
+.fl-stp.on{opacity:1}
+.fl-lu{color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+}
+@keyframes fl-wf{0%{background:#fff}}
+@keyframes fl-outR{to{transform:translateX(100%)}}
+@keyframes fl-fo{to{opacity:0}}
+@keyframes fl-fi{from{opacity:0}}
+@keyframes fl-sol{to{transform:translateX(-30%);opacity:.4}}
+@keyframes fl-sor{to{transform:translateX(30%);opacity:.4}}
+@keyframes fl-sil{from{transform:translateX(100%)}}
+@keyframes fl-sir{from{transform:translateX(-100%)}}
+@keyframes fl-cr{from{clip-path:inset(0 0 0 100%)}}
+@keyframes fl-cl{from{clip-path:inset(0 100% 0 0)}}
+@keyframes fl-ced{to{left:0;opacity:.2}}
+@keyframes fl-cedl{to{left:100%;opacity:.2}}
+@keyframes fl-pop{from{opacity:0;transform:translateY(-4px)}}
+@keyframes fl-pl{50%{outline:3px solid rgba(254,143,52,.45)}}
+@keyframes fl-sh{from{background-position:100% 0}to{background-position:-100% 0}}
+@keyframes fl-wv{from{height:3px}}
+@keyframes fl-bar{to{width:100%}}
+</style>
+<h2>Page loading and reading</h2>
+<p class="lede">How pages load, move, scroll and get read. Press the small buttons in each demo.</p>
+
+
+
+<div class="dec" data-decision="loading.2" data-title="What you see between one page and the next">
+<p class="why">Every link click. All but "Now" need a still of the old page (40 to 250 ms) per click.</p>
+<div class="opts">
+<div class="opt" data-option="12.3N"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>Now</b> No transition, the page swaps at once <span class="badge">REAL</span> <i>feels like Chrome and Firefox today</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.3A"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.3A</b> Quick cross-fade <span class="badge">STILL</span> <span class="badge">RUST</span> <i>feels like Edge, barely there</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.3B"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.3B</b> Slide by direction: forward left, back right <span class="badge">STILL</span> <span class="badge">RUST</span> <i>feels like iOS Safari, you know which way you went</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.3F"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.3F</b> Curtain wipe with an orange edge <span class="badge">STILL</span> <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like a theatre curtain, quick and graphic</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="loading.3" data-title="The menu when you hold Back">
+<p class="why">Where you have been in this tab. Press Hold Back, or hold or right-click the back arrow.</p>
+<div class="opts">
+<div class="opt" data-option="12.4A"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.4A</b> List with page pictures <span class="badge">REAL</span> <span class="badge">STILL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Safari, you know the page before the title</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.4B"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.4B</b> Stacked cards that fan out on hover <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like a deck of the pages behind you</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.4C"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.4C</b> Film strip with a timeline <span class="badge">REAL</span> <span class="badge">STILL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Vivaldi rewind</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.4D"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.4D</b> Plain text list <span class="badge">REAL</span> <i>feels like Chrome, fast and honest</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="loading.4" data-title="How the page scrollbar looks">
+<p class="why">Every long page. Our own bar is a window over the page, so new looks are STRETCH.</p>
+<div class="opts">
+<div class="opt" data-option="12.5N"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>Now</b> Chromium's normal scrollbar <span class="badge">REAL</span> <i>feels like every Windows browser</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.5B"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.5B</b> Hairline that widens on hover <span class="badge">STRETCH</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like macOS, gone until you need it</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.5C"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.5C</b> Map with heading and picture ticks <span class="badge">STRETCH</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like VS Code, the page as a map</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="loading.5" data-title="How the mouse wheel scrolls a page">
+<p class="why">You feel this on every page. Use the wheel on the page, or press Flick.</p>
+<div class="opts">
+<div class="opt" data-option="12.5F"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.5F</b> Instant steps <span class="badge">REAL</span> <i>feels like old Windows, every notch a jump</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.5G"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.5G</b> Chromium smooth <span class="badge">REAL</span> <i>feels like Chrome and Edge today</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.5H"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.5H</b> Long glide <span class="badge">STRETCH</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Arc on a Mac, buttery</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="loading.6" data-title="How Ctrl+F marks the words it finds">
+<p class="why">"Classic" is what Chromium does today. The others need our own find script. Press Next or the arrows.</p>
+<div class="opts">
+<div class="opt" data-option="12.7A"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.7A</b> Classic yellow, orange current <span class="badge">REAL</span> <i>feels like every browser since 2005</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.7B"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.7B</b> Flare orange, current one pulses twice <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like a soft "here it is"</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.7C"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.7C</b> Underline, current one gets a soft pill <span class="badge">RUST</span> <i>feels like a pencil under each word</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.7D"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.7D</b> Spotlight, the rest of the page dims <span class="badge">RUST</span> <i>feels like a torch in a dark room</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="loading.7" data-title="What appears when you select text">
+<p class="why">Select words in the page, or press Select.</p>
+<div class="opts">
+<div class="opt" data-option="12.8N"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>Now</b> Nothing, right-click for the menu <span class="badge">REAL</span> <i>feels like Chrome, out of your way</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.8A"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.8A</b> Solid pill with labels <span class="badge">RUST</span> <i>feels like Edge's mini menu, a calm helper</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.8C"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.8C</b> Icons only, with a pointer <span class="badge">RUST</span> <i>feels like Medium and Notion, tiny and fast</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.8D"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.8D</b> Ask AI first, the answer opens under it <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Arc and Dia, ask where you read</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="loading.8" data-title="Where a tab playing sound shows itself">
+<p class="why">Music or video in a tab: where you see it and stop it. Click the pill, speaker or card.</p>
+<div class="opts">
+<div class="opt" data-option="12.10A"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.10A</b> Pill in the toolbar with a live wave <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Chrome's media hub, but alive</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.10B"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.10B</b> Only a speaker on the tab, click to mute <span class="badge">REAL</span> <i>feels like Firefox and Chrome</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.10D"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.10D</b> Media card in real Acrylic <span class="badge">MICA</span> <i>feels like the Windows 11 media flyout</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="dec" data-decision="loading.9" data-title="Where a link's address shows when you hover it">
+<p class="why">Flare hides the old grey bubble. Hover the orange links.</p>
+<div class="opts">
+<div class="opt" data-option="12.13N"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>Now</b> Nothing shows <span class="badge">REAL</span> <i>feels like Flare today, clean</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.13A"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.13A</b> Small pill at the bottom left <span class="badge">RUST</span> <i>feels like Chrome, rounded, in Flare colours</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.13B"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.13B</b> In the address field while you hover <span class="badge">REAL</span> <i>feels like Arc, the address previews it</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="12.13D"><div class="demo"><div class="fl-w"></div></div>
+<div class="meta"><b>12.13D</b> In the sidebar foot <span class="badge">REAL</span> <i>feels like Vivaldi's status bar, moved</i> <button class="pick" type="button">Pick</button></div></div>
+</div></div>
+
+<div class="inc"><h3>Included, untick what you do not want</h3>
+<label><input type="checkbox" checked data-include="loading.a"> A Reader chip shows once when a long article is found <small>(from 12.6A)</small></label>
+<label><input type="checkbox" checked data-include="loading.b"> Reader Aa menu: text size, width, font <small>(from 12.6C)</small></label>
+<label><input type="checkbox" checked data-include="loading.o"> Reader looks to switch between: Paper with drop cap, Sepia, Night, Flare Ink <small>(from 12.6D to 12.6G)</small></label>
+<label><input type="checkbox" checked data-include="loading.c"> A calm fade into reader view, once <small>(from 12.6B, flat version)</small></label>
+<label><input type="checkbox" checked data-include="loading.d"> Hold Reload for a menu: hard reload, empty cache <small>(from 12.2D)</small></label>
+<label><input type="checkbox" checked data-include="loading.e"> The page icon flies from the tab to the address on a tab switch <small>(from 12.3D)</small></label>
+<label><input type="checkbox" checked data-include="loading.f"> Back-to-top pill after you scroll down a third <small>(from 12.5E)</small></label>
+<label><input type="checkbox" checked data-include="loading.g"> Find: a tick on the scrollbar for each match <small>(from 12.7E, STRETCH)</small></label>
+<label><input type="checkbox" checked data-include="loading.h"> Screenshot: Ctrl+Shift+S, draw a box, copy or save <small>(from 12.11A)</small></label>
+<label><input type="checkbox" checked data-include="loading.i"> Translate offer as a row above the page <small>(from 12.9A, needs a service)</small></label>
+<label><input type="checkbox" checked data-include="loading.j"> Zoom: a chip in the address until you are back at 100 % <small>(from 12.12A)</small></label>
+<label><input type="checkbox" checked data-include="loading.k"> Drag a link onto the sidebar: an orange line shows where it lands <small>(from 12.14A)</small></label>
+<label><input type="checkbox" checked data-include="loading.l"> Picture hover tools: save, copy, lens, ask <small>(from 12.15A)</small></label>
+<label><input type="checkbox" checked data-include="loading.m"> Video hover tools: picture-in-picture, speed, thin scrubber <small>(from 12.15B)</small></label>
+<label><input type="checkbox" checked data-include="loading.n"> Picture-in-picture window that snaps to corners <small>(from 12.10C, STRETCH)</small></label>
+</div>
+
+<script>(function(){ try {
+var R=document.getElementById('frag-loading');if(!R)return;
+var RM=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+function q(s,r){return (r||R).querySelector(s)}
+function qa(s,r){return Array.prototype.slice.call((r||R).querySelectorAll(s))}
+function on(e,t,f,o){if(e)e.addEventListener(t,f,o)}
+function cl(v,a,b){return Math.max(a,Math.min(b,v))}
+var IC={back:'M10 3L5 8l5 5',fwd:'M6 3l5 5-5 5',rel:'M13 8a5 5 0 1 1-1.5-3.5M13 2.5V5h-2.5',spk:'M2.5 6h2.5l3.5-3v10L5 10H2.5zM11 5.5a3.5 3.5 0 0 1 0 5',mute:'M2.5 6h2.5l3.5-3v10L5 10H2.5zM11 6l3 4M14 6l-3 4',play:'M5 3l8 5-8 5z',pause:'M5.5 3v10M10.5 3v10',copy:'M5 5h8v8H5zM3 11V3h8',srch:'M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM11 11l3 3',spark:'M8 2l1.5 4.5L14 8l-4.5 1.5L8 14l-1.5-4.5L2 8l4.5-1.5z',tr:'M2 4h7M5.5 2v2M3.5 4c.5 3 2.5 5 5 6M8 4c-.5 2.5-2.5 5-5.5 6.5M9 14l2.5-6 2.5 6M9.8 12h3.4',up:'M4 10l4-4 4 4',dn:'M4 6l4 4 4-4'};
+function I(n){return '<svg viewBox="0 0 16 16"><path d="'+IC[n]+'"/></svg>'}
+function btn(n,c){return '<button type="button" class="fl-ib '+(c||'')+'">'+I(n)+'</button>'}
+var URLS=['<b>atlas-weekly.com</b>/maps/paper','<b>slowkitchen.org</b>/sourdough','<b>atlas-weekly.com</b>/maps/fold'];
+var ARTS=[
+['The quiet return of the paper map','Atlas Weekly &middot; 6 min read','Folding map sales rose again. A <a data-u="atlas-weekly.com/maps/history">paper map</a> shows the whole area at once.','A phone shows a dot. A map shows the land and the <a data-u="openstreetmap.org/about">places between</a>.','#c9b48a'],
+['Why sourdough starters outlive their bakers','Slow Kitchen &middot; 4 min read','Some starters are older than their bakeries. A <a data-u="slowkitchen.org/starter-guide">good starter</a> needs flour, water and time.','Bakers pass them on in jars, to friends and <a data-u="slowkitchen.org/stories">children</a>.','#a3b88c'],
+['How to fold a map without a fight','Atlas Weekly &middot; 3 min read','Start with the cover. Follow the creases the map already knows.','If it fights you, open it fully and <a data-u="atlas-weekly.com/maps/fold-video">start again</a>.','#8fa9c4']];
+function art(i){var a=ARTS[i%3];return '<div class="fl-art"><h4>'+a[0]+'</h4><div class="fl-by">'+a[1]+'</div><p>'+a[2]+'</p><div class="fl-im" style="background:'+a[4]+'"></div><p>'+a[3]+'</p></div>'}
+function top(o){o=o||{};return '<div class="fl-top">'+btn('back','fl-bk')+btn('fwd')+btn('rel','fl-rl')+'<div class="fl-ad">'+(o.fav||'<i class="fl-fv"></i>')+'<span class="fl-u">'+(o.u||URLS[0])+'</span>'+(o.adx||'')+'</div>'+(o.tr||'')+'</div>'}
+function ctl(l){return '<div class="fl-ctl">'+l.map(function(b){return '<button type="button" class="fl-b" data-a="'+b+'">'+b+'</button>'}).join('')+'</div>'}
+function act(w,n,f){on(q('[data-a="'+n+'"]',w),'click',f)}
+function tween(ms,f,done){if(RM||!ms){f(1);if(done)done();return}var t0=performance.now();(function fr(n){var t=cl((n-t0)/ms,0,1);var e=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;f(e);if(t<1)requestAnimationFrame(fr);else if(done)done()})(t0)}
+var TABS=[['Atlas Weekly','#5b8def'],['Proton Mail','#8a6cf0']];
+function frac(s){var m=s.scrollHeight-s.clientHeight;return m>0?cl(s.scrollTop/m,0,1):0}
+function autoScroll(s){var a=s.scrollTop,b=a<10?s.scrollHeight-s.clientHeight:0;tween(1500,function(t){s.scrollTop=a+(b-a)*t})}
+var HIS=[['Paper maps, search results','duckduckgo.com','#d9cfb8','#de5833'],['Atlas Weekly, front page','atlas-weekly.com','#c9b48a','#5b8def'],['Inbox (3)','mail.proton.me','#cfc8ef','#8a6cf0'],['Flare Browser releases','github.com','#d0d4d8','#9aa0a6']];
+
+var B={
+load:function(w,k){var o={};
+ if(k==='A')o.adx='<span class="fl-ld"><i></i></span>';
+ if(k==='G')o.fav='<span class="fl-fr"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5" pathLength="100" class="fl-rt"/><circle cx="10" cy="10" r="8.5" pathLength="100" class="fl-ra"/></svg><i class="fl-fv"></i></span>';
+ w.classList.add('fl-k'+k);
+ w.innerHTML=top(o)+(k==='B'||k==='E'?'<span class="fl-ld"><i></i></span>':'')+'<div class="fl-pg"><div class="fl-pv">'+art(0)+'</div></div>'+ctl(['Load','Fail']);
+ var p=0,st='idle',raf=0,t1=0,t2=0,ra=q('.fl-ra',w);
+ function set(){w.style.setProperty('--p',p.toFixed(4));w.dataset.st=st;if(ra)ra.style.strokeDashoffset=String(100-p*100)}
+ function loop(){if(st!=='load')return;p=Math.min(.9,p+(.9-p)*.02+.001);set();raf=requestAnimationFrame(loop)}
+ function end(s){if(st!=='load')return;cancelAnimationFrame(raf);st=s;if(s==='done')p=1;set();clearTimeout(t2);t2=setTimeout(function(){st='idle';p=0;set()},s==='done'?800:1500)}
+ function start(f){cancelAnimationFrame(raf);clearTimeout(t1);clearTimeout(t2);p=.05;st='load';set();loop();t1=setTimeout(function(){end(f?'fail':'done')},RM?300:f?1300:1700)}
+ act(w,'Load',function(){start(0)});act(w,'Fail',function(){start(1)});on(q('.fl-rl',w),'click',function(){start(0)});set()},
+nav:function(w,k){
+ w.innerHTML=top()+'<div class="fl-pg"><div class="fl-pv">'+art(0)+'</div></div>'+ctl(['Open link','Back']);
+ var pg=q('.fl-pg',w),u=q('.fl-u',w),i=0,busy=0;
+ function go(d){if(busy)return;busy=1;i=(i+(d>0?1:2))%3;u.innerHTML=URLS[i];
+  var old=q('.fl-pv',pg),nw=document.createElement('div'),ms=RM?0:k==='F'?240:160;nw.className='fl-pv';nw.innerHTML=art(i);
+  if(k==='N')ms=0;
+  if(k==='A'){old.classList.add('fl-fo');nw.classList.add('fl-fi')}
+  if(k==='B'){old.classList.add(d>0?'fl-sol':'fl-sor');nw.classList.add(d>0?'fl-sil':'fl-sir')}
+  if(k==='F'&&!RM){nw.classList.add(d>0?'fl-cr':'fl-cl');var e=document.createElement('i');e.className='fl-ced'+(d>0?'':' l');pg.appendChild(e);setTimeout(function(){e.remove()},260)}
+  pg.appendChild(nw);
+  setTimeout(function(){old.remove();nw.className='fl-pv';busy=0},ms?ms+20:0)}
+ act(w,'Open link',function(){go(1)});act(w,'Back',function(){go(-1)});on(q('.fl-bk',w),'click',function(){go(-1)});
+ on(pg,'click',function(e){if(e.target.closest('a'))go(1)})},
+hist:function(w,k){var m;
+ if(k==='A'||k==='D')m=HIS.map(function(h,j){return '<div class="fl-hi" data-j="'+j+'"><i class="fl-th" style="background:'+(k==='A'?h[2]:h[3])+'"></i><span><b>'+h[0]+'</b><small>'+h[1]+'</small></span></div>'}).join('');
+ if(k==='B')m='<div class="fl-cards">'+HIS.map(function(h,j){return '<div class="fl-cd" data-j="'+j+'" style="--j:'+j+';z-index:'+(4-j)+'"><i class="fl-th" style="background:'+h[2]+'"></i><b>'+h[0]+'</b></div>'}).join('')+'</div>';
+ if(k==='C')m='<div class="fl-strip">'+HIS.map(function(h,j){return '<div class="fl-fs'+(j===0?' on':'')+'" data-j="'+j+'"><i class="fl-th" style="background:'+h[2]+'"></i></div>'}).join('')+'</div><div class="fl-tl">'+HIS.map(function(h,j){return '<i'+(j===0?' class="on"':'')+'></i>'}).join('')+'</div><div class="fl-cap"><b>'+HIS[0][0]+'</b> <small>'+HIS[0][1]+'</small></div>';
+ w.innerHTML=top()+'<div class="fl-pg"><div class="fl-pv">'+art(0)+'</div></div><div class="fl-hm fl-h'+k+'" hidden>'+m+'</div>'+ctl(['Hold Back']);
+ var hm=q('.fl-hm',w),bk=q('.fl-bk',w),u=q('.fl-u',w),tm=0;
+ function open(){hm.hidden=false;hm.classList.remove('in');void hm.offsetWidth;hm.classList.add('in')}
+ on(bk,'pointerdown',function(){clearTimeout(tm);tm=setTimeout(open,RM?0:400)});
+ on(bk,'pointerup',function(){clearTimeout(tm)});on(bk,'pointerleave',function(){clearTimeout(tm)});
+ on(bk,'contextmenu',function(e){e.preventDefault();open()});
+ on(q('[data-a="Hold Back"]',w),'click',function(e){e.stopPropagation();open()});
+ qa('[data-j]',hm).forEach(function(el){var j=+el.dataset.j;
+  on(el,'mouseenter',function(){if(k!=='C')return;qa('.fl-fs',hm).forEach(function(x,n){x.classList.toggle('on',n===j)});qa('.fl-tl i',hm).forEach(function(x,n){x.classList.toggle('on',n===j)});q('.fl-cap',hm).innerHTML='<b>'+HIS[j][0]+'</b> <small>'+HIS[j][1]+'</small>'});
+  on(el,'click',function(){hm.hidden=true;u.innerHTML='<b>'+HIS[j][1]+'</b>/'})});
+ on(w,'pointerdown',function(e){if(!hm.hidden&&!hm.contains(e.target)&&!bk.contains(e.target)&&!e.target.closest('.fl-ctl'))hm.hidden=true})},
+sbar:function(w,k){
+ w.innerHTML=top()+'<div class="fl-pg"><div class="fl-sv">'+art(0)+art(1)+art(2)+'</div><div class="fl-osb fl-o'+k+'"><b></b></div></div>'+ctl(['Auto scroll']);
+ q('.fl-ctl',w).style.right='18px';
+ var s=q('.fl-sv',w),bar=q('.fl-osb',w),th=q('b',bar),tm=0,drag=null,tk=0;act(w,'Auto scroll',function(){autoScroll(s)});
+ function ticks(){var H=bar.clientHeight;if(k!=='C'||tk||!H)return;tk=1;qa('h4,.fl-im',s).forEach(function(n){var t=document.createElement('i');t.className='fl-tk'+(n.tagName==='H4'?'':' im');t.style.top=(n.offsetTop/s.scrollHeight*H)+'px';bar.appendChild(t)})}
+ function paint(){var H=bar.clientHeight,h=Math.max(20,H*s.clientHeight/s.scrollHeight);th.style.height=h+'px';th.style.top=frac(s)*(H-h)+'px';ticks()}
+ function wake(){bar.classList.add('act');clearTimeout(tm);tm=setTimeout(function(){if(!drag)bar.classList.remove('act')},900);paint()}
+ on(s,'scroll',wake,{passive:true});on(bar,'mouseenter',paint);
+ on(th,'pointerdown',function(e){drag={y:e.clientY,t:s.scrollTop};th.setPointerCapture(e.pointerId);bar.classList.add('drag','act');e.preventDefault()});
+ on(th,'pointermove',function(e){if(!drag)return;var H=bar.clientHeight,h=th.offsetHeight;s.scrollTop=drag.t+(e.clientY-drag.y)*(s.scrollHeight-s.clientHeight)/Math.max(1,H-h)});
+ on(th,'pointerup',function(){drag=null;bar.classList.remove('drag');wake()});paint()},
+feel:function(w,k){
+ w.innerHTML=top()+'<div class="fl-pg"><div class="fl-sv">'+art(0)+art(1)+art(2)+'</div></div>'+ctl(['Flick']);
+ var s=q('.fl-sv',w),tgt=0,cur=0,run=0,last=0,K=k==='G'?12:4.5;
+ function loop(n){var dt=Math.min(.05,(n-last)/1000);last=n;cur+=(tgt-cur)*(1-Math.exp(-K*dt));s.scrollTop=cur;if(Math.abs(tgt-cur)>.5)run=requestAnimationFrame(loop);else{s.scrollTop=tgt;run=0}}
+ function wheel(dy){var max=s.scrollHeight-s.clientHeight;if(k==='F'||RM){s.scrollTop=cl(s.scrollTop+dy,0,max);return}
+  if(!run){cur=s.scrollTop;tgt=cur}tgt=cl(tgt+dy,0,max);if(!run){last=performance.now();run=requestAnimationFrame(loop)}}
+ on(s,'wheel',function(e){e.preventDefault();wheel(e.deltaY)},{passive:false});
+ act(w,'Flick',function(){var d=s.scrollTop>150?-100:100;[0,70,140].forEach(function(t){setTimeout(function(){wheel(d)},t)})})},
+find:function(w,k){
+ var t='Sales of folding <m>maps</m> rose again. A <m>map</m> shows the whole area at once, while a phone shows a dot. Old <m>map</m> shops report queues, and a <m>map</m> fair opens in May. Fold a <m>map</m> along the creases it knows.';
+ w.innerHTML=top()+'<div class="fl-fb"><span class="fl-fq">map</span><span class="fl-fc"></span>'+btn('up')+btn('dn')+'</div><div class="fl-pg fl-pgf"><div class="fl-art fl-find fl-f'+k+'"><h4>The quiet return of the paper <mark>map</mark></h4><p>'+t.replace(/<m>/g,'<mark>').replace(/<\/m>/g,'</mark>')+'</p></div></div>'+ctl(['Next']);
+ var ms=qa('mark',w),c=0,fc=q('.fl-fc',w),bs=qa('.fl-fb .fl-ib',w);
+ function set(){ms.forEach(function(m,j){m.classList.remove('cur');if(j===c){void m.offsetWidth;m.classList.add('cur')}});fc.textContent=(c+1)+'/'+ms.length}
+ function mv(d){c=(c+d+ms.length)%ms.length;set()}
+ on(bs[0],'click',function(){mv(-1)});on(bs[1],'click',function(){mv(1)});act(w,'Next',function(){mv(1)});set()},
+sel:function(w,k){
+ var pill='';
+ if(k==='A')pill='<button type="button">'+I('copy')+'Copy</button><button type="button">'+I('srch')+'Search</button><button type="button">'+I('spark')+'Ask AI</button><button type="button">'+I('tr')+'Translate</button>';
+ if(k==='C')pill='<button type="button">'+I('copy')+'</button><button type="button">'+I('srch')+'</button><button type="button">'+I('spark')+'</button><button type="button">'+I('tr')+'</button>';
+ if(k==='D')pill='<button type="button" class="fl-ask">'+I('spark')+'Ask AI</button><button type="button">'+I('copy')+'</button><button type="button">'+I('srch')+'</button><div class="fl-ans" hidden></div>';
+ w.innerHTML=top()+'<div class="fl-pg fl-tx"><div class="fl-art"><h4>'+ARTS[0][0]+'</h4><div class="fl-by">'+ARTS[0][1]+'</div><p>Sales of folding maps rose for the third year. Readers say <span class="fl-sp">a paper map shows the whole area</span> at once, and a phone only a dot.</p><p>A map shows you the land, the roads and the places between them.</p></div></div>'+(k==='N'?'':'<div class="fl-sm'+(k==='C'?' fl-pt':'')+'" hidden>'+pill+'</div>')+ctl(['Select']);
+ var pg=q('.fl-pg',w),sm=q('.fl-sm',w),an=q('.fl-ans',w);
+ function hide(){if(sm)sm.hidden=true;if(an)an.hidden=true}
+ function show(){if(!sm)return;var s=getSelection();if(!s||s.isCollapsed||!s.rangeCount||!pg.contains(s.anchorNode)){hide();return}
+  var r=s.getRangeAt(0).getBoundingClientRect(),b=w.getBoundingClientRect();sm.hidden=false;if(an)an.hidden=true;
+  var pw=sm.offsetWidth,ph=sm.offsetHeight,x=cl(r.left+r.width/2-b.left-pw/2,4,b.width-pw-4),y=r.top-b.top-ph-8;if(y<32)y=r.bottom-b.top+6;
+  sm.style.left=x+'px';sm.style.top=y+'px';sm.classList.remove('in');void sm.offsetWidth;sm.classList.add('in')}
+ on(pg,'mouseup',function(){setTimeout(show,0)});
+ on(pg,'mousedown',hide);
+ act(w,'Select',function(){var sp=q('.fl-sp',w),rg=document.createRange();rg.selectNodeContents(sp);var s=getSelection();s.removeAllRanges();s.addRange(rg);show()});
+ if(sm){on(sm,'mousedown',function(e){e.preventDefault()});
+  qa('button',sm).forEach(function(bt){on(bt,'click',function(){
+   if(bt.classList.contains('fl-ask')&&an){an.hidden=false;an.innerHTML='<span class="fl-shim">Thinking...</span>';setTimeout(function(){an.textContent='Paper maps show a whole region at once, so you see context a phone hides.'},RM?0:900);return}
+   hide()})})}},
+media:function(w,k){
+ if(k==='A'){w.innerHTML=top({tr:'<button type="button" class="fl-mp"><span class="fl-wv"><i></i><i></i><i></i><i></i></span><span>Lo-fi radio</span><span class="fl-ib">'+I('pause')+'</span></button>'})+'<div class="fl-pg"><div class="fl-art"><h4>Mail and news</h4><div class="fl-by">The music plays in another tab</div><p>Click the pill to pause or play. The wave stops when the sound stops.</p></div></div>';
+  var mp=q('.fl-mp',w);on(mp,'click',function(){var p=mp.classList.toggle('paused');q('.fl-ib',mp).innerHTML=I(p?'play':'pause')})}
+ if(k==='B'){w.innerHTML=top({u:'<b>youtube.com</b>/watch'})+'<div class="fl-sb"><div class="fl-tr"><i class="fl-fv" style="background:#5b8def"></i><span>Atlas</span></div><div class="fl-tr on"><i class="fl-fv" style="background:#e0443e"></i><span>Lo-fi radio</span><button type="button" class="fl-ib fl-spk">'+I('spk')+'</button></div><div class="fl-tr"><i class="fl-fv" style="background:#9aa0a6"></i><span>GitHub</span></div></div><div class="fl-pg fl-pgs"><div class="fl-art"><h4>Lo-fi radio</h4><div class="fl-vid"></div></div></div>';
+  var sk=q('.fl-spk',w),mu=0;on(sk,'click',function(){mu=!mu;sk.innerHTML=I(mu?'mute':'spk')})}
+ if(k==='D'){w.innerHTML=top({u:'<b>youtube.com</b>/watch'})+'<div class="fl-pg"><div class="fl-blob"></div><div class="fl-mc"><i class="fl-th"></i><span><b>Lo-fi radio</b><small>youtube.com</small></span><button type="button" class="fl-ib">'+I('pause')+'</button><div class="fl-bar"><i></i></div></div></div>';
+  var mc=q('.fl-mc',w);on(q('.fl-ib',mc),'click',function(){var p=mc.classList.toggle('paused');this.innerHTML=I(p?'play':'pause')})}},
+link:function(w,k){
+ w.innerHTML=top()+(k==='D'?'<div class="fl-sb">'+TABS.map(function(t,i){return '<div class="fl-tr'+(i===0?' on':'')+'"><i class="fl-fv" style="background:'+t[1]+'"></i><span>'+t[0]+'</span></div>'}).join('')+'<div class="fl-sbf"></div></div>':'')+'<div class="fl-pg'+(k==='D'?' fl-pgs':'')+'">'+art(k==='B'?1:0)+'</div>'+(k==='A'?'<div class="fl-stp"></div>':'');
+ var pg=q('.fl-pg',w),u=q('.fl-u',w),keep=u.innerHTML,stp=q('.fl-stp',w),sbf=q('.fl-sbf',w);
+ function sh(a){var x=a?a.dataset.u:'',h=x.replace(/^([^/]+)/,'<b>$1</b>');
+  if(k==='A'){if(a)stp.innerHTML=h;stp.classList.toggle('on',!!a)}
+  if(k==='B')u.innerHTML=a?'<span class="fl-lu">'+h+'</span>':keep;
+  if(k==='D')sbf.innerHTML=h}
+ on(pg,'mouseover',function(e){var a=e.target.closest('a');if(a)sh(a)});
+ on(pg,'mouseout',function(e){if(e.target.closest('a'))sh(null)});
+ on(pg,'click',function(e){e.preventDefault()})}
+};
+var D=['','load','nav','hist','sbar','feel','find','sel','media','link'];
+qa('.fl-w').forEach(function(w){try{var o=w.closest('.opt').dataset.option,d=D[+w.closest('.dec').dataset.decision.split('.')[1]];B[d](w,o.slice(-1))}catch(e){w.textContent='Demo failed: '+e.message}});
+} catch(e){ if(window.console)console.error(e); } })();</script>
+</section>

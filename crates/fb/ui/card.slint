@@ -47,17 +47,17 @@ export struct CardBlock {
 }
 
 export global CardLook {
-    out property <color> ground: #1c1c1b;
-    out property <color> ground-alt: #1c1c1c;
+    out property <color> ground: Theme.card-ground;
+    out property <color> ground-alt: Theme.card-ground-alt;
     // The system's round corners (`fb_win::dwm::set_round_corners`): the ring follows them.
     out property <length> r: 8px;
     out property <length> ring: 1.5px;
     out property <color> left: #ffa64a;
     out property <color> right: #a964ff;
-    out property <color> caret: #a98bff;
-    out property <color> focus-edge: #7a6cff80;
+    out property <color> caret: Theme.caret;
+    out property <color> focus-edge: Theme.violet-edge;
     // A link's words.
-    out property <color> link: #b9a8ff;
+    out property <color> link: Theme.link;
     // A gist table's row (its line and its words).
     out property <length> row-h: 25px;
 }
@@ -142,7 +142,7 @@ component PillButton inherits Rectangle {
     height: 30px;
     width: label-text.preferred-width + 28px;
     border-radius: 15px;
-    background: root.strong ? (ta.has-hover ? #8f73ff : #7a5cff) : (ta.has-hover ? #ffffff1f : #ffffff12);
+    background: root.strong ? (ta.has-hover ? Theme.violet-hi : Theme.violet) : (ta.has-hover ? Theme.wash-1f : Theme.wash-12);
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -151,7 +151,7 @@ component PillButton inherits Rectangle {
         font-family: Theme.font-ui;
         font-size: 12.5px;
         font-weight: 600;
-        color: root.strong ? #ffffff : Theme.text;
+        color: root.strong ? Theme.on-strong : Theme.text;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -168,7 +168,7 @@ component SendButton inherits Rectangle {
     width: 32px;
     height: 32px;
     border-radius: 16px;
-    background: root.on ? (ta.has-hover ? #8f73ff : #7a5cff) : Theme.hover;
+    background: root.on ? (ta.has-hover ? Theme.violet-hi : Theme.violet) : Theme.hover;
     accessible-role: button;
     accessible-label: "Send";
     accessible-action-default => { root.clicked(); }
@@ -178,7 +178,7 @@ component SendButton inherits Rectangle {
         viewbox-width: 24;
         viewbox-height: 24;
         commands: "M12 19V5M6 11l6-6 6 6";
-        stroke: root.on ? #ffffff : Theme.dim;
+        stroke: root.on ? Theme.on-strong : Theme.dim;
         stroke-width: 2px;
         fill: transparent;
     }
@@ -201,7 +201,7 @@ component OptionRow inherits Rectangle {
     // Any click on it, picks on or off: it takes the click, so the card stays.
     callback touched();
     border-radius: 12px;
-    background: root.chosen ? #7a6cff1c : ta.has-hover && root.enabled ? #ffffff0d : #ffffff06;
+    background: root.chosen ? Theme.violet-wash : ta.has-hover && root.enabled ? Theme.wash-0d : Theme.wash-06;
     accessible-role: button;
     accessible-label: "\{root.option.n}. \{root.option.label}";
     accessible-action-default => { root.clicked(); }
@@ -217,15 +217,15 @@ component OptionRow inherits Rectangle {
                 width: 24px;
                 height: 24px;
                 border-radius: 12px;
-                background: root.chosen ? #7a5cff : #ffffff0d;
+                background: root.chosen ? Theme.violet : Theme.wash-0d;
                 border-width: root.chosen ? 0 : 1px;
-                border-color: #ffffff14;
+                border-color: Theme.wash-14;
                 Text {
                     text: root.option.n;
                     font-family: Theme.font-ui;
                     font-size: 11.5px;
                     font-weight: 600;
-                    color: root.chosen ? #ffffff : Theme.dim;
+                    color: root.chosen ? Theme.on-strong : Theme.dim;
                 }
             }
         }
@@ -254,7 +254,7 @@ component OptionRow inherits Rectangle {
                 font-family: Theme.font-ui;
                 font-size: 11.5px;
                 font-weight: 600;
-                color: #c9a0ff;
+                color: Theme.violet-ink;
             }
         }
     }
@@ -278,7 +278,7 @@ component MiniTable inherits VerticalLayout {
     spacing: 0;
     for row in root.rows: VerticalLayout {
         height: CardLook.row-h;
-        Rectangle { height: 1px; background: #ffffff0d; }
+        Rectangle { height: 1px; background: Theme.wash-0d; }
         HorizontalLayout {
             spacing: 10px;
             for cell[i] in row.cells: VerticalLayout {
@@ -310,9 +310,9 @@ component ReplyField inherits Rectangle {
     }
     height: 44px;
     border-radius: 22px;
-    background: #ffffff08;
+    background: Theme.wash-08;
     border-width: 1px;
-    border-color: input.has-focus ? CardLook.focus-edge : #ffffff12;
+    border-color: input.has-focus ? CardLook.focus-edge : Theme.wash-12;
     HorizontalLayout {
         padding-left: 14px;
         padding-right: 6px;
@@ -329,7 +329,7 @@ component ReplyField inherits Rectangle {
                 font-family: Theme.font-ui;
                 font-size: 14px;
                 color: Theme.text;
-                selection-background-color: #7a6cff66;
+                selection-background-color: Theme.violet-sel;
                 single-line: true;
                 accessible-role: text-input;
                 accessible-label: root.placeholder;
@@ -594,7 +594,7 @@ export component CardWindow inherits Window {
                                 wrap: word-wrap;
                             }
                             if b.kind == 2: Rectangle {
-                                background: #ffffff0a;
+                                background: Theme.wash-0a;
                                 border-radius: 6px;
                                 VerticalLayout {
                                     padding: 8px;
@@ -622,9 +622,9 @@ export component CardWindow inherits Window {
                                         hover(h) => { root.link-hint = h; }
                                     }
                                 }
-                                Rectangle { height: 1px; background: b.head ? #ffffff14 : #ffffff0a; }
+                                Rectangle { height: 1px; background: b.head ? Theme.wash-14 : Theme.wash-0a; }
                             }
-                            if b.kind == 4: Rectangle { height: 1px; background: #ffffff14; }
+                            if b.kind == 4: Rectangle { height: 1px; background: Theme.wash-14; }
                         }
                     }
                 }
@@ -697,9 +697,9 @@ export component CardWindow inherits Window {
                             visible: root.other-n > 0;
                             height: root.other-n > 0 ? 44px : 0px;
                             border-radius: 12px;
-                            background: other-field.has-focus ? #ffffff08 : transparent;
+                            background: other-field.has-focus ? Theme.wash-08 : transparent;
                             border-width: 1px;
-                            border-color: other-field.has-focus ? CardLook.focus-edge : #ffffff0d;
+                            border-color: other-field.has-focus ? CardLook.focus-edge : Theme.wash-0d;
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 6px;
@@ -710,7 +710,7 @@ export component CardWindow inherits Window {
                                         width: 24px;
                                         height: 24px;
                                         border-radius: 12px;
-                                        background: #ffffff0d;
+                                        background: Theme.wash-0d;
                                         Text {
                                             text: root.other-n;
                                             font-family: Theme.font-ui;
@@ -731,6 +731,8 @@ export component CardWindow inherits Window {
                                         font-family: Theme.font-ui;
                                         font-size: 14px;
                                         color: Theme.text;
+                                        selection-background-color: Theme.selection;
+                                        selection-foreground-color: Theme.text;
                                         single-line: true;
                                         accessible-role: text-input;
                                         accessible-label: "Other answer";
@@ -775,9 +777,9 @@ export component CardWindow inherits Window {
             width: min(hint-text.preferred-width + 16px, root.width - 16px);
             height: 20px;
             border-radius: 10px;
-            background: #2a2a29;
+            background: Theme.card-raised;
             border-width: 1px;
-            border-color: #ffffff14;
+            border-color: Theme.wash-14;
             hint-text := Text {
                 x: 8px;
                 width: parent.width - 16px;

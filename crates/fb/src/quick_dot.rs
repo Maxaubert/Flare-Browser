@@ -33,7 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, ShowWindow,
 };
 
-use crate::{Ctl, with_ctl};
+use crate::{Ctl, with_win};
 
 /// How long the dot waits for Claude to start, from the send or from when its own turn began.
 pub const WAIT_MAX: Duration = Duration::from_secs(60);
@@ -706,7 +706,8 @@ impl DotUi {
 
 impl Ctl {
     fn dot_reduce(&self) -> bool {
-        self.app
+        self.win
+            .app
             .upgrade()
             .is_none_or(|app| app.global::<crate::Motion>().get_reduce())
     }
@@ -720,9 +721,12 @@ impl Ctl {
         if !self.quick_dot_ready() {
             return;
         }
-        let pinching = matches!(self.qwin.motion, crate::quick_window::Motion::Pinch { .. });
+        let pinching = matches!(
+            self.win.qwin.motion,
+            crate::quick_window::Motion::Pinch { .. }
+        );
         if pinching {
-            self.qdot.pending = Some(Pending::new(armed));
+            self.win.qdot.pending = Some(Pending::new(armed));
             self.quick_hand_off(true);
         } else {
             self.quick_dot_start(Pending::new(armed));
@@ -731,20 +735,21 @@ impl Ctl {
 
     /// The dot's window (made at the first send) and its place are there.
     fn quick_dot_ready(&mut self) -> bool {
-        if self.qdot.hwnd.is_none() {
-            self.qdot.hwnd = fb_win::layered::create_overlay(DOT_CLASS, self.hwnd, (0, 0, 1, 1))
-                .map(|h| h as isize);
-            if self.qdot.hwnd.is_none() {
+        if self.win.qdot.hwnd.is_none() {
+            self.win.qdot.hwnd =
+                fb_win::layered::create_overlay(DOT_CLASS, self.win.hwnd, (0, 0, 1, 1))
+                    .map(|h| h as isize);
+            if self.win.qdot.hwnd.is_none() {
                 log::warn!("the quick message's send dot: its window could not be made");
             }
         }
-        self.qdot.hwnd.is_some() && self.quick_dot_home().is_some()
+        self.win.qdot.hwnd.is_some() && self.quick_dot_home().is_some()
     }
 
     /// The pinch moved on to `pinch` (0 to 1): the dot takes over once it is at [`HAND_OVER_AT`] (or the pinch ended).
     pub(crate) fn quick_dot_pinch(&mut self, pinch: f32) {
         if pinch >= HAND_OVER_AT
-            && let Some(p) = self.qdot.pending.take()
+            && let Some(p) = self.win.qdot.pending.take()
         {
             self.quick_dot_start(p);
         }
@@ -753,15 +758,15 @@ impl Ctl {
     /// The dot comes where the pinch ends: the middle of the bar's window, one dot's height above its foot. An ending
     /// that came before it is played at once.
     fn quick_dot_start(&mut self, p: Pending) {
-        self.qdot.pending = None;
+        self.win.qdot.pending = None;
         let Some(at) = self.quick_dot_home() else {
             return;
         };
         let reduce = self.dot_reduce();
-        self.qdot.dot.start(Instant::now(), at, p.armed, reduce);
-        self.qdot.dots += 1;
-        self.qdot.frame_ms_max = 0.0;
-        self.qdot.seen.clear();
+        self.win.qdot.dot.start(Instant::now(), at, p.armed, reduce);
+        self.win.qdot.dots += 1;
+        self.win.qdot.frame_ms_max = 0.0;
+        self.win.qdot.seen.clear();
         self.quick_dot_frame();
         self.quick_dot_raise();
         self.quick_dot_run();
@@ -776,7 +781,7 @@ impl Ctl {
 
     /// An ending came while the pinch still hands over: kept for the dot (true: it is not for a dot there now).
     fn quick_dot_early(&mut self, e: Early) -> bool {
-        match self.qdot.pending.as_mut() {
+        match self.win.qdot.pending.as_mut() {
             Some(p) => {
                 p.keep(e);
                 true
@@ -787,34 +792,38 @@ impl Ctl {
 
     /// Where the dot sits (device px on the screen): where the pinch ends over the page area as it is now.
     fn quick_dot_home(&self) -> Option<(f32, f32)> {
-        let app = self.app.upgrade()?;
+        let app = self.win.app.upgrade()?;
         Some(home(self.page_on_screen(&app), app.window().scale_factor()))
     }
 
     /// The dot's step timer runs while it moves (not for a still dot: its wait is looked at on the main tick).
     fn quick_dot_run(&mut self) {
-        let moving = self.qdot.dot.phase != Phase::Idle && !self.qdot.dot.reduce;
-        if moving && !self.qdot.timer.running() {
-            self.qdot.timer.start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::quick_dot_step)
-            });
+        let win = self.win_id;
+        let moving = self.win.qdot.dot.phase != Phase::Idle && !self.win.qdot.dot.reduce;
+        if moving && !self.win.qdot.timer.running() {
+            self.win
+                .qdot
+                .timer
+                .start(slint::TimerMode::Repeated, STEP, move || {
+                    with_win(win, Ctl::quick_dot_step)
+                });
         } else if !moving {
-            self.qdot.timer.stop();
+            self.win.qdot.timer.stop();
         }
     }
 
     fn quick_dot_step(&mut self) {
-        let was = self.qdot.dot.phase;
+        let was = self.win.qdot.dot.phase;
         self.quick_dot_frame();
         self.quick_dot_run();
-        if self.qdot.dot.phase != was {
+        if self.win.qdot.dot.phase != was {
             self.write_state();
         }
     }
 
     /// The main tick: a still dot's wait (no motion) runs out here.
     pub(crate) fn quick_dot_tick(&mut self) {
-        if self.qdot.dot.phase == Phase::Waiting && self.qdot.dot.reduce {
+        if self.win.qdot.dot.phase == Phase::Waiting && self.win.qdot.dot.reduce {
             self.quick_dot_step();
         }
     }
@@ -822,24 +831,25 @@ impl Ctl {
     /// Draws the dot now (or hides its window once it is gone).
     fn quick_dot_frame(&mut self) {
         // SAFETY: a plain query on the main window.
-        let iconic = unsafe { IsIconic(self.hwnd as HWND) } != 0;
+        let iconic = unsafe { IsIconic(self.win.hwnd as HWND) } != 0;
         // The page area's box and the scale, once a frame. Minimised, there is none (Windows hides the owned dot):
         // the wait still runs, nothing is drawn.
         let geo = if iconic {
             None
         } else {
-            self.app
+            self.win
+                .app
                 .upgrade()
                 .map(|app| (self.page_on_screen(&app), app.window().scale_factor()))
         };
         // It stays over the page area as the window moves or the page area changes (the sidebar, the terminal).
         if let Some((page, scale)) = geo {
-            self.qdot.dot.follow(home(page, scale));
+            self.win.qdot.dot.follow(home(page, scale));
         }
         let t0 = Instant::now();
-        let look = self.qdot.dot.step(t0);
-        self.qdot.note();
-        let Some(h) = self.qdot.hwnd else {
+        let look = self.win.qdot.dot.step(t0);
+        self.win.qdot.note();
+        let Some(h) = self.win.qdot.hwnd else {
             return;
         };
         let Some(l) = look else {
@@ -853,9 +863,9 @@ impl Ctl {
             return;
         };
         // A frame like the last is not drawn again (a still dot); a dot that only waits is drawn some 30 times a second.
-        let same = self.qdot.shown && self.qdot.drawn == Some((l, page, scale));
-        let since = t0.saturating_duration_since(self.qdot.drawn_at);
-        if !paint_due(self.qdot.dot.calm(t0), same, since) {
+        let same = self.win.qdot.shown && self.win.qdot.drawn == Some((l, page, scale));
+        let since = t0.saturating_duration_since(self.win.qdot.drawn_at);
+        if !paint_due(self.win.qdot.dot.calm(t0), same, since) {
             return;
         }
         let Some(pic) = paint(&l, scale, page) else {
@@ -864,46 +874,46 @@ impl Ctl {
         };
         let done =
             fb_win::layered::put_pixels(h, POINT { x: pic.x, y: pic.y }, pic.w, pic.h, &pic.px);
-        self.qdot.frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        self.qdot.frame_ms_max = self.qdot.frame_ms_max.max(self.qdot.frame_ms);
+        self.win.qdot.frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.win.qdot.frame_ms_max = self.win.qdot.frame_ms_max.max(self.win.qdot.frame_ms);
         match done {
             Ok(()) => {
-                self.qdot.drawn = Some((l, page, scale));
-                self.qdot.drawn_at = t0;
-                self.qdot.frames += 1;
-                self.qdot.last_box = Some((pic.x, pic.y, pic.w, pic.h));
-                self.qdot.error = None;
-                if !self.qdot.shown {
-                    self.qdot.shown = true;
+                self.win.qdot.drawn = Some((l, page, scale));
+                self.win.qdot.drawn_at = t0;
+                self.win.qdot.frames += 1;
+                self.win.qdot.last_box = Some((pic.x, pic.y, pic.w, pic.h));
+                self.win.qdot.error = None;
+                if !self.win.qdot.shown {
+                    self.win.qdot.shown = true;
                     // SAFETY: our own overlay, shown without activation.
                     unsafe { ShowWindow(h as HWND, SW_SHOWNOACTIVATE) };
                 }
             }
-            Err(why) => self.qdot.error = Some(why.to_string()),
+            Err(why) => self.win.qdot.error = Some(why.to_string()),
         }
     }
 
     fn quick_dot_hide(&mut self) {
-        if self.qdot.shown
-            && let Some(h) = self.qdot.hwnd
+        if self.win.qdot.shown
+            && let Some(h) = self.win.qdot.hwnd
         {
             // SAFETY: our own overlay.
             unsafe { ShowWindow(h as HWND, SW_HIDE) };
         }
-        self.qdot.shown = false;
-        self.qdot.drawn = None;
+        self.win.qdot.shown = false;
+        self.win.qdot.drawn = None;
     }
 
     /// The dot stays above the corner card (it goes into it) and the main window's other windows. Only while one of
     /// our windows is in front: raised with another app in front, it could come over that app.
     fn quick_dot_raise(&self) {
-        let Some(h) = self.qdot.hwnd else {
+        let Some(h) = self.win.qdot.hwnd else {
             return;
         };
         // SAFETY: plain queries of the window in front and its owner.
         let ours = unsafe {
             let front = GetForegroundWindow();
-            !front.is_null() && GetAncestor(front, GA_ROOTOWNER) as isize == self.hwnd
+            !front.is_null() && GetAncestor(front, GA_ROOTOWNER) as isize == self.win.hwnd
         };
         if !ours {
             return;
@@ -934,9 +944,9 @@ impl Ctl {
         if self.quick_dot_early(Early::Work(glow)) {
             return;
         }
-        if self.qdot.dot.work(Instant::now(), glow) {
+        if self.win.qdot.dot.work(Instant::now(), glow) {
             // Above the glow's windows, which the same request may just have shown.
-            if self.qdot.dot.phase == Phase::Burst {
+            if self.win.qdot.dot.phase == Phase::Burst {
                 self.quick_dot_raise();
             }
             self.quick_dot_changed();
@@ -945,11 +955,11 @@ impl Ctl {
 
     /// A card came (its box is placed already): the dot goes to its corner.
     pub(crate) fn quick_dot_card(&mut self) {
-        if self.quick_dot_early(Early::Card) || self.qdot.dot.phase != Phase::Waiting {
+        if self.quick_dot_early(Early::Card) || self.win.qdot.dot.phase != Phase::Waiting {
             return;
         }
         let corner = self.card_corner(CARD_IN);
-        if self.qdot.dot.card(Instant::now(), corner) {
+        if self.win.qdot.dot.card(Instant::now(), corner) {
             self.quick_dot_raise();
             self.quick_dot_changed();
         }
@@ -957,17 +967,17 @@ impl Ctl {
 
     /// The card was raised (over the glow's windows): a dot on its way into it stays above it.
     pub(crate) fn quick_dot_over_card(&self) {
-        if self.qdot.dot.phase == Phase::ToCard {
+        if self.win.qdot.dot.phase == Phase::ToCard {
             self.quick_dot_raise();
         }
     }
 
     /// The bar's own turn began (its prompt hook): the dot takes this turn's events from now on.
     pub(crate) fn quick_dot_arm(&mut self) {
-        if let Some(p) = self.qdot.pending.as_mut() {
+        if let Some(p) = self.win.qdot.pending.as_mut() {
             p.armed = true;
         }
-        if self.qdot.dot.arm(Instant::now()) {
+        if self.win.qdot.dot.arm(Instant::now()) {
             self.write_state();
         }
     }
@@ -977,16 +987,16 @@ impl Ctl {
         if self.quick_dot_early(Early::Turn) {
             return;
         }
-        if self.qdot.dot.turn_over(Instant::now()) {
+        if self.win.qdot.dot.turn_over(Instant::now()) {
             self.quick_dot_changed();
         }
     }
 
     /// The bar opens again: the dot goes at once (and a pinch's hand-over that was still due does not come).
     pub(crate) fn quick_dot_reopen(&mut self) {
-        self.qdot.pending = None;
-        if self.qdot.dot.reopen() {
-            self.qdot.note();
+        self.win.qdot.pending = None;
+        if self.win.qdot.dot.reopen() {
+            self.win.qdot.note();
             self.quick_dot_hide();
             self.quick_dot_run();
         }
@@ -994,10 +1004,10 @@ impl Ctl {
 
     /// Whether the dot's window is above the card's in the windows' order (none unless both show).
     fn quick_dot_above_card(&self) -> Option<bool> {
-        let (Some(dot), Some(card)) = (self.qdot.hwnd, self.card.hwnd) else {
+        let (Some(dot), Some(card)) = (self.win.qdot.hwnd, self.win.card.hwnd) else {
             return None;
         };
-        if !self.qdot.shown || !self.card.shown {
+        if !self.win.qdot.shown || !self.win.card.shown {
             return None;
         }
         // SAFETY: plain queries on window handles; the walk ends at the top (a null window) or the cap.
@@ -1018,8 +1028,8 @@ impl Ctl {
 
     /// The e2e state's part: the phase, why it went last, its window (click-through, never activated) and frames.
     pub(crate) fn quick_dot_json(&self) -> serde_json::Value {
-        let d = &self.qdot.dot;
-        let ex = self.qdot.hwnd.map(|h| {
+        let d = &self.win.qdot.dot;
+        let ex = self.win.qdot.hwnd.map(|h| {
             // SAFETY: a plain query on our own window.
             unsafe { GetWindowLongPtrW(h as HWND, GWL_EXSTYLE) as u32 }
         });
@@ -1031,20 +1041,20 @@ impl Ctl {
             "phase": d.phase.word(),
             "ended": d.ended.map(End::word),
             "armed": d.armed,
-            "pending": self.qdot.pending.is_some(),
+            "pending": self.win.qdot.pending.is_some(),
             "above_card": self.quick_dot_above_card(),
             "at": [d.at.0, d.at.1],
             "to": d.to.map(|t| [t.0, t.1]),
             "wait_ms": d.wait.as_millis() as u64,
-            "shown": self.qdot.shown,
-            "frames": self.qdot.frames,
-            "box": self.qdot.last_box.map(|b| [b.0, b.1, b.2, b.3]),
-            "frame_ms": self.qdot.frame_ms,
-            "frame_ms_max": self.qdot.frame_ms_max,
-            "error": self.qdot.error,
+            "shown": self.win.qdot.shown,
+            "frames": self.win.qdot.frames,
+            "box": self.win.qdot.last_box.map(|b| [b.0, b.1, b.2, b.3]),
+            "frame_ms": self.win.qdot.frame_ms,
+            "frame_ms_max": self.win.qdot.frame_ms_max,
+            "error": self.win.qdot.error,
             "pointer_through": through,
-            "dots": self.qdot.dots,
-            "seen": self.qdot.seen,
+            "dots": self.win.qdot.dots,
+            "seen": self.win.qdot.seen,
         })
     }
 }

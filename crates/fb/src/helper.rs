@@ -301,6 +301,30 @@ pub fn hex(bytes: &[u8]) -> String {
 
 // ---- the wire ----
 
+/// Terminal tab numbers are handed out per window in blocks of this size (window 1 from 1, window 2 from
+/// 1000001, ...).
+pub const TERM_IDS_PER_WINDOW: u64 = 1_000_000;
+
+/// The methods whose outcome belongs to the window of the terminal the session runs in.
+const FROM_A_TERMINAL: [&str; 5] = ["page", "turn", "card", "question", "notice"];
+
+/// `params` with the sender's terminal tab (`term`: its `FB_TERM_ID`), for the methods that need it.
+pub fn with_term(method: &str, mut params: Value, term: Option<&str>) -> Value {
+    if FROM_A_TERMINAL.contains(&method)
+        && params.is_object()
+        && let Some(id) = term.and_then(|t| t.parse::<u64>().ok())
+    {
+        params["term"] = json!(id);
+    }
+    params
+}
+
+/// The number of the window whose terminal sent the request (None: it did not say).
+pub fn sender_window(params: &Value) -> Option<u32> {
+    let id = params["term"].as_u64().filter(|&id| id > 0)?;
+    u32::try_from(id / TERM_IDS_PER_WINDOW + 1).ok()
+}
+
 /// A request line: the token, the method and its parameters.
 pub fn request(token: &str, method: &str, params: Value) -> String {
     json!({"token": token, "method": method, "params": params}).to_string()
@@ -1868,6 +1892,22 @@ mod tests {
         assert_eq!(clean_lines_cut("ab\ncd", 2), ("ab...".to_string(), true));
         assert_eq!(clean_lines_cut("ab\n\n", 2), ("ab".to_string(), false));
         assert_eq!(r["length"], 12);
+    }
+
+    #[test]
+    fn a_hook_names_its_terminal_and_so_its_window() {
+        let p = with_term("card", json!({"title": "t"}), Some("2000003"));
+        assert_eq!(p["term"], 2_000_003);
+        assert_eq!(sender_window(&p), Some(3));
+        assert_eq!(
+            sender_window(&with_term("notice", json!({}), Some("7"))),
+            Some(1)
+        );
+        // Actions act on the window used last: they do not say.
+        assert_eq!(with_term("click", json!({}), Some("7")), json!({}));
+        for bad in [None, Some(""), Some("x")] {
+            assert_eq!(sender_window(&with_term("card", json!({}), bad)), None);
+        }
     }
 
     #[test]

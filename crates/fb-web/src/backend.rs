@@ -178,6 +178,40 @@ pub enum Nav {
     Stop,
 }
 
+/// A permission the window may be asked to grant (`WebEvent::Permission`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PermissionKind {
+    Camera,
+    Microphone,
+    Location,
+    /// Reading the clipboard's text.
+    Clipboard,
+}
+
+impl PermissionKind {
+    /// The fixed word the kind is saved and logged under.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Camera => "camera",
+            Self::Microphone => "microphone",
+            Self::Location => "location",
+            Self::Clipboard => "clipboard",
+        }
+    }
+
+    /// The kind a saved word names.
+    pub fn from_word(w: &str) -> Option<Self> {
+        [
+            Self::Camera,
+            Self::Microphone,
+            Self::Location,
+            Self::Clipboard,
+        ]
+        .into_iter()
+        .find(|k| k.word() == w)
+    }
+}
+
 /// What a web view reports.
 #[derive(Clone, PartialEq, Eq)]
 pub enum WebEvent {
@@ -234,6 +268,15 @@ pub enum WebEvent {
         host: String,
         url: String,
     },
+    /// A page asked for a permission the window may grant (`PermissionKind`): nothing is allowed until
+    /// `answer_permission`. `origin` is the asking origin (`scheme://host[:port]`, http or https, the page's own).
+    /// A request of another kind, from another origin or from an app page is denied by the engine and never gets here.
+    Permission {
+        tab: String,
+        id: u64,
+        kind: PermissionKind,
+        origin: String,
+    },
     /// A download the window said yes to moved on: the bytes so far, the size the server gave (None: it
     /// gave none) and its state. Sent at each change of state and now and then while bytes come. A download
     /// belongs to no tab (it outlives its page), so this event is never wrapped by a slot.
@@ -265,6 +308,13 @@ pub enum WebEvent {
     NewTab {
         tab: String,
         url: String,
+    },
+    /// The person asked for a link in a popup over the page ([`crate::glance`]): `asked` for Alt+click and the
+    /// context menu's item, false for a pinned tab's click on a link to another site. `url` is http or https.
+    Glance {
+        tab: String,
+        url: String,
+        asked: bool,
     },
     /// The page's icon changed: its PNG bytes, or None when the page has none or it could not be read. `url` is the
     /// page's address when the engine said the icon changed (the bytes come later, and the tab may have gone on to
@@ -402,6 +452,54 @@ pub enum WebEvent {
 pub struct CookieImport {
     pub added: usize,
     pub refused: Vec<usize>,
+    /// The cookies with an expiry in the whole jar after it, as the engine counts them.
+    pub lasting: usize,
+}
+
+impl WebEvent {
+    /// The tab the event is of (an overlay view's: the tab that owns it); None for an event of the app's.
+    pub fn tab(&self) -> Option<&str> {
+        match self {
+            WebEvent::Ready { tab, .. }
+            | WebEvent::Failed { tab, .. }
+            | WebEvent::Loading { tab, .. }
+            | WebEvent::Loaded { tab, .. }
+            | WebEvent::Url { tab, .. }
+            | WebEvent::SameDocument { tab, .. }
+            | WebEvent::Download { tab, .. }
+            | WebEvent::Permission { tab, .. }
+            | WebEvent::Found { tab, .. }
+            | WebEvent::Title { tab, .. }
+            | WebEvent::History { tab, .. }
+            | WebEvent::NewTab { tab, .. }
+            | WebEvent::Glance { tab, .. }
+            | WebEvent::Favicon { tab, .. }
+            | WebEvent::Refused { tab, .. }
+            | WebEvent::AppLink { tab, .. }
+            | WebEvent::Still { tab, .. }
+            | WebEvent::Blocked { tab, .. }
+            | WebEvent::Key { tab, .. }
+            | WebEvent::Focus { tab, .. }
+            | WebEvent::FullScreen { tab, .. }
+            | WebEvent::Suspended { tab, .. }
+            | WebEvent::Resumed { tab, .. }
+            | WebEvent::Audio { tab, .. }
+            | WebEvent::Gone { tab, .. }
+            | WebEvent::Bridge { tab, .. }
+            | WebEvent::Cdp { tab, .. }
+            | WebEvent::ContentSize { tab, .. }
+            | WebEvent::Note { tab, .. } => Some(tab),
+            WebEvent::View { slot, .. } => Some(&slot.owner),
+            WebEvent::Pump
+            | WebEvent::Runtime(_)
+            | WebEvent::DownloadProgress { .. }
+            | WebEvent::Script { .. }
+            | WebEvent::CookiesImported { .. }
+            | WebEvent::Extension { .. }
+            | WebEvent::Extensions(_)
+            | WebEvent::ExtensionChanged { .. } => None,
+        }
+    }
 }
 
 /// The event of the view in `slot`: as it is for a tab's page, wrapped in `WebEvent::View` for any other slot.
@@ -553,11 +651,13 @@ impl WebEvent {
             WebEvent::Url { .. } => "Url",
             WebEvent::SameDocument { .. } => "SameDocument",
             WebEvent::Download { .. } => "Download",
+            WebEvent::Permission { .. } => "Permission",
             WebEvent::DownloadProgress { .. } => "DownloadProgress",
             WebEvent::Found { .. } => "Found",
             WebEvent::Title { .. } => "Title",
             WebEvent::History { .. } => "History",
             WebEvent::NewTab { .. } => "NewTab",
+            WebEvent::Glance { .. } => "Glance",
             WebEvent::Favicon { .. } => "Favicon",
             WebEvent::Refused { .. } => "Refused",
             WebEvent::AppLink { .. } => "AppLink",
@@ -681,6 +781,36 @@ pub struct ControllerProbe {
     pub suspended: bool,
     /// The memory target the app set for the page is Low (a page behind the front one, `set_background`).
     pub memory_low: bool,
+    /// The engine says the page is silenced (`IsMuted`).
+    pub muted: bool,
+}
+
+/// The colour scheme pages are told the person prefers (`prefers-color-scheme`). The app turns "System" into one of
+/// these before it asks (look plan P2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ColorScheme {
+    Light,
+    #[default]
+    Dark,
+}
+
+/// How the engine looks to pages: the scheme they are told, and the colour a view shows before its page has painted
+/// (and behind a page with no background of its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageLook {
+    pub scheme: ColorScheme,
+    /// Red, green, blue. Always opaque: the engine takes no other alpha on Windows.
+    pub background: [u8; 3],
+}
+
+impl Default for PageLook {
+    /// The dark look, the ground of `fb_theme::look::Palette::dark()`.
+    fn default() -> Self {
+        Self {
+            scheme: ColorScheme::Dark,
+            background: [0x17, 0x17, 0x17],
+        }
+    }
 }
 
 /// One web view per slot: the page of each tab that has one, and an overlay view above a tab's page
@@ -702,12 +832,28 @@ pub trait WebBackend {
         self.set_view_visible(&Slot::page(tab), visible);
     }
     fn set_view_bounds(&mut self, slot: &Slot, bounds: PhysRect);
+    /// The tab's page asks for a popup on a plain click on a link to another site (a pinned tab), or no longer.
+    /// Alt+click needs no call: every page has it.
+    fn set_link_glance(&mut self, _tab: &str, _on: bool) {}
     fn set_view_visible(&mut self, slot: &Slot, visible: bool);
     /// The window the pages sit in moved (or changed monitor or size): the browser must be told, or the
     /// popups it draws (a select's list, the IME's candidates, its menus) keep the old screen position.
     fn parent_moved(&mut self) {}
+    /// Puts the view of `slot` in another of the app's windows (`parent`, its HWND). The page is not reloaded.
+    /// The window it leaves must still exist: a view whose parent went first is dead. The move gives no focus
+    /// event, and the caller sets the new bounds. A slot with no view does nothing. False: the engine refused, and
+    /// the view stays where it was.
+    fn move_view(&mut self, slot: &Slot, parent: isize) -> bool;
+    /// The window (its HWND) the views opened from now on are made in.
+    fn set_parent(&mut self, _parent: isize) {}
     /// Takes a still of the page; answered by `WebEvent::Still` with the same token.
     fn capture_still(&mut self, tab: &str, token: u64);
+    /// A still that is only kept small (the Ctrl+Tab switcher, the tab slide), answered the same way. It may be a
+    /// JPEG: the engine encodes one many times faster than the PNG, and while it encodes, calls into it (closing
+    /// a view) wait.
+    fn capture_picture(&mut self, tab: &str, token: u64) {
+        self.capture_still(tab, token);
+    }
     /// Gives the page the keyboard.
     fn focus(&mut self, tab: &str);
     /// Gives the view of `slot` (an extension popup) the keyboard.
@@ -723,6 +869,12 @@ pub trait WebBackend {
     /// Low (`MemoryUsageTargetLevel`, spec section 10.1). Hiding a page (an overlay over the front one) does not
     /// change it. A new view starts behind when it opens hidden.
     fn set_background(&mut self, tab: &str, background: bool);
+    /// Sets the preferred colour scheme pages are told and the default background colour of every view, now and for
+    /// the views made later (look plan P2). The profile has one scheme, so it is the same for all views.
+    fn set_page_look(&mut self, look: PageLook);
+    /// Silences the tab's page or gives it its sound back (the tab menu; a closed tab's view that stays on the
+    /// screen for a moment). The view keeps it: one not live yet takes it as it goes live.
+    fn set_muted(&mut self, tab: &str, muted: bool);
     /// Closes and frees the tab's page view. The browser environment goes with the last view.
     fn close(&mut self, tab: &str) {
         self.close_view(&Slot::page(tab));
@@ -736,6 +888,10 @@ pub trait WebBackend {
     /// download UI stays hidden; `WebEvent::DownloadProgress` tells how it goes), None refuses it. Unknown ids
     /// are ignored.
     fn answer_download(&mut self, id: u64, save_to: Option<PathBuf>);
+    /// The answer a `WebEvent::Permission` asked for: true allows it (for this once: the engine saves nothing),
+    /// false denies it. Unknown ids are ignored. A request whose page closed or went to another site is denied by
+    /// the engine itself.
+    fn answer_permission(&mut self, id: u64, allow: bool);
     /// Pauses, resumes or cancels a download under way. Unknown or ended ones are ignored.
     fn download_control(&mut self, id: u64, control: DownloadControl);
     /// A find in the tab's page; answered by `WebEvent::Found` (also later, as the page changes). A tab
@@ -756,6 +912,11 @@ pub trait WebBackend {
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>);
     /// Where a tab's page asks for the bridge's script of each address it goes to (set before the first view).
     fn set_page_bridge(&mut self, bridge: Option<PageBridge>);
+
+    /// Serves `folder` to every tab's page at `https://<host>/` (a virtual host, no network, cross-origin reads
+    /// denied; the engine answers Range requests, so a video seeks). None turns it off. Kept for the views made
+    /// later. The new tab page's own files (`ntp_page.rs`) are served this way; no other site can reach the folder.
+    fn map_site(&mut self, _host: &str, _folder: Option<&Path>) {}
     /// Runs `js` in the bridge's world of the tab's page, in the context a `WebEvent::Bridge` named (never the
     /// person's gesture). A context that has gone (the page moved on) is let go quietly.
     fn bridge_reply(&mut self, tab: &str, context: i64, js: &str);
@@ -772,8 +933,12 @@ pub trait WebBackend {
     /// zoomed out to fit, so nothing of it is cut).
     fn set_view_zoom(&mut self, slot: &Slot, factor: f64);
     /// Rounds the corners of the overlay view in `slot` to `radius` device pixels (a window region on the view's own
-    /// window, that follows its box; 0: square again). PR 17: the toolbar popup's frame. A page view stays square.
+    /// window, that follows its box; 0: square again). PR 17: the toolbar popup's frame. A page view follows
+    /// `set_page_corners`.
     fn set_view_corners(&mut self, _slot: &Slot, _radius: f64) {}
+    /// Rounds the corners of every page view to `radius` device pixels, those open now and those made later (look
+    /// plan P4: the inset page card; 0: square again). The default does nothing (an engine without the support).
+    fn set_page_corners(&mut self, _radius: f64) {}
     /// The rounded region the view in `slot` has now, `[left, top, right, bottom]` in its window's pixels (the e2e
     /// reads it). None: no region, or no window known.
     fn view_region(&self, _slot: &Slot) -> Option<[i32; 4]> {
@@ -1079,6 +1244,41 @@ mod tests {
     }
 
     #[test]
+    fn the_fake_records_the_page_look() {
+        let (sink, _seen) = collecting();
+        let mut fake = FakeWeb::new(sink);
+        assert_eq!(PageLook::default().scheme, ColorScheme::Dark);
+        let light = PageLook {
+            scheme: ColorScheme::Light,
+            background: [0xf5, 0xf2, 0xeb],
+        };
+        fake.set_page_look(light);
+        fake.set_page_look(PageLook::default());
+        let calls = fake.calls();
+        assert_eq!(calls[0], Call::PageLook(light));
+        assert_eq!(calls[1], Call::PageLook(PageLook::default()));
+    }
+
+    #[test]
+    fn page_corners_reach_the_views_open_and_the_views_made_later() {
+        let (sink, _seen) = collecting();
+        let mut web = FakeWeb::new(sink);
+        let r = PhysRect {
+            x: 0,
+            y: 0,
+            w: 10,
+            h: 10,
+        };
+        web.open("t1", "https://a.example/", r, true);
+        web.set_page_corners(12.0);
+        web.open("t2", "https://b.example/", r, false);
+        let s = web.state.borrow();
+        assert_eq!(s.views[&Slot::page("t1")].corners, 12.0);
+        assert_eq!(s.views[&Slot::page("t2")].corners, 12.0);
+        assert!(s.calls.contains(&Call::PageCorners(12.0)));
+    }
+
+    #[test]
     fn the_fake_suspends_only_a_hidden_page_and_any_use_wakes_it() {
         let (sink, seen) = collecting();
         let mut web = FakeWeb::new(sink);
@@ -1179,7 +1379,8 @@ mod tests {
                 2,
                 Ok(CookieImport {
                     added: 2,
-                    refused: vec![1]
+                    refused: vec![1],
+                    lasting: 2,
                 })
             )
         );

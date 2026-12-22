@@ -15,30 +15,43 @@
 //! Processes are found and ended by job and PID only, never by name (build rule 4).
 
 mod adblock;
+mod address_fill;
 mod downloads;
 mod ext;
 mod ext_install;
 mod frames;
+mod glance;
 mod import;
 mod layout;
+mod newtab_preload;
+mod newtab_smooth;
+mod newtab_url;
 mod omni;
+mod page_full;
+mod page_video;
 mod pages;
 mod pages_nav;
+mod permission_icon;
 mod popup_size;
 mod quick;
 mod quick_flicker;
 mod quick_keys;
+mod quit;
 mod server;
 mod session;
 mod settings_cog;
 mod shots;
 mod sleep;
+mod split;
 mod store;
+mod tab_perf;
+mod tab_spam;
 mod tabs;
 mod term;
 mod term_ready;
 mod tips;
 mod toolbar_pins;
+mod windows;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -120,10 +133,22 @@ enum Needs {
     RealExt,
     /// A desktop the person does not see: the window takes the keys for real (`tools/e2e/hidden.ps1`, PR 16).
     HiddenDesktop,
+    /// A measurement, not a check: only when its name is given.
+    ByName,
 }
 
 const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("boot", boot, Needs::Nothing),
+    ("tab-perf", tab_perf::perf, Needs::ByName),
+    ("tab-spam", tab_spam::spam, Needs::ByName),
+    ("newtab-smooth", newtab_smooth::smooth, Needs::Nothing),
+    ("newtab-preload", newtab_preload::preload, Needs::Nothing),
+    ("newtab-time", newtab_preload::time, Needs::ByName),
+    (
+        "newtab-preload-focus",
+        newtab_preload::focus,
+        Needs::HiddenDesktop,
+    ),
     ("reap", reap, Needs::Nothing),
     ("fail-exit", fail_exit, Needs::Nothing),
     ("ext-content-script", ext::content_script, Needs::Nothing),
@@ -191,7 +216,31 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("omni-bar", omni::bar, Needs::Nothing),
     ("omni-window", omni::window, Needs::Nothing),
     ("omni-recents", omni::recents, Needs::Nothing),
+    ("address-autofill", address_fill::dark, Needs::Nothing),
+    (
+        "address-autofill-light",
+        address_fill::light,
+        Needs::Nothing,
+    ),
+    ("glance", glance::dark, Needs::Nothing),
+    ("glance-light", glance::light, Needs::Nothing),
+    ("glance-pinned", glance::pinned, Needs::Nothing),
+    ("page-full", page_full::full, Needs::Nothing),
+    ("page-video", page_video::video, Needs::Nothing),
+    ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
+    ("permission-icon", permission_icon::dark, Needs::Nothing),
+    (
+        "permission-icon-light",
+        permission_icon::light,
+        Needs::Nothing,
+    ),
     ("sidebar-newtab", tabs::new_tab_row, Needs::Nothing),
+    ("newtab-url", newtab_url::set_and_use, Needs::Nothing),
+    (
+        "newtab-url-focus",
+        newtab_url::keeps_the_keys,
+        Needs::HiddenDesktop,
+    ),
     ("backdrop-blur", quick::backdrop_blur, Needs::Nothing),
     ("quick-face-look", quick::face_look, Needs::Nothing),
     ("quick-bar", quick::bar, Needs::Nothing),
@@ -208,11 +257,42 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::HiddenDesktop,
     ),
     ("tabs-popup", tabs::popup, Needs::Nothing),
-    ("tabs-menu-still", tabs::menu_still, Needs::Nothing),
+    ("tabs-menu-live", tabs::menu_live, Needs::Nothing),
+    ("tabs-icons-restart", tabs::icons_restart, Needs::Nothing),
     ("tabs-layout", tabs::layout, Needs::Nothing),
     ("tabs-drag-pin", tabs::drag_pin, Needs::Nothing),
     ("tabs-sidebar-slide", tabs::sidebar_slide, Needs::Nothing),
     ("toolbar-right", tabs::toolbar_right, Needs::Nothing),
+    ("split-open", split::open, Needs::Nothing),
+    ("split-focus", split::focus, Needs::Nothing),
+    ("split-menu", split::menu_rows, Needs::Nothing),
+    ("split-close", split::close, Needs::Nothing),
+    ("split-restore", split::restore, Needs::Nothing),
+    ("split-sleep", split::sleep, Needs::Nothing),
+    ("split-pages", split::pages, Needs::Nothing),
+    ("drag-split-4-sides", split::drag_sides, Needs::Nothing),
+    ("drag-split-nested", split::drag_nested, Needs::Nothing),
+    ("drag-split-full", split::drag_full, Needs::Nothing),
+    ("drag-cancel", split::drag_cancel, Needs::Nothing),
+    ("window-tear-off", windows::tear_off, Needs::Nothing),
+    ("window-menu-move", windows::menu_move, Needs::Nothing),
+    (
+        "drag-between-windows",
+        windows::between_windows,
+        Needs::Nothing,
+    ),
+    (
+        "drag-between-windows-split",
+        windows::between_windows_split,
+        Needs::Nothing,
+    ),
+    ("window-restore-two", windows::restore_two, Needs::Nothing),
+    (
+        "drag-reorder-unchanged",
+        split::drag_reorder,
+        Needs::Nothing,
+    ),
+    ("split-resize", split::resize, Needs::Nothing),
     ("session-restore", session::restore, Needs::Nothing),
     ("session-cookie", session::cookie, Needs::Nothing),
     ("session-kill", session::kill, Needs::Nothing),
@@ -236,6 +316,13 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-echo", term::echo, Needs::Nothing),
     ("term-dock", term::dock, Needs::Nothing),
     ("term-detach", term::detach, Needs::Nothing),
+    ("quit-close-window", quit::close_window, Needs::Nothing),
+    (
+        "quit-close-all-windows",
+        quit::close_all_windows,
+        Needs::Nothing,
+    ),
+    ("quit-no-wake", quit::no_wake, Needs::Nothing),
     ("term-quit", term::quit, Needs::Nothing),
     ("term-job", term::job, Needs::Nothing),
     ("term-settings", term::settings, Needs::Nothing),
@@ -261,6 +348,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ),
     ("term-dock-list", settings_cog::dock_list, Needs::Nothing),
     ("toolbar-pins", toolbar_pins::pins_scenario, Needs::Nothing),
+    (
+        "foot-dock-edit",
+        toolbar_pins::dock_scenario,
+        Needs::Nothing,
+    ),
     ("term-ai-ready", term_ready::ai_ready, Needs::Nothing),
     ("sleep-levels", sleep::levels, Needs::Nothing),
     ("sleep-download", sleep::download, Needs::Nothing),
@@ -350,6 +442,11 @@ fn main() -> ExitCode {
         if *needs == Needs::HiddenDesktop && !ctx.hidden_desktop {
             skipped += 1;
             println!("SKIP {name}: needs a hidden desktop (tools/e2e/hidden.ps1)");
+            continue;
+        }
+        if *needs == Needs::ByName && !opts.filters.iter().any(|f| f == name) {
+            skipped += 1;
+            println!("SKIP {name}: runs only when named");
             continue;
         }
         let t0 = Instant::now();
@@ -668,6 +765,27 @@ impl Run {
             Duration::from_secs(15),
             |s| s["cmd_done"].as_u64().unwrap_or(0) >= id,
         )
+    }
+
+    /// Waits for the app to end with code 0 by itself (after a close it was sent).
+    fn ended(&mut self) -> Result<(), String> {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(15) {
+            if let Ok(Some(status)) = self.child.try_wait() {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("the app ended with {status}"))
+                };
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let log = log_tail(&fb_win::paths::log_dir(self.profile()).join("fb.log"));
+        let tail: Vec<&str> = log.lines().rev().take(8).collect();
+        Err(format!(
+            "the app still ran 15 s after the close; the log ends (newest first):\n{}",
+            tail.join("\n")
+        ))
     }
 
     /// A key press, as the runner names it (`ctrl+t`), through the app's key handler.

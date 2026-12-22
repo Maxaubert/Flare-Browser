@@ -7,7 +7,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { TextButton, Switch, PageHead, Field, Section, EmptyState, Icon, Ink, PageColumn } from "page.slint";
+import { TextButton, Switch, PageHead, Field, EmptyState, Icon, Ink, PageColumn, Card, GroupTitle } from "page.slint";
 
 export struct ExtRowItem {
     name: string,
@@ -96,6 +96,8 @@ export component ExtensionsPage inherits Rectangle {
     // under the other, so its switch stays on the page.
     property <bool> narrow: body.width < 360px;
     property <bool> rows-narrow: body.width < 440px;
+    // The narrowest column (240 px beside a docked terminal): the row drops its icon, or the 56 px switch hangs off it.
+    property <bool> rows-tiny: body.width < 260px;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
     // The first extension's text and buttons' right end and its switch's right end (window coordinates), set by its
@@ -174,8 +176,8 @@ export component ExtensionsPage inherits Rectangle {
             Rectangle { height: 8px; }
             Text {
                 text: root.message != "" ? root.message
-                    : root.store-on ? "Press Get extensions, then Add to Chrome on an extension's page in the store."
-                    : "Extensions load from a folder with a manifest.json, or from a packed .crx or .zip file.";
+                    : root.store-on ? "Or paste a store link, or the path of a folder, .crx or .zip file."
+                    : "A folder needs a manifest.json.";
                 font-family: Theme.font-ui;
                 font-size: 12px;
                 color: root.message-error ? Ink.danger : Theme.dim;
@@ -184,18 +186,10 @@ export component ExtensionsPage inherits Rectangle {
             if root.rows.length == 0: EmptyState {
                 glyph: Glyphs.puzzle;
                 title: "No extensions yet";
-                line: root.store-on ? "Press Get extensions to browse the Chrome Web Store, or install one from a file above." : "Paste the full path of an extension's folder, .crx or .zip file above.";
+                line: root.store-on ? "Get one from the store, or install a file above." : "Paste a path above to install one.";
             }
-            if root.rows.length > 0: VerticalLayout {
-                padding-top: 28px;
-                padding-bottom: 10px;
-                Section { text: "Installed"; }
-            }
-            if root.rows.length > 0: Rectangle {
-                background: Ink.surface;
-                border-radius: 10px;
-                border-width: Px.hair();
-                border-color: Theme.divider;
+            if root.rows.length > 0: GroupTitle { text: "Installed"; }
+            if root.rows.length > 0: Card {
                 VerticalLayout {
                     for row[i] in root.rows: Rectangle {
                         // The first row's text and buttons' column and its switch: their right ends, for the e2e (review
@@ -214,9 +208,9 @@ export component ExtensionsPage inherits Rectangle {
                         animate background { duration: Motion.d(90ms); }
                         rta := TouchArea { }
                         if i > 0: Rectangle {
-                            x: 64px;
+                            x: root.rows-tiny ? 12px : 64px;
                             y: 0px;
-                            width: parent.width - 64px;
+                            width: parent.width - self.x;
                             height: Px.hair();
                             background: Ink.line;
                         }
@@ -224,7 +218,7 @@ export component ExtensionsPage inherits Rectangle {
                             padding: root.rows-narrow ? 10px : 14px;
                             padding-left: root.rows-narrow ? 12px : 16px;
                             spacing: root.rows-narrow ? 10px : 14px;
-                            VerticalLayout {
+                            if !root.rows-tiny: VerticalLayout {
                                 alignment: start;
                                 ExtIcon {
                                     has-icon: row.has-icon;
@@ -236,6 +230,9 @@ export component ExtensionsPage inherits Rectangle {
                                 horizontal-stretch: 1;
                                 spacing: 3px;
                                 alignment: center;
+                                // 6.8A: an extension that is off dims to 55 % (150 ms).
+                                opacity: row.enabled ? 1 : 0.55;
+                                animate opacity { duration: Motion.d(150ms); easing: ease-out; }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     Text {
@@ -353,7 +350,7 @@ export component ExtensionsPage inherits Rectangle {
             VerticalLayout {
                 padding-top: 18px;
                 Text {
-                    text: "Extensions run in the browser engine (Microsoft Edge WebView2). A button's badge and changing icon are not shown: the engine does not tell the browser about them.";
+                    text: "The engine (WebView2) does not show button badges or changing icons.";
                     font-family: Theme.font-ui;
                     font-size: 11.5px;
                     color: Theme.dim;

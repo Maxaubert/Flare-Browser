@@ -19,7 +19,7 @@ pub const ENGINE_MAX: u64 = 128 * 1024 * 1024;
 /// The largest `meta.json` read.
 pub const META_MAX: u64 = 1024 * 1024;
 /// The adblock-rust version the engine file was made by: another version makes it anew.
-pub const ENGINE_VERSION: &str = "adblock-0.13.6";
+pub const ENGINE_VERSION: &str = "adblock-0.13.7";
 
 /// What the cache knows of one list.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,5 +290,18 @@ mod tests {
         let k2 = engine_key(&m, &ids);
         assert_ne!(k1, k2);
         assert_eq!(k2, engine_key(&m, &["a".to_string(), "b".to_string()]));
+    }
+
+    /// A bump of the crate must make the saved engine anew: the key names the version `Cargo.lock` has.
+    #[test]
+    fn the_engine_version_is_the_locked_one() {
+        let lock = include_str!("../../../Cargo.lock").replace("\r\n", "\n");
+        let locked = lock
+            .split("[[package]]")
+            .find(|p| p.contains("\nname = \"adblock\"\n"))
+            .and_then(|p| p.split("\nversion = \"").nth(1))
+            .and_then(|v| v.split('"').next())
+            .expect("adblock is in Cargo.lock");
+        assert_eq!(ENGINE_VERSION, format!("adblock-{locked}"));
     }
 }

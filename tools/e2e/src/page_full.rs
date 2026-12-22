@@ -1,0 +1,159 @@
+//! `page-full` (issue 132): a page in full screen has the whole window, with the banner that says how to leave it.
+//!
+//! A real click (DevTools Protocol) starts it, as `requestFullscreen` needs one. The window's own mode is never changed
+//! under `--e2e` (it would come onto the screen): the state says what was wanted.
+
+use serde_json::{Value, json};
+
+use crate::glance::click;
+use crate::omni::shot_path;
+use crate::tabs::{WAIT, check, front_title, start_with_settings, tabs};
+use crate::{Ctx, Run, shots};
+
+const TITLE: &str = "fb-e2e full screen";
+
+fn enter(run: &mut Run) -> Result<Value, String> {
+    run.script(false, "window.fbAsk = null, 0")?;
+    // The engine grants it only to a page that has the focus, which the parked window never has.
+    run.cdp("Page.bringToFront", &json!({}))?;
+    run.cdp(
+        "Emulation.setFocusEmulationEnabled",
+        &json!({"enabled": true}),
+    )?;
+    click(run, "go", 0)?;
+    let said = run.script_until(
+        false,
+        "the engine's answer to the request",
+        "window.fbAsk",
+        WAIT,
+        |v| v.as_str().is_some_and(|a| a != "asked"),
+    )?;
+    if said != "in" {
+        return Err(format!("full screen was {said}"));
+    }
+    run.wait_for("the page over the whole window", WAIT, |s| {
+        let (win, page) = (&s["ui"]["window"], &s["ui"]["page_rect"]);
+        s["full"]["on"] == true
+            && page[0] == 0
+            && page[1] == 0
+            && page[2] == win[0]
+            && page[3] == win[1]
+            && s["probe"]["bounds"] == *page
+    })
+}
+
+fn left(run: &mut Run, how: &str, before: &Value) -> Result<Value, String> {
+    let rect = before["ui"]["page_rect"].clone();
+    run.wait_for(&format!("the window as it was, after {how}"), WAIT, |s| {
+        s["full"]["on"] == false && s["full"]["banner"].is_null() && s["ui"]["page_rect"] == rect
+    })
+}
+
+/// The page itself is out of full screen too.
+fn page_left(run: &mut Run) -> Result<(), String> {
+    run.script_until(
+        false,
+        "the page out of full screen",
+        "document.fullscreenElement === null",
+        WAIT,
+        |v| v == true,
+    )
+    .map(drop)
+}
+
+pub fn full(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start_with_settings(ctx, "/full", TITLE, json!({"appearance": "dark"}))?;
+    let before = run.cmd(json!({"do": "noop"}))?;
+    check(
+        before["full"]["on"] == false,
+        "nothing is in full screen",
+        &before,
+    )?;
+
+    let s = enter(&mut run)?;
+    let banner = &s["full"]["banner"];
+    check(
+        banner["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("127.0.0.1") && t.ends_with("press")),
+        &format!("the banner names the site ({banner})"),
+        &s,
+    )?;
+    let n = |v: &Value| v.as_i64().unwrap_or(-1);
+    let (b, w) = (&banner["box"], n(&s["ui"]["window"][0]));
+    check(
+        (n(&b[0]) * 2 + n(&b[2]) - w).abs() <= 1,
+        &format!("the banner {b} is centred in {w}"),
+        &s,
+    )?;
+    check(
+        s["full"]["window_mode"] == false,
+        "the e2e's window changed its mode",
+        &s,
+    )?;
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    run.cmd(json!({"do": "noop"}))?;
+    let path = shot_path(ctx, &run, "page-full")?;
+    shots::save(run.hwnd()?, None, &path)?;
+    println!("    shot: {}", path.display());
+    // The banner leaves by itself, the page stays.
+    let s = run.wait_for("the banner gone", WAIT, |s| s["full"]["banner"].is_null())?;
+    check(
+        s["full"]["on"] == true,
+        "the page is in full screen still",
+        &s,
+    )?;
+
+    // The page's own way out.
+    run.script(false, "void document.exitFullscreen()")?;
+    left(&mut run, "the page's own exit", &before)?;
+
+    // Escape with the keys in the window.
+    enter(&mut run)?;
+    run.key("esc")?;
+    left(&mut run, "Escape in the window", &before)?;
+    page_left(&mut run)?;
+
+    // The find bar needs the window's rows.
+    enter(&mut run)?;
+    run.key("ctrl+f")?;
+    run.wait_for("the find bar in the window", WAIT, |s| {
+        s["full"]["on"] == false && s["ui"]["page_rect"][1] != 0
+    })?;
+    page_left(&mut run)?;
+    run.cmd(json!({"do": "find-close"}))?;
+    left(&mut run, "the find bar", &before)?;
+
+    // Another tab ends it, and the tab is not in it when it is back.
+    enter(&mut run)?;
+    run.key("ctrl+t")?;
+    let s = run.wait_for("a new tab in the window", WAIT, |s| tabs(s).len() == 2)?;
+    check(s["full"]["on"] == false, "a new tab in full screen", &s)?;
+    run.key("ctrl+w")?;
+    run.wait_for("the first tab again", WAIT, |s| tabs(s).len() == 1)?;
+    left(&mut run, "another tab", &before)?;
+    page_left(&mut run)?;
+    run.quit()
+}
+
+/// `page-full-esc` (hidden desktop only): Escape typed as Windows delivers it, into the engine's own window.
+pub fn escape(ctx: &Ctx) -> Result<(), String> {
+    let url = format!("{}/full", ctx.base);
+    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    run.wait_for("the page", WAIT, |s| {
+        front_title(s, TITLE) && s["loading"] != true
+    })?;
+    let before = run.cmd(json!({"do": "noop"}))?;
+    enter(&mut run)?;
+    run.cmd(json!({"do": "os-key", "key": "esc"}))?;
+    left(&mut run, "a real Escape in the page", &before).map_err(|e| {
+        let s = run.state().unwrap_or_default();
+        format!(
+            "{} {}",
+            s["page_keys"],
+            e.chars().take(200).collect::<String>()
+        )
+    })?;
+    page_left(&mut run)?;
+    run.quit()
+}

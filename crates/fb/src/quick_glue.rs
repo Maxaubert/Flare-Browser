@@ -11,7 +11,7 @@ use crate::quick_agent::Running;
 use crate::quick_send::{self, Refusal, SessionFacts, Verdict};
 use crate::shell::{self, UiAct};
 use crate::term::StartCmd;
-use crate::{AppWindow, Ctl, with_ctl};
+use crate::{AppWindow, Ctl, with_win};
 
 /// The texts written the e2e state keeps.
 const SENT_KEPT: usize = 8;
@@ -697,17 +697,17 @@ impl Ctl {
     /// (`open`). With Blur or Both, also the still came (`still`) and the view hid behind it (`hidden`): the open's
     /// line is written once it is open and, for those, the view hid. Called at each sync and the motion's end.
     pub(crate) fn stamp_bar(&mut self) {
-        if !self.quick.stamps.running() {
+        if !self.win.quick.stamps.running() {
             return;
         }
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let now = std::time::Instant::now();
-        let blur = self.backdrop.prefs.quick.blurs();
+        let blur = self.win.backdrop.quick().blurs();
         let still = self.shell.still().0.is_some();
         let still_ms = self.shell.still_times().last().map(|t| t.0);
-        let s = &mut self.quick.stamps;
+        let s = &mut self.win.quick.stamps;
         if blur && still {
             match still_ms {
                 Some(ms) => s.mark_ms("still", ms),
@@ -751,7 +751,7 @@ impl Ctl {
             return;
         }
         self.quick_keys_back();
-        if !self.backdrop.prefs.quick.blurs() && self.shell.quick() == shell::Omni::Closing {
+        if !self.win.backdrop.quick().blurs() && self.shell.quick() == shell::Omni::Closing {
             self.apply(vec![UiAct::FocusPage]);
         }
     }
@@ -763,11 +763,12 @@ impl Ctl {
         // Enter never restarts the terminal without the line that says so: what runs may have changed since the bar
         // was drawn (an agent came up or ended). Then the bar shows it, and the next Enter sends.
         let restarts = crate::quick_agent::restarts(
-            &self.picker.pick,
+            &self.win.picker.pick,
             self.quick_running().as_ref(),
-            &self.picker.prefs.custom,
+            &self.win.picker.prefs.custom,
         );
         if self
+            .win
             .qwin
             .component()
             .is_some_and(|w| w.get_pending() != restarts)
@@ -807,7 +808,7 @@ impl Ctl {
     /// The bar's motion out is over (its window hid). When another control took the keys meanwhile, it keeps them.
     pub(crate) fn quick_faded(&mut self) {
         let mut acts = self.shell.finish_quick();
-        let taken = self.app.upgrade().is_some_and(|app| {
+        let taken = self.win.app.upgrade().is_some_and(|app| {
             app.get_address_focused()
                 || app.get_find_focused()
                 || app.get_term_focused()
@@ -815,7 +816,7 @@ impl Ctl {
                 || app.get_shield_focused()
                 || app.get_extensions_focused()
                 || app.get_settings_focused()
-                || self.owin.focused()
+                || self.win.owin.focused()
         });
         if taken {
             acts.clear();
@@ -826,13 +827,14 @@ impl Ctl {
     /// What the gates see now.
     pub(crate) fn quick_facts(&self) -> (quick_send::TabFacts, SessionFacts) {
         let tab = self
+            .win
             .term
             .panel
             .as_ref()
             .map(crate::term::Panel::send_facts)
             .unwrap_or_default();
         let session = SessionFacts {
-            waiting: self.quick.waiting,
+            waiting: self.win.quick.waiting,
             busy: self.helper.turn_on,
         };
         (tab, session)
@@ -841,15 +843,15 @@ impl Ctl {
     /// What a send with no session starts: the agent picked in the bar, with its model (`claude` by default). Under
     /// the e2e only a stand-in (`Ctl::agent_start_cmd`), never the person's real tool; none when it set none.
     fn quick_start_cmd(&self) -> Option<StartCmd> {
-        let pick = &self.picker.pick;
-        let line = crate::quick_agent::start_line(pick, &self.picker.prefs.custom).ok()?;
+        let pick = &self.win.picker.pick;
+        let line = crate::quick_agent::start_line(pick, &self.win.picker.prefs.custom).ok()?;
         self.agent_start_cmd(pick.agent, &line)
     }
 
     /// The line a session the bar starts for the pick gets before the text (the custom agent's session template).
     fn quick_start_prelude(&self) -> Option<Prelude> {
-        let pick = &self.picker.pick;
-        crate::quick_agent::start_prelude(pick, &self.picker.prefs.custom).map(|line| Prelude {
+        let pick = &self.win.picker.pick;
+        crate::quick_agent::start_prelude(pick, &self.win.picker.prefs.custom).map(|line| Prelude {
             line,
             run: Running {
                 agent: pick.agent,
@@ -862,7 +864,7 @@ impl Ctl {
     /// while a line that names the model is still to be typed (`prelude`).
     fn picker_started(&mut self, tab: Option<u64>, prelude: bool) {
         if prelude {
-            let agent = self.picker.pick.agent;
+            let agent = self.win.picker.pick.agent;
             self.picker_ran_as(
                 tab,
                 Running {
@@ -884,9 +886,9 @@ impl Ctl {
         use crate::quick_agent::{NoPlan, Plan};
         let running = self.quick_running();
         let plan = match crate::quick_agent::plan(
-            &self.picker.pick,
+            &self.win.picker.pick,
             running.as_ref(),
-            &self.picker.prefs.custom,
+            &self.win.picker.prefs.custom,
         ) {
             Ok(p) => p,
             Err(NoPlan::CustomUndefined) => {
@@ -896,7 +898,7 @@ impl Ctl {
             }
             Err(NoPlan::BadModel) => {
                 log::info!("a quick message was not sent: the model would read as a flag");
-                self.quick.refused = Some(text.to_string());
+                self.win.quick.refused = Some(text.to_string());
                 self.show_card(CardModel::bad_model());
                 return Sent::Refused;
             }
@@ -910,8 +912,8 @@ impl Ctl {
             }
             Plan::Prelude(line) => {
                 let run = Running {
-                    agent: self.picker.pick.agent,
-                    model: self.picker.pick.model.clone(),
+                    agent: self.win.picker.pick.agent,
+                    model: self.win.picker.pick.model.clone(),
                 };
                 self.quick_send_gated(text, Some(Prelude { line, run }))
             }
@@ -977,7 +979,8 @@ impl Ctl {
 
     /// The id of the terminal's tab in front.
     fn front_tab(&self) -> Option<u64> {
-        self.term
+        self.win
+            .term
             .panel
             .as_ref()
             .and_then(|p| p.active_tab().map(|t| t.id))
@@ -985,7 +988,7 @@ impl Ctl {
 
     /// Closes terminal tab `id` if it is there; the tab `front` (if there) is in front after.
     fn close_term_tab(&mut self, id: u64, front: Option<u64>) {
-        let Some(panel) = self.term.panel.as_mut() else {
+        let Some(panel) = self.win.term.panel.as_mut() else {
             return;
         };
         if let Some(i) = panel.tabs.iter().position(|t| t.id == id) {
@@ -1002,7 +1005,7 @@ impl Ctl {
     /// ([`Ctl::quick_restart_done`]); when the new agent does not start, the new tab closes and the old one is in front
     /// again ([`Ctl::quick_restart_failed`]).
     fn quick_restart(&mut self, text: &str, line: &str) -> Sent {
-        let agent = self.picker.pick.agent;
+        let agent = self.win.picker.pick.agent;
         let Some(start) = self.agent_start_cmd(agent, line) else {
             self.quick_refuse(Refusal::NotRunning, text);
             return Sent::Refused;
@@ -1011,14 +1014,14 @@ impl Ctl {
         // An Enter still due goes to the tab it was for (it stays).
         self.quick_flush_enter();
         // A restart that still waits: its new tab goes, its old one stays the one to go back to.
-        let prev = self.quick.restart.take();
+        let prev = self.win.quick.restart.take();
         let old = match prev.as_ref() {
             Some(r) => Some(r.old),
             None => self.front_tab(),
         };
         if !self.start_terminal_hidden(start) {
             if let Some(r) = prev {
-                self.quick.restart = Some(r);
+                self.win.quick.restart = Some(r);
             }
             self.quick_refuse(Refusal::NotRunning, text);
             return Sent::Refused;
@@ -1027,35 +1030,35 @@ impl Ctl {
         if let Some(r) = prev.as_ref() {
             self.close_term_tab(r.new, new);
         }
-        log::info!("the terminal restarts with {}: {line}", agent.word());
+        log::info!("the terminal restarts with {}", agent.word());
         // The old session's turn, menus and sends are not the new one's; kept to give back if the new one fails.
         let was = match prev {
             Some(r) => r.was,
             None => {
                 let turn_on = std::mem::take(&mut self.helper.turn_on);
-                self.quick.session_restarted(turn_on)
+                self.win.quick.session_restarted(turn_on)
             }
         };
         self.helper.turn_on = false;
         if let (Some(old), Some(new)) = (old, new)
             && old != new
         {
-            self.quick.restart = Some(Restart {
+            self.win.quick.restart = Some(Restart {
                 old,
                 new,
-                name: agent.name(&self.picker.prefs.custom),
+                name: agent.name(&self.win.picker.prefs.custom),
                 was,
             });
         }
         self.picker_started(new, prelude.is_some());
         let held = restart_hold(
-            self.quick.held.take(),
-            self.quick.after_prelude.take(),
+            self.win.quick.held.take(),
+            self.win.quick.after_prelude.take(),
             text,
             prelude,
             Instant::now(),
         );
-        self.quick.held = Some(held);
+        self.win.quick.held = Some(held);
         self.set_tick_rate();
         self.sync_picker();
         self.write_state();
@@ -1064,7 +1067,7 @@ impl Ctl {
 
     /// The new agent took the text: the old tab closes, the new one stays in front.
     fn quick_restart_done(&mut self) {
-        if let Some(r) = self.quick.restart.take() {
+        if let Some(r) = self.win.quick.restart.take() {
             log::info!(
                 "the restart is done: terminal tab {} closes, {} stays",
                 r.old,
@@ -1073,7 +1076,7 @@ impl Ctl {
             self.close_term_tab(r.old, Some(r.new));
             // What the old session's hooks said while it ran on behind the new tab goes with it (the text just written
             // waits for its own prompt hook: the bar's sends stay).
-            self.quick.session_ended();
+            self.win.quick.session_ended();
             self.helper.turn_on = false;
             self.sync_picker();
         }
@@ -1083,18 +1086,19 @@ impl Ctl {
     /// front again with its session's state, and a card says the agent did not start. A new agent that waits at its
     /// start prompt did start: it stays (the old tab closes), and the card says it waits for the person.
     fn quick_hold_refused(&mut self, why: Refusal, text: &str) {
-        let Some(r) = self.quick.restart.take() else {
+        let Some(r) = self.win.quick.restart.take() else {
             self.quick_refuse(why, text);
             return;
         };
         let old_runs = self
+            .win
             .term
             .panel
             .as_ref()
             .and_then(|p| p.tabs.iter().find(|t| t.id == r.old))
             .is_some_and(|t| !t.ended());
         if why == Refusal::Waiting || !old_runs {
-            self.quick.restart = Some(r);
+            self.win.quick.restart = Some(r);
             self.quick_restart_done();
             self.quick_refuse(why, text);
             return;
@@ -1106,8 +1110,8 @@ impl Ctl {
             r.old
         );
         self.close_term_tab(r.new, Some(r.old));
-        self.helper.turn_on = self.quick.session_back(r.was, self.helper.turn_on);
-        self.quick.refused = Some(text.to_string());
+        self.helper.turn_on = self.win.quick.session_back(r.was, self.helper.turn_on);
+        self.win.quick.refused = Some(text.to_string());
         self.sync_picker();
         self.show_card(CardModel::restart_failed(&r.name));
     }
@@ -1116,47 +1120,60 @@ impl Ctl {
     /// after that Enter, once the session took the line. The tab runs `p`'s pick from now on. The line is not one of
     /// the bar's sends (no card waits for it). False when the tab could not take it.
     fn quick_write_prelude(&mut self, p: &Prelude, text: &str) -> bool {
+        let win = self.win_id;
         self.quick_flush_enter();
-        let Some(id) = self.term.panel.as_mut().and_then(|t| t.send_text(&p.line)) else {
+        let Some(id) = self
+            .win
+            .term
+            .panel
+            .as_mut()
+            .and_then(|t| t.send_text(&p.line))
+        else {
             return false;
         };
-        log::info!("the quick message types {:?} first", p.line);
-        self.quick.preludes.push(p.line.clone());
-        if self.quick.preludes.len() > SENT_KEPT {
-            self.quick.preludes.remove(0);
+        log::info!("the quick message types its pick's line first");
+        self.win.quick.preludes.push(p.line.clone());
+        if self.win.quick.preludes.len() > SENT_KEPT {
+            self.win.quick.preludes.remove(0);
         }
         self.picker_ran_as(Some(id), p.run.clone());
-        self.quick.after_prelude = Some(match self.quick.after_prelude.take() {
+        self.win.quick.after_prelude = Some(match self.win.quick.after_prelude.take() {
             Some(first) => join_held(&first, text),
             None => text.to_string(),
         });
-        self.quick.enter_for = Some(id);
-        self.quick.enter_then_text = true;
-        self.quick.enter_timer.start(
+        self.win.quick.enter_for = Some(id);
+        self.win.quick.enter_then_text = true;
+        self.win.quick.enter_timer.start(
             slint::TimerMode::SingleShot,
             quick_send::ENTER_AFTER,
-            || with_ctl(Ctl::quick_enter_due),
+            move || with_win(win, Ctl::quick_enter_due),
         );
         true
     }
 
     /// The Enter after a paste is due: into its tab, and after a line's Enter the text behind it a moment later.
     fn quick_enter_due(&mut self) {
-        if let Some(id) = self.quick.enter_for.take() {
+        let win = self.win_id;
+        if let Some(id) = self.win.quick.enter_for.take() {
             self.quick_enter(id);
-            if std::mem::take(&mut self.quick.enter_then_text) {
-                slint::Timer::single_shot(PRELUDE_GAP, || with_ctl(Ctl::quick_after_prelude));
+            if std::mem::take(&mut self.win.quick.enter_then_text) {
+                slint::Timer::single_shot(PRELUDE_GAP, move || {
+                    with_win(win, Ctl::quick_after_prelude)
+                });
             }
         }
     }
 
     /// An Enter still due goes now (before another paste, so two inputs never run together).
     fn quick_flush_enter(&mut self) {
-        if let Some(id) = self.quick.enter_for.take() {
-            self.quick.enter_timer.stop();
-            if std::mem::take(&mut self.quick.enter_then_text) {
+        let win = self.win_id;
+        if let Some(id) = self.win.quick.enter_for.take() {
+            self.win.quick.enter_timer.stop();
+            if std::mem::take(&mut self.win.quick.enter_then_text) {
                 // The text behind the line still waits its gap.
-                slint::Timer::single_shot(PRELUDE_GAP, || with_ctl(Ctl::quick_after_prelude));
+                slint::Timer::single_shot(PRELUDE_GAP, move || {
+                    with_win(win, Ctl::quick_after_prelude)
+                });
             }
             self.quick_enter(id);
         }
@@ -1164,11 +1181,11 @@ impl Ctl {
 
     /// The text that waited for its line before it goes now.
     fn quick_after_prelude(&mut self) {
-        if self.quick.enter_then_text {
+        if self.win.quick.enter_then_text {
             // Its line's Enter has not gone yet: it comes after that one.
             return;
         }
-        if let Some(text) = self.quick.after_prelude.take() {
+        if let Some(text) = self.win.quick.after_prelude.take() {
             if !self.quick_write(&text) {
                 self.quick_refuse(Refusal::NotRunning, &text);
             }
@@ -1180,11 +1197,11 @@ impl Ctl {
     /// so the send dot fades, and the first time for this agent's start a card says its replies are in the terminal.
     /// `name`: the agent's, as it was at the send (it may have ended since).
     fn quick_hookless_sent(&mut self, tab: u64, name: &str) {
-        if self.picker.noticed == Some(tab) {
+        if self.win.picker.noticed == Some(tab) {
             self.quick_dot_turn_over();
             self.write_state();
         } else {
-            self.picker.noticed = Some(tab);
+            self.win.picker.noticed = Some(tab);
             self.show_card(CardModel::replies_in_terminal(name));
         }
     }
@@ -1193,16 +1210,18 @@ impl Ctl {
     /// here). False when the tab could not take it. A text that waits behind a line typed first (`/model opus`) is
     /// joined by this one: both go after the line, in their order.
     fn quick_write(&mut self, text: &str) -> bool {
-        if let Some(first) = self.quick.after_prelude.as_mut() {
+        let win = self.win_id;
+        if let Some(first) = self.win.quick.after_prelude.as_mut() {
             *first = join_held(first, text);
             return true;
         }
         // An Enter still due from a send a moment ago goes first, so the two texts stay apart.
         self.quick_flush_enter();
-        let Some(id) = self.term.panel.as_mut().and_then(|p| p.send_text(text)) else {
+        let Some(id) = self.win.term.panel.as_mut().and_then(|p| p.send_text(text)) else {
             return false;
         };
         let hookless = self
+            .win
             .term
             .panel
             .as_ref()
@@ -1210,34 +1229,40 @@ impl Ctl {
             .filter(|t| !t.hooked())
             .and_then(|t| t.agent.as_ref())
             .filter(|a| !a.agent.hooks())
-            .map(|a| a.agent.name(&self.picker.prefs.custom));
+            .map(|a| a.agent.name(&self.win.picker.prefs.custom));
         if let Some(name) = hookless {
             // After the send dot came (the bar's motion out).
             slint::Timer::single_shot(HOOKLESS_FADE, move || {
-                with_ctl(move |c| c.quick_hookless_sent(id, &name));
+                with_win(win, move |c| c.quick_hookless_sent(id, &name));
             });
         }
         // Its prompt hook will say the turn came from the bar (the note asks for the card).
-        self.quick
+        self.win
+            .quick
             .bar
             .sent(text, Instant::now(), self.helper.turn_on);
-        self.quick.sent.push(text.to_string());
-        if self.quick.sent.len() > SENT_KEPT {
-            self.quick.sent.remove(0);
+        self.win.quick.sent.push(text.to_string());
+        if self.win.quick.sent.len() > SENT_KEPT {
+            self.win.quick.sent.remove(0);
         }
-        self.quick.enter_for = Some(id);
-        self.quick.enter_then_text = false;
-        self.quick.enter_timer.start(
+        self.win.quick.enter_for = Some(id);
+        self.win.quick.enter_then_text = false;
+        self.win.quick.enter_timer.start(
             slint::TimerMode::SingleShot,
             quick_send::ENTER_AFTER,
-            || with_ctl(Ctl::quick_enter_due),
+            move || with_win(win, Ctl::quick_enter_due),
         );
         true
     }
 
     /// The Enter after a paste, into the tab it went to (if that tab is still there and its shell has not ended).
     fn quick_enter(&mut self, id: u64) {
-        let written = self.term.panel.as_ref().is_some_and(|p| p.send_enter(id));
+        let written = self
+            .win
+            .term
+            .panel
+            .as_ref()
+            .is_some_and(|p| p.send_enter(id));
         if !written {
             log::info!("the quick message's Enter found no tab {id}");
         }
@@ -1246,7 +1271,7 @@ impl Ctl {
     /// Holds the text until its session is ready. A second text while one is held joins it (a blank line between):
     /// both go as one message, none is lost; the wait goes on from the first.
     fn quick_hold(&mut self, text: &str, prelude: Option<Prelude>) {
-        let held = match self.quick.held.take() {
+        let held = match self.win.quick.held.take() {
             Some(old) => Held {
                 text: join_held(&old.text, text),
                 since: old.since,
@@ -1258,7 +1283,7 @@ impl Ctl {
                 prelude,
             },
         };
-        self.quick.held = Some(held);
+        self.win.quick.held = Some(held);
         self.set_tick_rate();
         self.write_state();
     }
@@ -1268,6 +1293,7 @@ impl Ctl {
     /// may be long); its wait starts again at the turn's end.
     pub(crate) fn quick_hold_tick(&mut self) {
         let Some((since, prelude)) = self
+            .win
             .quick
             .held
             .as_ref()
@@ -1275,15 +1301,16 @@ impl Ctl {
         else {
             return;
         };
-        if let Some(new) = self.quick.restart.as_ref().map(|r| r.new) {
+        if let Some(new) = self.win.quick.restart.as_ref().map(|r| r.new) {
             let there = self
+                .win
                 .term
                 .panel
                 .as_ref()
                 .is_some_and(|p| p.tabs.iter().any(|t| t.id == new));
             if !there {
                 // Its shell ended (the command ran and exited).
-                if let Some(h) = self.quick.held.take() {
+                if let Some(h) = self.win.quick.held.take() {
                     self.quick_hold_refused(Refusal::NotRunning, &h.text);
                 }
                 return;
@@ -1291,7 +1318,7 @@ impl Ctl {
             if self.front_tab() != Some(new) {
                 // The person put another tab in front: the text never goes there; it waits for the new one.
                 if since.elapsed() >= quick_send::HOLD_MAX
-                    && let Some(h) = self.quick.held.take()
+                    && let Some(h) = self.win.quick.held.take()
                 {
                     self.quick_hold_refused(Refusal::NotRunning, &h.text);
                 }
@@ -1301,8 +1328,9 @@ impl Ctl {
         let (tab, mut session) = self.quick_facts();
         // In a restart to an agent with no hooks, the hooks heard are the old session's (it runs on behind the new tab;
         // its requests carry no tab): not the new agent's turn or menu.
-        let new_hookless = self.quick.restart.is_some()
+        let new_hookless = self.win.quick.restart.is_some()
             && self
+                .win
                 .term
                 .panel
                 .as_ref()
@@ -1315,12 +1343,12 @@ impl Ctl {
         match quick_send::held(&tab, &session, since.elapsed()) {
             Verdict::Hold | Verdict::Start => {}
             Verdict::Send { queued: true } if prelude => {
-                if let Some(h) = self.quick.held.as_mut() {
+                if let Some(h) = self.win.quick.held.as_mut() {
                     h.since = Instant::now();
                 }
             }
             Verdict::Send { .. } => {
-                if let Some(h) = self.quick.held.take() {
+                if let Some(h) = self.win.quick.held.take() {
                     let written = match h.prelude.as_ref() {
                         Some(p) => self.quick_write_prelude(p, &h.text),
                         None => self.quick_write(&h.text),
@@ -1334,7 +1362,7 @@ impl Ctl {
                 }
             }
             Verdict::Refuse(why) => {
-                if let Some(h) = self.quick.held.take() {
+                if let Some(h) = self.win.quick.held.take() {
                     self.quick_hold_refused(why, &h.text);
                 }
             }
@@ -1344,16 +1372,21 @@ impl Ctl {
     /// The text was not sent: the card says why (naming the agent picked), and keeps the text for its "Start".
     fn quick_refuse(&mut self, why: Refusal, text: &str) {
         log::info!("a quick message was not sent: {why:?}");
-        self.quick.refused = Some(text.to_string());
-        let name = self.picker.pick.agent.name(&self.picker.prefs.custom);
+        self.win.quick.refused = Some(text.to_string());
+        let name = self
+            .win
+            .picker
+            .pick
+            .agent
+            .name(&self.win.picker.prefs.custom);
         self.show_card(CardModel::refused_for(why, &name));
     }
 
     /// A card for the corner, in place of the one there (the card window shows it as a gist).
     pub(crate) fn show_card(&mut self, card: CardModel) {
-        log::info!("card: {} ({})", card.title, card.mood.word());
-        self.quick.card = Some(card);
-        self.quick.cards += 1;
+        log::info!("card: shown ({})", card.mood.word());
+        self.win.quick.card = Some(card);
+        self.win.quick.cards += 1;
         self.sync_card();
         // A send dot that waits goes into the card's corner (the card is placed by now).
         self.quick_dot_card();
@@ -1363,7 +1396,7 @@ impl Ctl {
     /// A turn of Claude's began (the prompt hook): whether its prompt is one the bar wrote (`prompt`: its key, when
     /// the hook had one). No menu waits once a prompt was submitted.
     pub(crate) fn quick_turn_start(&mut self, prompt: Option<&str>) -> bool {
-        let quick = self.quick.turn_start(prompt, Instant::now());
+        let quick = self.win.quick.turn_start(prompt, Instant::now());
         if quick {
             // The bar's own prompt began its turn: the send dot takes this turn's events.
             self.quick_dot_arm();
@@ -1375,7 +1408,7 @@ impl Ctl {
     /// A turn of Claude's ended (the stop hook's `params`): see [`QuickUi::turn_stop`]. With no card, a send dot
     /// that waits fades.
     pub(crate) fn quick_turn_stop(&mut self, params: &serde_json::Value) {
-        match self.quick.turn_stop(params) {
+        match self.win.quick.turn_stop(params) {
             Some(c) => self.show_card(c),
             None => {
                 self.quick_dot_turn_over();
@@ -1387,14 +1420,14 @@ impl Ctl {
     /// The helper's `card` request (`show_card`): the reply card.
     pub(crate) fn helper_card(&mut self, params: &serde_json::Value) -> Result<(), String> {
         let card = CardModel::from_card(params)?;
-        self.quick.carded = true;
+        self.win.quick.carded = true;
         self.show_card(card);
         Ok(())
     }
 
     /// The helper's `question` request: see [`QuickUi::question`].
     pub(crate) fn helper_question(&mut self, params: &serde_json::Value) -> Result<(), String> {
-        match self.quick.question(params)? {
+        match self.win.quick.question(params)? {
             Some(c) => self.show_card(c),
             None => {
                 self.sync_card();
@@ -1408,17 +1441,21 @@ impl Ctl {
     /// (its `FB_TERM_ID`), runs. The bar sends to that tab for as long as the process runs.
     pub(crate) fn helper_session(&mut self, params: &serde_json::Value) -> Result<(), String> {
         let (term, pid) = crate::helper::session_params(params).ok_or("give term and pid")?;
-        let known = self
-            .term
-            .panel
-            .as_mut()
-            .is_some_and(|p| p.ai_started(term, pid));
+        let mut known = false;
+        self.each_window(|c| {
+            known |= c
+                .win
+                .term
+                .panel
+                .as_mut()
+                .is_some_and(|p| p.ai_started(term, pid));
+        });
         if !known {
             return Err("no such terminal tab or process".to_string());
         }
         log::info!("an AI session runs in terminal tab {term}");
         // A text held for this session may go now.
-        self.quick_hold_tick();
+        self.each_window(Ctl::quick_hold_tick);
         self.write_state();
         Ok(())
     }
@@ -1431,7 +1468,7 @@ impl Ctl {
             self.helper.turn_on = false;
         }
         // The card first: a send dot that waits goes into it; with no card it fades as the turn ended.
-        match self.quick.notice(params) {
+        match self.win.quick.notice(params) {
             Some(c) => self.show_card(c),
             None => {
                 if ends {
@@ -1444,10 +1481,10 @@ impl Ctl {
 
     /// The card's button.
     pub(crate) fn card_action(&mut self, action: CardAction) {
-        self.quick.card = None;
+        self.win.quick.card = None;
         match action {
             CardAction::OpenTerminal => {
-                if !(self.term.panel.is_some() && self.term.dock.open) {
+                if !(self.win.term.panel.is_some() && self.win.term.dock.open) {
                     self.toggle_terminal();
                 }
             }
@@ -1461,6 +1498,7 @@ impl Ctl {
                     match self.quick_start_cmd() {
                         Some(start) => {
                             let typed = self
+                                .win
                                 .term
                                 .panel
                                 .as_mut()
@@ -1476,7 +1514,7 @@ impl Ctl {
                     }
                 };
                 let prelude = self.quick_start_prelude();
-                match self.quick.refused.take() {
+                match self.win.quick.refused.take() {
                     Some(text) if started => self.quick_hold(&text, prelude),
                     Some(text) => self.quick_refuse(Refusal::NotRunning, &text),
                     None => {}
@@ -1489,20 +1527,24 @@ impl Ctl {
 
     /// The e2e state's `quick` part: the shell's state, the bar as drawn, its window, and the sends.
     pub(crate) fn quick_json(&self, app: &AppWindow) -> serde_json::Value {
-        let mut v = self.quick.json();
+        let mut v = self.win.quick.json();
         v["state"] = serde_json::json!(match self.shell.quick() {
             shell::Omni::Closed => "closed",
             shell::Omni::Open => "open",
             shell::Omni::Closing => "closing",
         });
-        let w = self.qwin.slint_window().is_some();
-        v["drawn"] = serde_json::json!(w && self.qwin.shown && self.qwin.presents > 0);
-        v["focused"] = serde_json::json!(self.qwin.focused());
-        v["text"] = serde_json::json!(self.qwin.text());
+        let w = self.win.qwin.slint_window().is_some();
+        v["drawn"] = serde_json::json!(w && self.win.qwin.shown && self.win.qwin.presents > 0);
+        v["focused"] = serde_json::json!(self.win.qwin.focused());
+        v["text"] = serde_json::json!(self.win.qwin.text());
         // How far the open is (1: fully open), and the pinch.
-        v["shown"] = serde_json::json!(if self.qwin.shown { self.qwin.t } else { 0.0 });
+        v["shown"] = serde_json::json!(if self.win.qwin.shown {
+            self.win.qwin.t
+        } else {
+            0.0
+        });
         v["sent_motion"] = serde_json::json!(matches!(
-            self.qwin.motion,
+            self.win.qwin.motion,
             crate::quick_window::Motion::Pinch { .. }
         ));
         v["label"] = serde_json::json!(self.quick_label());
@@ -1510,10 +1552,10 @@ impl Ctl {
         v["backdrop"] = serde_json::json!(app.get_quick_backdrop());
         v["busy"] = serde_json::json!(self.helper.turn_on);
         // How often the window lost the keys and took them back, and the window that has the keys now.
-        v["blurs"] = serde_json::json!(self.qwin.blurs);
-        v["take_backs"] = serde_json::json!(self.qwin.take_backs);
+        v["blurs"] = serde_json::json!(self.win.qwin.blurs);
+        v["take_backs"] = serde_json::json!(self.win.qwin.take_backs);
         v["keys_at"] = serde_json::json!(fb_win::page_key::focused_class());
-        v["timing"] = self.quick.stamps.json();
+        v["timing"] = self.win.quick.stamps.json();
         v["window"] = self.quick_window_json();
         v
     }

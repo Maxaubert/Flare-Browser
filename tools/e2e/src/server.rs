@@ -170,6 +170,40 @@ const PAGES: &[(&str, &str, &str)] = &[
         "fb-e2e ext page",
         "<p id=\"ext\">A page for the extension probe's content script.</p>",
     ),
+    // The link popup's page: `?o=` is another site's base address.
+    (
+        "/glance",
+        "fb-e2e glance",
+        "<style>a,button{display:inline-block;padding:14px;margin:4px}</style>\
+<a id=\"alt\" href=\"/page-b\">alt</a><a id=\"same\" href=\"/page-b\">same site</a><a id=\"self\">this page</a>\
+<a id=\"redirect\">redirect</a><button id=\"jump\">script</button><a id=\"handled\">handled</a><a id=\"other\">other site</a>\
+<a id=\"blank\" target=\"_blank\">new window</a><script>const o = new URLSearchParams(location.search).get('o');\
+document.getElementById('self').href = location.href;\
+document.getElementById('redirect').href = '/redirect?to=' + o + '/page-a';\
+document.getElementById('jump').onclick = () => { location.href = o + '/page-a'; };\
+const h = document.getElementById('handled'); h.href = o + '/page-c';\
+h.addEventListener('click', (e) => { e.preventDefault(); location.href = o + '/page-a'; });\
+document.getElementById('other').href = o + '/page-c'; document.getElementById('blank').href = o + '/page-c';</script>",
+    ),
+    (
+        "/video",
+        "fb-e2e video",
+        "<style>video{width:320px;height:180px;display:block}</style><h1>a page with a video</h1><div id=\"at\"></div>\
+<script>const c = document.createElement('canvas'); c.width = 320; c.height = 180; const g = c.getContext('2d'); let n = 0;\
+setInterval(() => { g.fillStyle = 'hsl(' + (n += 40) + ' 80% 50%)'; g.fillRect(0, 0, 320, 180); }, 100);\
+const v = document.createElement('video'); v.muted = true; v.srcObject = c.captureStream(); v.play();\
+const at = document.getElementById('at');\
+(location.search === '?shadow' ? at.attachShadow({mode: 'open'}) : at).append(v);</script>",
+    ),
+    (
+        "/full",
+        "fb-e2e full screen",
+        "<style>#v{background:linear-gradient(90deg,#1fa040,#2040a0);width:320px;height:180px}</style>\
+<button id=\"go\">full screen</button><div id=\"v\"></div>\
+<script>document.getElementById('go').onclick = () => { window.fbAsk = 'asked';\
+const no = (e) => { window.fbAsk = 'refused: ' + e; };\
+try { document.getElementById('v').requestFullscreen().then(() => { window.fbAsk = 'in'; }, no); } catch (e) { no(e); } };</script>",
+    ),
     ("/page-a", "fb-e2e page a", "<p>Page A.</p>"),
     ("/page-b", "fb-e2e page b", "<p>Page B.</p>"),
     ("/page-c", "fb-e2e page c", "<p>Page C.</p>"),
@@ -215,6 +249,14 @@ var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; 
         "/tall",
         "fb-e2e tall",
         "<p id=\"top\">A tall page for the sleep test's scroll position.</p><div style=\"height:6000px\"></div><p>The end.</p>",
+    ),
+    // A page that grabs for the keys: a focused field, and `focus()` again late (the last with a new title).
+    (
+        "/focus-grab",
+        "fb-e2e focus grab",
+        "<style>body{margin:0}div{height:200px;background:#2060c0}</style><input id=\"i\" autofocus><div></div><p>A page that wants the keys.</p><script>\
+var i = document.getElementById('i'); function grab() { window.focus(); i.blur(); i.focus(); } grab(); addEventListener('load', grab); \
+setTimeout(grab, 300); setTimeout(grab, 1500); setTimeout(function () { grab(); document.title = 'fb-e2e grabbed'; }, 2500);</script>",
     ),
     // Two pages filled with one strong colour each (PR 15): a frame that shows anything else in the page area while
     // the centered bar opens (the window's ground, a page from before) is seen at once.

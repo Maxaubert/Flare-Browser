@@ -1,4 +1,4 @@
-// The settings page (PR 24; its sections PR 28): over the page area, as the other internal pages are, so the page is
+// The settings page (PR 24; its sections PR 28; rebuilt as ten sections in look round H3): over the page area, as the other internal pages are, so the page is
 // covered by its still while it shows (spec section 3). Ctrl+, or the title bar's cog opens it, or closes it.
 // Since PR 28 (Max, 2026-12-07) it is the home of the browser's settings, in four sections picked from a list at its
 // left (a row along its top when the page area is narrow): General (the browsing helper's switches), Terminal (the
@@ -8,17 +8,77 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { PageHead, Section, Ink, PageColumn, Icon, TextButton, Field } from "page.slint";
+import { PageHead, Ink, PageColumn, Icon, TextButton, Field, Card, GroupTitle, MoreRow } from "page.slint";
 import { SwitchRow } from "shield.slint";
+import { Segmented, FloatField, Slider } from "controls.slint";
+import { WallpaperPicker, NewThumb } from "newtab.slint";
+import { Accordion } from "accordion.slint";
+import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow } from "appearance.slint";
 
-// The sections, in the list's order: 0 General, 1 Terminal, 2 Extensions, 3 Ad blocking.
+// The settings search (pick 6.4A): whether every word of the query is in a text (a case-blind substring match). Rust
+// answers it (`settings_find.rs`): Slint's strings have no "contains".
+export global SettingsFind {
+    pure callback hit(string, string) -> bool;
+}
+
+// What each searchable row answers to, besides its title: the words a person may type.
+export global SettingsKeys {
+    out property <string> theme: "theme appearance light dark oled black cream noctua look mode colours";
+    out property <string> dock-style: "dock style colours tiles foot rainbow outline glyph tint theme dock tiles";
+    out property <string> setup: "run setup again first run welcome wizard start over defaults pick theme accent colour layout again step first-run";
+    out property <string> sun: "switch with the sun sunrise sunset auto day night system follow windows";
+    out property <string> place: "place for the sun city oslo bergen tromso stockholm copenhagen helsinki london berlin new york los angeles tokyo sydney custom location";
+    out property <string> accent: "accent colour hue swatch hex own colour buttons chosen tab";
+    out property <string> tint: "background colour tint hue swatch strength ground sidebar sidebar ground page";
+    out property <string> material: "window material solid mica backdrop wallpaper windows 11 experimental wallpaper";
+    out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill flat row";
+    out property <string> hide-fwd: "hide forward button back arrow next navigation layout when it cannot go";
+    out property <string> tab-slide: "tab switch effect slide fade animation another tab page rises fades switch";
+    out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
+    out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
+    out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
+    out property <string> nt-start: "new tab page custom address url default home start page open website icon home globe star";
+    out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
+    out property <string> nt-pic: "new tab picture wallpaper choose file image photo dark layer";
+    out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus your added";
+    out property <string> nt-hidden: "new tab hidden sites show again bring back tiles history";
+    out property <string> nt-edit: "new tab customize edit mode widgets layout wallpaper video weather video pictures widgets layouts name wallpaper and widgets";
+    out property <string> nt-reset: "new tab reset widgets layout start over default";
+    out property <string> nt-privacy: "new tab privacy clear price history prices shopping searches amazon prisjakt products latest list";
+    out property <string> bg-search: "search bar background centered address ctrl+l dim blur behind";
+    out property <string> bg-quick: "quick message bar background dim blur behind ctrl+space";
+    out property <string> downloads: "downloads folder files where saved ctrl+j list open show in folder saved in your downloads folder";
+    out property <string> ai-actions: "let ai act in tabs browse click type fill forms read buy pay send sign in delete open pages terminal";
+    out property <string> ai-glow: "show when ai works in a page glow pointer labelled mark";
+    out property <string> term-start: "new terminal tabs start with shell codex antigravity agy custom command antigravity helper tool tabs already open";
+    out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt";
+    out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
+    out property <string> files: "profile files settings.json session.json browser.db saved profile folder window size place history bookmarks downloads sleep window.json saved in the profile folder";
+}
+
+// The sections of the settings page, in the list's order.
 export global SettingsSections {
-    // Toolbar (PR 30) is last, so the four before keep their numbers.
-    out property <[string]> names: ["General", "Terminal", "Extensions", "Ad blocking", "Toolbar"];
+    // The sections, in the list's order (the numbers are named in `settings_nav.rs`, which a test keeps in step).
+    out property <[string]> names: ["Look", "Layout", "Tabs", "New tab", "Search and Downloads", "Privacy and Shield", "Extensions", "Terminal and AI", "Keyboard", "Advanced"];
+    out property <[string]> glyphs: [Glyphs.moon, Glyphs.sidebar, Glyphs.tabs, Glyphs.plus-sidebar, Glyphs.download, Glyphs.shield, Glyphs.puzzle, Glyphs.terminal, Glyphs.keyboard, Glyphs.sliders];
     // "New terminal tabs start with", in `term_prefs::StartWith::index` order.
     out property <[string]> start-labels: ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
     // What the centered bars draw over the page behind them, in `backdrop_prefs::Backdrop::index` order.
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
+    // The new tab's background, in `newtab_prefs::Background::index` order.
+    out property <[string]> newtab-labels: ["Plain", "Soft", "Picture", "Theme", "Aurora", "Stars", "Waves", "Dots"];
+    // How many tiles.
+    out property <[string]> newtab-count-labels: ["4", "8", "12"];
+    // How strongly the tab rows are coloured, in `tab_colour::Intensity::index` order.
+    out property <[string]> tab-colour-labels: ["Subtle", "Normal", "Strong"];
+    // The theme choice (look plan P2), in `fb_theme::look::Appearance::index` order.
+    // "Switch with the sun" was part of the System theme, which is gone: its two rows are hidden until Max says
+    // where it belongs.
+    out property <bool> sun-offered: false;
+    out property <[string]> sun-places: ["Oslo", "Bergen", "Tromso", "Stockholm", "Copenhagen", "Helsinki", "London", "Berlin", "New York", "Los Angeles", "Tokyo", "Sydney"];
+    out property <[string]> appearance-labels: ["Dark", "OLED", "Light", "Cream", "Noctua"];
+    // The window's arrangement (look plan P4), in `fb_theme::look::WindowLook::index` order.
+    out property <[string]> window-look-labels: ["Classic", "Inset", "Quiet Pro"];
     // The list's width as a column, and the row's height along the top.
     out property <length> column-w: 200px;
     out property <length> row-h: 44px;
@@ -44,7 +104,8 @@ export component SettingsNav inherits Rectangle {
     out property <length> step-x: root.across ? root.item-w-now + 4px : 0px;
     out property <length> step-y: root.across ? 0px : root.item-h-now + 2px;
     property <bool> labels: !root.across || root.width >= SettingsSections.names.length * 120px + 24px;
-    property <length> item-w-now: root.across ? (root.labels ? 116px : 40px) : root.width - 16px;
+    // Icons only along the top: all ten share the row, each at most 36 px wide.
+    property <length> item-w-now: root.across ? (root.labels ? 116px : max(22px, min(36px, (root.width - 24px) / SettingsSections.names.length - 4px))) : root.width - 16px;
     property <length> item-h-now: root.across ? 32px : 34px;
     property <length> item0-x: root.across ? 12px : 8px;
     property <length> item0-y: root.across ? (root.height - 32px) / 2 : 74px;
@@ -85,7 +146,7 @@ export component SettingsNav inherits Rectangle {
             x: root.labels ? 12px : (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             size: 15px;
-            path: i == 0 ? Glyphs.sliders : i == 1 ? Glyphs.terminal : i == 2 ? Glyphs.puzzle : i == 3 ? Glyphs.shield : Glyphs.pin;
+            path: SettingsSections.glyphs[i];
             ink: parent.on ? Theme.accent : ta.has-hover ? Theme.text-soft : Theme.icon;
             stroke-units: 1.9;
         }
@@ -172,6 +233,92 @@ component CheckBox inherits Rectangle {
     }
 }
 
+// The head of a row: a title and one line of help under it (wraps; red for an error).
+component RowHead inherits VerticalLayout {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    in property <bool> enabled: true;
+    spacing: 2px;
+    alignment: center;
+    Text {
+        text: root.title;
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        font-weight: 600;
+        color: root.enabled ? Theme.text : Theme.dim;
+        // A long title wraps (a narrow window with a wide control beside it cut "Search bar backgr...").
+        wrap: word-wrap;
+    }
+    if root.line != "": Text {
+        text: root.line;
+        font-family: Theme.font-ui;
+        font-size: 12px;
+        color: root.line-error ? Ink.danger : Theme.dim;
+        wrap: word-wrap;
+    }
+}
+
+// A row of a card: its title and help at the left (the help wraps), and its control at the right. The control gives
+// its own width, so a longer help line takes the rest.
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    in property <bool> divider;
+    // A search match (6.4A): a faint accent tint.
+    in property <bool> enabled: true;
+    if root.divider: Rectangle {
+        x: 18px;
+        y: 0px;
+        width: parent.width - 18px;
+        height: Px.hair();
+        background: Ink.line;
+    }
+    HorizontalLayout {
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 16px;
+        RowHead {
+            horizontal-stretch: 1;
+            title: root.title;
+            line: root.line;
+            line-error: root.line-error;
+            enabled: root.enabled;
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// A row whose control is wide (tiles, a picture): the control sits under the text.
+component StackRow inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    in property <bool> divider;
+    if root.divider: Rectangle {
+        x: 18px;
+        y: 0px;
+        width: parent.width - 18px;
+        height: Px.hair();
+        background: Ink.line;
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 12px;
+        RowHead {
+            title: root.title;
+            line: root.line;
+            line-error: root.line-error;
+        }
+        @children
+    }
+}
+
 // One choice of a row of choices (labelled, so no tooltip).
 component Choice inherits Rectangle {
     in property <string> label;
@@ -204,67 +351,257 @@ component Choice inherits Rectangle {
     }
 }
 
-// A group's row with its title and line, and its controls under them.
-component StackRow inherits Rectangle {
+// One compact row with a drop-down: the chosen value on a button at the right, and a click opens the list under the
+// row (it pushes the rows below it down, so nothing is drawn over text). The list is a grid of three.
+component DropdownRow inherits Rectangle {
     in property <string> title;
     in property <string> line;
-    in property <bool> line-error;
     in property <bool> divider;
-    if root.divider: Rectangle {
-        x: 16px;
+    in property <[string]> options;
+    // A last entry that is not in `options` (the place typed into settings.json); "" for none.
+    in property <string> extra;
+    in property <int> chosen;
+    in-out property <bool> open;
+    callback picked(int);
+    property <string> now: root.chosen < root.options.length ? root.options[root.chosen] : root.extra;
+    VerticalLayout {
+        Row {
+            title: root.title;
+            line: root.line;
+            divider: root.divider;
+            Rectangle {
+                width: 190px;
+                height: 32px;
+                border-radius: Theme.radius-row;
+                background: btn.has-hover || root.open ? Theme.hover-hi : Theme.wash-0f;
+                border-width: Px.hair();
+                border-color: root.open ? Theme.accent.with-alpha(0.6) : Theme.divider;
+                animate background { duration: Motion.d(90ms); easing: ease-out; }
+                accessible-role: button;
+                accessible-label: root.title + ": " + root.now;
+                accessible-expanded: root.open;
+                accessible-action-default => { root.open = !root.open; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.now;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            size: 12px;
+                            path: root.open ? Glyphs.chevron-up : Glyphs.chevron-down;
+                            ink: Theme.text-soft;
+                            stroke-units: 2.2;
+                        }
+                    }
+                }
+                btn := TouchArea {
+                    clicked => { root.open = !root.open; }
+                }
+            }
+        }
+        if root.open: VerticalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 0px;
+            Rectangle {
+                background: Theme.wash-08;
+                border-radius: 8px;
+                VerticalLayout {
+                padding: 6px;
+                spacing: 4px;
+                for r in ceil(root.options.length / 3): HorizontalLayout {
+                    spacing: 4px;
+                    for c in 3: Rectangle {
+                        property <int> k: r * 3 + c;
+                        height: 30px;
+                        if self.k < root.options.length: Choice {
+                            width: parent.width;
+                            height: parent.height;
+                            label: root.options[parent.k];
+                            on: root.chosen == parent.k;
+                            clicked => {
+                                root.picked(parent.k);
+                                root.open = false;
+                            }
+                        }
+                    }
+                }
+                // The place typed into settings.json has a row of its own, as wide as the list (look W3: a third of the
+                // list cut "Custom (59.91, 10.75)" in a narrow window).
+                if root.extra != "": Choice {
+                    height: 30px;
+                    label: root.extra;
+                    on: root.chosen == root.options.length;
+                    clicked => {
+                        root.picked(root.options.length);
+                        root.open = false;
+                    }
+                }
+                }
+            }
+        }
+    }
+}
+
+// A tiny drawing of how the window is arranged (the three looks), in the page's own colours.
+export component MiniWindow inherits Rectangle {
+    in property <int> look;
+    height: 58px;
+    border-radius: 6px;
+    background: Theme.ground;
+    border-width: Px.hair();
+    border-color: Theme.divider;
+    clip: true;
+    // The top row (Inset and Quiet Pro run it across the window).
+    if root.look != 0: Rectangle {
+        x: 0px;
         y: 0px;
-        width: parent.width - 16px;
+        width: parent.width;
+        height: 14px;
+        background: Theme.wash-0f;
+        Rectangle {
+            x: 6px;
+            y: 5px;
+            width: 18px;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.dim;
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 3px;
+            width: parent.width * 0.4;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.field;
+        }
+    }
+    // The sidebar.
+    Rectangle {
+        x: 0px;
+        y: root.look == 0 ? 0px : 14px;
+        width: parent.width * 0.28;
+        height: parent.height - self.y;
+        background: Theme.wash-0f;
+        for i in 3: Rectangle {
+            x: 6px;
+            y: 8px + i * 9px;
+            width: parent.width - 12px;
+            height: 4px;
+            border-radius: 2px;
+            background: i == 0 ? Theme.hover-hi : Theme.dim2;
+        }
+    }
+    // Classic: the address row beside the sidebar.
+    if root.look == 0: Rectangle {
+        x: parent.width * 0.28 + 5px;
+        y: 4px;
+        width: parent.width * 0.72 - 10px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.field;
+    }
+    // The page: edge to edge (Classic, Quiet Pro) or a rounded card (Inset).
+    Rectangle {
+        x: parent.width * 0.28 + (root.look == 1 ? 3px : 0px);
+        y: root.look == 0 ? 16px : root.look == 1 ? 17px : 14px;
+        width: parent.width * 0.72 - (root.look == 1 ? 6px : 0px);
+        height: parent.height - self.y - (root.look == 1 ? 3px : 0px);
+        border-radius: root.look == 1 ? 5px : 0px;
+        background: Theme.wash-08;
+        border-width: root.look == 1 ? Px.hair() : 0px;
+        border-color: Theme.wash-2e;
+    }
+    // Quiet Pro: thin lines between the parts.
+    if root.look == 2: Rectangle {
+        x: 0px;
+        y: 14px;
+        width: parent.width;
+        height: Px.hair();
+        background: Theme.divider;
+    }
+    if root.look == 2: Rectangle {
+        x: parent.width * 0.28;
+        y: 14px;
+        width: Px.hair();
+        height: parent.height - 14px;
+        background: Theme.divider;
+    }
+}
+
+// The window look: each look as a tile with its drawing.
+export component WindowLookTiles inherits Rectangle {
+    in property <int> chosen;
+    in property <string> note;
+    in property <bool> divider;
+    callback picked(int);
+    out property <[string]> captions: ["Address row beside the sidebar.", "The page as a rounded card.", "Edge to edge, thin lines."];
+    if root.divider: Rectangle {
+        x: 18px;
+        y: 0px;
+        width: parent.width - 18px;
         height: Px.hair();
         background: Ink.line;
     }
     VerticalLayout {
-        padding: 14px;
-        padding-left: 16px;
-        spacing: 10px;
-        VerticalLayout {
-            spacing: 2px;
-            Text {
-                text: root.title;
-                font-family: Theme.font-ui;
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.text;
-                overflow: elide;
-            }
-            Text {
-                text: root.line;
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: root.line-error ? Ink.danger : Theme.dim;
-                wrap: word-wrap;
-            }
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 12px;
+        RowHead {
+            title: "Window look";
+            line: root.note;
+            line-error: root.note != "";
         }
-        @children
-    }
-}
-
-// A row of short choices: the Backgrounds card's (Off, Dim, Blur, Both). Short labels fit in a row on the narrowest
-// page (a longer one is cut short).
-component ChoiceRow inherits Rectangle {
-    in property <[string]> labels: SettingsSections.backdrop-labels;
-    in property <string> title;
-    in property <string> line;
-    in property <bool> line-error;
-    in property <bool> divider;
-    in property <int> chosen;
-    callback picked(int);
-    StackRow {
-        title: root.title;
-        line: root.line;
-        line-error: root.line-error;
-        divider: root.divider;
         HorizontalLayout {
-            spacing: 4px;
-            for label[i] in root.labels: Choice {
-                horizontal-stretch: 1;
-                label: label;
-                on: root.chosen == i;
-                clicked => { root.picked(i); }
+            spacing: 10px;
+            for name[i] in SettingsSections.window-look-labels: tile := Rectangle {
+                width: (parent.width - 2 * 10px) / 3;
+                // The caption wraps, and a wrapped text asks a layout for one line only: so its height is worked out
+                // here from its length and the tile's width (about 5.8 px a character, 14.5 px a line).
+                property <int> cap-lines: ceil(root.captions[i].character-count / max(1, floor((self.width - 16px) / 5.8px)));
+                border-radius: 10px;
+                background: ta.has-hover ? Theme.hover : transparent;
+                border-width: root.chosen == i ? 2px : Px.hair();
+                border-color: root.chosen == i ? Theme.accent : Theme.divider;
+                animate border-color { duration: Motion.d(90ms); easing: ease-out; }
+                accessible-role: button;
+                accessible-label: root.chosen == i ? name + ", chosen" : name;
+                accessible-action-default => { root.picked(i); }
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    alignment: start;
+                    MiniWindow { look: i; }
+                    Text {
+                        text: name;
+                        font-family: Theme.font-ui;
+                        font-size: 12.5px;
+                        font-weight: root.chosen == i ? 600 : 400;
+                        color: root.chosen == i ? Theme.text : Theme.text-soft;
+                    }
+                    Text {
+                        min-height: tile.cap-lines * 14.5px;
+                        text: root.captions[i];
+                        font-family: Theme.font-ui;
+                        font-size: 11px;
+                        color: Theme.dim;
+                        wrap: word-wrap;
+                    }
+                }
+                ta := TouchArea {
+                    clicked => { root.picked(i); }
+                }
             }
         }
     }
@@ -332,7 +669,8 @@ component KeyRow inherits Rectangle {
 }
 
 export component SettingsPage inherits Rectangle {
-    // The section shown: 0 General, 1 Terminal.
+    // The section shown (the numbers are named in `settings_nav.rs`): 0 Look ... 9 Advanced. The two pages beside the
+    // list (Privacy and Shield, Extensions) are not drawn here.
     in property <int> section;
     // The AI in the terminal panel may act in pages (`settings.json` `helper.allow_actions`).
     in property <bool> helper-actions: true;
@@ -361,6 +699,32 @@ export component SettingsPage inherits Rectangle {
     callback quick-key-reset();
     // A failed save of the start choice, said under "Start with" in red ("" when none).
     in property <string> start-note;
+    // The Look section: the theme's place in `Appearance::ALL` (Dark, OLED, Light, Cream, Noctua); a failed save, in red under it.
+    in property <int> appearance: 0;
+    in property <string> appearance-note;
+    callback appearance-picked(int);
+    // "Run setup again" (look H4).
+    callback run-setup();
+    // "Switch with the sun" (under the theme row).
+    in property <bool> sun-theme;
+    callback sun-theme-toggled();
+    in property <bool> hide-forward;
+    callback hide-forward-toggled();
+    // "Tab switch effect" (look 9.14C).
+    in property <bool> tab-slide: true;
+    callback tab-slide-toggled();
+    // "Coloured tabs" (look T1) and how strongly.
+    in property <bool> tab-colours: true;
+    in property <int> tab-colours-strength: 1;
+    callback tab-colours-toggled();
+    callback tab-colours-strength-picked(int);
+    in property <int> sun-place;
+    in property <string> sun-custom;
+    callback sun-place-picked(int);
+    // The Window look tiles: 0 Classic, 1 Inset, 2 Quiet Pro.
+    in property <int> window-look: 0;
+    in property <string> window-look-note;
+    callback window-look-picked(int);
     // The Backgrounds card (General): what the search bar and the quick message bar draw over the page behind them
     // (0 off, 1 dim, 2 blur, 3 both), and a failed save of either, in red under the card ("" when none).
     in property <int> search-backdrop: 1;
@@ -368,14 +732,115 @@ export component SettingsPage inherits Rectangle {
     in property <string> backdrop-note;
     callback search-backdrop-picked(int);
     callback quick-backdrop-picked(int);
+    // The new tab's background (look picks 10.3E, 10.7A): the choice, the picture row's line (an error in red), and
+    // the button that opens the file dialog.
+    in property <int> newtab-background;
+    in property <string> newtab-line;
+    in property <bool> newtab-line-error;
+    in property <bool> newtab-busy;
+    // The swatches' pictures (by background number) and the mini window's page.
+    in property <[NewThumb]> newtab-thumbs;
+    in property <NewThumb> newtab-preview;
+    // The choice of how many tiles (0 for 4, 1 for 8, 2 for 12), and how many sites are hidden.
+    in property <int> newtab-count;
+    in property <int> newtab-hidden;
+    callback newtab-background-picked(int);
+    callback newtab-choose();
+    callback newtab-count-picked(int);
+    callback newtab-unhide();
+    // The web new tab page (look N4): its widgets, the line under its buttons, and its own actions.
+    in property <bool> newtab-web;
+    in property <int> newtab-widgets;
+    in property <string> newtab-note;
+    callback newtab-customize();
+    callback newtab-reset();
+    callback newtab-forget-prices();
+    callback newtab-hide-shop();
+    property <bool> reset-armed;
+    // What a new tab opens (`start_page.rs`): the default page or the person's address, its text and why it is
+    // refused ("" when it is not).
+    in property <bool> start-custom;
+    in-out property <string> start-address;
+    in property <string> start-error;
+    callback start-mode-picked(int);
+    // The icon of a new tab: 0 home, 1 globe, 2 star, 3 the site's own (a custom address only).
+    in property <int> start-icon;
+    callback start-icon-picked(int);
+    out property <length> start-icon-x: start-icons.absolute-position.x;
+    out property <length> start-icon-y: start-icons.absolute-position.y;
+    out property <length> start-icon-w: start-shows ? start-icons.width : 0px;
+    out property <length> start-icon-h: start-icons.height;
+    callback start-address-edited(string);
+    // The two choices' box and the address field's (window coordinates), for the e2e's clicks.
+    out property <length> start-mode-x: start-mode.absolute-position.x;
+    out property <length> start-mode-y: start-mode.absolute-position.y;
+    out property <length> start-mode-w: start-shows ? start-mode.width : 0px;
+    out property <length> start-mode-h: start-mode.height;
+    out property <length> start-field-x: start-field.absolute-position.x;
+    out property <length> start-field-y: start-field.absolute-position.y;
+    out property <length> start-field-w: start-shows && start-custom ? start-field.width : 0px;
+    out property <length> start-field-h: start-field.height;
+    out property <bool> start-field-focused: start-field.focused;
+    property <bool> start-shows: root.shows(3, SettingsKeys.nt-start);
     // The Toolbar section (PR 30): every tool with its box, and a box flipped (its row).
     in property <[ToolbarItem]> toolbar-items;
     callback toolbar-toggled(int);
     // The first row's box and the step to the next (window coordinates), for the e2e's clicks.
     out property <length> check-x: tool-list.absolute-position.x + tool-list.width - 16px - ToolbarRows.box;
     out property <length> check-y: tool-list.absolute-position.y + (ToolbarRows.row-h - ToolbarRows.box) / 2;
-    out property <length> check-w: root.section == 2 ? ToolbarRows.box : 0px;
+    out property <length> check-w: root.toolbar-shown ? ToolbarRows.box : 0px;
     out property <length> row-step: ToolbarRows.row-h;
+    // The settings search (6.4A, pick 6.1C: the field is on top of every section): with a query, each row of the
+    // page's own sections shows when it matches; with none, the rows of the open section show.
+    in-out property <string> query;
+    pure function shows(sec: int, keys: string) -> bool {
+        return root.query == "" ? root.section == sec : SettingsFind.hit(keys, root.query);
+    }
+    // "More options" at a card's foot (Look, New tab): its rows show when it is open, and in a search that finds them.
+    in-out property <bool> look-more;
+    in-out property <bool> newtab-more;
+    changed newtab-more => { root.reset-armed = false; }
+    pure function extra(sec: int, keys: string, open: bool) -> bool {
+        return root.query == "" ? root.section == sec && open : SettingsFind.hit(keys, root.query);
+    }
+    property <bool> l-theme: root.shows(0, SettingsKeys.theme);
+    property <bool> l-accent: root.shows(0, SettingsKeys.accent);
+    property <bool> l-tint: root.shows(0, SettingsKeys.tint);
+    property <bool> l-dock: root.extra(0, SettingsKeys.dock-style, root.look-more);
+    // A note about the material is never folded away.
+    property <bool> l-material: root.extra(0, SettingsKeys.material, root.look-more)
+        || (root.query == "" && root.section == 0 && Appear.material-note != "");
+    property <bool> l-setup: root.extra(0, SettingsKeys.setup, root.look-more);
+    property <int> look-hidden: Appear.material-note != "" ? 2 : 3;
+    property <bool> g-theme: root.l-theme || root.l-accent || root.l-tint || root.l-dock || root.l-material || root.l-setup
+        || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place)));
+    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd);
+    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep);
+    property <bool> n-edit: root.newtab-web && root.shows(3, SettingsKeys.nt-edit);
+    property <bool> n-above-count: root.n-edit
+        || (!root.newtab-web && (root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic)));
+    property <bool> n-above-reset: root.n-above-count || root.shows(3, SettingsKeys.nt-count) || root.shows(3, SettingsKeys.nt-hidden);
+    property <bool> n-reset: root.newtab-web && root.extra(3, SettingsKeys.nt-reset, root.newtab-more);
+    property <bool> n-prices: root.newtab-web && root.extra(3, SettingsKeys.nt-privacy, root.newtab-more);
+    // What the last clearing said is never folded away.
+    property <bool> n-shop: root.newtab-web && (root.extra(3, SettingsKeys.nt-privacy, root.newtab-more)
+        || (root.query == "" && root.section == 3 && root.newtab-note != ""));
+    property <bool> g-newtab: root.n-above-reset || root.n-reset || root.n-prices || root.n-shop;
+    property <bool> g-bars: root.shows(4, SettingsKeys.bg-search) || root.shows(4, SettingsKeys.bg-quick);
+    property <bool> g-ai: root.shows(7, SettingsKeys.ai-actions) || root.shows(7, SettingsKeys.ai-glow);
+    // The boxes the e2e reads are made always and shown (or kept at no height) by these.
+    property <bool> toolbar-shown: root.shows(1, SettingsKeys.toolbar);
+    property <bool> start-shown: root.shows(7, SettingsKeys.term-start);
+    // The keys show in their own section, and in a search from any section when the query matches them (look K4);
+    // the wait for a new key ends when they go.
+    property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
+    property <bool> g-advanced: root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
+    property <bool> any-match: root.start-shows || root.g-theme || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
+        || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.shows(4, SettingsKeys.downloads);
+    // The heading of a group: with a search on, it names its section too.
+    pure function heading(section-name: string, text: string) -> string {
+        return root.query == "" ? text : section-name + ": " + text;
+    }
     // Change (true: wait for keys) or Cancel (false).
     callback key-record(bool);
     callback key-reset();
@@ -416,9 +881,17 @@ export component SettingsPage inherits Rectangle {
         }
     }
     public function focus-page() { keys.focus(); }
-    out property <bool> page-has-focus: keys.has-focus || command.focused;
+    out property <bool> page-has-focus: keys.has-focus || command.focused || root.find-focused || start-field.focused;
+    property <bool> find-focused;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
+    // The list's scroll and its content's height, for the headless pictures of a long section.
+    in-out property <length> scroll-y <=> list.content-y;
+    // The place list and the Advanced folds open or shut (the headless pictures set them).
+    in-out property <bool> place-open: false;
+    in-out property <bool> agent-open: false;
+    in-out property <bool> files-open: false;
+    out property <length> content-h: list.content-height;
     // The terminal key's Change button and the first choice's box (window coordinates), for the e2e's clicks.
     out property <length> change-x: term-key-row.change-x;
     out property <length> change-y: term-key-row.change-y;
@@ -443,326 +916,108 @@ export component SettingsPage inherits Rectangle {
             spacing: 0px;
             alignment: start;
             page-head := PageHead {
-                title: root.section == 1 ? "Terminal" : root.section == 2 ? "Toolbar" : "General";
+                title: root.query != "" ? "Search results" : SettingsSections.names[root.section];
                 compact: body.width < 300px;
-                subtitle: root.section == 2 ? "Check what the title bar shows. A right click on a button there unpins it."
-                    : "Changes are saved at once.";
-                glyph: root.section == 1 ? Glyphs.terminal : root.section == 2 ? Glyphs.pin : Glyphs.sliders;
+                subtitle: root.section == 1 && root.query == "" ? "A right click on a title bar button also unpins it." : "Saved as you change.";
+                glyph: root.query != "" ? Glyphs.search : SettingsSections.glyphs[root.section];
                 close => { root.close(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
-            if root.section == 0: VerticalLayout {
-                VerticalLayout {
-                    padding-top: 24px;
-                    padding-bottom: 10px;
-                    Section { text: "AI in the terminal"; }
-                }
-                Rectangle {
-                    background: Ink.surface;
-                    border-radius: 10px;
-                    border-width: Px.hair();
-                    border-color: Theme.divider;
-                    VerticalLayout {
-                        // PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in
-                        // tabs, instead let ai act in tabs"): the page names no AI in its words.
-                        SwitchRow {
-                            title: "Let AI act in tabs";
-                            line: root.helper-actions
-                                ? "The AI in the terminal can open pages, click, type and fill forms in this browser. It asks you before it buys, pays, sends, signs in or deletes."
-                                : "The AI can only read pages. Turn this on to let it browse for you.";
-                            checked: root.helper-actions;
-                            toggled => { root.helper-actions-toggled(); }
-                        }
-                        // PR 25: the glow around the page and the AI's pointer while it works.
-                        SwitchRow {
-                            divider: true;
-                            title: "Show when AI works in a page";
-                            line: root.helper-glow
-                                ? "A glow around the page while the AI works, and a labelled pointer where it clicks and types."
-                                : "No glow and no pointer: the AI works in pages without a mark.";
-                            checked: root.helper-glow;
-                            toggled => { root.helper-glow-toggled(); }
-                        }
-                    }
-                }
-                VerticalLayout {
-                    padding-top: 28px;
-                    padding-bottom: 10px;
-                    Section { text: "Backgrounds"; }
-                }
-                Rectangle {
-                    background: Ink.surface;
-                    border-radius: 10px;
-                    border-width: Px.hair();
-                    border-color: Theme.divider;
-                    VerticalLayout {
-                        ChoiceRow {
-                            title: "Search bar background";
-                            line: root.backdrop-note != "" ? root.backdrop-note : "Behind the centered address bar (Ctrl+L).";
-                            line-error: root.backdrop-note != "";
-                            chosen: root.search-backdrop;
-                            picked(i) => { root.search-backdrop-picked(i); }
-                        }
-                        ChoiceRow {
-                            divider: true;
-                            title: "Quick message bar background";
-                            line: "Behind the quick message bar (" + root.quick-key + ").";
-                            chosen: root.quick-backdrop;
-                            picked(i) => { root.quick-backdrop-picked(i); }
-                        }
+            // Pick 6.1C: the search first, for every section. Pick 6.4A: rows hide as you type, a match is tinted.
+            VerticalLayout {
+                padding-top: 18px;
+                padding-bottom: 4px;
+                find-field := Field {
+                    placeholder: "Search settings";
+                    text <=> root.query;
+                    changed focused => { root.find-focused = self.focused; }
+                    escape => {
+                        if (root.query != "") { root.query = ""; } else { root.close(); }
                     }
                 }
             }
-            // Made always (the e2e reads the Change button's box), shown only as the Terminal section.
-            // Its height is 0 while another section shows.
-            terminal := Rectangle {
-                visible: root.section == 1;
-                height: root.section == 1 ? terminal-body.preferred-height : 0px;
-                terminal-body := VerticalLayout {
-                    VerticalLayout {
-                        padding-top: 24px;
-                        padding-bottom: 10px;
-                        Section { text: "Keys"; }
-                    }
-                    Rectangle {
-                        background: Ink.surface;
-                        border-radius: 10px;
-                        border-width: Px.hair();
-                        border-color: Theme.divider;
-                        VerticalLayout {
-                            term-key-row := KeyRow {
-                                title: "Open and hide the terminal";
-                                line: root.key-note != "" ? root.key-note
-                                    : "Works from pages, the address bar and the terminal itself. An F key works alone; other keys need Ctrl or Alt.";
-                                line-error: root.key-note-error;
-                                key: root.term-key;
-                                key-default: root.term-key-default;
-                                recording: root.recording;
-                                default-key: "Ctrl+`";
-                                whose: "The terminal's key";
-                                record(on) => { root.key-record(on); }
-                                reset => { root.key-reset(); }
-                            }
-                            // The quick message bar sends to the terminal's AI, so its key sits with the terminal's.
-                            quick-key-row := KeyRow {
-                                divider: true;
-                                title: "Open the quick message bar";
-                                line: root.quick-key-note != "" ? root.quick-key-note
-                                    : "Works on every page, even one that uses the key itself. The terminal keeps it while you type there.";
-                                line-error: root.quick-key-note-error;
-                                key: root.quick-key;
-                                key-default: root.quick-key-default;
-                                recording: root.quick-recording;
-                                default-key: "Ctrl+Space";
-                                whose: "The quick message key";
-                                record(on) => { root.quick-key-record(on); }
-                                reset => { root.quick-key-reset(); }
-                            }
-                        }
-                    }
-                    VerticalLayout {
-                        padding-top: 28px;
-                        padding-bottom: 10px;
-                        Section { text: "New terminal tabs"; }
-                    }
-                    Rectangle {
-                        background: Ink.surface;
-                        border-radius: 10px;
-                        border-width: Px.hair();
-                        border-color: Theme.divider;
-                        StackRow {
-                            title: "Start with";
-                            line-error: root.start-note != "";
-                            line: root.start-note != "" ? root.start-note
-                                : root.term-start == 1 ? "Each new tab starts this tool in its shell with the browser's helper, so the AI can read and use the page in front."
-                                : root.term-start == 2 ? "Each new tab runs codex in its shell."
-                                : root.term-start == 3 ? "Each new tab runs agy, Google's Antigravity command line, in its shell."
-                                : root.term-start == 4 ? "Each new tab runs this command in its shell, as if you typed it."
-                                : "Each new tab opens the shell only.";
-                            VerticalLayout {
-                                spacing: 10px;
-                                // The tools' names are the one place the page names an AI (PR 30): the choice must
-                                // say which tool starts. The order is `term_prefs::StartWith::index`.
-                                if !root.narrow: HorizontalLayout {
-                                    spacing: 4px;
-                                    for label[i] in SettingsSections.start-labels: Choice {
-                                        horizontal-stretch: 1;
-                                        label: label;
-                                        on: root.term-start == i;
-                                        clicked => { root.start-picked(i); }
-                                    }
-                                }
-                                if root.narrow: VerticalLayout {
-                                    spacing: 4px;
-                                    for label[i] in SettingsSections.start-labels: Choice {
-                                        label: label;
-                                        on: root.term-start == i;
-                                        clicked => { root.start-picked(i); }
-                                    }
-                                }
-                                command := Field {
-                                    visible: root.term-start == 4;
-                                    height: root.term-start == 4 ? 34px : 0px;
-                                    glyph: Glyphs.terminal;
-                                    placeholder: "A command, as you would type it";
-                                    text <=> root.term-command;
-                                    edited(t) => { root.command-edited(t); }
-                                    accepted(t) => { root.command-done(t); }
-                                    escape => { root.close(); }
-                                }
-                                Text {
-                                    text: "Tabs already open are not changed. If the command is not found, the shell says so and stays open.";
-                                    font-family: Theme.font-ui;
-                                    font-size: 11.5px;
-                                    color: Theme.dim;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                    }
-                    // The quick message bar's custom agent (docs/quick-message.md 2.7): the bar's agent menu lists it
-                    // once it has a name and a command.
-                    VerticalLayout {
-                        padding-top: 28px;
-                        padding-bottom: 10px;
-                        Section { text: "Quick message agent"; }
-                    }
-                    Rectangle {
-                        background: Ink.surface;
-                        border-radius: 10px;
-                        border-width: Px.hair();
-                        border-color: Theme.divider;
-                        VerticalLayout {
-                            StackRow {
-                                title: "Custom agent";
-                                line: root.custom-note != "" ? root.custom-note
-                                    : "The quick message bar's agent menu lists it once it has a name and a command. The built-in agents need nothing here: their models come from their own command lines.";
-                                line-error: root.custom-note != "";
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Field {
-                                        horizontal-stretch: 1;
-                                        glyph: Glyphs.terminal;
-                                        placeholder: "Name, for example Aider";
-                                        text <=> root.custom-name;
-                                        edited(t) => { root.custom-edited("name", t); }
-                                        escape => { root.close(); }
-                                    }
-                                    Field {
-                                        width: 92px;
-                                        glyph: Glyphs.terminal;
-                                        placeholder: "Letter";
-                                        text <=> root.custom-letter;
-                                        edited(t) => { root.custom-edited("letter", t); }
-                                        escape => { root.close(); }
-                                    }
-                                    // The icon the bar draws for it.
-                                    Rectangle {
-                                        width: 34px;
-                                        Rectangle {
-                                            x: 8px;
-                                            y: (parent.height - 18px) / 2;
-                                            width: 18px;
-                                            height: 18px;
-                                            border-radius: 5px;
-                                            background: #c2bfb5;
-                                            Text {
-                                                text: root.custom-letter-shown;
-                                                font-family: Theme.font-ui;
-                                                font-size: 11px;
-                                                font-weight: 700;
-                                                color: #171717;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
-                                            }
-                                        }
-                                    }
-                                }
-                                Field {
-                                    glyph: Glyphs.terminal;
-                                    placeholder: "Command to start it, as you would type it";
-                                    text <=> root.custom-command;
-                                    edited(t) => { root.custom-edited("command", t); }
-                                    escape => { root.close(); }
-                                }
-                            }
-                            StackRow {
-                                divider: true;
-                                title: "Models";
-                                line: "One per line, as the agent names them. The bar lists Default first, which starts the agent with no model named.";
-                                Rectangle {
-                                    height: 96px;
-                                    border-radius: 8px;
-                                    background: models-input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
-                                    border-width: Px.hair();
-                                    border-color: models-input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.divider;
-                                    clip: true;
-                                    models-input := TextInput {
-                                        x: 11px;
-                                        y: 8px;
-                                        width: parent.width - 22px;
-                                        height: parent.height - 16px;
-                                        single-line: false;
-                                        wrap: no-wrap;
-                                        font-family: Theme.font-mono;
-                                        font-size: 12.5px;
-                                        color: Theme.text;
-                                        selection-background-color: Theme.accent.with-alpha(0.35);
-                                        text <=> root.custom-models;
-                                        accessible-label: "Models, one per line";
-                                        edited => { root.custom-edited("models", self.text); }
-                                    }
-                                }
-                            }
-                            StackRow {
-                                divider: true;
-                                title: "How a model is chosen";
-                                line: root.custom-how == 0
-                                    ? "The agent restarts with the model as a start flag. {model} stands for its name."
-                                    : "The line is typed into the running agent before your message. {model} stands for its name.";
-                                HorizontalLayout {
-                                    spacing: 4px;
-                                    for label[i] in ["Start flag", "Command in the session"]: Choice {
-                                        horizontal-stretch: 1;
-                                        label: label;
-                                        on: root.custom-how == i;
-                                        clicked => { root.custom-how-picked(i); }
-                                    }
-                                }
-                                Field {
-                                    glyph: Glyphs.terminal;
-                                    placeholder: root.custom-how == 0 ? "--model {model}" : "/model {model}";
-                                    text <=> root.custom-template;
-                                    edited(t) => { root.custom-edited("template", t); }
-                                    escape => { root.close(); }
-                                }
-                                Text {
-                                    text: "For example: " + root.custom-example;
-                                    font-family: Theme.font-mono;
-                                    font-size: 11.5px;
-                                    color: Theme.dim;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
+
+            // ---- Look ----
+            if root.g-theme: GroupTitle { text: root.heading("Look", "Theme"); }
+            if root.g-theme: Card {
+                tinted: root.query != "";
+                if root.l-theme: ThemeTiles {
+                    chosen: root.appearance;
+                    note: root.appearance-note;
+                    picked(i) => { root.appearance-picked(i); }
+                }
+                if root.l-accent: AccentRow {
+                    divider: root.l-theme;
+                }
+                if root.l-tint: TintRow {
+                    divider: root.l-theme || root.l-accent;
+                }
+                if SettingsSections.sun-offered && root.shows(0, SettingsKeys.sun): SwitchRow {
+                    divider: root.l-theme || root.l-accent || root.l-tint;
+                    title: "Switch with the sun";
+                    line: root.sun-theme
+                        ? "With System chosen: light by day, dark after sunset, from the place below. Windows' own setting is not used."
+                        : "With System chosen, follow Windows' app mode. Turn this on to follow sunrise and sunset instead.";
+                    checked: root.sun-theme;
+                    toggled => { root.sun-theme-toggled(); }
+                }
+                if SettingsSections.sun-offered && root.shows(0, SettingsKeys.place): DropdownRow {
+                    divider: root.l-theme || root.l-accent || root.l-tint || root.shows(0, SettingsKeys.sun);
+                    title: "Place for the sun";
+                    line: "Where sunrise and sunset are worked out.";
+                    open <=> root.place-open;
+                    options: SettingsSections.sun-places;
+                    extra: root.sun-custom;
+                    chosen: root.sun-place;
+                    picked(i) => { root.sun-place-picked(i); }
+                }
+                if root.l-dock: DockStyleRow {
+                    divider: root.l-theme || root.l-accent || root.l-tint;
+                }
+                if root.l-material: MaterialRow {
+                    divider: root.l-theme || root.l-accent || root.l-tint || root.l-dock;
+                }
+                if root.l-setup: Row {
+                    divider: root.l-theme || root.l-accent || root.l-tint || root.l-dock || root.l-material;
+                    title: "First-run setup";
+                    TextButton {
+                        label: "Run setup again";
+                        clicked => { root.run-setup(); }
                     }
                 }
+                if root.query == "": MoreRow {
+                    label: root.look-more ? "Fewer options" : "More options (" + root.look-hidden + ")";
+                    open: root.look-more;
+                    toggled => { root.look-more = !root.look-more; }
+                }
             }
-            // The Toolbar section (PR 30): every tool the title bar can show, each with its box. Made always (the e2e
-            // reads the first box's place), shown only as the Toolbar section.
+            if root.g-window: GroupTitle { text: root.heading("Look", "Window"); }
+            if root.g-window: Card {
+                tinted: root.query != "";
+                if root.shows(0, SettingsKeys.window-look): WindowLookTiles {
+                    chosen: root.window-look;
+                    note: root.window-look-note;
+                    picked(i) => { root.window-look-picked(i); }
+                }
+                if root.shows(0, SettingsKeys.hide-fwd): SwitchRow {
+                    divider: root.shows(0, SettingsKeys.window-look);
+                    title: "Hide Forward when it cannot go";
+                    checked: root.hide-forward;
+                    toggled => { root.hide-forward-toggled(); }
+                }
+            }
+
+            // ---- Layout: the toolbar's tools. Made always (the e2e reads the first box's place), at no height
+            // while another section shows.
             Rectangle {
-                visible: root.section == 2;
-                height: root.section == 2 ? toolbar-body.preferred-height : 0px;
+                visible: root.toolbar-shown;
+                height: root.toolbar-shown ? toolbar-body.preferred-height : 0px;
                 toolbar-body := VerticalLayout {
-                    VerticalLayout {
-                        padding-top: 24px;
-                        padding-bottom: 10px;
-                        Section { text: "In the title bar"; }
-                    }
+                    GroupTitle { text: root.heading("Layout", "Tools in the title bar"); }
                     tool-list := Rectangle {
                         height: root.toolbar-items.length * ToolbarRows.row-h;
                         background: Ink.surface;
-                        border-radius: 10px;
+                        border-radius: 12px;
                         border-width: Px.hair();
                         border-color: Theme.divider;
                         for item[i] in root.toolbar-items: Rectangle {
@@ -829,11 +1084,490 @@ export component SettingsPage inherits Rectangle {
                         padding-top: 10px;
                         padding-left: 4px;
                         Text {
-                            text: "Unpinned tools keep their keys. Extensions can also be pinned in the Extensions section.";
+                            text: "Unpinned tools keep their keys.";
                             font-family: Theme.font-ui;
                             font-size: 11.5px;
                             color: Theme.dim;
                             wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // ---- Tabs ----
+            if root.g-tabs: GroupTitle { text: root.heading("Tabs", "Switching and sleeping"); }
+            if root.g-tabs: Card {
+                tinted: root.query != "";
+                if root.shows(2, SettingsKeys.tab-slide): SwitchRow {
+                    title: "Tab switch effect";
+                    checked: root.tab-slide;
+                    toggled => { root.tab-slide-toggled(); }
+                }
+                if root.shows(2, SettingsKeys.tab-colours): SwitchRow {
+                    divider: root.shows(2, SettingsKeys.tab-slide);
+                    title: "Coloured tabs";
+                    line: "Each site's colour. Needs the Inset or Quiet Pro window.";
+                    checked: root.tab-colours;
+                    toggled => { root.tab-colours-toggled(); }
+                }
+                if root.shows(2, SettingsKeys.tab-colours) && root.tab-colours: Row {
+                    divider: true;
+                    title: "Colour strength";
+                    Segmented {
+                        width: 220px;
+                        labels: SettingsSections.tab-colour-labels;
+                        chosen: root.tab-colours-strength;
+                        picked(i) => { root.tab-colours-strength-picked(i); }
+                    }
+                }
+                if root.shows(2, SettingsKeys.tab-sleep): StackRow {
+                    divider: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours);
+                    title: "Tab sleeping";
+                    line: "Unused tabs sleep to save memory. Times: settings.json, under sleep.";
+                }
+            }
+
+            // ---- New tab ----
+            // What a new tab opens. Made always (the e2e reads its boxes), at no height while it does not show.
+            Rectangle {
+                visible: root.start-shows;
+                height: root.start-shows ? start-body.preferred-height : 0px;
+                start-body := VerticalLayout {
+                    alignment: start;
+                    GroupTitle { text: root.heading("New tab", "Opens"); }
+                    Card {
+                        tinted: root.query != "";
+                        Row {
+                            title: "New tab page";
+                            start-mode := Segmented {
+                                // Narrower on a narrow page, so the title beside it keeps one line.
+                                width: root.narrow ? 196px : 236px;
+                                labels: ["Default", "Custom address"];
+                                chosen: root.start-custom ? 1 : 0;
+                                picked(i) => { root.start-mode-picked(i); }
+                            }
+                        }
+                        Rectangle {
+                            visible: root.start-custom;
+                            height: root.start-custom ? address-row.preferred-height : 0px;
+                            address-row := StackRow {
+                                divider: true;
+                                title: "Address";
+                                line: root.start-error;
+                                line-error: root.start-error != "";
+                                start-field := Field {
+                                    glyph: Glyphs.plus-sidebar;
+                                    placeholder: "example.com";
+                                    text <=> root.start-address;
+                                    edited(t) => { root.start-address-edited(t); }
+                                    escape => { root.close(); }
+                                }
+                            }
+                        }
+                        StackRow {
+                            divider: true;
+                            title: "New tab icon";
+                            line: "In the tab list, until you go somewhere in the tab.";
+                            start-icons := Segmented {
+                                labels: root.start-custom ? ["Home", "Globe", "Star", "Site's own"] : ["Home", "Globe", "Star"];
+                                // The default page has no icon of its own: the globe stands in.
+                                chosen: !root.start-custom && root.start-icon == 3 ? 1 : root.start-icon;
+                                picked(i) => { root.start-icon-picked(i); }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.g-newtab: GroupTitle { text: root.heading("New tab", "Page"); }
+            if root.g-newtab: Card {
+                tinted: root.query != "";
+                if !root.newtab-web && root.shows(3, SettingsKeys.nt-bg): StackRow {
+                    title: "Background";
+                    WallpaperPicker {
+                        chosen: root.newtab-background;
+                        thumbs: root.newtab-thumbs;
+                        preview: root.newtab-preview;
+                        picked(i) => { root.newtab-background-picked(i); }
+                    }
+                }
+                if !root.newtab-web && root.shows(3, SettingsKeys.nt-pic): Row {
+                    divider: root.shows(3, SettingsKeys.nt-bg);
+                    title: "Picture";
+                    line: root.newtab-line;
+                    line-error: root.newtab-line-error;
+                    TextButton {
+                        label: root.newtab-busy ? "Working..." : "Choose picture...";
+                        clicked => { root.newtab-choose(); }
+                    }
+                }
+                if root.n-edit: Row {
+                    title: "Wallpaper and widgets";
+                    line: "Opens a new tab in edit mode.";
+                    TextButton {
+                        kind: 0;
+                        label: "Customize...";
+                        clicked => { root.newtab-customize(); }
+                    }
+                }
+                if root.shows(3, SettingsKeys.nt-count): Row {
+                    divider: root.n-above-count;
+                    title: "How many tiles";
+                    Segmented {
+                        width: 168px;
+                        labels: SettingsSections.newtab-count-labels;
+                        chosen: root.newtab-count;
+                        picked(i) => { root.newtab-count-picked(i); }
+                    }
+                }
+                if root.shows(3, SettingsKeys.nt-hidden): Row {
+                    divider: root.n-above-count || root.shows(3, SettingsKeys.nt-count);
+                    title: "Hidden sites";
+                    line: root.newtab-hidden == 0 ? "None. The x on a tile hides a site; its history stays."
+                        : root.newtab-hidden == 1 ? "1 site hidden. Its history stays."
+                        : root.newtab-hidden + " sites hidden. Their history stays.";
+                    if root.newtab-hidden > 0: TextButton {
+                        label: "Show hidden sites";
+                        clicked => { root.newtab-unhide(); }
+                    }
+                }
+                if root.n-reset: Row {
+                    divider: root.n-above-reset;
+                    title: "Reset widgets";
+                    line: (root.newtab-widgets == 0 ? "No widgets. " : root.newtab-widgets == 1 ? "1 widget. " : root.newtab-widgets + " widgets. ")
+                        + "Restores the start layout and forgets what widgets stored.";
+                    TextButton {
+                        danger: root.reset-armed;
+                        label: root.reset-armed ? "Click again to reset" : "Reset the page...";
+                        clicked => {
+                            if (root.reset-armed) { root.reset-armed = false; root.newtab-reset(); }
+                            else { root.reset-armed = true; }
+                        }
+                    }
+                }
+                if root.n-prices: Row {
+                    divider: root.n-above-reset || root.n-reset;
+                    title: "Price history";
+                    line: "Up to 90 prices per product. Clearing keeps the products and latest price.";
+                    TextButton {
+                        label: "Clear price history";
+                        clicked => { root.reset-armed = false; root.newtab-forget-prices(); }
+                    }
+                }
+                if root.n-shop: Row {
+                    divider: root.n-above-reset || root.n-reset || root.n-prices;
+                    title: "Shopping searches list";
+                    line: root.newtab-note != "" ? root.newtab-note : "Found in your history. Clearing the list leaves history alone.";
+                    TextButton {
+                        label: "Clear the list";
+                        clicked => { root.reset-armed = false; root.newtab-hide-shop(); }
+                    }
+                }
+                if root.newtab-web && root.query == "": MoreRow {
+                    label: root.newtab-more ? "Fewer options" : "More options (" + (root.newtab-note != "" ? 2 : 3) + ")";
+                    open: root.newtab-more;
+                    toggled => { root.newtab-more = !root.newtab-more; }
+                }
+            }
+
+            // ---- Search and Downloads ----
+            if root.g-bars: GroupTitle { text: root.heading("Search and Downloads", "Behind the bars"); }
+            if root.g-bars: Card {
+                tinted: root.query != "";
+                if root.shows(4, SettingsKeys.bg-search): Row {
+                    title: "Search bar background";
+                    line: root.backdrop-note;
+                    line-error: root.backdrop-note != "";
+                    Segmented {
+                        width: 256px;
+                        labels: SettingsSections.backdrop-labels;
+                        chosen: root.search-backdrop;
+                        picked(i) => { root.search-backdrop-picked(i); }
+                    }
+                }
+                if root.shows(4, SettingsKeys.bg-quick): Row {
+                    divider: root.shows(4, SettingsKeys.bg-search);
+                    title: "Quick message bar background";
+                    Segmented {
+                        width: 256px;
+                        labels: SettingsSections.backdrop-labels;
+                        chosen: root.quick-backdrop;
+                        picked(i) => { root.quick-backdrop-picked(i); }
+                    }
+                }
+            }
+            if root.shows(4, SettingsKeys.downloads): GroupTitle { text: root.heading("Search and Downloads", "Downloads"); }
+            if root.shows(4, SettingsKeys.downloads): Card {
+                tinted: root.query != "";
+                StackRow {
+                    title: "Saved in your Downloads folder";
+                    line: "Ctrl+J lists them.";
+                }
+            }
+
+            // ---- Terminal and AI ----
+            if root.g-ai: GroupTitle { text: root.heading("Terminal and AI", "AI in the terminal"); }
+            if root.g-ai: Card {
+                tinted: root.query != "";
+                // PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in tabs,
+                // instead let ai act in tabs"): the page names no AI in its words.
+                if root.shows(7, SettingsKeys.ai-actions): SwitchRow {
+                    title: "Let AI act in tabs";
+                    line: root.helper-actions
+                        ? "It can open pages, click, type and fill forms. It asks before it buys, pays, sends, signs in or deletes."
+                        : "The AI can only read pages.";
+                    checked: root.helper-actions;
+                    toggled => { root.helper-actions-toggled(); }
+                }
+                // PR 25: the glow around the page and the AI's pointer while it works.
+                if root.shows(7, SettingsKeys.ai-glow): SwitchRow {
+                    divider: root.shows(7, SettingsKeys.ai-actions);
+                    title: "Show when AI works in a page";
+                    line: "A glow and a pointer on the page.";
+                    checked: root.helper-glow;
+                    toggled => { root.helper-glow-toggled(); }
+                }
+            }
+            // Made always (the command field's focus is read), at no height while another section shows.
+            Rectangle {
+                visible: root.start-shown;
+                height: root.start-shown ? terminal-body.preferred-height : 0px;
+                terminal-body := VerticalLayout {
+                    GroupTitle { text: root.heading("Terminal and AI", "New terminal tabs"); }
+                    Card {
+                        tinted: root.query != "";
+                        StackRow {
+                            title: "Start with";
+                            line-error: root.start-note != "";
+                            line: root.start-note != "" ? root.start-note
+                                : root.term-start == 1 ? "Starts with the browser's helper: the AI can read and use the page in front."
+                                : "";
+                            VerticalLayout {
+                                spacing: 10px;
+                                // The tools' names are the one place the page names an AI (PR 30): the choice must
+                                // say which tool starts. The order is `term_prefs::StartWith::index`.
+                                if !root.narrow: Segmented {
+                                    labels: SettingsSections.start-labels;
+                                    chosen: root.term-start;
+                                    picked(i) => { root.start-picked(i); }
+                                }
+                                if root.narrow: VerticalLayout {
+                                    spacing: 4px;
+                                    for label[i] in SettingsSections.start-labels: Choice {
+                                        label: label;
+                                        on: root.term-start == i;
+                                        clicked => { root.start-picked(i); }
+                                    }
+                                }
+                                command := Field {
+                                    visible: root.term-start == 4;
+                                    height: root.term-start == 4 ? 34px : 0px;
+                                    glyph: Glyphs.terminal;
+                                    placeholder: "A command, as you would type it";
+                                    text <=> root.term-command;
+                                    edited(t) => { root.command-edited(t); }
+                                    accepted(t) => { root.command-done(t); }
+                                    escape => { root.close(); }
+                                }
+                                Text {
+                                    text: "Tabs already open are not changed.";
+                                    font-family: Theme.font-ui;
+                                    font-size: 11.5px;
+                                    color: Theme.dim;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Keyboard. Made always (the e2e reads the Change buttons' boxes), at no height while another
+            // section shows.
+            Rectangle {
+                visible: root.keys-shown;
+                height: root.keys-shown ? keys-body.preferred-height : 0px;
+                keys-body := VerticalLayout {
+                    GroupTitle { text: root.heading("Keyboard", "Keys"); }
+                    Card {
+                        term-key-row := KeyRow {
+                            title: "Open and hide the terminal";
+                            line: root.key-note != "" ? root.key-note
+                                : "An F key works alone. Other keys need Ctrl or Alt.";
+                            line-error: root.key-note-error;
+                            key: root.term-key;
+                            key-default: root.term-key-default;
+                            recording: root.recording;
+                            default-key: "Ctrl+`";
+                            whose: "The terminal's key";
+                            record(on) => { root.key-record(on); }
+                            reset => { root.key-reset(); }
+                        }
+                        // The quick message bar sends to the terminal's AI, so its key sits with the terminal's.
+                        quick-key-row := KeyRow {
+                            divider: true;
+                            title: "Open the quick message bar";
+                            line: root.quick-key-note != "" ? root.quick-key-note
+                                : "The terminal keeps this key while you type there.";
+                            line-error: root.quick-key-note-error;
+                            key: root.quick-key;
+                            key-default: root.quick-key-default;
+                            recording: root.quick-recording;
+                            default-key: "Ctrl+Space";
+                            whose: "The quick message key";
+                            record(on) => { root.quick-key-record(on); }
+                            reset => { root.quick-key-reset(); }
+                        }
+                    }
+                }
+            }
+
+            // ---- Advanced: rarely used, folded until opened (a search opens what it finds).
+            Rectangle { height: root.g-advanced ? 22px : 0px; }
+            if root.shows(9, SettingsKeys.custom-agent): Accordion {
+                title: "Quick message agent";
+                open <=> root.agent-open;
+                forced: root.query != "";
+                Card {
+                    StackRow {
+                        title: "Custom agent";
+                        line: root.custom-note != "" ? root.custom-note
+                            : "The quick message bar lists it once it has a name and a command.";
+                        line-error: root.custom-note != "";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            FloatField {
+                                horizontal-stretch: 1;
+                                placeholder: "Name, for example Aider";
+                                text <=> root.custom-name;
+                                edited(t) => { root.custom-edited("name", t); }
+                                escape => { root.close(); }
+                            }
+                            FloatField {
+                                width: 92px;
+                                placeholder: "Letter";
+                                text <=> root.custom-letter;
+                                edited(t) => { root.custom-edited("letter", t); }
+                                escape => { root.close(); }
+                            }
+                            // The icon the bar draws for it.
+                            Rectangle {
+                                width: 34px;
+                                Rectangle {
+                                    x: 8px;
+                                    y: (parent.height - 18px) / 2;
+                                    width: 18px;
+                                    height: 18px;
+                                    border-radius: 5px;
+                                    background: Theme.text-soft;
+                                    Text {
+                                        text: root.custom-letter-shown;
+                                        font-family: Theme.font-ui;
+                                        font-size: 11px;
+                                        font-weight: 700;
+                                        color: Theme.ground;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                        FloatField {
+                            placeholder: "Command to start it, as you would type it";
+                            text <=> root.custom-command;
+                            edited(t) => { root.custom-edited("command", t); }
+                            escape => { root.close(); }
+                        }
+                    }
+                    StackRow {
+                        divider: true;
+                        title: "Models";
+                        line: "One per line. Default names no model.";
+                        Rectangle {
+                            height: 96px;
+                            border-radius: 8px;
+                            background: models-input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
+                            border-width: Px.hair();
+                            border-color: models-input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.divider;
+                            clip: true;
+                            models-input := TextInput {
+                                x: 11px;
+                                y: 8px;
+                                width: parent.width - 22px;
+                                height: parent.height - 16px;
+                                single-line: false;
+                                wrap: no-wrap;
+                                font-family: Theme.font-mono;
+                                font-size: 12.5px;
+                                color: Theme.text;
+                                selection-background-color: Theme.accent.with-alpha(0.35);
+                                text <=> root.custom-models;
+                                accessible-label: "Models, one per line";
+                                edited => { root.custom-edited("models", self.text); }
+                            }
+                        }
+                    }
+                    StackRow {
+                        divider: true;
+                        title: "How a model is chosen";
+                        line: root.custom-how == 0
+                            ? "The agent restarts with this flag. {model} is the name."
+                            : "Typed into the agent before your message. {model} is the name.";
+                        Segmented {
+                            labels: ["Start flag", "Command in the session"];
+                            chosen: root.custom-how;
+                            picked(i) => { root.custom-how-picked(i); }
+                        }
+                        Field {
+                            glyph: Glyphs.terminal;
+                            placeholder: root.custom-how == 0 ? "--model {model}" : "/model {model}";
+                            text <=> root.custom-template;
+                            edited(t) => { root.custom-edited("template", t); }
+                            escape => { root.close(); }
+                        }
+                        Text {
+                            text: "For example: " + root.custom-example;
+                            font-family: Theme.font-mono;
+                            font-size: 11.5px;
+                            color: Theme.dim;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+            if root.shows(9, SettingsKeys.files): Accordion {
+                title: "Profile files";
+                open <=> root.files-open;
+                forced: root.query != "";
+                Card {
+                    StackRow {
+                        title: "Saved in the profile folder";
+                        line: "settings.json (settings), session.json (tabs), window.json (window), browser.db (history, bookmarks, downloads).";
+                    }
+                }
+            }
+            if root.query != "" && !root.any-match: Rectangle {
+                height: 120px;
+                Rectangle {
+                    y: 28px;
+                    width: parent.width;
+                    height: 80px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text {
+                            text: "No setting matches \"" + root.query + "\"";
+                            font-family: Theme.font-ui;
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: Theme.text-soft;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Try a shorter word, such as theme, AI or background.";
+                            font-family: Theme.font-ui;
+                            font-size: 12.5px;
+                            color: Theme.dim;
+                            horizontal-alignment: center;
                         }
                     }
                 }

@@ -32,7 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::term_glue::hwnd_of_window;
-use crate::{Ctl, OmniWindow, shell, with_ctl};
+use crate::{Ctl, OmniWindow, shell, shell::WinId, with_hwnd, with_win};
 
 /// The entrance and the exit.
 pub const IN_FOR: Duration = Duration::from_millis(200);
@@ -49,7 +49,7 @@ const FOOT_GAP: f32 = 16.0;
 const TOP_SHARE: f32 = 0.35;
 const BAR_HEIGHT: f32 = 36.0;
 const INPUT_H: f32 = 54.0;
-const ROW_H: f32 = 44.0;
+pub const ROW_H: f32 = 34.0;
 const PAD: f32 = 6.0;
 const MAX_ROWS: f32 = 11.0;
 const HEAD_H: f32 = 26.0;
@@ -222,34 +222,12 @@ impl OmniWin {
     }
 }
 
-fn copy_theme(app: &crate::AppWindow, w: &OmniWindow) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
-}
-
 /// A click on the dim (from its window procedure; the quick bar's dim has the same one): the bar open closes, on the
-/// UI thread a moment later.
-pub fn dim_clicked() {
-    let _ = slint::invoke_from_event_loop(|| {
-        with_ctl(|c| {
+/// UI thread a moment later. `owner` is the window the dim is over: it is that window's bar, also when another
+/// window was used last.
+pub fn dim_clicked(owner: isize) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_hwnd(owner, |c| {
             if c.shell.omni() == shell::Omni::Open {
                 c.omni_close_outside();
             } else {
@@ -259,51 +237,51 @@ pub fn dim_clicked() {
     });
 }
 
-fn wire(w: &OmniWindow) {
-    w.on_submit(|text| {
+fn wire(w: &OmniWindow, win: WinId) {
+    w.on_submit(move |text| {
         let text = text.to_string();
-        with_ctl(move |c| c.omni_submit(&text))
+        with_win(win, move |c| c.omni_submit(&text))
     });
-    w.on_escape(|| with_ctl(Ctl::omni_close_outside));
-    w.on_typed(|t| {
+    w.on_escape(move || with_win(win, Ctl::omni_close_outside));
+    w.on_typed(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| {
-            if let Some(app) = c.app.upgrade() {
+        with_win(win, move |c| {
+            if let Some(app) = c.win.app.upgrade() {
                 app.invoke_typed(t.as_str().into());
             }
         })
     });
-    w.on_move(|d| {
-        with_ctl(move |c| {
-            if let Some(app) = c.app.upgrade() {
+    w.on_move(move |d| {
+        with_win(win, move |c| {
+            if let Some(app) = c.win.app.upgrade() {
                 app.invoke_suggest_move(d);
             }
         })
     });
-    w.on_picked(|i| {
-        with_ctl(move |c| {
-            if let Some(app) = c.app.upgrade() {
+    w.on_picked(move |i| {
+        with_win(win, move |c| {
+            if let Some(app) = c.win.app.upgrade() {
                 app.invoke_omni_picked(i);
             }
         })
     });
-    w.on_blurred(|| with_ctl(Ctl::omni_blurred));
-    w.on_chord(|text, ctrl, shift, alt, repeat| {
-        crate::window_chord(&text, ctrl, shift, alt, repeat)
+    w.on_blurred(move || with_win(win, Ctl::omni_blurred));
+    w.on_chord(move |text, ctrl, shift, alt, repeat| {
+        crate::window_chord(&text, ctrl, shift, alt, repeat, win)
     });
-    w.on_box_changed(|_| with_ctl(Ctl::place_omni_window));
+    w.on_box_changed(move |_| with_win(win, Ctl::place_omni_window));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         match ev {
-            WindowEvent::RedrawRequested => with_ctl(Ctl::omni_redraw_asked),
+            WindowEvent::RedrawRequested => with_win(win, Ctl::omni_redraw_asked),
             WindowEvent::ScaleFactorChanged { .. } => {
                 // After Slint took the new scale (this runs again at the loop's next turn).
-                slint::Timer::single_shot(Duration::ZERO, || {
-                    with_ctl(|c| {
-                        c.owin.size = (0.0, 0.0);
-                        c.owin.at = None;
-                        c.owin.rgn = None;
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    with_win(win, |c| {
+                        c.win.owin.size = (0.0, 0.0);
+                        c.win.owin.at = None;
+                        c.win.owin.rgn = None;
                         c.place_omni_window();
                     })
                 });
@@ -317,37 +295,43 @@ fn wire(w: &OmniWindow) {
 impl Ctl {
     /// The window, made ahead out of sight once the app has run a while (`MAKE_AFTER`).
     pub(crate) fn omni_window_tick(&mut self) {
-        if self.owin.window.is_none() && self.hwnd != 0 && self.owin.born.elapsed() >= MAKE_AFTER {
+        if self.win.owin.window.is_none()
+            && self.win.hwnd != 0
+            && self.win.owin.born.elapsed() >= MAKE_AFTER
+        {
             self.make_omni_window();
         }
         self.style_omni_window();
-        if self.owin.pending && self.owin.hwnd.is_some() && self.shell.omni() == shell::Omni::Open {
+        if self.win.owin.pending
+            && self.win.owin.hwnd.is_some()
+            && self.shell.omni() == shell::Omni::Open
+        {
             self.begin_omni_open();
         }
         // Under the e2e the state follows what only the window knows (its list's scroll, its text).
-        if self.e2e && self.owin.shown {
-            let seen = (self.owin.scrolled(), self.owin.text());
-            if self.owin.last_seen.as_ref() != Some(&seen) {
-                self.owin.last_seen = Some(seen);
+        if self.e2e && self.win.owin.shown {
+            let seen = (self.win.owin.scrolled(), self.win.owin.text());
+            if self.win.owin.last_seen.as_ref() != Some(&seen) {
+                self.win.owin.last_seen = Some(seen);
                 self.write_state();
             }
         }
         // The list the shell shows may change with no sync (a reply from the store): the window gets it at the tick.
-        if self.shell.omni() == shell::Omni::Open && self.owin.shown {
+        if self.shell.omni() == shell::Omni::Open && self.win.owin.shown {
             self.sync_omni_rows();
         }
         // Hidden, it follows the main window (so it has the page area's monitor's scale before an open); shown and
         // still, it follows the main window's moves and size.
-        if !self.owin.shown || self.owin.motion == Motion::Still {
+        if !self.win.owin.shown || self.win.owin.motion == Motion::Still {
             self.place_omni_window();
         }
     }
 
     fn make_omni_window(&mut self) -> bool {
-        if self.owin.window.is_some() {
+        if self.win.owin.window.is_some() {
             return true;
         }
-        crate::set_window_owner(self.hwnd);
+        crate::set_window_owner(self.win.hwnd);
         OMNI_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
         let made = OmniWindow::new();
         OMNI_NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -358,24 +342,25 @@ impl Ctl {
                 return false;
             }
         };
-        wire(&w);
-        if let Some(app) = self.app.upgrade() {
-            copy_theme(&app, &w);
+        wire(&w, self.win_id);
+        if let Some(app) = self.win.app.upgrade() {
+            crate::look::join(&w, &app);
         }
         if let Err(e) = w.show() {
             log::warn!("the search bar's window could not be made ahead: {e}");
         }
-        self.owin.window = Some(w);
+        self.win.owin.window = Some(w);
         self.style_omni_window();
         true
     }
 
     /// Once winit made its HWND: layered (its alpha is the motion), off the taskbar, hidden.
     fn style_omni_window(&mut self) {
-        if self.owin.hwnd.is_some() {
+        if self.win.owin.hwnd.is_some() {
             return;
         }
         let Some(h) = self
+            .win
             .owin
             .window
             .as_ref()
@@ -399,25 +384,25 @@ impl Ctl {
             fb_win::window_park::make_unfocusable(h);
         }
         let (x, y) = fb_win::window_park::parked_origin();
-        self.owin.pixels =
+        self.win.owin.pixels =
             fb_win::layered::create_overlay(crate::quick_window::PIXELS_CLASS, h, (x, y, 1, 1))
                 .map(|p| p as isize);
-        if self.owin.pixels.is_none() {
+        if self.win.owin.pixels.is_none() {
             log::warn!("the search bar's picture window could not be made");
         }
-        self.owin.hwnd = Some(h);
+        self.win.owin.hwnd = Some(h);
     }
 
     /// Ctrl+L: the bar opens (`fresh`: it was closed; else its keys come back to its field and its text is selected).
     pub(crate) fn open_omni_window(&mut self, fresh: bool) {
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        if self.owin.window.is_none() {
+        if self.win.owin.window.is_none() {
             self.make_omni_window();
         }
         self.style_omni_window();
-        let Some(w) = self.owin.window.as_ref() else {
+        let Some(w) = self.win.owin.window.as_ref() else {
             return;
         };
         if !fresh {
@@ -425,17 +410,17 @@ impl Ctl {
             self.omni_window_keys();
             return;
         }
-        self.owin.opened_at = Some(Instant::now());
-        self.owin.open_ms = None;
-        copy_theme(&app, w);
+        self.win.owin.opened_at = Some(Instant::now());
+        self.win.owin.open_ms = None;
+        crate::look::join(w, &app);
         w.set_open(true);
         let url = app.get_url();
         w.invoke_show(url);
-        self.owin.dims = self.backdrop.prefs.search.index() != 0;
-        self.owin.rows.clear();
+        self.win.owin.dims = self.win.backdrop.search().index() != 0;
+        self.win.owin.rows.clear();
         self.sync_omni_rows();
-        if self.owin.hwnd.is_none() {
-            self.owin.pending = true;
+        if self.win.owin.hwnd.is_none() {
+            self.win.owin.pending = true;
             return;
         }
         self.begin_omni_open();
@@ -443,13 +428,14 @@ impl Ctl {
 
     /// The open's motion and first frame, once the window has its handle.
     fn begin_omni_open(&mut self) {
-        self.owin.pending = false;
-        let Some(app) = self.app.upgrade() else {
+        let win = self.win_id;
+        self.win.owin.pending = false;
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
         let moves = !app.global::<crate::Motion>().get_reduce();
-        self.owin.motion = Motion::Still;
-        self.owin.t = if moves { 0.0 } else { 1.0 };
+        self.win.owin.motion = Motion::Still;
+        self.win.owin.t = if moves { 0.0 } else { 1.0 };
         self.place_omni_window();
         self.show_omni_window();
         // The first frame (made once, out of sight at alpha 0) is drawn before the clock starts, so a slow first
@@ -457,13 +443,16 @@ impl Ctl {
         self.present_omni();
         if moves {
             let now = Instant::now();
-            self.owin.motion = Motion::In(now);
-            self.owin.step_at = Some(now);
-            self.owin.step_gap_ms = 0.0;
-            self.owin.steps = 0;
-            self.owin.timer.start(slint::TimerMode::Repeated, STEP, || {
-                with_ctl(Ctl::omni_step)
-            });
+            self.win.owin.motion = Motion::In(now);
+            self.win.owin.step_at = Some(now);
+            self.win.owin.step_gap_ms = 0.0;
+            self.win.owin.steps = 0;
+            self.win
+                .owin
+                .timer
+                .start(slint::TimerMode::Repeated, STEP, move || {
+                    with_win(win, Ctl::omni_step)
+                });
         }
         self.omni_window_keys();
     }
@@ -473,7 +462,7 @@ impl Ctl {
         if !self.real_focus {
             return;
         }
-        let Some(h) = self.owin.hwnd else {
+        let Some(h) = self.win.owin.hwnd else {
             return;
         };
         crate::quick_window::take_keys(h);
@@ -482,10 +471,10 @@ impl Ctl {
     /// Sizes and places the window for the bar's list and the main window now (set only on a change). Sizes are in
     /// the window's own scale (it may still have another monitor's scale than the main window's).
     pub(crate) fn place_omni_window(&mut self) {
-        let (Some(app), Some(h)) = (self.app.upgrade(), self.owin.hwnd) else {
+        let (Some(app), Some(h)) = (self.win.app.upgrade(), self.win.owin.hwnd) else {
             return;
         };
-        let Some(w) = self.owin.window.as_ref() else {
+        let Some(w) = self.win.owin.window.as_ref() else {
             return;
         };
         let main_scale = app.window().scale_factor().max(0.1);
@@ -500,17 +489,17 @@ impl Ctl {
         let room = list_room(win_h, top);
         w.set_room(room);
         // The bar's height from its rows (not read back from Slint, which lays out at its next frame).
-        let heads = self.owin.rows.last().map_or(0, |r| r.lead);
-        let rows_h = self.owin.rows.len() as f32 * ROW_H + heads as f32 * HEAD_H;
-        let bar_h = if self.owin.rows.is_empty() {
+        let heads = self.win.owin.rows.last().map_or(0, |r| r.lead);
+        let rows_h = self.win.owin.rows.len() as f32 * ROW_H + heads as f32 * HEAD_H;
+        let bar_h = if self.win.owin.rows.is_empty() {
             INPUT_H
         } else {
             INPUT_H + 1.0 + PAD * 2.0 + rows_h.min(room)
         };
         let size = (bar_w, bar_h);
-        self.owin.box_in_window = [((win_w - bar_w) / 2.0).round(), top, bar_w, bar_h];
-        if size != self.owin.size {
-            self.owin.size = size;
+        self.win.owin.box_in_window = [((win_w - bar_w) / 2.0).round(), top, bar_w, bar_h];
+        if size != self.win.owin.size {
+            self.win.owin.size = size;
             w.window()
                 .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(
                     bar_w, bar_h,
@@ -522,12 +511,12 @@ impl Ctl {
         );
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: a plain query on our own window.
-        unsafe { ClientToScreen(self.hwnd as HWND, &raw mut origin) };
+        unsafe { ClientToScreen(self.win.hwnd as HWND, &raw mut origin) };
         let at = (
             origin.x + (((win_w - bar_w) / 2.0).round() * main_scale) as i32,
             origin.y + (top * main_scale).round() as i32,
         );
-        if self.owin.at != Some(at) {
+        if self.win.owin.at != Some(at) {
             // SAFETY: our own window, moved without activation or a change of order.
             unsafe {
                 SetWindowPos(
@@ -540,11 +529,11 @@ impl Ctl {
                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
-            self.owin.at = Some(at);
+            self.win.owin.at = Some(at);
         }
         // Its rounded box, only when its size changed (the system owns the region once set).
-        if self.owin.rgn != Some((px_w, px_h)) {
-            self.owin.rgn = Some((px_w, px_h));
+        if self.win.owin.rgn != Some((px_w, px_h)) {
+            self.win.owin.rgn = Some((px_w, px_h));
             // SAFETY: the region is handed to the window, which owns it from then on.
             unsafe {
                 let r = (RADIUS * scale).round() as i32 * 2;
@@ -555,7 +544,12 @@ impl Ctl {
                 );
             }
         }
-        if let Some(d) = self.owin.dim.filter(|_| self.owin.dims && self.owin.shown) {
+        if let Some(d) = self
+            .win
+            .owin
+            .dim
+            .filter(|_| self.win.owin.dims && self.win.owin.shown)
+        {
             let rect = self.page_on_screen(&app);
             fb_win::dim_window::show(d, Some((rect, h)));
         }
@@ -563,9 +557,9 @@ impl Ctl {
 
     /// Sets how far in the bar is and puts its picture on the screen (with the dim's alpha).
     fn set_omni_look(&mut self, t: f32) {
-        self.owin.t = t;
+        self.win.owin.t = t;
         self.place_omni_window();
-        if let (true, Some(d)) = (self.owin.dims, self.owin.dim) {
+        if let (true, Some(d)) = (self.win.owin.dims, self.win.owin.dim) {
             let full = f32::from(fb_win::dim_window::DIM_ALPHA);
             fb_win::dim_window::set_alpha(d, (full * t).round() as u8);
         }
@@ -574,23 +568,23 @@ impl Ctl {
 
     /// The window's snapshot, faded to the look and risen as it comes in, on the picture window.
     pub(crate) fn present_omni(&mut self) -> bool {
-        self.owin.redraw_due = false;
+        self.win.owin.redraw_due = false;
         let (Some(app), Some(w), Some(pixels), Some(at)) = (
-            self.app.upgrade(),
-            self.owin.window.as_ref(),
-            self.owin.pixels,
-            self.owin.at,
+            self.win.app.upgrade(),
+            self.win.owin.window.as_ref(),
+            self.win.owin.pixels,
+            self.win.owin.at,
         ) else {
             return false;
         };
         let Ok(shot) = w.window().take_snapshot() else {
             return false;
         };
-        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let px = crate::quick_window::premultiplied_bgra(shot.as_bytes());
+        let (pw, ph) = (shot.width() as i32, shot.height() as i32);
         let scale = app.window().scale_factor().max(0.1);
         // The entrance: from 96 % of its width and 10 px higher, fading in (the look the bar had in the main window).
-        let k = GROW_FROM + (1.0 - GROW_FROM) * self.owin.t;
+        let k = GROW_FROM + (1.0 - GROW_FROM) * self.win.owin.t;
         let (nw, nh) = (
             ((pw as f32) * k).round() as i32,
             ((ph as f32) * k).round() as i32,
@@ -600,21 +594,23 @@ impl Ctl {
         } else {
             scaled(&px, (pw, ph), (nw, nh))
         };
-        fade(&mut px, self.owin.t);
-        let rise = (RISE * scale * (1.0 - self.owin.t)).round() as i32;
+        fade(&mut px, self.win.owin.t);
+        let rise = (RISE * scale * (1.0 - self.win.owin.t)).round() as i32;
         let x = at.0 + (pw - nw) / 2;
         fb_win::layered::put_pixels(pixels, POINT { x, y: at.1 - rise }, nw, nh, &px).is_ok()
     }
 
     /// The window asked to be drawn (its caret, its text, a new list): its picture goes on the screen at the next turn.
     pub(crate) fn omni_redraw_asked(&mut self) {
-        if !self.owin.shown || self.owin.redraw_due || self.owin.motion != Motion::Still {
+        let win = self.win_id;
+        if !self.win.owin.shown || self.win.owin.redraw_due || self.win.owin.motion != Motion::Still
+        {
             return;
         }
-        self.owin.redraw_due = true;
-        slint::Timer::single_shot(Duration::ZERO, || {
-            with_ctl(|c| {
-                if c.owin.shown {
+        self.win.owin.redraw_due = true;
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_win(win, |c| {
+                if c.win.owin.shown {
                     c.present_omni();
                 }
             })
@@ -622,42 +618,42 @@ impl Ctl {
     }
 
     fn show_omni_window(&mut self) {
-        let Some(h) = self.owin.hwnd else {
+        let Some(h) = self.win.owin.hwnd else {
             return;
         };
         self.show_omni_dim();
         // SAFETY: our own windows, shown without activation (the picture window is owned by the bar's: above it).
         unsafe {
             ShowWindow(h as HWND, SW_SHOWNOACTIVATE);
-            if let Some(p) = self.owin.pixels {
+            if let Some(p) = self.win.owin.pixels {
                 ShowWindow(p as HWND, SW_SHOWNOACTIVATE);
             }
         }
-        self.owin.shown = true;
-        if let Some(at) = self.owin.opened_at {
-            self.owin.open_ms = Some(at.elapsed().as_secs_f64() * 1000.0);
+        self.win.owin.shown = true;
+        if let Some(at) = self.win.owin.opened_at {
+            self.win.owin.open_ms = Some(at.elapsed().as_secs_f64() * 1000.0);
         }
     }
 
     /// The dim behind the bar (made at its first use), over the page area, under the bar's window.
     fn show_omni_dim(&mut self) {
-        if !self.owin.dims {
+        if !self.win.owin.dims {
             return;
         }
-        let (Some(app), Some(h)) = (self.app.upgrade(), self.owin.hwnd) else {
+        let (Some(app), Some(h)) = (self.win.app.upgrade(), self.win.owin.hwnd) else {
             return;
         };
         let rect = self.page_on_screen(&app);
-        if self.owin.dim.is_none() {
-            self.owin.dim = fb_win::dim_window::create(self.hwnd, rect, dim_clicked);
-            if self.owin.dim.is_none() {
+        if self.win.owin.dim.is_none() {
+            self.win.owin.dim = fb_win::dim_window::create(self.win.hwnd, rect, dim_clicked);
+            if self.win.owin.dim.is_none() {
                 log::warn!("the search bar's dim could not be made");
             }
         }
-        if let Some(d) = self.owin.dim {
+        if let Some(d) = self.win.owin.dim {
             fb_win::dim_window::set_alpha(
                 d,
-                (f32::from(fb_win::dim_window::DIM_ALPHA) * self.owin.t).round() as u8,
+                (f32::from(fb_win::dim_window::DIM_ALPHA) * self.win.owin.t).round() as u8,
             );
             fb_win::dim_window::show(d, Some((rect, h)));
         }
@@ -666,19 +662,19 @@ impl Ctl {
     /// One step of the motion: its look, its alpha and rise, the dim; at its end the bar is open, or it hides.
     fn omni_step(&mut self) {
         let now = Instant::now();
-        if let Some(last) = self.owin.step_at.replace(now) {
+        if let Some(last) = self.win.owin.step_at.replace(now) {
             let gap = now.saturating_duration_since(last).as_secs_f64() * 1000.0;
-            self.owin.step_gap_ms = self.owin.step_gap_ms.max(gap);
+            self.win.owin.step_gap_ms = self.win.owin.step_gap_ms.max(gap);
         }
-        self.owin.steps += 1;
-        match self.owin.motion {
-            Motion::Still => self.owin.timer.stop(),
+        self.win.owin.steps += 1;
+        match self.win.owin.motion {
+            Motion::Still => self.win.owin.timer.stop(),
             Motion::In(since) => {
                 let t = progress(now.saturating_duration_since(since), IN_FOR);
                 self.set_omni_look(t);
                 if t >= 1.0 {
-                    self.owin.motion = Motion::Still;
-                    self.owin.timer.stop();
+                    self.win.owin.motion = Motion::Still;
+                    self.win.owin.timer.stop();
                     self.write_state();
                 }
             }
@@ -695,57 +691,62 @@ impl Ctl {
     /// The bar was closed (`Shell::close_omni`): it leaves by its motion, then the page takes the keys
     /// ([`Ctl::omni_window_gone`]); with no motion (or not shown) at once.
     fn omni_window_out(&mut self) {
-        if self.owin.going_out() {
+        let win = self.win_id;
+        if self.win.owin.going_out() {
             return;
         }
         let moves = self
+            .win
             .app
             .upgrade()
             .is_some_and(|app| !app.global::<crate::Motion>().get_reduce());
-        if !moves || !self.owin.shown {
+        if !moves || !self.win.owin.shown {
             self.omni_window_gone();
             return;
         }
-        if let Some(w) = self.owin.window.as_ref() {
+        if let Some(w) = self.win.owin.window.as_ref() {
             w.set_open(false);
         }
-        self.owin.motion = Motion::Out {
+        self.win.owin.motion = Motion::Out {
             since: Instant::now(),
-            from: self.owin.t,
+            from: self.win.owin.t,
         };
-        self.owin.timer.start(slint::TimerMode::Repeated, STEP, || {
-            with_ctl(Ctl::omni_step)
-        });
+        self.win
+            .owin
+            .timer
+            .start(slint::TimerMode::Repeated, STEP, move || {
+                with_win(win, Ctl::omni_step)
+            });
         self.omni_step();
     }
 
     /// The exit is over (or there is none): the window and the dim hide, and the shell's bar is finished (the keys go
     /// to what is in front).
     fn omni_window_gone(&mut self) {
-        self.owin.motion = Motion::Still;
-        self.owin.timer.stop();
+        self.win.owin.motion = Motion::Still;
+        self.win.owin.timer.stop();
         self.hide_omni_window();
         self.omni_faded();
     }
 
     fn hide_omni_window(&mut self) {
-        if let Some(h) = self.owin.hwnd
-            && self.owin.shown
+        if let Some(h) = self.win.owin.hwnd
+            && self.win.owin.shown
         {
             // SAFETY: our own windows.
             unsafe {
-                if let Some(p) = self.owin.pixels {
+                if let Some(p) = self.win.owin.pixels {
                     ShowWindow(p as HWND, SW_HIDE);
                 }
                 ShowWindow(h as HWND, SW_HIDE);
             }
         }
-        if let Some(d) = self.owin.dim {
+        if let Some(d) = self.win.owin.dim {
             fb_win::dim_window::show(d, None);
         }
-        self.owin.shown = false;
-        self.owin.t = 0.0;
-        if let Some(w) = self.owin.window.as_ref() {
+        self.win.owin.shown = false;
+        self.win.owin.t = 0.0;
+        if let Some(w) = self.win.owin.window.as_ref() {
             w.set_open(false);
         }
     }
@@ -755,10 +756,10 @@ impl Ctl {
     pub(crate) fn sync_omni_window(&mut self) {
         match self.shell.omni() {
             shell::Omni::Open => self.sync_omni_rows(),
-            shell::Omni::Closing if self.owin.shown => self.omni_window_out(),
-            shell::Omni::Closed if self.owin.shown => {
-                self.owin.motion = Motion::Still;
-                self.owin.timer.stop();
+            shell::Omni::Closing if self.win.owin.shown => self.omni_window_out(),
+            shell::Omni::Closed if self.win.owin.shown => {
+                self.win.owin.motion = Motion::Still;
+                self.win.owin.timer.stop();
                 self.hide_omni_window();
             }
             _ => {}
@@ -767,20 +768,31 @@ impl Ctl {
 
     /// Gives the window the list the shell shows now, when it changed.
     fn sync_omni_rows(&mut self) {
-        let rows = self.shown.suggestions.clone();
-        if rows == self.owin.rows {
+        // The same inline autofill as the toolbar's field (one rule, `Library::autofill`).
+        if let (Some(w), Some((typed, full))) =
+            (self.win.owin.window.as_ref(), self.win.shown.fill.as_ref())
+            && w.get_fill_gen() != self.win.shown.fill_gen
+        {
+            w.set_fill_typed(typed.as_str().into());
+            w.set_fill_text(full.as_str().into());
+            w.set_fill_from(i32::try_from(typed.len()).unwrap_or(0));
+            w.set_fill_to(i32::try_from(full.len()).unwrap_or(0));
+            w.set_fill_gen(self.win.shown.fill_gen);
+        }
+        let rows = self.win.shown.suggestions.clone();
+        if rows == self.win.owin.rows {
             return;
         }
-        if let Some(w) = self.owin.window.as_ref() {
+        if let Some(w) = self.win.owin.window.as_ref() {
             w.set_rows(slint::ModelRc::new(slint::VecModel::from(rows.clone())));
             // New rows with none picked start at the list's top (a row picked scrolls itself into view).
             if rows.iter().all(|r| !r.selected) {
                 w.invoke_to_top();
             }
         }
-        self.owin.rows = rows;
+        self.win.owin.rows = rows;
         self.place_omni_window();
-        if self.owin.shown && self.owin.motion == Motion::Still {
+        if self.win.owin.shown && self.win.owin.motion == Motion::Still {
             self.present_omni();
         }
     }
@@ -793,8 +805,8 @@ impl Ctl {
 
     /// The window the e2e's keys go to: the centered bar's while it shows, else the quick bar's while it is open.
     pub(crate) fn keys_window(&self) -> Option<&slint::Window> {
-        if self.owin.shown && self.shell.omni() == shell::Omni::Open {
-            self.owin.slint_window()
+        if self.win.owin.shown && self.shell.omni() == shell::Omni::Open {
+            self.win.owin.slint_window()
         } else {
             self.quick_keys_window()
         }
@@ -802,15 +814,16 @@ impl Ctl {
 
     /// The e2e's facts about the bar's window.
     pub(crate) fn omni_window_json(&self) -> serde_json::Value {
-        let w = self.owin.window.as_ref();
+        let w = self.win.owin.window.as_ref();
         serde_json::json!({
             "made": w.is_some(),
-            "shown": self.owin.shown,
-            "t": self.owin.t,
-            "focused": self.owin.focused(),
-            "text": self.owin.text(),
-            "at": self.owin.at,
-            "size": [self.owin.size.0, self.owin.size.1],
+            "shown": self.win.owin.shown,
+            "t": self.win.owin.t,
+            "focused": self.win.owin.focused(),
+            "text": self.win.owin.text(),
+            "selection": w.map(|w| [w.get_sel_anchor(), w.get_sel_cursor()]),
+            "at": self.win.owin.at,
+            "size": [self.win.owin.size.0, self.win.owin.size.1],
             "rows_y": w.map(OmniWindow::get_rows_y),
             "head_h": w.map(OmniWindow::get_head_h),
             "list_bottom": w.map(OmniWindow::get_list_bottom),
@@ -818,11 +831,11 @@ impl Ctl {
             "view_top": w.map(OmniWindow::get_view_top),
             "view_h": w.map(OmniWindow::get_view_h),
             "scrolled": w.map(OmniWindow::get_view_scrolled),
-            "box": self.owin.box_in_window,
-            "dims": self.owin.dims,
-            "steps": self.owin.steps,
-            "step_gap_ms": self.owin.step_gap_ms,
-            "open_ms": self.owin.open_ms,
+            "box": self.win.owin.box_in_window,
+            "dims": self.win.owin.dims,
+            "steps": self.win.owin.steps,
+            "step_gap_ms": self.win.owin.step_gap_ms,
+            "open_ms": self.win.owin.open_ms,
         })
     }
 }
@@ -835,8 +848,8 @@ mod tests {
     fn the_bar_sits_35_percent_down_and_rises_on_a_short_window() {
         assert_eq!(rest_y(1000.0), 350.0);
         // A short window: raised so the fullest list ends inside it, never above the title row's end.
-        let short = rest_y(720.0);
-        assert!(short < 720.0 * TOP_SHARE);
+        let short = rest_y(600.0);
+        assert!(short < 600.0 * TOP_SHARE);
         assert!(short >= BAR_HEIGHT + 32.0);
     }
 

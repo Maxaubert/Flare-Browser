@@ -175,6 +175,129 @@ pub fn put_pixels(hwnd: isize, at: POINT, w: i32, h: i32, px: &[u8]) -> Result<(
     }
 }
 
+/// A picture kept in a DIB for a layered window that shows part of it, again and again (the tab switch's slide):
+/// the DIB is made once, and each [`Canvas::show`] only tells the window which rows to show, where and how faint.
+/// The pixels must be opaque (the fade is the whole window's constant alpha).
+pub struct Canvas {
+    dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Canvas {
+    /// Makes the DIB from `px` (BGRA, `w * h * 4` bytes, top down). None when the size or the bytes are wrong or GDI
+    /// refuses.
+    pub fn new(w: i32, h: i32, px: &[u8]) -> Option<Canvas> {
+        if w <= 0
+            || h <= 0
+            || px.len()
+                != usize::try_from(w)
+                    .ok()?
+                    .checked_mul(usize::try_from(h).ok()?)?
+                    .checked_mul(4)?
+        {
+            return None;
+        }
+        // SAFETY: GDI objects made here; the copy stays inside the DIB's `w * h * 4` bytes (`px` is exactly that
+        // long, checked); the bitmap is selected into the DC once and both are let go in `drop`.
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            if dc.is_null() {
+                return None;
+            }
+            let Some((bmp, bits)) = dib32(dc, w, h) else {
+                DeleteDC(dc);
+                return None;
+            };
+            std::ptr::copy_nonoverlapping(px.as_ptr(), bits, px.len());
+            let old = SelectObject(dc, bmp as HGDIOBJ);
+            Some(Canvas { dc, bmp, old, w, h })
+        }
+    }
+
+    /// Shows the picture's top left `w` by `h` part on the window `hwnd`, its corner at `at` (screen px), at `alpha`: a
+    /// picture of one colour is a box of any size up to its own this way. Err with why not.
+    pub fn show_part(
+        &self,
+        hwnd: isize,
+        at: POINT,
+        (w, h): (i32, i32),
+        alpha: u8,
+    ) -> Result<(), &'static str> {
+        if w <= 0 || h <= 0 || w > self.w || h > self.h {
+            return Err("no-part");
+        }
+        self.put(hwnd, at, SIZE { cx: w, cy: h }, 0, alpha)
+    }
+
+    /// Shows `rows` rows of the picture from row `src_y` on the window `hwnd`, its top left corner at `at` (screen
+    /// px), at `alpha` (0 to 255) over what is under it. The window takes the size `w` by `rows` here, so it never
+    /// leaves the box the caller put `at` in. Err with why not.
+    pub fn show(
+        &self,
+        hwnd: isize,
+        at: POINT,
+        src_y: i32,
+        rows: i32,
+        alpha: u8,
+    ) -> Result<(), &'static str> {
+        if rows <= 0 || src_y < 0 || src_y + rows > self.h {
+            return Err("no-rows");
+        }
+        let size = SIZE {
+            cx: self.w,
+            cy: rows,
+        };
+        self.put(hwnd, at, size, src_y, alpha)
+    }
+
+    fn put(
+        &self,
+        hwnd: isize,
+        at: POINT,
+        size: SIZE,
+        src_y: i32,
+        alpha: u8,
+    ) -> Result<(), &'static str> {
+        let src = POINT { x: 0, y: src_y };
+        let blend = BLENDFUNCTION {
+            BlendOp: u8::try_from(AC_SRC_OVER).unwrap_or(0),
+            BlendFlags: 0,
+            SourceConstantAlpha: alpha,
+            AlphaFormat: 0,
+        };
+        // SAFETY: the DC is ours and holds the bitmap; `at`, `size`, `src` and `blend` live for the call; a stale
+        // window handle fails the call.
+        let ok = unsafe {
+            UpdateLayeredWindow(
+                hwnd as HWND,
+                std::ptr::null_mut(),
+                &raw const at,
+                &raw const size,
+                self.dc,
+                &raw const src,
+                0,
+                &raw const blend,
+                ULW_ALPHA,
+            ) != 0
+        };
+        if ok { Ok(()) } else { Err("no-picture") }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // SAFETY: the objects made in `new`, let go once: the bitmap is unselected before it is deleted.
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bmp as HGDIOBJ);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +391,31 @@ mod tests {
             DestroyWindow(other);
             DestroyWindow(hwnd);
         }
+    }
+
+    /// The canvas takes only a picture of the right length, shows a part of it on a window, and the window takes
+    /// the size of that part.
+    #[test]
+    fn a_canvas_shows_rows_of_its_picture_on_a_window() {
+        assert!(Canvas::new(4, 3, &[0; 4 * 3 * 4 - 1]).is_none());
+        assert!(Canvas::new(0, 3, &[]).is_none());
+        let c = Canvas::new(4, 3, &[0x80; 4 * 3 * 4]).expect("a canvas");
+        let hwnd = create_overlay(CLASS, 0, (-32000, -32000, 4, 3)).expect("a window");
+        let at = POINT {
+            x: -32000,
+            y: -32000,
+        };
+        assert_eq!(c.show(hwnd as isize, at, 1, 2, 128), Ok(()));
+        // SAFETY: a plain query on the window made above, destroyed below.
+        unsafe {
+            let mut r = std::mem::zeroed();
+            GetWindowRect(hwnd, &raw mut r);
+            assert_eq!((r.right - r.left, r.bottom - r.top), (4, 2));
+        }
+        // Rows outside the picture are refused before any call.
+        assert_eq!(c.show(hwnd as isize, at, 2, 2, 255), Err("no-rows"));
+        assert_eq!(c.show(hwnd as isize, at, 0, 0, 255), Err("no-rows"));
+        // SAFETY: the window made above, destroyed once.
+        unsafe { DestroyWindow(hwnd) };
     }
 }

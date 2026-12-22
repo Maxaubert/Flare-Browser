@@ -35,6 +35,29 @@ pub fn work_areas() -> Vec<Area> {
     areas
 }
 
+/// The work area's corner of the screen at the point `at` (screen px), when that is another screen than the one
+/// the window `hwnd` is on.
+#[cfg(windows)]
+pub fn other_screen(hwnd: isize, at: (i32, i32)) -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::{HWND, POINT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    };
+
+    // SAFETY: plain monitor queries; `info` is sized as the call asks.
+    unsafe {
+        let there = MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST);
+        if there == MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST) {
+            return None;
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..std::mem::zeroed()
+        };
+        (GetMonitorInfoW(there, &raw mut info) != 0).then_some((info.rcWork.left, info.rcWork.top))
+    }
+}
+
 /// Called once per monitor by EnumDisplayMonitors; `data` is the `&mut Vec<Area>` from `work_areas`.
 #[cfg(windows)]
 unsafe extern "system" fn monitor_proc(

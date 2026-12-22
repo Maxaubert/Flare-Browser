@@ -4,6 +4,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
+import { BookmarkItem } from "sidebar.slint";
 import { TextButton, IconButton, PageHead, Field, Section, EmptyState, SiteMark, Ink, PageColumn } from "page.slint";
 
 export struct SuggestRow {
@@ -22,6 +23,14 @@ export struct SuggestRow {
     // and how many labels the list draws down to this row (its own too), which push it down.
     head: string,
     lead: int,
+    // Pick 7.2B: the shown title (the address when the title is empty) and the address, each as the text before what
+    // the person typed, the match and the text after it (the match empty: nothing marked).
+    title-pre: string,
+    title-hit: string,
+    title-post: string,
+    url-pre: string,
+    url-hit: string,
+    url-post: string,
 }
 
 export struct HistRow {
@@ -51,7 +60,7 @@ export component SuggestList inherits Rectangle {
     border-color: Theme.divider;
     drop-shadow-offset-y: 6px;
     drop-shadow-blur: 18px;
-    drop-shadow-color: #0000008c;
+    drop-shadow-color: Theme.shadow-menu;
     for row[i] in root.rows: Rectangle {
         x: 4px;
         y: 4px + i * 34px;
@@ -161,6 +170,81 @@ component HistoryActions inherits Rectangle {
                 label: "Clear all";
                 clicked => { root.clear(); }
             }
+        }
+    }
+}
+
+// One bookmark on the bookmarks page. A click
+// opens the page, or opens and shuts the folder; a right click asks for its menu (rename, delete, move).
+component BookmarkRow inherits Rectangle {
+    in property <BookmarkItem> item;
+    callback clicked();
+    callback menu(length, length);
+    height: 32px;
+    Rectangle {
+        x: root.item.inner ? 26px : 0px;
+        width: parent.width - self.x;
+        height: 30px;
+        y: 1px;
+        border-radius: Theme.radius-row;
+        background: ta.pressed ? Theme.hover-hi : ta.has-hover ? Ink.row-hover : transparent;
+        animate background { duration: Motion.d(90ms); }
+        accessible-role: button;
+        accessible-label: root.item.title;
+        accessible-action-default => { root.clicked(); }
+        if root.item.folder: Path {
+            x: 10px;
+            y: (parent.height - 16px) / 2;
+            width: 16px;
+            height: 16px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Glyphs.folder;
+            fill: root.item.open ? Theme.icon.with-alpha(0.3) : transparent;
+            stroke: ta.has-hover ? Theme.text-soft : Theme.icon;
+            stroke-width: 1.6 * 16px / 24;
+            stroke-line-join: round;
+        }
+        if !root.item.folder: SiteMark {
+            x: 10px;
+            y: (parent.height - self.height) / 2;
+            has-icon: root.item.has-icon;
+            icon: root.item.icon;
+            letter: root.item.letter;
+            tint: root.item.tint;
+        }
+        Text {
+            x: 36px;
+            width: parent.width - 36px - (root.item.folder ? 34px : 12px);
+            height: parent.height;
+            text: root.item.title;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.item.folder: Path {
+            x: parent.width - 24px;
+            y: (parent.height - 10px) / 2;
+            width: 10px;
+            height: 10px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: root.item.open ? Glyphs.chevron-down : Glyphs.chevron-right;
+            fill: transparent;
+            stroke: Theme.dim;
+            stroke-width: 2.4 * 10px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        ta := TouchArea {
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                    root.menu(self.mouse-x + self.absolute-position.x, self.mouse-y + self.absolute-position.y);
+                }
+            }
+            clicked => { root.clicked(); }
         }
     }
 }
@@ -388,6 +472,85 @@ export component HistoryPage inherits Rectangle {
         y: root.short ? 0px : head.height;
         view-h: root.short ? list.height : list.height - head.height;
         content-h: root.short ? list.content-height : list.content-height - head.height;
+        scrolled: list.content-y;
+    }
+}
+
+// The bookmarks page (the dock's Bookmarks, Ctrl+Shift+O), over the page area: a new folder, the folders and pages.
+export component BookmarksPage inherits Rectangle {
+    in property <[BookmarkItem]> bookmarks;
+    // What the store said went wrong ("": nothing).
+    in property <string> error;
+    callback bookmark-clicked(int);
+    callback bookmark-menu(int, length, length);
+    callback bookmark-folder();
+    callback close();
+    callback tip(string, length, length, length, length);
+    // Escape closes the page.
+    keys := FocusScope {
+        width: 0px;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    public function focus-list() { keys.focus(); }
+    // The head's close button's right end (window coordinates), for the e2e's layout check.
+    out property <length> close-right: page-head.close-right;
+    background: Theme.ground;
+    opacity: self.visible ? 1 : 0;
+    animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <length> col-w: PageColumn.width(root.width);
+
+    list := Flickable {
+        width: root.width;
+        height: root.height;
+        content-height: box.preferred-height + 32px;
+        box := VerticalLayout {
+            x: (root.width - root.col-w) / 2;
+            y: 0px;
+            width: root.col-w;
+            alignment: start;
+            padding-top: 24px;
+            page-head := PageHead {
+                title: "Bookmarks";
+                subtitle: "Pages you saved.";
+                glyph: Glyphs.bookmark;
+                compact: root.col-w < 300px;
+                close => { root.close(); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            HorizontalLayout {
+                padding-top: 12px;
+                padding-bottom: 8px;
+                alignment: start;
+                TextButton {
+                    kind: 2;
+                    icon: Glyphs.plus-sidebar;
+                    label: "New folder";
+                    clicked => { root.bookmark-folder(); }
+                }
+            }
+            if root.bookmarks.length == 0: EmptyState {
+                glyph: Glyphs.bookmark;
+                title: root.error == "" ? "No bookmarks yet" : "Bookmarks are not available";
+                line: root.error == "" ? "Press Ctrl+D on a page to bookmark it."
+                    : "The browser's records could not be read: " + root.error;
+            }
+            for item[i] in root.bookmarks: BookmarkRow {
+                item: item;
+                clicked => { root.bookmark-clicked(i); }
+                menu(x, y) => { root.bookmark-menu(i, x, y); }
+            }
+        }
+    }
+    ViewThumb {
+        x: root.width - self.width - 3px;
+        view-h: list.height;
+        content-h: list.content-height;
         scrolled: list.content-y;
     }
 }

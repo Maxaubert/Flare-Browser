@@ -1,0 +1,119 @@
+// The restore card after a crash (look pick window.p, 15.8E): "closed unexpectedly", how many tabs were open, a row
+// of colour dots (one per saved tab) and two answers. It is a window of its own (`crash_window.rs`), made and shown as
+// the centered bar's and the downloads popup's are: its Slint snapshot on a layered window over the page area, faded
+// in by the app within 120 ms. Every colour is a `Theme` token, so Light and Dark both work. No blur, no shadow.
+import { Theme, Px, Motion } from "theme.slint";
+
+component CardButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    callback clicked;
+    height: 30px;
+    border-radius: 8px;
+    background: root.primary ? (ta.has-hover ? Theme.accent-hi : Theme.accent) : (ta.has-hover ? Theme.hover-hi : Theme.hover);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    animate background { duration: Motion.d(120ms); easing: ease-out; }
+    Text {
+        text: root.label;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        font-weight: root.primary ? 600 : 400;
+        color: root.primary ? Theme.on-accent : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export struct CrashDot {
+    colour: color,
+}
+
+export component CrashWindow inherits Window {
+    title: "Flare Browser restore";
+    no-frame: true;
+    // Transparent: the app takes the window's snapshot (rounded corners and all) and puts it on a layered window.
+    background: transparent;
+    default-font-family: Theme.font-ui;
+    in property <string> line;
+    in property <[CrashDot]> dots;
+    // The tabs past the dots shown ("+4"), or empty.
+    in property <string> more;
+    callback restore;
+    callback fresh;
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        border-radius: 12px;
+        background: Theme.card-raised;
+        border-width: Px.hair();
+        border-color: Theme.divider;
+        accessible-role: groupbox;
+        accessible-label: "Flare Browser closed unexpectedly";
+        // Keeps a click on the card from reaching the page under it.
+        TouchArea { }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 6px;
+            Text {
+                text: "Flare Browser closed unexpectedly";
+                font-family: Theme.font-ui;
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.line;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                overflow: elide;
+            }
+            // One dot per saved tab, in the colour of its site (the same colour as its letter mark).
+            HorizontalLayout {
+                height: 14px;
+                spacing: 5px;
+                alignment: start;
+                for d in root.dots: Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    y: 1px;
+                    border-radius: 6px;
+                    background: d.colour;
+                }
+                if root.more != "": Text {
+                    text: root.more;
+                    font-family: Theme.font-ui;
+                    font-size: 11px;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                CardButton {
+                    width: 96px;
+                    primary: true;
+                    label: "Restore";
+                    clicked => { root.restore(); }
+                }
+                CardButton {
+                    width: 104px;
+                    label: "Start fresh";
+                    clicked => { root.fresh(); }
+                }
+            }
+        }
+    }
+}

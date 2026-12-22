@@ -3,19 +3,36 @@
 
 export global Glyphs {
     out property <string> close: "M6 6l12 12M18 6L6 18";
+    // The mockup's Stop (look-4-micro) and the nav arrows and Reload, drawn on its 24 viewbox (1.8 stroke at 16 px).
+    out property <string> stop: "M7 7l10 10M17 7L7 17";
     out property <string> plus-sidebar: "M12 5v14m7-7H5";
-    out property <string> chevron-left: "M15 6l-6 6 6 6";
-    out property <string> reload: "M19 12a7 7 0 1 1-2.05-4.95M19 5v4.5h-4.5";
-    out property <string> chevron-right: "M9 6l6 6-6 6";
+    out property <string> chevron-left: "M15 18l-6-6 6-6";
+    out property <string> reload: "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.2h-4.2";
+    // Reload's hover turn (4.6C-fixed: 30 degrees): the renderer cannot rotate a path, so these are 8 frames of the glyph
+    // with the angle baked in (0 to 30 degrees, steps of 30/7), switched by `WebButton`.
+    out property <[string]> reload-spin: ["M19.5 12A7.5 7.5 0 1 1 17.3 6.7M19.5 4.5L19.5 8.7L15.3 8.7", "M19.48 12.56A7.5 7.5 0 1 1 17.68 7.11M20.04 5.08L19.73 9.27L15.54 8.96", "M19.42 13.12A7.5 7.5 0 1 1 18.03 7.55M20.53 5.7L19.91 9.85L15.75 9.23", "M19.31 13.67A7.5 7.5 0 1 1 18.35 8.01M20.98 6.36L20.05 10.45L15.95 9.52", "M19.17 14.21A7.5 7.5 0 1 1 18.63 8.5M21.38 7.04L20.14 11.06L16.13 9.82", "M18.98 14.74A7.5 7.5 0 1 1 18.87 9M21.72 7.76L20.19 11.67L16.28 10.13", "M18.76 15.25A7.5 7.5 0 1 1 19.07 9.52M22.01 8.5L20.19 12.28L16.41 10.46", "M18.5 15.75A7.5 7.5 0 1 1 19.24 10.06M22.25 9.25L20.15 12.89L16.51 10.79"];
+    out property <string> chevron-right: "M9 18l6-6-6-6";
     out property <string> pin: "M15 3l6 6-3 1-4 4 .5 4.5L10 14l-6 6-1-1 6-6-4.5-4.5L9 8l4-4z";
     out property <string> menu-close: "M7 7l10 10M17 7L7 17";
     out property <string> badge-lock: "M5.5 11h13v9.5h-13zM8 11V8a4 4 0 0 1 8 0v3";
+    out property <string> home: "M4 11.2L12 4.2l8 7M6.2 9.6v10h11.6v-10M10 19.6v-5.4h4v5.4";
+    // The icon of a tab with none of a site: the browser's own pages (`AppPage::number`), and a new tab's
+    // (`StartIcon::number`, from 11). "": the site's.
+    public pure function page(n: int) -> string {
+        return n == 1 ? cog : n == 2 ? clock : n == 3 ? download : n == 4 ? moon : n == 5 ? bookmark
+            : n == 11 ? home : n == 12 ? badge-globe : n == 13 ? star : "";
+    }
     out property <string> badge-globe: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5a3.8 8.5 0 0 1 0 17a3.8 8.5 0 0 1 0-17z";
-    // The sidebar's collapse (<<) and expand (>>) button.
+    // The sidebar button of the mockups (9.16B, 17E): a window frame with its left panel marked; it both collapses and
+    // opens the sidebar.
+    out property <string> sidebar: "M3.75 4.5h16.5v15h-16.5zM9 4.5v15";
+    // The older sidebar buttons (<<) and (>>), kept for the Classic look.
     out property <string> chevrons-left: "M11.5 6l-6 6 6 6M18.5 6l-6 6 6 6";
     out property <string> chevrons-right: "M5.5 6l6 6-6 6M12.5 6l6 6-6 6";
     // An open lock: a page sent in the clear (http).
     out property <string> lock-open: "M5.5 11h13v9.5h-13zM8 11V8a4 4 0 0 1 7.6-1.7";
+    // A ribbon: the bookmarks page, its dock tile and its tab.
+    out property <string> bookmark: "M6.5 4.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1V20L12 16.2 6.5 20z";
     // A star: the page is bookmarked (filled) or may be.
     out property <string> star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z";
     // A folder of bookmarks.
@@ -24,6 +41,8 @@ export global Glyphs {
     out property <string> pin-off: "M15 3l6 6-3 1-4 4 .5 4.5L10 14l-6 6-1-1 6-6-4.5-4.5L9 8l4-4zM3 3l18 18";
     // A crescent: a tab that sleeps (the tab menu's sleep rows, the sidebar's mark).
     out property <string> moon: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z";
+    // A sun: keep a tab awake (the tab menu's row; "Allow sleep" shows the crescent).
+    out property <string> sun: "M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6zM12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6";
     // The downloads button: an arrow down onto a tray.
     out property <string> download: "M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14";
     // The terminal button: a prompt (PR 8).
@@ -48,5 +67,35 @@ export global Glyphs {
     out property <string> search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3L20 20";
     out property <string> file: "M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4";
     out property <string> check: "M5 12.5l4.5 4.5L19 7.5";
+    out property <string> tabs: "M3.5 19V8.5a1.5 1.5 0 0 1 1.5-1.5h3.5l1.5 2H19a1.5 1.5 0 0 1 1.5 1.5V19z";
+    // Split view: a box cut in two.
+    out property <string> split: "M4 5h16v14H4zM12 5v14";
+    out property <string> keyboard: "M3.5 7h17v10h-17zM7 10.5h.5M11.75 10.5h.5M16.5 10.5h.5M8 14h8";
     out property <string> link-out: "M14 4h6v6M20 4l-8 8M18 14v5.5H4.5V6H10";
+    // The right-click menus' rows.
+    out property <string> duplicate: "M9 9h11v11H9zM5.5 15H4V4h11v1.5";
+    out property <string> link: "M10 13.5a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10.5a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.7l1.5-1.5";
+    out property <string> volume: "M4 9.5h3.500L12 5.5v13l-4.500-4H4zM16 9a4.5 4.5 0 0 1 0 6M18.5 6.500a8 8 0 0 1 0 11";
+    out property <string> volume-off: "M4 9.5h3.500L12 5.5v13l-4.500-4H4zM15.500 9.5l5 5M20.500 9.500l-5 5";
+    // A window with its title bar, and a plus in it.
+    out property <string> window-new: "M4 5h16v14H4zM4 9h16M12 11.500v5M9.500 14h5";
+    // A tab that opens: a page with a plus.
+    out property <string> tab-new: "M5 4.5h14v15H5zM12 8.500v7M8.500 12h7";
+    out property <string> unsplit: "M4 5h16v14H4zM12 5v3.500M12 15.500V19M8.500 12h7";
+    out property <string> separate: "M3.5 6h7v12h-7zM13.500 6h7v12h-7z";
+    out property <string> sun-off: "M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6zM12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M4 4l16 16";
+    out property <string> star-off: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9zM4 4l16 16";
+    out property <string> to-top: "M5 4.500h14M12 20V9M7.500 13.500L12 9l4.500 4.500";
+    out property <string> arrow-left: "M19 12H5M11 6l-6 6 6 6";
+    out property <string> arrow-right: "M5 12h14M13 6l6 6-6 6";
+    // The address field's site permissions, each with its blocked (struck through) form.
+    out property <string> camera: "M3.5 7.5h11v9h-11zM14.5 10.5l6-3v9l-6-3z";
+    out property <string> camera-off: "M3.5 7.5h11v9h-11zM14.5 10.5l6-3v9l-6-3zM4 4l16 16";
+    out property <string> mic: "M12 3.5a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM6 11.5a6 6 0 0 0 12 0M12 17.5v3";
+    out property <string> mic-off: "M12 3.5a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM6 11.5a6 6 0 0 0 12 0M12 17.5v3M4 4l16 16";
+    out property <string> location: "M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11zM12 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5z";
+    out property <string> location-off: "M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11zM12 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5zM4 4l16 16";
+    out property <string> clipboard: "M9 5H6v15.5h12V5h-3M9 3.5h6v3H9z";
+    out property <string> clipboard-off: "M9 5H6v15.5h12V5h-3M9 3.5h6v3H9zM4 4l16 16";
+    out property <string> minus-circle: "M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM8 12h8";
 }

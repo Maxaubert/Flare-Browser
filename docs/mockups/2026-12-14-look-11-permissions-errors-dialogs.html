@@ -1,0 +1,1508 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flare Browser look 11: permissions, dialogs, errors and system moments</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#0c0c0c;--card:#131312;--desk:#090909;--ground:#171717;--side:#131313;--menu:#1f1f1e;--text:#dedacf;--soft:#c2bfb5;--dim:#8a8780;--line:rgba(255,255,255,.08);--line2:rgba(255,255,255,.15);--hov:rgba(255,255,255,.06);--hov2:rgba(255,255,255,.1);--acc:#fe8f34;--accs:rgba(254,143,52,.16);--pg:#1d1d1c;--sk:rgba(255,255,255,.07);--red:#ff5d5d;--reds:rgba(255,93,93,.15);--ok:#3ecf8e;--oks:rgba(62,207,142,.15);--warn:#f0b45a;--warns:rgba(240,180,90,.15);--info:#6aa8ff;--infos:rgba(106,168,255,.15);--sh:0 12px 32px rgba(0,0,0,.55),0 2px 6px rgba(0,0,0,.4);--mono:"Cascadia Mono",Consolas,monospace;--disp:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--e:cubic-bezier(0,0,0,1);--glass:rgba(34,34,32,.62);--ink:#1a1208}
+body.light{--bg:#e2dfd8;--card:#efece6;--desk:#d6d2c9;--ground:#f7f5f0;--side:#efece6;--menu:#ffffff;--text:#1f1e1b;--soft:#45433e;--dim:#6f6c64;--line:rgba(0,0,0,.09);--line2:rgba(0,0,0,.16);--hov:rgba(0,0,0,.05);--hov2:rgba(0,0,0,.09);--acc:#e8721c;--accs:rgba(232,114,28,.14);--pg:#ffffff;--sk:rgba(0,0,0,.07);--red:#d63a3a;--reds:rgba(214,58,58,.12);--ok:#1f8a55;--oks:rgba(31,138,85,.13);--warn:#a5650a;--warns:rgba(165,101,10,.13);--info:#2a62c4;--infos:rgba(42,98,196,.12);--sh:0 12px 32px rgba(60,40,10,.2),0 2px 6px rgba(60,40,10,.1);--glass:rgba(255,255,255,.62)}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13.5px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;min-width:1100px;transition:background-color .3s,color .3s}
+header{max-width:1200px;margin:0 auto;padding:26px 16px 8px;display:flex;gap:24px;align-items:flex-end;justify-content:space-between}
+h1{font:650 23px/1.2 var(--disp);margin:0 0 4px}
+.sub{color:var(--dim);margin:0}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:12px;color:var(--dim)}
+.bdg{display:inline-flex;align-items:center;font:700 10px/1 "Segoe UI",system-ui;letter-spacing:.06em;padding:3px 6px;border-radius:4px;color:#0e0e10;white-space:nowrap}
+.bdg.REAL{background:#3ecf8e}.bdg.RUST{background:#f6a25b}.bdg.MICA{background:#6aa8ff}.bdg.STILL{background:#b48cff}.bdg.STRETCH{background:#ff6b6b}
+.slow{font:700 10px/1 "Segoe UI",system-ui;padding:2px 5px;border-radius:4px;border:1px solid var(--warn);color:var(--warn);white-space:nowrap}
+.seg{position:relative;display:inline-flex;background:var(--menu);border:1px solid var(--line);border-radius:10px;padding:3px;flex:none}
+.seg button{background:none;border:0;color:var(--dim);font:inherit;padding:5px 14px;cursor:pointer;border-radius:7px}
+.seg button.on{color:var(--text);background:var(--hov2)}
+nav{position:sticky;top:0;z-index:200;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav .in{max-width:1200px;margin:0 auto;padding:6px 16px;display:flex;flex-wrap:wrap;gap:2px}
+nav a{color:var(--soft);text-decoration:none;font-size:12px;padding:4px 7px;border-radius:6px}nav a:hover{background:var(--hov);color:var(--text)}
+nav a b{color:var(--acc);font:600 11px var(--mono);margin-right:4px}
+main{max-width:1200px;margin:0 auto;padding:0 16px 90px}
+.sec{padding-top:28px;scroll-margin-top:44px}
+.sec h2{font:600 19px/1.2 var(--disp);margin:0 0 3px}.sec h2 span{color:var(--acc);font:600 15px var(--mono);margin-right:6px}
+.why{color:var(--dim);margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.v{background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-width:0}
+.v.w2{grid-column:1/-1}
+.vh{padding:10px 12px 4px;display:flex;flex-wrap:wrap;gap:5px 8px;align-items:center}
+.vn{font:700 13px/1 var(--mono);color:var(--acc)}
+.vt{font-weight:600}
+.fxid{font:11px var(--mono);color:var(--dim);margin-left:auto}
+.vx{font-size:11.5px;color:var(--dim);padding:0 12px 8px}.vx i{color:var(--soft)}.vx .nt{display:block;margin-top:2px}
+.st{position:relative;height:var(--h,300px);margin:0 10px;border-radius:9px;overflow:hidden;background:var(--desk);user-select:none}
+.ctl{display:flex;gap:6px;padding:8px 10px 10px;flex-wrap:wrap;align-items:center}
+.tb{font:inherit;font-size:12px;border:1px solid var(--line2);background:var(--hov);color:var(--text);border-radius:6px;padding:4px 10px;cursor:pointer}
+.tb:hover{background:var(--hov2)}.tb.pri{border-color:var(--acc);color:var(--acc)}
+.tsel{font:inherit;font-size:12px;background:var(--menu);color:var(--text);border:1px solid var(--line2);border-radius:6px;padding:3px 6px}
+.hint{font-size:11.5px;color:var(--dim)}
+.fail{padding:20px;color:var(--red);font:12px var(--mono)}
+kbd{font:10.5px/1 var(--mono);padding:2px 5px;border-radius:4px;background:var(--hov2);border:1px solid var(--line2);border-bottom-width:2px;color:inherit;white-space:nowrap}
+.ic{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.spin{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-dasharray:38 100;animation:rot .8s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* mini window */
+.mw{position:absolute;inset:12px;display:flex;background:var(--ground);border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:12px;line-height:1.35;color:var(--text);transition:opacity .15s,transform .15s,border-color .15s}
+.mw.gone{opacity:0;transform:translateY(8px)}
+.sd{width:150px;flex:none;background:var(--side);display:flex;flex-direction:column;padding:6px;gap:2px;position:relative;transition:width .15s var(--e),padding .15s;overflow:hidden}
+.sdt{height:22px;display:flex;align-items:center;flex:none}.dots{display:flex;gap:5px}.dots i{width:8px;height:8px;border-radius:50%;background:var(--hov2)}
+.tbs{display:flex;flex-direction:column;gap:2px}
+.tbr{display:flex;align-items:center;gap:7px;height:28px;padding:0 7px;border-radius:6px;color:var(--soft);overflow:hidden;flex:none;white-space:nowrap}
+.tbr.on{background:var(--hov2);color:var(--text)}
+.fv{width:12px;height:12px;border-radius:3px;flex:none}
+.tt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ti{display:flex;align-items:center;gap:3px}
+.sdn{display:flex;gap:7px;align-items:center;height:28px;padding:0 7px;color:var(--dim);flex:none;white-space:nowrap}
+.sdf{margin-top:auto;display:flex;gap:7px;align-items:center;height:28px;padding:0 7px;color:var(--soft);border-radius:6px;position:relative;flex:none;white-space:nowrap}
+.sdf.click{cursor:pointer}.sdf.click:hover{background:var(--hov)}
+.mn{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.tr{height:38px;flex:none;display:flex;align-items:center;gap:2px;padding:0 6px;overflow:hidden;transition:height .15s var(--e),background-color .15s}
+.ib{width:26px;height:26px;display:grid;place-items:center;border-radius:5px;color:var(--soft);flex:none;position:relative}
+.ib.dot::after{content:"";position:absolute;right:4px;top:4px;width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.nb{position:absolute;right:-2px;bottom:0;min-width:15px;height:12px;border-radius:6px;background:var(--acc);color:var(--ink);font:700 8.5px/12px var(--mono);text-align:center;padding:0 2px}
+.af{flex:1;min-width:0;height:26px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:6px;background:var(--hov);margin:0 4px;position:relative;transition:background-color .15s}
+.lk{display:grid;place-items:center;color:var(--soft);width:18px;height:18px;border-radius:4px;flex:none}
+.lk.click{cursor:pointer}.lk.click:hover{background:var(--hov2);color:var(--text)}
+.u{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--soft)}
+.ach{display:flex;gap:4px;align-items:center}
+.sr{width:14px;height:14px;color:var(--dim)}
+.tl{display:flex;gap:2px;align-items:center}
+.bn{flex:none;display:flex;flex-direction:column}
+.pw{flex:1;position:relative;margin:0 6px 6px;border-radius:7px;overflow:hidden;background:var(--pg)}
+.mw.hs .pw{margin-left:0}
+.pg{position:absolute;inset:0;overflow:hidden;transition:filter .15s}
+.pg.still{filter:blur(4px) brightness(.6) saturate(.8)}
+body.light .pg.still{filter:blur(4px) brightness(.88) saturate(.8)}
+.mw.fs .sd{width:0!important;padding:0}.mw.fs .tr{height:0}.mw.fs .pw{margin:0;border-radius:0}
+.fp{padding:16px 18px;display:flex;flex-direction:column;gap:9px;transform-origin:0 0;transition:transform .15s var(--e)}
+.fh{height:44px;border-radius:7px;background:linear-gradient(110deg,var(--accs),var(--sk))}
+.fl{height:9px;border-radius:4px;background:var(--sk)}
+.fg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.fg i{height:50px;border-radius:6px;background:var(--sk)}
+
+/* enter and leave */
+.an{transition:opacity .15s var(--e),transform .15s var(--e),max-height .15s var(--e),padding .15s,margin .15s}
+.i-f{opacity:0!important}
+.i-dn{opacity:0!important;transform:translateY(-8px)!important}
+.i-up{opacity:0!important;transform:translateY(10px)!important}
+.i-sc{opacity:0!important;transform:translateY(6px)!important}
+.i-l{transform:translateX(-102%)!important}
+.i-t{transform:translateY(-102%)!important}
+.i-b{transform:translateY(102%)!important}
+.i-r{opacity:0!important;transform:translateX(24px)!important}
+.shk{animation:shk .4s cubic-bezier(.36,.07,.19,.97)}
+@keyframes shk{20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+.bump{animation:bump .3s cubic-bezier(.34,1.56,.64,1)}@keyframes bump{40%{transform:scale(1.3)}}
+.wig{animation:wig .45s}@keyframes wig{20%{transform:rotate(-14deg)}40%{transform:rotate(10deg)}60%{transform:rotate(-6deg)}80%{transform:rotate(3deg)}}
+@keyframes ping{0%{transform:scale(1);opacity:.75}80%,100%{transform:scale(2.6);opacity:0}}
+
+/* shared mock parts */
+.b1,.b2,.b3{font:inherit;font-size:12px;border:0;border-radius:6px;height:28px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;white-space:nowrap;transition:background-color .1s,transform .1s,filter .1s}
+.b1{background:var(--acc);color:var(--ink);font-weight:600}.b1:hover{filter:brightness(1.08)}
+.b2{background:var(--hov2);color:var(--text)}.b2:hover{background:var(--line2)}
+.b3,.b1.red{background:var(--red);color:#fff;font-weight:600}
+.b1:active,.b2:active,.b3:active{transform:translateY(1px)}
+.b1.done,.b2.done,.b3.done{background:var(--ok);color:#fff}
+.xb{border:0;background:none;color:var(--dim);width:22px;height:22px;border-radius:5px;display:grid;place-items:center;cursor:pointer;margin-left:auto;flex:none;padding:0}.xb:hover{background:var(--hov2);color:var(--text)}
+.card,.pp{background:var(--menu);border:1px solid var(--line2);border-radius:10px;box-shadow:var(--sh);color:var(--text)}
+.pp{position:absolute;z-index:20;width:272px;padding:12px}
+.pph{display:flex;gap:10px;align-items:flex-start}
+.ppi{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--accs);color:var(--acc);flex:none}
+.ppt{font-weight:600;font-size:13px}
+.pps{margin:8px 0;color:var(--dim);font-size:11.5px}
+.ppb{display:flex;gap:6px;justify-content:flex-end;margin-top:10px}
+.rem{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--soft);cursor:pointer;user-select:none;position:relative}
+.rem input{position:absolute;opacity:0;pointer-events:none}
+.cb{width:15px;height:15px;border-radius:4px;border:1.5px solid var(--line2);display:grid;place-items:center;transition:background-color .1s,border-color .1s;flex:none}
+.cb .ic{width:11px;height:11px;stroke-width:2.8;stroke:var(--ink);stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .15s var(--e)}
+.rem input:checked+.cb{background:var(--acc);border-color:var(--acc)}.rem input:checked+.cb .ic{stroke-dashoffset:0}
+.rem input:focus-visible+.cb{outline:2px solid var(--acc);outline-offset:2px}
+.dim{position:absolute;inset:0;z-index:20;display:grid;place-items:center;background:rgba(0,0,0,.28)}
+body.light .dim{background:rgba(40,30,10,.12)}
+.dim>.pp,.dim>.dc{position:relative}
+.mut{display:block;color:var(--dim);font-size:11px}
+.tbox{position:absolute;left:0;right:0;bottom:10px;display:flex;flex-direction:column;align-items:center;gap:6px;z-index:30;pointer-events:none}
+.tbox.right{align-items:flex-end;right:10px;left:auto}
+.tst{pointer-events:auto;display:flex;align-items:center;gap:9px;min-width:220px;max-width:300px;padding:9px 10px 9px 11px;border-radius:9px;background:var(--menu);border:1px solid var(--line2);box-shadow:var(--sh);font-size:12px;position:relative;overflow:hidden;white-space:nowrap}
+.tst>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tst .lnk{border:0;background:none;color:var(--acc);font:inherit;font-weight:600;cursor:pointer;padding:0 2px}
+.tk-ok>.ic{color:var(--ok)}.tk-info>.ic{color:var(--info)}.tk-warn>.ic{color:var(--warn)}.tk-err>.ic{color:var(--red)}
+.chip{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:9px;font-size:11px;cursor:pointer;white-space:nowrap}
+.chip.ok{background:var(--oks);color:var(--ok)}.chip.no{background:var(--reds);color:var(--red)}.chip.ac{background:var(--accs);color:var(--acc)}
+.chip .ic{width:12px;height:12px}
+.cl{display:inline-block;max-width:230px;overflow:hidden;white-space:nowrap;vertical-align:middle;transition:max-width .15s var(--e),opacity .15s}
+.sm .cl{max-width:0;opacity:0}
+.seg3{display:inline-flex;background:var(--hov);border-radius:7px;padding:2px;gap:2px}
+.seg3 button{border:0;background:none;color:var(--soft);font:inherit;font-size:11.5px;padding:3px 9px;border-radius:5px;cursor:pointer}
+.seg3 button.on{background:var(--menu);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw{width:30px;height:17px;border-radius:9px;border:0;background:var(--line2);position:relative;cursor:pointer;transition:background-color .15s;flex:none;padding:0}
+.sw i{position:absolute;left:2px;top:2px;width:13px;height:13px;border-radius:7px;background:#fff;transition:left .15s var(--e),width .1s}
+.sw:active i{width:16px}.sw.on{background:var(--acc)}.sw.on i{left:15px}.sw.on:active i{left:12px}
+.fold{display:grid;grid-template-rows:0fr;transition:grid-template-rows .15s var(--e)}.fold>div{overflow:hidden}.fold.op{grid-template-rows:1fr}
+.adv{border:0;background:none;color:var(--dim);font:inherit;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;margin-top:6px}
+.adv .ic{width:12px;height:12px;transition:transform .15s}.adv.op .ic{transform:rotate(180deg)}
+.flyer{position:absolute;left:0;top:0;z-index:60;pointer-events:none}
+
+/* 11.1 permission */
+.pp-A::before{content:"";position:absolute;top:-6px;left:calc(var(--ax,20px) - 6px);width:10px;height:10px;background:var(--menu);border-left:1px solid var(--line2);border-top:1px solid var(--line2);transform:rotate(45deg)}
+.pp-C{position:relative;width:auto;margin:0 6px 6px;padding:7px 8px 7px 10px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;box-shadow:none;border-radius:8px;background:var(--hov);max-height:120px;overflow:hidden;z-index:1}
+.pp-C.i-f{max-height:0;padding-top:0;padding-bottom:0;margin-bottom:0}
+.pp-C .ppi{width:24px;height:24px}.pp-C .bt{flex:1;min-width:0}.pp-C .ppb{margin:0}.pp-C .rem{white-space:nowrap}.pp-C .xb{margin-left:0}
+.mw.hs .pp-C{margin-left:0}
+.pp-D{left:6px;right:6px;bottom:40px;width:auto;padding:10px;box-shadow:none;border-color:var(--line2)}
+.pp-D .ppb{display:grid;grid-template-columns:1fr 1fr}.pp-D .ppb .b1{grid-column:1/-1;order:-1}.pp-D .ppi{width:26px;height:26px}.pp-D .pps{margin:6px 0}
+.ind{display:inline-flex;align-items:center;gap:4px;position:relative;flex:none}
+.blue{--red:var(--info);--reds:var(--infos)}
+.indE{color:var(--red);height:18px;padding:0 5px 0 5px;border-radius:9px;background:var(--reds)}
+.indE .ic,.indF .ic,.indG .ic,.indH .ic{width:12px;height:12px}
+.rd{width:7px;height:7px;border-radius:50%;background:var(--red);position:relative;flex:none}
+.rd::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:ping 1s cubic-bezier(0,0,.2,1) 1}
+.tbr.rec .fv{box-shadow:0 0 0 2px var(--side),0 0 0 3.5px var(--red);animation:breath 1.6s ease-in-out infinite}
+.tbr.rec.blue .fv{box-shadow:0 0 0 2px var(--side),0 0 0 3.5px var(--info)}
+@keyframes breath{50%{box-shadow:0 0 0 2px var(--side),0 0 0 3.5px transparent}}
+.indF{color:var(--red)}
+.indG{height:24px;padding:0 7px;border-radius:12px;background:var(--reds);color:var(--red);cursor:pointer;font-size:11px;margin-right:4px;gap:5px}
+.gst{border:0;background:var(--red);color:#fff;border-radius:8px;font:inherit;font-size:10.5px;padding:1px 7px;cursor:pointer;max-width:60px;overflow:hidden;transition:max-width .15s,padding .15s}
+.indG.sm .gst{max-width:0;padding:0}
+.indH{height:14px;align-items:flex-end;gap:2px;color:var(--red)}.indH i{width:3px;height:4px;border-radius:1.5px;background:var(--red);transition:height .09s}
+
+/* 11.2 site info */
+.si{position:absolute;z-index:30;background:var(--menu);border:1px solid var(--line2);border-radius:10px;box-shadow:var(--sh);overflow:hidden}
+.sib{width:300px;padding:10px}
+.sih{display:flex;gap:10px;align-items:flex-start;padding:2px 2px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.sih small{display:block;color:var(--dim);font-size:11px}
+.sic{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;flex:none}.sic.ok{background:var(--oks);color:var(--ok)}
+.sir{display:flex;align-items:center;gap:9px;height:29px;padding:0 4px;border-radius:6px;color:var(--soft)}.sir:hover{background:var(--hov)}
+.sir>span{flex:1;color:var(--text)}.sir em{font-style:normal;color:var(--dim);font-size:11.5px}.sir em b{color:var(--acc)}
+.sis{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);padding:7px 4px 2px}
+.clr{margin-top:8px;width:100%;height:30px;border:0;border-radius:7px;background:var(--reds);color:var(--red);font:inherit;font-weight:600;font-size:12px;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer}
+.clr.done{background:var(--oks);color:var(--ok)}
+.si-B{transition:left .15s var(--e),top .15s var(--e),width .15s var(--e),height .15s var(--e),border-radius .15s}
+.si-B.mo{border-radius:5px}.si-B .sib{transition:opacity .1s .05s}.si-B.mo .sib{opacity:0;transition-delay:0s}
+.si-C{transition:height .15s var(--e);border-radius:7px}.si-C .sib{width:auto;padding-top:4px}
+.sia{height:26px;display:flex;align-items:center;gap:6px;padding:0 9px;color:var(--soft)}.sia .ic{color:var(--ok)}
+.si-D{left:0;top:0;bottom:0;border-radius:0 10px 10px 0;border-left:0}
+
+/* 11.3 error pages */
+.epw{display:flex;padding:14px;overflow:auto}.epw>.ep{margin:auto}
+.ep{max-width:410px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px;position:relative;z-index:1}
+.ep h3{margin:4px 0 0;font:600 17px/1.25 var(--disp)}
+.ep p{margin:0;color:var(--dim);font-size:12px}
+.ep p b{color:var(--text)}
+.ea{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;justify-content:center}
+.em{font:10.5px var(--mono);color:var(--dim);opacity:.75;margin-top:4px}
+.ep.left{text-align:left;align-items:flex-start}
+.plug{width:150px;height:54px;fill:none;stroke:var(--dim);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.plL{animation:plJ 2.6s var(--e) infinite}.spk{stroke:var(--acc);opacity:0;animation:spk 2.6s infinite}
+@keyframes plJ{0%,55%,100%{transform:none}65%{transform:translateX(6px)}75%{transform:translateX(-2px)}}
+@keyframes spk{0%,62%,80%,100%{opacity:0}66%,74%{opacity:1}}
+.wf{width:54px;height:54px;fill:none;stroke:var(--dim);stroke-width:1.8;stroke-linecap:round}
+.wf .a1,.wf .a2,.wf .a3{animation:arc 1.8s ease-in-out infinite;stroke:var(--acc)}.wf .a2{animation-delay:.2s}.wf .a3{animation-delay:.4s}
+@keyframes arc{0%,100%{opacity:.15}50%{opacity:1}}
+.ar{position:relative;width:40px;height:40px;margin-top:6px}.ar svg{width:40px;height:40px;transform:rotate(-90deg);fill:none;stroke-width:3}
+.ar .r0{stroke:var(--hov2)}.ar .r1{stroke:var(--acc);stroke-dasharray:100;stroke-dashoffset:0;stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+.arn{position:absolute;inset:0;display:grid;place-items:center;font:600 13px var(--mono)}
+.chk{list-style:none;padding:0;margin:6px 0 0;width:300px;font-size:12px}
+.chk li{display:flex;align-items:center;gap:8px;height:24px}.chk li span{flex:1;border-bottom:1px dotted var(--line2);height:12px}.chk li em{font-style:normal;color:var(--dim)}
+.chk .ok{color:var(--ok)}.chk .err{color:var(--red)}.chk .sk{color:var(--dim)}
+.big4{font:200 64px/1 var(--disp);color:transparent;-webkit-text-stroke:1.4px var(--acc);letter-spacing:.04em;display:flex}
+.big4 span{display:inline-block;animation:dr .15s var(--e) both}.big4 span:nth-child(2){animation-delay:.06s}.big4 span:nth-child(3){animation-delay:.12s}
+@keyframes dr{from{opacity:0;transform:translateY(-10px)}}
+.srch{display:flex;align-items:center;gap:7px;width:300px;height:32px;padding:0 10px;border-radius:8px;background:var(--hov);border:1px solid var(--line2);margin-top:6px}
+.srch input{flex:1;border:0;background:none;color:var(--text);font:inherit;font-size:12px;outline:none}
+.sug{display:flex;flex-direction:column;width:300px;gap:2px;text-align:left}
+.sug a{display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:6px;color:var(--soft);cursor:pointer;font-size:12px}.sug a:hover{background:var(--hov)}.sug a b{color:var(--acc);font-weight:600}
+.ty{display:inline-flex}.ty span{display:inline-block;transition:transform .15s var(--e);color:var(--red)}.ty.fixed{color:var(--ok)}
+.hid{display:none}
+.sic2{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--hov);color:var(--dim)}.sic2 .ic{width:24px;height:24px}
+.lost{width:70px;height:52px;fill:none;stroke:var(--dim);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;animation:bob 2.6s ease-in-out infinite}.lost .q{stroke:var(--acc)}
+@keyframes bob{50%{transform:translateY(-5px)}}
+.hist{width:310px;display:flex;flex-direction:column;gap:2px;text-align:left;margin-top:4px}
+.hist a{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer}.hist a:hover{background:var(--hov)}
+.hist a span{flex:1;min-width:0}.hist a small{display:block;color:var(--dim);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hist a em{font-style:normal;color:var(--dim);font-size:11px}
+.cert1{background:linear-gradient(180deg,#3d1214,#1b0f0f 70%)}
+body.light .cert1{background:linear-gradient(180deg,#ffe0dd,#fff6f5 70%)}
+.bigic{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;background:var(--reds);color:var(--red)}.bigic .ic{width:28px;height:28px}
+.bigic.sh{background:var(--accs);color:var(--acc)}
+.unsafe{color:var(--red);font-size:12px;text-decoration:underline;cursor:pointer;display:inline-block;margin-top:6px}
+.fold p{margin:6px 0 0}
+.x-red .af{background:var(--reds)}.x-red .lk{color:var(--red)}
+.ns{color:var(--red);font-weight:600;margin-right:6px}.ns+s{color:var(--red)}
+.pass{position:relative;width:280px;text-align:left;border:1px solid var(--line2);border-radius:10px;background:var(--hov);padding:10px 12px;font-size:11.5px}
+.pass .phd{display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:6px}
+.pass dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:0}.pass dt{color:var(--dim)}.pass dd{margin:0}
+.pass dd.bad{color:var(--red);font-weight:600}
+.pst{position:absolute;right:10px;top:26px;border:2px solid var(--red);color:var(--red);font:800 13px var(--mono);padding:2px 6px;border-radius:4px;transform:rotate(-12deg);animation:stamp .22s cubic-bezier(.3,1.5,.6,1) .35s both}
+@keyframes stamp{from{opacity:0;transform:rotate(-12deg) scale(1.8)}}
+.x-frame{border-color:var(--red)!important;outline:1px solid var(--red)}.x-frame .tr{background:var(--reds)}
+.crash{width:54px;height:54px;fill:none;stroke:var(--dim);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.crash .ck{stroke:var(--red)}
+.tbr.dead .fv{background:none!important;border:1.5px dashed var(--dim)}.tbr.dead .tt{color:var(--dim)}
+.beam{position:absolute;inset:8px;border-radius:9px;overflow:hidden;pointer-events:none}
+.beam::before{content:"";position:absolute;left:-50%;top:-150%;width:200%;height:400%;background:conic-gradient(from 0deg,transparent 0 78%,var(--acc) 92%,transparent 100%);animation:rot 2.4s linear infinite}
+.beam::after{content:"";position:absolute;inset:2px;border-radius:7px;background:var(--pg)}
+
+/* 11.4 dialogs */
+.dc{width:290px;padding:16px;border-radius:12px;background:var(--menu);border:1px solid var(--line2);box-shadow:var(--sh);display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.dc .dt,.dt{font:600 15px/1.25 var(--disp)}
+.dc p{margin:0;color:var(--dim);font-size:12px}
+.dc .ppi{margin-bottom:2px}
+.hb{--p:0;position:relative;display:grid;border:0;border-radius:999px;overflow:hidden;isolation:isolate;font:inherit;font-weight:650;font-size:12.5px;color:var(--red);background:var(--reds);box-shadow:inset 0 0 0 1px rgba(255,84,104,.38);cursor:pointer;height:34px;padding:0;touch-action:manipulation;transition:transform .15s}
+.hb.hl{transform:translateY(1px);filter:brightness(1.1)}
+.hf{position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#d92f4a,#ff5468);transform-origin:0 50%;transform:scaleX(var(--p))}
+.hb>span:not(.hf){grid-area:1/1;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 18px;pointer-events:none;transition:opacity .15s,transform .15s}
+.hl1{color:#fff;clip-path:inset(0 calc(100% - var(--p) * 100%) 0 0)}
+.hl2{color:#fff;opacity:0;transform:translateY(.7em)}
+.hb.hdone .hl0,.hb.hdone .hl1{opacity:0;transform:translateY(-.7em)}.hb.hdone .hl2{opacity:1;transform:none}
+.glass{background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.02) 40%),var(--glass);border-color:rgba(255,255,255,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),var(--sh);backdrop-filter:blur(18px) saturate(1.4)}
+body.light .glass{border-color:rgba(255,255,255,.8);box-shadow:inset 0 1px 0 #fff,var(--sh)}
+.ckr{display:flex;flex-direction:column;gap:7px;margin:4px 0}
+.shw{position:absolute;top:0;left:0;right:0;display:flex;justify-content:center;overflow:hidden;z-index:25;pointer-events:none;padding:0 20px 24px}
+.sheet{pointer-events:auto;width:330px;background:var(--menu);border:1px solid var(--line2);border-top:0;border-radius:0 0 12px 12px;padding:14px;box-shadow:var(--sh)}
+.sheet p{margin:2px 0 0;color:var(--dim);font-size:12px}
+.bsw{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:center;z-index:25;pointer-events:none}
+.bs{pointer-events:auto;width:340px;background:var(--menu);border:1px solid var(--line2);border-bottom:0;border-radius:14px 14px 0 0;padding:6px 16px 14px;box-shadow:var(--sh);touch-action:none}
+.bs p{margin:2px 0 0;color:var(--dim);font-size:12px}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--line2);margin:2px auto 10px;cursor:grab}
+.cc{width:290px}
+.ccl{display:flex;flex-direction:column;gap:4px;margin-top:10px}
+.ccb{display:flex;gap:10px;align-items:center;text-align:left;border:1px solid var(--line);background:var(--hov);color:var(--text);border-radius:8px;padding:7px 9px;cursor:pointer;font:inherit;font-size:12px}
+.ccb:hover{background:var(--hov2);border-color:var(--line2)}.ccb small{display:block;color:var(--dim);font-size:11px}
+.ccb.rep b{color:var(--red)}
+.okline{display:flex;align-items:center;gap:8px;color:var(--ok);font-weight:600;padding:6px 0 2px}
+.okline .ic{width:20px;height:20px;stroke-width:2.4;stroke-dasharray:24;stroke-dashoffset:24;animation:draw .3s var(--e) forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+
+/* 11.5 extensions */
+.bwl{width:16px;height:16px}
+.xic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;background:var(--hov);flex:none}
+.xic svg{width:24px;height:24px}.xic.big{width:56px;height:56px;border-radius:14px}.xic.big svg{width:36px;height:36px}
+.xd{width:330px}
+.xl{font-size:11px;color:var(--dim);margin:10px 0 4px;text-transform:uppercase;letter-spacing:.06em}
+.xr{display:flex;gap:9px;align-items:flex-start;padding:5px 0}
+.xr b{font-weight:600;font-size:12px;display:block}.xr small{color:var(--dim);font-size:11px;display:block}
+.xri{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;flex:none}.xri .ic{width:13px;height:13px}
+.xr.hi .xri{background:var(--reds);color:var(--red)}.xr.md .xri{background:var(--warns);color:var(--warn)}.xr.lo .xri{background:var(--hov2);color:var(--dim)}
+.stb{position:relative;height:30px;width:124px;border:0;border-radius:15px;background:var(--acc);color:var(--ink);font:inherit;font-weight:650;font-size:12px;cursor:pointer;overflow:hidden;transition:width .15s var(--e),background-color .15s;padding:0}
+.stb[data-s=busy]{width:30px;background:var(--hov2);color:var(--acc)}.stb[data-s=done]{width:30px;background:var(--ok);color:#fff}
+.stb>span{position:absolute;inset:0;display:grid;place-items:center;opacity:0;transition:opacity .1s}
+.stb[data-s=idle] .l0,.stb[data-s=busy] .l1,.stb[data-s=done] .l2{opacity:1;transition-delay:.1s}
+.stb .l2 .ic{stroke-width:2.6;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .2s .15s}
+.stb[data-s=done] .l2 .ic{stroke-dashoffset:0}
+.meter{display:flex;align-items:center;gap:4px;margin:10px 0 4px;font-size:11.5px;color:var(--dim)}
+.meter i{width:26px;height:5px;border-radius:3px;background:var(--hov2)}.meter i.on{background:var(--warn)}.meter b{color:var(--warn);margin-left:4px}
+.rg{border-radius:8px;padding:6px 8px;margin-top:5px;background:var(--hov)}
+.rg h5{margin:0 0 2px;font-size:11px;letter-spacing:.04em}
+.rg.r h5{color:var(--red)}.rg.a h5{color:var(--warn)}.rg.g h5{color:var(--ok)}
+.rgi{cursor:pointer;font-size:12px;padding:2px 0}.rgi small{color:var(--dim);font-size:11px;display:block}
+.rgi::before{content:"+ ";color:var(--dim)}.rgi.op::before{content:"\2212  "}
+.tip{position:absolute;z-index:40;background:#2b2b29;color:#f1eee6;border-radius:7px;padding:8px 10px;font-size:11.5px;box-shadow:var(--sh);width:210px}
+.tip::before{content:"";position:absolute;top:-5px;right:var(--ar,14px);width:10px;height:10px;background:#2b2b29;transform:rotate(45deg)}
+.tip .b1{height:24px;margin-top:6px}
+
+/* 11.6 js dialogs */
+.jd{width:330px}
+.jh{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--soft)}
+.jh b{color:var(--text)}
+.jfav{width:18px;height:18px;border-radius:5px;background:#7c5cff;color:#fff;display:grid;place-items:center;font:700 10px var(--mono)}
+.jd p{margin:8px 0;font-size:13px}
+.jin{width:100%;height:30px;border-radius:7px;border:1px solid var(--acc);background:var(--hov);color:var(--text);font:inherit;padding:0 9px;outline:none;margin-bottom:6px}
+.jtop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:center;z-index:25}
+.jtop .pp{position:relative;border-top-left-radius:0;border-top-right-radius:0;border-top:0}
+.jres{position:absolute;left:14px;bottom:12px;font:11px var(--mono);color:var(--dim)}
+.jbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 6px 6px;padding:7px 8px 7px 10px;border-radius:8px;background:var(--hov);max-height:130px;overflow:hidden}
+.jbar.i-f{max-height:0;padding-top:0;padding-bottom:0;margin-bottom:0}
+.jbar p{margin:0;flex:1;min-width:0}.jbar .jin{width:140px;margin:0;height:26px}.jbar .ppb{margin:0}.jbar .rem{white-space:nowrap}
+
+/* 11.7 toasts */
+.tsk{position:absolute;right:10px;bottom:10px;width:250px;z-index:30;transition:height .15s var(--e)}
+.tsk .tst{position:absolute;left:0;right:0;bottom:0;margin:0 auto;min-width:0;max-width:none;transition:transform .15s var(--e),width .15s var(--e),opacity .15s}
+.ring{width:20px;height:20px;flex:none;transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:2.5}.ring .r0{stroke:var(--hov2)}
+.ring .r1{stroke:var(--acc);stroke-dasharray:100;stroke-linecap:round;animation:unring 5s linear forwards}
+@keyframes unring{to{stroke-dashoffset:100}}
+.tst.pop{animation:popIn .26s cubic-bezier(.34,1.56,.64,1)}
+@keyframes popIn{from{opacity:0;transform:scale(.85)}}
+.tst.drag{cursor:grab;touch-action:none}
+.tbar{position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--acc);transform-origin:0 0;animation:tbar 6s linear forwards}
+.tst:hover .tbar{animation-play-state:paused}
+@keyframes tbar{to{transform:scaleX(0)}}
+.ibar{display:flex;align-items:center;gap:10px;margin:0 6px 6px;padding:6px 8px 6px 10px;border-radius:8px;background:var(--infos);color:var(--text);max-height:60px;overflow:hidden}
+.ibar.i-f{max-height:0;padding-top:0;padding-bottom:0;margin-bottom:0}
+.ibar>.ic{color:var(--info)}.ibar span{flex:1}
+.tbr.col{height:0;opacity:0;transition:height .15s var(--e),opacity .15s}
+.tbr.back{transition:height .15s var(--e),opacity .15s}
+
+/* 11.8 update */
+.pd{position:absolute;left:16px;top:7px;width:7px;height:7px;border-radius:50%;background:var(--acc)}
+.pd::after{content:"";position:absolute;inset:0;border-radius:50%;background:inherit;animation:ping 1s cubic-bezier(0,0,.2,1) 2}
+.uc{left:8px;bottom:42px;width:260px}
+.upl{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:12px;background:var(--accs);color:var(--acc);font-size:11px;font-weight:600;cursor:pointer;margin-right:4px;flex:none}
+.wn{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:12px}
+.wn li{display:flex;gap:8px;align-items:flex-start}.wn .ic{color:var(--acc);margin-top:1px}
+.rs{position:absolute;inset:0;z-index:50;background:var(--ground);display:grid;place-items:center;text-align:center;color:var(--dim)}
+.rs svg.flm{width:44px;height:44px}
+.fls{fill:var(--acc);stroke:none}
+
+/* 11.9 passwords */
+.lg{width:260px;margin:26px auto 0;display:flex;flex-direction:column;gap:8px;font-size:12px}
+.lg b{font:600 16px var(--disp);text-align:center;margin-bottom:4px}
+.lg label{display:flex;flex-direction:column;gap:3px;color:var(--dim)}
+.lg input{height:30px;border-radius:6px;border:1px solid var(--line2);background:var(--hov);color:var(--text);font:inherit;padding:0 9px;outline:none;position:relative}
+.lg input:focus{border-color:var(--acc)}
+.lg .b1{margin-top:4px}
+.bwc{position:absolute;z-index:30;width:260px;padding:5px;border-radius:9px}
+.bwr{display:flex;align-items:center;gap:9px;padding:6px;border-radius:6px;cursor:pointer}
+.bwr.on,.bwr:hover{background:var(--hov2)}
+.bwa{width:24px;height:24px;border-radius:50%;background:#175ddc;color:#fff;display:grid;place-items:center;font:700 11px var(--mono);flex:none}
+.bwr small{display:block;color:var(--dim);font-size:10.5px}
+.bwf{display:flex;align-items:center;gap:7px;padding:6px;color:var(--dim);border-top:1px solid var(--line);margin-top:3px;font-size:11.5px}
+.bwf svg.bwl{width:14px;height:14px;margin-left:auto}
+.sv{display:flex;align-items:center;gap:8px;margin:0 6px 6px;padding:6px 8px;border-radius:8px;background:var(--hov);max-height:60px;overflow:hidden}
+.sv.i-f{max-height:0;padding-top:0;padding-bottom:0;margin-bottom:0}
+.sv svg.bwl{width:18px;height:18px;flex:none}.sv>span:first-of-type{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.svf{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 7px;border-radius:5px;background:var(--menu);border:1px solid var(--line);font-size:11.5px;white-space:nowrap}
+.svf .xb{width:18px;height:18px;margin:0}
+.shine{position:relative;background-image:linear-gradient(100deg,transparent 30%,rgba(254,143,52,.45) 50%,transparent 70%)!important;background-size:250% 100%!important;background-repeat:no-repeat!important;animation:shine .45s var(--e) forwards}
+@keyframes shine{from{background-position:150% 0}to{background-position:-60% 0}}
+.lg input.filled{border-color:var(--ok)}
+
+/* 11.10 print */
+.pr{position:absolute;left:24px;right:24px;top:0;bottom:16px;display:flex;border-radius:0 0 12px 12px;border-top:0;overflow:hidden;z-index:30}
+.prv{flex:1;display:flex;gap:10px;align-items:center;justify-content:center;background:var(--hov);padding:12px;overflow:hidden}
+.pgt{width:72px;height:96px;background:#fff;border-radius:3px;box-shadow:0 2px 8px rgba(0,0,0,.3);padding:8px 7px;display:flex;flex-direction:column;gap:4px;transition:width .15s var(--e),height .15s var(--e),opacity .15s,margin .15s;flex:none;overflow:hidden}
+.pgt i{height:3px;border-radius:2px;background:#d8d5ce}.pgt i.h{height:14px;background:#f5d3b5}.pgt i.s{width:60%}
+.prv.land .pgt{width:100px;height:72px}
+.pgt.off{width:0!important;opacity:0;padding:0;margin:0 -5px}
+.pro{width:200px;padding:12px;display:flex;flex-direction:column;gap:9px;font-size:12px;flex:none}
+.pro label,.pro .lb{display:flex;flex-direction:column;gap:4px;color:var(--dim);font-size:11px}
+.pro select{font:inherit;font-size:12px;background:var(--hov);color:var(--text);border:1px solid var(--line2);border-radius:6px;height:26px}
+.pro .row{display:flex;align-items:center;justify-content:space-between;color:var(--text)}
+.pro .ppb{margin-top:auto}
+.prt{display:flex;height:100%}
+.prt .prv{position:relative}
+.prs{display:flex;gap:14px;transition:transform .15s var(--e)}
+.prs .pgt{width:120px;height:160px;padding:12px 10px;gap:6px}
+.prn{position:absolute;bottom:8px;left:0;right:0;display:flex;justify-content:center;align-items:center;gap:8px;font-size:11.5px;color:var(--dim)}
+.prn button{width:24px;height:24px;border-radius:12px;border:0;background:var(--menu);color:var(--text);cursor:pointer}
+.prw{position:absolute;inset:0;overflow:hidden;display:flex;align-items:center;padding-left:calc(50% - 60px)}
+
+/* 11.11 zoom */
+.zpw{position:absolute;top:8px;left:0;right:0;display:flex;justify-content:center;z-index:30;pointer-events:none}
+.zp{pointer-events:auto;display:flex;align-items:center;gap:8px;height:34px;padding:0 6px;border-radius:17px;background:var(--menu);border:1px solid var(--line2);box-shadow:var(--sh);font-size:12px;white-space:nowrap;overflow:hidden}
+.zp button{width:24px;height:24px;border-radius:12px;border:0;background:var(--hov2);color:var(--text);cursor:pointer;font:600 13px/1 inherit;flex:none}
+.zp .zr{width:auto;padding:0 9px;font-size:11px;font-weight:500}
+.ztr{position:relative;flex:1;min-width:80px;height:4px;border-radius:2px;background:var(--hov2)}
+.zf{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--acc);transition:width .15s var(--e)}
+.zk{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:6px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:left .15s var(--e)}
+.zv{font:600 12px var(--mono);width:38px;text-align:right}
+.zc{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:9px;background:var(--hov2);font:600 10.5px var(--mono);cursor:pointer}
+.zc .ic{width:12px;height:12px}
+.zpo{position:absolute;z-index:30;display:flex;align-items:center;gap:6px;padding:6px;border-radius:9px}
+.zpo button{height:26px;min-width:26px;border-radius:6px;border:0;background:var(--hov2);color:var(--text);cursor:pointer;font:inherit}
+.zpo b{font:600 12px var(--mono);width:42px;text-align:center}
+.zhw{position:absolute;inset:0;display:grid;place-items:center;z-index:30;pointer-events:none}
+.zh{width:132px;padding:16px 12px 12px;border-radius:16px;display:flex;flex-direction:column;align-items:center;gap:8px;background:var(--glass);border:1px solid var(--line2);box-shadow:var(--sh)}
+.zh .ic{width:30px;height:30px;color:var(--soft)}.zh b{font:600 18px var(--mono)}
+.zt{display:flex;gap:2px}.zt i{width:5px;height:6px;border-radius:1px;background:var(--hov2);transition:background-color .1s}.zt i.on{background:var(--acc)}
+
+/* 11.12 full screen */
+.topc{position:absolute;top:10px;left:0;right:0;display:flex;justify-content:center;z-index:30;pointer-events:none}
+.topc>*{pointer-events:auto}
+.fsp{display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:20px;background:rgba(20,20,19,.86);color:#eeeae0;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.fsp kbd{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.25)}
+.hr{width:18px;height:18px;transform:rotate(-90deg)}.hr circle{fill:none;stroke-width:2.6}.hr .r0{stroke:rgba(255,255,255,.2)}
+.hr .r1{stroke:var(--acc);stroke-dasharray:100;stroke-dashoffset:calc((1 - var(--p,0)) * 100);stroke-linecap:round}
+.fsbar{display:flex;align-items:center;gap:10px;width:100%;margin:-10px 0 0;padding:6px 10px;background:var(--ground);border-bottom:1px solid var(--line);font-size:12px}
+.fsbar span{flex:1;color:var(--soft)}
+.vid{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(circle at 30% 40%,#3b2a1a,#0d0d0d 70%);color:#fff}
+.vid .ic{width:44px;height:44px;opacity:.85;fill:rgba(255,255,255,.85);stroke:none}
+
+/* 11.13 cookies */
+.ckb{position:absolute;left:12px;right:12px;bottom:12px;padding:12px;border-radius:10px;background:var(--menu);border:1px solid var(--line2);box-shadow:var(--sh);font-size:12px;display:flex;gap:12px;align-items:center}
+.ckb p{margin:2px 0 0;color:var(--dim);font-size:11.5px}.ckb>div:first-child{flex:1}
+.ckpop{width:260px}
+
+/* 11.14 context menus */
+.cxp{padding:16px 20px;font-size:12.5px}
+.cxp h4{margin:0 0 6px;font:600 16px var(--disp)}
+.cxp p{margin:0 0 10px;color:var(--soft)}
+.sel{background:var(--accs);color:var(--acc);border-radius:2px;padding:0 1px}
+.cxl{color:var(--info);text-decoration:underline;cursor:pointer}
+.cxrow{display:flex;gap:14px;align-items:flex-start}
+.cxi{width:110px;height:68px;border-radius:6px;overflow:hidden;flex:none}.cxi svg{width:100%;height:100%;display:block}
+.cxf{flex:1;height:30px;border-radius:6px;border:1px solid var(--line2);background:var(--hov);color:var(--text);font:inherit;padding:0 9px}
+.cxh{font-size:11px!important;color:var(--dim)!important;margin-top:12px!important}
+.cm{position:absolute;z-index:40;min-width:210px;font-size:12px}
+.cm-A{padding:4px;border-radius:8px;background:var(--menu);border:1px solid var(--line2);box-shadow:var(--sh)}
+.cmi{display:flex;align-items:center;gap:9px;height:28px;padding:0 9px;border-radius:5px;cursor:default;position:relative;white-space:nowrap}
+.cmi:hover{background:var(--hov2)}.cmi span{flex:1}.cmi kbd{font-size:9.5px;opacity:.7;background:none;border:0;padding:0}
+.cmi .ic{color:var(--soft)}
+.cmi.hit{background:var(--accs);color:var(--acc)}
+.cms-sep{height:1px;background:var(--line);margin:4px 6px}
+.cm-B{padding:4px;border-radius:10px;background:var(--menu);border:1px solid var(--line2);box-shadow:var(--sh)}
+.cmr{display:flex;gap:2px;padding:2px;margin-bottom:4px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.cmr button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;border:0;background:none;color:var(--text);font:inherit;font-size:10px;padding:6px 2px 4px;border-radius:7px;cursor:pointer}
+.cmr button:hover{background:var(--hov2)}.cmr button .ic{width:17px;height:17px}
+.cmr button.hit{background:var(--accs);color:var(--acc)}
+.cm-C{padding:6px;border-radius:14px;display:flex;flex-direction:column;gap:6px}
+.cmg{background:rgba(255,255,255,.05);border-radius:9px;padding:2px}body.light .cmg{background:rgba(255,255,255,.55)}
+.cm-C .cmi{height:30px;border-radius:7px}
+.cm-D{padding:3px;border-radius:6px;background:var(--menu);border:1px solid var(--line2);box-shadow:var(--sh);min-width:240px}
+.cm-D .cmi{height:23px;border-radius:3px;padding:0 7px;font-size:11.5px}.cm-D .cmi .ic{width:13px;height:13px}
+.cm-D .cmi kbd{font-family:var(--mono);opacity:.55}
+.cm-D .cms-sep{margin:3px 4px}
+.car{flex:0!important;color:var(--dim)}
+.cmsub{display:none;position:absolute;left:100%;top:-4px;margin-left:2px;padding:3px;border-radius:6px;background:var(--menu);border:1px solid var(--line2);box-shadow:var(--sh);min-width:140px}
+.cmi.sub:hover>.cmsub{display:block}
+.cmi.sub.flip>.cmsub{left:auto;right:100%;margin:0 2px 0 0}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important;transition-delay:0s!important;animation-delay:0s!important}.ring .r1{animation-duration:5s!important}.tbar{animation-duration:6s!important}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Flare Browser look, page 11 <span style="color:var(--dim);font-weight:400">permissions, dialogs, errors and system moments</span></h1>
+    <p class="sub">The moments a browser asks, warns, fails or confirms. Every scene is live: press its buttons. Pick by number, for example "11.1C and 11.4A".</p>
+    <div class="legend">
+      <span><span class="bdg REAL">REAL</span> Slint animate or plain drawing, cheap</span>
+      <span><span class="bdg RUST">RUST</span> spring or pixels stepped in Rust, more work</span>
+      <span><span class="bdg MICA">MICA</span> real Windows 11 Mica or acrylic through DWM, needs a spike</span>
+      <span><span class="bdg STILL">STILL</span> blur of a frozen page picture, once per open</span>
+      <span><span class="bdg STRETCH">STRETCH</span> hard: shaders, live blur</span>
+      <span><span class="slow">NEEDS OK: &gt;150 ms</span> motion longer than the 150 ms cap</span>
+    </div>
+    <div class="legend">
+      <span>Shared bits: the turning spinner in busy buttons and the little bump on icons are RUST (a rotated or scaled shape) and need an OK; without them the buttons still work.</span>
+      <span>Anything drawn over the page (bubbles, toasts, dims, menus) is its own small window, like the downloads card. Rows above the page are plain layout. This page was never rendered by Flare.</span>
+    </div>
+  </div>
+  <div class="seg" id="theme"><button data-t="dark" class="on">Dark</button><button data-t="light">Light</button></div>
+</header>
+<nav><div class="in" id="nav"></div></nav>
+<main id="main"></main>
+<script>
+/* ---------- shared helpers ---------- */
+var RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function $(s, r) { return (r || document).querySelector(s); }
+function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+function h(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.innerHTML = x; return e; }
+var P = {
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z', unlock: 'M7 11V8a5 5 0 0 1 9.6-2M5 11h14v10H5zM9 15l6 4M15 15l-6 4',
+  cam: 'M3 7h12v10H3zM15 10l6-3v10l-6-3', mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
+  loc: 'M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', arrow: 'M3 11l18-8-8 18-2-8z',
+  bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4', clip: 'M9 3h6v3H9zM7 4.5H5V21h14V4.5h-2', pop: 'M4 4h11v11H4zM9 20h11V9',
+  vol: 'M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 0 1 0 6', dl: 'M12 4v11M7 10l5 5 5-5M5 20h14', shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+  shieldx: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9.5 9.5l5 5M14.5 9.5l-5 5',
+  puzzle: 'M5 8h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V19H5z', back: 'M15 5l-7 7 7 7', fwd: 'M9 5l7 7-7 7', reload: 'M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5',
+  star: 'M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12.5l4.5 4.5L19 7',
+  warn: 'M12 3l10 18H2zM12 10v5M12 18v.5', info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v6M12 7.5v.5',
+  err: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6', ok: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12.5l3 3 5-6',
+  cookie: 'M12 3a9 9 0 1 0 9 9 4 4 0 0 1-5-5 4 4 0 0 1-4-4zM8 10v.5M11 15v.5M15 14v.5',
+  gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1',
+  key: 'M7.5 17a4.5 4.5 0 1 1 3.9-6.8H21v3h-2v3h-3v-3h-4.6A4.5 4.5 0 0 1 7.5 17z', print: 'M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z',
+  zoom: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L21 21M8 10.5h5M10.5 8v5', search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L21 21',
+  copy: 'M8 8h12v12H8zM16 8V4H4v12h4', cut: 'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.1 7.9L20 20M8.1 16.1L20 4',
+  newtab: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', img: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5v.5',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 3 2.5 15 0 18M12 3c-2.5 3-2.5 15 0 18',
+  trans: 'M4 5h8M8 3v2M6 5c0 4 4 7 6 8M10 5c-1 4-4 7-6 8M13 21l4-9 4 9M14.5 18h5', spark: 'M12 3l2 5.5 5.5 2-5.5 2L12 18l-2-5.5-5.5-2 5.5-2z',
+  code: 'M8 7l-5 5 5 5M16 7l5 5-5 5', undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3', tab: 'M3 6h18v14H3zM3 10h18',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3', eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  plus: 'M12 5v14M5 12h14', chev: 'M6 9l6 6 6-6', up: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12l4-4 4 4M12 8v8', play: 'M8 5v14l11-7z',
+  bolt: 'M13 3L5 13h6l-1 8 8-10h-6z', moon: 'M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z'
+};
+function svg(n, c) { return '<svg class="ic' + (c ? ' ' + c : '') + '" viewBox="0 0 24 24" aria-hidden="true"><path d="' + P[n] + '"/></svg>'; }
+var SPIN = '<svg class="spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/></svg>';
+var BW = '<svg class="bwl" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v9c0 5-4 8-7 9-3-1-7-4-7-9z" fill="#175ddc"/><path d="M12 5.5v13c2.4-1.2 5-3.4 5-6.7V5.5z" fill="#fff" opacity=".92"/></svg>';
+var FLAME = '<svg class="flm" viewBox="0 0 24 24" aria-hidden="true"><path class="fls" d="M12 2c1 4 6 5.5 6 11a6 6 0 0 1-12 0c0-3.2 2-4.6 2.4-7.4 1.8 1.2 2.8 3 2.8 5 1.2-2.2.8-5.4.8-8.6z"/></svg>';
+var FP = '<div class="fp"><div class="fh"></div><div class="fl" style="width:72%"></div><div class="fl" style="width:58%"></div><div class="fg"><i></i><i></i><i></i></div><div class="fl" style="width:66%"></div><div class="fl" style="width:40%"></div></div>';
+var TI = { ok: 'ok', info: 'info', warn: 'warn', err: 'err' };
+function rel(e, r) { var a = e.getBoundingClientRect(), b = r.getBoundingClientRect(); return { x: a.left - b.left, y: a.top - b.top, w: a.width, h: a.height }; }
+function enter(e, c) { e.classList.add('an', c); void e.offsetWidth; requestAnimationFrame(function () { requestAnimationFrame(function () { e.classList.remove(c); }); }); }
+function leave(e, c) { if (!e || !e.parentNode || e.dataset.gone) return; e.dataset.gone = '1'; e.classList.add('an', c || 'i-f'); setTimeout(function () { e.remove(); }, 170); }
+function shake(e) { e.classList.remove('shk'); void e.offsetWidth; e.classList.add('shk'); }
+function bump(e) { e.classList.remove('bump'); void e.offsetWidth; e.classList.add('bump'); }
+function busy(b, t1, ms, t2, cb, keep) {
+  if (b.dataset.s) return; var o = b.innerHTML; b.dataset.s = '1'; b.innerHTML = SPIN + '<span>' + t1 + '</span>';
+  setTimeout(function () {
+    b.classList.add('done'); b.innerHTML = svg('check') + '<span>' + t2 + '</span>'; if (cb) cb();
+    if (!keep) setTimeout(function () { b.classList.remove('done'); b.innerHTML = o; delete b.dataset.s; }, 2200);
+  }, ms);
+}
+function countUp(e, n, suf, ms) {
+  if (RM) { e.textContent = n + suf; return; } var t0 = 0;
+  function f(t) { if (!t0) t0 = t; var k = Math.min(1, (t - t0) / (ms || 450)); e.textContent = Math.round(n * (1 - Math.pow(1 - k, 3))) + suf; if (k < 1) requestAnimationFrame(f); }
+  requestAnimationFrame(f);
+}
+/* damped spring, lexicon notification-swipe-dismiss-snap-back: K 200, Z 0.75 */
+function spring(x0, k, z, step, end, v0) {
+  if (RM) { step(0); if (end) end(); return; }
+  var x = x0, v = v0 || 0, c = 2 * z * Math.sqrt(k), last = 0;
+  function f(t) {
+    var dt = last ? Math.min(0.032, (t - last) / 1000) : 0.016; last = t;
+    v += (-k * x - c * v) * dt; x += v * dt;
+    if (Math.abs(x) < 0.4 && Math.abs(v) < 8) { step(0); if (end) end(); return; }
+    step(x); requestAnimationFrame(f);
+  }
+  requestAnimationFrame(f);
+}
+/* hold-to-confirm, lexicon hold-to-confirm-button: HOLD 1000 ms, drain .8 + 3.2p per s */
+function hold(b, ms, done) {
+  var p = 0, on = false, last = 0, raf = 0, fin = false;
+  function f(t) {
+    var dt = last ? Math.min(50, t - last) / 1000 : 0; last = t;
+    if (on && !fin) { p = Math.min(1, p + dt * 1000 / ms); if (p >= 1) { fin = true; on = false; b.classList.add('hdone'); b.classList.remove('hl'); done(reset); } }
+    else if (!fin && p > 0) p = Math.max(0, p - dt * (0.8 + 3.2 * p));
+    b.style.setProperty('--p', p.toFixed(4));
+    if ((on || p > 0) && !fin) raf = requestAnimationFrame(f); else { raf = 0; last = 0; }
+  }
+  function go() { if (!raf) { last = 0; raf = requestAnimationFrame(f); } }
+  function reset() { fin = false; p = 0; b.classList.remove('hdone'); b.style.setProperty('--p', 0); }
+  function start() { if (fin) return; on = true; b.classList.add('hl'); go(); }
+  function stop() { on = false; b.classList.remove('hl'); go(); }
+  b.addEventListener('pointerdown', function (e) { if (e.button === 0) start(); });
+  ['pointerup', 'pointerleave', 'pointercancel', 'blur'].forEach(function (ev) { b.addEventListener(ev, stop); });
+  b.addEventListener('keydown', function (e) { if ((e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) start(); } });
+  b.addEventListener('keyup', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); stop(); } });
+  b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  return { start: start, stop: stop, reset: reset };
+}
+function HB(label, doneLabel, icon) {
+  var l = svg(icon || 'trash') + '<span>' + label + '</span>';
+  return '<button class="hb"><span class="hf"></span><span class="hl0">' + l + '</span><span class="hl1" aria-hidden="true">' + l + '</span><span class="hl2">' + svg('check') + '<span>' + doneLabel + '</span></span></button>';
+}
+/* arc flight, lexicon fly-to-cart-arc */
+function fly(root, a, b, html, ms, cb) {
+  var e = h('div', 'flyer', html); root.appendChild(e);
+  if (RM || !e.animate) { e.remove(); if (cb) cb(); return; }
+  var k = []; for (var i = 0; i <= 12; i++) { var t = i / 12, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t - Math.sin(Math.PI * t) * 60; k.push({ transform: 'translate(' + x + 'px,' + y + 'px) scale(' + (1 - 0.35 * t) + ')' }); }
+  var an = e.animate(k, { duration: ms || 520, easing: 'cubic-bezier(.4,0,.2,1)' });
+  an.onfinish = function () { e.remove(); if (cb) cb(); };
+}
+function ck(label, on) { return '<label class="rem"><input type="checkbox"' + (on ? ' checked' : '') + '><span class="cb">' + svg('check') + '</span>' + label + '</label>'; }
+function seg(items, on) { return '<div class="seg3">' + items.map(function (t, i) { return '<button' + (i === (on || 0) ? ' class="on"' : '') + '>' + t + '</button>'; }).join('') + '</div>'; }
+function wireSeg(root, cb) { $$('.seg3', root).forEach(function (s) { $$('button', s).forEach(function (b, i) { b.onclick = function (e) { e.stopPropagation(); $$('button', s).forEach(function (x) { x.classList.toggle('on', x === b); }); if (cb) cb(s, i); }; }); }); }
+function toastIn(m, html, ms, cls, right) {
+  var w = $('.tbox', m.pw); if (!w) { w = h('div', 'tbox' + (right ? ' right' : '')); m.pw.appendChild(w); }
+  var t = h('div', 'tst' + (cls ? ' ' + cls : ''), html); w.appendChild(t); enter(t, 'i-up');
+  if (ms) setTimeout(function () { leave(t, 'i-up'); }, ms); return t;
+}
+function loadOK(m) { m.pg.className = 'pg'; m.pg.innerHTML = FP; enter($('.fp', m.pg), 'i-f'); }
+
+/* ---------- the mini window ---------- */
+var TABS = [['#5b8def', 'Team sync, Meet'], ['#e8573f', 'Inbox (3), Mail'], ['#7c5cff', 'Slint docs'], ['#2fb67c', 'Flare Browser, GitHub'], ['#d9a42b', 'Weather'], ['#e05bb0', 'Design notes']];
+function ib(n, c) { return '<span class="ib' + (c ? ' ' + c : '') + '">' + svg(n) + '</span>'; }
+function tabRow(c, t, front) { return '<div class="tbr' + (front ? ' on' : '') + '"><i class="fv" style="background:' + c + '"></i><span class="tt">' + t + '</span><span class="ti"></span></div>'; }
+function mini(st, o) {
+  o = o || {}; var m = h('div', 'mw' + (o.side ? ' hs' : ''));
+  var tabs = (o.tabs || TABS.slice(0, 3)).map(function (t, i) { return tabRow(t[0], t[1], i === 0); }).join('');
+  m.innerHTML = (o.side ? '<aside class="sd"' + (o.sw ? ' style="width:' + o.sw + 'px"' : '') + '><div class="sdt"><span class="dots"><i></i><i></i><i></i></span></div><div class="tbs">' + tabs + '</div><div class="sdn">' + svg('plus') + 'New tab</div><div class="sdf">' + svg('gear') + '<span>Settings</span></div></aside>' : '') +
+    '<div class="mn"><div class="tr">' + ib('back') + ib('fwd') + ib('reload', 't-rl') + '<div class="af"><span class="lk">' + svg(o.lock || 'lock') + '</span><span class="ach"></span><span class="u">' + (o.url || 'meet.example.com') + '</span>' + svg('star', 'sr') + '</div><div class="tl">' + ib('shield', 't-sh') + ib('puzzle', 't-ex') + ib('dl', 't-dl') + '</div></div><div class="bn"></div><div class="pw"><div class="pg">' + (o.page || FP) + '</div></div></div>';
+  st.appendChild(m);
+  function q(s) { return $(s, m); }
+  return { root: m, mn: q('.mn'), tr: q('.tr'), af: q('.af'), lk: q('.lk'), ach: q('.ach'), u: q('.u'), bn: q('.bn'), pw: q('.pw'), pg: q('.pg'), sd: q('.sd'), tbs: q('.tbs'), sdf: q('.sdf'), tl: q('.tl'), sh: q('.t-sh'), ex: q('.t-ex'), dl: q('.t-dl'), rl: q('.t-rl'), tabs: $$('.tbr', m) };
+}
+
+/* ---------- page frame ---------- */
+var NAV = [];
+function sec(n, title, why) {
+  var s = h('section', 'sec'); s.id = 's' + n;
+  s.innerHTML = '<h2><span>11.' + n + '</span>' + title + '</h2><p class="why">' + why + '</p>';
+  var g = h('div', 'grid'); s.appendChild(g); $('#main').appendChild(s); NAV.push([n, title]); g.n = n; return g;
+}
+function V(g, o) {
+  var c = h('div', 'v' + (o.w ? ' w2' : ''));
+  c.innerHTML = '<div class="vh"><span class="vn">11.' + g.n + o.id + '</span><span class="vt">' + o.name + '</span><span class="bdg ' + o.b + '">' + o.b + '</span>' + (o.slow ? '<span class="slow">NEEDS OK: &gt;150 ms</span>' : '') + '<span class="fxid">' + (o.fx || 'own idea') + '</span></div>' +
+    '<div class="vx"><i>Feels like:</i> ' + o.feel + (o.note ? '<span class="nt">' + o.note + '</span>' : '') + '</div><div class="st"></div><div class="ctl"></div>';
+  g.appendChild(c);
+  var st = $('.st', c), ctl = $('.ctl', c); if (o.h) st.style.setProperty('--h', o.h + 'px');
+  var api = {
+    T: [],
+    btn: function (l, f, cls) { var b = h('button', 'tb' + (cls ? ' ' + cls : ''), l); b.onclick = function (e) { try { f(e); } catch (err) { console.error(err); } }; ctl.appendChild(b); return b; },
+    sel: function (opts, f) { var s = h('select', 'tsel'); opts.forEach(function (p) { var op = h('option', null, p[1]); op.value = p[0]; s.appendChild(op); }); if (f) s.onchange = function () { try { f(s.value); } catch (err) { console.error(err); } }; ctl.appendChild(s); return s; },
+    hint: function (t) { ctl.appendChild(h('span', 'hint', t)); },
+    after: function (ms, f) { var t = setTimeout(function () { try { f(); } catch (err) { console.error(err); } }, ms); api.T.push(t); return t; },
+    every: function (ms, f) { var t = setInterval(function () { try { f(); } catch (err) { console.error(err); } }, ms); api.T.push(t); return t; },
+    clear: function () { api.T.forEach(function (t) { clearTimeout(t); clearInterval(t); }); api.T = []; }
+  };
+  try { o.build(st, api); } catch (e) { st.innerHTML = '<div class="fail">This scene failed: ' + e.message + '</div>'; console.error(e); }
+}
+
+/* =========================================================
+   11.1 permission prompts
+   ========================================================= */
+var PK = {
+  camera: { i: 'cam', t: 'Use your camera', s: 'Your camera light turns on. You can stop it from the tab.', c: 'Camera' },
+  mic: { i: 'mic', t: 'Use your microphone', s: 'Flare shows a red dot while it listens.', c: 'Microphone' },
+  location: { i: 'loc', t: 'Know your location', s: 'Only while a tab of this site is open.', c: 'Location' },
+  notif: { i: 'bell', t: 'Show notifications', s: 'Even when the tab is in the back.', c: 'Notifications' },
+  clip: { i: 'clip', t: 'See what you copy', s: 'Text and pictures on your clipboard.', c: 'Clipboard' },
+  popup: { i: 'pop', t: 'Open 2 popups', s: 'Flare stopped them. Open them anyway?', c: 'Popups' },
+  auto: { i: 'vol', t: 'Play sound by itself', s: 'A video tried to start with sound.', c: 'Sound' },
+  multi: { i: 'dl', t: 'Download 3 files at once', s: 'invoice.pdf, notes.txt and 1 more.', c: 'Downloads' }
+};
+var PKL = [['camera', 'Camera'], ['mic', 'Microphone'], ['location', 'Location'], ['notif', 'Notifications'], ['clip', 'Clipboard'], ['popup', 'Popups blocked'], ['auto', 'Autoplay with sound'], ['multi', 'Many downloads']];
+function ppBtns() { return '<div class="ppb"><button class="b2" data-a="block">Block</button><button class="b2" data-a="once">Allow once</button><button class="b1" data-a="allow">Allow</button></div>'; }
+var REM = ck('Remember for this site', 1);
+function chip(m, k, a, rem, api) {
+  var ok = a !== 'block';
+  var c = h('span', 'chip ' + (ok ? 'ok' : 'no'), svg(k.i) + '<span class="cl">' + k.c + ' ' + (a === 'once' ? 'allowed once' : ok ? 'allowed' : 'blocked') + (rem || a === 'once' ? '' : ', this time') + '</span>');
+  m.ach.innerHTML = ''; m.ach.appendChild(c); enter(c, 'i-f');
+  api.after(1800, function () { c.classList.add('sm'); });
+  c.onclick = function () { c.classList.toggle('sm'); };
+  if (!rem || a === 'once') api.after(4200, function () { leave(c); });
+}
+function permScene(st, api, sty) {
+  var m = mini(st, sty === 'D' ? { side: 1, sw: 196 } : {}), cur = null, ov = null, cls = { A: 'i-dn', B: 'i-sc', C: 'i-f', D: 'i-up' }[sty];
+  var sel = api.sel(PKL, function () { show(); });
+  api.btn('Show prompt', function () { show(); }, 'pri');
+  api.btn('Clear choice', function () { close(); m.ach.innerHTML = ''; });
+  function close() { if (cur) { leave(cur, cls); cur = null; } if (ov) { leave(ov); ov = null; m.pg.classList.remove('still'); } }
+  function show() {
+    close(); var k = PK[sel.value], e;
+    if (sty === 'C') e = h('div', 'pp pp-C', '<span class="ppi">' + svg(k.i) + '</span><span class="bt"><b>meet.example.com</b> wants to <b>' + k.t.toLowerCase() + '</b></span>' + REM + ppBtns() + '<button class="xb">' + svg('x') + '</button>');
+    else e = h('div', 'pp pp-' + sty, '<div class="pph"><span class="ppi">' + svg(k.i) + '</span><div><span class="mut"><b style="color:var(--text)">meet.example.com</b> wants to</span><div class="ppt">' + k.t + '</div></div><button class="xb">' + svg('x') + '</button></div><p class="pps">' + k.s + '</p>' + REM + ppBtns());
+    if (sty === 'A') { var r = rel(m.lk, m.root), l = Math.max(6, r.x - 14); e.style.left = l + 'px'; e.style.top = (r.y + r.h + 9) + 'px'; e.style.setProperty('--ax', (r.x + r.w / 2 - l) + 'px'); m.root.appendChild(e); }
+    else if (sty === 'B') { ov = h('div', 'dim'); m.pw.appendChild(ov); m.pg.classList.add('still'); ov.appendChild(e); enter(ov, 'i-f'); }
+    else if (sty === 'C') m.bn.appendChild(e);
+    else m.sd.appendChild(e);
+    enter(e, cls); cur = e;
+    $$('button[data-a]', e).forEach(function (b) { b.onclick = function () { var rem = $('input', e).checked; close(); chip(m, k, b.dataset.a, rem, api); }; });
+    $('.xb', e).onclick = close;
+  }
+  show();
+}
+var LBL = { camera: 'Camera', mic: 'Microphone', location: 'Location', screen: 'Screen share' };
+function indScene(st, api, sty) {
+  var m = mini(st, { side: sty === 'F' || sty === 'H' }), on = false, src = 'camera', loop = 0;
+  api.sel([['camera', 'Camera'], ['mic', 'Microphone'], ['location', 'Location'], ['screen', 'Screen share']], function (v) { src = v; if (on) start(); });
+  var b = api.btn('Stop', function () { if (on) stop(); else start(); }, 'pri');
+  function ic() { return { camera: 'cam', mic: 'mic', location: 'arrow', screen: 'tab' }[src]; }
+  function blue() { return src === 'location'; }
+  function stop() { on = false; b.textContent = 'Start'; clearInterval(loop); $$('.ind', m.root).forEach(function (e) { leave(e); }); if (m.tabs[0]) m.tabs[0].classList.remove('rec', 'blue'); }
+  function start() {
+    stop(); on = true; b.textContent = 'Stop'; var e, t = m.tabs[0];
+    if (sty === 'E') { e = h('span', 'ind indE' + (blue() ? ' blue' : ''), '<i class="rd"></i>' + svg(ic())); m.af.insertBefore(e, m.u); enter(e, 'i-f'); }
+    if (sty === 'F') { t.classList.add('rec'); t.classList.toggle('blue', blue()); e = h('span', 'ind indF' + (blue() ? ' blue' : ''), svg(ic())); $('.ti', t).appendChild(e); enter(e, 'i-f'); }
+    if (sty === 'G') {
+      e = h('span', 'ind indG' + (blue() ? ' blue' : ''), '<i class="rd"></i>' + svg(ic()) + '<span class="cl">' + LBL[src] + ' on, meet.example.com</span><button class="gst">Stop</button>');
+      m.tl.insertBefore(e, m.tl.firstChild); enter(e, 'i-f');
+      api.after(2200, function () { e.classList.add('sm'); });
+      e.onclick = function (ev) { if (ev.target.classList.contains('gst')) { stop(); return; } e.classList.toggle('sm'); };
+    }
+    if (sty === 'H') {
+      e = h('span', 'ind indH' + (blue() ? ' blue' : ''), src === 'mic' ? '<i></i><i></i><i></i>' : svg(ic())); $('.ti', t).appendChild(e); enter(e, 'i-f');
+      if (src === 'mic' && !RM) { var bars = $$('i', e); loop = setInterval(function () { bars.forEach(function (x) { x.style.height = (3 + Math.random() * 9).toFixed(1) + 'px'; }); }, 90); }
+    }
+  }
+  start();
+}
+(function () {
+  var g = sec(1, 'Permission prompts', 'A site asks for your camera. The same question in four places, then four ways to show that a site is using it right now.');
+  V(g, { id: 'A', name: 'Bubble under the address field', b: 'REAL', fx: 'popover', feel: 'Chrome and Edge: the arrow points at the lock, so you see who asks.', note: 'Its own small window like the downloads card, so it can sit over the live page.', build: function (st, api) { permScene(st, api, 'A'); } });
+  V(g, { id: 'B', name: 'Centered card over a dimmed still', b: 'STILL', fx: 'modal-dialog + backdrop', feel: 'serious and calm, nothing else moves while you decide.', note: 'The page is frozen to a picture and blurred once, as the centered bar does.', build: function (st, api) { permScene(st, api, 'B'); } });
+  V(g, { id: 'C', w: 1, name: 'Top banner that pushes the page', b: 'REAL', fx: 'own idea (a row like the find bar)', feel: 'Firefox and Safari bars: quiet, and the page stays live under it.', note: 'A layout row above the page, so no window over the WebView.', build: function (st, api) { permScene(st, api, 'C'); } });
+  V(g, { id: 'D', h: 380, name: 'Card anchored in the sidebar', b: 'REAL', fx: 'android-live-updates-chip', feel: 'Arc-like: the question lives with the tabs, never on top of the page.', note: 'Drawn by Slint in the sidebar. No extra window.', build: function (st, api) { permScene(st, api, 'D'); } });
+  V(g, { id: 'E', name: 'Red dot in the address field', b: 'REAL', slow: 1, fx: 'ping-notification-dot', feel: 'the iOS privacy dot: one ping when it starts, then quiet. Location turns blue.', note: 'The ping ring is 1 s, once (size and fade).', build: function (st, api) { indScene(st, api, 'E'); } });
+  V(g, { id: 'F', name: 'Breathing ring on the tab icon', b: 'REAL', slow: 1, fx: 'own idea', feel: 'a recording light on the very tab you would close to stop it.', note: 'A 1.6 s breathing loop while in use.', build: function (st, api) { indScene(st, api, 'F'); } });
+  V(g, { id: 'G', name: 'Toolbar pill that says what, then folds', b: 'REAL', slow: 1, note: 'The dot pings once (1 s).', fx: 'label-expanding-tab-pill', feel: 'the macOS mic pill: click it to read it again, and Stop is right there.', build: function (st, api) { indScene(st, api, 'G'); } });
+  V(g, { id: 'H', name: 'Live mic level on the tab', b: 'RUST', slow: 1, fx: 'variable-color-fill', feel: 'Discord or Teams: you see that it hears you.', note: 'Levels from the Windows audio peak meter, stepped in Rust about 11 times a second. Pick Microphone.', build: function (st, api) { indScene(st, api, 'H'); } });
+})();
+
+/* =========================================================
+   11.2 site info panel
+   ========================================================= */
+function sw(on) { return '<button class="sw' + (on ? ' on' : '') + '" role="switch"><i></i></button>'; }
+function siHTML() {
+  return '<div class="sih"><span class="sic ok">' + svg('lock') + '</span><div><b>Connection is secure</b><small>github.com, certificate valid to Mar 2027</small></div><button class="xb">' + svg('x') + '</button></div>' +
+    '<div class="sir">' + svg('cookie') + '<span>Cookies and site data</span><em class="ck">14 in use</em></div>' +
+    '<div class="sir">' + svg('shield') + '<span>Shield blocked here</span><em class="shc"><b>23</b> ads, trackers</em></div>' +
+    '<div class="sis">Permissions</div>' +
+    '<div class="sir">' + svg('cam') + '<span>Camera</span>' + sw(1) + '</div>' +
+    '<div class="sir">' + svg('loc') + '<span>Location</span>' + sw(0) + '</div>' +
+    '<div class="sir">' + svg('bell') + '<span>Notifications</span>' + sw(0) + '</div>' +
+    '<button class="clr">' + svg('trash') + '<span>Clear site data</span></button>';
+}
+function siteScene(st, api, sty) {
+  var m = mini(st, { side: sty === 'D', url: 'github.com/flare/browser' }), p = null, a0 = null;
+  m.lk.classList.add('click'); m.lk.onclick = function (e) { e.stopPropagation(); tog(); };
+  api.btn('Open site info', tog, 'pri'); api.hint('or click the lock');
+  m.pw.addEventListener('click', function () { if (p) close(); });
+  function tog() { if (p) close(); else open(); }
+  function box(e, r) { e.style.left = r.x + 'px'; e.style.top = r.y + 'px'; e.style.width = r.w + 'px'; e.style.height = r.h + 'px'; }
+  function wire(q) {
+    q.addEventListener('click', function (e) { e.stopPropagation(); });
+    $$('.sw', q).forEach(function (s) { s.onclick = function () { s.classList.toggle('on'); }; });
+    var c = $('.clr', q); c.onclick = function () { busy(c, 'Clearing', 700, 'Cleared 2.1 MB', function () { $('.ck', q).textContent = '0 in use'; }, true); };
+    $('.xb', q).onclick = close;
+  }
+  function open() {
+    var r = rel(m.lk, m.root), a = rel(m.af, m.root);
+    p = h('div', 'si si-' + sty, (sty === 'C' ? '<div class="sia">' + svg('lock') + '<span>github.com/flare/browser</span></div>' : '') + '<div class="sib">' + siHTML() + '</div>');
+    m.root.appendChild(p); wire(p); var sib = $('.sib', p), q = p;
+    if (sty === 'A') { p.style.left = Math.max(6, r.x - 12) + 'px'; p.style.top = (r.y + r.h + 8) + 'px'; enter(p, 'i-dn'); countUp($('.shc b', p), 23, ''); }
+    else if (sty === 'B') {
+      var H = sib.offsetHeight, fl = Math.max(6, r.x - 12), ft = r.y + r.h + 8; a0 = r;
+      box(p, r); p.classList.add('mo'); void p.offsetWidth;
+      requestAnimationFrame(function () { requestAnimationFrame(function () { if (p !== q) return; box(q, { x: fl, y: ft, w: 302, h: H + 2 }); q.classList.remove('mo'); }); });
+    } else if (sty === 'C') {
+      a0 = a; p.style.left = a.x + 'px'; p.style.top = a.y + 'px'; p.style.width = Math.max(a.w, 300) + 'px'; p.style.height = a.h + 'px';
+      var H2 = sib.offsetHeight; void p.offsetWidth;
+      requestAnimationFrame(function () { requestAnimationFrame(function () { if (p === q) q.style.height = (a.h + H2 + 2) + 'px'; }); });
+    } else enter(p, 'i-l');
+  }
+  function close() {
+    var q = p; p = null; if (!q) return;
+    if (sty === 'B') { box(q, a0); q.classList.add('mo'); setTimeout(function () { q.remove(); }, 170); }
+    else if (sty === 'C') { q.style.height = a0.h + 'px'; setTimeout(function () { q.remove(); }, 170); }
+    else leave(q, sty === 'A' ? 'i-dn' : 'i-l');
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && p) close(); });
+  api.after(300, open);
+}
+(function () {
+  var g = sec(2, 'Site info panel', 'Click the lock: connection, cookies, shield count, permissions, clear data. Four ways for the panel to come out of the lock.');
+  V(g, { id: 'A', name: 'Drop under the lock', b: 'REAL', slow: 1, fx: 'popover + count-up-number', feel: 'Edge and Chrome, but the shield count rolls up as it opens.', note: 'Own window. Drop is 150 ms; the count-up is 450 ms.', h: 360, build: function (st, api) { siteScene(st, api, 'A'); } });
+  V(g, { id: 'B', name: 'The lock grows into the card', b: 'RUST', fx: 'pill-to-menu-morph', feel: 'one object: the lock box stretches to a card, the rows fade in after.', note: 'Own window resized every frame for 150 ms, stepped in Rust.', h: 360, build: function (st, api) { siteScene(st, api, 'B'); } });
+  V(g, { id: 'C', name: 'The address field unfolds down', b: 'REAL', fx: 'android-container-transform', feel: 'Arc: the field itself becomes the panel, so you never lose your place.', note: 'One Slint animate on height of the field window.', h: 360, build: function (st, api) { siteScene(st, api, 'C'); } });
+  V(g, { id: 'D', name: 'Side sheet over the sidebar', b: 'REAL', fx: 'drawer', feel: 'Safari on iPad: a tall sheet slides in from the tab side.', note: 'It covers the sidebar and a strip of page, so that strip needs the same own-window trick.', h: 360, build: function (st, api) { siteScene(st, api, 'D'); } });
+})();
+
+/* =========================================================
+   11.3 error pages
+   ========================================================= */
+function errScene(st, api, o) {
+  var m = mini(st, { url: o.url, lock: o.lock, side: o.side });
+  function draw() {
+    api.clear(); m.root.classList.remove('x-red', 'x-frame'); m.u.textContent = o.url; m.lk.innerHTML = svg(o.lock || 'lock');
+    m.pg.className = 'pg epw' + (o.pc ? ' ' + o.pc : ''); m.pg.innerHTML = o.html;
+    if (o.init) o.init(m, api);
+  }
+  draw(); api.btn('Replay', draw, 'pri'); if (o.extra) o.extra(m, api, draw);
+}
+function wireFold(root) { $$('.adv', root).forEach(function (a) { var f = a.nextElementSibling; a.onclick = function () { a.classList.toggle('op'); f.classList.toggle('op'); }; }); }
+var ERR = {
+  offA: {
+    url: 'news.example.com', html: '<div class="ep"><svg class="plug" viewBox="0 0 140 50"><g class="plL"><path d="M0 25h34"/><rect x="34" y="15" width="22" height="20" rx="4"/><path d="M56 20h8M56 30h8"/></g><g class="spk"><path d="M70 14l3 5M71 25h5M70 36l3-5"/></g><rect x="84" y="13" width="22" height="24" rx="4"/><path d="M106 25h34M91 21v.5M91 29v.5"/></svg><h3>You are offline</h3><p>Flare loads this page by itself when the network is back.</p><div class="ea"><button class="b1 rt">Try again</button><button class="b2">Network settings</button></div><p class="em em2">ERR_INTERNET_DISCONNECTED</p></div>',
+    init: function (m, api) { var b = $('.rt', m.pg), msg = $('.em2', m.pg); b.onclick = function () { if (b.dataset.s) return; b.dataset.s = '1'; b.innerHTML = SPIN + 'Trying'; api.after(900, function () { b.innerHTML = 'Try again'; delete b.dataset.s; shake($('.ep', m.pg)); msg.textContent = 'Still offline. Wi-Fi is off.'; }); }; },
+    extra: function (m, api) { api.btn('Wi-Fi comes back', function () { loadOK(m); }); }
+  },
+  offB: {
+    url: 'news.example.com', html: '<div class="ep"><svg class="wf" viewBox="0 0 24 24"><path class="a3" d="M2 9a15 15 0 0 1 20 0"/><path class="a2" d="M5.5 12.5a10 10 0 0 1 13 0"/><path class="a1" d="M9 16a5 5 0 0 1 6 0"/><path d="M12 19.5v.5"/></svg><h3>No internet</h3><p>Check the cable or the Wi-Fi. Flare keeps trying for you.</p><div class="ar"><svg viewBox="0 0 36 36"><circle class="r0" cx="18" cy="18" r="15"/><circle class="r1" cx="18" cy="18" r="15" pathLength="100"/></svg><span class="arn">5</span></div><p class="arl">Trying again in 5 s</p><div class="ea"><button class="b2 now">Try now</button></div></div>',
+    init: function (m, api) {
+      var n = 5, r = $('.r1', m.pg), num = $('.arn', m.pg), lab = $('.arl', m.pg), busyNow = false;
+      function show() { num.textContent = n; lab.textContent = 'Trying again in ' + n + ' s'; r.style.strokeDashoffset = (100 - n * 20); }
+      function trying() { busyNow = true; num.innerHTML = SPIN; lab.textContent = 'Trying'; api.after(800, function () { busyNow = false; n = 5; r.style.transition = 'none'; show(); void r.offsetWidth; r.style.transition = ''; }); }
+      api.every(1000, function () { if (busyNow) return; n--; if (n <= 0) trying(); else show(); });
+      $('.now', m.pg).onclick = function () { if (!busyNow) trying(); };
+    }
+  },
+  offC: {
+    url: 'news.example.com', html: '<div class="ep left"><h3>Not connected</h3><p>Flare checked these for you:</p><ul class="chk"></ul><div class="ea"><button class="b1">Run the Windows network check</button><button class="b2">Open the saved copy (2 h old)</button></div></div>',
+    init: function (m, api) {
+      var ul = $('.chk', m.pg);
+      [['ok', 'ok', 'Wi-Fi adapter', 'on'], ['ok', 'ok', 'Router 192.168.1.1', 'answers'], ['err', 'err', 'Internet', 'no answer'], ['info', 'sk', 'DNS', 'skipped']].forEach(function (r, i) {
+        api.after(150 + i * 140, function () { var li = h('li', null, '<span style="display:none"></span>' + svg(r[0], r[1]) + '<b style="font-weight:500">' + r[2] + '</b><span></span><em>' + r[3] + '</em>'); ul.appendChild(li); enter(li, 'i-up'); });
+      });
+    }
+  },
+  nfA: {
+    url: 'github.com/flare/browser/relases', html: '<div class="ep"><div class="big4"><span>4</span><span>0</span><span>4</span></div><h3>This page is not on github.com</h3><p>The link may be old, or the page moved.</p><div class="srch">' + svg('search') + '<input value="flare browser releases"></div><div class="sug"><a>' + svg('fwd') + 'github.com/flare/browser/<b>releases</b></a><a>' + svg('fwd') + 'github.com/flare/browser</a></div></div>'
+  },
+  nfB: {
+    url: 'githbu.com', html: '<div class="ep"><span class="sic2">' + svg('globe') + '</span><h3>Could not find <span class="ty">gith<span class="lb">b</span><span class="lu">u</span>.com</span></h3><p>That site does not exist. A small typo?</p><div class="ea"><button class="b1 go hid">Go to github.com ' + svg('fwd') + '</button><button class="b2">Search the web for githbu</button></div><p class="em">DNS_PROBE_FINISHED_NXDOMAIN</p></div>',
+    init: function (m, api) {
+      api.after(700, function () {
+        var lb = $('.lb', m.pg), lu = $('.lu', m.pg); if (!lb) return;
+        lb.style.transform = 'translateX(' + lu.offsetWidth + 'px)'; lu.style.transform = 'translateX(-' + lb.offsetWidth + 'px)';
+        api.after(180, function () { var ty = $('.ty', m.pg); ty.textContent = 'github.com'; ty.classList.add('fixed'); var g = $('.go', m.pg); g.classList.remove('hid'); enter(g, 'i-up'); g.onclick = function () { m.u.textContent = 'github.com'; loadOK(m); }; });
+      });
+    }
+  },
+  nfC: {
+    url: 'docs.example.com/guide/tabs-old', html: '<div class="ep"><svg class="lost" viewBox="0 0 64 48"><rect x="6" y="10" width="52" height="32" rx="5"/><path d="M6 18h52"/><path class="q" d="M28 26a4 4 0 1 1 5 3.9V32M33 36.5v.4"/></svg><h3>Page not found</h3><p>But you were close. From your history:</p><div class="hist">' +
+      [['#5b8def', 'Tabs and groups', 'docs.example.com/guide/tabs', '2 h ago'], ['#5b8def', 'Pinned tabs', 'docs.example.com/guide/pinned', 'yesterday'], ['#7c5cff', 'Sidebar keys', 'docs.example.com/keys', 'Mon']].map(function (r) { return '<a><i class="fv" style="background:' + r[0] + '"></i><span>' + r[1] + '<small>' + r[2] + '</small></span><em>' + r[3] + '</em></a>'; }).join('') + '</div></div>'
+  },
+  ceA: {
+    url: 'bank-example.com', pc: 'cert1', html: '<div class="ep"><span class="bigic">' + svg('shieldx') + '</span><h3>Your connection is not private</h3><p>Someone may be trying to steal your passwords or cards on <b>bank-example.com</b>.</p><div class="ea"><button class="b1 red safe">Back to safety</button></div><button class="adv">Advanced ' + svg('chev') + '</button><div class="fold"><div><p>The certificate ran out <b>3 days ago</b> (11 Dec 2026). The site may be broken, or someone is in the middle.</p><p class="em">NET::ERR_CERT_DATE_INVALID</p><a class="unsafe">Go on to bank-example.com (unsafe)</a></div></div></div>',
+    init: function (m) { m.root.classList.add('x-red'); m.lk.innerHTML = svg('unlock'); m.u.innerHTML = '<span class="ns">Not secure</span><s>https</s>://bank-example.com'; wireFold(m.pg); $('.unsafe', m.pg).onclick = function () { loadOK(m); }; }
+  },
+  ceB: {
+    url: 'bank-example.com', html: '<div class="ep"><div class="pass"><div class="phd">' + svg('lock') + 'Certificate of bank-example.com</div><dl><dt>Issued to</dt><dd>bank-example.com</dd><dt>Issued by</dt><dd>R11, a public authority</dd><dt>Valid until</dt><dd class="bad">11 Dec 2026</dd></dl><div class="pst">EXPIRED</div></div><h3>The ID of this site ran out</h3><p>Like a passport, it has a date. This one ended 3 days ago, so Flare cannot tell who you talk to.</p><div class="ea"><button class="b1">Go back</button></div><button class="adv">Advanced ' + svg('chev') + '</button><div class="fold"><div><p class="em">NET::ERR_CERT_DATE_INVALID</p><a class="unsafe">Go on anyway (unsafe)</a></div></div></div>',
+    init: function (m) { m.root.classList.add('x-red'); m.lk.innerHTML = svg('unlock'); wireFold(m.pg); $('.unsafe', m.pg).onclick = function () { loadOK(m); }; }
+  },
+  ceC: {
+    url: 'bank-example.com', html: '<div class="ep"><h3>Stop. This is not the real bank-example.com</h3><p>Its certificate belongs to <b>evil-proxy.example</b>. Flare stopped before sending anything.</p><div class="ea"><button class="b1">Leave this site</button></div><button class="adv">Advanced ' + svg('chev') + '</button><div class="fold"><div><p class="em">NET::ERR_CERT_COMMON_NAME_INVALID</p><div class="ea">' + HB('Hold to go on anyway', 'Going on', 'warn') + '</div></div></div></div>',
+    init: function (m, api) { m.root.classList.add('x-red', 'x-frame'); m.lk.innerHTML = svg('unlock'); wireFold(m.pg); hold($('.hb', m.pg), 1000, function () { api.after(400, function () { loadOK(m); }); }); }
+  },
+  crash: {
+    url: 'maps.example.com', side: 1, html: '<div class="ep"><svg class="crash" viewBox="0 0 48 48"><path d="M12 6h17l9 9v27H12z"/><path d="M29 6v9h9"/><path class="ck" d="M22 19l4 5-5 4 5 5"/></svg><h3>This tab stopped working</h3><p>It used 2.1 GB of memory. Your other tabs are fine.</p><div class="ea"><button class="b1 rl">' + svg('reload') + 'Reload</button></div>' + ck('Send a crash report', 0) + '</div>',
+    init: function (m) { var t = m.tabs[0]; t.classList.add('dead'); var b = $('.rl', m.pg); b.onclick = function () { busy(b, 'Loading', 800, 'Back', function () { t.classList.remove('dead'); loadOK(m); }, true); }; }
+  },
+  shield: {
+    url: 'tracker.example.net/r?id=8812', html: '<div class="ep"><span class="bigic sh">' + svg('shield') + '</span><h3>Flare blocked this page</h3><p><b>tracker.example.net</b> is on a list of sites that follow you across the web.</p><div class="ea"><button class="b2">Go back</button><button class="b1 al">Allow once</button></div><button class="adv">Why ' + svg('chev') + '</button><div class="fold"><div><p class="em">Rule ||tracker.example.net^ in EasyPrivacy</p><p>Turn the shield off for one site from its button in the toolbar.</p></div></div></div>',
+    init: function (m) { wireFold(m.pg); $('.al', m.pg).onclick = function () { loadOK(m); }; if (!$('.nb', m.sh)) m.sh.appendChild(h('span', 'nb', '1')); }
+  },
+  reset: {
+    url: 'shop.example.com/cart', html: '<div class="ep"><svg class="crash" viewBox="0 0 64 32"><circle cx="8" cy="16" r="5"/><circle cx="56" cy="16" r="5"/><path d="M13 16h14M37 16h14"/><path class="ck" d="M28 10l3 6-3 6M36 10l-3 6 3 6"/></svg><h3>The connection was cut</h3><p>shop.example.com hung up halfway. Your cart is still on the site.</p><div class="ea"><button class="b1 rt">' + svg('reload') + 'Try again</button><button class="b2">Check the proxy and firewall</button></div><p class="em">ERR_CONNECTION_RESET, tried 2 times</p></div>',
+    init: function (m) { var b = $('.rt', m.pg); b.onclick = function () { busy(b, 'Trying', 800, 'Connected', function () { loadOK(m); }, true); }; }
+  },
+  slow: {
+    url: 'slow.example.com', html: '<div class="beam"></div><div class="ep"><h3>slow.example.com is slow to answer</h3><p>Still waiting, <b class="secs">0</b> s. You can leave, Flare keeps the tab.</p><div class="ea"><button class="b2 stp">Stop</button><button class="b1 kw">Keep waiting</button></div></div>',
+    init: function (m, api) {
+      var s = 0, el = $('.secs', m.pg); m.rl.innerHTML = svg('x');
+      api.every(1000, function () { s++; el.textContent = s; });
+      $('.stp', m.pg).onclick = function () { api.clear(); var bm = $('.beam', m.pg); if (bm) bm.remove(); m.rl.innerHTML = svg('reload'); $('.ep p', m.pg).innerHTML = 'Stopped after <b>' + s + '</b> s. Press Reload to try again.'; };
+      $('.kw', m.pg).onclick = function () { api.after(600, function () { m.rl.innerHTML = svg('reload'); loadOK(m); }); };
+    }
+  }
+};
+(function () {
+  var g = sec(3, 'Error pages', 'When nothing works. Calm words, one clear next step, and a little life so it never looks frozen. Three designs each for offline, not found and certificate.');
+  function E(id, k, o) { o.id = id; o.h = o.h || 320; o.build = function (st, api) { errScene(st, api, ERR[k]); }; V(g, o); }
+  E('A', 'offA', { name: 'Offline: the unplugged cable', b: 'REAL', slow: 1, fx: 'error-shake', feel: 'friendly; the plug twitches now and then, Try again shakes if it is still down.', note: 'Plug loop 2.6 s; shake 400 ms (lexicon values).' });
+  E('B', 'offB', { name: 'Offline: it retries by itself', b: 'RUST', slow: 1, fx: 'circular-progress-ring', feel: 'patient; Wi-Fi arcs breathe and a ring counts down to the next try.', note: 'The ring arc is a Path redrawn in Rust; arcs loop 1.8 s.' });
+  E('C', 'offC', { name: 'Offline: what Flare already checked', b: 'REAL', slow: 1, note: 'Each line 150 ms, 140 ms apart: about 700 ms in all.', fx: 'scroll-reveal (stagger)', feel: 'a calm checklist like Windows troubleshooting, without the wait.' });
+  E('D', 'nfA', { name: 'Not found: big outline 404 and a search', b: 'REAL', slow: 1, note: 'Each digit 150 ms, 60 ms apart: 270 ms in all.', fx: 'own idea', feel: 'editorial; the digits drop in and the right link is one click away.' });
+  E('E', 'nfB', { name: 'Not found: it fixes your typo', b: 'REAL', fx: 'directional-number-swap (adapted)', feel: 'clever; the two letters swap places and the right site lights up.', note: 'Two Text items moving on x, 150 ms.' });
+  E('F', 'nfC', { name: 'Not found: from your history', b: 'REAL', slow: 1, fx: 'empty-state', feel: 'helpful; a little lost tab floats, your real pages sit below.', note: 'The bob loop is 2.6 s.' });
+  E('G', 'ceA', { name: 'Certificate: stern red', b: 'REAL', fx: 'accordion', feel: 'the Chrome red page: you cannot miss it; the way on is folded away.', note: 'Red page and red field. The fold is one height animate.' });
+  E('H', 'ceB', { name: 'Certificate: an expired passport', b: 'RUST', slow: 1, fx: 'own idea', feel: 'explains it in a picture: the ID card with a red stamp.', note: 'The stamp lands in 220 ms; its scale is faked with size, stepped in Rust.' });
+  E('I', 'ceC', { name: 'Certificate: red frame, hold to go on', b: 'REAL', slow: 1, fx: 'hold-to-confirm-button', feel: 'the whole window turns guarded; going on takes a full second of holding.', note: 'Open Advanced, then hold. Hold time 1 s.' });
+  E('J', 'crash', { name: 'Crashed tab', b: 'REAL', fx: 'stateful-button', feel: 'no blame: says why, says the rest is fine, one Reload.', note: 'The tab in the sidebar shows a dashed icon until reloaded.' });
+  E('K', 'shield', { name: 'Blocked by the shield', b: 'REAL', fx: 'own idea', feel: 'proud but fair: what, why, and Allow once.' });
+  E('L', 'reset', { name: 'Connection reset', b: 'REAL', fx: 'stateful-button', feel: 'plain and fair: a cut cable between two dots, it was not you.', note: 'Static drawing; Try again is the busy button.' });
+  E('M', 'slow', { name: 'A very slow site', b: 'RUST', slow: 1, fx: 'border-beam', feel: 'alive while you wait: a beam runs round the page, seconds count.', note: 'The beam is a moving gradient, pixels in Rust; loop 2.4 s.' });
+})();
+
+/* =========================================================
+   11.4 confirm dialogs
+   ========================================================= */
+function dimOpen(m, still) { var ov = h('div', 'dim'); m.pw.appendChild(ov); if (still) m.pg.classList.add('still'); enter(ov, 'i-f'); return ov; }
+function dimClose(m, ov) { leave(ov); m.pg.classList.remove('still'); }
+(function () {
+  var g = sec(4, 'Confirm dialogs', 'Five shapes for a serious question, each asking a different real one: close many tabs, clear data, remove an extension, leave a page, replace a file.');
+  V(g, { id: 'A', name: 'Close 34 tabs: hold to confirm', b: 'REAL', slow: 1, fx: 'hold-to-confirm-button', feel: 'no second dialog: the red fill explains itself; let go early to cancel.', note: 'Hold 1 s, drains back when let go. The dim needs a see-through window over the page.', h: 320,
+    build: function (st, api) {
+      var m = mini(st, { side: 1 }), ov = null;
+      api.btn('Close the window (Alt+F4)', show, 'pri');
+      function hide() { if (ov) { dimClose(m, ov); ov = null; } }
+      function show() {
+        if (ov) return; m.root.classList.remove('gone'); ov = dimOpen(m);
+        var c = h('div', 'dc', '<span class="ppi">' + svg('tab') + '</span><b class="dt">Close 34 tabs?</b><p>You can bring them back with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>.</p>' + HB('Hold to close all', 'Closing') + '<button class="b2 cn">Cancel</button>');
+        ov.appendChild(c); enter(c, 'i-sc'); $('.cn', c).onclick = hide;
+        hold($('.hb', c), 1000, function () { api.after(350, function () { hide(); m.root.classList.add('gone'); api.after(1200, function () { m.root.classList.remove('gone'); }); }); });
+      }
+      show();
+    } });
+  V(g, { id: 'B', name: 'Clear data: glass over a still', b: 'STILL', fx: 'glassmorphism + modal-dialog', feel: 'premium and quiet; click outside and the card nudges instead of closing.', note: 'Blur is of a frozen picture. The nudge (scale 1.035, 300 ms) would be RUST and NEEDS OK.', h: 340,
+    build: function (st, api) {
+      var m = mini(st, { url: 'flare://settings/privacy' }), ov = null;
+      api.btn('Clear browsing data (Ctrl+Shift+Del)', show, 'pri');
+      function hide() { if (ov) { dimClose(m, ov); ov = null; } }
+      function show() {
+        if (ov) return; ov = dimOpen(m, true);
+        var c = h('div', 'dc glass', '<b class="dt">Clear browsing data</b>' + seg(['Last hour', 'Today', 'All time']) + '<div class="ckr">' + ck('History, 312 pages', 1) + ck('Cookies, signs you out of 14 sites', 1) + ck('Saved pictures and files, 840 MB', 0) + '</div><div class="ppb"><button class="b2 cn">Cancel</button><button class="b3 go">Clear</button></div>');
+        ov.appendChild(c); enter(c, 'i-sc'); wireSeg(c);
+        c.addEventListener('click', function (e) { e.stopPropagation(); });
+        ov.addEventListener('click', function () { if (!RM && c.animate) c.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.035)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'cubic-bezier(.3,0,.3,1)' }); });
+        $('.cn', c).onclick = hide; var go = $('.go', c); go.onclick = function () { busy(go, 'Clearing', 800, 'Cleared', function () { api.after(700, hide); }, true); };
+      }
+      show();
+    } });
+  V(g, { id: 'C', name: 'Remove extension: sheet from the top', b: 'REAL', fx: 'drawer (top edge)', feel: 'a macOS sheet: it slides out from under the toolbar it belongs to.', note: 'Own window that grows down from the top row.', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { url: 'flare://extensions' }), w = null;
+      m.ex.classList.add('dot');
+      api.btn('Remove Bitwarden', show, 'pri');
+      function hide() { if (w) { var s = $('.sheet', w), q = w; w = null; s.classList.add('i-t'); setTimeout(function () { q.remove(); }, 170); } }
+      function show() {
+        if (w) return; w = h('div', 'shw'); var s = h('div', 'sheet', '<div class="pph"><span class="xic">' + BW + '</span><div><b class="dt">Remove Bitwarden?</b><p>Its settings in Flare go away. Your vault stays in your Bitwarden account.</p></div></div><div style="margin-top:10px">' + ck('Also report it as harmful', 0) + '</div><div class="ppb"><button class="b2 cn">Cancel</button><button class="b3 go">Remove</button></div>');
+        w.appendChild(s); m.pw.appendChild(w); s.classList.add('an'); enter(s, 'i-t');
+        $('.cn', s).onclick = hide; $('.go', s).onclick = function () { hide(); m.ex.classList.remove('dot'); bump(m.ex); var ut = toastIn(m, svg('ok') + '<span>Bitwarden removed</span><button class="lnk">Undo</button>', 3000, 'tk-ok'); $('.lnk', ut).onclick = function () { m.ex.classList.add('dot'); bump(m.ex); leave(ut, 'i-up'); }; };
+      }
+      show();
+    } });
+  V(g, { id: 'D', name: 'Leave site: bottom sheet you can flick away', b: 'REAL', fx: 'drawer (bottom) + rubber-band-overscroll', feel: 'iOS: drag the handle down to stay; it rubber-bands if you pull up.', note: 'Own window over the page. Following the pointer is plain pointer moves.', h: 320,
+    build: function (st, api) {
+      var m = mini(st, { url: 'docs.example.com/edit/plan' }), w = null;
+      m.pg.innerHTML = '<div class="fp"><div class="fl" style="width:40%;height:14px"></div><div class="fl" style="width:90%"></div><div class="fl" style="width:84%"></div><div class="fl" style="width:30%;background:var(--accs)"></div></div>';
+      api.btn('Close the tab with unsaved text', show, 'pri');
+      function hide(stay) { if (!w) return; var s = $('.bs', w), q = w; w = null; s.style.transition = 'transform .15s var(--e)'; s.style.transform = 'translateY(105%)'; setTimeout(function () { q.remove(); }, 170); if (!stay) api.after(160, function () { loadOK(m); }); }
+      function show() {
+        if (w) return; w = h('div', 'bsw'); var s = h('div', 'bs', '<div class="grab"></div><b class="dt">Leave this page?</b><p>Changes you made may not be saved.</p><div class="ppb"><button class="b2 stay">Stay</button><button class="b3 lv">Leave</button></div>');
+        w.appendChild(s); m.pw.appendChild(w); s.classList.add('an'); enter(s, 'i-b');
+        api.after(200, function () { s.classList.remove('an'); });
+        $('.stay', s).onclick = function () { hide(true); }; $('.lv', s).onclick = function () { hide(false); };
+        var y0 = 0, dy = 0, on = false;
+        s.addEventListener('pointerdown', function (e) { if (e.target.closest('button')) return; on = true; y0 = e.clientY; dy = 0; s.setPointerCapture(e.pointerId); s.style.transition = 'none'; });
+        s.addEventListener('pointermove', function (e) { if (!on) return; dy = e.clientY - y0; var y = dy > 0 ? dy : -8 * Math.log(1 - dy / 30); s.style.transform = 'translateY(' + y + 'px)'; });
+        function up() { if (!on) return; on = false; if (dy > 60) hide(true); else { s.style.transition = 'transform .15s var(--e)'; s.style.transform = 'translateY(0)'; } }
+        s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
+      }
+      show();
+    } });
+  V(g, { id: 'E', name: 'Replace a download: corner card', b: 'REAL', slow: 1, fx: 'popover + animated-checkmark', feel: 'small and local: it hangs from the downloads button, two big clear choices.', note: 'Own window like the downloads card. The tick draws in 300 ms.', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { url: 'reports.example.com/q4' }), c = null;
+      api.btn('Download report.pdf again', show, 'pri');
+      function hide() { if (c) { leave(c, 'i-dn'); c = null; } }
+      function show() {
+        hide(); var r = rel(m.dl, m.root);
+        c = h('div', 'pp cc', '<div class="pph"><span class="ppi">' + svg('dl') + '</span><div><b>report.pdf</b> is already in Downloads<div class="mut">What should Flare do?</div></div><button class="xb">' + svg('x') + '</button></div><div class="ccl"><button class="ccb rep">' + svg('reload') + '<span><b>Replace it</b><small>The old file goes to the Recycle Bin</small></span></button><button class="ccb kb">' + svg('copy') + '<span><b>Keep both</b><small>Saves as report (1).pdf</small></span></button></div>');
+        c.style.left = (r.x + r.w - 290) + 'px'; c.style.top = (r.y + r.h + 8) + 'px'; m.root.appendChild(c); enter(c, 'i-dn');
+        var me = c; $('.xb', c).onclick = hide;
+        function done(t) { $('.ccl', me).outerHTML = '<div class="okline">' + svg('check') + t + '</div>'; bump(m.dl); api.after(1400, function () { if (c === me) hide(); }); }
+        $('.rep', c).onclick = function () { done('Replaced report.pdf'); }; $('.kb', c).onclick = function () { done('Saved as report (1).pdf'); };
+      }
+      show();
+    } });
+})();
+
+/* =========================================================
+   11.5 extension install
+   ========================================================= */
+var XR = [['eye', 'Read and change everything on all websites', 'Needed to fill your passwords. It could also see what you type.', 'hi'], ['clip', 'Change what you copy and paste', 'So it can copy a password for you.', 'md'], ['tab', 'See your open tabs', 'To match a login to the open site.', 'md'], ['bell', 'Show notifications', 'For example: vault locked.', 'lo']];
+function stb() { return '<button class="stb" data-s="idle"><span class="l0">Add extension</span><span class="l1">' + SPIN + '</span><span class="l2">' + svg('check') + '</span></button>'; }
+(function () {
+  var g = sec(5, 'Extension install dialog', 'What it can do, in plain words with risk colours, and an Add button that shows its own progress.');
+  V(g, { id: 'A', name: 'Plain words + Add that turns into a check', b: 'RUST', slow: 1, fx: 'stateful-button', feel: 'honest and tidy; the button shrinks to a ring, then a green check.', note: 'Width and colour are REAL (150 ms here; the lexicon uses 550 ms). The turning ring is a Path stepped in Rust, a loop.', h: 420,
+    build: function (st, api) {
+      var m = mini(st, { url: 'chromewebstore.google.com/detail/bitwarden' }), ov = null;
+      api.btn('Add to Flare', show, 'pri');
+      function show() {
+        if (ov) dimClose(m, ov); ov = dimOpen(m); var me = ov;
+        var rows = XR.map(function (r) { return '<div class="xr ' + r[3] + '"><span class="xri">' + svg(r[0]) + '</span><div><b>' + r[1] + '</b><small>' + r[2] + '</small></div></div>'; }).join('');
+        var c = h('div', 'pp xd', '<div class="pph"><span class="xic">' + BW + '</span><div><b class="dt">Add Bitwarden?</b><span class="mut">bitwarden.com, 10M users, 4.8 stars</span></div></div><div class="xl">It will be able to</div>' + rows + '<div class="ppb"><button class="b2 cn">Cancel</button>' + stb() + '</div>');
+        ov.appendChild(c); enter(c, 'i-sc');
+        $('.cn', c).onclick = function () { dimClose(m, me); ov = null; };
+        var b = $('.stb', c); b.onclick = function () { if (b.dataset.s !== 'idle') return; b.dataset.s = 'busy'; api.after(1400, function () { b.dataset.s = 'done'; api.after(900, function () { dimClose(m, me); if (ov === me) ov = null; m.ex.classList.add('dot'); bump(m.ex); }); }); };
+      }
+      show();
+    } });
+  V(g, { id: 'B', name: 'Risk ladder with a meter', b: 'REAL', fx: 'accordion + segmented meter', feel: 'Android 12 privacy: red, amber, green groups; tap a line to read why.', h: 420,
+    build: function (st, api) {
+      var m = mini(st, { url: 'chromewebstore.google.com/detail/dark-reader' }), ov = null;
+      api.btn('Add to Flare', show, 'pri');
+      function gi(t, s) { return '<div class="rgi">' + t + '<div class="fold"><div><small>' + s + '</small></div></div></div>'; }
+      function show() {
+        if (ov) dimClose(m, ov); ov = dimOpen(m); var me = ov;
+        var c = h('div', 'pp xd', '<div class="pph"><span class="xic" style="background:#222;color:#fff;font:700 12px var(--mono)">DR</span><div><b class="dt">Add Dark Reader?</b><span class="mut">darkreader.org, 5M users</span></div></div><div class="meter"><span>Access</span><i class="on"></i><i class="on"></i><i></i><b>Medium</b></div>' +
+          '<div class="rg r"><h5>CAN SEE AND CHANGE</h5>' + gi('Every website you open', 'To repaint pages dark it reads their colours. It could read the text too.') + '</div>' +
+          '<div class="rg a"><h5>CAN STORE</h5>' + gi('Its own settings', 'Kept in Flare only, never sent anywhere by Flare.') + '</div>' +
+          '<div class="rg g"><h5>CANNOT</h5>' + gi('See passwords, history or downloads', 'Flare keeps those out of reach of this extension.') + '</div>' +
+          '<div class="ppb"><button class="b2 cn">Cancel</button><button class="b1 ad">Add extension</button></div>');
+        ov.appendChild(c); enter(c, 'i-sc');
+        $$('.rgi', c).forEach(function (r) { r.onclick = function () { r.classList.toggle('op'); $('.fold', r).classList.toggle('op'); }; });
+        $('.cn', c).onclick = function () { dimClose(m, me); ov = null; };
+        var b = $('.ad', c); b.onclick = function () { busy(b, 'Adding', 1000, 'Added', function () { api.after(700, function () { dimClose(m, me); if (ov === me) ov = null; m.ex.classList.add('dot'); }); }, true); };
+      }
+      show();
+    } });
+  V(g, { id: 'C', name: 'After install: it flies to the puzzle', b: 'RUST', slow: 1, fx: 'fly-to-cart-arc + symbol-wiggle', feel: 'shows where it went; the puzzle wiggles and offers to pin it.', note: 'The flight is 520 ms in its own window, stepped in Rust.', h: 320,
+    build: function (st, api) {
+      var m = mini(st, { url: 'chromewebstore.google.com/detail/bitwarden' }), tip = null;
+      function page() {
+        $$('.pinned', m.tl).forEach(function (e) { e.remove(); }); if (tip) { tip.remove(); tip = null; }
+        m.pg.className = 'pg epw'; m.pg.innerHTML = '<div class="ep"><span class="xic big">' + BW + '</span><h3>Bitwarden Password Manager</h3><p>bitwarden.com</p><div class="ea"><button class="b1 inst">Add to Flare</button></div></div>';
+        $('.inst', m.pg).onclick = go;
+      }
+      function go() {
+        var a = rel($('.xic', m.pg), m.root), b = rel(m.ex, m.root);
+        fly(m.root, { x: a.x + 10, y: a.y + 10 }, { x: b.x + 2, y: b.y + 2 }, '<span class="xic" style="width:30px;height:30px">' + BW + '</span>', 520, function () {
+          m.ex.classList.remove('wig'); void m.ex.offsetWidth; m.ex.classList.add('wig');
+          tip = h('div', 'tip', 'Bitwarden is in here. Pin it to the bar?<br><button class="b1 pin">Pin it</button>');
+          tip.style.left = (b.x + b.w - 196) + 'px'; tip.style.top = (b.y + b.h + 8) + 'px'; m.root.appendChild(tip); enter(tip, 'i-dn');
+          $('.pin', tip).onclick = function () { leave(tip, 'i-dn'); tip = null; var p = h('span', 'ib pinned', BW); m.tl.insertBefore(p, m.ex); enter(p, 'i-f'); };
+        });
+      }
+      page(); api.btn('Replay', page, 'pri'); api.hint('press Add to Flare in the page');
+    } });
+})();
+
+/* =========================================================
+   11.6 page dialogs: alert, confirm, prompt
+   ========================================================= */
+function jsScene(st, api, sty) {
+  var m = mini(st, { url: 'example.com/editor' }), n = 0, cur = null, ov = null, blocked = false;
+  var res = h('div', 'jres', 'page waits for you'); m.pw.appendChild(res);
+  var s = api.sel([['alert', 'alert()'], ['confirm', 'confirm()'], ['prompt', 'prompt()']]);
+  api.btn('Page calls it', show, 'pri'); api.btn('Reset', function () { n = 0; blocked = false; close(); res.textContent = 'page waits for you'; });
+  function close() { if (cur) { leave(cur, sty === 'A' ? 'i-dn' : sty === 'B' ? 'i-sc' : 'i-f'); cur = null; } if (ov) { dimClose(m, ov); ov = null; } }
+  function show() {
+    if (blocked) { toastIn(m, svg('shield') + '<span>example.com tried another dialog. Blocked.</span>', 2200); return; }
+    close(); n++; var k = s.value;
+    var body = { alert: 'Your session ends in 5 minutes. Save your work.', confirm: 'Delete this draft? You cannot undo it.', prompt: 'Name your new playlist' }[k];
+    var more = n > 1 ? ck('Stop this site from showing more dialogs', 0) : '';
+    var btns = '<div class="ppb">' + (k !== 'alert' ? '<button class="b2" data-r="0">Cancel</button>' : '') + '<button class="b1" data-r="1">OK</button></div>';
+    var input = k === 'prompt' ? '<input class="jin" value="Road trip">' : '';
+    var e;
+    if (sty === 'C') e = h('div', 'jbar', svg('info') + '<p><b>example.com</b> says: ' + body + '</p>' + input + more + btns);
+    else e = h('div', 'pp jd', '<div class="jh">' + (sty === 'B' ? '<span class="jfav">e</span>' : '') + '<b>example.com</b> says</div><p>' + body + '</p>' + input + more + btns);
+    if (sty === 'A') { var w = h('div', 'jtop'); w.appendChild(e); m.pw.appendChild(w); cur = w; enter(e, 'i-dn'); }
+    else if (sty === 'B') { ov = dimOpen(m, true); ov.appendChild(e); cur = e; enter(e, 'i-sc'); }
+    else { m.bn.appendChild(e); cur = e; enter(e, 'i-f'); }
+    var inp = $('.jin', e); if (inp && n > 1) { inp.focus({ preventScroll: true }); inp.select(); }
+    $$('button[data-r]', e).forEach(function (b) {
+      b.onclick = function () {
+        var ok = b.dataset.r === '1', c = $('.rem input', e); if (c && c.checked) blocked = true;
+        res.textContent = k + '() returned ' + (k === 'alert' ? 'undefined' : k === 'confirm' ? ok : (ok ? '"' + inp.value + '"' : 'null'));
+        close();
+      };
+    });
+  }
+  show();
+}
+(function () {
+  var g = sec(6, 'Page dialogs: alert, confirm, prompt', 'When a page itself asks. Its name is always on top, and from the second dialog on you can silence the site.');
+  V(g, { id: 'A', name: 'Hangs from the top of the page', b: 'REAL', fx: 'own idea', feel: 'Chrome: it drops out of the toolbar edge, clearly from the page.', note: 'Own window. Call it twice to see the silence box.', build: function (st, api) { jsScene(st, api, 'A'); } });
+  V(g, { id: 'B', name: 'Centered with the site badge', b: 'STILL', fx: 'modal-dialog + backdrop', feel: 'Safari: the page blurs, the site icon says who is talking.', build: function (st, api) { jsScene(st, api, 'B'); } });
+  V(g, { id: 'C', w: 1, name: 'A row above the page', b: 'REAL', fx: 'own idea (a row like the find bar)', feel: 'quiet; the page stays live and visible, the question sits on top like a note.', build: function (st, api) { jsScene(st, api, 'C'); } });
+})();
+
+/* =========================================================
+   11.7 toasts and banners
+   ========================================================= */
+var TK = { ok: 'Saved to Downloads', info: 'Shield is on for this site', warn: 'This page is slow to answer', err: 'Could not save: the disk is full' };
+(function () {
+  var g = sec(7, 'Toasts and banners', 'Small news that does not interrupt: success, info, warning, error, stacked, with Undo, with a timer, and flicked away.');
+  V(g, { id: 'A', name: 'Stack that fans out on hover', b: 'REAL', fx: 'notification-stack-expand', feel: 'iOS stacks: three news items take the room of one until you look.', note: 'Positions and widths only. Hover the stack.', h: 320,
+    build: function (st, api) {
+      var m = mini(st, { url: 'flare://downloads' }), box = h('div', 'tsk'), list = [];
+      m.pw.appendChild(box);
+      function lay() {
+        var ex = box.classList.contains('ex'), y = 0, n = list.length;
+        for (var j = 0; j < n; j++) {
+          var t = list[n - 1 - j];
+          if (ex) { t.style.transform = 'translateY(' + (-y) + 'px)'; t.style.width = '100%'; t.style.opacity = 1; y += t.offsetHeight + 6; }
+          else { t.style.transform = 'translateY(' + (-j * 8) + 'px)'; t.style.width = (100 - j * 7) + '%'; t.style.opacity = j > 2 ? 0 : 1 - j * 0.15; }
+          t.style.zIndex = 50 - j;
+        }
+        box.style.height = (ex ? Math.max(0, y - 6) : (n ? list[n - 1].offsetHeight + Math.min(n - 1, 2) * 8 : 0)) + 'px';
+      }
+      function add(k) {
+        var t = h('div', 'tst tk-' + k, svg(TI[k]) + '<span>' + TK[k] + '</span><button class="xb">' + svg('x') + '</button>');
+        t.style.opacity = 0; t.style.transform = 'translateY(16px)'; box.appendChild(t); list.push(t); void t.offsetWidth; lay();
+        $('.xb', t).onclick = function () { list.splice(list.indexOf(t), 1); t.style.opacity = 0; setTimeout(function () { t.remove(); }, 160); lay(); };
+        if (list.length > 6) { var o = list.shift(); o.remove(); lay(); }
+      }
+      box.addEventListener('mouseenter', function () { box.classList.add('ex'); lay(); });
+      box.addEventListener('mouseleave', function () { box.classList.remove('ex'); lay(); });
+      ['ok', 'info', 'warn', 'err'].forEach(function (k) { api.btn(k === 'ok' ? 'Success' : k === 'err' ? 'Error' : k[0].toUpperCase() + k.slice(1), function () { add(k); }); });
+      ['ok', 'warn', 'info'].forEach(function (k, i) { api.after(200 + i * 220, function () { add(k); }); });
+    } });
+  V(g, { id: 'B', name: 'Tab closed, with Undo and a ring', b: 'RUST', slow: 1, fx: 'circular-progress-ring + animated-list', feel: 'Gmail undo: the ring shows how long you have; Undo puts the row back.', note: 'Ring runs 5 s; its arc is a Path stepped in Rust. The row collapse is REAL.', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { side: 1, tabs: TABS.slice(0, 4) }), t = null, gone = null;
+      api.btn('Close a tab (Ctrl+W)', close, 'pri');
+      function close() {
+        if (gone) return; if (m.tabs[2].classList.contains('col')) { m.tabs[2].classList.remove('col'); m.tabs[2].classList.add('back'); api.after(300, close); return; }
+        gone = m.tabs[2]; var name = $('.tt', gone).textContent; gone.classList.remove('back'); gone.classList.add('col');
+        t = toastIn(m, '<svg class="ring" viewBox="0 0 20 20"><circle class="r0" cx="10" cy="10" r="8"/><circle class="r1" cx="10" cy="10" r="8" pathLength="100"/></svg><span>Closed ' + name + '</span><button class="lnk">Undo</button>', 0, '', true);
+        var me = t; $('.lnk', t).onclick = undo; $('.r1', t).addEventListener('animationend', function () { if (t === me) { leave(t, 'i-up'); t = null; gone = null; } });
+      }
+      function undo() { if (!gone) return; gone.classList.remove('col'); gone.classList.add('back'); bump($('.fv', gone)); leave(t, 'i-up'); t = null; gone = null; }
+      api.hint('Ctrl+Shift+T does the same as Undo');
+      api.after(400, close);
+    } });
+  V(g, { id: 'C', name: 'Slide, fade or pop', b: 'REAL', slow: 1, fx: 'toast', feel: 'pick the voice: slide is calm, fade is quietest, pop is cheerful.', note: 'Slide and fade are REAL at 150 ms. Pop is a 260 ms overshoot with faked scale: RUST and NEEDS OK.', h: 260,
+    build: function (st, api) {
+      var m = mini(st, { url: 'flare://settings' });
+      var sty = api.sel([['slide', 'Slide up'], ['fade', 'Fade'], ['pop', 'Pop']]); var k = api.sel([['ok', 'Success'], ['info', 'Info'], ['warn', 'Warning'], ['err', 'Error']]);
+      function show() { var w = $('.tbox', m.pw); if (!w) { w = h('div', 'tbox'); m.pw.appendChild(w); } var t = h('div', 'tst tk-' + k.value, svg(TI[k.value]) + '<span>' + TK[k.value] + '</span>'); w.appendChild(t);
+        if (sty.value === 'pop') t.classList.add('pop'); else enter(t, sty.value === 'fade' ? 'i-f' : 'i-up');
+        setTimeout(function () { leave(t, sty.value === 'slide' ? 'i-up' : 'i-f'); }, 2400); }
+      api.btn('Show toast', show, 'pri'); api.after(300, show);
+    } });
+  V(g, { id: 'D', name: 'Flick it away, or it springs back', b: 'RUST', slow: 1, fx: 'notification-swipe-dismiss-snap-back', feel: 'Android: a short drag springs home with a small wobble; far or fast and it flies off.', note: 'Spring stiffness 200, damping 0.75; fly-off 200 ms when past 40 % width or fast (Android values).', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { url: 'mail.example.com' }), box = h('div', 'tbox right'); box.style.bottom = '10px'; m.pw.appendChild(box);
+      function drag(t) {
+        var x0 = 0, dx = 0, on = false, lt = 0, lx = 0, v = 0;
+        t.addEventListener('pointerdown', function (e) { on = true; x0 = e.clientX; dx = 0; lt = e.timeStamp; lx = e.clientX; v = 0; t.setPointerCapture(e.pointerId); t.style.transition = 'none'; });
+        t.addEventListener('pointermove', function (e) { if (!on) return; dx = e.clientX - x0; var dt = e.timeStamp - lt; if (dt > 0) v = (e.clientX - lx) / dt; lt = e.timeStamp; lx = e.clientX; t.style.transform = 'translateX(' + dx + 'px)'; t.style.opacity = Math.max(0, 1 - Math.abs(dx) / (t.offsetWidth * 0.6)); });
+        function up() {
+          if (!on) return; on = false; var w = t.offsetWidth;
+          if (Math.abs(dx) > w * 0.4 || Math.abs(v) > 0.6) {
+            var dir = (dx || v) > 0 ? 1 : -1; t.style.transition = 'transform .2s cubic-bezier(.4,0,1,1),opacity .2s'; t.style.transform = 'translateX(' + dir * w * 1.3 + 'px)'; t.style.opacity = 0;
+            setTimeout(function () { t.style.height = t.offsetHeight + 'px'; void t.offsetWidth; t.style.transition = 'height .15s,padding .15s,margin .15s'; t.style.height = '0px'; t.style.paddingTop = t.style.paddingBottom = '0px'; t.style.marginBottom = '-6px'; setTimeout(function () { t.remove(); }, 170); }, 200);
+          } else spring(dx, 200, 0.75, function (x) { t.style.transform = 'translateX(' + x + 'px)'; t.style.opacity = Math.max(0, 1 - Math.abs(x) / (w * 0.6)); }, null, v * 1000);
+        }
+        t.addEventListener('pointerup', up); t.addEventListener('pointercancel', up);
+      }
+      function fill() { box.innerHTML = ''; [['ok', 'Message sent'], ['info', '3 new mails from Anna'], ['warn', 'Mailbox is 92 % full']].forEach(function (k, i) { var t = h('div', 'tst drag tk-' + k[0], svg(TI[k[0]]) + '<span>' + k[1] + '</span>'); box.appendChild(t); drag(t); enter(t, 'i-r'); }); }
+      fill(); api.btn('Bring them back', fill, 'pri'); api.hint('drag a toast sideways');
+    } });
+  V(g, { id: 'E', name: 'Timer line that waits while you read', b: 'REAL', slow: 1, fx: 'progress-bar', feel: 'Windows notifications: a thin line runs down; hover and it holds.', note: 'A 6 s timer line (a width, not motion) plus the 150 ms entry.', h: 240,
+    build: function (st, api) {
+      var m = mini(st, { url: 'flare://downloads' });
+      function show() { var t = toastIn(m, svg('ok') + '<span>flare-0.9.0.msi downloaded</span><button class="lnk">Open</button><i class="tbar"></i>', 0, 'tk-ok', true); $('.tbar', t).addEventListener('animationend', function () { leave(t, 'i-up'); }); }
+      api.btn('Finish a download', show, 'pri'); api.hint('hover the toast to pause it'); api.after(300, show);
+    } });
+  V(g, { id: 'F', name: 'Info bar across the page', b: 'REAL', fx: 'own idea (a row like the find bar)', feel: 'the Edge info bar: wide, calm, and it pushes the page instead of covering it.', h: 240,
+    build: function (st, api) {
+      var m = mini(st, { url: 'news.example.com' }), bar = null;
+      function show() {
+        if (bar) return; bar = h('div', 'ibar', svg('info') + '<span>Flare is not your default browser.</span><button class="b1 mk">Make default</button><button class="b2 nn">Not now</button>');
+        m.bn.appendChild(bar); enter(bar, 'i-f'); var me = bar;
+        $('.nn', bar).onclick = function () { leave(me, 'i-f'); bar = null; };
+        var mk = $('.mk', bar); mk.onclick = function () { busy(mk, 'Asking Windows', 700, 'Done', function () { api.after(900, function () { leave(me, 'i-f'); if (bar === me) bar = null; }); }, true); };
+      }
+      api.btn('Show the bar', show, 'pri'); api.after(300, show);
+    } });
+})();
+
+/* =========================================================
+   11.8 update
+   ========================================================= */
+(function () {
+  var g = sec(8, 'Update ready', 'A new Flare is downloaded. Tell once, never nag, and promise the tabs come back.');
+  V(g, { id: 'A', name: 'A dot on Settings, then a small card', b: 'REAL', slow: 1, fx: 'ping-notification-dot', feel: 'a gentle tap on the shoulder; it pings twice, then just sits there.', note: 'Ping 1 s, twice. Click Settings in the sidebar.', h: 320,
+    build: function (st, api) {
+      var m = mini(st, { side: 1 }), c = null;
+      function arrive() { if (!$('.pd', m.sdf)) m.sdf.appendChild(h('i', 'pd')); m.sdf.classList.add('click'); }
+      m.sdf.onclick = function () {
+        if (!$('.pd', m.sdf)) return; if (c) { leave(c, 'i-up'); c = null; return; }
+        c = h('div', 'pp uc', '<div class="pph"><span class="ppi">' + svg('up') + '</span><div><b>Flare 0.9.0 is ready</b><span class="mut">Restart to finish. Your 3 tabs come back where they were.</span></div></div><div class="ppb"><button class="b2 lt">Later</button><button class="b1 rs1">Restart</button></div>');
+        m.root.appendChild(c); enter(c, 'i-up'); var me = c;
+        $('.lt', c).onclick = function () { leave(me, 'i-up'); c = null; };
+        var b = $('.rs1', c); b.onclick = function () { busy(b, 'Restarting', 900, 'Up to date', function () { var d = $('.pd', m.sdf); if (d) d.remove(); api.after(900, function () { leave(me, 'i-up'); if (c === me) c = null; }); }, true); };
+      };
+      api.btn('An update arrives', arrive, 'pri'); api.after(300, arrive);
+    } });
+  V(g, { id: 'B', name: 'Toolbar pill with what is new', b: 'REAL', fx: 'label-expanding-tab-pill + popover', feel: 'Chrome Update pill, but it tells you why it is worth it.', h: 320,
+    build: function (st, api) {
+      var m = mini(st, { url: 'news.example.com' }), pill = null, pop = null;
+      function arrive() {
+        if (pill) return; pill = h('span', 'upl', svg('up') + '<span class="cl">Restart to update</span>'); m.tl.insertBefore(pill, m.tl.firstChild); enter(pill, 'i-f');
+        api.after(2500, function () { if (pill) pill.classList.add('sm'); });
+        pill.onclick = function () {
+          if (pop) { leave(pop, 'i-dn'); pop = null; return; } var r = rel(pill, m.root);
+          pop = h('div', 'pp', '<b>What is new in 0.9.0</b><ul class="wn"><li>' + svg('dl') + 'Downloads open in a card under the button</li><li>' + svg('cookie') + 'The shield says No to cookie banners</li><li>' + svg('moon') + 'Sleeping tabs wake faster</li></ul><div class="ppb"><button class="b2 lt">Later</button><button class="b1 rn">Restart now</button></div>');
+          pop.style.left = Math.max(6, r.x + r.w - 272) + 'px'; pop.style.top = (r.y + r.h + 8) + 'px'; m.root.appendChild(pop); enter(pop, 'i-dn'); var me = pop;
+          $('.lt', pop).onclick = function () { leave(me, 'i-dn'); pop = null; };
+          var b = $('.rn', pop); b.onclick = function () { busy(b, 'Restarting', 900, 'Up to date', function () { api.after(700, function () { leave(me, 'i-dn'); pop = null; leave(pill); pill = null; }); }, true); };
+        };
+      }
+      api.btn('An update arrives', arrive, 'pri'); api.after(300, arrive);
+    } });
+  V(g, { id: 'C', name: 'Restart: the tabs come home one by one', b: 'RUST', slow: 1, fx: 'animated-list + count-up-number', feel: 'reassuring; you watch every tab return, with a count.', note: 'Logo screen 900 ms, then rows arrive 60 ms apart, count-up 450 ms.', h: 330,
+    build: function (st, api) {
+      var m = mini(st, { side: 1, tabs: TABS }), ov = null;
+      function go() {
+        if (ov) return; ov = h('div', 'rs', '<div>' + FLAME + '<div style="margin-top:8px">Restarting Flare</div></div>'); m.root.appendChild(ov); enter(ov, 'i-f');
+        m.tabs.forEach(function (t) { t.style.opacity = 0; });
+        api.after(900, function () {
+          leave(ov); ov = null;
+          m.tabs.forEach(function (t, i) { api.after(120 + i * 60, function () { t.style.opacity = ''; enter(t, 'i-l'); }); });
+          api.after(200, function () { var w = h('div', 'topc'), p = h('div', 'fsp', svg('check') + '<span>Restored <b class="cu">0</b> tabs, all in place</span>'); w.appendChild(p); m.pw.appendChild(w); enter(p, 'i-dn'); countUp($('.cu', p), TABS.length, '', 450); api.after(2400, function () { leave(w); }); });
+        });
+      }
+      api.btn('Restart now', go, 'pri'); api.after(400, go);
+    } });
+})();
+
+/* =========================================================
+   11.9 passwords (Bitwarden)
+   ========================================================= */
+var LOGIN = '<div class="lg"><b>Sign in to GitHub</b><label>Username<input class="lu" placeholder="Username" autocomplete="off"></label><label>Password<input class="lpw" type="password" placeholder="Password" autocomplete="off"></label><button class="b1 lgo">Sign in</button></div>';
+(function () {
+  var g = sec(9, 'Passwords (Bitwarden)', 'Fill a login and save a new one. Flare draws the asking, Bitwarden keeps the secrets.');
+  V(g, { id: 'A', name: 'Fill list under the field', b: 'REAL', fx: 'autocomplete', feel: '1Password inline: click the field, pick with arrows, it types itself.', note: 'Own window under the field, placed from the page script that finds the field.', h: 330,
+    build: function (st, api) {
+      var m = mini(st, { url: 'github.com/login', page: LOGIN }), c = null, idx = 0;
+      var acc = [['M', 'max@example.com', 'GitHub, personal'], ['W', 'max@work.example', 'GitHub, work']];
+      function setup() {
+        shut(); m.pg.innerHTML = LOGIN; var u = $('.lu', m.pg), pw = $('.lpw', m.pg);
+        u.addEventListener('focus', function () { open(u, pw); });
+        u.addEventListener('keydown', function (e) {
+          if (!c) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); idx = (idx + (e.key === 'ArrowDown' ? 1 : acc.length - 1)) % acc.length; mark(); }
+          else if (e.key === 'Enter') { e.preventDefault(); fill(u, pw, acc[idx]); } else if (e.key === 'Escape') shut();
+        });
+      }
+      function mark() { $$('.bwr', c).forEach(function (r, i) { r.classList.toggle('on', i === idx); }); }
+      function shut() { if (c) { leave(c, 'i-dn'); c = null; } }
+      function open(u, pw) {
+        shut(); idx = 0; var r = rel(u, m.root);
+        c = h('div', 'card bwc', acc.map(function (a) { return '<div class="bwr"><span class="bwa">' + a[0] + '</span><span>' + a[1] + '<small>' + a[2] + '</small></span></div>'; }).join('') + '<div class="bwf">' + svg('plus') + 'New login' + BW + '</div>');
+        c.style.left = r.x + 'px'; c.style.top = (r.y + r.h + 4) + 'px'; m.root.appendChild(c); enter(c, 'i-dn'); mark();
+        $$('.bwr', c).forEach(function (row, i) { row.onmousedown = function (e) { e.preventDefault(); fill(u, pw, acc[i]); }; });
+      }
+      function fill(u, pw, a) {
+        shut(); u.value = ''; var s = a[1], i = 0;
+        var t = setInterval(function () { u.value += s[i++]; if (i >= s.length) { clearInterval(t); pw.value = 'hunter2-flare'; u.classList.add('filled'); pw.classList.add('filled'); } }, RM ? 0 : 22);
+      }
+      setup(); api.btn('Reset', setup, 'pri'); api.hint('click the Username field, use arrows and Enter');
+    } });
+  V(g, { id: 'B', name: 'Save bar after you sign in', b: 'REAL', fx: 'stateful-button', feel: 'Firefox and Safari: a quiet row, the password hidden until you peek.', note: 'A layout row above the page, so the page stays live.', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { url: 'github.com/login', page: LOGIN }), bar = null;
+      function signin() {
+        m.pg.innerHTML = FP; m.u.textContent = 'github.com'; if (bar) return;
+        bar = h('div', 'sv', BW + '<span><b>Save this login?</b> github.com</span><span class="svf">max@example.com</span><span class="svf"><span class="pwt">&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;</span><button class="xb ey">' + svg('eye') + '</button></span><button class="b1 sav">Save</button><button class="b2 nv">Never</button>');
+        m.bn.appendChild(bar); enter(bar, 'i-f'); var me = bar, shown = false;
+        $('.ey', bar).onclick = function () { shown = !shown; $('.pwt', me).innerHTML = shown ? 'hunter2-flare' : '&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;'; };
+        $('.nv', bar).onclick = function () { leave(me, 'i-f'); bar = null; };
+        var s = $('.sav', bar); s.onclick = function () { busy(s, 'Saving', 700, 'Saved', function () { api.after(900, function () { leave(me, 'i-f'); if (bar === me) bar = null; }); }, true); };
+      }
+      function reset() { if (bar) { bar.remove(); bar = null; } m.u.textContent = 'github.com/login'; m.pg.innerHTML = LOGIN; $('.lgo', m.pg).onclick = signin; }
+      reset(); api.btn('Sign in', signin, 'pri'); api.btn('Reset', reset);
+    } });
+  V(g, { id: 'C', name: 'Key in the address field, a glint on fill', b: 'RUST', slow: 1, fx: 'shine-sweep', feel: 'one click on the key fills both fields and a warm glint runs over them.', note: 'The key is REAL. The glint is drawn by a page script (we already inject one), 450 ms.', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { url: 'github.com/login', page: LOGIN });
+      function setup() {
+        m.pg.innerHTML = LOGIN; m.ach.innerHTML = ''; var k = h('span', 'chip ac', svg('key') + '<span class="cl">1 login</span>'); m.ach.appendChild(k); enter(k, 'i-f');
+        k.onclick = function () {
+          var u = $('.lu', m.pg), pw = $('.lpw', m.pg); u.value = 'max@example.com'; pw.value = 'hunter2-flare';
+          [u, pw].forEach(function (f, i) { api.after(i * 80, function () { f.classList.remove('shine'); void f.offsetWidth; f.classList.add('shine', 'filled'); }); });
+          k.className = 'chip ok sm'; k.innerHTML = svg('check') + '<span class="cl">Filled</span>';
+        };
+      }
+      setup(); api.btn('Reset', setup, 'pri'); api.hint('click the orange key chip');
+    } });
+})();
+
+/* =========================================================
+   11.10 print
+   ========================================================= */
+function pgt(n) { var s = ''; for (var i = 0; i < n; i++) s += '<div class="pgt"><i class="h"></i><i></i><i></i><i class="s"></i><i></i><i></i><i class="s"></i></div>'; return s; }
+(function () {
+  var g = sec(10, 'Print and Save as PDF', 'A preview you can trust, with only the options people use.');
+  V(g, { id: 'A', name: 'Sheet from the top with live pages', b: 'RUST', fx: 'drawer + segmented-control', feel: 'macOS print sheet: pages turn sideways when you switch layout.', note: 'Page pictures need WebView2 PrintToPdf plus the Windows PDF renderer. Cheap fallback: WebView2 own print dialog.', h: 360,
+    build: function (st, api) {
+      var m = mini(st, { url: 'docs.example.com/guide' }), ov = null;
+      function show() {
+        if (ov) return; ov = dimOpen(m, true); var me = ov;
+        var s = h('div', 'card pr', '<div class="prv">' + pgt(3) + '</div><div class="pro"><b>Print</b><label>Printer<select><option>Save as PDF</option><option>Office printer</option></select></label><div class="lb">Pages' + seg(['All 3', 'This one']) + '</div><div class="lb">Layout' + seg(['Portrait', 'Landscape']) + '</div><div class="row">Background colours ' + sw(1) + '</div><div class="ppb"><button class="b2 cn">Cancel</button><button class="b1 sv1">Save</button></div></div>');
+        ov.appendChild(s); s.classList.add('an'); enter(s, 'i-t');
+        var prv = $('.prv', s), pages = $$('.pgt', s);
+        wireSeg(s, function (sg, i) { var lab = sg.parentNode.firstChild.textContent; if (lab === 'Layout') prv.classList.toggle('land', i === 1); else pages.forEach(function (p, j) { p.classList.toggle('off', i === 1 && j > 0); }); });
+        $('.sw', s).onclick = function () { this.classList.toggle('on'); };
+        $('.cn', s).onclick = function () { dimClose(m, me); ov = null; };
+        var b = $('.sv1', s); b.onclick = function () { busy(b, 'Saving', 800, 'Saved', function () { api.after(600, function () { dimClose(m, me); ov = null; toastIn(m, svg('ok') + '<span>guide.pdf is in Downloads</span>', 2400, 'tk-ok'); }); }, true); };
+      }
+      api.btn('Print (Ctrl+P)', show, 'pri'); api.after(300, show);
+    } });
+  V(g, { id: 'B', name: 'Print as its own tab', b: 'RUST', fx: 'sliding-tab-indicator (page flip)', feel: 'like Settings and History: a tab, big pages, flip with the arrows.', note: 'Same page-picture cost as 11.10A. The page is a Slint page in a tab, like Settings.', h: 360,
+    build: function (st, api) {
+      var m = mini(st, { side: 1, url: 'docs.example.com/guide' }), at = 0, row = null;
+      function show() {
+        if (!row) { row = h('div', 'tbr', '<i class="fv" style="background:var(--acc)"></i><span class="tt">Print: guide</span><span class="ti"></span>'); m.tbs.appendChild(row); enter(row, 'i-l'); }
+        m.tabs.concat([row]).forEach(function (t) { t.classList.toggle('on', t === row); });
+        m.u.textContent = 'flare://print'; at = 0;
+        m.pg.className = 'pg'; m.pg.innerHTML = '<div class="prt"><div class="prv"><div class="prw"><div class="prs">' + pgt(3) + '</div></div><div class="prn"><button class="pv">&lsaquo;</button><span class="pn">Page 1 of 3</span><button class="nx">&rsaquo;</button></div></div><div class="pro"><b>Save as PDF</b><div class="lb">Pages' + seg(['All', 'Odd', 'Even']) + '</div><label>Size<select><option>A4</option><option>Letter</option></select></label><div class="row">Headers ' + sw(0) + '</div><div class="ppb"><button class="b1 sv1">Save PDF</button></div></div></div>';
+        var prs = $('.prs', m.pg), pn = $('.pn', m.pg); wireSeg(m.pg);
+        function go(d) { at = Math.max(0, Math.min(2, at + d)); prs.style.transform = 'translateX(' + (-at * 134) + 'px)'; pn.textContent = 'Page ' + (at + 1) + ' of 3'; }
+        $('.pv', m.pg).onclick = function () { go(-1); }; $('.nx', m.pg).onclick = function () { go(1); };
+        $('.sw', m.pg).onclick = function () { this.classList.toggle('on'); };
+        var b = $('.sv1', m.pg); b.onclick = function () { busy(b, 'Saving', 800, 'Saved to Downloads'); };
+      }
+      api.btn('Print (Ctrl+P)', show, 'pri'); api.after(300, show);
+    } });
+})();
+
+/* =========================================================
+   11.11 zoom
+   ========================================================= */
+var ZS = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
+function zoomScene(st, api, sty) {
+  var m = mini(st, { url: 'docs.example.com/guide' }), zi = 7, ui = null, pill = null, base = 0, over = 0, sb = 0, ht = 0, pop = null;
+  var fp = $('.fp', m.pg);
+  function pct() { return ZS[zi] + '%'; }
+  function apply() { fp.style.transform = 'scale(' + ZS[zi] / 100 + ')'; draw(); }
+  function step(d) { var n = zi + d; if (n < 0 || n >= ZS.length) { edge(d); draw(); return; } zi = n; apply(); }
+  st.addEventListener('wheel', function (e) { if (!e.ctrlKey) return; e.preventDefault(); step(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  api.btn('&minus;', function () { step(-1); }); api.btn('+', function () { step(1); }); api.btn('Reset', function () { zi = 7; apply(); });
+  api.hint('or Ctrl+wheel over the window');
+  function edge(d) {
+    if (sty !== 'A') { var t = sty === 'B' ? $('.zc', m.ach) : $('.zh', m.pw); if (t) shake(t); return; }
+    if (!pill) return; if (!base) base = pill.offsetWidth;
+    over += 12; var r = 15 * Math.log(1 + over / 24);   /* lexicon stretchy-pill-slider rubber band */
+    pill.style.width = (base + r) + 'px'; pill.style.transform = 'translateX(' + (d * r / 2) + 'px)';
+    clearTimeout(sb);
+    var pl = pill, bs = base; sb = setTimeout(function () { over = 0; spring(r, 200, 0.6, function (x) { pl.style.width = (bs + Math.max(-4, x)) + 'px'; pl.style.transform = 'translateX(' + (d * x / 2) + 'px)'; }); }, 140);
+  }
+  function hideLater(ms) { clearTimeout(ht); ht = setTimeout(function () { if (ui && !ui.matches(':hover')) { leave(ui, sty === 'A' ? 'i-dn' : 'i-f'); ui = null; pill = null; base = 0; } }, ms); }
+  function draw() {
+    var k = zi / (ZS.length - 1) * 100;
+    if (sty === 'A') {
+      if (!ui) {
+        ui = h('div', 'zpw'); pill = h('div', 'zp', '<button class="zm">&minus;</button><div class="ztr"><i class="zf"></i><b class="zk"></b></div><span class="zv"></span><button class="zpl">+</button><button class="zr">Reset</button>');
+        ui.appendChild(pill); m.pw.appendChild(ui); enter(ui, 'i-dn');
+        $('.zm', pill).onclick = function () { step(-1); }; $('.zpl', pill).onclick = function () { step(1); }; $('.zr', pill).onclick = function () { zi = 7; apply(); };
+        ui.addEventListener('mouseleave', function () { hideLater(1200); });
+      }
+      $('.zf', pill).style.width = k + '%'; $('.zk', pill).style.left = k + '%'; $('.zv', pill).textContent = pct(); hideLater(1600);
+    } else if (sty === 'B') {
+      var c = $('.zc', m.ach);
+      if (zi === 7) { if (c) leave(c); if (pop) { leave(pop, 'i-dn'); pop = null; } return; }
+      if (!c) { c = h('span', 'zc', svg('zoom') + '<span></span>'); m.ach.appendChild(c); enter(c, 'i-f'); c.onclick = togglePop; }
+      $('span', c).textContent = pct(); if (pop) $('b', pop).textContent = pct();
+    } else {
+      if (!ui) { ui = h('div', 'zhw', '<div class="zh">' + svg('zoom') + '<b></b><div class="zt">' + new Array(ZS.length + 1).join('<i></i>') + '</div></div>'); m.pw.appendChild(ui); enter(ui, 'i-f'); }
+      $('b', ui).textContent = pct(); $$('.zt i', ui).forEach(function (t, i) { t.classList.toggle('on', i <= zi); }); hideLater(900);
+    }
+  }
+  function togglePop() {
+    if (pop) { leave(pop, 'i-dn'); pop = null; return; } var r = rel($('.zc', m.ach), m.root);
+    pop = h('div', 'card zpo', '<button class="a">&minus;</button><b>' + pct() + '</b><button class="c">+</button><button class="d">Reset</button>');
+    pop.style.left = (r.x - 40) + 'px'; pop.style.top = (r.y + r.h + 8) + 'px'; m.root.appendChild(pop); enter(pop, 'i-dn');
+    $('.a', pop).onclick = function () { step(-1); }; $('.c', pop).onclick = function () { step(1); }; $('.d', pop).onclick = function () { zi = 7; apply(); };
+  }
+  api.after(400, function () { step(1); step(1); });
+}
+(function () {
+  var g = sec(11, 'Zoom', 'Ctrl+wheel. Show the number, how far you can go, and the way back to 100 %.');
+  V(g, { id: 'A', name: 'Pill with a rubber-band slider', b: 'RUST', slow: 1, fx: 'stretchy-pill-slider', feel: 'liquid: at 25 % or 500 % the pill stretches and springs back instead of a dead stop.', note: 'Own window. Rubber band 15 x log(1 + over / 24) and a spring, stepped in Rust.', build: function (st, api) { zoomScene(st, api, 'A'); } });
+  V(g, { id: 'B', name: 'Chip in the address field', b: 'REAL', slow: 1, fx: 'chip + popover + error-shake', feel: 'Chrome: it stays while the page is not at 100 %, click for minus, plus, reset.', note: 'At 25 % or 500 % the chip shakes, 400 ms.', build: function (st, api) { zoomScene(st, api, 'B'); } });
+  V(g, { id: 'C', name: 'Big HUD in the middle', b: 'REAL', slow: 1, fx: 'own idea (macOS volume HUD)', feel: 'macOS volume square: big number, tick blocks, gone in a second.', note: 'A see-through window over the page, no blur. At the limits it shakes, 400 ms.', build: function (st, api) { zoomScene(st, api, 'C'); } });
+})();
+
+/* =========================================================
+   11.12 full screen
+   ========================================================= */
+var FS = null;
+function fsScene(st, api, sty) {
+  var m = mini(st, { side: 1, url: 'video.example.com/watch' }), top = null, hc = null;
+  m.pg.innerHTML = '<div class="vid">' + svg('play') + '</div>';
+  function on() { return m.root.classList.contains('fs'); }
+  function clearTop() { if (top) { leave(top, 'i-dn'); top = null; } }
+  function enterFs() {
+    if (on()) return; FS = { m: m, exit: exitFs, hc: null }; m.root.classList.add('fs'); clearTop(); api.clear();
+    if (sty === 'A') { top = h('div', 'topc', '<div class="fsp">Press <kbd>Esc</kbd> to exit full screen</div>'); m.pw.appendChild(top); enter(top, 'i-dn'); api.after(3000, clearTop); }
+    if (sty === 'B') {
+      top = h('div', 'topc', '<div class="fsp hbx"><svg class="hr" viewBox="0 0 20 20"><circle class="r0" cx="10" cy="10" r="8"/><circle class="r1" cx="10" cy="10" r="8" pathLength="100"/></svg><span>Hold <kbd>Esc</kbd> to exit full screen</span></div>'); m.pw.appendChild(top); enter(top, 'i-dn');
+      hc = hold($('.hbx', top), 1000, function (reset) { exitFs(); reset(); }); FS.hc = hc;
+    }
+  }
+  function exitFs() { m.root.classList.remove('fs'); clearTop(); if (FS && FS.m === m) FS = null; }
+  if (sty === 'C') m.pw.addEventListener('pointermove', function (e) {
+    if (!on()) return; var y = e.clientY - m.pw.getBoundingClientRect().top;
+    if (y < 18 && !top) { top = h('div', 'topc', '<div class="fsbar">' + svg('lock') + '<span>video.example.com/watch</span><button class="b2 ex">' + svg('x') + 'Exit full screen</button></div>'); m.pw.appendChild(top); enter(top, 'i-dn'); $('.ex', top).onclick = exitFs; }
+    else if (y > 70 && top) clearTop();
+  });
+  api.btn('Enter full screen (F11)', enterFs, 'pri'); api.btn('Exit', exitFs);
+  api.hint(sty === 'C' ? 'then move the pointer to the very top' : sty === 'B' ? 'then hold Esc, or press and hold the pill' : 'then press Esc');
+}
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape' || !FS) return;
+  if (FS.hc) { if (!e.repeat) FS.hc.start(); } else FS.exit();
+});
+document.addEventListener('keyup', function (e) { if (e.key === 'Escape' && FS && FS.hc) FS.hc.stop(); });
+(function () {
+  var g = sec(12, 'Full screen', 'F11 or a video goes full screen. Tell the way out, then get out of the way.');
+  V(g, { id: 'A', name: 'Press Esc pill', b: 'REAL', fx: 'toast', feel: 'Chrome: a dark pill drops in, stays 3 s, leaves.', note: 'A see-through window over the page.', h: 280, build: function (st, api) { fsScene(st, api, 'A'); } });
+  V(g, { id: 'B', name: 'Hold Esc to leave', b: 'RUST', slow: 1, fx: 'hold-to-confirm-button + circular-progress-ring', feel: 'games and Safari keyboard lock: a ring fills, so a stray Esc in a game does not throw you out.', note: 'Ring fills in 1 s, drains when let go.', h: 280, build: function (st, api) { fsScene(st, api, 'B'); } });
+  V(g, { id: 'C', name: 'Peek bar at the top edge', b: 'REAL', fx: 'own idea (macOS full-screen menu bar)', feel: 'macOS: touch the top and the address and Exit slide down.', h: 280, build: function (st, api) { fsScene(st, api, 'C'); } });
+})();
+
+/* =========================================================
+   11.13 cookie banners
+   ========================================================= */
+var CKB = '<div class="ckb"><div><b>We value your privacy</b><p>We and 847 partners use cookies to measure you.</p></div><button class="b2">Reject all</button><button class="b1">Accept all</button></div>';
+(function () {
+  var g = sec(13, 'Cookie banners said No to', 'The shield rejects a consent banner for you. Say so once, small, with a way to see it.');
+  V(g, { id: 'A', name: 'Rejected 1 banner pill in the field', b: 'REAL', fx: 'label-expanding-tab-pill', feel: 'Brave Shields energy, but in words: it says it, then folds to a cookie.', note: 'Click the cookie chip after it folds.', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { url: 'news.example.com' }), pop = null;
+      function load() {
+        api.clear(); m.pg.innerHTML = FP; m.ach.innerHTML = ''; if (pop) { pop.remove(); pop = null; }
+        var c = h('span', 'chip ok', svg('cookie') + '<span class="cl">Rejected 1 banner</span>'); m.ach.appendChild(c); enter(c, 'i-f');
+        api.after(2200, function () { c.classList.add('sm'); });
+        c.onclick = function () {
+          if (pop) { leave(pop, 'i-dn'); pop = null; return; } var r = rel(c, m.root);
+          pop = h('div', 'pp ckpop', '<div class="pph"><span class="ppi">' + svg('cookie') + '</span><div><b>Flare said No for you</b><span class="mut">Only cookies the site needs to work stay.</span></div></div><div class="ppb"><button class="b2 sb">Show the banner</button><button class="b1 ok1">Good</button></div>');
+          pop.style.left = Math.max(6, r.x - 20) + 'px'; pop.style.top = (r.y + r.h + 9) + 'px'; m.root.appendChild(pop); enter(pop, 'i-dn'); var me = pop;
+          $('.ok1', pop).onclick = function () { leave(me, 'i-dn'); pop = null; };
+          $('.sb', pop).onclick = function () { leave(me, 'i-dn'); pop = null; var b = h('div', null, CKB).firstChild; m.pg.appendChild(b); enter(b, 'i-up'); };
+        };
+      }
+      api.btn('Load news.example.com', load, 'pri'); api.after(300, load);
+    } });
+  V(g, { id: 'B', name: 'The cookie flies into the shield', b: 'RUST', slow: 1, fx: 'fly-to-cart-arc + badge', feel: 'playful proof: you see the banner, then it is carried off and counted.', note: 'Banner shows 500 ms on purpose, flight 520 ms.', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { url: 'news.example.com' }), n = 41, nb = h('span', 'nb', '41'); m.sh.appendChild(nb);
+      function load() {
+        api.clear(); m.pg.innerHTML = FP + CKB; var b = $('.ckb', m.pg);
+        api.after(500, function () {
+          var a = rel(b, m.root), s = rel(m.sh, m.root); leave(b, 'i-up');
+          fly(m.root, { x: a.x + a.w / 2 - 10, y: a.y + 6 }, { x: s.x + 3, y: s.y + 3 }, '<span style="color:var(--acc)">' + svg('cookie').replace('class="ic"', 'class="ic" style="width:20px;height:20px"') + '</span>', 520, function () { n++; nb.textContent = n; bump(nb); bump(m.sh); });
+        });
+      }
+      api.btn('Load news.example.com', load, 'pri'); api.after(300, load);
+    } });
+  V(g, { id: 'C', name: 'A toast from the shield, with Undo', b: 'REAL', fx: 'toast', feel: 'Arc style: news in the corner; Undo brings the banner back if the site needs it.', h: 300,
+    build: function (st, api) {
+      var m = mini(st, { url: 'news.example.com' });
+      function load() {
+        m.pg.innerHTML = FP; $$('.tst', m.pw).forEach(function (t) { t.remove(); });
+        var t = toastIn(m, svg('shield') + '<span>Cookie banner rejected</span><button class="lnk">Undo</button>', 4000, 'tk-ok', true);
+        $('.lnk', t).onclick = function () { leave(t, 'i-up'); var b = h('div', null, CKB).firstChild; m.pg.appendChild(b); enter(b, 'i-up'); };
+      }
+      api.btn('Load news.example.com', load, 'pri'); api.after(300, load);
+    } });
+})();
+
+/* =========================================================
+   11.14 right-click menus
+   ========================================================= */
+var CM = {
+  link: { row: [['newtab', 'New tab'], ['copy', 'Copy link'], ['dl', 'Save'], ['spark', 'Ask']], it: [['newtab', 'Open link in new tab', 'Ctrl+Click'], ['tab', 'Open in background tab'], ['pop', 'Open in new window'], '-', ['copy', 'Copy link address'], ['dl', 'Save link as', ''], '-', ['code', 'Inspect']] },
+  image: { row: [['copy', 'Copy'], ['dl', 'Save'], ['search', 'Search'], ['newtab', 'Open']], it: [['newtab', 'Open image in new tab'], ['dl', 'Save image as', 'Ctrl+S'], ['copy', 'Copy image'], ['copy', 'Copy image address'], '-', ['search', 'Search the web for this image', '', 1], ['code', 'Inspect']] },
+  sel: { row: [['copy', 'Copy'], ['search', 'Search'], ['trans', 'Translate'], ['spark', 'Ask']], it: [['copy', 'Copy', 'Ctrl+C'], ['search', 'Search for "vertical tabs"', '', 1], ['trans', 'Translate to English'], ['spark', 'Send to agent', 'Ctrl+Space'], '-', ['code', 'Inspect']] },
+  page: { row: [['back', 'Back'], ['fwd', 'Forward'], ['reload', 'Reload'], ['star', 'Bookmark']], it: [['back', 'Back', 'Alt+Left'], ['reload', 'Reload', 'Ctrl+R'], '-', ['dl', 'Save page as', 'Ctrl+S'], ['print', 'Print', 'Ctrl+P'], ['trans', 'Translate page'], '-', ['code', 'View page source', 'Ctrl+U'], ['code', 'Inspect', 'Ctrl+Shift+I']] },
+  field: { row: [['cut', 'Cut'], ['copy', 'Copy'], ['clip', 'Paste'], ['undo', 'Undo']], it: [['undo', 'Undo', 'Ctrl+Z'], '-', ['cut', 'Cut', 'Ctrl+X'], ['copy', 'Copy', 'Ctrl+C'], ['clip', 'Paste', 'Ctrl+V'], ['clip', 'Paste as plain text', 'Ctrl+Shift+V'], '-', ['key', 'Fill from Bitwarden'], ['spark', 'Write with agent']] }
+};
+var CXP = '<div class="cxp"><h4>Vertical tabs, a short history</h4><p>Arc made <span class="sel">vertical tabs</span> feel normal again. Read the <a class="cxl">full story on example.com</a> or look at the picture.</p><div class="cxrow"><div class="cxi"><svg viewBox="0 0 80 50" preserveAspectRatio="xMidYMid slice"><rect width="80" height="50" fill="#3a6ea5"/><circle cx="60" cy="14" r="6" fill="#ffd36b"/><path d="M0 50l25-22 18 14 12-8 25 16z" fill="#2c4f78"/></svg></div><input class="cxf" placeholder="Leave a comment"></div><p class="cxh">Right-click the link, the picture, the orange words, the field or the empty page.</p></div>';
+function ctxScene(st, api, sty) {
+  var m = mini(st, { url: 'example.com/blog/vertical-tabs', page: CXP }), menu = null;
+  function item(it) {
+    if (it === '-') return sty === 'C' ? '</div><div class="cmg">' : '<div class="cms-sep"></div>';
+    var sub = it[3] && sty === 'D';
+    return '<div class="cmi' + (sub ? ' sub' : '') + '">' + svg(it[0]) + '<span>' + it[1] + '</span>' + (it[2] ? '<kbd>' + it[2] + '</kbd>' : '') +
+      (sub ? '<span class="car">&rsaquo;</span><div class="cmsub"><div class="cmi">' + svg('globe') + '<span>Google</span></div><div class="cmi">' + svg('globe') + '<span>DuckDuckGo</span></div><div class="cmi">' + svg('globe') + '<span>Kagi</span></div></div>' : '') + '</div>';
+  }
+  function open(t, x, y) {
+    close(); var d = CM[t], html = '';
+    if (sty === 'B') html += '<div class="cmr">' + d.row.map(function (r) { return '<button>' + svg(r[0]) + '<span>' + r[1] + '</span></button>'; }).join('') + '</div>';
+    var body = d.it.map(item).join('');
+    html += sty === 'C' ? '<div class="cmg">' + body + '</div>' : body;
+    menu = h('div', 'cm cm-' + sty + (sty === 'C' ? ' glass' : ''), html); m.root.appendChild(menu);
+    var W = menu.offsetWidth, H = menu.offsetHeight, R = m.root.getBoundingClientRect();
+    var l = Math.max(4, Math.min(x, R.width - W - 6)), tp = Math.max(4, Math.min(y, R.height - H - 6));
+    menu.style.left = l + 'px'; menu.style.top = tp + 'px';
+    menu.style.transformOrigin = (x > l + 2 ? 'right' : 'left') + ' ' + (y > tp + 2 ? 'bottom' : 'top');
+    if (l + W + 150 > R.width) $$('.cmi.sub', menu).forEach(function (s) { s.classList.add('flip'); });
+    enter(menu, sty === 'A' || sty === 'D' ? 'i-dn' : 'i-sc');
+    $$('.cmi,.cmr button', menu).forEach(function (i) { i.onclick = function (e) { e.stopPropagation(); if (i.classList.contains('sub')) return; i.classList.add('hit'); setTimeout(close, 120); }; });
+  }
+  function close() { if (menu) { leave(menu); menu = null; } }
+  function kind(t) { return t.closest('.cxl') ? 'link' : t.closest('.cxi') ? 'image' : t.closest('.sel') ? 'sel' : t.closest('.cxf') ? 'field' : 'page'; }
+  m.pw.addEventListener('contextmenu', function (e) { e.preventDefault(); var r = m.root.getBoundingClientRect(); open(kind(e.target), e.clientX - r.left, e.clientY - r.top); });
+  document.addEventListener('pointerdown', function (e) { if (menu && !menu.contains(e.target)) close(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
+  var s = api.sel([['link', 'On a link'], ['image', 'On a picture'], ['sel', 'On selected text'], ['field', 'In a text field'], ['page', 'On the page']]);
+  api.btn('Open menu', function () { var el = { link: '.cxl', image: '.cxi', sel: '.sel', field: '.cxf', page: 'h4' }[s.value], r = rel($(el, m.pg), m.root); setTimeout(function () { open(s.value, r.x + r.w / 2, r.y + r.h / 2); }, 0); }, 'pri');
+  api.hint('or right-click inside the page');
+}
+(function () {
+  var g = sec(14, 'Right-click menus', 'Link, picture, selected text, text field, page. Four styles; each opens where you clicked and never runs off the window.');
+  V(g, { id: 'A', name: 'Windows 11 list', b: 'REAL', fx: 'context-menu', feel: 'native Windows 11: soft drop, icons, shortcuts on the right.', note: 'Own popup window, as WebView2 gives us the click and its context.', h: 330, build: function (st, api) { ctxScene(st, api, 'A'); } });
+  V(g, { id: 'B', name: 'Icon row on top, list below', b: 'REAL', fx: 'context-menu + own idea', feel: 'Edge and iOS: the four things you do most are big buttons up top.', h: 330, build: function (st, api) { ctxScene(st, api, 'B'); } });
+  V(g, { id: 'C', name: 'Glass with grouped cards', b: 'MICA', fx: 'glassmorphism', feel: 'iOS 26 menus: frosted, each group a rounded card.', note: 'A popup window can get real Windows acrylic from DWM (transient backdrop). Needs a spike; the blur here is only a mock.', h: 330, build: function (st, api) { ctxScene(st, api, 'C'); } });
+  V(g, { id: 'D', name: 'Dense, with a search submenu', b: 'REAL', fx: 'dropdown-menu', feel: 'Firefox and Vivaldi power users: tight rows, shortcuts, Search with a submenu.', note: 'Try a picture or selected text, then hover Search.', h: 330, build: function (st, api) { ctxScene(st, api, 'D'); } });
+})();
+
+/* ---------- nav and theme ---------- */
+(function () {
+  var nav = $('#nav');
+  NAV.forEach(function (n) { var a = h('a', null, '<b>11.' + n[0] + '</b>' + n[1]); a.href = '#s' + n[0]; nav.appendChild(a); });
+  $$('#theme button').forEach(function (b) { b.onclick = function () { $$('#theme button').forEach(function (x) { x.classList.toggle('on', x === b); }); document.body.classList.toggle('light', b.dataset.t === 'light'); }; });
+})();
+</script>
+</body>
+</html>

@@ -98,7 +98,7 @@ pub fn run(file: &Path, dry_run: bool, profile: &Path, job: Option<&Job>) -> Exi
     };
     apply_records(profile, &parsed, &mut out);
     if !parsed.cookies.is_empty() {
-        match apply_cookies(profile, parsed.cookies.clone(), job) {
+        match apply_cookies_checked(profile, &parsed.cookies, job) {
             Ok((done, ended)) => {
                 out.cookies_applied = Some(done.added);
                 out.cookies_refused = Some(done.refused.len());
@@ -248,6 +248,28 @@ fn destroy_window(hwnd: isize) {
     unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd as _) };
 }
 
+/// The cookies go in, and a second engine reads the jar back from the disk: an engine that ends soon after it took them
+/// may not have written them. Short of what the first one held, they go in once more; short again is a failure.
+fn apply_cookies_checked(
+    profile: &Path,
+    cookies: &[ImportCookie],
+    job: Option<&Job>,
+) -> Result<(CookieImport, Option<bool>), &'static str> {
+    for attempt in 1..=2 {
+        let (done, ended) = apply_cookies(profile, cookies.to_vec(), job)?;
+        let (on_disk, _) = apply_cookies(profile, Vec::new(), job)?;
+        if on_disk.lasting >= done.lasting {
+            return Ok((done, ended));
+        }
+        log::warn!(
+            "import: attempt {attempt}: {} of {} lasting cookies are on the disk",
+            on_disk.lasting,
+            done.lasting
+        );
+    }
+    Err("cookies-not-saved")
+}
+
 /// Puts the cookies in the engine through one hidden view. The answer: what the engine took, and whether its
 /// processes had ended on their own before the limit (None: no job to ask).
 fn apply_cookies(
@@ -275,16 +297,16 @@ fn apply_cookies(
     host.close_all();
     drop(host);
     destroy_window(hwnd);
-    crate::pump_messages();
+    crate::startup::pump_messages();
     let ended = match job {
         Some(job) => job
-            .wait_for_others(ENGINE_EXIT, crate::pump_messages)
+            .wait_for_others(ENGINE_EXIT, crate::startup::pump_messages)
             .map(|left| left == 0)
             .ok(),
         None => {
             let t0 = Instant::now();
             while t0.elapsed() < Duration::from_secs(5) {
-                crate::pump_messages();
+                crate::startup::pump_messages();
                 std::thread::sleep(Duration::from_millis(20));
             }
             None
@@ -314,7 +336,7 @@ fn drive(
     );
     let t0 = Instant::now();
     loop {
-        crate::pump_messages();
+        crate::startup::pump_messages();
         while let Ok(e) = rx.try_recv() {
             match e {
                 WebEvent::Pump => host.pump(),

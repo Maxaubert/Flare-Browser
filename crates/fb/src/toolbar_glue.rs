@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::foot_dock::Item;
 use crate::toolbar::{self, MenuAct, Tool};
-use crate::{AppWindow, Ctl, ToolbarItem, set_rows, with_ctl};
+use crate::{AppWindow, Ctl, ToolbarItem, set_rows, shell::WinId, with_win};
 
 /// The menu's width in `menus.slint` (`ListMenu`), to put its right end under a button at the window's right.
 const MENU_W: f32 = 208.0;
@@ -49,6 +50,10 @@ impl Ctl {
             0 => Some(Tool::Downloads),
             1 => Some(Tool::Terminal),
             2 => Some(Tool::Settings),
+            3 => Some(Tool::Bar(Item::History)),
+            4 => Some(Tool::Bar(Item::Shield)),
+            5 => Some(Tool::Bar(Item::Extensions)),
+            6 => Some(Tool::Bar(Item::Bookmarks)),
             i if i >= 100 => usize::try_from(i - 100)
                 .ok()
                 .and_then(|i| self.shell.ext_button_tool(i)),
@@ -56,7 +61,15 @@ impl Ctl {
         };
         let Some(tool) = tool else { return };
         self.hide_tip();
-        self.toolbar.menu_at = ((x + w - MENU_W).max(4.0), y + h + 4.0);
+        self.win.toolbar.menu_at = ((x + w - MENU_W).max(4.0), y + h + 4.0);
+        self.shell.open_tool_menu(tool);
+        self.sync();
+    }
+
+    /// Opens `tool`'s menu with its top left at `at` (the foot dock's menus stand above or beside the dock).
+    pub(crate) fn open_menu_at(&mut self, tool: Tool, at: (f32, f32)) {
+        self.hide_tip();
+        self.win.toolbar.menu_at = at;
         self.shell.open_tool_menu(tool);
         self.sync();
     }
@@ -66,13 +79,14 @@ impl Ctl {
         match self.shell.tool_menu_pick(item) {
             Some((tool, MenuAct::Unpin)) => self.set_tool_pinned(&tool, false),
             Some((_, MenuAct::ToolbarSettings)) => {
-                self.settings_section(4);
+                self.settings_section(crate::settings_nav::LAYOUT);
                 return;
             }
             Some((_, MenuAct::Manage)) => {
-                self.settings_section(2);
+                self.settings_section(crate::settings_nav::EXTENSIONS);
                 return;
             }
+            Some((tool, act)) => self.dock_act(&tool, act),
             None => {}
         }
         self.sync();
@@ -101,15 +115,15 @@ impl Ctl {
             Tool::Ext(id) => self.shell.set_ext_pinned(id, on),
             Tool::Settings => {}
             _ => {
-                if self.toolbar.pins.set(tool, on) {
-                    self.toolbar.error = None;
-                    let file = self.toolbar.file.clone();
-                    let pins = self.toolbar.pins;
+                if self.win.toolbar.pins.set(tool, on) {
+                    self.win.toolbar.error = None;
+                    let file = self.win.toolbar.file.clone();
+                    let pins = self.win.toolbar.pins;
                     crate::settings_writer::later(
                         "the toolbar's pins",
                         move || toolbar::save(&file, pins),
                         |c, e| {
-                            c.toolbar.error = Some(e);
+                            c.win.toolbar.error = Some(e);
                             c.sync();
                         },
                     );
@@ -121,16 +135,16 @@ impl Ctl {
     /// The Toolbar section's rows now.
     fn toolbar_rows(&self) -> Vec<toolbar::Row> {
         toolbar::rows(
-            self.toolbar.pins,
+            self.win.toolbar.pins,
             &self.shell.exts().toolbar_tools(),
-            &self.term.prefs.key_label(),
+            &self.win.term.prefs.key_label(),
         )
     }
 
     /// The toolbar in the window: the buttons pinned, the menu, the Toolbar section's rows.
     pub(crate) fn show_toolbar(&mut self, app: &AppWindow) {
-        app.set_show_downloads(self.toolbar.pins.downloads);
-        app.set_show_terminal(self.toolbar.pins.terminal);
+        // The tools the foot dock holds are not here, and the ones it lacks are (every tool in exactly one place).
+        self.show_foot_dock(app);
         let menu: Vec<slint::SharedString> = self
             .shell
             .tool_menu()
@@ -141,11 +155,20 @@ impl Ctl {
                     .collect()
             })
             .unwrap_or_default();
-        if menu != self.toolbar.menu_shown {
-            app.set_tool_menu_x(self.toolbar.menu_at.0);
-            app.set_tool_menu_y(self.toolbar.menu_at.1);
+        if menu != self.win.toolbar.menu_shown
+            || (app.get_tool_menu_x(), app.get_tool_menu_y()) != self.win.toolbar.menu_at
+                && !menu.is_empty()
+        {
+            app.set_tool_menu_x(self.win.toolbar.menu_at.0);
+            app.set_tool_menu_y(self.win.toolbar.menu_at.1);
+            let glyphs: Vec<slint::SharedString> = self
+                .shell
+                .tool_menu()
+                .map(|t| toolbar::glyphs(t).into_iter().map(Into::into).collect())
+                .unwrap_or_default();
+            app.set_tool_menu_glyphs(slint::ModelRc::new(slint::VecModel::from(glyphs)));
             app.set_tool_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
-            self.toolbar.menu_shown = menu;
+            self.win.toolbar.menu_shown = menu;
         }
         let rows = self.toolbar_rows();
         let items: Vec<ToolbarItem> = rows
@@ -159,7 +182,7 @@ impl Ctl {
                     Tool::Ext(_) => 0,
                     Tool::Downloads => 1,
                     Tool::Terminal => 2,
-                    Tool::Settings => 3,
+                    _ => 3,
                 };
                 ToolbarItem {
                     title: r.title.as_str().into(),
@@ -172,20 +195,20 @@ impl Ctl {
                 }
             })
             .collect();
-        set_rows(&self.toolbar.model, items, |a, b| a.title == b.title);
-        if !self.toolbar.model_set {
-            app.set_toolbar_items(slint::ModelRc::from(Rc::clone(&self.toolbar.model)));
-            self.toolbar.model_set = true;
+        set_rows(&self.win.toolbar.model, items, |a, b| a.title == b.title);
+        if !self.win.toolbar.model_set {
+            app.set_toolbar_items(slint::ModelRc::from(Rc::clone(&self.win.toolbar.model)));
+            self.win.toolbar.model_set = true;
         }
     }
 
     /// The e2e's view of the toolbar's pins.
     pub(crate) fn toolbar_json(&self, app: &AppWindow) -> serde_json::Value {
         serde_json::json!({
-            "pins": self.toolbar.pins.to_json(),
-            "error": self.toolbar.error,
-            "menu": self.toolbar.menu_shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-            "menu_at": [self.toolbar.menu_at.0, self.toolbar.menu_at.1],
+            "pins": self.win.toolbar.pins.to_json(),
+            "error": self.win.toolbar.error,
+            "menu": self.win.toolbar.menu_shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "menu_at": [self.win.toolbar.menu_at.0, self.win.toolbar.menu_at.1],
             "downloads": [app.get_dl_btn_x(), app.get_dl_btn_y(), app.get_dl_btn_w()],
             "terminal": [app.get_term_btn_x(), app.get_term_btn_y(), app.get_term_btn_w()],
             "rows": self.toolbar_rows().iter().map(|r| serde_json::json!({
@@ -200,9 +223,11 @@ impl Ctl {
 }
 
 /// The toolbar's callbacks.
-pub fn wire_toolbar(app: &AppWindow) {
-    app.on_tool_menu(|i, x, y, w, h| with_ctl(move |c| c.open_tool_menu(i, x, y, w, h)));
-    app.on_tool_menu_picked(|i| with_ctl(move |c| c.tool_menu_picked(crate::row_index(i))));
-    app.on_tool_menu_dismissed(|| with_ctl(Ctl::tool_menu_dismissed));
-    app.on_toolbar_toggled(|i| with_ctl(move |c| c.toolbar_toggled(crate::row_index(i))));
+pub fn wire_toolbar(app: &AppWindow, win: WinId) {
+    app.on_tool_menu(move |i, x, y, w, h| with_win(win, move |c| c.open_tool_menu(i, x, y, w, h)));
+    app.on_tool_menu_picked(move |i| {
+        with_win(win, move |c| c.tool_menu_picked(crate::row_index(i)))
+    });
+    app.on_tool_menu_dismissed(move || with_win(win, Ctl::tool_menu_dismissed));
+    app.on_toolbar_toggled(move |i| with_win(win, move |c| c.toolbar_toggled(crate::row_index(i))));
 }

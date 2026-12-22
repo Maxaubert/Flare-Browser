@@ -3415,7 +3415,7 @@ Used by:
 - anstyle 1.0.15 (https://github.com/rust-cli/anstyle.git)
 - colorchoice 1.0.6 (https://github.com/rust-cli/anstyle.git)
 - env_filter 2.1.0 (https://github.com/rust-cli/env_logger)
-- env_logger 0.11.12 (https://github.com/rust-cli/env_logger)
+- env_logger 0.11.13 (https://github.com/rust-cli/env_logger)
 - is_terminal_polyfill 1.70.2 (https://github.com/polyfill-rs/is_terminal_polyfill)
 - once_cell_polyfill 1.70.2 (https://github.com/polyfill-rs/once_cell_polyfill)
 - toml_datetime 1.1.3+spec-1.1.0 (https://github.com/toml-rs/toml)
@@ -3682,7 +3682,7 @@ SOFTWARE.
 ### MIT License
 
 Used by:
-- ureq-proto 0.7.1 (https://github.com/algesten/ureq-proto)
+- ureq-proto 0.7.2 (https://github.com/algesten/ureq-proto)
 
 ```text
 Copyright 2022 Martin Algesten
@@ -3998,7 +3998,7 @@ SOFTWARE.
 ### MIT License
 
 Used by:
-- ureq 3.5.2 (https://github.com/algesten/ureq)
+- ureq 3.6.0 (https://github.com/algesten/ureq)
 
 ```text
 MIT License
@@ -4379,7 +4379,7 @@ SOFTWARE.
 
 Used by:
 - zune-core 0.5.4 (https://github.com/etemesi254/zune-image)
-- zune-jpeg 0.5.15 (https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg)
+- zune-jpeg 0.5.17 (https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg)
 
 ```text
 MIT License
@@ -4634,9 +4634,9 @@ Used by:
 - rowan 0.17.0 (https://github.com/rust-analyzer/rowan)
 - rustc-hash 1.1.0 (https://github.com/rust-lang-nursery/rustc-hash)
 - rustversion 1.0.23 (https://github.com/dtolnay/rustversion)
-- serde 1.0.229 (https://github.com/serde-rs/serde)
-- serde_core 1.0.229 (https://github.com/serde-rs/serde)
-- serde_derive 1.0.229 (https://github.com/serde-rs/serde)
+- serde 1.0.230 (https://github.com/serde-rs/serde)
+- serde_core 1.0.230 (https://github.com/serde-rs/serde)
+- serde_derive 1.0.230 (https://github.com/serde-rs/serde)
 - serde_json 1.0.157 (https://github.com/serde-rs/json)
 - smol_str 0.2.2 (https://github.com/rust-analyzer/smol_str)
 - smol_str 0.3.7 (https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str)
@@ -4813,7 +4813,7 @@ THE SOFTWARE.
 
 Used by:
 - tracing-core 0.1.36 (https://github.com/tokio-rs/tracing)
-- zip 9.8.2 (https://github.com/zip-rs/zip2)
+- zip 9.9.0 (https://github.com/zip-rs/zip2)
 
 ```text
 The MIT License (MIT)
@@ -4907,7 +4907,7 @@ Used by:
 - byteorder-lite 0.1.0 (https://github.com/image-rs/byteorder-lite)
 - jiff-core 1.1.0 (https://github.com/BurntSushi/jiff)
 - jiff 1.1.0 (https://github.com/BurntSushi/jiff)
-- memchr 2.8.3 (https://github.com/BurntSushi/memchr)
+- memchr 2.8.4 (https://github.com/BurntSushi/memchr)
 
 ```text
 The MIT License (MIT)
@@ -5405,7 +5405,7 @@ SOFTWARE.
 ### Mozilla Public License 2.0
 
 Used by:
-- adblock 0.13.6 (https://github.com/brave/adblock-rust/)
+- adblock 0.13.7 (https://github.com/brave/adblock-rust/)
 
 ```text
 Mozilla Public License Version 2.0

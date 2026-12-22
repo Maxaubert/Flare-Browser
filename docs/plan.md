@@ -2237,6 +2237,21 @@ Known gaps:
 - A visit made by the import has one visit row (its last time), so deleting a range of time that holds it removes the
   whole address, whatever its count.
 
+## Split view and new windows
+
+Spec and plan: `research/flare-browser/2026-12-18-tab-drag-spec-plan.md` (outside the repo). Step 1 (`feat/split-view`,
+split view from the tab menu), 2 (`feat/split-drag`, drag to split, resize) and 3 (`refactor/window-state`, state
+split into app-wide and per window, no visible change), 4 (`feat/windows-tear-off`, new windows) and 5
+(`feat/drag-polish`, drag between windows, drop motion, leftovers) are built.
+
+Step 4: the quick message's turn, card, question and notice go to the window whose terminal the session runs in
+(each window numbers its terminal tabs apart). Known limits: the browsing helper's tools act on the window used last;
+`fb-ram` and an upgrade
+run from an older build (`--old-exe`) were not run for it.
+
+Step 5, to check by hand (not reachable headless): a real drag between two windows (which window is under the
+pointer, the chip and preview there), the fade, and a maximised one-tab window dragged to another screen.
+
 ## Open decisions for Max
 
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
