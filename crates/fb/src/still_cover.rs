@@ -16,11 +16,13 @@
 //! window moves or resizes, the page area moves, or another tab comes to the front ([`Cover::tab`]).
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::png_image::{self, Rgba};
+use crate::split_glue::StillSrc;
 use fb_win::layered;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
@@ -40,16 +42,22 @@ pub const COVER_MAX: Duration = Duration::from_millis(150);
 /// frame is on the window. One is enough; more only keep the cover over the overlay for longer.
 pub const HOLD_FRAMES: u64 = 1;
 
-/// The frames the main window began since the start (the window's event hook counts them, see [`frame_began`]).
-static FRAMES: AtomicU64 = AtomicU64::new(0);
+/// The frames each main window began since the start (its event hook counts them, see [`frame_began`]).
+static FRAMES: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
 
-/// A frame of the main window begins (called from its `RedrawRequested` hook; never borrows the app's state).
-pub fn frame_began() {
-    FRAMES.fetch_add(1, Ordering::Relaxed);
+/// A frame of the main window `win` begins (called from its `RedrawRequested` hook; never borrows the app's state).
+pub fn frame_began(win: u32) {
+    if let Ok(mut f) = FRAMES.lock() {
+        *f.entry(win).or_default() += 1;
+    }
 }
 
-fn frames() -> u64 {
-    FRAMES.load(Ordering::Relaxed)
+fn frames(win: u32) -> u64 {
+    FRAMES
+        .lock()
+        .ok()
+        .and_then(|f| f.get(&win).copied())
+        .unwrap_or(0)
 }
 
 /// Why a cover goes, or None while it should stay. `hidden_from`: the frame count when the view was first seen
@@ -136,11 +144,6 @@ impl Ready {
         let pixels = StillPixels::from_rgba(w, h, img.pixels)?;
         Some(Ready { buffer, pixels })
     }
-
-    /// The PNG of at most `max_pixels` pixels, decoded and made ready.
-    pub fn decode(png: &[u8], max_pixels: u64) -> Option<Ready> {
-        Ready::of(png_image::decode_png(png, max_pixels)?)
-    }
 }
 
 /// A still as the window holds it (cheap to clone).
@@ -159,18 +162,18 @@ impl From<Ready> for Picture {
     }
 }
 
-/// Decodes the still `generation` (its PNG) on a thread of its own; `done` gets the generation and the still (None
+/// Decodes the still `generation` on a thread of its own; `done` gets the generation and the still (None
 /// when it could not be decoded) on that thread. False when the thread could not start (`done` is not called).
 pub fn spawn_decode(
     generation: u64,
-    png: Vec<u8>,
+    src: StillSrc,
     done: impl FnOnce(u64, Option<Ready>) + Send + 'static,
 ) -> bool {
     std::thread::Builder::new()
         .name("fb-still".into())
         .spawn(move || {
             let t0 = std::time::Instant::now();
-            let ready = Ready::decode(&png, png_image::STILL_MAX_PIXELS);
+            let ready = src.decode(png_image::STILL_MAX_PIXELS).and_then(Ready::of);
             log::debug!("the still decoded in {} ms", t0.elapsed().as_millis());
             done(generation, ready);
         })
@@ -181,6 +184,8 @@ pub fn spawn_decode(
 /// A shown cover.
 pub struct Cover {
     hwnd: HWND,
+    /// The main window it covers (its frames end it).
+    win: u32,
     pub shown_at: Instant,
     /// The tab whose still it shows: another tab in front ends it.
     pub tab: String,
@@ -222,6 +227,7 @@ impl Cover {
     /// as before).
     pub fn show(
         owner: isize,
+        win: u32,
         tab: &str,
         (x, y, w, h): (i32, i32, i32, i32),
         still: &StillPixels,
@@ -245,6 +251,7 @@ impl Cover {
         unsafe {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(Cover {
+                win,
                 hwnd,
                 shown_at: Instant::now(),
                 tab: tab.to_string(),
@@ -260,11 +267,11 @@ impl Cover {
     /// should go now ([`verdict`]), or None.
     pub fn look(&mut self, owner: isize) -> Option<&'static str> {
         if self.hidden_from.is_none() && !view_shows(owner, self.area) {
-            self.hidden_from = Some(frames());
+            self.hidden_from = Some(frames(self.win));
             self.hidden_after =
                 Some(u64::try_from(self.shown_at.elapsed().as_millis()).unwrap_or(0));
         }
-        verdict(self.shown_at.elapsed(), self.hidden_from, frames())
+        verdict(self.shown_at.elapsed(), self.hidden_from, frames(self.win))
     }
 
     pub fn close(self) {
@@ -286,7 +293,7 @@ pub fn covers_most(area: (i32, i32, i32, i32), inner: (i32, i32, i32, i32)) -> b
 
 /// Is a window of the owner's own children (the page's view) still shown over most of the page area `area`
 /// (client px)? The pages' views are the main window's only child windows; the front one fills the page area.
-fn view_shows(owner: isize, area: (i32, i32, i32, i32)) -> bool {
+pub(crate) fn view_shows(owner: isize, area: (i32, i32, i32, i32)) -> bool {
     struct Acc {
         parent: HWND,
         area: (i32, i32, i32, i32),
@@ -334,7 +341,9 @@ fn view_shows(owner: isize, area: (i32, i32, i32, i32)) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{COVER_MAX, HOLD_FRAMES, StillPixels, covers_most, spawn_decode, verdict};
+    use super::{
+        COVER_MAX, HOLD_FRAMES, StillPixels, StillSrc, covers_most, spawn_decode, verdict,
+    };
     use crate::png_image::{self, Rgba};
     use std::borrow::Cow;
     use std::time::Duration;
@@ -403,7 +412,7 @@ mod tests {
         })
         .expect("it encodes");
         let (tx, rx) = std::sync::mpsc::channel();
-        assert!(spawn_decode(7, png, move |g, ready| {
+        assert!(spawn_decode(7, StillSrc::One(png), move |g, ready| {
             let _ = tx.send((g, ready.map(|r| r.pixels.bgra)));
         }));
         let got = rx.recv_timeout(Duration::from_secs(10)).expect("an answer");

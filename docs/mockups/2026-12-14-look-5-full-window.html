@@ -1,0 +1,1375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flare Browser look, page 5: five whole-window directions</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:#0e0e10;color:#e8e6e1;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;min-width:1200px}
+.hd{max-width:1148px;margin:0 auto;padding:28px 0 4px}
+.hd h1{font:650 24px/1.2 "Segoe UI Variable Display","Segoe UI",system-ui;margin:0 0 6px;letter-spacing:-.01em}
+.hd h1 span{color:#a8a59c;font-weight:400}
+.hd p{margin:4px 0;color:#c2bfb5}
+.mix{background:#1a1916;border:1px solid #2c2a26;border-left:3px solid #fe8f34;border-radius:8px;padding:8px 12px;margin:10px 0 6px!important}
+.mix b{color:#fff}
+kbd{font:11px/1 "Cascadia Mono",Consolas,monospace;padding:2px 5px;border-radius:4px;background:#ffffff14;border:1px solid #ffffff22;border-bottom-width:2px;color:inherit;white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:12px;color:#a8a59c}
+.bdg{display:inline-flex;align-items:center;font:700 10px/1 "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:3px 6px;border-radius:4px;vertical-align:middle;color:#0e0e10;white-space:nowrap}
+.bdg.REAL{background:#3ecf8e}.bdg.RUST{background:#f6a25b}.bdg.MICA{background:#6aa8ff}.bdg.STILL{background:#b48cff}.bdg.STRETCH{background:#ff6b6b}
+
+/* look picker: sliding-tab-indicator values */
+.looks{position:relative;display:flex;gap:6px;max-width:1148px;margin:14px auto 0;padding:6px;background:#17171a;border:1px solid #26262b;border-radius:14px}
+.lk{position:relative;z-index:1;flex:1;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;align-items:center;text-align:left;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:#a8a59c;font:inherit;cursor:pointer;transition:color .2s}
+.lk:hover{color:#fff}
+.lk[aria-selected=true]{color:#fff}
+.lk .ln{grid-row:1/3;font:700 24px/1 "Segoe UI Variable Display","Segoe UI";color:#fe8f34}
+.lk .lt{font-weight:600}
+.lk .lsub{display:flex;gap:8px;align-items:center}
+.sw3{display:inline-flex;gap:2px}.sw3 i{width:11px;height:11px;border-radius:3px;border:1px solid #ffffff26}
+.lpill{position:absolute;top:6px;bottom:6px;left:0;width:0;border-radius:10px;background:#26262c;box-shadow:inset 0 1px 0 #ffffff14;transition:left .45s cubic-bezier(.16,1,.3,1),width .6s cubic-bezier(.16,1,.3,1)}
+.lk:focus-visible{outline:2px solid #fe8f34;outline-offset:2px}
+
+.stage{max-width:1148px;margin:14px auto 0}
+.desk{position:relative;width:1148px;height:752px;border-radius:16px;overflow:hidden;padding:44px 24px;isolation:isolate;background:#111}
+.wl{position:absolute;inset:0;opacity:0;transition:opacity .5s ease;z-index:-1}
+.under{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12px;color:#8d8a83}
+.inact{display:none;align-items:center;gap:6px;cursor:pointer;color:#c2bfb5}
+.inact.show{display:inline-flex}
+
+/* ============ the window ============ */
+.win{
+  --side-w:236px;--side-wc:52px;--row-h:34px;--r-row:6px;--r-btn:4px;--btn:32px;--top-h:46px;--addr-h:34px;--r-addr:6px;--grp-gap:2px;
+  --pm-t:0px;--pm-r:8px;--pm-b:8px;--pm-l:0px;--page-r:8px;--page-sh:0 0 0 1px var(--line);
+  --pill-tr:.15s cubic-bezier(0,0,0,1);--side-tr:.15s cubic-bezier(0,0,0,1);
+  --om-r:8px;--om-d:.165s;--om-e:cubic-bezier(0,0,0,1);--om-from:translateY(-8px);
+  --pop-r:8px;--pop-sh:0 8px 24px var(--shadow);--pop-anim:popA .165s cubic-bezier(0,0,0,1);--tip-r:4px;--still:none;
+  --font:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--disp:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--mono:"Cascadia Mono",Consolas,monospace;
+  position:relative;width:1100px;height:664px;margin:0 auto;display:flex;border-radius:8px;overflow:hidden;
+  color:var(--text);font-family:var(--font);font-size:13px;line-height:1.35;
+  box-shadow:0 0 0 1px var(--frame),0 32px 64px rgba(0,0,0,.42),0 2px 8px rgba(0,0,0,.25);
+  user-select:none;-webkit-user-select:none;transition:border-radius .15s}
+.win.maxed{border-radius:0}
+.mica,.tint{position:absolute;inset:0;pointer-events:none}
+.mica{display:none;background:var(--wall);background-attachment:fixed;transition:opacity .3s}
+.win[data-look=a] .mica,.win[data-look=b] .mica{display:block}
+.tint{background:var(--ground);transition:background-color .3s}
+.win.inactive .mica{opacity:0}
+.win.inactive .tint{background:var(--groundflat)}
+.win.inactive .top .ib,.win.inactive .side .fav{opacity:.62}
+.side,.main{position:relative;z-index:1}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.win :focus-visible{outline:2px solid var(--accent);outline-offset:2px;animation:ringIn .35s cubic-bezier(.16,1,.3,1)}
+@keyframes ringIn{from{outline-offset:7px;outline-color:transparent}}
+
+/* sidebar */
+.side{flex:none;width:var(--side-w);display:flex;flex-direction:column;padding:10px 8px 8px;background:var(--side);transition:width var(--side-tr);overflow:hidden}
+.win.coll .side{width:var(--side-wc)}
+.pins{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px;flex:none}
+.win.coll .pins{grid-template-columns:1fr}
+.pin{height:38px;display:grid;place-items:center;border-radius:var(--r-row);background:var(--field);cursor:pointer;transition:background-color .12s,box-shadow .12s}
+.pin:hover{background:var(--hoverhi)}
+.pin.on{background:var(--act);box-shadow:inset 0 0 0 1px var(--accent)}
+.tabs{position:relative;flex:1;min-height:0;overflow:hidden auto;scrollbar-width:none}
+.tpill{position:absolute;left:0;right:0;top:0;height:34px;border-radius:var(--r-row);background:var(--act);transition:transform var(--pill-tr),opacity .15s;pointer-events:none;will-change:transform}
+.tpill.noanim{transition:none}
+.tpill::before{content:"";position:absolute;display:none}
+.trow,.row{position:relative;display:flex;align-items:center;gap:10px;height:var(--row-h);padding:0 6px 0 10px;border-radius:var(--r-row);color:var(--soft);cursor:pointer;white-space:nowrap;transition:background-color .12s,color .12s,height .14s ease,opacity .14s}
+.trow:hover,.row:hover{background:var(--hover);color:var(--text)}
+.trow.on{color:var(--text)}
+.tt,.lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;transition:opacity .12s}
+.win.coll .tt,.win.coll .lbl{opacity:0}
+.win.coll .tx,.win.coll .tn,.win.coll .row .sw{display:none}
+.trow.closing{height:0!important;opacity:0}
+.trow.enter{animation:rowIn .24s cubic-bezier(.16,1,.3,1)}
+@keyframes rowIn{from{height:0;opacity:0}}
+.fav{flex:none;width:16px;height:16px;border-radius:4px;background:var(--fc,#777);color:#fff;font:700 10px/16px "Segoe UI",system-ui;text-align:center;overflow:hidden}
+.fav.ico{background:none;color:var(--icon)}
+.fav.ico .ic{width:16px;height:16px}
+.trow.ld .fav{animation:favPulse .8s ease-in-out infinite alternate}
+@keyframes favPulse{to{opacity:.35}}
+.tn{display:none;font:10px/1 var(--mono);color:var(--dim)}
+.tx{flex:none;width:22px;height:22px;display:grid;place-items:center;border:0;padding:0;border-radius:var(--r-btn);background:transparent;color:var(--icon);opacity:0;cursor:pointer;transition:opacity .1s,background-color .1s}
+.tx .ic{width:14px;height:14px}
+.trow:hover .tx,.trow.on .tx{opacity:1}
+.tx:hover{background:var(--hoverhi);color:var(--text)}
+.newtab{color:var(--dim)}
+.sfoot{flex:none;border-top:1px solid var(--line);padding-top:6px;margin-top:6px;display:flex;flex-direction:column;gap:2px}
+.win.coll .i-side{transform:scaleX(-1)}
+
+/* switch, base = Windows 11 toggle (lexicon toggle-switch, Fluent sizes) */
+.sw{position:relative;flex:none;width:40px;height:20px;padding:0;margin-left:auto;border:1px solid var(--soft);border-radius:99px;background:transparent;cursor:pointer;transition:background-color .15s,border-color .15s}
+.sw .kn{position:absolute;top:3px;left:3px;width:12px;height:12px;border-radius:99px;background:var(--soft);transition:left .15s cubic-bezier(0,0,0,1),width .15s cubic-bezier(0,0,0,1),height .15s,top .15s,background-color .15s}
+.sw:hover .kn{width:14px;height:14px;top:2px;left:2px}
+.sw:active .kn{width:17px}
+.sw[aria-checked=true]{background:var(--accent);border-color:var(--accent)}
+.sw[aria-checked=true] .kn{left:23px;background:var(--onaccent)}
+.sw[aria-checked=true]:hover .kn{left:22px}
+.sw[aria-checked=true]:active .kn{left:19px}
+
+/* main + top row */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--top)}
+.top{flex:none;height:var(--top-h);display:flex;align-items:center;gap:6px;padding:0 0 0 6px}
+.grp{display:flex;align-items:center;gap:var(--grp-gap)}
+.ib{position:relative;flex:none;width:var(--btn);height:var(--btn);display:grid;place-items:center;border:0;padding:0;background:transparent;color:var(--icon);border-radius:var(--r-btn);cursor:pointer;font:inherit;isolation:isolate}
+.ib::before{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--hover);opacity:0;z-index:-1;transition:opacity .12s,inset .12s,background-color .12s}
+.ib:hover{color:var(--text)}
+.ib:hover::before{opacity:1}
+.ib:active::before{background:var(--hoverhi);inset:1px 2px}
+.ib.sm{width:26px;height:26px}
+.ib .i-st{display:none}
+.win.loading .ib.rl .i-rl{display:none}
+.win.loading .ib.rl .i-st{display:block}
+.ib.nl .ic{animation:nudgeL .32s cubic-bezier(.3,1.6,.6,1)}
+.ib.nr .ic{animation:nudgeR .32s cubic-bezier(.3,1.6,.6,1)}
+@keyframes nudgeL{40%{transform:translateX(-3px)}}
+@keyframes nudgeR{40%{transform:translateX(3px)}}
+.ib.off{opacity:.45}
+.cnt{position:absolute;right:-1px;bottom:1px;min-width:14px;height:12px;padding:0 3px;border-radius:6px;background:var(--accent);color:var(--onaccent);font:700 9px/12px var(--mono);text-align:center;overflow:hidden;pointer-events:none}
+.cnt span{display:block;animation:numUp .3s cubic-bezier(.16,1,.3,1)}
+@keyframes numUp{from{transform:translateY(100%);opacity:0}}
+.ib.off .cnt{display:none}
+.ib .mk{display:none;position:absolute;right:4px;top:4px;width:8px;height:8px;border-radius:50%;background:var(--accent);animation:ping 1.4s cubic-bezier(0,0,.2,1) 2}
+.ib.mark .mk{display:block}
+@keyframes ping{from{box-shadow:0 0 0 0 var(--accent)}to{box-shadow:0 0 0 9px transparent}}
+.addr{position:relative;flex:1;min-width:0;height:var(--addr-h);display:flex;align-items:center;gap:8px;padding:0 3px 0 12px;border-radius:var(--r-addr);background:var(--field);color:var(--soft);cursor:text;transition:background-color .15s,box-shadow .15s,border-color .15s}
+.addr:hover{background:var(--hoverhi)}
+.addr .lck{width:14px;height:14px;color:var(--dim)}
+.addr.empty .lck,.addr.app .lck{display:none}
+.url{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.url b{color:var(--text);font-weight:400}
+.url.ph{color:var(--dim)}
+.star .lvl{fill:var(--accent);stroke:none;transform:translateY(24px);transition:transform .3s cubic-bezier(.5,0,.75,.4)}
+.star.on{color:var(--accent)}
+.star.on .lvl{transform:translateY(0);transition:transform .38s cubic-bezier(.2,.7,.3,1)}
+.wbtns{display:flex;align-self:stretch;margin-left:2px}
+.wb{width:44px;border:0;padding:0;background:transparent;color:var(--icon);display:grid;place-items:center;cursor:pointer;transition:background-color .1s,color .1s}
+.wb:hover{background:var(--hover);color:var(--text)}
+.wb.cl:hover{background:#c42b1c;color:#fff}
+.wb .ic{width:14px;height:14px;stroke-width:1.2}
+
+/* page */
+.pwrap{position:relative;flex:1;min-height:0;margin:var(--pm-t) var(--pm-r) var(--pm-b) var(--pm-l)}
+.page{position:absolute;inset:0;overflow:auto;background:var(--pg);color:var(--pgtext);border-radius:var(--page-r);box-shadow:var(--page-sh);scrollbar-width:thin;scrollbar-color:var(--pgline) transparent;user-select:text;-webkit-user-select:text}
+.scrim{position:absolute;inset:0;z-index:3;border-radius:var(--page-r);background:var(--scrim);opacity:0;pointer-events:none;transition:opacity .15s}
+.win.omni-open .scrim{opacity:1;pointer-events:auto}
+.win.omni-open .scrim{-webkit-backdrop-filter:var(--still);backdrop-filter:var(--still)}
+.win.omni-open .page{overflow:hidden}
+.win.omni-open .page *{animation-play-state:paused!important}
+.prog{position:absolute;left:0;top:0;height:2px;width:0;opacity:0;z-index:2;pointer-events:none;background:var(--accent);border-radius:0 2px 2px 0}
+.dock{flex:none;height:0;overflow:hidden;margin:0 var(--pm-r) 0 var(--pm-l);transition:height .2s cubic-bezier(.16,1,.3,1)}
+.win.term .dock{height:calc(140px + var(--pm-b))}
+.dk{height:140px;margin-bottom:var(--pm-b);display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:var(--page-r);overflow:hidden}
+.dkh{display:flex;align-items:center;gap:4px;height:32px;padding:0 4px 0 8px;border-bottom:1px solid var(--line);font-size:12px}
+.dkt{padding:3px 10px;border-radius:var(--r-row);color:var(--dim)}
+.dkt.on{background:var(--hover);color:var(--text)}
+.dsp{flex:1}
+.dk pre{margin:0;padding:8px 12px;font:12px/1.55 var(--mono);color:var(--soft);white-space:pre;user-select:text}
+.caret{display:inline-block;width:7px;height:14px;vertical-align:-2px;background:var(--accent);animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* centered Ctrl+L bar (command-palette) */
+.omni{position:absolute;z-index:20;left:0;top:0;width:600px;display:none;opacity:0;transform:var(--om-from);transition:opacity var(--om-d) ease-out,transform var(--om-d) var(--om-e);background:var(--card);border:1px solid var(--line);border-radius:var(--om-r);box-shadow:var(--pop-sh)}
+.omni.show{display:block}
+.omni.in{opacity:1;transform:none}
+.omni.morph{transition:none;opacity:1;transform:none}
+.oin{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;color:var(--icon);overflow:hidden}
+.oin input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font:inherit;font-size:16px;outline:none}
+.oin input:focus-visible{outline:none;animation:none}
+.oin input::placeholder{color:var(--dim)}
+.olist{padding:0 6px 8px;overflow:hidden;border-top:1px solid var(--line)}
+.ohd{font-size:11px;color:var(--dim);padding:8px 10px 4px;letter-spacing:.02em}
+.orow{display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border-radius:var(--r-row);color:var(--soft);cursor:pointer}
+.orow .ic{color:var(--icon)}
+.orow.sel{background:var(--hoverhi);color:var(--text)}
+.ot{flex:none;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ou{flex:1;min-width:0;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.orow mark{background:none;color:var(--accent)}
+.omni.in:not(.typing) .orow{animation:orIn .26s cubic-bezier(.16,1,.3,1) both;animation-delay:var(--d)}
+@keyframes orIn{from{opacity:0;transform:translateY(-4px)}}
+
+/* border beam (lexicon border-beam, rotating conic instead of offset-path so Firefox/Zen draws it) */
+.beam{position:absolute;inset:-1px;border-radius:inherit;padding:1.5px;opacity:0;pointer-events:none;overflow:hidden;transition:opacity .3s;
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.beam i{position:absolute;left:50%;top:50%;width:1400px;height:1400px;margin:-700px 0 0 -700px;background:conic-gradient(from 0deg,transparent 0 72%,var(--accent) 86%,#fff 90%,var(--neon2) 93%,transparent 95%);animation:spin 2.6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* popups */
+.pop{position:absolute;z-index:25;display:none;padding:4px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:var(--pop-r);box-shadow:var(--pop-sh)}
+.pop.show{display:block;animation:var(--pop-anim)}
+@keyframes popA{from{opacity:0;transform:translateY(-6px)}}
+@keyframes popB{from{opacity:.3;clip-path:inset(0 0 100% 0 round 18px)}to{opacity:1;clip-path:inset(0 0 0 0 round 18px)}}
+@keyframes popC{from{opacity:0;transform:translateY(-10px)}}
+@keyframes popD{from{opacity:0;transform:translateY(4px)}}
+@keyframes popE{from{opacity:0}}
+.mi{display:flex;align-items:center;gap:10px;height:30px;padding:0 10px;border-radius:var(--r-row);color:var(--soft);cursor:pointer;white-space:nowrap}
+.mi:hover{background:var(--hover);color:var(--text)}
+.mi .ic{color:var(--icon)}
+.mi .mk2{margin-left:auto;padding-left:28px;color:var(--dim);font-size:11px}
+.mi .ck path{stroke:var(--accent);stroke-width:2;stroke-dasharray:22;stroke-dashoffset:22;transition:stroke-dashoffset .25s cubic-bezier(.65,0,.45,1)}
+.mi.on .ck path{stroke-dashoffset:0}
+.msep{height:1px;background:var(--line);margin:4px 6px}
+.dlp{width:340px;padding:6px}
+.dhd{padding:6px 8px 4px;font-size:11px;color:var(--dim);letter-spacing:.04em;text-transform:uppercase}
+.dr{display:flex;gap:10px;align-items:center;padding:8px;border-radius:var(--r-row)}
+.dr:hover{background:var(--hover)}
+.dfi{flex:none;width:32px;height:32px;border-radius:8px;display:grid;place-items:center;background:var(--field);color:var(--icon)}
+.dr.run .dfi{color:var(--accent)}
+.dtx{flex:1;min-width:0}
+.dtx b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtx em{font-style:normal;font-size:11px;color:var(--dim)}
+.dbar{display:block;height:4px;border-radius:99px;background:var(--hoverhi);margin-top:5px;overflow:hidden}
+.dbar i{display:block;height:100%;background:var(--accent);border-radius:inherit;transition:width .12s linear}
+.dfoot{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;margin:4px -6px -6px;border-top:1px solid var(--line);color:var(--soft);cursor:pointer}
+.dfoot:hover{color:var(--text);background:var(--hover)}
+.dfoot{border-radius:0 0 var(--pop-r) var(--pop-r)}
+.win kbd{background:var(--hover);border-color:var(--line)}
+
+/* tooltip */
+.tip{position:absolute;z-index:40;left:0;top:0;display:flex;gap:8px;align-items:center;padding:5px 9px;border-radius:var(--tip-r);background:var(--tipbg);color:var(--tipfg);font-size:12px;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .1s;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.tip.show{opacity:1}
+.tip::before{content:"";position:absolute;width:8px;height:8px;background:inherit;transform:rotate(45deg);left:calc(var(--ax,50%) - 4px);top:-4px;z-index:-1}
+.tip.r::before{left:-4px;top:calc(50% - 4px)}
+.tip.t::before{top:auto;bottom:-4px}
+.tip kbd{background:transparent;border-color:currentColor;opacity:.65;font-size:10px;padding:1px 4px}
+
+/* page contents */
+.nt{position:relative;min-height:100%;display:grid;place-items:center;overflow:hidden;padding:30px 0}
+.nt-in{position:relative;text-align:center;width:min(560px,90%)}
+.nt-k{font-size:12px;color:var(--pgsoft);margin:0 0 6px;letter-spacing:.08em;text-transform:uppercase}
+.nt-h{margin:0 0 22px;font:600 32px/1.15 var(--disp);letter-spacing:-.02em;color:var(--pgtext)}
+.nt-s{width:100%;display:flex;align-items:center;gap:10px;height:46px;padding:0 16px;border-radius:var(--om-r);border:1px solid var(--pgline);background:var(--hover);color:var(--pgsoft);font:inherit;cursor:text;transition:border-color .15s,background-color .15s}
+.nt-s:hover{border-color:var(--accent)}
+.nt-s span{flex:1;text-align:left}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:22px}
+.tile{display:flex;flex-direction:column;align-items:center;gap:8px;padding:14px 6px 10px;border-radius:12px;cursor:pointer;color:var(--pgsoft);font-size:12px;transition:background-color .12s}
+.tile:hover{background:var(--hover);color:var(--pgtext)}
+.tile .fav{width:38px;height:38px;border-radius:11px;font-size:15px;line-height:38px}
+.aur{display:none;position:absolute;inset:-20%;pointer-events:none;-webkit-mask-image:radial-gradient(ellipse 80% 70% at 60% 15%,#000 15%,transparent 75%);mask-image:radial-gradient(ellipse 80% 70% at 60% 15%,#000 15%,transparent 75%)}
+.band{position:absolute;inset:0;overflow:hidden;filter:blur(14px) saturate(1.5)}
+.band i{position:absolute;left:0;top:0;width:500%;height:100%;will-change:transform}
+.band .c{background:repeating-linear-gradient(100deg,#2bffb0 10%,#3de0ff 15%,#7b8bff 20%,#c084fc 25%,#2bd3a0 30%) 0 50%/40% 100%;animation:drC 14.667s linear infinite}
+.band .d{background:repeating-linear-gradient(100deg,var(--pg) 0%,var(--pg) 7%,transparent 10%,transparent 12%,var(--pg) 16%) 0 50%/60% 200%;animation:drD 11s linear infinite}
+@keyframes drC{from{transform:translateX(-10%)}to{transform:translateX(-50%)}}
+@keyframes drD{from{transform:translateX(-20%)}to{transform:translateX(-80%)}}
+.art{max-width:700px;margin:0 auto;padding:0 28px 60px}
+.art-nav{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:18px;height:52px;border-bottom:1px solid var(--pgline);font-size:13px;color:var(--pgsoft);background:var(--pg)}
+.art-nav b{color:var(--pgtext);margin-right:auto;margin-left:-8px}
+.art-hero{height:170px;border-radius:12px;margin:22px 0 18px;background:radial-gradient(120% 140% at 85% 10%,rgba(255,255,255,.32),transparent 45%),linear-gradient(135deg,var(--fc),#11111a 130%)}
+.art-k{font-size:12px;color:var(--pgsoft);margin:0}
+.art h1{font:700 30px/1.2 var(--disp);letter-spacing:-.02em;margin:6px 0 14px;color:var(--pgtext)}
+.art p{color:var(--pgsoft);font-size:15px;line-height:1.65;margin:0 0 14px}
+.art blockquote{border-left:3px solid var(--accent);margin:18px 0;padding:2px 0 2px 16px;font-size:17px;color:var(--pgtext)}
+.set{max-width:660px;margin:0 auto;padding:28px 28px 60px}
+.set h1{font:600 26px/1.2 var(--disp);margin:0 0 18px;color:var(--pgtext)}
+.sg{border:1px solid var(--pgline);border-radius:calc(var(--r-row) + 4px);margin-bottom:16px;overflow:hidden}
+.sg h3{margin:0;padding:10px 16px;font-size:11px;font-weight:600;color:var(--pgsoft);letter-spacing:.06em;text-transform:uppercase;border-bottom:1px solid var(--pgline)}
+.srow{display:flex;align-items:center;gap:16px;padding:12px 16px;border-bottom:1px solid var(--pgline)}
+.srow:last-child{border-bottom:0}
+.srow>span{flex:1}
+.srow b{display:block;font-weight:500;color:var(--pgtext)}
+.srow em{font-style:normal;font-size:12px;color:var(--pgsoft)}
+.seg{position:relative;display:inline-flex;padding:3px;border-radius:calc(var(--r-row) + 3px);background:var(--hover);border:1px solid var(--pgline)}
+.seg button{position:relative;z-index:1;border:0;background:none;color:var(--pgsoft);font:inherit;font-size:12px;padding:5px 14px;border-radius:var(--r-row);cursor:pointer;transition:color .2s}
+.seg button.on{color:var(--pgtext)}
+.segp{position:absolute;top:3px;bottom:3px;left:0;width:0;border-radius:var(--r-row);background:var(--pg);box-shadow:0 0 0 1px var(--pgline),0 1px 3px var(--shadow);transition:left .45s cubic-bezier(.16,1,.3,1),width .6s cubic-bezier(.16,1,.3,1)}
+.acc{display:flex;gap:8px}
+.acc button{width:22px;height:22px;padding:0;border-radius:50%;border:0;background:var(--c);cursor:pointer;box-shadow:0 0 0 1px var(--pgline);transition:box-shadow .15s}
+.acc button.on{box-shadow:0 0 0 2px var(--pg),0 0 0 4px var(--c)}
+.sg.dlist{padding:6px}
+
+/* ============ 5A Calm Mica ============ */
+.win[data-look=a] .tpill{box-shadow:inset 0 0 0 1px var(--line)}
+.win[data-look=a] .tpill::before{display:block;left:0;top:50%;width:3px;height:16px;margin-top:-8px;border-radius:3px;background:var(--accent)}
+.win[data-look=a] .addr{box-shadow:inset 0 -1px 0 var(--line)}
+.win[data-look=a].omni-open .addr{box-shadow:inset 0 -2px 0 var(--accent)}
+
+.win[data-look=a] .trow.enter,.win[data-look=e] .trow.enter{animation-duration:.15s}
+.win[data-look=a] .star .lvl,.win[data-look=a] .star.on .lvl{transition-duration:.15s}
+.win[data-look=e] .star .lvl,.win[data-look=e] .star.on .lvl{transition-duration:.12s}
+.win[data-look=a] .ib.nl .ic,.win[data-look=a] .ib.nr .ic{animation-duration:.15s}
+.win[data-look=e] .ib.nl .ic,.win[data-look=e] .ib.nr .ic{animation:none}
+.win[data-look=a] .omni.in:not(.typing) .orow{animation-duration:.15s}
+.win[data-look=e] .omni.in:not(.typing) .orow{animation:none}
+
+/* ============ 5B Liquid Glass ============ */
+.win[data-look=b]{--side-w:240px;--side-wc:58px;--row-h:36px;--r-row:12px;--r-btn:99px;--top-h:54px;--addr-h:38px;--r-addr:99px;--grp-gap:0px;
+  --pm-t:2px;--pm-r:10px;--pm-b:10px;--pm-l:2px;--page-r:14px;--page-sh:0 0 0 1px var(--rim),0 12px 30px var(--shadow);
+  --pill-tr:0s;--side-tr:.42s cubic-bezier(.3,1.25,.5,1);--om-r:26px;--om-from:translateY(-6px);
+  --pop-r:18px;--pop-sh:inset 0 1px 0 rgba(255,255,255,.45),0 24px 50px var(--shadow);--pop-anim:popB .38s cubic-bezier(.3,1.2,.5,1);--tip-r:99px;
+  --still:blur(20px) saturate(1.7);--font:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
+.win[data-look=b] .side{box-shadow:inset -1px 0 0 var(--line)}
+.win[data-look=b] .grp,.win[data-look=b] .addr{background:var(--glass);border:1px solid var(--rim);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 6px 16px var(--shadow)}
+.win[data-look=b] .grp{padding:2px;border-radius:99px}
+.win[data-look=b] .addr:hover{background:var(--glass)}
+.win[data-look=b] .ib{transition:transform .45s cubic-bezier(.3,1.6,.6,1)}
+.win[data-look=b] .ib::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(circle at var(--x,50%) var(--y,50%),rgba(255,255,255,.6),transparent 68%);opacity:0;transition:opacity .38s}
+.win[data-look=b] .ib:active::after{opacity:1;transition:opacity .2s .066s}
+.win[data-look=b] .tpill{background:var(--act);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 0 0 1px var(--rim),0 4px 12px var(--shadow)}
+.win[data-look=b] .pin{background:var(--glass);box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.win[data-look=b] .pop{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,0) 40%),var(--card);border-color:var(--rim)}
+.win[data-look=b] .omni{background:var(--glass);border-color:var(--rim);box-shadow:inset 2px 0 0 rgba(255,120,90,.2),inset -2px 0 0 rgba(90,170,255,.2),inset 0 1px 0 rgba(255,255,255,.45),0 24px 50px var(--shadow)}
+.win[data-look=b] .omni::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;padding:2px;background:linear-gradient(180deg,rgba(255,255,255,.8),rgba(255,255,255,0) 35%,rgba(255,255,255,0) 65%,rgba(255,255,255,.35));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.win[data-look=b] .olist,.win[data-look=b] .orow.sel{border-color:var(--rim)}
+.win[data-look=b] .orow.sel{background:var(--glass);box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.win[data-look=b] .nt-s{background:var(--glass);border-color:var(--rim)}
+.win[data-look=b] .tip{box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 6px 18px rgba(0,0,0,.3)}
+.win[data-look=b] .sw{width:52px;height:30px;border:0;background:rgba(120,120,128,.32);box-shadow:inset 0 1px 2px rgba(0,0,0,.15)}
+.win[data-look=b] .sw .kn,.win[data-look=b] .sw:hover .kn,.win[data-look=b] .sw:active .kn{top:3px;left:3px;width:28px;height:24px;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.22);
+  transition:left .4s cubic-bezier(.16,1,.3,1),top .2s cubic-bezier(.3,1.4,.5,1),width .2s cubic-bezier(.3,1.4,.5,1),height .2s cubic-bezier(.3,1.4,.5,1),background-color .15s,box-shadow .2s}
+.win[data-look=b] .sw[aria-checked=true] .kn,.win[data-look=b] .sw[aria-checked=true]:hover .kn,.win[data-look=b] .sw[aria-checked=true]:active .kn{left:21px}
+.win[data-look=b] .sw.held .kn{width:44px;height:38px;top:-4px;left:-5px;background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.95),inset 0 6px 10px rgba(255,255,255,.35),0 6px 16px rgba(0,0,0,.25)}
+.win[data-look=b] .sw.held[aria-checked=true] .kn{left:13px}
+
+.win[data-look=b][data-theme=light] .pop,.win[data-look=b][data-theme=light] .page{--hover:rgba(0,0,0,.05);--hoverhi:rgba(0,0,0,.08)}
+
+/* ============ 5C Warm Paper ============ */
+.win[data-look=c]{--side-w:240px;--row-h:36px;--r-row:8px;--r-btn:8px;--top-h:54px;--addr-h:36px;--r-addr:10px;--grp-gap:5px;
+  --pm-t:2px;--pm-r:12px;--pm-b:12px;--pm-l:4px;--page-r:10px;--page-sh:0 0 0 1px var(--line),0 12px 30px -8px var(--shadow),0 2px 6px var(--shadow);
+  --pill-tr:.45s cubic-bezier(.16,1,.3,1);--side-tr:.24s cubic-bezier(.16,1,.3,1);--om-r:14px;--om-d:.26s;--om-e:cubic-bezier(.34,1.56,.64,1);--om-from:translateY(-12px);
+  --pop-r:10px;--pop-sh:0 12px 32px -6px var(--shadow),0 2px 6px var(--shadow);--pop-anim:popC .26s cubic-bezier(.34,1.56,.64,1);--tip-r:6px;--still:blur(6px);
+  --disp:Georgia,"Iowan Old Style","Palatino Linotype",serif}
+.win[data-look=c] .top .ib{background:var(--keyface);border:1px solid var(--keyedge);border-bottom-width:3px;color:var(--soft);transition:transform .45s cubic-bezier(.3,1.6,.6,1),border-bottom-width .45s cubic-bezier(.3,1.6,.6,1)}
+.win[data-look=c] .top .ib:active{transform:translateY(2px);border-bottom-width:1px;transition-duration:.07s}
+.win[data-look=c] .top .ib:active::before{inset:0}
+.win[data-look=c] .addr .ib.star{background:none;border:0}
+.win[data-look=c] .addr .ib.star:active{transform:none}
+.win[data-look=c] .addr{background:var(--field);border:1px solid var(--line);box-shadow:inset 0 1px 3px var(--shadow)}
+.win[data-look=c].omni-open .addr{border-color:var(--accent)}
+.win[data-look=c] .tpill{box-shadow:0 0 0 1px var(--line),0 1px 0 var(--keyedge),0 3px 8px var(--shadow)}
+.win[data-look=c] .tpill::before{display:block;right:10px;top:-1px;width:8px;height:12px;background:var(--accent);clip-path:polygon(0 0,100% 0,100% 100%,50% 70%,0 100%)}
+.win[data-look=c] .pin{background:var(--keyface);box-shadow:0 0 0 1px var(--keyedge),0 2px 0 var(--keyedge)}
+.win[data-look=c] .wb{border-radius:0}
+.win[data-look=c] .nt-s{background:var(--pg);box-shadow:0 0 0 1px var(--line),0 6px 18px -6px var(--shadow)}
+.win[data-look=c] .sw{width:44px;height:24px;border:0;background:var(--keyedge);box-shadow:inset 0 2px 3px var(--shadow)}
+.win[data-look=c] .sw .kn,.win[data-look=c] .sw:hover .kn,.win[data-look=c] .sw:active .kn{top:3px;left:3px;width:18px;height:18px;background:var(--keyface);box-shadow:0 2px 0 var(--keyedge),0 2px 5px var(--shadow);transition:left .25s cubic-bezier(.3,1.25,.5,1),width .2s cubic-bezier(.3,1.25,.5,1),background-color .15s}
+.win[data-look=c] .sw[aria-checked=true] .kn,.win[data-look=c] .sw[aria-checked=true]:hover .kn,.win[data-look=c] .sw[aria-checked=true]:active .kn{left:23px;background:#fffaf2}
+.win[data-look=c] .sw:active .kn{width:22px}
+.win[data-look=c] .sw[aria-checked=true]:active .kn{left:19px}
+
+/* ============ 5D Night Studio ============ */
+.win[data-look=d]{--side-w:232px;--row-h:32px;--r-row:4px;--r-btn:4px;--btn:30px;--top-h:44px;--addr-h:32px;--r-addr:6px;
+  --pm-r:0px;--pm-b:0px;--page-r:0px;--page-sh:none;--pill-tr:.18s cubic-bezier(.16,1,.3,1);--side-tr:.2s cubic-bezier(.16,1,.3,1);
+  --om-r:10px;--om-d:.14s;--om-e:ease-out;--om-from:translateY(6px);--pop-r:8px;--pop-sh:0 16px 40px var(--shadow);--pop-anim:popD .12s ease-out;--tip-r:3px;
+  --still:blur(14px) saturate(1.5)}
+.win[data-look=d] .side{box-shadow:inset -1px 0 0 var(--line)}
+.win[data-look=d] .top{box-shadow:inset 0 -1px 0 var(--line)}
+.win[data-look=d] .url{font:12px var(--mono)}
+.win[data-look=d] .tn{display:block}
+.win[data-look=d] .tpill::before{display:block;left:0;top:6px;bottom:6px;width:2px;border-radius:2px;background:var(--accent);box-shadow:0 0 8px var(--accent),0 0 2px var(--accent)}
+.win[data-look=d] .prog{background:linear-gradient(90deg,var(--accent),var(--neon2));box-shadow:0 0 10px var(--accent),0 0 3px var(--neon2)}
+.win[data-look=d] .addr{border:1px solid var(--line)}
+.win[data-look=d].loading .addr .beam,.win[data-look=d] .omni .beam{opacity:1}
+.win[data-look=d] .omni{border-color:var(--line)}
+.win[data-look=d] .ohd,.win[data-look=d] .ou,.win[data-look=d] .dtx em,.win[data-look=d] .mi .mk2{font-family:var(--mono)}
+.win[data-look=d] .aur{display:block}
+.win[data-look=d] .dbar i{background:linear-gradient(90deg,var(--accent),var(--neon2));box-shadow:0 0 8px var(--accent)}
+.win[data-look=d] .pop::before{content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;pointer-events:none;background:radial-gradient(160px circle at var(--x,-300px) var(--y,-300px),var(--accent),transparent 70%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.win[data-look=d] .nt-h{font-weight:700;letter-spacing:-.03em}
+.win[data-look=d] .tile .fav{box-shadow:0 0 0 1px var(--line)}
+.win[data-look=d] .sw{width:38px;height:20px;border:1px solid var(--line);background:rgba(127,127,127,.08)}
+.win[data-look=d] .sw .kn,.win[data-look=d] .sw:hover .kn,.win[data-look=d] .sw:active .kn{top:3px;left:3px;width:12px;height:12px;background:var(--dim);transition:left .18s cubic-bezier(.16,1,.3,1),background-color .18s,box-shadow .18s}
+.win[data-look=d] .sw[aria-checked=true]{background:transparent;border-color:var(--accent)}
+.win[data-look=d] .sw[aria-checked=true] .kn,.win[data-look=d] .sw[aria-checked=true]:hover .kn,.win[data-look=d] .sw[aria-checked=true]:active .kn{left:21px;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+
+/* ============ 5E Quiet Pro ============ */
+.win[data-look=e]{--side-w:220px;--side-wc:44px;--row-h:28px;--r-row:4px;--r-btn:4px;--btn:28px;--top-h:40px;--addr-h:28px;--r-addr:4px;
+  --pm-r:0px;--pm-b:0px;--page-r:0px;--page-sh:none;--pill-tr:.12s ease-out;--side-tr:.12s ease-out;
+  --om-r:6px;--om-d:.09s;--om-e:linear;--om-from:none;--pop-r:6px;--pop-sh:none;--pop-anim:popE .09s linear;--tip-r:3px;font-size:12.5px}
+.win[data-look=e] .side{box-shadow:inset -1px 0 0 var(--line);padding:6px}
+.win[data-look=e] .top{box-shadow:inset 0 -1px 0 var(--line);gap:4px}
+.win[data-look=e] .tpill{background:transparent}
+.win[data-look=e] .tpill::before{display:block;left:0;top:7px;bottom:7px;width:2px;border-radius:1px;background:var(--accent)}
+.win[data-look=e] .trow.on{background:var(--act)}
+.win[data-look=e] .pin{height:30px}
+.win[data-look=e] .addr{border:1px solid var(--line);background:var(--field)}
+.win[data-look=e].omni-open .addr{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.win[data-look=e] .ib:active::before{inset:1px}
+.win[data-look=e] .ib:active .ic{transform:translateY(1px)}
+.win[data-look=e] .art-hero,.win[data-look=e] .tile .fav{border-radius:4px}
+.win[data-look=e] .tile{border-radius:4px}
+.win[data-look=e] .sw{width:28px;height:16px;border:0;background:var(--dim)}
+.win[data-look=e] .sw .kn,.win[data-look=e] .sw:hover .kn,.win[data-look=e] .sw:active .kn{top:2px;left:2px;width:12px;height:12px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .12s ease-out}
+.win[data-look=e] .sw[aria-checked=true] .kn,.win[data-look=e] .sw[aria-checked=true]:hover .kn,.win[data-look=e] .sw[aria-checked=true]:active .kn{left:14px}
+
+/* theme crossfade (REAL: Slint animates colour) */
+.win.theming,.win.theming *:not(.kn):not(.segp):not(.tpill),.win.theming *::before,.win.theming *::after{transition:background-color .35s ease,color .35s ease,border-color .35s ease,fill .35s ease,stroke .35s ease,box-shadow .35s ease!important}
+
+/* info panel */
+.info{max-width:1148px;margin:14px auto 0;padding:18px 20px;background:#151517;border:1px solid #25252a;border-radius:14px}
+.ih{display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:start}
+.inum{font:700 46px/1 "Segoe UI Variable Display","Segoe UI";color:#fe8f34}
+.ih h2{margin:0 0 4px;font-size:20px;display:flex;gap:10px;align-items:center}
+.feel,.ids{margin:3px 0;color:#c2bfb5;font-size:13px}
+.feel b{color:#fff}
+code{font:11.5px "Cascadia Mono",Consolas,monospace;background:#ffffff0f;border:1px solid #ffffff14;padding:1px 5px;border-radius:4px;color:#e8e6e1}
+.score{display:grid;grid-template-columns:auto auto;gap:5px 14px;font-size:12px;color:#a8a59c;align-items:center;background:#1b1b1e;border:1px solid #2a2a2f;border-radius:10px;padding:10px 14px}
+.dots{display:inline-flex;gap:4px}
+.dots i{width:10px;height:10px;border-radius:50%;background:#ffffff1a}
+.dots i.f{background:#fe8f34}
+.icols{display:grid;grid-template-columns:1.1fr 1fr;gap:24px;margin-top:16px}
+.info h3{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:#8d8a83;margin:0 0 8px}
+.rs,.parts{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.rs li,.parts li{display:grid;grid-template-columns:70px 1fr;gap:10px;align-items:baseline;font-size:13px;color:#d6d3ca}
+.rs li .bdg,.parts li .bdg{justify-self:start}
+.parts li b{color:#fff;font-weight:600}
+.foot{max-width:1148px;margin:14px auto 40px;color:#8d8a83;font-size:12px}
+.foot p{margin:4px 0}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+<symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-reload" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5V8H16"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.8v5.4c0 4.2-2.9 7.6-7 9.3-4.1-1.7-7-5.1-7-9.3V6.3z"/><path d="M9 12l2 2 4-4"/></symbol>
+<symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 0 1 4 0V6h3.5A1.5 1.5 0 0 1 19 7.5V11h-1.5a2 2 0 0 0 0 4H19v3.5a1.5 1.5 0 0 1-1.5 1.5H14v-1.5a2 2 0 0 0-4 0V20H6.5A1.5 1.5 0 0 1 5 18.5V15h1.5a2 2 0 0 0 0-4H5V7.5A1.5 1.5 0 0 1 6.5 6H10z"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/></symbol>
+<symbol id="i-term" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M7.5 10l2.5 2-2.5 2M12.5 14.5h4"/></symbol>
+<symbol id="i-min" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+<symbol id="i-max" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6"/></symbol>
+<symbol id="i-side" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15M15.5 10l-2 2 2 2"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="6" y="10.5" width="12" height="9" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.8l2.5 5.1 5.6.8-4 3.9.9 5.6L12 16.6l-5 2.6.9-5.6-4-3.9 5.6-.8z"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6.5v11M15 6.5v11"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15.5V6.5A1.5 1.5 0 0 1 6.5 5h9"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.5 2.5 2.5 13.5 0 16M12 4c-2.5 2.5-2.5 13.5 0 16"/></symbol>
+</svg>
+
+<header class="hd">
+  <h1>Flare Browser look, page 5: <span>five whole-window directions</span></h1>
+  <p>Each big tab is the whole browser in one look. It is live: hover and click the tabs, click the address bar, the buttons, the switch in the Settings row, right-click a tab.</p>
+  <p class="mix"><b>Mix and match:</b> you do not have to take one look whole. Say for example "sidebar from 5A, buttons from 5B, Ctrl+L bar from 5D". Each look lists its parts with a badge under the window.</p>
+  <p>Keys: <kbd>L</kbd> opens the centered bar, <kbd>Esc</kbd> closes, <kbd>1</kbd> to <kbd>5</kbd> pick a look, <kbd>T</kbd> flips light and dark, <kbd>S</kbd> folds the sidebar, <kbd>J</kbd> opens downloads.</p>
+  <div class="legend">
+    <span><span class="bdg REAL">REAL</span> Slint animate or plain drawing, cheap</span>
+    <span><span class="bdg RUST">RUST</span> a spring or pixels stepped in Rust</span>
+    <span><span class="bdg MICA">MICA</span> real Windows 11 Mica through DWM, needs a spike</span>
+    <span><span class="bdg STILL">STILL</span> blur of a frozen page picture, centered bars only</span>
+    <span><span class="bdg STRETCH">STRETCH</span> hard: refraction, live glass</span>
+  </div>
+</header>
+
+<p style="max-width:1148px;margin:10px auto 0;font-size:12px;color:#a8a59c">Dark / Light for the window: <button id="hdTheme" style="font:inherit;color:#fff;background:#26262c;border:1px solid #333;border-radius:6px;padding:3px 10px;cursor:pointer">Flip light and dark (T)</button> (each look starts in its own default)</p>
+<nav class="looks" id="looks" role="tablist" aria-label="Looks"></nav>
+
+<section class="stage">
+  <div class="desk" id="desk">
+    <div class="wl" id="wl1"></div><div class="wl" id="wl2"></div>
+    <div class="win" id="win" data-look="a">
+      <div class="mica"></div><div class="tint"></div>
+      <aside class="side">
+        <div class="pins" id="pins"></div>
+        <div class="tabs" id="tabs">
+          <i class="tpill" id="tpill"></i>
+          <div class="tlist" id="tlist"></div>
+          <div class="row newtab" data-act="newtab" data-tip="New tab" data-k="Ctrl+T" data-side="1"><svg class="ic"><use href="#i-plus"/></svg><span class="lbl">New tab</span></div>
+        </div>
+        <div class="sfoot">
+          <div class="row" data-act="settings" data-tip="Settings" data-side="1"><svg class="ic"><use href="#i-gear"/></svg><span class="lbl">Settings</span><button class="sw" id="themeSw" role="switch" aria-checked="true" aria-label="Dark theme" data-tip="Dark theme" data-k="T"><i class="kn"></i></button></div>
+          <div class="row" id="collRow" data-act="collapse" data-tip="Collapse sidebar" data-k="S" data-side="1"><svg class="ic i-side"><use href="#i-side"/></svg><span class="lbl" id="collLbl">Collapse</span></div>
+        </div>
+      </aside>
+      <div class="main" id="main">
+        <div class="top">
+          <div class="grp nav">
+            <button class="ib" data-act="back" data-tip="Back" data-k="Alt+Left"><svg class="ic"><use href="#i-back"/></svg></button>
+            <button class="ib" data-act="fwd" data-tip="Forward" data-k="Alt+Right"><svg class="ic"><use href="#i-fwd"/></svg></button>
+            <button class="ib rl" data-act="reload" data-tip="Reload" data-k="Ctrl+R"><svg class="ic i-rl"><use href="#i-reload"/></svg><svg class="ic i-st"><use href="#i-x"/></svg></button>
+          </div>
+          <div class="addr" id="addr" data-act="omni">
+            <i class="beam"><i></i></i>
+            <svg class="ic lck"><use href="#i-lock"/></svg>
+            <span class="url" id="url"></span>
+            <button class="ib sm star" id="star" data-act="star" data-tip="Bookmark this page" data-k="Ctrl+D"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><clipPath id="stc"><path d="M12 3.8l2.5 5.1 5.6.8-4 3.9.9 5.6L12 16.6l-5 2.6.9-5.6-4-3.9 5.6-.8z"/></clipPath><g clip-path="url(#stc)"><rect class="lvl" x="0" y="0" width="24" height="24"/></g><path d="M12 3.8l2.5 5.1 5.6.8-4 3.9.9 5.6L12 16.6l-5 2.6.9-5.6-4-3.9 5.6-.8z"/></svg></button>
+          </div>
+          <div class="grp tools">
+            <button class="ib" id="shield" data-act="shield" data-tip="Ad blocking is on"><svg class="ic"><use href="#i-shield"/></svg><span class="cnt" id="cnt"><span>23</span></span></button>
+            <button class="ib" id="extBtn" data-act="ext" data-tip="Extensions"><svg class="ic"><use href="#i-puzzle"/></svg></button>
+            <button class="ib" id="dlBtn" data-act="dl" data-tip="Downloads" data-k="Ctrl+J"><svg class="ic"><use href="#i-download"/></svg><i class="mk"></i></button>
+            <button class="ib" data-act="term" data-tip="Terminal" data-k="Ctrl+`"><svg class="ic"><use href="#i-term"/></svg></button>
+          </div>
+          <div class="wbtns">
+            <button class="wb" data-act="min" data-tip="Minimise"><svg class="ic"><use href="#i-min"/></svg></button>
+            <button class="wb" data-act="max" data-tip="Maximise"><svg class="ic"><use href="#i-max"/></svg></button>
+            <button class="wb cl" data-act="wclose" data-tip="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="pwrap" id="pwrap">
+          <div class="page" id="page"></div>
+          <i class="prog" id="prog"></i>
+          <div class="scrim" id="scrim"></div>
+        </div>
+        <div class="dock" id="dock"><div class="dk">
+          <div class="dkh"><span class="dkt on">pwsh</span><span class="dkt">cargo</span><span class="dsp"></span><button class="ib sm" data-act="term" data-tip="Hide terminal"><svg class="ic"><use href="#i-x"/></svg></button></div>
+<pre>PS C:\Users\Max\Flare-Browser&gt; cargo build --release -p fb
+   Compiling fb v0.9.2 (crates/fb)
+    Finished release profile [optimized] in 41.2 s
+PS C:\Users\Max\Flare-Browser&gt; <i class="caret"></i></pre>
+        </div></div>
+        <div class="omni" id="omni" role="dialog" aria-label="Search or type an address">
+          <i class="beam"><i></i></i>
+          <div class="oin" id="oin"><svg class="ic"><use href="#i-search"/></svg><input id="oq" type="text" autocomplete="off" spellcheck="false" placeholder="Search or type an address"><kbd>Esc</kbd></div>
+          <div class="olist" id="olist"></div>
+        </div>
+      </div>
+      <div class="pop menu" id="menu" role="menu"></div>
+      <div class="pop dlp" id="dlp"></div>
+      <div class="tip" id="tip" role="tooltip"></div>
+    </div>
+  </div>
+  <div class="under">
+    <span>The wallpaper around the window is fake. In 5A and 5B the sidebar and top row show it through, the way real Mica would.</span>
+    <label class="inact" id="inactBox"><input type="checkbox" id="inact"> Show the window inactive (Mica goes flat)</label>
+  </div>
+</section>
+
+<section class="info" id="info" aria-live="polite"></section>
+
+<div class="foot">
+  <p>Today the app caps motion at 150 ms (Motion.d) and turns it off when Windows "Animation effects" is off. Looks that go longer say so; this page also stops motion when your system asks for reduced motion.</p>
+  <p>Mockup only: no network, all drawing is CSS in this file. Effect values come from ui-lexicon src/effects.js (springs as stiffness (2 pi / response)^2, damping 4 pi ratio / response).</p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var RM = false;
+  try { RM = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function safe(n, f) { try { return f(); } catch (e) { if (window.console) console.error('[mockup] ' + n, e); } }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function ic(id) { return '<svg class="ic" aria-hidden="true"><use href="#i-' + id + '"/></svg>'; }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function lerp(a, b, p) { return a + (b - a) * p; }
+  function bdg(b) { return '<span class="bdg ' + b + '">' + b + '</span>'; }
+
+  /* ---------- springs: the lexicon's Apple mapping, velocity kept on retarget (interruptible-spring-hand-off) ---------- */
+  var live = [], raf = 0, last = 0;
+  function Spring(x, resp, ratio, cb, eps) { this.x = x; this.v = 0; this.t = x; this.cb = cb; this.e = eps || 0.01; this.tune(resp, ratio); }
+  Spring.prototype.tune = function (r, z) { this.k = Math.pow(2 * Math.PI / r, 2); this.c = 4 * Math.PI * z / r; return this; };
+  Spring.prototype.stop = function () { var i = live.indexOf(this); if (i >= 0) live.splice(i, 1); };
+  Spring.prototype.snap = function (t) { this.stop(); this.x = this.t = t; this.v = 0; this.cb(t); };
+  Spring.prototype.to = function (t) {
+    this.t = t;
+    if (RM) { this.snap(t); return; }
+    if (live.indexOf(this) < 0) live.push(this);
+    if (!raf) { last = performance.now(); raf = requestAnimationFrame(loop); }
+  };
+  function loop(now) {
+    var dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+    var n = Math.max(1, Math.round(dt * 1000)), h = dt / n;
+    for (var i = live.length - 1; i >= 0; i--) {
+      var s = live[i];
+      for (var j = 0; j < n; j++) { var a = -s.k * (s.x - s.t) - s.c * s.v; s.v += a * h; s.x += s.v * h; }
+      if (Math.abs(s.v) < s.e * 10 && Math.abs(s.x - s.t) < s.e) { s.x = s.t; s.v = 0; live.splice(i, 1); }
+      try { s.cb(s.x); } catch (e) {}
+    }
+    raf = live.length ? requestAnimationFrame(loop) : 0;
+  }
+
+  /* ---------- design tokens: one object per look, dark and light ---------- */
+  var WALL = {
+    aD: 'radial-gradient(40% 60% at 32% 42%, #4f8bff 0%, #2346c7 35%, transparent 70%), radial-gradient(45% 55% at 70% 62%, #8f5bff 0%, transparent 70%), linear-gradient(135deg, #0a1230, #151a3d)',
+    aL: 'radial-gradient(40% 60% at 32% 42%, #a9c8ff 0%, transparent 70%), radial-gradient(45% 55% at 70% 62%, #d9c6ff 0%, transparent 70%), linear-gradient(135deg, #e6eeff, #f3ecff)',
+    bD: 'radial-gradient(30% 45% at 18% 28%, #ff7a3d 0%, transparent 70%), radial-gradient(35% 50% at 82% 22%, #ff3d8b 0%, transparent 70%), radial-gradient(40% 50% at 55% 88%, #19c3b2 0%, transparent 70%), linear-gradient(160deg, #1b1030, #0d2236)',
+    bL: 'radial-gradient(30% 45% at 18% 28%, #ffb48a 0%, transparent 70%), radial-gradient(35% 50% at 82% 22%, #ff9cc2 0%, transparent 70%), radial-gradient(40% 50% at 55% 88%, #8fe8dc 0%, transparent 70%), linear-gradient(160deg, #f8efe8, #e8f2f6)',
+    cL: 'radial-gradient(50% 60% at 30% 30%, #f6dcbc 0%, transparent 70%), radial-gradient(40% 50% at 80% 80%, #e2c9a4 0%, transparent 70%), linear-gradient(135deg, #e9dcc6, #d8c6a8)',
+    cD: 'radial-gradient(50% 60% at 30% 30%, #3a2c1f 0%, transparent 70%), linear-gradient(135deg, #2a221b, #15110d)',
+    dD: 'radial-gradient(40% 50% at 82% 18%, rgba(61,224,255,.28) 0%, transparent 70%), radial-gradient(40% 50% at 18% 82%, rgba(255,138,43,.24) 0%, transparent 70%), #050507',
+    dL: 'radial-gradient(40% 50% at 82% 18%, rgba(0,150,199,.22) 0%, transparent 70%), radial-gradient(40% 50% at 18% 82%, rgba(255,106,0,.2) 0%, transparent 70%), #e7e7ec',
+    eD: 'linear-gradient(180deg, #2a2a2c, #1d1d1f)',
+    eL: 'linear-gradient(180deg, #dedee2, #cfcfd4)'
+  };
+  var DEF = { wall: '#111', ground: '#171717', groundflat: '#171717', side: 'transparent', top: 'transparent', pg: '#1c1c1c', pgtext: '#dedacf', pgsoft: '#a9a69e', pgline: 'rgba(255,255,255,.07)',
+    card: '#1f1f1e', text: '#dedacf', soft: '#c2bfb5', icon: '#929089', dim: '#716f6a', hover: 'rgba(255,255,255,.06)', hoverhi: 'rgba(255,255,255,.11)', line: 'rgba(255,255,255,.07)',
+    field: 'rgba(255,255,255,.04)', accent: '#fe8f34', accenthi: '#f6a25b', onaccent: '#1a1209', act: 'rgba(255,255,255,.09)', tipbg: '#1f1f1e', tipfg: '#dedacf', scrim: 'rgba(0,0,0,.32)',
+    glass: 'transparent', rim: 'transparent', neon2: '#3de0ff', keyface: 'transparent', keyedge: 'transparent', shadow: 'rgba(0,0,0,.4)', frame: 'rgba(255,255,255,.1)' };
+
+  var LOOKS = {
+    a: { num: '5A', name: 'Calm Mica', badge: 'MICA', def: 'dark', mica: true, spring: false, morph: false,
+      ids: ['windows-taskbar-flyout', 'windows-start-menu', 'sliding-tab-indicator', 'toggle-switch', 'focus-ring', 'command-palette'],
+      feels: 'Windows 11 itself, or Edge with vertical tabs. Calm and native. Nothing jumps.',
+      scores: [4, 4, 2, 3],
+      lines: [
+        ['MICA', 'Sidebar and top row on Mica Alt (DWMSBT_TABBEDWINDOW). Simulated here from a fake wallpaper. Real Mica goes flat when the window is inactive (tick the box under the window). Needs a 1 to 2 day spike.'],
+        ['REAL', 'The page as a card inset 8 px with round corners: WebBackend::set_view_corners already rounds a view (the extension popup, PR 17).'],
+        ['REAL', 'Tab pill and its 3 px accent marker slide in 150 ms on cubic-bezier(0, 0, 0, 1), the Fluent curve. Menus use the measured Windows flyout: 165 ms, same curve.'],
+        ['STILL', 'The Ctrl+L bar dims the frozen page (black at 0.32, as today), no blur. Popup shadows are 9-slice images (RUST-made, like popup_look today), never animated.']
+      ],
+      parts: [
+        ['Sidebar', 'MICA', 'Mica Alt through the wallpaper, 6 px rows, accent marker on the active tab'],
+        ['Top row', 'MICA', 'the same Mica, no fill, plain 32 px icon buttons'],
+        ['Buttons', 'REAL', 'hover fill 6 %, press draws the fill 1 to 2 px smaller'],
+        ['Address', 'REAL', 'Windows 11 text box: soft field, a bottom line that turns accent'],
+        ['Ctrl+L bar', 'STILL', 'flat card over the dimmed still, slides 8 px'],
+        ['Popups', 'RUST', 'flat card, 1 px rim, 9-slice image shadow, 165 ms flyout'],
+        ['Switch', 'REAL', 'Windows 11 toggle: outline when off, knob grows on hover, stretches on press'],
+        ['Motion', 'REAL', '150 ms or less, except the 165 ms flyout and the 350 ms theme fade']
+      ],
+      dark: { wall: WALL.aD, ground: 'rgba(30,30,30,.80)', groundflat: '#202020', pg: '#1c1c1c', pgtext: '#e6e3da', pgsoft: '#a9a69e', card: '#2c2c2c', text: '#e8e5dc', soft: '#c2bfb5', icon: '#a19e96', dim: '#76746e',
+        hover: 'rgba(255,255,255,.06)', hoverhi: 'rgba(255,255,255,.10)', line: 'rgba(255,255,255,.08)', field: 'rgba(255,255,255,.06)', act: 'rgba(255,255,255,.09)', tipbg: '#2c2c2c', tipfg: '#e8e5dc', shadow: 'rgba(0,0,0,.45)' },
+      light: { wall: WALL.aL, ground: 'rgba(238,240,245,.78)', groundflat: '#f3f3f3', pg: '#ffffff', pgtext: '#1f1e1c', pgsoft: '#5f5d58', pgline: 'rgba(0,0,0,.07)', card: '#f9f9f9', text: '#1b1a19', soft: '#45433f', icon: '#5f5d58', dim: '#8f8c86',
+        hover: 'rgba(0,0,0,.05)', hoverhi: 'rgba(0,0,0,.08)', line: 'rgba(0,0,0,.08)', field: 'rgba(255,255,255,.75)', accent: '#d4650f', accenthi: '#e27a26', onaccent: '#fff', act: 'rgba(255,255,255,.72)', tipbg: '#2c2c2c', tipfg: '#f3f3f3', scrim: 'rgba(0,0,0,.18)', shadow: 'rgba(0,0,0,.18)', neon2: '#005fb8', frame: 'rgba(0,0,0,.14)' }
+    },
+    b: { num: '5B', name: 'Liquid Glass', badge: 'STRETCH', def: 'dark', mica: true, spring: true, morph: true,
+      ids: ['liquid-glass', 'glassmorphism', 'interactive-glass-button', 'glass-switch-knob-lift', 'glass-dialog-morph-from-source-button', 'glass-menu-bubble', 'glass-toolbar-morph', 'interruptible-spring-hand-off'],
+      feels: 'iOS 26 on a PC. Bright rims, things that swell and bounce, the search bar grows out of the address field.',
+      scores: [5, 2, 5, 4],
+      lines: [
+        ['STRETCH', 'True Liquid Glass (lens bend and colour fringe at the rim) only works on the Ctrl+L pill, over the blurred still: about 1 to 3 ms, an estimate, not measured.'],
+        ['STILL', 'The frost under the Ctrl+L pill is the existing still blur (blur 20 px, saturate 1.7 here, the lexicon glassmorphism values). The page is frozen while it is open.'],
+        ['RUST', 'Springs: the tab pill overshoots and stretches with speed (glass-toolbar-morph, response .39, ratio .55), the bar morphs out of the address field, the switch knob lifts into a lens. Stepped per frame like side_slide.rs.'],
+        ['REAL', 'Capsules, menus, the downloads card and tooltips are FAKE glass: tint, gradient, a 1 px top rim. Live blur of the page behind small popups is impossible. The sidebar can only show the wallpaper (MICA).']
+      ],
+      parts: [
+        ['Sidebar', 'MICA', 'Desktop Acrylic or Mica tint, a 12 px glass pill on a spring'],
+        ['Top row', 'REAL', 'three fake-glass capsules with a bright top rim'],
+        ['Buttons', 'RUST', 'a light layer at the pointer, leans 3 px toward it on press, springs back'],
+        ['Address', 'RUST', 'a glass capsule; a click morphs it into the Ctrl+L pill'],
+        ['Ctrl+L bar', 'STRETCH', 'glass pill over the blurred still, refraction rim'],
+        ['Popups', 'REAL', 'fake glass bubble that grows down from its button (a clip, not a scale)'],
+        ['Switch', 'RUST', 'the knob lifts into a clear lens while held, glides, then drops'],
+        ['Motion', 'RUST', 'springs up to 420 ms: above the 150 ms cap, needs your yes']
+      ],
+      dark: { wall: WALL.bD, ground: 'rgba(18,16,26,.55)', groundflat: '#1b1a22', side: 'rgba(255,255,255,.04)', pg: '#16151c', pgtext: '#f5f5f7', pgsoft: '#a1a1aa', pgline: 'rgba(255,255,255,.08)', card: 'rgba(44,42,54,.92)',
+        text: '#f5f5f7', soft: '#d1d1d6', icon: '#e5e5ea', dim: '#98989d', hover: 'rgba(255,255,255,.10)', hoverhi: 'rgba(255,255,255,.16)', line: 'rgba(255,255,255,.14)', field: 'rgba(255,255,255,.10)',
+        accent: '#ff9f0a', accenthi: '#ffb340', onaccent: '#1a1000', act: 'rgba(255,255,255,.16)', tipbg: 'rgba(30,30,36,.94)', tipfg: '#f5f5f7', scrim: 'rgba(10,8,20,.25)', glass: 'rgba(255,255,255,.13)', rim: 'rgba(255,255,255,.34)', shadow: 'rgba(0,0,0,.35)', neon2: '#64d2ff' },
+      light: { wall: WALL.bL, ground: 'rgba(255,255,255,.5)', groundflat: '#ecebf0', side: 'rgba(255,255,255,.18)', pg: '#ffffff', pgtext: '#1d1d1f', pgsoft: '#6e6e73', pgline: 'rgba(0,0,0,.07)', card: 'rgba(250,250,252,.92)',
+        text: '#1d1d1f', soft: '#3a3a3c', icon: '#2c2c2e', dim: '#8e8e93', hover: 'rgba(255,255,255,.45)', hoverhi: 'rgba(255,255,255,.65)', line: 'rgba(0,0,0,.08)', field: 'rgba(255,255,255,.5)',
+        accent: '#ff8a00', accenthi: '#ff9f0a', onaccent: '#fff', act: 'rgba(255,255,255,.62)', tipbg: 'rgba(30,30,36,.92)', tipfg: '#fff', scrim: 'rgba(255,255,255,.12)', glass: 'rgba(255,255,255,.42)', rim: 'rgba(255,255,255,.85)', shadow: 'rgba(60,40,90,.22)', neon2: '#0a84ff', frame: 'rgba(0,0,0,.14)' }
+    },
+    c: { num: '5C', name: 'Warm Paper', badge: 'RUST', def: 'light', mica: false, spring: false, morph: false,
+      ids: ['keycap-press-with-synthesized-click', 'press-feedback', 'bookmark-ribbon-fill', 'sliding-tab-indicator', 'popover', 'theme-toggle-reveal'],
+      feels: 'A good notebook on a wooden desk. Soft, tactile, friendly. Keys you want to press.',
+      scores: [4, 4, 3, 2],
+      lines: [
+        ['REAL', 'Light theme first. The Theme tokens are already in-properties; about 100 hard-coded colours must become tokens first (2 PRs, 3 to 5 days).'],
+        ['REAL', 'Keycap buttons sink 2 px and their edge thins on press: a y offset plus colour, 70 ms down, a springy 450 ms up on cubic-bezier(.3, 1.6, .6, 1), an easing Slint has.'],
+        ['RUST', 'Soft shadows under the page card, the active tab and popups are pre-made 9-slice images at device size (no box-shadow in the renderer). Static, never animated.'],
+        ['REAL', 'The star fills like ink rising in a ribbon (a rectangular clip that grows). Serif headings only on our own pages: new tab, settings.']
+      ],
+      parts: [
+        ['Sidebar', 'RUST', 'cream paper; the active tab is a raised card (image shadow) with a small orange ribbon'],
+        ['Top row', 'REAL', 'paper ground, keycaps in small groups'],
+        ['Buttons', 'REAL', 'keycaps: 3 px edge, sink on press, springy release'],
+        ['Address', 'REAL', 'an inset well with a soft inner line'],
+        ['Ctrl+L bar', 'STILL', 'paper card drops in with a small overshoot over a soft blur'],
+        ['Popups', 'RUST', 'paper cards with 9-slice soft shadows (images)'],
+        ['Switch', 'REAL', 'chunky track, the knob overshoots (cubic-bezier .3, 1.25, .5, 1 from faces.slint)'],
+        ['Motion', 'REAL', '240 to 450 ms springy easings: above the 150 ms cap']
+      ],
+      light: { wall: WALL.cL, ground: '#f3ecdf', groundflat: '#f3ecdf', side: '#ece3d2', top: '#f3ecdf', pg: '#fffdf8', pgtext: '#2a2320', pgsoft: '#6b5f53', pgline: 'rgba(90,60,20,.12)', card: '#fffaf1',
+        text: '#2a2320', soft: '#4d433b', icon: '#6b5f53', dim: '#85775f', hover: 'rgba(110,70,20,.07)', hoverhi: 'rgba(110,70,20,.11)', line: 'rgba(90,60,20,.13)', field: '#fbf6ec',
+        accent: '#e8722a', accenthi: '#f08c45', onaccent: '#fff', act: '#fffdf8', tipbg: '#2f2620', tipfg: '#fbf4e6', scrim: 'rgba(80,55,25,.16)', keyface: '#fffaf2', keyedge: '#d6c8b0', shadow: 'rgba(90,60,20,.16)', neon2: '#4f7a5a', frame: 'rgba(60,40,10,.18)' },
+      dark: { wall: WALL.cD, ground: '#1f1b17', groundflat: '#1f1b17', side: '#1a1714', top: '#1f1b17', pg: '#27221d', pgtext: '#efe6d6', pgsoft: '#b3a691', pgline: 'rgba(255,230,190,.09)', card: '#2d2721',
+        text: '#efe6d6', soft: '#cfc3b0', icon: '#a89a86', dim: '#7d7062', hover: 'rgba(255,230,190,.06)', hoverhi: 'rgba(255,230,190,.10)', line: 'rgba(255,230,190,.09)', field: '#16130f',
+        accent: '#fe8f34', accenthi: '#f6a25b', onaccent: '#1a1209', act: '#2d2721', tipbg: '#0f0d0b', tipfg: '#efe6d6', scrim: 'rgba(0,0,0,.35)', keyface: '#2d2721', keyedge: '#0e0c0a', shadow: 'rgba(0,0,0,.5)', neon2: '#8fbf8f' }
+    },
+    d: { num: '5D', name: 'Night Studio', badge: 'RUST', def: 'dark', mica: false, spring: false, morph: false,
+      ids: ['border-beam', 'aurora-background', 'progress-bar', 'cursor-glow-border', 'backdrop', 'keyboard-key-hint', 'command-palette'],
+      feels: 'A music studio at night, or a code editor. Black, sharp, and neon light that runs while something works.',
+      scores: [4, 3, 3, 2],
+      lines: [
+        ['RUST', 'A border beam runs round the address field while a page loads, and round the Ctrl+L pill: a conic gradient whose angle Rust steps per frame, repainting the ring only (about the cost of quick_glow).'],
+        ['REAL', 'Neon progress line at the page top (its width animates). The glow under it and under the tab marker is an image strip, made in Rust (RUST part).'],
+        ['REAL', 'Aurora new tab as a local web page in WebView2 (full CSS). Today the new tab is about:blank, so the page itself is new work. As a Slint page it would be STRETCH: no blur.'],
+        ['RUST', 'Cursor glow on popup borders follows the pointer: a radial brush re-centred on each move. Mono details use Consolas, already font-mono.']
+      ],
+      parts: [
+        ['Sidebar', 'RUST', 'near black, neon marker with a glow image, mono tab numbers'],
+        ['Top row', 'REAL', 'black bar, 1 px line, mono address'],
+        ['Buttons', 'REAL', 'plain icons, hover fill 5 %'],
+        ['Address', 'RUST', 'border beam while loading'],
+        ['Ctrl+L bar', 'STILL', 'dark pill over a blurred, darkened still (backdrop .55), beam on the rim'],
+        ['Popups', 'RUST', 'dark cards, cursor-glow border'],
+        ['Switch', 'REAL', 'outline track, glowing accent knob'],
+        ['Motion', 'REAL', 'fast: 120 to 200 ms on cubic-bezier(.16, 1, .3, 1)']
+      ],
+      dark: { wall: WALL.dD, ground: '#0a0a0c', groundflat: '#0a0a0c', side: '#070708', top: '#0a0a0c', pg: '#0e0e11', pgtext: '#f4f4f5', pgsoft: '#9d9da8', pgline: 'rgba(255,255,255,.07)', card: '#121216',
+        text: '#f4f4f5', soft: '#b4b4bd', icon: '#8b8b96', dim: '#6c6c78', hover: 'rgba(255,255,255,.05)', hoverhi: 'rgba(255,255,255,.09)', line: 'rgba(255,255,255,.08)', field: '#111115',
+        accent: '#ff8a2b', accenthi: '#ffb36b', onaccent: '#0a0a0c', act: 'linear-gradient(90deg, rgba(255,138,43,.16), rgba(255,138,43,0) 80%)', tipbg: '#f4f4f5', tipfg: '#0a0a0c', scrim: 'rgba(6,5,10,.55)', neon2: '#3de0ff', shadow: 'rgba(0,0,0,.6)' },
+      light: { wall: WALL.dL, ground: '#f2f2f5', groundflat: '#f2f2f5', side: '#e9e9ee', top: '#f2f2f5', pg: '#ffffff', pgtext: '#0a0a0c', pgsoft: '#55555f', pgline: 'rgba(0,0,0,.08)', card: '#ffffff',
+        text: '#0a0a0c', soft: '#33333a', icon: '#55555f', dim: '#8b8b96', hover: 'rgba(0,0,0,.05)', hoverhi: 'rgba(0,0,0,.08)', line: 'rgba(0,0,0,.10)', field: '#ffffff',
+        accent: '#ff6a00', accenthi: '#ff8a2b', onaccent: '#fff', act: 'linear-gradient(90deg, rgba(255,106,0,.14), rgba(255,106,0,0) 80%)', tipbg: '#0a0a0c', tipfg: '#f4f4f5', scrim: 'rgba(240,240,245,.45)', neon2: '#0096c7', shadow: 'rgba(0,0,0,.15)', frame: 'rgba(0,0,0,.14)' }
+    },
+    e: { num: '5E', name: 'Quiet Pro', badge: 'REAL', def: 'light', mica: false, spring: false, morph: false,
+      ids: ['focus-ring', 'sliding-tab-indicator', 'press-feedback', 'dropdown-menu', 'toggle-switch', 'keyboard-key-hint'],
+      feels: 'Linear, or a pro IDE. Dense, crisp, out of the way. The page is the star.',
+      scores: [3, 5, 1, 1],
+      lines: [
+        ['REAL', 'Flat surfaces and 1 px lines. No images, no shadows, no glass. The cheapest look to build and to keep fast.'],
+        ['REAL', 'A 2 px accent marker slides between tabs in 120 ms; the focus ring closes in from 7 px to 2 px (focus-ring).'],
+        ['REAL', 'Dense 28 px rows and 28 px buttons; menus fade in 90 ms; a press draws the fill 1 px smaller and the icon 1 px lower.'],
+        ['REAL', 'Nothing here needs Rust pixels. The risk is taste: it can feel plain next to 5A or 5B.']
+      ],
+      parts: [
+        ['Sidebar', 'REAL', 'flat, 1 px line, 28 px rows, a 2 px marker'],
+        ['Top row', 'REAL', '40 px tall, a 1 px line under it'],
+        ['Buttons', 'REAL', '28 px, square-ish, fill on hover'],
+        ['Address', 'REAL', '1 px box, accent ring while the bar is open'],
+        ['Ctrl+L bar', 'REAL', 'flat card, no blur, a 90 ms fade'],
+        ['Popups', 'REAL', 'flat 1 px boxes, no shadow'],
+        ['Switch', 'REAL', 'a small crisp switch, 120 ms'],
+        ['Motion', 'REAL', '90 to 150 ms; only the theme fade (350 ms) is longer']
+      ],
+      dark: { wall: WALL.eD, ground: '#161616', groundflat: '#161616', side: '#161616', top: '#161616', pg: '#1b1b1b', pgtext: '#e4e4e4', pgsoft: '#9a9a9a', pgline: '#2a2a2a', card: '#1c1c1c',
+        text: '#e4e4e4', soft: '#b0b0b0', icon: '#8f8f8f', dim: '#7a7a7a', hover: 'rgba(255,255,255,.05)', hoverhi: 'rgba(255,255,255,.08)', line: '#2a2a2a', field: '#1b1b1b',
+        accent: '#fe8f34', accenthi: '#f6a25b', onaccent: '#161616', act: 'rgba(255,255,255,.07)', tipbg: '#e4e4e4', tipfg: '#161616', scrim: 'rgba(0,0,0,.32)', shadow: 'rgba(0,0,0,.3)' },
+      light: { wall: WALL.eL, ground: '#fafafa', groundflat: '#fafafa', side: '#f5f5f5', top: '#fafafa', pg: '#ffffff', pgtext: '#171717', pgsoft: '#5c5c5c', pgline: '#e5e5e5', card: '#ffffff',
+        text: '#171717', soft: '#404040', icon: '#6b6b6b', dim: '#858585', hover: 'rgba(0,0,0,.04)', hoverhi: 'rgba(0,0,0,.07)', line: '#e5e5e5', field: '#ffffff',
+        accent: '#e2700f', accenthi: '#f08a2c', onaccent: '#fff', act: 'rgba(0,0,0,.05)', tipbg: '#171717', tipfg: '#fafafa', scrim: 'rgba(255,255,255,.4)', shadow: 'rgba(0,0,0,.12)', frame: 'rgba(0,0,0,.16)' }
+    }
+  };
+  var ORDER = ['a', 'b', 'c', 'd', 'e'];
+
+  /* ---------- content ---------- */
+  var tabs = [
+    { id: 1, kind: 'newtab', title: 'New tab', url: '', ico: 'globe' },
+    { id: 2, kind: 'article', title: 'Field notes: winter light', url: 'fieldnotes.blog/2026/winter-light', c: '#e8722a', l: 'F' },
+    { id: 3, kind: 'article', title: 'Rust 1.99.0 is out', url: 'blog.rust-lang.org/2026/12/rust-1.99', c: '#c4562b', l: 'R' },
+    { id: 4, kind: 'article', title: 'Slint 1.18 docs: animations and easing curves', url: 'docs.slint.dev/latest/animations', c: '#2379f4', l: 'S' },
+    { id: 5, kind: 'article', title: 'Mica material, Windows apps', url: 'learn.microsoft.com/windows/apps/design/mica', c: '#0f6cbd', l: 'M' },
+    { id: 6, kind: 'article', title: 'A small field guide to fonts', url: 'typefaces.org/guide', c: '#5a8f5c', l: 'T' }
+  ];
+  var pins = [
+    { id: 101, kind: 'article', title: 'Mail', url: 'mail.example.com/inbox', c: '#2f7bf5', l: 'M' },
+    { id: 102, kind: 'article', title: 'Calendar', url: 'calendar.example.com/week', c: '#e4493b', l: 'C' },
+    { id: 103, kind: 'article', title: 'Music', url: 'music.example.com/now', c: '#1db954', l: 'P' },
+    { id: 104, kind: 'article', title: 'GitHub', url: 'github.com/Maxaubert', c: '#6e40c9', l: 'G' }
+  ];
+  var TILES = [['Mail', 'mail.example.com/inbox', '#2f7bf5', 'M'], ['GitHub', 'github.com', '#6e40c9', 'G'], ['YouTube', 'youtube.com', '#e62117', 'Y'], ['Slint docs', 'docs.slint.dev', '#2379f4', 'S'],
+    ['NRK', 'nrk.no', '#0b5394', 'N'], ['Maps', 'maps.example.com', '#2bb673', 'P'], ['Music', 'music.example.com', '#1db954', 'U'], ['Web Store', 'chromewebstore.google.com', '#d69e00', 'W']];
+  var RECENT = [
+    { t: 'Field notes: winter light', u: 'fieldnotes.blog/2026/winter-light', k: 'clock' },
+    { t: 'Slint 1.18 docs: animations and easing curves', u: 'docs.slint.dev/latest/animations', k: 'clock' },
+    { t: 'Mica material, Windows apps', u: 'learn.microsoft.com/windows/apps/design/mica', k: 'star' },
+    { t: 'WebView2 release notes', u: 'learn.microsoft.com/microsoft-edge/webview2/release-notes', k: 'clock' },
+    { t: 'ui-lexicon: 340 effects', u: 'github.com/Maxaubert/ui-lexicon', k: 'star' },
+    { t: 'Rust 1.99.0 is out', u: 'blog.rust-lang.org/2026/12/rust-1.99', k: 'clock' },
+    { t: 'Weather in Oslo', u: 'yr.no/en/forecast/oslo', k: 'clock' }
+  ];
+  var ART = '<p>The days are short now. Light comes in low and gold, and it finds edges you never see in summer: the rim of a cup, the grain of a table, the dust on a shelf.</p>' +
+    '<p>Photographers call it the long hour. It is not one hour, and it is not always gold. On a clear day it can be pink, then blue, then gone in ten minutes.</p>' +
+    '<blockquote>Good light does not add things. It shows you what was already there.</blockquote>' +
+    '<p>Try this: pick one window in your home and look at it at the same time every day for a week. Note what the light touches. By Friday you will know that room better than you did in a year.</p>' +
+    '<p>The same is true of tools. A good one gets out of the way, and you only notice how it feels when you go back to a bad one.</p>';
+  var NAMES = [['slint-1.18-docs.zip', 18.4], ['bloom-wallpaper-4k.png', 12.6], ['rust-1.99.0-x86_64.msi', 312.5], ['flare-browser-0.9.2-x64.msi', 48.2]], nameI = 0;
+  var DL = [
+    { n: 'flare-browser-0.9.2-x64.msi', size: 48.2, p: 0.38, st: 'run' },
+    { n: 'mica-spike-notes.pdf', size: 2.1, st: 'done', when: '2 min ago' },
+    { n: 'wallpaper-bloom-4k.png', size: 12.6, st: 'done', when: 'yesterday' }
+  ];
+  var RATE = 0.0045;
+
+  /* ---------- elements and state ---------- */
+  var win = $('#win'), tlist = $('#tlist'), pill = $('#tpill'), pinsEl = $('#pins'), page = $('#page'), urlEl = $('#url'), addr = $('#addr'), star = $('#star'),
+    omni = $('#omni'), oq = $('#oq'), olist = $('#olist'), oin = $('#oin'), menu = $('#menu'), dlp = $('#dlp'), tip = $('#tip'), dlBtn = $('#dlBtn'), extBtn = $('#extBtn'),
+    shield = $('#shield'), cnt = $('#cnt'), prog = $('#prog'), main = $('#main'), themeSw = $('#themeSw'), collRow = $('#collRow'), collLbl = $('#collLbl'),
+    wl1 = $('#wl1'), wl2 = $('#wl2'), looksNav = $('#looks'), info = $('#info'), inactBox = $('#inactBox'), inact = $('#inact');
+  var S = { look: 'a', theme: 'dark', themeFor: {}, active: 2, coll: false, loading: false, starred: {}, accent: null, sys: false, blocked: 23, shieldOn: true, toasted: false, menuTab: 0, menuKind: '', nextId: 20, pillH: 34 };
+  var om = { open: false, sel: 0, items: [] }, omGeo = null, omT = 0, ldT = 0, thT = 0, swT = 0, dlT = 0;
+  var menuOpen = false, dlOpen = false, dlAuto = false, pressed = null, heldSw = null, lpill = null;
+
+  function find(id) { var i; for (i = 0; i < tabs.length; i++) if (tabs[i].id === id) return tabs[i]; for (i = 0; i < pins.length; i++) if (pins[i].id === id) return pins[i]; return null; }
+  function idx(id) { for (var i = 0; i < tabs.length; i++) if (tabs[i].id === id) return i; return -1; }
+  function cur() { return find(S.active) || tabs[0]; }
+  function favHTML(t) { return t.ico ? '<span class="fav ico">' + ic(t.ico) + '</span>' : '<span class="fav" style="--fc:' + esc(t.c) + '">' + esc(t.l) + '</span>'; }
+  function colorFor(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return 'hsl(' + h + ' 55% 45%)'; }
+
+  /* ---------- tabs and the sliding pill ---------- */
+  var pillSp = new Spring(0, 0.39, 0.55, setPill, 0.05);   // glass-toolbar-morph EXPAND [.39, .55]
+  function setPill(y) {
+    var st = LOOKS[S.look].spring ? Math.min(12, Math.abs(pillSp.v) / 140) : 0;   // stretches with speed, like a drop
+    pill.style.transform = 'translateY(' + y.toFixed(2) + 'px)';
+    pill.style.height = (S.pillH + st) + 'px';
+    pill.style.marginTop = (-st / 2) + 'px';
+  }
+  function placePill(instant) {
+    var row = $('.trow.on', tlist);
+    if (!row) { pill.style.opacity = '0'; return; }
+    pill.style.opacity = '1';
+    var y = row.offsetTop; S.pillH = row.offsetHeight;
+    if (LOOKS[S.look].spring) { if (instant) pillSp.snap(y); else pillSp.to(y); return; }
+    pillSp.stop(); pillSp.x = pillSp.t = y; pillSp.v = 0;
+    if (instant) { pill.classList.add('noanim'); setPill(y); void pill.offsetWidth; pill.classList.remove('noanim'); }
+    else setPill(y);
+  }
+  function rowHTML(t, i) {
+    return '<div class="trow' + (t.id === S.active ? ' on' : '') + '" data-id="' + t.id + '" data-tip="' + esc(t.title) + '" data-side="1">' + favHTML(t) +
+      '<span class="tt">' + esc(t.title) + '</span><span class="tn">' + (i < 9 ? '0' : '') + (i + 1) + '</span>' +
+      '<button class="tx" data-act="close" aria-label="Close tab" data-tip="Close tab" data-k="Ctrl+W">' + ic('x') + '</button></div>';
+  }
+  function renderTabs(slide) {
+    tlist.innerHTML = tabs.map(rowHTML).join('');
+    $$('.pin', pinsEl).forEach(function (p) { p.classList.toggle('on', +p.getAttribute('data-id') === S.active); });
+    placePill(!slide);
+  }
+  function buildPins() {
+    pinsEl.innerHTML = pins.map(function (p) { return '<div class="pin" data-id="' + p.id + '" data-tip="' + esc(p.title) + '">' + favHTML(p) + '</div>'; }).join('');
+  }
+  function activate(id) {
+    if (!find(id) || S.active === id) return;
+    if (S.loading) stopLoad(true);
+    S.active = id;
+    $$('.trow', tlist).forEach(function (r) { r.classList.toggle('on', +r.getAttribute('data-id') === id); });
+    $$('.pin', pinsEl).forEach(function (p) { p.classList.toggle('on', +p.getAttribute('data-id') === id); });
+    placePill(false); renderPage(); updateUrl(); closeMenu();
+  }
+  function mk(kind) {
+    var id = S.nextId++;
+    if (kind === 'settings') return { id: id, kind: kind, title: 'Settings', url: 'flare://settings', ico: 'gear' };
+    if (kind === 'downloads') return { id: id, kind: kind, title: 'Downloads', url: 'flare://downloads', ico: 'download' };
+    return { id: id, kind: 'newtab', title: 'New tab', url: '', ico: 'globe' };
+  }
+  function addTab(t, after) {
+    if (after < 0 || after >= tabs.length) tabs.push(t); else tabs.splice(after + 1, 0, t);
+    if (S.loading) stopLoad(true);
+    S.active = t.id; renderTabs(true);
+    var r = $('.trow[data-id="' + t.id + '"]', tlist); if (r) r.classList.add('enter');
+    renderPage(); updateUrl();
+    if (t.kind === 'article') startLoad();
+  }
+  function closeTab(id) {
+    var i = idx(id); if (i < 0) return;
+    hideTip();
+    if (tabs.length === 1) { tabs[0] = mk('newtab'); S.active = tabs[0].id; renderTabs(false); renderPage(); updateUrl(); return; }
+    var row = $('.trow[data-id="' + id + '"]', tlist);
+    var finish = function () {
+      var j = idx(id); if (j < 0) return;
+      tabs.splice(j, 1);
+      var moved = false;
+      if (S.active === id) { S.active = tabs[Math.min(j, tabs.length - 1)].id; moved = true; renderPage(); updateUrl(); }
+      renderTabs(moved);
+    };
+    if (row && !RM) { row.classList.add('closing'); setTimeout(finish, 150); } else finish();
+  }
+  function openApp(kind) {
+    for (var i = 0; i < tabs.length; i++) if (tabs[i].kind === kind) { activate(tabs[i].id); return; }
+    addTab(mk(kind), -1);
+  }
+  function navigate(title, url, c, l) {
+    var t = cur(); if (!t) return;
+    t.kind = 'article'; t.title = title; t.url = url; t.c = c || colorFor(url); t.l = l || title.charAt(0).toUpperCase(); delete t.ico;
+    renderTabs(false); renderPage(); updateUrl(); startLoad();
+  }
+
+  /* ---------- page ---------- */
+  function newtabHTML() {
+    var d = new Date(), hh = ('0' + d.getHours()).slice(-2), mm = ('0' + d.getMinutes()).slice(-2);
+    var days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    var g = d.getHours() < 12 ? 'Good morning' : d.getHours() < 18 ? 'Good afternoon' : 'Good evening';
+    return '<div class="nt"><div class="aur" aria-hidden="true"><div class="band"><i class="c"></i><i class="d"></i></div></div><div class="nt-in">' +
+      '<p class="nt-k">' + days[d.getDay()] + ' ' + hh + ':' + mm + '</p><h2 class="nt-h">' + g + ', Max</h2>' +
+      '<button class="nt-s" data-act="omni">' + ic('search') + '<span>Search or type an address</span><kbd>L</kbd></button><div class="tiles">' +
+      TILES.map(function (x, i) { return '<div class="tile" data-go="' + i + '"><span class="fav" style="--fc:' + x[2] + '">' + x[3] + '</span><span>' + esc(x[0]) + '</span></div>'; }).join('') +
+      '</div></div></div>';
+  }
+  function articleHTML(t) {
+    var dom = (t.url || '').split('/')[0];
+    return '<div class="art"><div class="art-nav">' + favHTML(t) + '<b>' + esc(dom) + '</b><span>Latest</span><span>Archive</span><span>About</span></div>' +
+      '<div class="art-hero" style="--fc:' + esc(t.c || '#777') + '"></div><p class="art-k">' + esc(dom) + ' &middot; 6 min read</p><h1>' + esc(t.title) + '</h1>' + ART + '</div>';
+  }
+  function settingsHTML() {
+    function row(b, em, right) { return '<div class="srow"><span><b>' + b + '</b><em>' + em + '</em></span>' + right + '</div>'; }
+    function sw(on, label) { return '<button class="sw" role="switch" aria-checked="' + on + '" aria-label="' + label + '"><i class="kn"></i></button>'; }
+    var base = LOOKS[S.look][S.theme].accent || DEF.accent;
+    var accs = ['', '#4c8dff', '#2fbf71', '#ff5c8a', '#a27bff'];
+    var acc = '<div class="acc">' + accs.map(function (c) {
+      return '<button data-acc="' + c + '" style="--c:' + (c || base) + '"' + ((S.accent || '') === c ? ' class="on"' : '') + ' aria-label="Accent ' + (c || 'default') + '" data-tip="' + (c ? 'Accent ' + c : 'Look default') + '"></button>';
+    }).join('') + '</div>';
+    return '<div class="set"><h1>Settings</h1>' +
+      '<div class="sg"><h3>Appearance</h3>' +
+      row('Theme', 'Light, dark, or follow Windows', '<div class="seg"><i class="segp"></i><button data-th="system">System</button><button data-th="light">Light</button><button data-th="dark">Dark</button></div>') +
+      row('Accent colour', 'Active tab marker, progress, focus ring', acc) + '</div>' +
+      '<div class="sg"><h3>Tabs</h3>' + row('Sleep tabs', 'After 30 minutes in the background', sw(true, 'Sleep tabs')) + row('Keep pinned tabs awake', 'Pinned tabs never sleep', sw(false, 'Keep pinned tabs awake')) + '</div>' +
+      '<div class="sg"><h3>Privacy</h3>' + row('Block ads and trackers', 'Lists refresh once a day', sw(true, 'Block ads')) + row('Send Do Not Track', 'Most sites ignore it', sw(false, 'Do not track')) + '</div></div>';
+  }
+  function downloadsHTML() { return '<div class="set"><h1>Downloads</h1><div class="sg dlist">' + DL.map(dlRow).join('') + '</div></div>'; }
+  function renderPage() {
+    var t = cur(); if (!t) return;
+    var k = t.kind;
+    page.setAttribute('data-kind', k);
+    page.innerHTML = k === 'newtab' ? newtabHTML() : k === 'settings' ? settingsHTML() : k === 'downloads' ? downloadsHTML() : articleHTML(t);
+    page.scrollTop = 0;
+    if (k === 'downloads') clearMark();
+    syncSwitches();
+  }
+  function updateUrl() {
+    var t = cur(), u = t.url || '';
+    addr.classList.toggle('empty', !u);
+    addr.classList.toggle('app', u.indexOf('flare://') === 0);
+    urlEl.classList.toggle('ph', !u);
+    if (!u) urlEl.textContent = 'Search or type an address';
+    else if (u.indexOf('flare://') === 0) urlEl.textContent = u;
+    else { var i = u.indexOf('/'), dom = i < 0 ? u : u.slice(0, i), rest = i < 0 ? '' : u.slice(i); urlEl.innerHTML = '<b>' + esc(dom) + '</b>' + esc(rest); }
+    var on = !!S.starred[u];
+    star.classList.toggle('on', on);
+    star.setAttribute('data-tip', on ? 'Edit bookmark' : 'Bookmark this page');
+  }
+
+  /* ---------- loading ---------- */
+  function startLoad() {
+    clearTimeout(ldT);
+    S.loading = true; win.classList.add('loading');
+    var row = $('.trow.on', tlist); if (row) row.classList.add('ld');
+    prog.style.transition = 'none'; prog.style.width = '0%'; prog.style.opacity = '1';
+    void prog.offsetWidth;
+    prog.style.transition = 'width .9s cubic-bezier(.16,1,.3,1)'; prog.style.width = '78%';
+    ldT = setTimeout(function () { stopLoad(false); }, RM ? 150 : 1200);
+  }
+  function stopLoad(quiet) {
+    clearTimeout(ldT);
+    if (!S.loading) return;
+    S.loading = false; win.classList.remove('loading');
+    $$('.trow.ld', tlist).forEach(function (r) { r.classList.remove('ld'); });
+    prog.style.transition = 'width .2s ease-out, opacity .3s .2s'; prog.style.width = '100%'; prog.style.opacity = '0';
+    if (!quiet && S.shieldOn) { S.blocked += 2 + Math.floor(Math.random() * 8); cnt.innerHTML = '<span>' + S.blocked + '</span>'; }
+  }
+
+  /* ---------- centered Ctrl+L bar ---------- */
+  var omSp = new Spring(0, 0.5, 0.78, omStep, 0.0005);
+  function omStep(p) {
+    if (!omGeo) return;
+    var g = omGeo;
+    omni.style.left = lerp(g.sx, g.tx, p) + 'px';
+    omni.style.top = lerp(g.sy, g.ty, p) + 'px';
+    omni.style.width = lerp(g.sw, g.tw, p) + 'px';
+    oin.style.height = Math.max(20, lerp(g.sh, 52, p)) + 'px';
+    olist.style.maxHeight = (clamp((p - 0.35) / 0.65, 0, 1) * 380) + 'px';
+    olist.style.opacity = String(clamp((p - 0.5) * 2, 0, 1));
+  }
+  function openOmni() {
+    if (om.open) { oq.focus(); return; }
+    closeMenu(); closeDl(); hideTip();
+    om.open = true; om.sel = 0; oq.value = '';
+    clearTimeout(omT);
+    omni.classList.remove('typing', 'in', 'morph');
+    win.classList.add('omni-open');
+    renderOmni();
+    var mw = main.clientWidth, topH = $('.top', main).offsetHeight;
+    var tw = Math.min(620, mw - 80), tx = Math.round((mw - tw) / 2), ty = topH + 56;
+    omSp.stop();
+    if (LOOKS[S.look].morph && !RM) {
+      var mr = main.getBoundingClientRect(), ar = addr.getBoundingClientRect();
+      omGeo = { sx: ar.left - mr.left, sy: ar.top - mr.top, sw: ar.width, sh: ar.height, tx: tx, ty: ty, tw: tw };
+      omni.classList.add('show', 'morph', 'in');
+      omSp.snap(0); omSp.to(1);
+    } else {
+      omGeo = null; oin.style.height = ''; olist.style.maxHeight = ''; olist.style.opacity = '';
+      omni.style.left = tx + 'px'; omni.style.top = ty + 'px'; omni.style.width = tw + 'px';
+      omni.classList.add('show'); void omni.offsetWidth; omni.classList.add('in');
+    }
+    setTimeout(function () { try { oq.focus({ preventScroll: true }); } catch (e) { oq.focus(); } }, 20);
+  }
+  function closeOmni() {
+    if (!om.open) return;
+    om.open = false; omSp.stop();
+    win.classList.remove('omni-open'); omni.classList.remove('in', 'morph');
+    try { oq.blur(); } catch (e) {}
+    clearTimeout(omT);
+    omT = setTimeout(function () { if (!om.open) omni.classList.remove('show'); }, 220);
+  }
+  function hl(t, q) {
+    if (!q) return esc(t);
+    var i = t.toLowerCase().indexOf(q); if (i < 0) return esc(t);
+    return esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length));
+  }
+  function renderOmni() {
+    var raw = oq.value.trim(), q = raw.toLowerCase();
+    var list = RECENT.filter(function (r) { return !q || r.t.toLowerCase().indexOf(q) >= 0 || r.u.indexOf(q) >= 0; }).slice(0, 6);
+    var items = q ? [{ t: 'Search the web for "' + raw + '"', u: '', k: 'search', q: raw }] : [];
+    om.items = items.concat(list);
+    if (om.sel >= om.items.length) om.sel = 0;
+    var h = q ? '' : '<div class="ohd">Recent pages and bookmarks</div>';
+    om.items.forEach(function (it, i) {
+      h += '<div class="orow' + (i === om.sel ? ' sel' : '') + '" data-i="' + i + '" style="--d:' + (i * 22) + 'ms">' + ic(it.k) + '<span class="ot">' + hl(it.t, q) + '</span><span class="ou">' + esc(it.u) + '</span></div>';
+    });
+    olist.innerHTML = h;
+  }
+  function markSel() { $$('.orow', olist).forEach(function (r, i) { r.classList.toggle('sel', i === om.sel); }); }
+  function go(it) {
+    if (!it) return;
+    closeOmni();
+    if (it.q) navigate('Search: ' + it.q, 'search.example.com/?q=' + encodeURIComponent(it.q), '#5b6b7f', 'S');
+    else navigate(it.t, it.u);
+  }
+  function omKey(e) {
+    var n = om.items.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!n) return; om.sel = (om.sel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; markSel(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (om.items[om.sel]) go(om.items[om.sel]); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeOmni(); }
+  }
+
+  /* ---------- menus ---------- */
+  function showPop(el) { el.classList.remove('show'); void el.offsetWidth; el.classList.add('show'); }
+  function miHTML(it) {
+    if (it === '-') return '<div class="msep"></div>';
+    var lead = it.chk !== undefined ? '<svg class="ic ck" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' :
+      it.f ? '<span class="fav" style="--fc:' + it.f[0] + '">' + it.f[1] + '</span>' : ic(it.i);
+    return '<div class="mi' + (it.chk ? ' on' : '') + '" role="menuitem" data-mi="' + it.a + '">' + lead + '<span>' + esc(it.t) + '</span>' + (it.k ? '<span class="mk2">' + esc(it.k) + '</span>' : '') + '</div>';
+  }
+  function openMenu(kind, items, x, y, alignRight) {
+    closeDl(); hideTip(); S.menuKind = kind;
+    menu.innerHTML = items.map(miHTML).join('');
+    menu.style.left = '0px'; menu.style.top = '0px';
+    showPop(menu); menuOpen = true;
+    var mw = menu.offsetWidth, mh = menu.offsetHeight, W = win.clientWidth, H = win.clientHeight;
+    if (alignRight) x -= mw;
+    menu.style.left = clamp(x, 6, W - mw - 6) + 'px';
+    menu.style.top = clamp(y, 6, H - mh - 6) + 'px';
+  }
+  function closeMenu() { if (!menuOpen) return; menuOpen = false; menu.classList.remove('show'); }
+  function openTabMenu(id, x, y) {
+    S.menuTab = id; var t = find(id) || {};
+    openMenu('tab', [{ a: 'newr', t: 'New tab to the right', i: 'plus', k: 'Ctrl+T' }, { a: 'reload', t: 'Reload', i: 'reload', k: 'Ctrl+R' }, { a: 'dup', t: 'Duplicate', i: 'copy' }, '-',
+      { a: 'awake', t: 'Keep awake', chk: !!t.awake }, { a: 'mute', t: 'Mute site', chk: !!t.mute }, '-', { a: 'close', t: 'Close tab', i: 'x', k: 'Ctrl+W' }], x, y, false);
+  }
+  function openExtMenu() {
+    var w = win.getBoundingClientRect(), r = extBtn.getBoundingClientRect();
+    openMenu('ext', [{ a: 'x', t: 'Bitwarden', f: ['#175ddc', 'B'], k: 'pinned' }, { a: 'x', t: 'Dark Reader', f: ['#3a3a44', 'D'] }, { a: 'x', t: 'Raindrop.io', f: ['#1f88e6', 'R'] }, '-',
+      { a: 'manage', t: 'Manage extensions', i: 'puzzle' }], r.right - w.left, r.bottom - w.top + 6, true);
+  }
+  function menuAct(el) {
+    var a = el.getAttribute('data-mi'), t = find(S.menuTab), i = idx(S.menuTab);
+    if (a === 'awake' || a === 'mute') { if (t) { t[a] = !t[a]; el.classList.toggle('on', !!t[a]); } return; }
+    closeMenu();
+    if (a === 'newr') addTab(mk('newtab'), i);
+    else if (a === 'reload') { if (t) { activate(t.id); startLoad(); } }
+    else if (a === 'dup') { if (t) addTab({ id: S.nextId++, kind: t.kind, title: t.title, url: t.url, c: t.c, l: t.l, ico: t.ico }, i); }
+    else if (a === 'close') { if (t) closeTab(t.id); }
+  }
+
+  /* ---------- downloads card ---------- */
+  function dlSub(d) {
+    if (d.st === 'run') return (d.p * d.size).toFixed(1) + ' of ' + d.size + ' MB, ' + Math.max(1, Math.ceil((1 - d.p) / RATE * 0.12)) + ' s left';
+    return d.size + ' MB, ' + d.when;
+  }
+  function dlRow(d) {
+    var run = d.st === 'run';
+    return '<div class="dr' + (run ? ' run' : '') + '"><span class="dfi">' + ic(run ? 'download' : 'file') + '</span><span class="dtx"><b>' + esc(d.n) + '</b><em>' + esc(dlSub(d)) + '</em>' +
+      (run ? '<i class="dbar"><i style="width:' + (d.p * 100).toFixed(1) + '%"></i></i>' : '') + '</span><button class="ib sm" data-tip="' + (run ? 'Pause' : 'Show in folder') + '">' + ic(run ? 'pause' : 'folder') + '</button></div>';
+  }
+  function renderDl() { dlp.innerHTML = '<div class="dhd">Downloads</div>' + DL.map(dlRow).join('') + '<div class="dfoot" data-act="alldl"><span>Show all downloads</span><kbd>Ctrl+J</kbd></div>'; }
+  function openDl(auto) {
+    closeMenu(); hideTip();
+    dlAuto = !!auto; renderDl();
+    var w = win.getBoundingClientRect(), r = dlBtn.getBoundingClientRect();
+    dlp.style.left = clamp(r.right - w.left - 340 + 6, 6, w.width - 346) + 'px';
+    dlp.style.top = (r.bottom - w.top + 6) + 'px';
+    showPop(dlp); dlOpen = true;
+    if (!auto) clearMark();
+  }
+  function closeDl() { if (!dlOpen) return; dlOpen = false; dlAuto = false; clearTimeout(dlT); dlp.classList.remove('show'); }
+  function clearMark() { dlBtn.classList.remove('mark'); }
+  function updRun(box, d) {
+    var row = $('.dr.run', box); if (!row) return;
+    var bar = $('.dbar i', row), em = $('em', row);
+    if (bar) bar.style.width = (d.p * 100).toFixed(1) + '%';
+    if (em) em.textContent = dlSub(d);
+  }
+  function tick() {
+    var d = DL[0];
+    if (d.st !== 'run') {
+      d.wait = (d.wait || 0) + 1;
+      if (d.wait > 150) {
+        var nm = NAMES[nameI++ % NAMES.length];
+        DL.unshift({ n: nm[0], size: nm[1], p: 0, st: 'run' }); if (DL.length > 4) DL.length = 4;
+        if (dlOpen) renderDl();
+        if (page.getAttribute('data-kind') === 'downloads') renderPage();
+      }
+      return;
+    }
+    d.p = Math.min(1, d.p + RATE);
+    if (d.p >= 1) {
+      d.st = 'done'; d.when = 'just now'; dlBtn.classList.add('mark');
+      if (dlOpen) renderDl();
+      else if (!S.toasted && !om.open && !menuOpen) {   // the toast: the card shows by itself for 4 s
+        S.toasted = true; openDl(true);
+        dlT = setTimeout(function () { if (dlAuto) closeDl(); }, 4000);
+      }
+      if (page.getAttribute('data-kind') === 'downloads') renderPage();
+      return;
+    }
+    if (dlOpen) updRun(dlp, d);
+    if (page.getAttribute('data-kind') === 'downloads') updRun(page, d);
+  }
+
+  /* ---------- tooltips ---------- */
+  var tipT = 0, tipEl = null, tipPend = null, tipLast = 0;
+  function tipOver(e) {
+    var el = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+    if (!el || !win.contains(el) || el === tipEl || el === tipPend) return;
+    clearTimeout(tipT); tipPend = el;
+    var d = (tipEl || Date.now() - tipLast < 500) ? 60 : 520;
+    tipT = setTimeout(function () { tipPend = null; safe('tip', function () { showTip(el); }); }, d);
+  }
+  function tipOut(e) {
+    var el = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
+    if (!el) return;
+    if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+    if (el === tipPend) { clearTimeout(tipT); tipPend = null; }
+    if (el === tipEl) hideTip();
+  }
+  function hideTip() { clearTimeout(tipT); tipPend = null; if (tipEl) tipLast = Date.now(); tipEl = null; tip.classList.remove('show'); }
+  function showTip(el) {
+    if (!document.body.contains(el) || om.open || menuOpen) return;
+    if (el.hasAttribute('data-side') && !S.coll) {
+      var tt = $('.tt', el);
+      if (!tt || tt.scrollWidth <= tt.clientWidth + 1) return;   // a tab title shows a tip only when it is cut off
+    }
+    var txt = el.getAttribute('data-tip'), k = el.getAttribute('data-k');
+    tip.innerHTML = '<span>' + esc(txt) + '</span>' + (k ? '<kbd>' + esc(k) + '</kbd>' : '');
+    tip.className = 'tip';
+    var w = win.getBoundingClientRect(), r = el.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight, x, y;
+    if (S.coll && el.hasAttribute('data-side')) {
+      x = r.right - w.left + 10; y = r.top - w.top + r.height / 2 - th / 2; tip.classList.add('r');
+    } else {
+      x = clamp(r.left - w.left + r.width / 2 - tw / 2, 6, w.width - tw - 6);
+      y = r.bottom - w.top + 8;
+      tip.style.setProperty('--ax', (r.left - w.left + r.width / 2 - x) + 'px');
+      if (y + th > w.height - 6) { y = r.top - w.top - th - 8; tip.classList.add('t'); }
+    }
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+    void tip.offsetWidth; tip.classList.add('show'); tipEl = el;
+  }
+
+  /* ---------- theme and look ---------- */
+  function setWall(w) {
+    var on = wl1.style.opacity === '1' ? wl1 : wl2, off = on === wl1 ? wl2 : wl1;
+    if (on.style.opacity === '1' && on.getAttribute('data-w') === w) return;
+    off.style.background = w; off.style.backgroundAttachment = 'fixed'; off.setAttribute('data-w', w);
+    off.style.opacity = '1'; on.style.opacity = '0';
+  }
+  function applyTokens() {
+    var t = LOOKS[S.look][S.theme] || {};
+    for (var k in DEF) if (Object.prototype.hasOwnProperty.call(DEF, k)) {
+      var v = Object.prototype.hasOwnProperty.call(t, k) ? t[k] : DEF[k];
+      if (k === 'frame' && !Object.prototype.hasOwnProperty.call(t, k)) v = S.theme === 'dark' ? 'rgba(255,255,255,.1)' : 'rgba(0,0,0,.14)';
+      win.style.setProperty('--' + k, v);
+    }
+    if (S.accent) { win.style.setProperty('--accent', S.accent); win.style.setProperty('--accenthi', S.accent); }
+    setWall(t.wall || DEF.wall);
+    win.setAttribute('data-theme', S.theme);
+    syncSwitches();
+  }
+  function placeSeg() {
+    var on = $('.seg button.on', page), p = $('.segp', page);
+    if (!on || !p) return;
+    p.style.left = on.offsetLeft + 'px'; p.style.width = on.offsetWidth + 'px';
+  }
+  function syncSwitches() {
+    var d0 = $('.acc button[data-acc=""]', page);
+    if (d0) d0.style.setProperty('--c', LOOKS[S.look][S.theme].accent || DEF.accent);
+    themeSw.setAttribute('aria-checked', S.theme === 'dark' ? 'true' : 'false');
+    themeSw.setAttribute('data-tip', S.theme === 'dark' ? 'Dark theme (click for light)' : 'Light theme (click for dark)');
+    var mode = S.sys ? 'system' : S.theme;
+    $$('.seg button', page).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-th') === mode); });
+    placeSeg();
+  }
+  function setTheme(th) {
+    S.themeFor[S.look] = th;
+    if (th === S.theme) { syncSwitches(); return; }
+    S.theme = th;
+    if (!RM) { win.classList.add('theming'); clearTimeout(thT); thT = setTimeout(function () { win.classList.remove('theming'); }, 450); }
+    applyTokens();
+  }
+  function toggleSwitch(sw) {
+    var v = sw.getAttribute('aria-checked') !== 'true';
+    sw.setAttribute('aria-checked', v ? 'true' : 'false');
+    if (sw === themeSw) { S.sys = false; setTheme(v ? 'dark' : 'light'); }
+  }
+  function pickAccent(a) {
+    var c = a.getAttribute('data-acc');
+    S.accent = c || null; applyTokens();
+    $$('.acc button', page).forEach(function (b) { b.classList.toggle('on', b === a); });
+  }
+  function toggleColl() {
+    S.coll = !S.coll; win.classList.toggle('coll', S.coll);
+    collLbl.textContent = S.coll ? 'Expand' : 'Collapse';
+    collRow.setAttribute('data-tip', S.coll ? 'Expand sidebar' : 'Collapse sidebar');
+    hideTip();
+  }
+  function buildLooksNav() {
+    looksNav.innerHTML = '<i class="lpill" id="lpill"></i>' + ORDER.map(function (id) {
+      var L = LOOKS[id], t = L[L.def];
+      return '<button class="lk" role="tab" data-l="' + id + '" aria-selected="false"><span class="ln">' + L.num + '</span><span class="lt">' + L.name + '</span>' +
+        '<span class="lsub">' + bdg(L.badge) + '<span class="sw3"><i style="background:' + t.groundflat + '"></i><i style="background:' + (t.pg || DEF.pg) + '"></i><i style="background:' + (t.accent || DEF.accent) + '"></i></span></span></button>';
+    }).join('');
+    lpill = $('#lpill');
+  }
+  function placeLooksPill() {
+    var b = $('.lk[aria-selected="true"]', looksNav);
+    if (!b || !lpill) return;
+    lpill.style.left = b.offsetLeft + 'px'; lpill.style.width = b.offsetWidth + 'px';
+  }
+  function renderInfo() {
+    var L = LOOKS[S.look];
+    var names = ['Beauty', 'Buildability (more is easier)', 'Cost (more dots, more work)', 'Risk (more dots, more risk)'];
+    var sc = names.map(function (n, i) {
+      var v = L.scores[i], d = '';
+      for (var j = 1; j <= 5; j++) d += '<i' + (j <= v ? ' class="f"' : '') + '></i>';
+      return '<span>' + n + '</span><span class="dots" title="' + v + ' of 5">' + d + '</span>';
+    }).join('');
+    info.innerHTML = '<div class="ih"><span class="inum">' + L.num + '</span><div><h2>' + L.num + ' ' + L.name + ' ' + bdg(L.badge) + '</h2>' +
+      '<p class="feel"><b>Feels like:</b> ' + esc(L.feels) + '</p>' +
+      '<p class="ids">From ui-lexicon: ' + L.ids.map(function (x) { return '<code>' + x + '</code>'; }).join(' ') + '</p></div>' +
+      '<div class="score">' + sc + '</div></div>' +
+      '<div class="icols"><div><h3>What is REAL vs STRETCH in this look</h3><ul class="rs">' +
+      L.lines.map(function (l) { return '<li>' + bdg(l[0]) + '<span>' + esc(l[1]) + '</span></li>'; }).join('') + '</ul></div>' +
+      '<div><h3>Parts to mix and match</h3><ul class="parts">' +
+      L.parts.map(function (p) { return '<li>' + bdg(p[1]) + '<span><b>' + L.num + ' ' + p[0].toLowerCase() + '</b>: ' + esc(p[2]) + '</span></li>'; }).join('') + '</ul></div></div>';
+  }
+  function setLook(id) {
+    if (!LOOKS[id]) return;
+    closeOmni(); closeMenu(); closeDl(); hideTip();
+    S.look = id; win.setAttribute('data-look', id);
+    S.theme = S.themeFor[id] || LOOKS[id].def; S.accent = null; S.sys = false;
+    applyTokens();
+    $$('.lk', looksNav).forEach(function (b) { b.setAttribute('aria-selected', b.getAttribute('data-l') === id ? 'true' : 'false'); });
+    placeLooksPill();
+    safe('info', renderInfo);
+    renderTabs(false); renderPage(); updateUrl();
+    var m = !!LOOKS[id].mica;
+    inactBox.classList.toggle('show', m);
+    if (!m) { inact.checked = false; win.classList.remove('inactive'); } else win.classList.toggle('inactive', inact.checked);
+    try { history.replaceState(null, '', '#' + LOOKS[id].num); } catch (e) {}
+  }
+
+  /* ---------- events ---------- */
+  function nudge(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); setTimeout(function () { el.classList.remove(cls); }, 400); }
+  function act(n, el) {
+    switch (n) {
+      case 'newtab': addTab(mk('newtab'), -1); break;
+      case 'settings': openApp('settings'); break;
+      case 'collapse': toggleColl(); break;
+      case 'close': var r = el.closest('.trow'); if (r) closeTab(+r.getAttribute('data-id')); break;
+      case 'back': case 'fwd': nudge(el, n === 'back' ? 'nl' : 'nr'); if (cur().kind === 'article') startLoad(); break;
+      case 'reload': if (S.loading) stopLoad(true); else startLoad(); break;
+      case 'omni': openOmni(); break;
+      case 'star':
+        var t = cur(); if (!t.url) { nudge(el, 'nr'); break; }
+        S.starred[t.url] = !S.starred[t.url]; updateUrl(); hideTip(); break;
+      case 'shield':
+        S.shieldOn = !S.shieldOn; shield.classList.toggle('off', !S.shieldOn);
+        shield.setAttribute('data-tip', S.shieldOn ? 'Ad blocking is on' : 'Ad blocking is off'); hideTip(); break;
+      case 'ext': if (menuOpen && S.menuKind === 'ext') closeMenu(); else openExtMenu(); break;
+      case 'dl': if (dlOpen) closeDl(); else openDl(false); break;
+      case 'term': win.classList.toggle('term'); hideTip(); break;
+      case 'max': win.classList.toggle('maxed'); break;
+      case 'alldl': closeDl(); openApp('downloads'); break;
+    }
+  }
+  function onClick(e) {
+    safe('click', function () {
+      var t = e.target, a;
+      if (!t || !t.closest) return;
+      if ((a = t.closest('.sw'))) { toggleSwitch(a); return; }
+      if ((a = t.closest('[data-mi]'))) { menuAct(a); return; }
+      if ((a = t.closest('.orow'))) { go(om.items[+a.getAttribute('data-i')]); return; }
+      if ((a = t.closest('[data-th]'))) { var th = a.getAttribute('data-th'); S.sys = th === 'system'; setTheme(th === 'light' ? 'light' : 'dark'); syncSwitches(); return; }
+      if ((a = t.closest('[data-acc]'))) { pickAccent(a); return; }
+      if ((a = t.closest('[data-go]'))) { var x = TILES[+a.getAttribute('data-go')]; if (x) navigate(x[0], x[1], x[2], x[3]); return; }
+      if ((a = t.closest('[data-act]'))) { act(a.getAttribute('data-act'), a); return; }
+      if ((a = t.closest('.trow, .pin'))) { activate(+a.getAttribute('data-id')); return; }
+    });
+  }
+  function onMove(e) {
+    var t = e.target; if (!t || !t.closest) return;
+    var b = t.closest('.ib, .pop, .omni');
+    if (b) { var r = b.getBoundingClientRect(); b.style.setProperty('--x', (e.clientX - r.left) + 'px'); b.style.setProperty('--y', (e.clientY - r.top) + 'px'); }
+    if (pressed && S.look === 'b' && !RM) {   // interactive-glass-button: leans toward the finger, dx * .14, clamped
+      var q = pressed.getBoundingClientRect();
+      var dx = e.clientX - (q.left + q.width / 2), dy = e.clientY - (q.top + q.height / 2);
+      pressed.style.transform = 'translate(' + clamp(dx * 0.14, -3, 3).toFixed(2) + 'px,' + clamp(dy * 0.14, -3, 3).toFixed(2) + 'px)';
+    }
+  }
+  function onDown(e) {
+    var t = e.target; if (!t || !t.closest) return;
+    pressed = t.closest('.ib');
+    if (pressed && S.look === 'b') onMove(e);
+    var sw = t.closest('.sw');
+    if (sw) { clearTimeout(swT); heldSw = sw; sw.classList.add('held'); }
+  }
+  function onUp() {
+    if (pressed) { pressed.style.transform = ''; pressed = null; }
+    if (heldSw) { var s = heldSw; heldSw = null; swT = setTimeout(function () { s.classList.remove('held'); }, S.look === 'b' ? 300 : 0); }
+  }
+  function outside(e) {
+    var t = e.target; if (!t || !t.closest) return;
+    if (menuOpen && !t.closest('#menu') && !t.closest('#extBtn')) closeMenu();
+    if (dlOpen && !t.closest('#dlp') && !t.closest('#dlBtn')) closeDl();
+    if (om.open && !t.closest('#omni') && !t.closest('#addr') && !t.closest('[data-act="omni"]')) closeOmni();
+  }
+  function onKey(e) {
+    safe('key', function () {
+      var tg = e.target, typing = tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.isContentEditable);
+      if (e.key === 'Escape') { closeOmni(); closeMenu(); closeDl(); hideTip(); return; }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'l' || e.key === 'L')) { e.preventDefault(); openOmni(); return; }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey || !e.key || e.key.length !== 1) return;
+      var k = e.key.toLowerCase();
+      if (k === 'l') { e.preventDefault(); openOmni(); }
+      else if (k >= '1' && k <= '5') setLook(ORDER[+k - 1]);
+      else if (k === 't') { S.sys = false; setTheme(S.theme === 'dark' ? 'light' : 'dark'); }
+      else if (k === 's') toggleColl();
+      else if (k === 'j') { if (dlOpen) closeDl(); else openDl(false); }
+    });
+  }
+  function bind() {
+    win.addEventListener('click', onClick);
+    win.addEventListener('contextmenu', function (e) {
+      var r = e.target && e.target.closest ? e.target.closest('.trow') : null;
+      if (!r) return;
+      e.preventDefault();
+      var w = win.getBoundingClientRect();
+      safe('menu', function () { openTabMenu(+r.getAttribute('data-id'), e.clientX - w.left, e.clientY - w.top); });
+    });
+    win.addEventListener('pointerover', function (e) { safe('tipover', function () { tipOver(e); }); });
+    win.addEventListener('pointerout', function (e) { safe('tipout', function () { tipOut(e); }); });
+    win.addEventListener('pointermove', function (e) { safe('move', function () { onMove(e); }); });
+    win.addEventListener('pointerdown', function (e) { safe('down', function () { onDown(e); }); });
+    document.addEventListener('pointerup', function () { safe('up', onUp); });
+    document.addEventListener('pointercancel', function () { safe('up', onUp); });
+    document.addEventListener('pointerdown', function (e) { safe('outside', function () { outside(e); }); }, true);
+    document.addEventListener('keydown', onKey);
+    oq.addEventListener('input', function () { safe('oq', function () { omni.classList.add('typing'); om.sel = 0; renderOmni(); }); });
+    oq.addEventListener('keydown', function (e) { safe('omkey', function () { omKey(e); }); });
+    olist.addEventListener('pointermove', function (e) {
+      var r = e.target && e.target.closest ? e.target.closest('.orow') : null;
+      if (r && +r.getAttribute('data-i') !== om.sel) { om.sel = +r.getAttribute('data-i'); markSel(); }
+    });
+    looksNav.addEventListener('click', function (e) { var b = e.target && e.target.closest ? e.target.closest('.lk') : null; if (b) safe('look', function () { setLook(b.getAttribute('data-l')); }); });
+    var hdT = $('#hdTheme'); if (hdT) hdT.addEventListener('click', function () { S.sys = false; setTheme(S.theme === 'dark' ? 'light' : 'dark'); });
+    inact.addEventListener('change', function () { win.classList.toggle('inactive', inact.checked); });
+    window.addEventListener('resize', placeLooksPill);
+  }
+
+  /* ---------- start ---------- */
+  safe('nav', buildLooksNav);
+  safe('pins', buildPins);
+  safe('bind', bind);
+  var start = 'a';
+  try { var h = (location.hash || '').replace('#', '').toUpperCase(); ORDER.forEach(function (id) { if (LOOKS[id].num === h) start = id; }); } catch (e) {}
+  safe('look', function () { setLook(start); });
+  setInterval(function () { safe('dl', tick); }, 120);
+})();
+</script>
+</body>
+</html>

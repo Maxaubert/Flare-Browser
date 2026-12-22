@@ -13,7 +13,7 @@ use crate::popup_look::rounded_distance;
 /// The bubble's corner radius, in logical pixels (`tip.slint`).
 pub const RADIUS: f32 = 8.0;
 /// How far the arrow reaches out of the bubble (its base is twice that), logical pixels.
-pub const ARROW: f32 = 5.5;
+pub const ARROW: f32 = 7.0;
 /// The shadow's drop and softness (`drop-shadow-offset-y`, `drop-shadow-blur`), logical pixels, and its alpha.
 const SHADOW_DROP: f32 = 8.0;
 const SHADOW_BLUR: f32 = 22.0;
@@ -234,8 +234,8 @@ mod tests {
         }
         // No seam: the hairline does not run across the arrow's base.
         assert_eq!(at(&left, fw, m, m + 11), [FILL[2], FILL[1], FILL[0], 255]);
-        assert!((arrow_at(0.0, 80.0, 1.0) - 13.5).abs() < f32::EPSILON);
-        assert!((arrow_at(99.0, 80.0, 1.0) - 66.5).abs() < f32::EPSILON);
+        assert!((arrow_at(0.0, 80.0, 1.0) - 15.0).abs() < f32::EPSILON);
+        assert!((arrow_at(99.0, 80.0, 1.0) - 65.0).abs() < f32::EPSILON);
         assert!((arrow_at(40.0, 20.0, 1.0) - 10.0).abs() < f32::EPSILON);
     }
 

@@ -39,13 +39,13 @@ undocumented_unsafe_blocks = "warn"
 slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-software", "unstable-winit-030", "accessibility"] }
 slint-build = "=1.18.1"
 log = "=0.4.35"
-env_logger = "=0.11.12"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Devices_Display", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_System_StationsAndDesktops", "Wdk_System_Threading"] }
-windows = { version = "=0.62.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
+env_logger = "=0.11.13"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_Devices_Display", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_Security", "Win32_Security_Authorization", "Win32_System_RemoteDesktop", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_JobObjects", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_System_Diagnostics_Debug", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_System_StationsAndDesktops", "Wdk_System_Threading", "Win32_System_Power"] }
+windows = { version = "=0.62.2", default-features = false, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant"] }
 raw-window-handle = "=0.6.2"
 url = "=2.5.9"
 tempfile = "=3.27.0"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 embed-resource = "=3.0.12"
 # The page engine: the WebView2 COM bindings. Its sys crate links Microsoft's STATIC loader, so no
@@ -53,14 +53,14 @@ embed-resource = "=3.0.12"
 webview2-com = "=0.39.1"
 # Extension packages (fb-ext): the zip body of a CRX, read only (inflate through zlib-rs), and the SHA-256 that
 # makes an extension's id from its public key. The versions are Flare's.
-zip = { version = "=9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
 png = "=0.18.1"
 # JPEG bytes from the engine (the quick bar's page colour, quick_tone.rs) decoded on a worker. The version Slint
 # already pulls in (through image), so no new code ships.
-zune-jpeg = "=0.5.15"
+zune-jpeg = "=0.5.17"
 # A card's markdown read as Slint's StyledText reads it (fb card_body: no link, tag or image the card did not mean).
 # The version Slint already pulls in, default features off as Slint has it.
 pulldown-cmark = { version = "=0.13.6", default-features = false }
@@ -71,10 +71,10 @@ rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled
 # Ad and tracker blocking (fb-adblock, spec section 9): Brave's adblock-rust, MPL-2.0, used unmodified (its notice is in
 # THIRD-PARTY-NOTICES.md). The `single-thread` default is off, so the engine is Send and Sync: it is built on a worker
 # and checked on the UI thread.
-adblock = { version = "=0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 # The filter lists' fetch (fb-adblock): the HTTP client Flare uses, with the system's TLS (schannel) and the Windows
 # certificate store, so no CA bundle and no ring.
-ureq = { version = "=3.5.2", default-features = false, features = ["native-tls-no-default"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["native-tls-no-default"] }
 
 # The terminal panel (plan PR 8), Flare's versions: alacritty_terminal for the emulation, portable-pty over the
 # bundled ConPTY, and the grid painter's text stack (cosmic-text, skrifa).
@@ -82,7 +82,7 @@ alacritty_terminal = { version = "=0.26.0", default-features = false }
 portable-pty = "=0.9.0"
 anyhow = "=1.0.105"
 regex = "=1.13.2"
-memchr = "=2.8.3"
+memchr = "=2.8.4"
 base64 = "=0.23.1"
 cosmic-text = { version = "=0.19.0", default-features = false, features = ["std", "swash"] }
 # The fallback worker's cmap reader: the skrifa Slint already builds (finding 38 of the 2026-12-07 audit).

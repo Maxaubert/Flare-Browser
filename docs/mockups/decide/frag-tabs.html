@@ -1,0 +1,361 @@
+<section class="frag" id="frag-tabs" data-title="Tabs and sidebar">
+<style>
+#frag-tabs{--ta:var(--accent,#fe8f34);--th:rgba(255,255,255,.06);--tf:rgba(255,255,255,.1);--tl:rgba(255,255,255,.08);--tm:#929089;--tq:#c2bfb5;--tb:#131313}
+#frag-tabs .demo{position:relative;width:290px;height:160px;box-sizing:border-box;border-radius:10px;background:#1b1b1a;border:1px solid var(--tl);overflow:hidden;font-size:12px;line-height:1.3;color:var(--text);user-select:none;-webkit-user-select:none}
+#frag-tabs .demo *{box-sizing:border-box}
+#frag-tabs :where(.demo button){font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+#frag-tabs .demo svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#frag-tabs .ft-w{position:relative;display:flex;height:100%}
+#frag-tabs .ft-sb{position:relative;width:150px;flex:none;display:flex;flex-direction:column;padding:6px 5px;background:var(--tb);border-right:1px solid var(--tl)}
+#frag-tabs .ft-pa{position:relative;flex:1;min-width:0;overflow:hidden;background:#1b1b1a}
+#frag-tabs .ft-tl{position:relative}
+#frag-tabs .ft-r{position:relative;z-index:1;display:flex;align-items:center;gap:7px;height:26px;padding:0 7px;margin-bottom:2px;border-radius:6px;cursor:pointer;white-space:nowrap;color:var(--tq);transition:background-color .1s,color .15s}
+#frag-tabs .ft-r>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#frag-tabs .ft-r:hover{background:var(--th)}
+#frag-tabs .ft-r.on{color:var(--text)}
+#frag-tabs .ft-q .ft-r.on{background:var(--tf)}
+#frag-tabs .ft-sb.sm .ft-r{height:23px}
+#frag-tabs .ft-f{width:14px;height:14px;border-radius:4px;flex:none;display:grid;place-items:center;font:700 8.5px/1 "Segoe UI",sans-serif;font-style:normal;color:#fff}
+#frag-tabs .ft-x{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;font-size:14px;font-weight:400;line-height:1;color:var(--tm);opacity:0}
+#frag-tabs .ft-r:hover .ft-x,#frag-tabs .ft-r.on .ft-x{opacity:1}
+#frag-tabs .ft-x:hover{background:var(--tf);color:var(--text)}
+#frag-tabs .ft-ind{position:absolute;left:0;right:0;top:0;bottom:0;z-index:0;border-radius:6px;background:var(--tf);pointer-events:none;opacity:0}
+#frag-tabs .ft-h{position:absolute;right:8px;bottom:6px;z-index:4;font-size:10.5px;color:var(--dim);pointer-events:none;white-space:nowrap}
+#frag-tabs .ft-pg{position:absolute;inset:0;padding:0 10px;background:#1b1b1a}
+#frag-tabs .ft-pg .hd{display:flex;align-items:center;gap:6px;height:22px;margin:0 -10px;padding:0 10px;font-size:10.5px;color:#fff;white-space:nowrap;overflow:hidden}
+#frag-tabs .ft-pg>b{display:block;height:9px;width:58%;margin:11px 0 9px;border-radius:3px;background:#2e2d2b}
+#frag-tabs .ft-pg>i{display:block;height:6px;margin:7px 0;border-radius:3px;background:#262524}
+#frag-tabs .ft-pg>i.s{width:64%}
+#frag-tabs .st-flat{padding:6px 0}
+#frag-tabs .st-flat .ft-r,#frag-tabs .st-flat .ft-ind{border-radius:0}
+#frag-tabs .st-flat .ft-r.on{font-weight:600}
+#frag-tabs .st-pill .ft-r,#frag-tabs .st-pill .ft-ind{border-radius:99px}
+#frag-tabs .st-pill .ft-ind{background:rgba(254,143,52,.2)}
+#frag-tabs .st-pill .ft-r.on{color:#f6a25b}
+#frag-tabs .st-card .ft-ind{background:#2c2b29;box-shadow:0 1px 3px rgba(0,0,0,.5),inset 0 0 0 1px var(--tl)}
+#frag-tabs .st-card .ft-ind:before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--ta)}
+#frag-tabs .st-card .ft-ind.gr:before{animation:ftbar .22s ease-out}
+@keyframes ftbar{from{transform:scaleY(0)}}
+#frag-tabs .st-tint .ft-ind{background:var(--tc,var(--tf))}
+#frag-tabs .st-tint .ft-r:hover{background:var(--rc)}
+#frag-tabs .ft-cap{position:absolute;left:8px;right:8px;bottom:26px;font-size:10.5px;line-height:1.35;color:var(--tq)}
+#frag-tabs .ft-rs{position:absolute;right:7px;bottom:5px;z-index:5;font-size:10.5px;padding:2px 7px!important;border-radius:5px;background:var(--tf)!important;color:var(--text)}
+#frag-tabs .ft-pv{position:absolute;inset:0}
+#frag-tabs .gh{display:flex;align-items:center;gap:6px;height:24px;padding:0 6px;margin-bottom:1px;border-radius:6px;cursor:pointer;color:var(--tq);font-size:11.5px}
+#frag-tabs .gh:hover{background:var(--th)}
+#frag-tabs .gv{margin-left:auto;display:grid;color:var(--tm)}
+#frag-tabs .gb{overflow:hidden}
+#frag-tabs .gc{padding:1px 8px;border-radius:9px;font-weight:600}
+#frag-tabs .gc b{margin-left:3px;opacity:.8}
+#frag-tabs .gs{display:none}
+#frag-tabs .shut .gs{display:flex}
+#frag-tabs .gs .ft-f{width:12px;height:12px;font-size:7px;margin-left:-4px;box-shadow:0 0 0 1.5px var(--tb)}
+#frag-tabs .gs .ft-f:first-child{margin-left:0}
+#frag-tabs .gk{padding:0 5px;border-radius:7px;background:var(--tf);font-size:10px;font-weight:600;color:var(--tm)}
+#frag-tabs .gi{display:grid}
+#frag-tabs .g-fold .gb .ft-tl{margin-left:12px;padding-left:5px;border-left:1px solid rgba(255,255,255,.16)}
+#frag-tabs .g-rail .gb .ft-tl{margin-left:3px;padding-left:5px;border-left:3px solid var(--g)}
+#frag-tabs .g-rail .gn{font-weight:600;font-size:11px}
+#frag-tabs .ft-cd{position:absolute;left:124px;top:6px;z-index:9;width:152px;padding:7px;border-radius:8px;background:#262624;border:1px solid rgba(255,255,255,.12);box-shadow:0 8px 20px rgba(0,0,0,.5);pointer-events:none;font-size:11.5px}
+#frag-tabs .ft-cd>b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#frag-tabs .ft-cd>span{display:block;font-size:10.5px;color:var(--dim)}
+#frag-tabs .ft-cd .th{position:relative;margin-bottom:6px;border-radius:5px;overflow:hidden;border:1px solid var(--tl)}
+#frag-tabs .ft-cd .m{display:flex;gap:4px;margin-top:5px}
+#frag-tabs .ft-cd em{display:flex;align-items:center;gap:3px;padding:1px 5px;border-radius:6px;background:var(--tf);font-size:10px;font-style:normal;color:var(--tq)}
+#frag-tabs .ft-cd em svg{width:11px;height:11px}
+#frag-tabs .ft-cd.gl{background:rgba(44,43,40,.45);-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4);border-color:rgba(255,255,255,.2)}
+#frag-tabs .c5 .ft-sb{width:120px;overflow:hidden;transition:width .24s cubic-bezier(.2,.8,.2,1),padding .24s,transform .24s cubic-bezier(.2,.8,.2,1),box-shadow .24s}
+#frag-tabs .ft-cb{display:flex;align-items:center;gap:7px;height:26px;margin-top:auto;padding:0 7px!important;border-radius:6px;color:var(--tq);white-space:nowrap}
+#frag-tabs .ft-cb:hover{background:var(--th)}
+#frag-tabs .c5slide.col .ft-sb{width:0;padding-left:0;padding-right:0;border-right-width:0}
+#frag-tabs .ft-exp{position:absolute;left:6px;top:28px;z-index:3;width:24px;height:24px;border-radius:6px;display:grid;place-items:center;background:#2b2a28!important;opacity:0;pointer-events:none;transition:opacity .15s}
+#frag-tabs .c5slide.col .ft-exp{opacity:1;pointer-events:auto}
+#frag-tabs .c5rail .ft-r>span,#frag-tabs .c5rail .ft-cb span{transition:opacity .12s}
+#frag-tabs .c5rail.col .ft-sb{width:40px}
+#frag-tabs .c5rail.col .ft-r>span,#frag-tabs .c5rail.col .ft-cb span{opacity:0}
+#frag-tabs .c5rail.col .ft-r.on:before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:2px;background:var(--ta)}
+#frag-tabs .c5peek .ft-sb{position:absolute;left:0;top:0;bottom:0;z-index:5}
+#frag-tabs .c5peek .ft-pa{margin-left:120px;transition:margin .24s cubic-bezier(.2,.8,.2,1)}
+#frag-tabs .c5peek.col .ft-pa{margin-left:0}
+#frag-tabs .c5peek.col .ft-sb{transform:translateX(-100%)}
+#frag-tabs .c5peek.col.peek .ft-sb{transform:none;box-shadow:6px 0 18px rgba(0,0,0,.55)}
+#frag-tabs .ft-hot{position:absolute;left:0;top:0;bottom:0;z-index:6;width:10px;display:none}
+#frag-tabs .c5peek.col .ft-hot{display:block}
+#frag-tabs .c5peek.col.peek .ft-hot{display:none}
+#frag-tabs .ft-hot:after{content:"";position:absolute;left:2px;top:40%;height:20%;width:3px;border-radius:2px;background:rgba(255,255,255,.28)}
+#frag-tabs .ft-sw{position:relative;flex:1;min-height:0}
+#frag-tabs .ft-sc{position:absolute;inset:0;padding:5px 0;overflow-y:auto;scrollbar-width:none}
+#frag-tabs .ft-sc::-webkit-scrollbar{display:none}
+#frag-tabs .fe{position:absolute;left:0;right:0;height:30px;pointer-events:none;opacity:0;transition:opacity .15s}
+#frag-tabs .fe.t{top:0;background:linear-gradient(var(--tb),rgba(19,19,19,0))}
+#frag-tabs .fe.b{bottom:0;background:linear-gradient(rgba(19,19,19,0),var(--tb))}
+#frag-tabs .fp{position:absolute;left:50%;z-index:3;display:flex;align-items:center;gap:3px;height:19px;padding:0 8px 0 5px!important;border-radius:10px;background:#2b2a28!important;border:1px solid rgba(255,255,255,.14)!important;box-shadow:0 2px 6px rgba(0,0,0,.45);font-size:10.5px;transform:translateX(-50%);opacity:0;pointer-events:none;transition:opacity .15s}
+#frag-tabs .fp.t{top:5px}
+#frag-tabs .fp.b{bottom:5px}
+#frag-tabs .fp svg{width:11px;height:11px}
+#frag-tabs .fz{position:absolute;left:-5px;right:-5px;height:36px;pointer-events:none;opacity:0;transition:opacity .15s}
+#frag-tabs .fz.t{top:0}
+#frag-tabs .fz.b{bottom:0}
+#frag-tabs .fz i{position:absolute;inset:0}
+#frag-tabs .fz i:nth-child(1){-webkit-backdrop-filter:blur(1px);backdrop-filter:blur(1px)}
+#frag-tabs .fz i:nth-child(2){-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+#frag-tabs .fz i:nth-child(3){-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);background:rgba(19,19,19,.35)}
+#frag-tabs .fz.t i:nth-child(1){-webkit-mask:linear-gradient(#000 50%,transparent);mask:linear-gradient(#000 50%,transparent)}
+#frag-tabs .fz.t i:nth-child(2){-webkit-mask:linear-gradient(#000 25%,transparent 70%);mask:linear-gradient(#000 25%,transparent 70%)}
+#frag-tabs .fz.t i:nth-child(3){-webkit-mask:linear-gradient(#000,transparent 45%);mask:linear-gradient(#000,transparent 45%)}
+#frag-tabs .fz.b i:nth-child(1){-webkit-mask:linear-gradient(to top,#000 50%,transparent);mask:linear-gradient(to top,#000 50%,transparent)}
+#frag-tabs .fz.b i:nth-child(2){-webkit-mask:linear-gradient(to top,#000 25%,transparent 70%);mask:linear-gradient(to top,#000 25%,transparent 70%)}
+#frag-tabs .fz.b i:nth-child(3){-webkit-mask:linear-gradient(to top,#000,transparent 45%);mask:linear-gradient(to top,#000,transparent 45%)}
+#frag-tabs .fe.on,#frag-tabs .fz.on,#frag-tabs .fp.on{opacity:1}
+#frag-tabs .fp.on{pointer-events:auto}
+#frag-tabs .ff{margin-top:auto;padding-top:5px;border-top:1px solid var(--tl)}
+#frag-tabs .fr,#frag-tabs .fn{display:flex;align-items:center;gap:7px;height:24px;padding:0 7px;border-radius:6px;color:var(--tq);cursor:pointer}
+#frag-tabs .fn{color:var(--tm)}
+#frag-tabs .fr:hover,#frag-tabs .fn:hover{background:var(--th);color:var(--text)}
+#frag-tabs .fb{position:relative;display:flex;justify-content:space-between;padding:0 4px}
+#frag-tabs .fb button{position:relative;width:32px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--tq)}
+#frag-tabs .fb button:hover{background:var(--th);color:var(--text)}
+#frag-tabs .fb .dr{position:absolute;left:5px;top:3px;width:22px;height:22px;transform:rotate(-90deg);stroke:var(--ta);stroke-dasharray:59.7}
+#frag-tabs .tp{position:absolute;bottom:33px;left:0;z-index:4;padding:3px 7px;border-radius:5px;background:#2b2a28;border:1px solid rgba(255,255,255,.12);font-size:11px;white-space:nowrap;transform:translate(-50%,3px);opacity:0;pointer-events:none;transition:opacity .12s,transform .12s}
+#frag-tabs .tp.on{opacity:1;transform:translate(-50%,0)}
+#frag-tabs .fc{display:flex;align-items:center;gap:6px;margin:0 2px;padding:5px 7px;border-radius:8px;background:#1f1f1d;border:1px solid var(--tl);font-size:11px;line-height:1.45;color:var(--tq);cursor:pointer}
+#frag-tabs .fc b{color:var(--text);font-variant-numeric:tabular-nums}
+#frag-tabs .fc button{margin-left:auto;width:26px;height:26px;border-radius:6px;display:grid;place-items:center}
+#frag-tabs .fc button:hover{background:var(--th)}
+#frag-tabs .fd{display:flex;align-items:flex-end;justify-content:center;gap:3px;height:40px;padding-bottom:2px}
+#frag-tabs .fd button{flex:none;width:22px;height:22px;border-radius:7px;background:#252523!important;display:grid;place-items:center;color:var(--tq)}
+#frag-tabs .fd svg{width:62%;height:62%}
+@media (prefers-reduced-motion:reduce){#frag-tabs *,#frag-tabs *:before,#frag-tabs *:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+</style>
+<h2>Tabs and sidebar</h2>
+<p class="lede">Tab and sidebar choices from page 9 that are still open. Hover, front fill, open, close, drag and pin motion are already set by your picks 1C to 5D.</p>
+<div class="dec" data-decision="tabs.1" data-title="How a tab row looks">
+<p class="why">The row you look at all day. Click tabs: the front fill stretches across, as in your 2C.</p>
+<div class="opts">
+<div class="opt" data-option="9.1B"><div class="demo" data-k="row:flat"></div>
+<div class="meta"><b>9.1B</b> Flat <span class="badge">REAL</span> <i>feels like Chrome and Edge side tabs: square ends, bold front tab</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.1C"><div class="demo" data-k="row:pill"></div>
+<div class="meta"><b>9.1C</b> Pill <span class="badge">REAL</span> <i>feels like Arc: round ends, a soft orange fill</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.1D"><div class="demo" data-k="row:card"></div>
+<div class="meta"><b>9.1D</b> Card with an accent bar <span class="badge">REAL</span> <i>feels like Vivaldi: a raised card, a 3 px bar grows in</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.1E"><div class="demo" data-k="row:tint"></div>
+<div class="meta"><b>9.1E</b> Page tint <span class="badge">REAL</span> <i>feels like Arc spaces: the fill takes the page's own colour</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+<div class="dec" data-decision="tabs.2" data-title="Which tab comes to the front when you close the front tab">
+<p class="why">Close Slint, the front tab, with its x. Reset to try again.</p>
+<div class="opts">
+<div class="opt" data-option="9.4E-below"><div class="demo" data-k="close:below"></div>
+<div class="meta"><b>9.4E below</b> The tab below <span class="badge">REAL</span> <i>feels like Edge: plain and predictable, by place</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.4E-mru"><div class="demo" data-k="close:mru"></div>
+<div class="meta"><b>9.4E last used</b> The tab you used last <span class="badge">REAL</span> <i>feels like Firefox: back to where you just were</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.4E-opener"><div class="demo" data-k="close:opener"></div>
+<div class="meta"><b>9.4E opener</b> Where it came from, else below <span class="badge">REAL</span> <i>feels like Chrome: a tab from a link returns you to its parent</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+<div class="dec" data-decision="tabs.3" data-title="How tab groups look">
+<p class="why">Groups turn many tabs into a few things. Click a group's name to fold it.</p>
+<div class="opts">
+<div class="opt" data-option="9.7A"><div class="demo" data-k="grp:chip"></div>
+<div class="meta"><b>9.7A</b> Colour chips that fold <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Chrome tab groups; folded, it shows 3 icons (200 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.7C"><div class="demo" data-k="grp:fold"></div>
+<div class="meta"><b>9.7C</b> Folder with a tree line <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Arc folders and VS Code (200 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.7D"><div class="demo" data-k="grp:rail"></div>
+<div class="meta"><b>9.7D</b> Coloured rail <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Vivaldi stacks: quiet, one thin line (200 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+<div class="dec" data-decision="tabs.4" data-title="Tab hover card style (if you keep the hover card)">
+<p class="why">Rest on a tab for 0.6 s. After the first card, the next ones come at once.</p>
+<div class="opts">
+<div class="opt" data-option="9.8A"><div class="demo" data-k="pv:text"></div>
+<div class="meta"><b>9.8A</b> Text only <span class="badge">REAL</span> <i>feels like Edge: title, site, memory, ads blocked</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.8B"><div class="demo" data-k="pv:pic"></div>
+<div class="meta"><b>9.8B</b> Big picture of the page <span class="badge">REAL</span> <i>feels like Chrome and the Windows taskbar</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.8C"><div class="demo" data-k="pv:facts"></div>
+<div class="meta"><b>9.8C</b> Picture with live facts <span class="badge">REAL</span> <i>feels like a tiny Task Manager</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.8D"><div class="demo" data-k="pv:glass"></div>
+<div class="meta"><b>9.8D</b> Glass card <span class="badge">MICA</span> <i>feels like Windows 11 flyouts; needs a spike on WebView2</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+<div class="dec" data-decision="tabs.5" data-title="What the Collapse button does">
+<p class="why">More page, less chrome. Click Collapse at the foot of the sidebar.</p>
+<div class="opts">
+<div class="opt" data-option="9.10A"><div class="demo" data-k="col:slide"></div>
+<div class="meta"><b>9.10A</b> Slide away (today) <span class="badge">RUST</span> <i>feels like Flare now: gone fully in 240 ms</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.10B"><div class="demo" data-k="col:rail"></div>
+<div class="meta"><b>9.10B</b> Fold to a rail of icons <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Edge collapsed tabs: icons stay (240 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.10C"><div class="demo" data-k="col:peek"></div>
+<div class="meta"><b>9.10C</b> Hide, peek at the left edge <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Arc and Zen: slides over the page, not beside it</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+<div class="dec" data-decision="tabs.6" data-title="Many tabs: how the list shows there is more">
+<p class="why">Forty tabs is normal. Scroll the list.</p>
+<div class="opts">
+<div class="opt" data-option="9.11-plain"><div class="demo" data-k="many:plain"></div>
+<div class="meta"><b>9.11 plain</b> Plain cut (today) <span class="badge">REAL</span> <i>feels like most lists: rows just stop</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.11A"><div class="demo" data-k="many:fade"></div>
+<div class="meta"><b>9.11A</b> Soft fade at the edges <span class="badge">REAL</span> <i>feels like iOS lists: fades only on the side with more</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.11C"><div class="demo" data-k="many:count"></div>
+<div class="meta"><b>9.11C</b> Counts above and below <span class="badge">REAL</span> <i>feels like Slack "unread above"; click a pill to scroll</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.11B"><div class="demo" data-k="many:blur"></div>
+<div class="meta"><b>9.11B</b> Progressive blur <span class="badge">STRETCH</span> <i>feels like iOS 26; no blur in the software renderer</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+<div class="dec" data-decision="tabs.7" data-title="What the page does when you switch tabs">
+<p class="why">Click tabs. The front fill already moves (2C); this is only the page.</p>
+<div class="opts">
+<div class="opt" data-option="9.14A"><div class="demo" data-k="sw:inst"></div>
+<div class="meta"><b>9.14A</b> Instant <span class="badge">REAL</span> <i>feels like every browser today</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.14B"><div class="demo" data-k="sw:fade"></div>
+<div class="meta"><b>9.14B</b> Cross-fade <span class="badge">STILL</span> <i>feels smooth: a picture of the old page fades in 120 ms</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.14C"><div class="demo" data-k="sw:slide"></div>
+<div class="meta"><b>9.14C</b> Slide by tab order <span class="badge">STILL</span> <span class="badge">RUST</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like iOS Safari: a lower tab comes up from below (220 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.14E"><div class="demo" data-k="sw:blur"></div>
+<div class="meta"><b>9.14E</b> Blur and scale <span class="badge">STRETCH</span> <i>feels like visionOS; needs blur on every frame</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+<div class="dec" data-decision="tabs.8" data-title="The foot of the sidebar">
+<p class="why">Settings and Collapse live here. Hover and click.</p>
+<div class="opts">
+<div class="opt" data-option="9.16A"><div class="demo" data-k="foot:rows"></div>
+<div class="meta"><b>9.16A</b> Two rows (today) <span class="badge">REAL</span> <i>feels like Flare now and Edge</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.16B"><div class="demo" data-k="foot:bar"></div>
+<div class="meta"><b>9.16B</b> Icon bar with tips <span class="badge">REAL</span> <i>feels like VS Code; a ring shows download progress</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.16C"><div class="demo" data-k="foot:card"></div>
+<div class="meta"><b>9.16C</b> Status card with live numbers <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like Opera GX: numbers count up (600 ms)</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="9.16D"><div class="demo" data-k="foot:dock"></div>
+<div class="meta"><b>9.16D</b> Dock that magnifies <span class="badge">RUST</span> <i>feels like the macOS Dock; moves things under the pointer</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+<div class="inc"><h3>Included, untick what you do not want</h3>
+<label><input type="checkbox" checked data-include="tabs.a"> Split view: two live pages side by side in one tab <small>(from 9.12)</small></label>
+<label><input type="checkbox" checked data-include="tabs.b"> Ctrl+Tab switcher with page pictures, last used first <small>(from 9.15)</small></label>
+<label><input type="checkbox" checked data-include="tabs.c"> Tab search on Ctrl+Shift+A: open and recently closed tabs <small>(from 9.9)</small></label>
+<label><input type="checkbox" checked data-include="tabs.d"> Drag a tab onto a group to add it; the count pops <small>(from 9.7B)</small></label>
+<label><input type="checkbox" checked data-include="tabs.e"> A "Front tab" pill when the front tab scrolls out of view <small>(from 9.11D)</small></label>
+<label><input type="checkbox" checked data-include="tabs.f"> 200 tabs stay fast, with a mini-map strip beside the list <small>(from 9.11E)</small></label>
+<label><input type="checkbox" checked data-include="tabs.g"> Sleeping tabs dimmed with a moon; they wake with a ripple <small>(from 9.2)</small></label>
+<label><input type="checkbox" checked data-include="tabs.h"> Long titles fade at the end and scroll on hover <small>(from 9.2)</small></label>
+<label><input type="checkbox" checked data-include="tabs.i"> Crashed tab row: a sad face and one Reload chip <small>(from 9.2)</small></label>
+</div>
+<script>(function(){try{
+var R=document.getElementById('frag-tabs');if(!R)return;
+var RM=false;try{RM=window.matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}
+function qa(s,r){return [].slice.call((r||R).querySelectorAll(s))}
+function q(s,r){return (r||R).querySelector(s)}
+function safe(f){try{f()}catch(e){if(window.console)console.warn('frag-tabs',e)}}
+var EO='cubic-bezier(.16,1,.3,1)';
+function an(el,k,ms,ez,o){var p={duration:RM?1:ms,easing:ez||'ease-out'};if(o)for(var x in o)p[x]=o[x];
+if(!el.animate){var f={};setTimeout(function(){if(f.onfinish)f.onfinish()},0);return f}return el.animate(k,p)}
+var S=[['GitHub','G','#6e5494','github.com'],['Rust docs','R','#c4562b','doc.rust-lang.org'],['Slint','S','#2379f4','slint.dev'],['YouTube','Y','#e5322d','youtube.com'],['Figma','F','#a259ff','figma.com'],['Discord','D','#5865f2','discord.com'],['Spotify','S','#1db954','spotify.com'],['Wikipedia','W','#77756f','wikipedia.org'],['Hacker News','H','#ff6600','news.ycombinator.com'],['Gmail','M','#d93025','mail.google.com'],['Weather','W','#3aa0e0','yr.no'],['MDN','M','#2b6cb0','developer.mozilla.org']];
+var IC={gear:'<circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/>',hist:'<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1"/>',dl:'<path d="M8 2.5v8M4.8 7.5L8 10.7l3.2-3.2M3 13.5h10"/>',side:'<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M6.5 3v10"/>',shield:'<path d="M8 2l4.7 2v3.7c0 2.9-2 5.1-4.7 6.3-2.7-1.2-4.7-3.4-4.7-6.3V4z"/>',term:'<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M4.5 6.5l2 1.5-2 1.5M8 10h3"/>',chip:'<rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 2v2M10 2v2M6 12v2M10 12v2M2 6h2M2 10h2M12 6h2M12 10h2"/>',chevd:'<path d="M4.5 6.5L8 10l3.5-3.5"/>',chevr:'<path d="M6.5 4.5L10 8l-3.5 3.5"/>',chevu:'<path d="M4.5 9.5L8 6l3.5 3.5"/>',folder:'<path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/>',folderO:'<path d="M2 12.5v-8h4l1.5 1.5H13v2M2 12.5l2-5h10.5l-2 5z"/>',plus:'<path d="M8 3.5v9M3.5 8h9"/>'};
+function I(n){return '<svg viewBox="0 0 16 16">'+IC[n]+'</svg>'}
+function fav(i){var s=S[i%S.length];return '<i class="ft-f" style="background:'+s[2]+'">'+s[1]+'</i>'}
+function row(i,x){var s=S[i%S.length];return '<div class="ft-r" data-i="'+i+'" data-c="'+s[2]+'" style="--rc:'+s[2]+'26">'+fav(i)+'<span>'+(x&&x.t||s[0])+'</span>'+(x&&x.x?'<b class="ft-x" title="Close">&times;</b>':'')+'</div>'}
+function rows(a,x){return a.map(function(i){return row(i,x)}).join('')}
+function page(i){var s=S[i%S.length];return '<div class="ft-pg"><div class="hd" style="background:'+s[2]+'59">'+fav(i)+'<span>'+s[3]+'</span></div><b></b><i></i><i class="s"></i><i></i><i class="s"></i><i></i></div>'}
+function el(h){var t=document.createElement('div');t.innerHTML=h;return t.firstChild}
+function Ind(tl){var e=document.createElement('i');e.className='ft-ind';tl.insertBefore(e,tl.firstChild);var cur=null;
+function pl(r,inst){if(!r){e.style.opacity='0';return}
+var top=r.offsetTop,bot=tl.offsetHeight-top-r.offsetHeight,dn=cur!==null&&top>cur,E='ms cubic-bezier(.3,.9,.3,1)';
+e.style.transition=inst||RM?'none':'top '+(dn?260:160)+E+',bottom '+(dn?160:260)+E+',opacity .15s,background-color .2s';
+e.style.top=top+'px';e.style.bottom=bot+'px';e.style.opacity='1';e.style.setProperty('--tc',(r.getAttribute('data-c')||'#888888')+'40');cur=top;
+if(inst)void e.offsetWidth;else{e.classList.remove('gr');void e.offsetWidth;e.classList.add('gr')}}
+pl.el=e;return pl}
+function solid(root){root.addEventListener('click',function(e){var r=e.target.closest('.ft-r');if(!r||e.target.closest('.ft-x'))return;
+qa('.ft-r',root).forEach(function(x){x.classList.toggle('on',x===r)});var p=q('.ft-pa .ft-pg',root);if(p)p.outerHTML=page(+r.getAttribute('data-i'))})}
+var B={};
+B.row=function(d,v){d.innerHTML='<div class="ft-w"><div class="ft-sb st-'+v+'"><div class="ft-tl">'+rows([0,1,2,3,4])+'</div></div><div class="ft-pa">'+page(1)+'<div class="ft-h">click a tab</div></div></div>';
+var tl=q('.ft-tl',d),pl=Ind(tl),rs=qa('.ft-r',tl);
+function pick(r,inst){rs.forEach(function(x){x.classList.toggle('on',x===r)});pl(r,inst);var p=q('.ft-pg',d);if(p)p.outerHTML=page(+r.getAttribute('data-i'))}
+tl.addEventListener('click',function(e){var r=e.target.closest('.ft-r');if(r&&!r.classList.contains('on'))pick(r)});
+d.addEventListener('pointerenter',function(){var o=q('.ft-r.on',tl);if(o)pl(o,true)});pick(rs[1],true)};
+B.close=function(d,v){var NM={below:'Rule: the tab below, else the one above.',opener:'Slint was opened from a link on GitHub.'};
+function build(){d.innerHTML='<div class="ft-w"><div class="ft-sb" style="width:150px"><div class="ft-tl">'+rows([0,1,2,3,4],{x:1})+'</div></div><div class="ft-pa"><div class="ft-pv"></div><div class="ft-cap"></div><button class="ft-rs" type="button">Reset</button></div></div>';
+var w=q('.ft-w',d),tl=q('.ft-tl',d),pl=Ind(tl),pv=q('.ft-pv',d),cap=q('.ft-cap',d),mru=[2,4,1,3,0],busy=false;
+function rs(){return qa('.ft-r',tl).filter(function(r){return !r._gone})}
+function byI(i){return rs().filter(function(r){return +r.getAttribute('data-i')===i})[0]}
+function say(){cap.textContent=v==='mru'?'Last used: '+mru.slice(1).map(function(i){return S[i][0]}).join(', '):v==='opener'&&!byI(2)?'Rule: where it came from, else below.':NM[v]}
+function pick(r,inst){rs().forEach(function(x){x.classList.toggle('on',x===r)});pl(r,inst);var i=+r.getAttribute('data-i');mru=[i].concat(mru.filter(function(x){return x!==i}));pv.innerHTML=page(i);say()}
+function follow(ms){var t0=Date.now();(function f(){var o=q('.ft-r.on',tl);if(o)pl(o,true);if(Date.now()-t0<ms&&d.isConnected)requestAnimationFrame(f)})()}
+w.addEventListener('pointerenter',function(){var o=q('.ft-r.on',tl);if(o&&!busy)pl(o,true)});
+w.addEventListener('click',function(e){if(e.target.closest('.ft-rs')){build();return}var r=e.target.closest('.ft-r');if(!r||r._gone||busy)return;
+if(!e.target.closest('.ft-x')){if(!r.classList.contains('on'))pick(r);return}
+var list=rs(),k=list.indexOf(r),i=+r.getAttribute('data-i'),was=r.classList.contains('on'),nx=null;r._gone=1;mru=mru.filter(function(x){return x!==i});
+if(was){if(v==='mru')nx=byI(mru[0]);else if(v==='opener'&&i===2)nx=byI(0);if(!nx)nx=list[k+1]||list[k-1]||null;pl.el.style.opacity='0'}
+busy=true;an(r,[{opacity:1},{opacity:0}],200,'ease-in',{fill:'forwards'}).onfinish=function(){var h=r.offsetHeight;if(!was)follow(420);
+an(r,[{height:h+'px',marginBottom:'2px'},{height:'0px',marginBottom:'0px'}],380,EO,{fill:'forwards'}).onfinish=function(){r.remove();busy=false;
+if(!was)return;var left=rs();if(!nx||!left.length){pv.innerHTML='';cap.textContent='No tabs left. Press Reset.';return}
+pl(left[Math.min(k,left.length-1)],true);requestAnimationFrame(function(){pick(nx)})}}});
+pick(byI(2),true)}
+build()};
+B.grp=function(d,v){var G=[['Work','#5aa9ff',[0,1,2]],['Music','#3ecf8e',[3,6]]];
+function ico(g,shut){return v==='fold'?'<span class="gi" style="color:'+g[1]+'">'+I(shut?'folder':'folderO')+'</span>':''}
+function head(g,shut){var nm=v==='chip'?'<span class="gc" style="background:'+g[1]+'33;color:'+g[1]+'">'+g[0]+'<b>'+g[2].length+'</b></span><span class="gs">'+g[2].slice(0,3).map(fav).join('')+'</span>':'<span class="gn"'+(v==='rail'?' style="color:'+g[1]+'"':'')+'>'+g[0]+'</span><b class="gk">'+g[2].length+'</b>';
+return '<div class="gh">'+ico(g,shut)+nm+'<span class="gv">'+I(shut?'chevr':'chevd')+'</span></div>'}
+d.innerHTML='<div class="ft-w"><div class="ft-sb ft-q sm g-'+v+'" style="width:170px">'+G.map(function(g,k){var shut=k===1;return '<div class="grp'+(shut?' shut':'')+'" data-g="'+k+'" style="--g:'+g[1]+'">'+head(g,shut)+'<div class="gb"'+(shut?' style="height:0"':'')+'><div class="ft-tl">'+rows(g[2])+'</div></div></div>'}).join('')+'<div class="ft-tl">'+row(4)+'</div></div><div class="ft-pa">'+page(0)+'<div class="ft-h">click a group name</div></div></div>';
+q('.ft-r',d).classList.add('on');solid(d);
+d.addEventListener('click',function(e){var h=e.target.closest('.gh');if(!h)return;var g=h.parentNode,b=q('.gb',g),gd=G[+g.getAttribute('data-g')];
+b.style.height='';var H=b.scrollHeight,shut=g.classList.toggle('shut');b.style.height=shut?'0':'';
+an(b,shut?[{height:H+'px'},{height:'0px'}]:[{height:'0px'},{height:H+'px'}],200,shut?'ease-in':EO);
+q('.gv',h).innerHTML=I(shut?'chevr':'chevd');var gi=q('.gi',h);if(gi)gi.innerHTML=I(shut?'folder':'folderO')})};
+B.pv=function(d,v){var IDS=[0,3,7,1,4],INF=[['142 MB','12 blocked'],['Playing','38 MB'],['Asleep','0 MB'],['88 MB','4 blocked'],['204 MB','31 blocked']];
+d.innerHTML='<div class="ft-w"><div class="ft-sb ft-q" style="width:118px"><div class="ft-tl">'+rows(IDS)+'</div></div><div class="ft-pa">'+page(0)+'<div class="ft-h">rest on a tab</div></div></div>';
+var sb=q('.ft-sb',d),rs=qa('.ft-r',d),card=null,t=0,warm=0,cur=null;rs[0].classList.add('on');solid(d);
+function mk(k){var i=IDS[k],s=S[i],f=INF[k],th=function(h){return '<div class="th" style="height:'+h+'px">'+page(i)+'</div>'},ch='<div class="m"><em>'+I('chip')+f[0]+'</em><em>'+I('shield')+f[1]+'</em></div>',tt='<b>'+s[0]+'</b>',st='<span>'+s[3]+'</span>';
+return '<div class="ft-cd'+(v==='glass'?' gl':'')+'">'+(v==='text'?tt+st+ch:v==='facts'?th(48)+tt+ch:th(62)+tt+st)+'</div>'}
+function show(r){cur=r;var fresh=!card;if(card)card.remove();card=el(mk(rs.indexOf(r)));d.appendChild(card);
+var top=r.getBoundingClientRect().top-d.getBoundingClientRect().top-4;card.style.top=Math.max(6,Math.min(top,d.clientHeight-card.offsetHeight-6))+'px';
+if(fresh)an(card,[{opacity:0,transform:'translateX(-6px)'},{opacity:1,transform:'none'}],150)}
+function hide(){clearTimeout(t);if(card){var c=card;card=null;an(c,[{opacity:1},{opacity:0}],100,'ease-in',{fill:'forwards'}).onfinish=function(){c.remove()};warm=Date.now()}cur=null}
+sb.addEventListener('pointerover',function(e){var r=e.target.closest('.ft-r');if(!r||r===cur)return;clearTimeout(t);if(card||Date.now()-warm<400)show(r);else{cur=r;t=setTimeout(function(){cur=null;show(r)},600)}});
+sb.addEventListener('pointerleave',hide)};
+B.col=function(d,v){var H={slide:'Collapse, then the button top left',rail:'click Collapse',peek:'Collapse, then touch the left edge'};
+d.innerHTML='<div class="ft-w c5 c5'+v+'"><div class="ft-sb ft-q"><div class="ft-tl">'+rows([0,1,2,3])+'</div><button class="ft-cb" type="button">'+I('side')+'<span>Collapse</span></button></div><div class="ft-pa">'+page(1)+'<button class="ft-exp" type="button" title="Expand">'+I('side')+'</button><div class="ft-h">'+H[v]+'</div></div><i class="ft-hot"></i></div>';
+var w=q('.ft-w',d),sb=q('.ft-sb',d),cb=q('.ft-cb',d),tm=0;qa('.ft-r',d)[1].classList.add('on');solid(d);
+function set(c){w.classList.toggle('col',c);w.classList.remove('peek');q('span',cb).textContent=c?(v==='peek'?'Keep open':'Expand'):'Collapse'}
+cb.addEventListener('click',function(){set(!w.classList.contains('col'))});
+q('.ft-exp',d).addEventListener('click',function(){set(false)});
+q('.ft-hot',d).addEventListener('pointerenter',function(){clearTimeout(tm);if(w.classList.contains('col'))w.classList.add('peek')});
+sb.addEventListener('pointerenter',function(){clearTimeout(tm)});
+sb.addEventListener('pointerleave',function(){if(w.classList.contains('peek'))tm=setTimeout(function(){w.classList.remove('peek')},300)})};
+B.many=function(d,v){var ids=[],k;for(k=0;k<22;k++)ids.push(k);
+var ed=v==='fade'?'<i class="fe t"></i><i class="fe b"></i>':v==='count'?'<button class="fp t" type="button">'+I('chevu')+'<span></span></button><button class="fp b" type="button">'+I('chevd')+'<span></span></button>':v==='blur'?'<div class="fz t"><i></i><i></i><i></i></div><div class="fz b"><i></i><i></i><i></i></div>':'';
+d.innerHTML='<div class="ft-w"><div class="ft-sb ft-q" style="width:170px;padding:0 5px"><div class="ft-sw"><div class="ft-sc"><div class="ft-tl">'+ids.map(function(k){return row(k,{t:k<12?0:S[k%12][0]+', page 2'})}).join('')+'</div></div>'+ed+'</div></div><div class="ft-pa">'+page(11)+'<div class="ft-h">scroll the list</div></div></div>';
+var sc=q('.ft-sc',d);qa('.ft-r',d)[11].classList.add('on');solid(d);
+function u(){var m=sc.scrollHeight-sc.clientHeight,a=sc.scrollTop,tp=a>2,bt=a<m-2;
+qa('.t',sc.parentNode).forEach(function(x){x.classList.toggle('on',tp)});qa('.b',sc.parentNode).forEach(function(x){x.classList.toggle('on',bt)});
+if(v==='count'){q('.fp.t span',d).textContent=Math.max(1,Math.round(a/28))+' more';q('.fp.b span',d).textContent=Math.max(1,Math.round((m-a)/28))+' more'}}
+sc.addEventListener('scroll',u);
+if(v==='count')qa('.fp',d).forEach(function(b){b.addEventListener('click',function(){var dy=(b.classList.contains('t')?-1:1)*(sc.clientHeight-28);if(sc.scrollBy)sc.scrollBy({top:dy,behavior:RM?'auto':'smooth'});else sc.scrollTop+=dy})});
+sc.scrollTop=140;u();requestAnimationFrame(function(){if(!sc.scrollTop)sc.scrollTop=140;u()})};
+B.sw=function(d,v){d.innerHTML='<div class="ft-w"><div class="ft-sb" style="width:110px"><div class="ft-tl">'+rows([0,1,3,6,4])+'</div></div><div class="ft-pa">'+page(0)+'</div></div><div class="ft-h">click tabs</div>';
+var tl=q('.ft-tl',d),pl=Ind(tl),pa=q('.ft-pa',d),rs=qa('.ft-r',tl),cur=rs[0],live=pa.firstChild;cur.classList.add('on');pl(cur,true);
+d.addEventListener('pointerenter',function(){pl(cur,true)});
+function gone(o){return function(){if(o.parentNode)o.remove()}}
+tl.addEventListener('click',function(e){var r=e.target.closest('.ft-r');if(!r||r===cur)return;var dir=rs.indexOf(r)>rs.indexOf(cur)?1:-1;cur=r;
+rs.forEach(function(x){x.classList.toggle('on',x===r)});pl(r);
+var old=live,nw=el(page(+r.getAttribute('data-i')));live=nw;qa('.ft-pg',pa).forEach(function(x){if(x!==old)x.remove()});if(old.getAnimations)old.getAnimations().forEach(function(a){a.cancel()});
+if(v==='inst'||!old.animate){pa.appendChild(nw);old.remove();return}
+if(v==='fade'){pa.insertBefore(nw,old);an(old,[{opacity:1},{opacity:0}],120,'linear',{fill:'forwards'}).onfinish=gone(old);return}
+if(v==='slide'){pa.appendChild(nw);an(nw,[{transform:'translateY('+dir*40+'%)',opacity:0},{transform:'none',opacity:1}],220,EO);an(old,[{transform:'none',opacity:1},{transform:'translateY('+(-dir*25)+'%)',opacity:0}],220,EO,{fill:'forwards'}).onfinish=gone(old);return}
+pa.insertBefore(nw,old);an(nw,[{transform:'scale(.97)',opacity:.6},{transform:'none',opacity:1}],260,EO);an(old,[{filter:'blur(0px)',transform:'none',opacity:1},{filter:'blur(10px)',transform:'scale(1.04)',opacity:0}],260,EO,{fill:'forwards'}).onfinish=gone(old)})};
+B.foot=function(d,v){var ft,HT={rows:'hover the foot',bar:'hover the icons',card:'click the card',dock:'move along the dock'};
+if(v==='rows')ft='<div class="fr">'+I('gear')+'<span>Settings</span></div><div class="fr">'+I('side')+'<span>Collapse</span></div>';
+else if(v==='bar')ft='<div class="fb">'+[['gear','Settings'],['hist','History'],['dl','Downloads'],['side','Collapse']].map(function(b){return '<button type="button" data-tip="'+b[1]+'">'+I(b[0])+(b[0]==='dl'?'<svg class="dr" viewBox="0 0 22 22"><circle cx="11" cy="11" r="9.5"/></svg>':'')+'</button>'}).join('')+'<span class="tp"></span></div>';
+else if(v==='card')ft='<div class="fc"><div><b data-n="24">0</b> tabs, <b data-n="9">0</b> asleep<br><b data-n="1204">0</b> ads blocked</div><button type="button" title="Settings">'+I('gear')+'</button></div>';
+else ft='<div class="fd">'+['gear','hist','dl','shield','term','side'].map(function(n){return '<button type="button">'+I(n)+'</button>'}).join('')+'</div>';
+d.innerHTML='<div class="ft-w"><div class="ft-sb ft-q" style="width:170px"><div class="ft-tl">'+rows([0,1])+'</div><div class="fn">'+I('plus')+'<span>New tab</span></div><div class="ff">'+ft+'</div></div><div class="ft-pa">'+page(0)+'<div class="ft-h">'+HT[v]+'</div></div></div>';
+q('.ft-r',d).classList.add('on');solid(d);
+if(v==='bar'){var tp=q('.tp',d),c=q('.dr circle',d),p=.1,iv;
+qa('.fb button',d).forEach(function(b){b.addEventListener('pointerenter',function(){tp.textContent=b.getAttribute('data-tip');tp.style.left=Math.max(30,b.offsetLeft+b.offsetWidth/2)+'px';tp.classList.add('on')});b.addEventListener('pointerleave',function(){tp.classList.remove('on')})});
+iv=setInterval(function(){if(!d.isConnected){clearInterval(iv);return}p=p>=1?0:p+.04;c.style.strokeDashoffset=(59.7*(1-p)).toFixed(1)},200)}
+if(v==='card'){var go=function(){qa('[data-n]',d).forEach(function(e){var n=+e.getAttribute('data-n'),t0=performance.now(),du=RM?1:600;
+(function f(t){var k=Math.min(1,(t-t0)/du),z=1-Math.pow(1-k,3);e.textContent=Math.round(n*z).toLocaleString('en-US');if(k<1)requestAnimationFrame(f)})(t0)})};
+go();q('.fc',d).addEventListener('click',go)}
+if(v==='dock'){var dk=q('.fd',d),bs=qa('button',dk);
+dk.addEventListener('pointermove',function(e){bs.forEach(function(b){var r=b.getBoundingClientRect(),x=e.clientX-(r.left+r.width/2),s=22+12*Math.exp(-(x*x)/(2*26*26));b.style.width=b.style.height=s.toFixed(1)+'px'})});
+dk.addEventListener('pointerleave',function(){bs.forEach(function(b){b.style.width=b.style.height=''})})}};
+qa('[data-k]').forEach(function(d){safe(function(){var k=d.getAttribute('data-k').split(':');if(B[k[0]])B[k[0]](d,k[1])})});
+}catch(e){if(window.console)console.warn('frag-tabs',e)}})();</script>
+</section>

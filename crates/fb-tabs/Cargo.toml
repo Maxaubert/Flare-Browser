@@ -10,6 +10,7 @@ description = "Pure tab logic of Flare Browser, and the saved session"
 # The saved session's file (`tabs_store.rs`): its JSON, and the debounced atomic writer from fb-win.
 fb-win = { path = "../fb-win" }
 serde_json.workspace = true
+base64.workspace = true
 log.workspace = true
 
 [dev-dependencies]

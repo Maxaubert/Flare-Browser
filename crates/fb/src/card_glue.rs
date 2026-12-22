@@ -48,7 +48,7 @@ use crate::card_body::{self, Block};
 use crate::quick_glue::{CardKind, CardModel, Mood, Sent};
 use crate::quick_send;
 use crate::term_glue::hwnd_of_window;
-use crate::{CardBlock, CardCell, CardOption, CardRow, CardWindow, Ctl, with_ctl};
+use crate::{CardBlock, CardCell, CardOption, CardRow, CardWindow, Ctl, shell::WinId, with_win};
 
 /// How far in from the page area's right and bottom edges the card sits (logical px).
 const INSET: f32 = 16.0;
@@ -393,30 +393,6 @@ fn card_size(mode: i32, want_h: f32, page: (f32, f32)) -> (f32, f32) {
     (width, want_h.min(cap).max(40.0).round())
 }
 
-/// The theme, motion and scale come from the main window (a window has its own globals).
-fn copy_globals(app: &crate::AppWindow, w: &CardWindow) {
-    let a = app.global::<crate::Theme>();
-    let t = w.global::<crate::Theme>();
-    t.set_ground(a.get_ground());
-    t.set_text(a.get_text());
-    t.set_text_soft(a.get_text_soft());
-    t.set_icon(a.get_icon());
-    t.set_dim(a.get_dim());
-    t.set_dim2(a.get_dim2());
-    t.set_hover(a.get_hover());
-    t.set_hover_hi(a.get_hover_hi());
-    t.set_divider(a.get_divider());
-    t.set_accent(a.get_accent());
-    t.set_accent_hi(a.get_accent_hi());
-    t.set_title(a.get_title());
-    t.set_ground_solid(a.get_ground_solid());
-    t.set_side(a.get_side());
-    t.set_side_flat(a.get_side_flat());
-    t.set_field(a.get_field());
-    w.global::<crate::Motion>()
-        .set_reduce(app.global::<crate::Motion>().get_reduce());
-}
-
 /// The window is under an own click-through window (the glow's, a tooltip's) that overlaps it. `skip` is not counted:
 /// the send dot, which goes into the card from above.
 fn under_own_overlay(
@@ -485,40 +461,40 @@ impl Ctl {
     /// Shows the card `quick.card` holds (a new one as a gist, in place of the old), or hides the window when it holds
     /// none. Every change of the card ends here.
     pub(crate) fn sync_card(&mut self) {
-        let Some(card) = self.quick.card.clone() else {
+        let Some(card) = self.win.quick.card.clone() else {
             self.hide_card();
             return;
         };
-        let Some(app) = self.app.upgrade() else {
+        let Some(app) = self.win.app.upgrade() else {
             return;
         };
-        if self.card.showing != self.quick.cards {
-            self.card.stamps.start(Instant::now());
+        if self.win.card.showing != self.win.quick.cards {
+            self.win.card.stamps.start(Instant::now());
         }
-        if self.card.window.is_none() {
+        if self.win.card.window.is_none() {
             if !self.make_card_window() {
                 return;
             }
-            self.card.stamps.mark("made", Instant::now());
+            self.win.card.stamps.mark("made", Instant::now());
         }
         // A window made but not styled yet: its HWND may be there by now.
         self.style_card();
-        let fresh = self.card.showing != self.quick.cards;
-        let Some(w) = self.card.window.as_ref() else {
+        let fresh = self.win.card.showing != self.win.quick.cards;
+        let Some(w) = self.win.card.window.as_ref() else {
             return;
         };
-        copy_globals(&app, w);
+        crate::look::join(w, &app);
         if fresh {
-            self.card.showing = self.quick.cards;
-            self.card.mode = Mode::Gist;
-            self.card.picked = None;
-            self.card.other_open = false;
-            self.card.had_keys = false;
-            self.card.key_timer.stop();
+            self.win.card.showing = self.win.quick.cards;
+            self.win.card.mode = Mode::Gist;
+            self.win.card.picked = None;
+            self.win.card.other_open = false;
+            self.win.card.had_keys = false;
+            self.win.card.key_timer.stop();
             // A button held as it comes (a drag on the page) is no click on the page, nor a press from before it came
             // (its low bit is cleared here: the tick does not look while no card shows).
-            self.card.button_down = true;
-            self.card.e2e_press = false;
+            self.win.card.button_down = true;
+            self.win.card.e2e_press = false;
             if !self.e2e {
                 left_button();
             }
@@ -526,30 +502,30 @@ impl Ctl {
             w.set_reply(SharedString::default());
             w.invoke_to_top();
         }
-        w.set_mode(slint_mode(card.kind, self.card.mode));
-        w.set_picked(self.card.picked.map_or(0, |n| n as i32));
-        w.set_other_open(self.card.other_open);
-        if !self.card.shown {
-            self.card.shown = true;
+        w.set_mode(slint_mode(card.kind, self.win.card.mode));
+        w.set_picked(self.win.card.picked.map_or(0, |n| n as i32));
+        w.set_other_open(self.win.card.other_open);
+        if !self.win.card.shown {
+            self.win.card.shown = true;
             let moves = !app.global::<crate::Motion>().get_reduce();
-            match self.card.hwnd {
+            match self.win.card.hwnd {
                 Some(h) => {
                     // Still on the screen when it was fading out: it comes back from where it is.
-                    let fading = matches!(self.card.motion, CardMotion::Closing(_));
+                    let fading = matches!(self.win.card.motion, CardMotion::Closing(_));
                     if moves {
                         let from = if fading {
-                            open_from(self.card.alpha)
+                            open_from(self.win.card.alpha)
                         } else {
                             self.set_card_alpha(0);
                             Duration::ZERO
                         };
                         let now = Instant::now();
-                        self.card.motion =
+                        self.win.card.motion =
                             CardMotion::Opening(now.checked_sub(from).unwrap_or(now));
                         self.start_card_motion();
                     } else {
-                        self.card.motion = CardMotion::Still;
-                        self.card.motion_timer.stop();
+                        self.win.card.motion = CardMotion::Still;
+                        self.win.card.motion_timer.stop();
                         self.set_card_alpha(255);
                     }
                     // Placed before it shows, so its first frame is in its place.
@@ -565,16 +541,21 @@ impl Ctl {
                 None => {
                     // Its window was made a moment ago (before the first tick could make it early): no motion, fully
                     // seen once it is styled and layered.
-                    self.card.alpha = 255;
-                    let shown = self.card.window.as_ref().map(slint::ComponentHandle::show);
+                    self.win.card.alpha = 255;
+                    let shown = self
+                        .win
+                        .card
+                        .window
+                        .as_ref()
+                        .map(slint::ComponentHandle::show);
                     if let Some(Err(e)) = shown {
                         log::warn!("the card window could not show: {e}");
-                        self.card.shown = false;
+                        self.win.card.shown = false;
                         return;
                     }
                 }
             }
-            self.card.stamps.mark("shown", Instant::now());
+            self.win.card.stamps.mark("shown", Instant::now());
             if !self.e2e {
                 crate::quick_stamps::wait_card_frame();
             }
@@ -592,14 +573,14 @@ impl Ctl {
     /// Notes how far the card's show has come (`quick_stamps`): under the e2e it ends once shown and styled (a parked
     /// window draws only for a shot), else at its window's first frame.
     fn stamp_card(&mut self) {
-        let s = &mut self.card.stamps;
+        let s = &mut self.win.card.stamps;
         if !s.running() {
             return;
         }
         let now = Instant::now();
         if let Some(at) = crate::quick_stamps::take_card_frame() {
             s.end("frame", at);
-        } else if self.e2e && s.has("shown") && self.card.hwnd.is_some() {
+        } else if self.e2e && s.has("shown") && self.win.card.hwnd.is_some() {
             s.end("ready", now);
         }
         s.give_up(now);
@@ -608,16 +589,16 @@ impl Ctl {
     /// Makes the card's window (not shown yet): owned by the main window from birth, born out of sight, shown without
     /// activation (the attributes hook). False when Slint could not make it.
     fn make_card_window(&mut self) -> bool {
-        crate::set_window_owner(self.hwnd);
+        crate::set_window_owner(self.win.hwnd);
         CARD_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
         let made = CardWindow::new();
         CARD_NEXT.store(false, std::sync::atomic::Ordering::Relaxed);
         match made {
             Ok(w) => {
-                wire_card(&w);
-                self.card.window = Some(w);
-                self.card.hwnd = None;
-                self.card.shown = false;
+                wire_card(&w, self.win_id);
+                self.win.card.window = Some(w);
+                self.win.card.hwnd = None;
+                self.win.card.shown = false;
                 true
             }
             Err(e) => {
@@ -631,11 +612,11 @@ impl Ctl {
     /// HWND at its first show, a moment late, so the first card would wait for it and come unstyled. Shown at its
     /// birth place off every screen, then hidden by its HWND once it is styled (`style_card`, on the tick).
     fn make_card_early(&mut self) {
-        self.card.made_early = true;
-        if self.card.window.is_some() || !self.make_card_window() {
+        self.win.card.made_early = true;
+        if self.win.card.window.is_some() || !self.make_card_window() {
             return;
         }
-        if let Some(Err(e)) = self.card.window.as_ref().map(ComponentHandle::show) {
+        if let Some(Err(e)) = self.win.card.window.as_ref().map(ComponentHandle::show) {
             log::warn!("the card window could not be made ahead: {e}");
         }
         self.style_card();
@@ -643,11 +624,11 @@ impl Ctl {
 
     /// The window's alpha (0 to 255: 255 when still). The window stays layered, so this changes no style.
     fn set_card_alpha(&mut self, alpha: u8) {
-        if self.card.alpha == alpha {
+        if self.win.card.alpha == alpha {
             return;
         }
-        self.card.alpha = alpha;
-        if let Some(h) = self.card.hwnd {
+        self.win.card.alpha = alpha;
+        if let Some(h) = self.win.card.hwnd {
             // SAFETY: a plain window-manager call on our own (layered) window.
             unsafe { SetLayeredWindowAttributes(h as HWND, 0, alpha, LWA_ALPHA) };
         }
@@ -662,7 +643,7 @@ impl Ctl {
             if ex & WS_EX_LAYERED == 0 {
                 SetWindowLongPtrW(h as HWND, GWL_EXSTYLE, (ex | WS_EX_LAYERED) as isize);
             }
-            SetLayeredWindowAttributes(h as HWND, 0, self.card.alpha, LWA_ALPHA);
+            SetLayeredWindowAttributes(h as HWND, 0, self.win.card.alpha, LWA_ALPHA);
             RedrawWindow(
                 h as HWND,
                 std::ptr::null(),
@@ -670,19 +651,20 @@ impl Ctl {
                 RDW_INVALIDATE | RDW_FRAME,
             );
         }
-        self.card.repaint = self.card.repaint.wrapping_add(1);
-        if let Some(w) = self.card.window.as_ref() {
-            w.set_repaint(self.card.repaint);
+        self.win.card.repaint = self.win.card.repaint.wrapping_add(1);
+        if let Some(w) = self.win.card.window.as_ref() {
+            w.set_repaint(self.win.card.repaint);
             w.window().request_redraw();
         }
     }
 
     /// Steps the card's motion each 16 ms until it ends.
     fn start_card_motion(&mut self) {
-        self.card.motion_timer.start(
+        let win = self.win_id;
+        self.win.card.motion_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(16),
-            || with_ctl(Ctl::card_motion_step),
+            move || with_win(win, Ctl::card_motion_step),
         );
         self.card_motion_step();
     }
@@ -691,13 +673,13 @@ impl Ctl {
     /// hides).
     fn card_motion_step(&mut self) {
         let now = Instant::now();
-        match self.card.motion {
-            CardMotion::Still => self.card.motion_timer.stop(),
+        match self.win.card.motion {
+            CardMotion::Still => self.win.card.motion_timer.stop(),
             CardMotion::Opening(since) => {
                 let t = now.saturating_duration_since(since);
                 if t >= OPEN_FOR {
-                    self.card.motion = CardMotion::Still;
-                    self.card.motion_timer.stop();
+                    self.win.card.motion = CardMotion::Still;
+                    self.win.card.motion_timer.stop();
                     self.set_card_alpha(255);
                     self.place_card();
                     self.write_state();
@@ -709,9 +691,9 @@ impl Ctl {
             CardMotion::Closing(since) => {
                 let t = now.saturating_duration_since(since);
                 if t >= CLOSE_FOR {
-                    self.card.motion = CardMotion::Still;
-                    self.card.motion_timer.stop();
-                    if let Some(h) = self.card.hwnd {
+                    self.win.card.motion = CardMotion::Still;
+                    self.win.card.motion_timer.stop();
+                    if let Some(h) = self.win.card.hwnd {
                         // SAFETY: our own window.
                         unsafe { ShowWindow(h as HWND, SW_HIDE) };
                     }
@@ -727,10 +709,11 @@ impl Ctl {
     /// The window's styles, once winit made its HWND (a moment after its first show: the tick tries again): under the
     /// e2e parked and unfocusable, else round corners and no keys until it asks for them.
     fn style_card(&mut self) {
-        if self.card.hwnd.is_some() {
+        if self.win.card.hwnd.is_some() {
             return;
         }
         let Some(h) = self
+            .win
             .card
             .window
             .as_ref()
@@ -738,8 +721,8 @@ impl Ctl {
         else {
             return;
         };
-        self.card.hwnd = Some(h);
-        self.card.stamps.mark("styled", Instant::now());
+        self.win.card.hwnd = Some(h);
+        self.win.card.stamps.mark("styled", Instant::now());
         if self.e2e {
             if !self.real_focus {
                 fb_win::window_park::make_unfocusable(h);
@@ -749,22 +732,22 @@ impl Ctl {
             fb_win::window_park::make_unfocusable(h);
             fb_win::dwm::set_round_corners(h);
             fb_win::dwm::set_border(h, &fb_win::dwm::Border::None);
-            fb_win::dwm::set_immersive_dark(h, true);
+            crate::look::follow_frame(h);
         }
         // Layered for its whole life, so no motion changes its style.
         self.layer_card(h);
-        if !self.card.shown {
+        if !self.win.card.shown {
             // SAFETY: our own window.
             unsafe { ShowWindow(h as HWND, SW_HIDE) };
         }
-        self.card.placed = None;
-        self.card.size = (0.0, 0.0);
+        self.win.card.placed = None;
+        self.win.card.size = (0.0, 0.0);
     }
 
     /// The card takes the keys (`on`: Read all, the Other field) or gives them up (a gist never takes them). Under a
     /// plain e2e it stays unfocusable; Slint's own focus still moves, so the e2e's keys reach its field.
     fn card_keys(&mut self, on: bool) {
-        let Some(h) = self.card.hwnd else {
+        let Some(h) = self.win.card.hwnd else {
             return;
         };
         if self.e2e && !self.real_focus {
@@ -790,21 +773,21 @@ impl Ctl {
     /// The point `inset` logical px in from the shown card's bottom-left corner (device px on the screen; under the
     /// e2e, of the box it would take), where the send dot goes. None while no card shows or its box is not known.
     pub(crate) fn card_corner(&self, inset: f32) -> Option<(f32, f32)> {
-        if !self.card.shown {
+        if !self.win.card.shown {
             return None;
         }
-        let (x, y, _, h) = self.card.placed?;
-        let scale = self.app.upgrade()?.window().scale_factor();
+        let (x, y, _, h) = self.win.card.placed?;
+        let scale = self.win.app.upgrade()?.window().scale_factor();
         Some((x as f32 + inset * scale, (y + h) as f32 - inset * scale))
     }
 
     /// The card's size and place: its content's height (up to its cap), at the page area's bottom right. Under the
     /// e2e only its size: the box it would take is kept, the window stays parked.
     pub(crate) fn place_card(&mut self) {
-        if !self.card.shown {
+        if !self.win.card.shown {
             return;
         }
-        let (Some(app), Some(w)) = (self.app.upgrade(), self.card.window.as_ref()) else {
+        let (Some(app), Some(w)) = (self.win.app.upgrade(), self.win.card.window.as_ref()) else {
             return;
         };
         let scale = app.window().scale_factor().max(0.1);
@@ -814,8 +797,8 @@ impl Ctl {
             return;
         }
         let size = card_size(w.get_mode(), w.get_want_h(), page);
-        if size != self.card.size {
-            self.card.size = size;
+        if size != self.win.card.size {
+            self.win.card.size = size;
             w.window()
                 .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(
                     size.0, size.1,
@@ -824,17 +807,21 @@ impl Ctl {
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: a plain query on our own window.
         if unsafe {
-            windows_sys::Win32::Graphics::Gdi::ClientToScreen(self.hwnd as HWND, &raw mut origin)
+            windows_sys::Win32::Graphics::Gdi::ClientToScreen(
+                self.win.hwnd as HWND,
+                &raw mut origin,
+            )
         } == 0
         {
             return;
         }
         let rect = place((origin.x + p.x, origin.y + p.y, p.w, p.h), size, scale);
         let moved = self
+            .win
             .card
             .placed
             .is_none_or(|r| (r.0, r.1) != (rect.0, rect.1));
-        self.card.placed = Some(rect);
+        self.win.card.placed = Some(rect);
         if self.e2e {
             // The box it would take is the e2e's to read (the window stays parked).
             if moved {
@@ -843,20 +830,20 @@ impl Ctl {
             return;
         }
         // Coming in, it rises to its place.
-        let rise = match self.card.motion {
+        let rise = match self.win.card.motion {
             CardMotion::Opening(since) => {
                 open_at(Instant::now().saturating_duration_since(since)).1
             }
             _ => 0.0,
         };
         let at = (rect.0, rect.1 + (rise * scale).round() as i32);
-        if moved || self.card.at != Some(at) {
-            self.card.at = Some(at);
+        if moved || self.win.card.at != Some(at) {
+            self.win.card.at = Some(at);
             w.window()
                 .set_position(slint::PhysicalPosition::new(at.0, at.1));
         }
-        if let Some(h) = self.card.hwnd
-            && under_own_overlay(h, self.hwnd, rect, self.qdot.hwnd())
+        if let Some(h) = self.win.card.hwnd
+            && under_own_overlay(h, self.win.hwnd, rect, self.win.qdot.hwnd())
         {
             // Above the glow's windows (a glow shown after the card would cover it).
             // SAFETY: our own window, raised among this app's windows without activation.
@@ -880,27 +867,28 @@ impl Ctl {
 
     /// Hides the card's window (it is kept for the next card).
     fn hide_card(&mut self) {
-        self.card.key_timer.stop();
-        if !self.card.shown {
+        self.win.card.key_timer.stop();
+        if !self.win.card.shown {
             return;
         }
-        self.card.shown = false;
-        self.card.had_keys = false;
+        self.win.card.shown = false;
+        self.win.card.had_keys = false;
         let moves = self
+            .win
             .app
             .upgrade()
             .is_some_and(|app| !app.global::<crate::Motion>().get_reduce());
-        if let Some(h) = self.card.hwnd {
+        if let Some(h) = self.win.card.hwnd {
             if moves {
                 // It fades out first, from the alpha it has (255 when still, less while it still comes in); the window
                 // hides at the fade's end (`card_motion_step`).
-                let back = close_from(self.card.alpha);
+                let back = close_from(self.win.card.alpha);
                 let now = Instant::now();
-                self.card.motion = CardMotion::Closing(now.checked_sub(back).unwrap_or(now));
+                self.win.card.motion = CardMotion::Closing(now.checked_sub(back).unwrap_or(now));
                 self.start_card_motion();
             } else {
-                self.card.motion = CardMotion::Still;
-                self.card.motion_timer.stop();
+                self.win.card.motion = CardMotion::Still;
+                self.win.card.motion_timer.stop();
                 // SAFETY: our own window.
                 unsafe { ShowWindow(h as HWND, SW_HIDE) };
             }
@@ -911,8 +899,8 @@ impl Ctl {
     /// The card goes (a click on it, Escape, a click in the main window, a full card that lost the keys).
     /// `keys_back`: it held the keys, so the page takes them again.
     fn close_card(&mut self, keys_back: bool) {
-        let had = self.card.had_keys;
-        self.quick.card = None;
+        let had = self.win.card.had_keys;
+        self.win.quick.card = None;
         self.hide_card();
         if keys_back && had {
             self.apply(vec![crate::shell::UiAct::FocusPage]);
@@ -922,32 +910,32 @@ impl Ctl {
     /// The 50 ms tick: the window made ahead, its styles once it exists, its place (the main window may have moved),
     /// and a click in the main window (the page or the chrome). No card goes by time.
     pub(crate) fn card_tick(&mut self) {
-        if !self.card.made_early
-            && self.hwnd != 0
-            && self.card.born.elapsed() >= MAKE_AFTER
-            && self.app.upgrade().is_some()
+        if !self.win.card.made_early
+            && self.win.hwnd != 0
+            && self.win.card.born.elapsed() >= MAKE_AFTER
+            && self.win.app.upgrade().is_some()
         {
             self.make_card_early();
         }
         // Styled even when hidden: a card gone before winit made its window gets it hidden here (and the one made
         // ahead too).
-        let unstyled = self.card.window.is_some() && self.card.hwnd.is_none();
+        let unstyled = self.win.card.window.is_some() && self.win.card.hwnd.is_none();
         self.style_card();
-        if unstyled && self.card.hwnd.is_some() {
+        if unstyled && self.win.card.hwnd.is_some() {
             self.write_state();
         }
         self.stamp_card();
-        if !self.card.shown {
+        if !self.win.card.shown {
             return;
         }
         self.place_card();
         // Where the window is now (it sits a few px low while it rises in), not only where it settles.
-        let at = shown_rect(self.card.placed, self.card.at);
+        let at = shown_rect(self.win.card.placed, self.win.card.at);
         let client = self.main_client();
         let (pressed, pointer, front) = if self.e2e {
             // The button, the pointer and the front window are the person's own: the e2e's press (`card-press
             // page-tick`) is a click in the middle of the main window, in front.
-            let pressed = std::mem::take(&mut self.card.e2e_press);
+            let pressed = std::mem::take(&mut self.win.card.e2e_press);
             (
                 pressed,
                 client.map(|r| (r.0 + r.2 / 2, r.1 + r.3 / 2)),
@@ -955,10 +943,10 @@ impl Ctl {
             )
         } else {
             let (down, since) = left_button();
-            let pressed = new_press(down, self.card.button_down, since);
-            self.card.button_down = down;
+            let pressed = new_press(down, self.win.card.button_down, since);
+            self.win.card.button_down = down;
             // SAFETY: GetForegroundWindow only reads which window is in front.
-            let front = unsafe { GetForegroundWindow() } as isize == self.hwnd;
+            let front = unsafe { GetForegroundWindow() } as isize == self.win.hwnd;
             (pressed, cursor(), front)
         };
         let over = at.zip(pointer).is_some_and(|(r, p)| inside(p, r));
@@ -972,7 +960,7 @@ impl Ctl {
     /// is lost). The full reply is not closed this way (its text and field take clicks): a click outside it or Escape
     /// does; nor a question while its Other field is open (a click by the field would lose what is typed in it).
     fn card_clicked(&mut self) {
-        if self.card.shown && self.card.mode != Mode::Full && !self.card.other_open {
+        if self.win.card.shown && self.win.card.mode != Mode::Full && !self.win.card.other_open {
             self.close_card(true);
         }
     }
@@ -995,8 +983,8 @@ impl Ctl {
         };
         if self.shell.helper_navigate(&url) {
             log::info!("a card's link opened in the front tab");
-            self.card.last_link = Some(url);
-            self.card.links_opened += 1;
+            self.win.card.last_link = Some(url);
+            self.win.card.links_opened += 1;
             self.sync();
         }
         self.write_state();
@@ -1013,9 +1001,9 @@ impl Ctl {
         let mut origin = POINT { x: 0, y: 0 };
         // SAFETY: plain queries on our own window.
         let ok = unsafe {
-            GetClientRect(self.hwnd as HWND, &raw mut r) != 0
+            GetClientRect(self.win.hwnd as HWND, &raw mut r) != 0
                 && windows_sys::Win32::Graphics::Gdi::ClientToScreen(
-                    self.hwnd as HWND,
+                    self.win.hwnd as HWND,
                     &raw mut origin,
                 ) != 0
         };
@@ -1024,8 +1012,9 @@ impl Ctl {
 
     /// A click in the main window (the page or the chrome): a gist or notice goes; a question stays until answered.
     pub(crate) fn card_page_clicked(&mut self) {
-        let closes = self.card.shown
+        let closes = self.win.card.shown
             && self
+                .win
                 .quick
                 .card
                 .as_ref()
@@ -1038,33 +1027,33 @@ impl Ctl {
     /// The card's window took or lost the keys.
     fn card_focused(&mut self, has: bool) {
         if has {
-            self.card.had_keys = true;
+            self.win.card.had_keys = true;
             return;
         }
-        if !self.card.had_keys {
+        if !self.win.card.had_keys {
             return;
         }
-        if self.card.mode == Mode::Full {
+        if self.win.card.mode == Mode::Full {
             self.close_card(false);
         } else {
-            self.card.had_keys = false;
+            self.win.card.had_keys = false;
             self.card_keys(false);
         }
     }
 
     /// Read all: the whole reply, with the reply field, which takes the keys.
     fn card_read_all(&mut self) {
-        let Some(body) = self.quick.card.as_ref().and_then(|c| c.body.clone()) else {
+        let Some(body) = self.win.quick.card.as_ref().and_then(|c| c.body.clone()) else {
             return;
         };
-        self.card.mode = Mode::Full;
-        if let Some(w) = self.card.window.as_ref() {
+        self.win.card.mode = Mode::Full;
+        if let Some(w) = self.win.card.window.as_ref() {
             w.set_blocks(ModelRc::new(VecModel::from(body_blocks(&body))));
             w.set_link_hint(SharedString::default());
             w.set_mode(1);
         }
         self.card_keys(true);
-        if let Some(w) = self.card.window.as_ref() {
+        if let Some(w) = self.win.card.window.as_ref() {
             w.invoke_take_keys();
         }
         self.place_card();
@@ -1073,7 +1062,7 @@ impl Ctl {
 
     /// The card's one button.
     fn card_act(&mut self) {
-        let Some(action) = self.quick.card.as_ref().and_then(|c| c.action) else {
+        let Some(action) = self.win.quick.card.as_ref().and_then(|c| c.action) else {
             return;
         };
         self.card_action(action);
@@ -1089,14 +1078,14 @@ impl Ctl {
         if text.is_empty() {
             return;
         }
-        if let Some(w) = self.card.window.as_ref() {
+        if let Some(w) = self.win.card.window.as_ref() {
             w.set_reply(SharedString::default());
         }
-        let shown = self.quick.cards;
+        let shown = self.win.quick.cards;
         match self.quick_send(&text) {
             // A refused send put its own card in this one's place.
             Sent::Refused => {}
-            Sent::Now { .. } | Sent::Held if self.quick.cards == shown => self.close_card(true),
+            Sent::Now { .. } | Sent::Held if self.win.quick.cards == shown => self.close_card(true),
             _ => {}
         }
         self.write_state();
@@ -1104,10 +1093,10 @@ impl Ctl {
 
     /// A question's option, by its number: typed into the terminal's picker (once per card), while the menu waits.
     fn card_pick(&mut self, n: usize) {
-        let Some(card) = self.quick.card.clone() else {
+        let Some(card) = self.win.quick.card.clone() else {
             return;
         };
-        if self.card.picked.is_some() || !pickable(&card) {
+        if self.win.card.picked.is_some() || !pickable(&card) {
             return;
         }
         let known = card.questions[0].options.iter().any(|o| o.n == n);
@@ -1115,7 +1104,7 @@ impl Ctl {
             return;
         }
         if self.card_type_pick(n) {
-            self.card.picked = Some(n);
+            self.win.card.picked = Some(n);
             self.sync_card();
         }
     }
@@ -1130,7 +1119,8 @@ impl Ctl {
         let Some(key) = quick_send::pick_key(n) else {
             return false;
         };
-        self.term
+        self.win
+            .term
             .panel
             .as_mut()
             .and_then(|p| p.send_key(&key))
@@ -1139,16 +1129,17 @@ impl Ctl {
 
     /// Other: its field opens and takes the keys.
     fn card_other_chosen(&mut self) {
-        let can = self.quick.card.as_ref().is_some_and(pickable) && self.card.picked.is_none();
+        let can =
+            self.win.quick.card.as_ref().is_some_and(pickable) && self.win.card.picked.is_none();
         if !can {
             return;
         }
-        self.card.other_open = true;
-        if let Some(w) = self.card.window.as_ref() {
+        self.win.card.other_open = true;
+        if let Some(w) = self.win.card.window.as_ref() {
             w.set_other_open(true);
         }
         self.card_keys(true);
-        if let Some(w) = self.card.window.as_ref() {
+        if let Some(w) = self.win.card.window.as_ref() {
             w.invoke_take_keys();
         }
         self.write_state();
@@ -1157,7 +1148,8 @@ impl Ctl {
     /// Other's text: its number opens the picker's own field, then the text goes as one paste and Enter apart (only
     /// once the picker's keys are confirmed, [`quick_send::PICKER_KEYS_CONFIRMED`]).
     fn card_other(&mut self, text: &str) {
-        let Some(n) = self.quick.card.as_ref().and_then(other_number) else {
+        let win = self.win_id;
+        let Some(n) = self.win.quick.card.as_ref().and_then(other_number) else {
             return;
         };
         let text: String = text
@@ -1165,26 +1157,27 @@ impl Ctl {
             .chars()
             .take(crate::shell::QUICK_TEXT_MAX)
             .collect();
-        if text.is_empty() || self.card.picked.is_some() || !self.card_type_pick(n) {
+        if text.is_empty() || self.win.card.picked.is_some() || !self.card_type_pick(n) {
             return;
         }
-        self.card.picked = Some(n);
-        self.card.key_timer.start(
+        self.win.card.picked = Some(n);
+        self.win.card.key_timer.start(
             slint::TimerMode::SingleShot,
             quick_send::OTHER_AFTER,
             move || {
                 let text = text.clone();
-                with_ctl(move |c| {
-                    let Some(id) = c.term.panel.as_mut().and_then(|p| p.send_text(&text)) else {
+                with_win(win, move |c| {
+                    let Some(id) = c.win.term.panel.as_mut().and_then(|p| p.send_text(&text))
+                    else {
                         log::info!("the card's Other text found no ready tab");
                         return;
                     };
-                    c.card.key_timer.start(
+                    c.win.card.key_timer.start(
                         slint::TimerMode::SingleShot,
                         quick_send::ENTER_AFTER,
                         move || {
-                            with_ctl(move |c| {
-                                if !c.term.panel.as_ref().is_some_and(|p| p.send_enter(id)) {
+                            with_win(win, move |c| {
+                                if !c.win.term.panel.as_ref().is_some_and(|p| p.send_enter(id)) {
                                     log::info!("the card's Other Enter found no tab {id}");
                                 }
                             })
@@ -1199,14 +1192,14 @@ impl Ctl {
 
     /// The e2e state's `card` part: what shows, its mode, the box it takes (or would take), and its window.
     pub(crate) fn card_json(&self) -> serde_json::Value {
-        let w = self.card.window.as_ref();
-        let window = self.card.hwnd.map(|h| {
+        let w = self.win.card.window.as_ref();
+        let window = self.win.card.hwnd.map(|h| {
             let r = fb_win::window_park::report(h);
             // SAFETY: plain queries on our own window.
             let (visible, owned) = unsafe {
                 (
                     IsWindowVisible(h as HWND) != 0,
-                    GetWindow(h as HWND, GW_OWNER) as isize == self.hwnd,
+                    GetWindow(h as HWND, GW_OWNER) as isize == self.win.hwnd,
                 )
             };
             serde_json::json!({
@@ -1220,16 +1213,16 @@ impl Ctl {
             })
         });
         serde_json::json!({
-            "shown": self.card.shown,
-            "mode": match self.card.mode { Mode::Gist => "gist", Mode::Full => "full" },
+            "shown": self.win.card.shown,
+            "mode": match self.win.card.mode { Mode::Gist => "gist", Mode::Full => "full" },
             "slint_mode": w.map(CardWindow::get_mode),
-            "box": self.card.placed.map(|r| [r.0, r.1, r.2, r.3]),
-            "size": [self.card.size.0, self.card.size.1],
+            "box": self.win.card.placed.map(|r| [r.0, r.1, r.2, r.3]),
+            "size": [self.win.card.size.0, self.win.card.size.1],
             "want_h": w.map(CardWindow::get_want_h),
             // The card's window has had the keys since it took them (full mode, the Other field).
-            "had_keys": self.card.had_keys,
-            "picked": self.card.picked,
-            "other_open": self.card.other_open,
+            "had_keys": self.win.card.had_keys,
+            "picked": self.win.card.picked,
+            "other_open": self.win.card.other_open,
             "can_pick": w.map(CardWindow::get_can_pick),
             "other_n": w.map(CardWindow::get_other_n),
             "action": w.map(|w| w.get_action().to_string()),
@@ -1237,24 +1230,24 @@ impl Ctl {
             "blocks": w.map(|w| slint::Model::row_count(&w.get_blocks())),
             "reply": w.map(|w| w.get_reply().to_string()),
             "field_focused": w.map(CardWindow::get_field_focused),
-            "timing": self.card.stamps.json(),
+            "timing": self.win.card.stamps.json(),
             // The motion under way ("in", "out" or "still"), the window's alpha while it moves, the time set.
-            "motion": match self.card.motion {
+            "motion": match self.win.card.motion {
                 CardMotion::Still => "still",
                 CardMotion::Opening(_) => "in",
                 CardMotion::Closing(_) => "out",
             },
-            "alpha": self.card.alpha,
+            "alpha": self.win.card.alpha,
             // The address a card's link opened last in the front tab, and how many it opened.
-            "last_link": self.card.last_link,
-            "links_opened": self.card.links_opened,
+            "last_link": self.win.card.last_link,
+            "links_opened": self.win.card.links_opened,
             "window": window,
         })
     }
 
     /// The card window as Slint draws it, written as a PNG (e2e).
     pub(crate) fn card_snapshot(&self, path: &std::path::Path) -> serde_json::Value {
-        match self.card.window.as_ref() {
+        match self.win.card.window.as_ref() {
             Some(w) => crate::window_snapshot(w.window(), path),
             None => serde_json::json!({ "error": "no card window" }),
         }
@@ -1293,7 +1286,7 @@ impl Ctl {
             "page" => self.card_page_clicked(),
             // A press of the button in the middle of the main window, which the next tick finds as it finds the
             // person's own.
-            "page-tick" => self.card.e2e_press = true,
+            "page-tick" => self.win.card.e2e_press = true,
             _ => log::warn!("e2e: no card press {what}"),
         }
         self.write_state();
@@ -1320,7 +1313,7 @@ impl Ctl {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
         };
-        let (Some(w), Some(h)) = (self.card.window.as_ref(), self.card.hwnd) else {
+        let (Some(w), Some(h)) = (self.win.card.window.as_ref(), self.win.card.hwnd) else {
             log::warn!("e2e: no card window to click");
             return;
         };
@@ -1344,7 +1337,7 @@ impl Ctl {
 
     /// A left click through the card window's pointer events at one of its `tap-*` points (e2e).
     fn card_tap(&mut self, at: &str) {
-        let Some(w) = self.card.window.as_ref() else {
+        let Some(w) = self.win.card.window.as_ref() else {
             log::warn!("e2e: no card window to tap");
             return;
         };
@@ -1414,46 +1407,46 @@ fn fill(w: &CardWindow, card: &CardModel) {
 
 /// The card's callbacks and its window's focus. Each callback of a click claims it at once (`claim`), so the release
 /// it came from does not close the card as well.
-fn wire_card(w: &CardWindow) {
-    w.on_dismiss(|| with_ctl(|c| c.close_card(true)));
-    w.on_clicked(|| {
+fn wire_card(w: &CardWindow, win: WinId) {
+    w.on_dismiss(move || with_win(win, |c| c.close_card(true)));
+    w.on_clicked(move || {
         claim();
-        with_ctl(Ctl::card_clicked);
+        with_win(win, Ctl::card_clicked);
     });
-    w.on_read_all(|| {
+    w.on_read_all(move || {
         claim();
-        with_ctl(Ctl::card_read_all);
+        with_win(win, Ctl::card_read_all);
     });
-    w.on_act(|| {
+    w.on_act(move || {
         claim();
-        with_ctl(Ctl::card_act);
+        with_win(win, Ctl::card_act);
     });
-    w.on_pick(|n| {
+    w.on_pick(move |n| {
         claim();
-        with_ctl(move |c| c.card_pick(usize::try_from(n).unwrap_or(0)));
+        with_win(win, move |c| c.card_pick(usize::try_from(n).unwrap_or(0)));
     });
     // An option takes its click even while picks are off.
     w.on_option_touched(claim);
-    w.on_other_chosen(|| {
+    w.on_other_chosen(move || {
         claim();
-        with_ctl(Ctl::card_other_chosen);
+        with_win(win, Ctl::card_other_chosen);
     });
-    w.on_link(|url| {
+    w.on_link(move |url| {
         claim();
         let url = url.to_string();
-        with_ctl(move |c| c.card_link(&url));
+        with_win(win, move |c| c.card_link(&url));
     });
-    w.on_send_reply(|t| {
+    w.on_send_reply(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| c.card_reply(&t))
+        with_win(win, move |c| c.card_reply(&t))
     });
-    w.on_send_other(|t| {
+    w.on_send_other(move |t| {
         let t = t.to_string();
-        with_ctl(move |c| c.card_other(&t))
+        with_win(win, move |c| c.card_other(&t))
     });
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
-    w.window().on_winit_window_event(|_, ev| {
+    w.window().on_winit_window_event(move |_, ev| {
         if let WindowEvent::RedrawRequested = ev {
             crate::quick_stamps::card_frame();
         }
@@ -1470,8 +1463,8 @@ fn wire_card(w: &CardWindow) {
                 ElementState::Released => {
                     if PRESSED.with(|p| p.replace(false)) {
                         click_begins();
-                        slint::Timer::single_shot(Duration::ZERO, || {
-                            with_ctl(Ctl::card_release_done);
+                        slint::Timer::single_shot(Duration::ZERO, move || {
+                            with_win(win, Ctl::card_release_done);
                         });
                     }
                 }
@@ -1482,7 +1475,7 @@ fn wire_card(w: &CardWindow) {
         }
         if let WindowEvent::Focused(has) = ev {
             let has = *has;
-            with_ctl(move |c| c.card_focused(has));
+            with_win(win, move |c| c.card_focused(has));
         }
         slint::winit_030::EventResult::Propagate
     });

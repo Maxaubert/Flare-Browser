@@ -23,14 +23,23 @@ pub fn monogram(key: &str) -> String {
 /// The fill of a site's letter mark: a muted colour of its own for each key (the same key, the same colour), dark
 /// enough for the light letter on it to read (contrast over 4.5:1 with `#f2efe6`).
 pub fn mark_colour(key: &str) -> (u8, u8, u8) {
-    // FNV-1a: stable across runs and builds.
+    hsl(key_hue(key), 0.32, 0.30)
+}
+
+/// The hue (degrees) of a site's colour: FNV-1a, stable across runs and builds.
+fn key_hue(key: &str) -> f64 {
     let mut h: u32 = 0x811c_9dc5;
     for b in key.bytes() {
         h ^= u32::from(b);
         h = h.wrapping_mul(0x0100_0193);
     }
-    let hue = f64::from(h % 360);
-    hsl(hue, 0.32, 0.30)
+    f64::from(h % 360)
+}
+
+/// The same site colour, bright and clear, for a line or a wash that must show on a dark or a light ground (the tab
+/// switch's accent line and sweep). The hue is [`mark_colour`]'s.
+pub fn accent_colour(key: &str) -> (u8, u8, u8) {
+    hsl(key_hue(key), 0.72, 0.58)
 }
 
 /// HSL (hue in degrees, saturation and lightness 0 to 1) as RGB.

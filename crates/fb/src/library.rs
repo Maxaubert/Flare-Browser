@@ -15,8 +15,16 @@ pub const SUGGESTIONS_MAX: usize = 8;
 pub const RECENT_ASK: usize = SUGGESTIONS_MAX * 2 + 2;
 /// With an empty field and bookmarks to offer, the recent pages leave at least this many rows to the bookmarks.
 pub const RECENT_BOOKMARKS_MIN: usize = 2;
+/// How many most-visited addresses the new tab asks the store for: more than it shows, as one site's pages count once.
+pub const TILES_ASK: usize = 60;
+/// The most addresses read to say which sites the history still holds.
+const REMAINING_ASK: usize = 50_000;
+/// How many tiles the new tab shows at most (look pick 10.3E): the largest of "how many tiles" (4, 8, 12).
+pub const TILES_MAX: usize = 12;
 /// How many rows the history page shows at most.
 pub const HISTORY_ROWS: usize = 300;
+/// The newest visits the Shopping searches widget looks through.
+pub const SHOP_ROWS: usize = 600;
 /// The title a new folder gets.
 pub const NEW_FOLDER: &str = "New folder";
 /// A page's title is written at most once in this time (ms): a page that animates its title (a ticker, an
@@ -79,6 +87,9 @@ struct Suggest {
     answered: bool,
     /// How many of `items` are recent pages (the bookmarks follow).
     recent_n: usize,
+    /// The last edit made the text longer (typed or pasted, not a Backspace or Delete): only then is the rest of
+    /// an address filled in after it.
+    grew: bool,
 }
 
 impl Suggest {
@@ -192,6 +203,18 @@ pub enum BookmarkAct {
     MoveTo(Option<i64>),
 }
 
+impl BookmarkAct {
+    /// The name of the icon its menu row shows (`ui/menus.slint`, `MenuGlyph`).
+    pub fn glyph(&self) -> &'static str {
+        match self {
+            BookmarkAct::OpenNewTab => "open-tab",
+            BookmarkAct::Remove => "unstar",
+            BookmarkAct::MoveTo(None) => "top",
+            BookmarkAct::MoveTo(Some(_)) => "folder",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Library {
     ops: Vec<StoreOp>,
@@ -211,6 +234,25 @@ pub struct Library {
     /// Counts the changes to what the window shows of the records (the bookmarks, the suggestions, the
     /// history page), so the glue copies them only when they changed.
     generation: u64,
+    /// The new tab's tiles: the question asked, and the store's answer (the most visited first).
+    tiles_token: Option<u64>,
+    /// The question about the sites left after a delete, and its answer until it is taken.
+    remaining_token: Option<u64>,
+    remaining: Option<BTreeSet<String>>,
+    tiles: Vec<HistoryEntry>,
+    /// The Shopping searches widget's question (the newest visits) and the store's answer, as (address, time).
+    shop_token: Option<u64>,
+    shop_rows: Vec<(String, i64)>,
+    shop_loaded: bool,
+}
+
+/// One tile of the new tab: a site, shown once, by its most visited address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile {
+    pub url: String,
+    pub title: String,
+    /// The site's host without a leading `www.`.
+    pub host: String,
 }
 
 impl Library {
@@ -225,6 +267,54 @@ impl Library {
         let token = self.next_token;
         self.ops.push(StoreOp::Read { token, read });
         token
+    }
+
+    /// The new tab shows: asks the store for the most visited addresses (the answer replaces the tiles).
+    pub fn ask_tiles(&mut self) {
+        let token = self.ask(Read::Visited { limit: TILES_ASK });
+        self.tiles_token = Some(token);
+    }
+
+    /// A Shopping searches widget looks: asks the store for the newest visits (the answer replaces the rows). One
+    /// question at a time.
+    pub fn ask_shop(&mut self) {
+        if self.shop_token.is_some() {
+            return;
+        }
+        let token = self.ask(Read::History {
+            text: String::new(),
+            limit: SHOP_ROWS,
+        });
+        self.shop_token = Some(token);
+    }
+
+    /// The newest visits the widget looks at (address, time), and whether the store has answered yet.
+    pub fn shop_rows(&self) -> (&[(String, i64)], bool) {
+        (&self.shop_rows, self.shop_loaded)
+    }
+
+    /// The new tab's tiles: the most visited addresses, one per site (the host), at most `count`, leaving out the
+    /// hosts in `hidden`. An address that is not an `http` or `https` page is left out (the file is not trusted).
+    pub fn tiles(&self, count: usize, hidden: &[String]) -> Vec<Tile> {
+        let mut out: Vec<Tile> = Vec::new();
+        for e in &self.tiles {
+            if out.len() >= count.min(TILES_MAX) {
+                break;
+            }
+            if !crate::shell::recordable(&e.url) {
+                continue;
+            }
+            let host = crate::page_look::host_of(&e.url).to_ascii_lowercase();
+            if host.is_empty() || hidden.contains(&host) || out.iter().any(|t| t.host == host) {
+                continue;
+            }
+            out.push(Tile {
+                url: e.url.clone(),
+                title: e.title.clone(),
+                host,
+            });
+        }
+        out
     }
 
     fn write(&mut self, w: Vec<Write>) {
@@ -332,6 +422,38 @@ impl Library {
                 if self.bookmarks_token == Some(token) {
                     self.bookmarks_token = None;
                 }
+                if self.tiles_token == Some(token) {
+                    self.tiles_token = None;
+                }
+                // Which sites are left is unknown after a delete: fail closed, no saved icon stays for history's sake.
+                if self.remaining_token == Some(token) {
+                    self.remaining_token = None;
+                    self.remaining = Some(BTreeSet::new());
+                }
+                if self.shop_token == Some(token) {
+                    self.shop_token = None;
+                    self.shop_loaded = true;
+                }
+                true
+            }
+            Answer::History(entries) if self.shop_token == Some(token) => {
+                self.shop_token = None;
+                self.shop_loaded = true;
+                self.shop_rows = entries.into_iter().map(|e| (e.url, e.last_visit)).collect();
+                true
+            }
+            Answer::Visited(rows) if self.remaining_token == Some(token) => {
+                self.remaining_token = None;
+                self.remaining = Some(
+                    rows.iter()
+                        .map(|r| crate::page_look::host_of(&r.url))
+                        .collect(),
+                );
+                true
+            }
+            Answer::Visited(rows) if self.tiles_token == Some(token) => {
+                self.tiles_token = None;
+                self.tiles = rows;
                 true
             }
             Answer::Bookmarks(list) if self.bookmarks_token == Some(token) => {
@@ -525,6 +647,7 @@ impl Library {
         }
         self.write(vec![Write::DeleteUrl(url)]);
         self.refresh_history();
+        self.ask_remaining();
         true
     }
 
@@ -533,6 +656,21 @@ impl Library {
         self.changed();
         self.write(vec![Write::DeleteRange { from, to }]);
         self.refresh_history();
+        self.ask_remaining();
+    }
+
+    /// Asks which sites the history still holds (after a delete, in order behind it), so the saved icons of the
+    /// others can go.
+    pub fn ask_remaining(&mut self) {
+        let token = self.ask(Read::Visited {
+            limit: REMAINING_ASK,
+        });
+        self.remaining_token = Some(token);
+    }
+
+    /// The hosts the history holds, once after each delete's answer.
+    pub fn take_remaining(&mut self) -> Option<BTreeSet<String>> {
+        self.remaining.take()
     }
 
     /// Deletes all history.
@@ -543,6 +681,9 @@ impl Library {
         }
         self.write(vec![Write::ClearHistory]);
         self.refresh_history();
+        // Nothing is left to ask about: the icons go now, without waiting for the store.
+        self.remaining_token = None;
+        self.remaining = Some(BTreeSet::new());
     }
 
     /// The address of the history page's row at `index`.
@@ -563,8 +704,14 @@ impl Library {
             return;
         }
         if text == self.suggest.text && self.suggest.recent.is_none() {
+            // The same text again: the filled-in rest was taken away (Backspace), so it is not offered again.
+            if self.suggest.grew {
+                self.suggest.grew = false;
+                self.changed();
+            }
             return;
         }
+        let grew = text.len() > self.suggest.text.len();
         // From the recent pages to matches: the recent rows go at once (they do not match the text).
         if self.suggest.recent.take().is_some() {
             self.suggest = Suggest::default();
@@ -575,6 +722,7 @@ impl Library {
             limit: SUGGESTIONS_MAX,
         });
         self.suggest.text = text.to_string();
+        self.suggest.grew = grew;
         self.suggest.token = token;
         // The row picked was for the old text: Enter now opens what was typed, not that row.
         self.suggest.selected = None;
@@ -687,6 +835,31 @@ impl Library {
             && (!self.suggest.text.is_empty() || self.suggest.recent.is_some())
     }
 
+    /// The text the list answers: empty for the recent pages (nothing typed) or no list.
+    pub fn suggest_text(&self) -> &str {
+        if self.suggesting() && self.suggest.recent.is_none() {
+            &self.suggest.text
+        } else {
+            ""
+        }
+    }
+
+    /// Inline autofill, shared by the address field and the centered bar: the text typed and the text the field
+    /// should hold, the rest of the best matching address selected after what was typed (see `autofill.rs`).
+    /// None while the person deletes, picks a row with the arrows, or no address starts with the text.
+    pub fn autofill(&self) -> Option<(String, String)> {
+        if !self.suggesting()
+            || self.suggest.recent.is_some()
+            || !self.suggest.grew
+            || self.suggest.selected.is_some()
+        {
+            return None;
+        }
+        let typed = &self.suggest.text;
+        crate::autofill::complete(typed, self.suggest.answer.iter().map(|s| s.url.as_str()))
+            .map(|full| (typed.clone(), full))
+    }
+
     /// The records' rows (after the open tabs' rows).
     pub fn suggestions(&self) -> &[Suggestion] {
         if self.suggesting() {
@@ -793,6 +966,28 @@ impl Library {
                 None
             }
         }
+    }
+
+    /// A site taken off the new tab page: the bookmarks of the tile's own address and of the site's front page go.
+    /// Deeper pages bookmarked on the same site are kept. False when there was none (or the bookmarks have not come).
+    pub fn remove_site_bookmarks(&mut self, url: &str) -> bool {
+        let host = crate::page_look::host_of(url).to_ascii_lowercase();
+        let Some(b) = self.bookmarks.as_mut() else {
+            return false;
+        };
+        let gone: Vec<String> = b
+            .all()
+            .iter()
+            .filter(|m| !m.folder && !host.is_empty() && is_tile_site(&m.url, url, &host))
+            .map(|m| m.url.clone())
+            .collect();
+        if gone.is_empty() {
+            return false;
+        }
+        let writes: Vec<Write> = gone.iter().flat_map(|u| b.remove_url(u)).collect();
+        self.write(writes);
+        self.changed();
+        true
     }
 
     /// A new folder at the end of the top.
@@ -934,6 +1129,21 @@ pub fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// Whether the bookmark at `mark` is the tile at `tile` (whose host is `host`): the same address, or the front page
+/// of the same site.
+fn is_tile_site(mark: &str, tile: &str, host: &str) -> bool {
+    if mark == tile {
+        return true;
+    }
+    if !crate::page_look::host_of(mark).eq_ignore_ascii_case(host) {
+        return false;
+    }
+    let after = mark.split_once("://").map_or("", |(_, r)| r);
+    after
+        .split_once('/')
+        .is_none_or(|(_, path)| path.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,6 +1164,65 @@ mod tests {
             Some(StoreOp::Read { token, read }) => (token, read),
             other => panic!("{other:?}"),
         }
+    }
+
+    fn visited(url: &str, visits: u32) -> HistoryEntry {
+        HistoryEntry {
+            url: url.into(),
+            title: String::new(),
+            visits,
+            last_visit: 1,
+        }
+    }
+
+    #[test]
+    fn a_tiles_bookmarks_are_its_address_and_the_sites_front_page() {
+        let t = "https://a.example/watch?v=1";
+        assert!(is_tile_site(t, t, "a.example"));
+        assert!(is_tile_site("https://a.example/", t, "a.example"));
+        assert!(is_tile_site("https://www.a.example", t, "a.example"));
+        assert!(!is_tile_site("https://a.example/watch?v=2", t, "a.example"));
+        assert!(!is_tile_site("https://a.example/?q=1", t, "a.example"));
+        assert!(!is_tile_site("https://b.example/", t, "a.example"));
+    }
+
+    #[test]
+    fn the_tiles_are_the_most_visited_sites_one_each_and_only_web_pages() {
+        let mut l = loaded();
+        l.ask_tiles();
+        let (token, read) = last_read(&mut l);
+        assert!(matches!(read, Read::Visited { limit } if limit == TILES_ASK));
+        // An answer to another question is not taken for them.
+        assert!(!l.on_answer(
+            token + 1,
+            Answer::Visited(vec![visited("https://x.example/", 1)])
+        ));
+        assert!(l.tiles(8, &[]).is_empty());
+        let mut rows = vec![
+            visited("https://a.example/one", 9),
+            visited("javascript:alert(1)", 8),
+            visited("https://www.a.example/two", 7),
+            visited("file:///C:/secret.txt", 6),
+        ];
+        rows.extend((0..12).map(|i| visited(&format!("https://s{i}.example/"), 5)));
+        assert!(l.on_answer(token, Answer::Visited(rows)));
+        let t = l.tiles(8, &[]);
+        assert_eq!(t.len(), 8);
+        assert_eq!(t[0].url, "https://a.example/one");
+        assert_eq!(t[0].host, "a.example");
+        assert_eq!(t[1].host, "s0.example");
+        assert!(t.iter().all(|t| t.url.starts_with("https://")));
+        // How many: 4, 8 or 12.
+        assert_eq!(l.tiles(4, &[]).len(), 4);
+        assert_eq!(l.tiles(12, &[]).len(), 12);
+        assert_eq!(l.tiles(99, &[]).len(), TILES_MAX);
+        // A hidden host is left out and the next site takes its place.
+        let hidden = vec!["a.example".to_string(), "s1.example".to_string()];
+        let t = l.tiles(4, &hidden);
+        assert_eq!(t.len(), 4);
+        assert!(t.iter().all(|t| !hidden.contains(&t.host)));
+        assert_eq!(t[0].host, "s0.example");
+        assert_eq!(t[1].host, "s2.example");
     }
 
     fn suggestion(url: &str) -> Suggestion {
@@ -1201,6 +1470,31 @@ mod tests {
     }
 
     #[test]
+    fn autofill_waits_for_the_answer_and_stops_when_the_person_deletes() {
+        let mut l = loaded();
+        l.typed("exa", 1);
+        assert_eq!(l.autofill(), None, "no answer yet");
+        let (token, _) = last_read(&mut l);
+        let sug = Suggestion {
+            url: "https://www.example.com/x".into(),
+            title: String::new(),
+            visits: 2,
+            bookmarked: false,
+            score: 1.0,
+        };
+        assert!(l.on_answer(token, Answer::Suggest(vec![sug])));
+        assert_eq!(l.autofill(), Some(("exa".into(), "example.com".into())));
+        let g = l.generation();
+        // Backspace on the filled rest: the same text again.
+        l.typed("exa", 2);
+        assert_eq!(l.autofill(), None);
+        assert_ne!(l.generation(), g, "the window is told");
+        // One letter shorter is a deletion too.
+        l.typed("ex", 3);
+        assert_eq!(l.autofill(), None);
+    }
+
+    #[test]
     fn the_generation_moves_with_what_the_window_shows() {
         let mut l = loaded();
         let g = l.generation();
@@ -1242,6 +1536,19 @@ mod tests {
                 ..row
             }))]
         );
+    }
+
+    #[test]
+    fn after_a_delete_saved_icons_go_even_when_the_store_cannot_say_what_is_left() {
+        let mut l = Library::default();
+        l.delete_range(0, 1);
+        let (token, _) = last_read(&mut l);
+        assert!(l.take_remaining().is_none(), "the answer is not in yet");
+        assert!(l.on_answer(token, Answer::Failed("disk full".into())));
+        assert_eq!(l.take_remaining(), Some(Default::default()));
+        // All of it cleared: nothing to wait for.
+        l.clear_history();
+        assert_eq!(l.take_remaining(), Some(Default::default()));
     }
 
     /// Audit 2026-12-07, finding 17: a store that cannot open answers every read with `Failed`. The history page is

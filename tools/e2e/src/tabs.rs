@@ -7,7 +7,7 @@
 //! - `tabs-nav`: type an address, go back, forward, reload. The address and title are checked each time.
 //! - `tabs-popup`: a `target=_blank` click and a `window.open` with a gesture open a tab beside the page; a
 //!   `window.open` no click started opens nothing.
-//! - `tabs-menu-still`: the tab menu hides the page behind its still and the page comes back when it closes.
+//! - `tabs-menu-live`: the tab menu shows over the live page (never a still) and its rows act.
 //! - `tabs-layout`: the page view follows the page area after a sidebar collapse and a window resize, and a
 //!   hidden tab is placed when it comes to the front.
 //! - `tabs-drag-pin`: a drag in the sidebar reorders the tabs; a pinned tab leads and stays in its group.
@@ -36,10 +36,12 @@ pub(crate) fn active(s: &Value) -> String {
 }
 
 /// Every tab's view is visible exactly when its tab is in front (and nothing covers the page). The front
-/// tab's view must exist; a hidden tab whose view is not made yet counts as not checked.
+/// tab's view must exist; a hidden tab whose view is not made yet counts as not checked. A blank tab in front
+/// shows the new tab page (look pick 10.3E): its view stays hidden, so no view is visible then.
 pub(crate) fn views_follow_front(s: &Value) -> bool {
     let front = active(s);
-    let live = s["overlay"]["phase"] == "live";
+    let newtab = s["newtab"]["open"] == true;
+    let live = s["overlay"]["phase"] == "live" && !newtab;
     let all = tabs(s);
     let front_made = all
         .iter()
@@ -115,6 +117,45 @@ pub(crate) fn start(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
     Ok(run)
 }
 
+/// As [`start`], with `settings` written to the profile's `settings.json` first.
+pub(crate) fn start_with_settings(
+    ctx: &Ctx,
+    path: &str,
+    title: &str,
+    settings: Value,
+) -> Result<Run, String> {
+    let mut run = Run::start_in(ctx, &format!("{}{path}", ctx.base), |p| {
+        std::fs::write(p.join("settings.json"), settings.to_string())
+    })?;
+    let s = run.wait_for(&format!("the page {title}"), Duration::from_secs(45), |s| {
+        front_title(s, title)
+    })?;
+    check_park(&s)?;
+    Ok(run)
+}
+
+/// `settings.json` for the scenarios that look at the toolbar's own buttons (2026-12-17): the foot dock holds the tools
+/// the toolbar did not have, and not Downloads and Terminal, so the toolbar has them as it did before the dock was
+/// settable. (By default the dock holds Downloads and Terminal and the toolbar has neither: `foot-dock-edit`.)
+pub(crate) fn toolbar_has_downloads_and_terminal() -> Value {
+    json!({"foot_dock": {"items": ["settings", "history", "bookmarks", "shield", "extensions"], "v": 2}})
+}
+
+/// As [`start`], with the dock list `toolbar_has_downloads_and_terminal` written first.
+pub(crate) fn start_with_toolbar_tools(ctx: &Ctx, path: &str, title: &str) -> Result<Run, String> {
+    let mut run = Run::start_in(ctx, &format!("{}{path}", ctx.base), |p| {
+        std::fs::write(
+            p.join("settings.json"),
+            toolbar_has_downloads_and_terminal().to_string(),
+        )
+    })?;
+    let s = run.wait_for(&format!("the page {title}"), Duration::from_secs(45), |s| {
+        front_title(s, title)
+    })?;
+    check_park(&s)?;
+    Ok(run)
+}
+
 /// `tabs-open-switch-close`.
 pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
@@ -130,6 +171,16 @@ pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
     check(views_follow_front(&s), "only the front view is visible", &s)?;
     check(s["controllers"] == 3, "one view per tab", &s)?;
 
+    // The engine's small picture of a page is read (a JPEG). The state is written on a command, so it is asked again.
+    let t0 = std::time::Instant::now();
+    loop {
+        let s = run.cmd(json!({"do": "noop"}))?;
+        if tabs(&s).iter().any(|t| t["pictured"] == true) {
+            break;
+        }
+        check(t0.elapsed() < WAIT, "no tab got its small picture", &s)?;
+        std::thread::sleep(Duration::from_millis(100));
+    }
     // A click on the first row.
     run.cmd(json!({"do": "pick", "index": 0}))?;
     let s = run.wait_for("t1 in front", WAIT, |s| {
@@ -146,12 +197,15 @@ pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("Ctrl+2 to t2", WAIT, |s| {
         active(s) == "t2" && views_follow_front(s)
     })?;
-    // The close button of the second row (t2, in front): its right neighbour takes the front.
+    // The close button of the second row (t2, in front): the tab used last before it (t3, also its right neighbour) takes the front.
     run.cmd(json!({"do": "close", "index": 1}))?;
-    let s = run.wait_for("t2 closed", WAIT, |s| {
+    run.wait_for("t2 closed", WAIT, |s| {
         ids(s) == ["t1", "t3"] && active(s) == "t3" && views_follow_front(s)
     })?;
-    check(s["controllers"] == 2, "the closed tab's view is gone", &s)?;
+    // Its view stays on the screen until t3's is painted, then goes.
+    run.wait_for("the closed tab's view gone", WAIT, |s| {
+        s["controllers"] == 2
+    })?;
     // Ctrl+W twice: the last tab is replaced by a fresh one.
     run.key("ctrl+w")?;
     run.wait_for("t3 closed", WAIT, |s| ids(s) == ["t1"] && active(s) == "t1")?;
@@ -291,46 +345,85 @@ pub fn popup(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// `tabs-menu-still`.
-pub fn menu_still(ctx: &Ctx) -> Result<(), String> {
+/// `tabs-menu-live`.
+pub fn menu_live(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     run.wait_for("the page shown", WAIT, |s| s["probe"]["visible"] == true)?;
     run.cmd(json!({"do": "menu", "index": 0}))?;
-    let s = run.wait_for("the page hidden under the menu", WAIT, |s| {
-        s["overlay"]["phase"] == "still"
-            && s["overlay"]["menu_shown"] == true
-            && s["overlay"]["still_shown"] == true
-            && s["probe"]["visible"] == false
+    let s = run.wait_for("the menu over the live page", WAIT, |s| {
+        s["overlay"]["menu_shown"] == true
     })?;
-    println!(
-        "  the still: {} bytes, drawn: {}",
-        s["overlay"]["still_bytes"], s["overlay"]["still_picture"]
-    );
     check(
-        s["overlay"]["still_bytes"].as_u64().unwrap_or(0) > 0
-            && s["overlay"]["still_picture"] == true,
-        "the page's still was taken and drawn",
+        s["overlay"]["phase"] == "live"
+            && s["overlay"]["still_shown"] == false
+            && s["probe"]["visible"] == true,
+        "the page is not hidden or stilled under the menu",
         &s,
     )?;
     check_park(&s)?;
     run.cmd(json!({"do": "menu-close"}))?;
-    let s = run.wait_for("the page back after the menu", WAIT, |s| {
-        s["overlay"]["phase"] == "live"
-            && s["overlay"]["menu_shown"] == false
-            && s["overlay"]["still_shown"] == false
-            && s["probe"]["visible"] == true
+    let s = run.wait_for("the menu gone", WAIT, |s| {
+        s["overlay"]["menu_shown"] == false
     })?;
-    check(s["title"] == "fb-e2e page a", "the same page is back", &s)?;
+    check(s["title"] == "fb-e2e page a", "the same page is there", &s)?;
     // A row of the menu: the menu closes, then it acts (Reload).
     let loaded = s["loaded"].as_u64().unwrap_or(0);
     run.cmd(json!({"do": "menu", "index": 0}))?;
-    run.wait_for("the menu again", WAIT, |s| s["overlay"]["phase"] == "still")?;
+    run.wait_for("the menu again", WAIT, |s| {
+        s["overlay"]["menu_shown"] == true
+    })?;
     run.cmd(json!({"do": "menu-pick", "item": 1}))?;
     run.wait_for("the reload from the menu", WAIT, |s| {
         s["overlay"]["phase"] == "live"
             && s["probe"]["visible"] == true
             && s["loaded"].as_u64().unwrap_or(0) > loaded
     })?;
+    // Mute, Copy link (noted, never the real clipboard) and Duplicate.
+    let pick = |run: &mut Run, item: u32| -> Result<(), String> {
+        run.cmd(json!({"do": "menu", "index": 0}))?;
+        run.wait_for("the menu for a row", WAIT, |s| {
+            s["overlay"]["menu_shown"] == true
+        })?;
+        run.cmd(json!({"do": "menu-pick", "item": item}))?;
+        Ok(())
+    };
+    pick(&mut run, 12)?;
+    run.wait_for("the engine muted the page", WAIT, |s| {
+        s["probe"]["muted"] == true
+    })?;
+    pick(&mut run, 11)?;
+    let copy = format!("copy {}/page-a", ctx.base);
+    run.wait_for("the link noted", WAIT, |s| {
+        s["launched"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|v| v == copy.as_str()))
+    })?;
+    pick(&mut run, 10)?;
+    run.wait_for("a muted copy in front", WAIT, |s| {
+        tabs(s).len() == 2
+            && s["active_index"] == 1
+            && s["probe"]["visible"] == true
+            && s["probe"]["muted"] == true
+    })?;
+    run.quit()
+}
+
+/// `tabs-icons-restart`: a site's icon is on disk and back in a later run, with no page of the site open.
+pub fn icons_restart(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/icon-page", crate::server::ICON_PAGE_TITLE)?;
+    run.wait_for("the site's icon", WAIT, |s| {
+        s["marks"]["site_icons"].as_u64().unwrap_or(0) >= 1
+    })?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    // Without the session no tab brings the icon back: only the icons' own file can.
+    std::fs::remove_file(profile.path().join(fb_win::names::SESSION_FILE))
+        .map_err(|e| format!("the session file: {e}"))?;
+    let mut run = Run::start_on(ctx, &format!("{}/page-a", ctx.base), &[], profile)?;
+    let s = run.wait_for("the saved icon read", WAIT, |s| {
+        front_title(s, "fb-e2e page a") && s["marks"]["saved_icons"].as_u64().unwrap_or(0) >= 1
+    })?;
+    check_park(&s)?;
     run.quit()
 }
 
@@ -405,11 +498,15 @@ pub fn layout(ctx: &Ctx) -> Result<(), String> {
     })?;
     let area = s["ui"]["page_rect"].clone();
     let band = s["ui"]["edges"]["band"].as_i64().unwrap_or(0);
+    // The page is a card 6 logical px in from the right and bottom edges (look pick 15.5E): the view ends at the
+    // card's edge, or at the resize band where that is wider.
+    let card = (6.0 * s["ui"]["scale"].as_f64().unwrap_or(1.0)).round() as i64;
+    let gap = band.max(card);
     check(
         band > 0
-            && area[0].as_i64().unwrap_or(0) + area[2].as_i64().unwrap_or(0) == 940 - band
-            && area[1].as_i64().unwrap_or(0) + area[3].as_i64().unwrap_or(0) == 640 - band,
-        "the page's view reaches the window's resize band at the right and bottom edges",
+            && area[0].as_i64().unwrap_or(0) + area[2].as_i64().unwrap_or(0) == 940 - gap
+            && area[1].as_i64().unwrap_or(0) + area[3].as_i64().unwrap_or(0) == 640 - gap,
+        "the page's view reaches the card's edge at the right and bottom, clear of the resize band",
         &s,
     )?;
     check_band_clear(&s)?;
@@ -558,7 +655,7 @@ pub fn sidebar_slide(ctx: &Ctx) -> Result<(), String> {
 /// `toolbar-right` (PR 11): the tools (extensions, shield, downloads, terminal) sit at the top row's right end, right
 /// next to the window buttons, at any width.
 pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
-    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let mut run = start_with_toolbar_tools(ctx, "/page-a", "fb-e2e page a")?;
     // Each width: the tools' left end, their width and the window's width (logical).
     let mut seen: Vec<(f64, f64, f64)> = Vec::new();
     // 900 x 600 and 720 x 480 logical pixels (above the 560 x 400 floor, inside a small screen), in device pixels. Under
@@ -631,7 +728,7 @@ pub fn drag_pin(ctx: &Ctx) -> Result<(), String> {
     check(active(&s) == "t1", "the dragged tab is in front", &s)?;
     // Pin t1 from its menu: it leads.
     run.cmd(json!({"do": "menu", "index": 2}))?;
-    run.wait_for("the menu", WAIT, |s| s["overlay"]["phase"] == "still")?;
+    run.wait_for("the menu", WAIT, |s| s["overlay"]["menu_shown"] == true)?;
     run.cmd(json!({"do": "menu-pick", "item": 2}))?;
     let s = run.wait_for("t1 pinned first", WAIT, |s| {
         ids(s) == ["t1", "t2", "t3"]

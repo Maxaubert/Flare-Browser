@@ -1,7 +1,7 @@
 # Split plan: shell.rs, main.rs, the Ctl controller and fb-web's url.rs
 
-Date: 2026-12-07, updated 2026-12-08 (PR 33). Status: **a proposal for Max's approval. Nothing here is done yet,
-except the move of section 3.5 (done in PR 33).**
+Date: 2026-12-07, updated 2026-12-18. Status: **steps C1, C2 and B1 to B4 are done (2026-12-18, Max's yes; section 8).
+A1, A2 and D1 are still proposals.** Sections 1 to 3 describe the code as it was before the moves.
 Sources: the audit of 2026-12-06 (`research/audit/2026-12-06-Flare-Browser.md`), findings 8, 9 and 43 (issue #24),
 and the audit of 2026-12-07 (`research/audit/2026-12-07-Flare-Browser.md`), findings 2, 3, 10 and 33 (issue #44).
 Related: finding 10 of 2026-12-06 (issue #23), the size of `start()` and of the `Ctl` struct.
@@ -193,3 +193,18 @@ Steps inside each move PR (C, B, A):
 1. Approve the plan as written, or change the order (proposed: C1, C2, then B1 to B4, then A1 and A2).
 2. Whether to do the optional steps of section 5 (D1 first), and when.
 3. When to start: after the stack up to PR 33 has merged (proposed), or earlier.
+
+## 8. What was done (2026-12-18, branch `refactor/arch-split`)
+
+Pure moves. Section 3 was the plan; where the code had grown since, the table below is what holds.
+
+- `main.rs`: `e2e_ctl.rs` (as 3.2, plus `click_in`), `wiring.rs` (as 3.2, plus `centre_first_window`,
+  `window_chord`, every newer `wire_*`, and the `Reapply` test) and `startup.rs` (as 3.2).
+- `shell/`: `mod.rs`, `air.rs`, `sleep.rs`, `shield.rs`, `ext.rs` (also the toolbar's tool menu), `popup.rs`,
+  `keys.rs`, `nav.rs` (also the page tabs, Settings and setup), `records.rs`, `omni.rs`, `events.rs` (also the
+  reveal request) and four areas newer than the plan: `quick.rs` (the quick message bar), `ntp.rs` (the new tab
+  page), `perms.rs` (permission questions and capture), `switch.rs` (tab pictures, the Ctrl+Tab walk, the slide's
+  note). Tests are in `shell/tests/<area>.rs`; the tests of `mod.rs` and the helpers two areas use are in
+  `shell/tests/mod.rs`.
+- `crates/fb` has no `sync_calls` test (rule 34's scan runs for other crates), so the moves change nothing there.
+  The one source scan of the glue, in `tab_colour.rs`, now reads `startup.rs` too.

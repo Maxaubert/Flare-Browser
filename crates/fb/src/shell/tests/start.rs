@@ -1,0 +1,265 @@
+//! Tests of `shell/start.rs`.
+
+use super::*;
+use crate::start_page::{StartIcon, StartPage};
+use fb_store::Write;
+
+const HOME: &str = "http://127.0.0.1:1/home";
+
+fn custom() -> (Shell, FakeWeb, Seen) {
+    let (s, fake, seen) = shell();
+    let s = s.with_start_page(StartPage {
+        custom: true,
+        address: HOME.into(),
+        ..StartPage::default()
+    });
+    (s, fake, seen)
+}
+
+fn visits(s: &mut Shell) -> Vec<String> {
+    s.take_store_ops()
+        .into_iter()
+        .filter_map(|op| match op {
+            StoreOp::Write(Write::Visit { url, .. }) => Some(url),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The first tab, then Ctrl+T: the new tab's id.
+fn open_new() -> (Shell, FakeWeb, Seen, String) {
+    let (mut s, fake, seen) = custom();
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    s.take_store_ops();
+    assert_eq!(s.on_key(&ctrl(vk::T), false), [UiAct::FocusAddress]);
+    let id = s.active().unwrap().to_string();
+    (s, fake, seen, id)
+}
+
+fn land(s: &mut Shell, tab: &str, url: &str) {
+    s.on_event(WebEvent::Url {
+        tab: tab.into(),
+        url: url.into(),
+    });
+    s.on_event(loaded_in(tab, url));
+}
+
+#[test]
+fn a_new_tab_opens_the_address_with_an_empty_field_and_is_no_visit() {
+    let (mut s, _fake, seen, id) = open_new();
+    assert!(s.is_untouched(&id));
+    assert_eq!(s.page().url, HOME);
+    assert_eq!(s.view().address, "");
+    // A redirect, its load and its title leave the field empty and write no visit.
+    drain(&mut s, &seen);
+    land(&mut s, &id, "http://127.0.0.1:1/home/en");
+    s.on_event(WebEvent::Title {
+        tab: id.clone(),
+        title: "Home".into(),
+    });
+    s.on_event(WebEvent::SameDocument {
+        tab: id.clone(),
+        url: "http://127.0.0.1:1/home/en/step".into(),
+    });
+    assert_eq!(s.view().address, "");
+    assert_eq!(s.view().security, Security::None);
+    assert!(visits(&mut s).is_empty());
+    // Taken by the person: the address shows, and where they go next is a visit.
+    s.touch_front();
+    assert_eq!(s.view().address, "http://127.0.0.1:1/home/en/step");
+    land(&mut s, &id, "http://127.0.0.1:1/next");
+    assert_eq!(visits(&mut s), ["http://127.0.0.1:1/next"]);
+}
+
+#[test]
+fn typing_an_address_takes_the_tab_and_that_is_a_visit_even_to_the_same_page() {
+    let (mut s, _fake, seen, id) = open_new();
+    drain(&mut s, &seen);
+    assert!(s.submit_address(HOME));
+    assert!(!s.is_untouched(&id));
+    s.on_event(loaded_in(&id, HOME));
+    assert_eq!(visits(&mut s), [HOME]);
+}
+
+#[test]
+fn a_click_before_the_page_loaded_still_counts_no_visit_of_the_new_tabs_own_page() {
+    let (mut s, _fake, _seen, id) = open_new();
+    s.touch_front();
+    land(&mut s, &id, HOME);
+    assert!(visits(&mut s).is_empty());
+}
+
+#[test]
+fn the_field_keeps_the_keys_when_the_page_comes_up_and_when_the_tab_comes_back() {
+    let (mut s, _fake, seen) = custom();
+    s.open(HOME, rect(800));
+    drain(&mut s, &seen);
+    // A first start with nothing to restore.
+    let (mut s, _fake, seen) = custom();
+    s.restore(&Session::default(), None, rect(800));
+    assert!(s.is_untouched("t1"));
+    let acts = s.on_event(WebEvent::Ready { tab: "t1".into() });
+    assert_eq!(acts, [UiAct::HoldAddress]);
+    drain(&mut s, &seen);
+    s.new_tab("http://127.0.0.1:1/b", Place::End, true);
+    assert_eq!(s.pick("t1"), [UiAct::FocusAddress]);
+}
+
+#[test]
+fn the_last_tab_closed_gives_a_new_one_and_an_untouched_tab_is_not_reopened() {
+    let (mut s, _fake, seen) = custom();
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    assert_eq!(s.close_tab("t1"), [UiAct::FocusAddress]);
+    let id = s.active().unwrap().to_string();
+    assert!(s.is_untouched(&id));
+    s.close_tab(&id);
+    // Only the page the person had is on the closed list.
+    s.on_key(&Key::new(vk::T, true, true, false), false);
+    assert_eq!(s.page().url, "http://127.0.0.1:1/a");
+}
+
+#[test]
+fn the_old_page_stays_until_the_new_one_has_loaded() {
+    let (mut s, fake, seen, id) = open_new();
+    // The page answers when asked whether it has painted.
+    answers(&fake);
+    let now = Instant::now();
+    s.tick(now);
+    assert!(visible(&fake, "t1"), "the old page is still up");
+    drain_events(&mut s, &seen);
+    s.on_event(loaded_in(&id, HOME));
+    s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + 10));
+    drain_events(&mut s, &seen);
+    s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + hold::SWAP_MS + 20));
+    assert!(!visible(&fake, "t1"));
+    assert!(visible(&fake, &id));
+}
+
+#[test]
+fn links_and_duplicates_are_ordinary_tabs_and_the_default_is_unchanged() {
+    let (mut s, _fake, seen, id) = open_new();
+    drain(&mut s, &seen);
+    s.on_event(WebEvent::NewTab {
+        tab: id,
+        url: "http://127.0.0.1:1/link".into(),
+    });
+    assert!(!s.is_untouched(s.active().unwrap()));
+    s.set_start_page(StartPage::default());
+    s.new_blank_tab();
+    assert_eq!(s.page().url, START_PAGE);
+    assert!(!s.is_untouched(s.active().unwrap()));
+}
+
+#[test]
+fn a_page_that_never_loads_holds_the_old_one_no_longer_than_any() {
+    let (mut s, fake, _seen, id) = open_new();
+    s.tick(Instant::now() + Duration::from_millis(hold::HOLD_MS + 10));
+    s.tick(Instant::now() + Duration::from_millis(hold::HOLD_MS + hold::SWAP_MS + 20));
+    assert!(!visible(&fake, "t1"));
+    assert!(visible(&fake, &id));
+    assert_eq!(s.view().address, "");
+}
+
+/// The row of the tab in front: its title and the number of the browser's own icon.
+fn front_row(s: &Shell) -> (String, i32) {
+    let v = s.view();
+    let r = v.rows.iter().find(|r| r.active).unwrap();
+    (r.title.clone(), r.start_icon)
+}
+
+fn title(s: &mut Shell, tab: &str, title: &str) {
+    s.on_event(WebEvent::Title {
+        tab: tab.into(),
+        title: title.into(),
+    });
+}
+
+/// Issue 129.
+#[test]
+fn a_new_tab_at_an_address_says_new_tab_until_the_person_goes_somewhere_in_it() {
+    let (mut s, _fake, _seen, id) = open_new();
+    let new = ("New tab".to_string(), StartIcon::Home.number());
+    land(&mut s, &id, HOME);
+    title(&mut s, &id, "My site");
+    assert_eq!(front_row(&s), new);
+    assert_eq!(s.view().window_title, "New tab");
+    // The site moves by itself, then a click with no step: still a new tab.
+    land(&mut s, &id, "http://127.0.0.1:1/home/en");
+    s.touch_front();
+    land(&mut s, &id, "http://127.0.0.1:1/home/en#top");
+    assert_eq!(front_row(&s), new);
+    // A link on it.
+    land(&mut s, &id, "http://127.0.0.1:1/news");
+    title(&mut s, &id, "News");
+    assert_eq!(front_row(&s), ("News".into(), 0));
+    assert_eq!(s.view().window_title, "News");
+    // An address typed in a fresh one, even the same.
+    s.on_key(&ctrl(vk::T), false);
+    let id = s.active().unwrap().to_string();
+    assert_eq!(front_row(&s), new);
+    assert!(s.submit_address(HOME));
+    land(&mut s, &id, HOME);
+    title(&mut s, &id, "My site");
+    assert_eq!(front_row(&s), ("My site".into(), 0));
+}
+
+#[test]
+fn the_chosen_icon_is_on_every_new_tab_and_the_sites_own_is_the_sites() {
+    let (mut s, _fake, _seen, _id) = open_new();
+    let mut start = s.start_page().clone();
+    start.icon = StartIcon::Star;
+    s.set_start_page(start.clone());
+    assert_eq!(front_row(&s).1, StartIcon::Star.number());
+    start.icon = StartIcon::Site;
+    s.set_start_page(start.clone());
+    assert_eq!(front_row(&s), ("New tab".into(), 0));
+    // The default page's too.
+    start.custom = false;
+    start.icon = StartIcon::Globe;
+    s.set_start_page(start);
+    s.new_blank_tab();
+    assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Globe.number()));
+}
+
+/// The browser's own new tab page, as it really is: with a title, and taken from the one made ahead.
+#[test]
+fn the_default_page_has_the_chosen_icon_until_the_tab_goes_somewhere() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    let id = on_ntp_page(&mut s, &seen, &fake);
+    title(&mut s, &id, "New tab");
+    assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Home.number()));
+    assert!(s.submit_address("http://127.0.0.1:1/news"));
+    land(&mut s, &id, "http://127.0.0.1:1/news");
+    title(&mut s, &id, "News");
+    assert_eq!(front_row(&s), ("News".into(), 0));
+    // One made ahead.
+    let (mut s, _fake, seen) = web_ntp_shell();
+    s.tick(Instant::now() + Duration::from_millis(1_100));
+    s.tick(Instant::now() + Duration::from_secs(20));
+    drain(&mut s, &seen);
+    let spare = s.spare().expect("a spare").0.to_string();
+    title(&mut s, &spare, "New tab");
+    s.on_key(&ctrl(vk::T), false);
+    assert_eq!(s.active(), Some(spare.as_str()));
+    assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Home.number()));
+}
+
+/// Closed while it is in its place but has not said it painted there: the page under it was the only thing on the
+/// screen, so it must not go below the window to wait (issue 134).
+#[test]
+fn a_new_tab_closed_as_it_comes_in_leaves_the_page_under_it_where_it_is() {
+    let (mut s, fake, seen, id) = open_new();
+    let place = fake.probe("t1").unwrap().bounds;
+    drain_events(&mut s, &seen);
+    s.on_event(loaded_in(&id, HOME));
+    s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + 10));
+    assert!(!s.is_held(&id), "in its place");
+    assert!(visible(&fake, "t1") && visible(&fake, &id));
+    s.close_tab(&id);
+    assert_eq!(s.active(), Some("t1"));
+    assert!(visible(&fake, "t1"));
+    assert_eq!(fake.probe("t1").unwrap().bounds, place);
+    assert!(fake.probe(&id).is_none(), "nothing to wait for");
+}

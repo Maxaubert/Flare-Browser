@@ -7,9 +7,10 @@
 //! - A file that is too big, not JSON, or JSON of the wrong shape is moved aside as `session.json.bad` before
 //!   anything can replace it, and the session starts with one blank tab. When even the move fails, the store
 //!   saves nothing for the rest of the run, so the person's file survives.
-//! - A file of a newer layout is copied to `session.json.v<N>` before the first save, so going back to an
-//!   older build never loses what the newer one wrote. Each such start copies again: the file is then always
-//!   the newest of that layout.
+//! - A file of another layout (older or newer) is copied to `session.json.v<N>` before the first save, so an
+//!   upgrade keeps the old file, and going back to an older build never loses what the newer one wrote. Each
+//!   such start copies again: the copy is then always the newest of that layout. A copy that cannot be made
+//!   stops all saves of the run.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,11 +19,8 @@ use std::time::Duration;
 use fb_win::atomic::{Opened, open_text_capped, set_aside};
 use fb_win::debounce::Debounced;
 
+pub use crate::restore::SESSION_FILE_MAX;
 use crate::restore::{SESSION_VERSION, Session, parse_session, session_json};
-
-/// The most `session.json` may hold. 500 tabs of the longest address and title and 25 closed ones fit
-/// several times over; anything larger is damage and is never read into memory.
-pub const SESSION_FILE_MAX: u64 = 8 * 1024 * 1024;
 
 /// How long a save waits for more changes before it is written.
 pub const SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -70,8 +68,8 @@ impl SessionStore {
             }
             Opened::Text(raw) => match parse_session(&raw) {
                 Ok(l) => {
-                    if l.version > SESSION_VERSION {
-                        self.keep_newer(l.version);
+                    if l.version != SESSION_VERSION {
+                        self.keep_copy(l.version);
                     }
                     l.session
                 }
@@ -87,10 +85,10 @@ impl SessionStore {
         }
     }
 
-    /// A copy of a newer build's file, made before this build writes its own layout over it. An older copy
+    /// A copy of another layout's file, made before this build writes its own layout over it. An older copy
     /// of that version is replaced: the file read now is the newest the newer build wrote. The copy is made
     /// beside it first and renamed over the old one, so the old copy stays whole until the new one is.
-    fn keep_newer(&self, version: u64) {
+    fn keep_copy(&self, version: u64) {
         let mut name = self.file.as_os_str().to_owned();
         name.push(format!(".v{version}"));
         let copy = PathBuf::from(name);
@@ -141,6 +139,7 @@ mod tests {
                 title: "T".into(),
                 pinned: false,
                 awake: false,
+                ..SavedTab::default()
             }],
             ..Session::default()
         }
@@ -267,6 +266,36 @@ mod tests {
         assert!(!s.is_read_only());
     }
 
+    #[test]
+    fn splits_are_saved_and_a_bad_one_does_not_set_the_file_aside() {
+        use crate::split::{Axis, Node, Part, WHOLE};
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        let mut session = one("https://a/");
+        session.tabs.push(session.tabs[0].clone());
+        session.splits = vec![Node::Branch {
+            axis: Axis::Row,
+            parts: [0, 1]
+                .map(|i| Part {
+                    size: WHOLE / 2,
+                    node: Node::Pane(i),
+                })
+                .into(),
+        }];
+        let s = store(d.path());
+        s.save(&session);
+        s.flush();
+        assert_eq!(store(d.path()).load(), session);
+        assert!(!d.path().join("session.json.v2").exists());
+        std::fs::write(
+            &f,
+            r#"{"version":1,"tabs":["https://a/"],"splits":{"x":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(store(d.path()).load().tabs.len(), 1);
+        assert!(!d.path().join("session.json.bad").exists());
+    }
+
     // Windows-only: the lock is a share_mode(0) handle; Unix has no mandatory locks.
     #[cfg(windows)]
     #[test]
@@ -287,5 +316,38 @@ mod tests {
         s.flush();
         drop(held);
         assert_eq!(store(d.path()).load().tabs[0].url, "https://keep/");
+    }
+
+    #[test]
+    fn a_version_1_file_is_copied_before_the_first_version_2_write() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        let old = r#"{"version":1,"tabs":["https://a/","https://b/"],"active":1,"closed":[]}"#;
+        std::fs::write(&f, old).unwrap();
+        let s = store(d.path());
+        let loaded = s.load();
+        let v1 = d.path().join("session.json.v1");
+        assert_eq!(std::fs::read_to_string(&v1).unwrap(), old);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), old, "not written yet");
+        s.save(&loaded);
+        s.flush();
+        assert_eq!(std::fs::read_to_string(&v1).unwrap(), old);
+        assert_eq!(store(d.path()).load(), loaded);
+    }
+
+    #[test]
+    fn with_no_backup_copy_nothing_is_written() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("session.json");
+        let old = r#"{"version":1,"tabs":["https://a/"]}"#;
+        std::fs::write(&f, old).unwrap();
+        // A folder where the copy would go: it cannot be made.
+        std::fs::create_dir(d.path().join("session.json.v1")).unwrap();
+        let s = store(d.path());
+        assert_eq!(s.load().tabs.len(), 1);
+        assert!(s.is_read_only());
+        s.save(&one("https://b/"));
+        s.flush();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), old);
     }
 }

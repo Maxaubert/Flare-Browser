@@ -1,5 +1,6 @@
-//! The last icon seen for each site this session (PR 12), for the history page's and the bookmarks' marks. Nothing
-//! is kept on disk. Pure and tested; the glue keeps Slint images in it.
+//! The last icon seen for each site this session (PR 12), for the history page's and the bookmarks' marks. The
+//! bytes are also kept on disk for the next run (`fb_store::IconStore`). Pure and tested; the glue keeps Slint
+//! images in it.
 //!
 //! An icon is filed under its site's host with a hash of its bytes: the same bytes again change nothing (the rows
 //! are not rebuilt), and a full cache lets go of the entry that came or was seen last longest ago, one at a time.
@@ -47,6 +48,11 @@ impl<I: Clone> SiteIcons<I> {
 
     pub fn len(&self) -> usize {
         self.map.len()
+    }
+
+    /// Forgets every site `keep` says no to.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
+        self.map.retain(|h, _| keep(h));
     }
 
     /// Files the icon with the bytes' `hash` under `host`. `make` turns the bytes into the image; it runs only when

@@ -1,0 +1,81 @@
+// A window with the new controls, the bar's buttons and the sidebar, to draw headless in a test
+// (`look_snapshots` in `look_demo.rs`): it catches broken layouts without a screen. Nothing in the app opens it.
+import { Theme } from "theme.slint";
+import { Toggle, Slider, Segmented, FloatField } from "controls.slint";
+import { TextButton, IconButton, Field } from "page.slint";
+import { Glyphs } from "glyphs.slint";
+import { WebBar, ToolRow } from "bar.slint";
+import { Sidebar, TabRow } from "sidebar.slint";
+import { SettingsPage } from "settings.slint";
+import { NewThumb } from "newtab.slint";
+
+export component ControlsDemo inherits Window {
+    in property <[TabRow]> rows;
+    width: 520px;
+    height: 560px;
+    background: Theme.ground;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 200px;
+        height: parent.height;
+        Sidebar {
+            rows: root.rows;
+        }
+    }
+    VerticalLayout {
+        x: 210px;
+        width: 300px;
+        padding: 12px;
+        spacing: 12px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 12px;
+            Toggle { checked: false; }
+            Toggle { checked: true; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            TextButton { label: "Install"; kind: 1; }
+            TextButton { label: "Details"; }
+            TextButton { label: "Remove"; danger: true; }
+            TextButton { label: "Later"; kind: 2; }
+        }
+        Slider { value: 0.4; }
+        Segmented { labels: ["Light", "Dark", "OLED"]; chosen: 1; }
+        FloatField { placeholder: "Name"; text: ""; }
+        FloatField { placeholder: "Command"; text: "aider --model x"; }
+        Field { placeholder: "Search"; }
+        HorizontalLayout {
+            spacing: 8px;
+            IconButton { path: Glyphs.close; label: "x"; }
+        }
+        WebBar { height: 36px; url: "https://example.com"; loading: true; can-star: true; starred: true; security: 1; }
+        ToolRow { height: 36px; dl-active: 1; dl-fraction: 0.4; }
+        ToolRow { height: 36px; dl-done: true; }
+    }
+}
+
+export component SettingsDemo inherits Window {
+    in property <string> find;
+    in property <int> appearance;
+    // The wallpaper picker's inputs (the New tab group).
+    in property <int> newtab-background;
+    in property <[NewThumb]> newtab-thumbs;
+    in property <NewThumb> newtab-preview;
+    in property <int> newtab-hidden;
+    preferred-width: 760px;
+    preferred-height: 640px;
+    background: Theme.ground;
+    page := SettingsPage {
+        width: parent.width;
+        height: parent.height;
+        section: 0;
+        query: root.find;
+        appearance: root.appearance;
+        newtab-background: root.newtab-background;
+        newtab-thumbs: root.newtab-thumbs;
+        newtab-preview: root.newtab-preview;
+        newtab-hidden: root.newtab-hidden;
+    }
+}

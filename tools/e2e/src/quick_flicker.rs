@@ -751,6 +751,7 @@ mod tests {
                 ms: i as u64 * 14,
                 page_share: 0.0,
                 mean: *c,
+                detail: 0.0,
             })
             .collect()
     }

@@ -14,6 +14,7 @@ pub mod fake;
 mod favicon;
 #[cfg(windows)]
 pub mod filter;
+pub mod glance;
 #[cfg(windows)]
 pub mod host;
 #[cfg(windows)]

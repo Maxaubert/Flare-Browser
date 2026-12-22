@@ -1,0 +1,255 @@
+//! Tests of `shell/events.rs`.
+
+use super::*;
+
+#[test]
+fn the_bar_goes_back_to_the_committed_address_only_when_there_is_one() {
+    let mut p = PageState {
+        url: "https://typed.example/".into(),
+        committed: "https://a.example/".into(),
+        ..PageState::default()
+    };
+    p.back_to_committed();
+    assert_eq!(p.url, "https://a.example/");
+    let mut fresh = PageState {
+        url: "https://typed.example/".into(),
+        ..PageState::default()
+    };
+    fresh.back_to_committed();
+    assert_eq!(fresh.url, "https://typed.example/");
+}
+
+#[test]
+fn a_pages_popup_opens_as_a_tab_beside_it() {
+    let (mut s, fake, _) = three();
+    s.pick("t1");
+    s.on_event(WebEvent::NewTab {
+        tab: "t1".into(),
+        url: "http://127.0.0.1:1/popup".into(),
+    });
+    assert_eq!(order(&s), ["t1", "t4", "t2", "t3"]);
+    assert_eq!(s.active(), Some("t4"));
+    assert!(visible(&fake, "t4") && !visible(&fake, "t1"));
+    assert_eq!(
+        fake.view(&Slot::page("t4")).unwrap().url,
+        "http://127.0.0.1:1/popup"
+    );
+    assert_eq!(s.page_of("t1").unwrap().opened, 1);
+}
+
+#[test]
+fn a_favicon_is_kept_per_tab_and_counted() {
+    let (mut s, _, _) = three();
+    s.on_event(WebEvent::Favicon {
+        tab: "t2".into(),
+        url: "https://a.example/".into(),
+        png: Some(vec![1, 2, 3]),
+    });
+    s.on_event(WebEvent::Favicon {
+        tab: "t2".into(),
+        url: "https://a.example/".into(),
+        png: Some(vec![1, 2, 3]),
+    });
+    let v = s.view();
+    assert!(v.rows[1].has_favicon && !v.rows[0].has_favicon);
+    assert_eq!(v.rows[1].favicon_gen, 1);
+    // A closed tab's late event is dropped.
+    s.close_tab("t2");
+    s.on_event(WebEvent::Favicon {
+        tab: "t2".into(),
+        url: String::new(),
+        png: None,
+    });
+    assert!(s.page_of("t2").is_none());
+}
+
+#[test]
+fn a_late_favicon_keeps_the_site_it_was_seen_on() {
+    let (mut s, _, _) = three();
+    // The tab went on to site B; the icon read on site A arrives only now.
+    s.on_event(WebEvent::Url {
+        tab: "t2".into(),
+        url: "https://b.example/".into(),
+    });
+    s.on_event(WebEvent::Favicon {
+        tab: "t2".into(),
+        url: "https://a.example/".into(),
+        png: Some(vec![1, 2, 3]),
+    });
+    let p = s.page_of("t2").unwrap();
+    assert_eq!(p.url, "https://b.example/");
+    assert_eq!(p.favicon_url, "https://a.example/");
+    // The same bytes seen on another site are a change: that site gets them.
+    let before = p.favicon_gen;
+    s.on_event(WebEvent::Favicon {
+        tab: "t2".into(),
+        url: "https://b.example/".into(),
+        png: Some(vec![1, 2, 3]),
+    });
+    assert_eq!(s.page_of("t2").unwrap().favicon_gen, before + 1);
+    // Another page of the same site with the same bytes changes nothing.
+    s.on_event(WebEvent::Favicon {
+        tab: "t2".into(),
+        url: "https://b.example/other".into(),
+        png: Some(vec![1, 2, 3]),
+    });
+    assert_eq!(s.page_of("t2").unwrap().favicon_gen, before + 1);
+}
+
+#[test]
+fn a_refused_certificate_is_never_shown_as_secure() {
+    let (mut s, _, seen) = shell();
+    s.open("https://bad.example/", rect(800));
+    drain(&mut s, &seen);
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: "https://bad.example/".into(),
+    });
+    assert_eq!(s.view().security, Security::Secure);
+    s.on_event(WebEvent::Note {
+        tab: "t1".into(),
+        note: fb_web::WebNote::new(fb_web::NoteKind::Cert, "https://bad.example/x", ""),
+    });
+    assert_eq!(s.view().security, Security::Broken);
+    assert_eq!(Security::Broken.word(), "broken");
+    // Another tab on the same site: the engine's exception holds there too, so no lock either.
+    let t2 = s.new_tab("https://bad.example/other", Place::End, true);
+    drain(&mut s, &seen);
+    assert_eq!(s.active(), Some(t2.as_str()));
+    assert_eq!(s.view().security, Security::Broken);
+    s.pick("t1");
+    // Another site in the same tab is not marked.
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: "https://good.example/".into(),
+    });
+    assert_eq!(s.view().security, Security::Secure);
+}
+
+#[test]
+fn a_navigation_that_did_not_happen_puts_the_pages_address_back() {
+    let (mut s, _, seen) = shell();
+    let page = "http://127.0.0.1:1/a";
+    s.open(page, rect(800));
+    drain(&mut s, &seen);
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: page.into(),
+    });
+    let failed = |nav| WebEvent::Loaded {
+        tab: "t1".into(),
+        url: page.into(),
+        ok: false,
+        status: "cannot-connect".into(),
+        nav,
+    };
+    // A typed https address that fails to load: the bar shows the page again, with no lock.
+    assert!(s.submit_address("https://unreachable.example/"));
+    assert_eq!(s.view().security, Security::Secure);
+    s.on_event(WebEvent::Loading {
+        tab: "t1".into(),
+        url: "https://unreachable.example/".into(),
+        nav: 5,
+    });
+    s.on_event(failed(5));
+    assert_eq!(s.view().address, page);
+    assert_eq!(s.view().security, Security::Plain);
+    // An older navigation's failure does not undo a newer one under way.
+    s.submit_address("https://next.example/");
+    s.on_event(WebEvent::Loading {
+        tab: "t1".into(),
+        url: "https://next.example/".into(),
+        nav: 6,
+    });
+    s.on_event(failed(5));
+    assert_eq!(s.view().address, "https://next.example/");
+    // A refused navigation and a download put the address back too.
+    s.on_event(WebEvent::Refused {
+        tab: "t1".into(),
+        url: "https://next.example/".into(),
+    });
+    assert_eq!(s.view().address, page);
+    s.submit_address("https://files.example/a.zip");
+    s.on_event(WebEvent::Download {
+        tab: "t1".into(),
+        id: 1,
+        file: "a.zip".into(),
+        host: "files.example".into(),
+        url: "https://files.example/a.zip".into(),
+    });
+    assert_eq!(s.view().address, page);
+}
+
+#[test]
+fn a_missing_runtime_is_said_in_the_title() {
+    let (mut s, _, _) = shell();
+    s.open("about:blank", rect(100));
+    s.on_event(WebEvent::Failed {
+        tab: "t1".into(),
+        why: "no runtime".into(),
+        missing_runtime: true,
+    });
+    assert!(s.view().window_title.contains("could not be opened"));
+    assert!(s.view().rows[0].title.contains("WebView2 Runtime"));
+    assert_eq!(s.page().failed.as_deref(), Some("no runtime"));
+    assert!(!s.page().ready);
+}
+
+#[test]
+fn a_lost_page_is_made_again_by_a_reload() {
+    let (mut s, fake, seen) = shell();
+    s.open("http://127.0.0.1:1/a", rect(100));
+    drain(&mut s, &seen);
+    s.on_event(WebEvent::Gone {
+        tab: "t1".into(),
+        why: "the browser's process ended".into(),
+    });
+    assert!(!s.page().ready);
+    assert_eq!(
+        s.page().failed.as_deref(),
+        Some("the browser's process ended")
+    );
+    s.go(Nav::Reload);
+    let opens = fake
+        .calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Open { .. }))
+        .count();
+    assert_eq!(opens, 2);
+    drain(&mut s, &seen);
+    assert!(s.page().ready);
+}
+
+#[test]
+fn close_all_lets_every_view_go() {
+    let (mut s, fake, _) = three();
+    s.close_all();
+    assert_eq!(fake.controllers(), 0);
+    assert_eq!(fake.calls().last(), Some(&Call::CloseAll));
+}
+
+#[test]
+fn a_tabs_document_number_moves_on_a_load_and_a_commit() {
+    let (mut s, _fake, seen) = shell();
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    let g = |s: &Shell| s.page_of("t1").unwrap().doc_gen;
+    let g0 = g(&s);
+    s.on_event(WebEvent::Title {
+        tab: "t1".into(),
+        title: "A".into(),
+    });
+    assert_eq!(g(&s), g0, "a title is no new document");
+    s.on_event(WebEvent::Loading {
+        tab: "t1".into(),
+        url: "http://127.0.0.1:1/b".into(),
+        nav: 9,
+    });
+    let g1 = g(&s);
+    assert!(g1 > g0);
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: "http://127.0.0.1:1/b".into(),
+    });
+    assert!(g(&s) > g1);
+}

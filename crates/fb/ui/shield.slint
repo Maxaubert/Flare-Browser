@@ -8,7 +8,7 @@ import { AboutSlint, Palette } from "std-widgets.slint";
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { TextButton, Switch, PageHead, Section, Icon, Ink, PageColumn } from "page.slint";
+import { TextButton, Switch, PageHead, Icon, Ink, PageColumn, Card, GroupTitle, MoreRow } from "page.slint";
 
 // One row of a group: a title, a line under it, and what it controls at its end. The settings page (PR 24) has them
 // too.
@@ -18,18 +18,19 @@ export component SwitchRow inherits Rectangle {
     in property <bool> checked;
     in property <bool> enabled: true;
     in property <bool> divider;
+    // A search match (settings 6.4A): a faint accent tint.
     callback toggled();
     if root.divider: Rectangle {
-        x: 16px;
+        x: 18px;
         y: 0px;
-        width: parent.width - 16px;
+        width: parent.width - 18px;
         height: Px.hair();
         background: Ink.line;
     }
     HorizontalLayout {
-        padding: 14px;
-        padding-left: 16px;
-        spacing: 14px;
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 16px;
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 2px;
@@ -40,9 +41,9 @@ export component SwitchRow inherits Rectangle {
                 font-size: 13px;
                 font-weight: 600;
                 color: root.enabled ? Theme.text : Theme.dim;
-                overflow: elide;
+                wrap: word-wrap;
             }
-            Text {
+            if root.line != "": Text {
                 text: root.line;
                 font-family: Theme.font-ui;
                 font-size: 12px;
@@ -60,6 +61,16 @@ export component SwitchRow inherits Rectangle {
             }
         }
     }
+}
+
+// A wrapped text that asks a layout for all its lines (a layout asks for one only, and the card's foot row then hung
+// out of the card): worked out from its length and the width it gets, as the window look's captions are.
+component Wrapped inherits Text {
+    in property <length> room;
+    property <int> lines: ceil(self.text.character-count / max(1, floor(self.room / (self.font-size * 0.52))));
+    font-family: Theme.font-ui;
+    min-height: self.lines * self.font-size * 1.4;
+    wrap: word-wrap;
 }
 
 export component ShieldPage inherits Rectangle {
@@ -80,12 +91,18 @@ export component ShieldPage inherits Rectangle {
     callback close();
     // A press on the Slint badge: slint.dev opens in a new tab (the widget's own press would open the system's browser).
     callback open-slint();
+    // The list authors' credits and the licence notice, behind the lists card's foot row.
+    in-out property <bool> credits-open;
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
     background: Theme.ground;
     // The page comes in with a short fade over the page's still.
     opacity: self.visible ? 1 : 0;
     animate opacity { duration: Motion.d(140ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    // 4.10C: the blocked count runs up to its value (150 ms at most, where the mockup's takes 600 ms).
+    property <float> shown: root.count;
+    animate shown { duration: Motion.d(150ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
+    property <int> shown-n: Math.round(root.shown);
 
     // Escape closes the page.
     keys := FocusScope {
@@ -111,9 +128,11 @@ export component ShieldPage inherits Rectangle {
         list.content-y = min(0px, list.height - list.content-height);
     }
 
-    // The badge's logo for a dark ground (the theme is dark).
+    // The badge's version line is drawn in the palette's ink: dark ink on a light ground, light on a dark one.
+    property <bool> dark-ground: Theme.ground-solid.to-hsv().value < 0.5;
+    changed dark-ground => { Palette.color-scheme = self.dark-ground ? ColorScheme.dark : ColorScheme.light; }
     init => {
-        Palette.color-scheme = ColorScheme.dark;
+        Palette.color-scheme = root.dark-ground ? ColorScheme.dark : ColorScheme.light;
     }
 
     list := Flickable {
@@ -133,144 +152,112 @@ export component ShieldPage inherits Rectangle {
                     : root.site == "" ? "Nothing to block on this page."
                     : !root.site-on ? "Blocking is off for " + root.site + "."
                     : root.count == 1 ? "1 request blocked on this page."
-                    : root.count + " requests blocked on this page.";
+                    : root.shown-n + " requests blocked on this page.";
                 glyph: Glyphs.shield;
                 close => { root.close(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
-            Rectangle { height: 24px; }
-            Rectangle {
-                background: Ink.surface;
-                border-radius: 10px;
-                border-width: Px.hair();
-                border-color: Theme.divider;
-                VerticalLayout {
-                    if root.site != "": SwitchRow {
-                        title: "Block on " + root.site;
-                        line: !root.all-on ? "Turn blocking on everywhere first."
-                            : root.site-on ? "Ads and trackers on this site are stopped."
-                            : "This site loads everything it asks for.";
-                        checked: root.site-on && root.all-on;
-                        enabled: root.all-on;
-                        toggled => { root.site-toggled(); }
-                    }
-                    SwitchRow {
-                        divider: root.site != "";
-                        title: "Block everywhere";
-                        line: "Every site, except the ones you turn off.";
-                        checked: root.all-on;
-                        toggled => { root.all-toggled(); }
-                    }
+            GroupTitle { text: "Blocking"; }
+            Card {
+                if root.site != "": SwitchRow {
+                    title: "Block on " + root.site;
+                    line: !root.all-on ? "Turn blocking on everywhere first."
+                        : root.site-on ? "" : "This site loads everything it asks for.";
+                    checked: root.site-on && root.all-on;
+                    enabled: root.all-on;
+                    toggled => { root.site-toggled(); }
+                }
+                SwitchRow {
+                    divider: root.site != "";
+                    title: "Block everywhere";
+                    line: "Except on sites you turn off.";
+                    checked: root.all-on;
+                    toggled => { root.all-toggled(); }
                 }
             }
-            VerticalLayout {
-                padding-top: 28px;
-                padding-bottom: 10px;
-                Section { text: "Filter lists"; }
-            }
-            Rectangle {
-                background: Ink.surface;
-                border-radius: 10px;
-                border-width: Px.hair();
-                border-color: Theme.divider;
-                VerticalLayout {
-                    HorizontalLayout {
-                        padding: 14px;
-                        padding-left: 16px;
-                        spacing: 14px;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            alignment: center;
-                            Text {
-                                text: "Lists";
-                                font-family: Theme.font-ui;
-                                font-size: 13px;
-                                font-weight: 600;
-                                color: Theme.text;
-                            }
-                            Text {
-                                text: root.lists-line;
-                                font-family: Theme.font-ui;
-                                font-size: 12px;
-                                color: Theme.dim;
-                                wrap: word-wrap;
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            TextButton {
-                                icon: Glyphs.reload;
-                                label: "Check now";
-                                clicked => { root.refresh(); }
-                            }
-                        }
-                    }
-                    Rectangle {
-                        x: 16px;
-                        width: parent.width - 16px;
-                        height: Px.hair();
-                        background: Ink.line;
-                    }
+            GroupTitle { text: "Filter lists"; }
+            Card {
+                HorizontalLayout {
+                    padding: 16px;
+                    padding-left: 18px;
+                    spacing: 16px;
                     VerticalLayout {
-                        padding: 14px;
-                        padding-left: 16px;
-                        spacing: 6px;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        alignment: center;
                         Text {
-                            text: root.credits.length == 0 ? "The lists are fetched from their authors while the browser runs and kept in your profile."
-                                : "The lists are fetched from their authors while the browser runs and kept in your profile. Thanks to:";
+                            text: "Lists";
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: root.lists-line;
                             font-family: Theme.font-ui;
                             font-size: 12px;
                             color: Theme.dim;
                             wrap: word-wrap;
                         }
-                        for line in root.credits: HorizontalLayout {
-                            spacing: 9px;
-                            VerticalLayout {
-                                padding-top: 7px;
-                                alignment: start;
-                                Rectangle {
-                                    width: 4px;
-                                    height: 4px;
-                                    border-radius: 2px;
-                                    background: Theme.dim;
-                                }
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: line;
-                                font-family: Theme.font-ui;
-                                font-size: 12.5px;
-                                color: Theme.text-soft;
-                                wrap: word-wrap;
-                            }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        TextButton {
+                            icon: Glyphs.reload;
+                            label: "Check now";
+                            clicked => { root.refresh(); }
                         }
                     }
                 }
-            }
-            VerticalLayout {
-                padding-top: 18px;
-                Text {
-                    text: root.notice;
-                    font-family: Theme.font-ui;
-                    font-size: 11.5px;
-                    color: Theme.dim;
-                    wrap: word-wrap;
+                if root.credits-open: VerticalLayout {
+                    padding: 18px;
+                    padding-top: 4px;
+                    spacing: 6px;
+                    Wrapped {
+                        room: body.width - 36px;
+                        text: root.credits.length == 0 ? "The lists are fetched from their authors and kept in your profile."
+                            : "The lists are fetched from their authors and kept in your profile. Thanks to:";
+                        font-size: 12px;
+                        color: Theme.dim;
+                    }
+                    for line in root.credits: HorizontalLayout {
+                        spacing: 9px;
+                        VerticalLayout {
+                            padding-top: 7px;
+                            alignment: start;
+                            Rectangle {
+                                width: 4px;
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Theme.dim;
+                            }
+                        }
+                        Wrapped {
+                            room: body.width - 49px;
+                            horizontal-stretch: 1;
+                            text: line;
+                            font-size: 12.5px;
+                            color: Theme.text-soft;
+                        }
+                    }
+                    Wrapped {
+                        room: body.width - 36px;
+                        text: root.notice;
+                        font-size: 11.5px;
+                        color: Theme.dim;
+                    }
+                }
+                MoreRow {
+                    label: "Credits and licence";
+                    open: root.credits-open;
+                    toggled => { root.credits-open = !root.credits-open; }
                 }
             }
-            VerticalLayout {
-                padding-top: 28px;
-                padding-bottom: 10px;
-                Section { text: "About"; }
-            }
-            Rectangle {
-                background: Ink.surface;
-                border-radius: 10px;
-                border-width: Px.hair();
-                border-color: Theme.divider;
+            GroupTitle { text: "About"; }
+            Card {
                 VerticalLayout {
-                    padding: 14px;
-                    padding-left: 16px;
+                    padding: 16px;
+                    padding-left: 18px;
                     spacing: 4px;
                     Text {
                         text: root.about;
@@ -281,7 +268,7 @@ export component ShieldPage inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: "Made with Slint. The notices of the code by others ship with the app in THIRD-PARTY-NOTICES.md.";
+                        text: "Made with Slint. Notices of others' code are in THIRD-PARTY-NOTICES.md.";
                         font-family: Theme.font-ui;
                         font-size: 12px;
                         color: Theme.dim;

@@ -16,10 +16,10 @@ import { SiteMark, Ink } from "page.slint";
 import { SuggestRow } from "library.slint";
 
 export global OmniLook {
-    // The bar's width at most, its input row's height and a row's height.
+    // The bar's width at most, its input row's height and a row's height (pick 7.3A: one dense line).
     out property <length> max-w: 640px;
     out property <length> input-h: 54px;
-    out property <length> row-h: 44px;
+    out property <length> row-h: 34px;
     // A section label's height (the empty field's "Recent" and "Bookmarks"; two at most, inside the fullest list's
     // room, as that list is 8 rows then).
     out property <length> head-h: 26px;
@@ -34,9 +34,70 @@ export global OmniLook {
     out property <length> bottom-gap: 16px;
 }
 
-// One row of the list: the site's mark, the title over the address, and "Switch to tab" or a star at its end.
+// Pick 7.2B: a text in three parts, the middle one what the person typed. It draws in the accent, bold, with a flash
+// behind it that fades in 120 ms after each key (`flash`, 1 down to 0). `used` is the text's own width; the parts
+// before and at the match never elide, the part after does.
+component HitText inherits Rectangle {
+    in property <string> pre;
+    in property <string> hit;
+    in property <string> post;
+    in property <color> ink: Theme.text;
+    in property <float> flash: 0;
+    in property <length> size: 13.5px;
+    in property <int> weight: 400;
+    out property <length> used: (root.pre == "" ? 0px : pre-t.preferred-width) + (root.hit == "" ? 0px : hit-t.preferred-width) + (root.post == "" ? 0px : post-t.preferred-width);
+    clip: true;
+    pre-t := Text {
+        x: 0px;
+        width: root.pre == "" ? 0px : min(self.preferred-width, root.width);
+        height: parent.height;
+        text: root.pre;
+        font-family: Theme.font-ui;
+        font-size: root.size;
+        font-weight: root.weight;
+        color: root.ink;
+        vertical-alignment: center;
+        overflow: root.hit == "" ? TextOverflow.elide : TextOverflow.clip;
+    }
+    if root.hit != "": Rectangle {
+        x: pre-t.width;
+        y: (parent.height - self.height) / 2;
+        width: hit-t.width;
+        height: root.size * 1.45;
+        border-radius: 3px;
+        background: Theme.accent.with-alpha(0.5 * root.flash);
+    }
+    hit-t := Text {
+        x: pre-t.width;
+        width: root.hit == "" ? 0px : min(self.preferred-width, max(0px, root.width - pre-t.width));
+        height: parent.height;
+        text: root.hit;
+        font-family: Theme.font-ui;
+        font-size: root.size;
+        font-weight: 600;
+        color: Theme.accent-ink;
+        vertical-alignment: center;
+    }
+    post-t := Text {
+        x: pre-t.width + hit-t.width;
+        width: max(0px, root.width - self.x);
+        height: parent.height;
+        text: root.post;
+        font-family: Theme.font-ui;
+        font-size: root.size;
+        font-weight: root.weight;
+        color: root.ink;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// One row of the list (pick 7.3A, dense: one line): the site's mark, the title, the address dim after it, and "Switch to
+// tab" or a star at its end.
 component OmniRow inherits Rectangle {
     in property <SuggestRow> item;
+    // How far the typed match's flash has faded (1 just typed, 0 gone).
+    in property <float> flash: 0;
     // Takes clicks (not while the bar fades out).
     in property <bool> live: true;
     callback picked();
@@ -69,44 +130,45 @@ component OmniRow inherits Rectangle {
     SiteMark {
         x: Px.snap(14px);
         y: (parent.height - self.height) / 2;
-        size: 20px;
+        size: 18px;
         has-icon: root.item.has-icon;
         icon: root.item.icon;
         letter: root.item.letter;
         tint: root.item.tint;
     }
-    property <length> text-x: Px.snap(48px);
+    property <length> text-x: Px.snap(44px);
     property <length> end-w: root.item.tab ? chip.width + Px.snap(12px) : root.item.bookmarked ? Px.snap(34px) : Px.snap(12px);
-    Text {
+    property <length> avail: max(0px, root.width - root.text-x - root.end-w);
+    // The title takes its own width, at most 55 % of the room; the address (dim) takes the rest.
+    title-t := HitText {
         x: root.text-x;
-        y: Px.snap(6px);
-        width: parent.width - root.text-x - root.end-w;
-        height: Px.snap(18px);
-        text: root.item.title == "" ? root.item.url : root.item.title;
-        font-family: Theme.font-ui;
-        font-size: 13.5px;
-        color: Theme.text;
-        vertical-alignment: center;
-        overflow: elide;
+        y: 0px;
+        height: parent.height;
+        width: min(self.used, root.avail * 0.55);
+        pre: root.item.title-pre;
+        hit: root.item.title-hit;
+        post: root.item.title-post;
+        ink: Theme.text;
+        flash: root.flash;
     }
-    Text {
-        x: root.text-x;
-        y: Px.snap(23px);
-        width: parent.width - root.text-x - root.end-w;
-        height: Px.snap(15px);
-        text: root.item.url;
-        font-family: Theme.font-ui;
-        font-size: 11.5px;
-        color: root.item.selected ? Theme.text-soft : Theme.dim;
-        vertical-alignment: center;
-        overflow: elide;
+    HitText {
+        x: root.text-x + title-t.width + Px.snap(10px);
+        y: 0px;
+        height: parent.height;
+        width: max(0px, root.avail - title-t.width - Px.snap(10px));
+        pre: root.item.url-pre;
+        hit: root.item.url-hit;
+        post: root.item.url-post;
+        ink: root.item.selected ? Theme.text-soft : Theme.dim;
+        flash: root.flash;
+        size: 12px;
     }
     // An open tab: the row brings it to the front instead of loading its address again. Labelled: no tooltip.
     chip := Rectangle {
         x: parent.width - self.width - Px.snap(12px);
         y: (parent.height - self.height) / 2;
         width: chip-text.preferred-width + Px.snap(16px);
-        height: Px.snap(22px);
+        height: Px.snap(20px);
         visible: root.item.tab;
         border-radius: Px.snap(6px);
         background: Theme.accent.with-alpha(root.item.selected ? 0.28 : 0.16);
@@ -115,7 +177,7 @@ component OmniRow inherits Rectangle {
             font-family: Theme.font-ui;
             font-size: 11.5px;
             font-weight: 600;
-            color: Theme.accent-hi;
+            color: Theme.accent-ink;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -152,6 +214,8 @@ export component OmniBar inherits Rectangle {
     in property <length> dim-w;
     in property <length> dim-h;
     out property <bool> input-has-focus: input.has-focus;
+    out property <int> sel-anchor: input.anchor-position-byte-offset;
+    out property <int> sel-cursor: input.cursor-position-byte-offset;
     // The bar's box in the window, its first row's top and how far its entrance has come (1: fully shown), for the
     // e2e.
     out property <length> box-x: panel.absolute-position.x;
@@ -163,6 +227,20 @@ export component OmniBar inherits Rectangle {
     out property <length> head-h: OmniLook.head-h;
     // What it draws over the page behind it: 0 off, 1 dim (the default), 2 blur, 3 both (`backdrop_prefs.rs`).
     in property <int> backdrop: 1;
+    // Inline autofill (shared with the centered bar): the app offers `fill-text` for the text `fill-typed` (the rest
+    // of an address after it, selected from byte `fill-from` to `fill-to`) and counts `fill-gen` up. It only goes in
+    // while the field still holds exactly what was typed, so a key typed meanwhile is never overwritten.
+    in property <string> fill-typed;
+    in property <string> fill-text;
+    in property <int> fill-from;
+    in property <int> fill-to;
+    in property <int> fill-gen;
+    changed fill-gen => {
+        if (root.open && input.has-focus && root.fill-text != "" && input.text == root.fill-typed) {
+            root.text = root.fill-text;
+            input.set-selection-offsets(root.fill-from, root.fill-to);
+        }
+    }
     callback submit(string);
     callback escape();
     // A click outside the bar.
@@ -190,6 +268,15 @@ export component OmniBar inherits Rectangle {
     }
     // The list back at its top (new rows with none selected).
     public function to-top() { rows-view.content-y = 0px; }
+
+    // Pick 7.2B: the typed match's flash. A key sets it to 1 and a timer fades it in four steps (120 ms); no flash
+    // when Windows' animation effects are off.
+    property <float> flash: 0;
+    Timer {
+        interval: 30ms;
+        running: root.flash > 0;
+        triggered => { root.flash = max(0, root.flash - 0.25); }
+    }
 
     changed open => {
         if (!root.open && input.has-focus) {
@@ -225,7 +312,7 @@ export component OmniBar inherits Rectangle {
         y: root.dim-y;
         width: root.dim-w;
         height: root.dim-h;
-        background: #000000.with-alpha((root.backdrop == 1 || root.backdrop == 3 ? 0.32 : 0) * root.grow);
+        background: Theme.scrim-base.with-alpha((root.backdrop == 1 || root.backdrop == 3 ? 0.32 : 0) * root.grow);
     }
 
     property <length> full-w: min(OmniLook.max-w, root.width - 48px);
@@ -282,7 +369,7 @@ export component OmniBar inherits Rectangle {
         width: panel.width + layer.grow * 2;
         height: panel.height + layer.grow * 2;
         border-radius: 14px + layer.grow;
-        background: #000000.with-alpha(layer.alpha * root.grow);
+        background: Theme.scrim-base.with-alpha(layer.alpha * root.grow);
     }
     // A slight grow on the way in: from 96 % of its width and 10 px higher.
     panel := Rectangle {
@@ -294,10 +381,11 @@ export component OmniBar inherits Rectangle {
         border-radius: 14px;
         background: Theme.side-flat;
         border-width: Px.hair();
-        border-color: Theme.text.with-alpha(0.10);
+        // 7.8A: the field that has the keys gets the accent's ring.
+        border-color: input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.text.with-alpha(0.10);
         drop-shadow-offset-y: root.windowed ? 0px : 16px;
         drop-shadow-blur: root.windowed ? 0px : 44px;
-        drop-shadow-color: root.windowed ? transparent : #000000b0;
+        drop-shadow-color: root.windowed ? transparent : Theme.shadow-omni;
         clip: true;
         // Clicks on the bar stay on it.
         TouchArea {
@@ -359,6 +447,7 @@ export component OmniBar inherits Rectangle {
                 font-size: 16px;
                 color: Theme.text;
                 selection-background-color: Ink.selection;
+                selection-foreground-color: Theme.text;
                 vertical-alignment: center;
                 single-line: true;
                 accessible-role: text-input;
@@ -367,6 +456,7 @@ export component OmniBar inherits Rectangle {
                     // New text: the best matches at the list's top come into view, even when the row count stays
                     // the same (review of PR 20, 5).
                     rows-view.content-y = 0px;
+                    root.flash = Motion.reduce ? 0 : 1;
                     if (root.open) {
                         root.typed(self.text);
                     }
@@ -427,6 +517,7 @@ export component OmniBar inherits Rectangle {
                     y: parent.label-h;
                     width: parent.width - Px.snap(12px);
                     item: row;
+                    flash: root.flash;
                     live: root.open;
                     picked => { root.picked(i); }
                     came-selected => { root.show-row(i); }
@@ -447,8 +538,15 @@ export component OmniWindow inherits Window {
     in property <bool> open;
     in property <[SuggestRow]> rows;
     in property <length> room;
+    in property <string> fill-typed;
+    in property <string> fill-text;
+    in property <int> fill-from;
+    in property <int> fill-to;
+    in property <int> fill-gen;
     in-out property <string> text <=> bar.text;
     out property <bool> focused: bar.input-has-focus;
+    out property <int> sel-anchor: bar.sel-anchor;
+    out property <int> sel-cursor: bar.sel-cursor;
     out property <length> box-w: bar.box-w;
     out property <length> box-h: bar.box-h;
     out property <length> rows-y: bar.rows-y;
@@ -482,6 +580,11 @@ export component OmniWindow inherits Window {
         covered: true;
         rows: root.rows;
         room: root.room;
+        fill-typed: root.fill-typed;
+        fill-text: root.fill-text;
+        fill-from: root.fill-from;
+        fill-to: root.fill-to;
+        fill-gen: root.fill-gen;
         submit(t) => { root.submit(t); }
         escape => { root.escape(); }
         typed(t) => { root.typed(t); }

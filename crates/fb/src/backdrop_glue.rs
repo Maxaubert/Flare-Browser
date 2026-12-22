@@ -9,13 +9,14 @@
 //! covers the page area with the blurred pixels and draws the same pixels as its still, so the cover's going changes
 //! nothing on the screen.
 
+use crate::split_glue::StillSrc;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::backdrop_prefs::{self, Backdrop, BackdropPrefs};
 use crate::settings_writer;
 use crate::still_cover::{self, Picture, Ready};
-use crate::{AppWindow, Ctl, shell, with_ctl};
+use crate::{AppWindow, Ctl, shell, with_win};
 
 /// The longest the view waits for the blurred still before it hides anyway (the sharp still is then drawn until
 /// the blur comes). A 4K still blurs in well under this in a release build.
@@ -24,7 +25,7 @@ pub const BLUR_WAIT: Duration = Duration::from_millis(900);
 /// The backgrounds' settings and the blurred still.
 pub struct BackdropUi {
     pub prefs: BackdropPrefs,
-    settings_file: PathBuf,
+    pub(crate) settings_file: PathBuf,
     /// A failed save, said under the card in red.
     pub note: Option<String>,
     /// The blurred still: the still's count and its picture (None: it could not be made; the sharp one shows).
@@ -49,6 +50,16 @@ impl BackdropUi {
             decoding: None,
             made: 0,
         }
+    }
+
+    /// What the centered address bar draws now (the saved row).
+    pub fn search(&self) -> Backdrop {
+        self.prefs.search
+    }
+
+    /// What the quick message bar draws now.
+    pub fn quick(&self) -> Backdrop {
+        self.prefs.quick
     }
 
     /// No still: the blurred one goes too (a blur still running is dropped when it comes).
@@ -84,111 +95,115 @@ impl Ctl {
     pub(crate) fn set_backdrop(&mut self, quick: bool, which: i32) {
         if let Some(b) = Backdrop::from_index(which) {
             if quick {
-                self.backdrop.prefs.quick = b;
+                self.win.backdrop.prefs.quick = b;
             } else {
-                self.backdrop.prefs.search = b;
+                self.win.backdrop.prefs.search = b;
             }
-            self.backdrop.note = None;
-            let file = self.backdrop.settings_file.clone();
-            let prefs = self.backdrop.prefs;
+            self.win.backdrop.note = None;
+            let file = self.win.backdrop.settings_file.clone();
+            let prefs = self.win.backdrop.prefs;
             settings_writer::later(
                 "the backgrounds' settings",
                 move || backdrop_prefs::save(&file, &prefs),
                 |c, e| {
-                    c.backdrop.note = Some(format!("Not saved: {e}"));
+                    c.win.backdrop.note = Some(format!("Not saved: {e}"));
                     c.sync();
                 },
             );
         }
         // Only Blur and Both need the page's still under the quick bar (it is a window of its own over the page).
         self.shell
-            .set_quick_still(self.backdrop.prefs.quick.blurs());
+            .set_quick_still(self.win.backdrop.quick().blurs());
         self.sync();
     }
 
     /// Shows the Backgrounds card and gives the search bar its background.
     pub(crate) fn show_backdrop(&mut self, app: &AppWindow, settings_open: bool) {
         if !settings_open {
-            self.backdrop.note = None;
+            self.win.backdrop.note = None;
         }
         self.shell
-            .set_quick_still(self.backdrop.prefs.quick.blurs());
-        app.set_search_backdrop(self.backdrop.prefs.search.index());
-        app.set_quick_backdrop(self.backdrop.prefs.quick.index());
-        app.set_backdrop_note(self.backdrop.note.clone().unwrap_or_default().into());
+            .set_quick_still(self.win.backdrop.quick().blurs());
+        app.set_search_backdrop(self.win.backdrop.search().index());
+        app.set_quick_backdrop(self.win.backdrop.quick().index());
+        app.set_backdrop_note(self.win.backdrop.note.clone().unwrap_or_default().into());
     }
 
     /// The still shown now should be blurred: a bar set to Blur or Both is open (or fading): the centered address bar
-    /// by the search row, the quick message bar by its own.
+    /// by the search row, the quick message bar by its own. The link popup always blurs the page behind it.
     pub(crate) fn still_wants_blur(&self) -> bool {
-        (self.shell.omni() != shell::Omni::Closed && self.backdrop.prefs.search.blurs())
-            || (self.shell.quick() != shell::Omni::Closed && self.backdrop.prefs.quick.blurs())
+        (self.shell.omni() != shell::Omni::Closed && self.win.backdrop.search().blurs())
+            || (self.shell.quick() != shell::Omni::Closed && self.win.backdrop.quick().blurs())
+            || self.shell.glance().is_some()
     }
 
     /// Starts the blur of the still `generation` unless it is made or running.
-    pub(crate) fn start_blur(&mut self, generation: u64, png: &[u8]) {
-        if self.backdrop.blurred(generation).is_some() || self.backdrop.waiting(generation) {
+    pub(crate) fn start_blur(&mut self, generation: u64, src: StillSrc) {
+        let win = self.win_id;
+        if self.win.backdrop.blurred(generation).is_some() || self.win.backdrop.waiting(generation)
+        {
             return;
         }
-        let started = crate::still_blur::spawn(generation, png.to_vec(), |g, img| {
+        let started = crate::still_blur::spawn(generation, src, move |g, img| {
             // Still on the blur's thread: the cover's pixels are made here too.
             let ready = img.and_then(Ready::of);
             // Back on the UI thread; a still that went since is dropped there.
             let posted = slint::invoke_from_event_loop(move || {
-                with_ctl(move |c| c.still_blurred(g, ready));
+                with_win(win, move |c| c.still_blurred(g, ready));
             });
             if let Err(e) = posted {
                 log::warn!("the still's blur: {e}");
             }
         });
         if started {
-            self.backdrop.pending = Some(generation);
+            self.win.backdrop.pending = Some(generation);
         } else {
-            self.backdrop.blurred = Some((generation, None));
+            self.win.backdrop.blurred = Some((generation, None));
         }
     }
 
     /// The blur of the still `generation` came (None: it could not be made).
     fn still_blurred(&mut self, generation: u64, ready: Option<Ready>) {
-        if !self.backdrop.waiting(generation) {
+        if !self.win.backdrop.waiting(generation) {
             return;
         }
-        self.backdrop.pending = None;
+        self.win.backdrop.pending = None;
         let picture = ready.map(Picture::from);
         if picture.is_some() {
-            self.backdrop.made += 1;
+            self.win.backdrop.made += 1;
         }
-        self.backdrop.blurred = Some((generation, picture));
+        self.win.backdrop.blurred = Some((generation, picture));
         self.sync();
     }
 
     /// Starts the decode of the sharp still `generation` on a thread of its own, unless one runs.
-    pub(crate) fn start_decode(&mut self, generation: u64, png: &[u8]) {
-        if self.backdrop.decoding(generation) {
+    pub(crate) fn start_decode(&mut self, generation: u64, src: StillSrc) {
+        let win = self.win_id;
+        if self.win.backdrop.decoding(generation) {
             return;
         }
-        let started = still_cover::spawn_decode(generation, png.to_vec(), |g, ready| {
+        let started = still_cover::spawn_decode(generation, src, move |g, ready| {
             let posted = slint::invoke_from_event_loop(move || {
-                with_ctl(move |c| c.still_decoded(g, ready));
+                with_win(win, move |c| c.still_decoded(g, ready));
             });
             if let Err(e) = posted {
                 log::warn!("the still: {e}");
             }
         });
         if started {
-            self.backdrop.decoding = Some(generation);
+            self.win.backdrop.decoding = Some(generation);
         } else {
-            self.still = (generation, None);
+            self.win.still = (generation, None);
         }
     }
 
     /// The sharp still `generation` came (None: it could not be decoded; it is not tried again).
     fn still_decoded(&mut self, generation: u64, ready: Option<Ready>) {
-        if !self.backdrop.decoding(generation) {
+        if !self.win.backdrop.decoding(generation) {
             return;
         }
-        self.backdrop.decoding = None;
-        self.still = (generation, ready.map(Picture::from));
+        self.win.backdrop.decoding = None;
+        self.win.still = (generation, ready.map(Picture::from));
         self.sync();
     }
 }

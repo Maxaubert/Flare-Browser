@@ -1,0 +1,456 @@
+<section class="frag" id="frag-downloads" data-title="Downloads">
+<style>
+#frag-downloads .fd-sc{position:relative;width:280px;height:160px;border-radius:8px;background:#131313;overflow:hidden;font-size:12px;line-height:1.35;color:var(--text);user-select:none}
+#frag-downloads .fd-sc.t{height:190px}
+#frag-downloads .fd-sc.w{width:300px;height:190px}
+#frag-downloads .fd-i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none;overflow:visible}
+#frag-downloads .fd-i.sm{width:12px;height:12px;vertical-align:-2px}
+#frag-downloads .fd-tb{position:absolute;left:0;right:0;top:0;height:32px;display:flex;align-items:center;gap:4px;padding:0 4px 0 6px;background:#1f1f1e;border-bottom:1px solid var(--line);z-index:3}
+#frag-downloads .fd-nv{display:flex;gap:2px;color:var(--dim)}
+#frag-downloads .fd-ad{flex:1;min-width:0;height:22px;border-radius:5px;background:rgba(255,255,255,.05);display:flex;align-items:center;padding:0 7px;color:#c2bfb5;font-size:11px;white-space:nowrap;overflow:hidden}
+#frag-downloads .fd-b{position:relative;width:26px;height:26px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;color:var(--dim);cursor:pointer;flex:none;transition:background-color .15s,color .15s,width .15s cubic-bezier(0,0,0,1)}
+#frag-downloads .fd-b:hover{background:rgba(255,255,255,.06);color:var(--text)}
+#frag-downloads .fd-b:active{background:rgba(255,255,255,.11)}
+#frag-downloads .fd-b.on{color:var(--accent)}
+#frag-downloads .fd-pg{position:absolute;left:0;right:0;top:32px;bottom:0;background:#1b1b1a;padding:12px 14px}
+#frag-downloads .fd-pg i{display:block;height:6px;border-radius:3px;background:rgba(255,255,255,.1);margin-bottom:8px}
+#frag-downloads .fd-get{display:inline-flex;gap:5px;align-items:center;border:0;background:var(--accent);color:#1a1205;font:600 12px Segoe UI;border-radius:5px;padding:5px 10px;cursor:pointer;margin-top:4px}
+#frag-downloads .fd-hint{position:absolute;right:8px;bottom:6px;font-size:10.5px;color:#716f6a;pointer-events:none}
+#frag-downloads .fd-hint.l{right:auto;left:10px}
+#frag-downloads .fd-ok circle{fill:#3ecf8e}
+#frag-downloads .fd-ok path,#frag-downloads .fd-bad path{fill:none;stroke:#0c2a1c;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+#frag-downloads .fd-bad circle{fill:#ff5c5c}
+#frag-downloads .fd-bad path{stroke:#2a0c0c}
+#frag-downloads .fd-fi{display:flex;align-items:flex-end;justify-content:center;width:20px;height:24px;border-radius:3px;border:1.3px solid var(--c);background:linear-gradient(#262624 55%,var(--c) 55%);font:700 6.5px/1 Segoe UI;color:#fff;text-transform:uppercase;padding-bottom:3px;box-sizing:border-box}
+#frag-downloads .fd-th{display:block;width:22px;height:22px;border-radius:4px;background:radial-gradient(circle at 70% 30%,#ffe9b0 0 3px,transparent 4px),linear-gradient(160deg,transparent 55%,#2d4a3a 56%),linear-gradient(#ff9a5a,#6a4cff)}
+#frag-downloads .fd-row{position:relative;display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:6px;overflow:hidden;isolation:isolate}
+#frag-downloads .fd-row:hover{background:rgba(255,255,255,.05)}
+#frag-downloads .fd-ri{position:relative;flex:none;width:24px;height:28px;display:flex;align-items:center;justify-content:center}
+#frag-downloads .fd-ri>.fd-ok,#frag-downloads .fd-ri>.fd-bad{position:absolute;right:-4px;bottom:-1px;opacity:0;transition:opacity .15s}
+#frag-downloads .fd-row[data-st=done] .fd-ri>.fd-ok{opacity:1}
+#frag-downloads .fd-row.bang .fd-ri>.fd-bad{opacity:1}
+#frag-downloads .fd-rb{flex:1;min-width:0}
+#frag-downloads .fd-rn{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+#frag-downloads .fd-rm{display:block;font-size:10.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#frag-downloads .fd-tr{display:block;height:3px;border-radius:2px;background:rgba(255,255,255,.11);margin-top:3px;overflow:hidden}
+#frag-downloads .fd-tr i{display:block;height:100%;width:0;background:var(--accent);transition:width .1s linear}
+#frag-downloads .fd-row[data-st=done] .fd-tr{visibility:hidden}
+#frag-downloads .fd-row[data-st=fail] .fd-tr i{background:#ff5c5c}
+#frag-downloads .fd-row[data-st=fail] .fd-rm{color:#ff7a7a}
+#frag-downloads .fd-pop{position:absolute;top:36px;right:4px;width:210px;background:#262625;border-radius:8px;box-shadow:0 8px 22px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);z-index:4;overflow:hidden}
+#frag-downloads .fd-ph{padding:6px 10px 2px;font-weight:600;font-size:12px;display:flex;gap:6px;align-items:center}
+#frag-downloads .fd-pf{display:flex;justify-content:space-between;padding:5px 10px 6px;color:var(--dim);font-size:10.5px;border-top:1px solid var(--line)}
+#frag-downloads .fd-pf kbd{font:9.5px Consolas,monospace;padding:0 3px;border:1px solid var(--line);border-radius:3px}
+#frag-downloads .fd-pop.cl{pointer-events:none}
+#frag-downloads .fd-pa{transition:opacity .15s cubic-bezier(0,0,0,1),transform .15s cubic-bezier(0,0,0,1)}
+#frag-downloads .fd-pa.cl{opacity:0;transform:translateY(-8px)}
+#frag-downloads .fd-pb{height:126px;transition:width .15s cubic-bezier(0,0,0,1),height .15s cubic-bezier(0,0,0,1),border-radius .15s,top .15s,right .15s}
+#frag-downloads .fd-pb>*{width:210px;box-sizing:border-box;transition:opacity .1s .06s}
+#frag-downloads .fd-pb.cl{width:26px;height:26px;border-radius:4px;top:3px;right:4px;opacity:0;transition:width .15s,height .15s,border-radius .15s,top .15s,right .15s,opacity .05s .1s}
+#frag-downloads .fd-pb.cl>*{opacity:0;transition:none}
+#frag-downloads .fd-pc2{transition:transform .38s cubic-bezier(.3,1.45,.45,1),opacity .12s}
+#frag-downloads .fd-pc2.cl{opacity:0;transform:translateY(-18px)}
+#frag-downloads .fd-pe .fd-row{transition:opacity .12s,transform .15s cubic-bezier(0,0,0,1)}
+#frag-downloads .fd-pe.cl{opacity:0;transition:opacity .1s}
+#frag-downloads .fd-pe.cl .fd-row{opacity:0;transform:translateY(-6px)}
+#frag-downloads .fd-fly{position:absolute;left:0;top:0;z-index:9;pointer-events:none}
+#frag-downloads .fd-bump{animation:fdbump .32s}
+@keyframes fdbump{40%{transform:scale(1.25)}70%{transform:scale(.95)}}
+#frag-downloads .fd-cnt{position:absolute;top:0;right:-1px;min-width:13px;height:13px;padding:0 3px;border-radius:7px;background:var(--accent);color:#1a1205;font:700 9px/13px Segoe UI;text-align:center;box-sizing:border-box}
+#frag-downloads .fd-chip{height:26px;width:26px;border-radius:13px;display:flex;align-items:center;gap:5px;padding:0 5px;color:var(--dim);overflow:hidden;white-space:nowrap;flex:none;box-sizing:border-box;transition:width .15s cubic-bezier(0,0,0,1),background-color .15s}
+#frag-downloads .fd-chip.w{width:150px;background:rgba(255,255,255,.1);color:var(--text)}
+#frag-downloads .fd-cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11px;opacity:0;transition:opacity .1s}
+#frag-downloads .fd-chip.w .fd-cn{opacity:1;transition-delay:.06s}
+#frag-downloads .fd-cp{font-size:10.5px;color:var(--accent);display:flex;font-variant-numeric:tabular-nums}
+#frag-downloads .fd-rip{position:absolute;left:50%;top:50%;width:0;height:0;border-radius:50%;background:var(--accent);opacity:.35;transform:translate(-50%,-50%);pointer-events:none}
+#frag-downloads .fd-rip.go{animation:fdrip .15s ease-out forwards}
+@keyframes fdrip{to{width:52px;height:52px;opacity:0}}
+#frag-downloads .fd-ndg svg{animation:fdndg .15s ease-out 2}
+@keyframes fdndg{50%{transform:translateY(3px)}}
+#frag-downloads .fd-ring{position:absolute;left:0;top:0;width:26px;height:26px;pointer-events:none;transition:opacity .15s}
+#frag-downloads .fd-ring circle,#frag-downloads .fd-rr circle{fill:none;stroke-width:2}
+#frag-downloads .fd-ring .t,#frag-downloads .fd-rr .t{stroke:rgba(255,255,255,.09)}
+#frag-downloads .fd-ring .a,#frag-downloads .fd-rr .a{stroke:var(--accent);stroke-linecap:round;transition:stroke-dasharray .1s linear}
+#frag-downloads .fd-tip{position:absolute;right:4px;top:36px;background:#2b2b29;color:#eee;font-size:10.5px;padding:3px 7px;border-radius:4px;opacity:0;transition:opacity .15s;pointer-events:none;z-index:5}
+#frag-downloads .fd-tip.on{opacity:1}
+#frag-downloads .fd-tray{position:relative;width:16px;height:16px;display:block}
+#frag-downloads .fd-tray .fl{position:absolute;left:0;right:0;bottom:0;height:0;overflow:hidden;color:var(--accent)}
+#frag-downloads .fd-tray .fl svg{position:absolute;bottom:0;left:0}
+#frag-downloads .fd-okb{position:absolute;right:0;bottom:1px;display:flex;transition:opacity .15s}
+#frag-downloads .fd-okb.off{opacity:0}
+#frag-downloads .fd-hair{position:absolute;left:0;bottom:-1px;height:2px;width:0;background:linear-gradient(90deg,transparent,var(--accent) 70%,#ffd9b3);transition:width .1s linear,opacity .15s}
+#frag-downloads .fd-dot{position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+#frag-downloads .fd-dot::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--accent);opacity:0}
+#frag-downloads .fd-dot.ping::after{animation:fdping 1s cubic-bezier(0,0,.2,1) 3}
+@keyframes fdping{0%{transform:scale(1);opacity:.8}100%{transform:scale(3);opacity:0}}
+#frag-downloads .fd-rd .fd-pc,#frag-downloads .fd-rd .fd-bg,#frag-downloads .fd-rd .fd-rr{display:none}
+#frag-downloads .v1 .fd-tr,#frag-downloads .v2 .fd-tr{display:none}
+#frag-downloads .v1 .fd-bg{display:block;position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(254,143,52,.15);z-index:-1;transition:width .1s linear}
+#frag-downloads .v1 .fd-row[data-st=fail] .fd-bg{background:rgba(255,92,92,.15)}
+#frag-downloads .v2 .fd-rr{display:block;position:absolute;left:-6px;top:-4px;width:36px;height:36px;pointer-events:none}
+#frag-downloads .v2 .fd-row[data-st=fail] .fd-rr .a{stroke:#ff5c5c}
+#frag-downloads .v3 .fd-pc{display:block;font-weight:600;font-size:15px;color:var(--accent);font-variant-numeric:tabular-nums;min-width:38px;text-align:right}
+#frag-downloads .v3 .fd-tr{position:absolute;left:8px;right:8px;bottom:1px;height:2px;margin:0}
+#frag-downloads .fd-card{position:absolute;left:12px;right:12px;top:46px;background:#262625;border-radius:8px;box-shadow:0 0 0 1px rgba(255,255,255,.07)}
+#frag-downloads .fd-draw{position:absolute;left:-2px;top:0;width:28px;height:28px;opacity:0}
+#frag-downloads .fd-draw circle,#frag-downloads .fd-draw path{fill:none;stroke:#3ecf8e;stroke-width:5;stroke-linecap:round;stroke-dasharray:1 2;stroke-dashoffset:1.05}
+#frag-downloads .fd-draw.play{opacity:1}
+#frag-downloads .fd-draw.play circle{animation:fddraw .3s cubic-bezier(.65,0,.35,1) forwards}
+#frag-downloads .fd-draw.play path{animation:fddraw .2s .25s cubic-bezier(.3,.6,.2,1) forwards}
+@keyframes fddraw{to{stroke-dashoffset:0}}
+#frag-downloads .fd-dA .fd-row[data-st=done] .fd-ri>*:not(.fd-draw){opacity:0}
+#frag-downloads .fd-band{position:absolute;top:-10%;bottom:-10%;left:0;width:42%;pointer-events:none;background:linear-gradient(90deg,#fff0,#ffffff50,#fff0);transform:translateX(-140%) skewX(-20deg)}
+#frag-downloads .fd-band.go{animation:fdbnd .45s ease-out}
+@keyframes fdbnd{to{transform:translateX(360%) skewX(-20deg)}}
+#frag-downloads .fd-land{animation:fdland .42s cubic-bezier(.34,1.56,.64,1)}
+@keyframes fdland{0%{transform:translateY(-22px);opacity:0}60%{transform:translateY(2px);opacity:1}100%{transform:none}}
+#frag-downloads .fd-pulse{animation:fdpls .45s ease-out}
+@keyframes fdpls{30%{background:rgba(62,207,142,.22)}}
+#frag-downloads .fd-shake{animation:fdshk .4s cubic-bezier(.36,.07,.19,.97)}
+@keyframes fdshk{20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+#frag-downloads .fd-row.edge::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:3px;border-radius:2px;background:#ff5c5c}
+#frag-downloads .fd-acts{position:absolute;left:12px;right:12px;top:66px;display:flex;gap:6px;flex-wrap:wrap}
+#frag-downloads .fd-btn,#frag-downloads .fd-run{border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--text);border-radius:5px;padding:3px 9px;cursor:pointer;font:12px Segoe UI}
+#frag-downloads .fd-btn:hover,#frag-downloads .fd-run:hover{background:rgba(255,255,255,.1)}
+#frag-downloads .fd-btn.pri{background:var(--accent);border-color:transparent;color:#1a1205;font-weight:600}
+#frag-downloads .fd-run{position:absolute;left:12px;bottom:10px}
+#frag-downloads .fd-note{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);background:#2b2b29;color:#eee;font-size:11px;padding:3px 9px;border-radius:5px;white-space:nowrap;z-index:20;opacity:0;transition:opacity .15s;pointer-events:none}
+#frag-downloads .fd-note.on{opacity:1}
+#frag-downloads .fd-slim{position:absolute;top:36px;right:4px;height:28px;width:200px;display:flex;align-items:center;gap:7px;padding:0 10px;border-radius:14px;background:#262625;box-shadow:0 6px 16px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.08);z-index:4;font-size:11.5px;box-sizing:border-box;transition:opacity .15s cubic-bezier(0,0,0,1),transform .15s cubic-bezier(0,0,0,1)}
+#frag-downloads .fd-slim.cl{opacity:0;transform:translateY(-6px);pointer-events:none}
+#frag-downloads .fd-slim .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#frag-downloads .fd-slim .pc{color:var(--accent);font-variant-numeric:tabular-nums;display:flex}
+#frag-downloads .fd-pgv{background:#1b1b1a;padding:10px 12px;box-sizing:border-box;display:flex;flex-direction:column}
+#frag-downloads .fd-ph2{display:flex;align-items:center;font-weight:600;font-size:14px}
+#frag-downloads .fd-se{margin-left:auto;display:flex;gap:4px;align-items:center;font:400 11px Segoe UI;color:var(--dim);border:1px solid var(--line);border-radius:5px;padding:2px 8px;width:100px}
+#frag-downloads .fd-chips{display:flex;gap:5px;margin:7px 0 2px}
+#frag-downloads .fd-chp{border:1px solid var(--line);background:none;border-radius:12px;padding:1px 9px;font:11px Segoe UI;cursor:pointer;color:#c2bfb5;transition:background-color .15s,color .15s}
+#frag-downloads .fd-chp[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#1a1205}
+#frag-downloads .fd-lst{flex:1;overflow:auto;min-height:0}
+#frag-downloads .fd-lst .fd-row{padding:3px 6px}
+#frag-downloads .fd-gh{font-size:10.5px;color:var(--dim);margin:5px 0 0 4px;font-weight:600}
+#frag-downloads .fd-tbl{width:100%;border-collapse:collapse;font-size:11px}
+#frag-downloads .fd-tbl th{text-align:left;color:var(--dim);font-weight:600;padding:4px 5px;border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
+#frag-downloads .fd-tbl td{padding:3px 5px;border-bottom:1px solid var(--line);white-space:nowrap;max-width:120px;overflow:hidden;text-overflow:ellipsis}
+#frag-downloads .fd-tbl tr:hover td{background:rgba(255,255,255,.05)}
+#frag-downloads .fd-tbl .fd-fi{display:inline-flex;width:12px;height:14px;font-size:0;vertical-align:-3px;margin-right:4px;padding:0}
+#frag-downloads .fd-gal{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding-top:8px}
+#frag-downloads .fd-gal div{border-radius:6px;background:rgba(255,255,255,.04);border:1px solid var(--line);padding:6px 4px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:9.5px;cursor:pointer;min-width:0;transition:border-color .15s,background-color .15s}
+#frag-downloads .fd-gal div:hover{border-color:var(--accent);background:rgba(255,255,255,.07)}
+#frag-downloads .fd-gal span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#frag-downloads .fd-gal .fd-th{width:100%;height:34px}
+#frag-downloads .fd-gal .fd-fi{height:34px;width:28px}
+@media (prefers-reduced-motion:reduce){#frag-downloads *,#frag-downloads *::before,#frag-downloads *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important}}
+</style>
+<h2>Downloads</h2>
+<p class="lede">Every moment of a download. Each demo is live: click Download, the arrow button or the scene.</p>
+
+
+
+
+
+
+
+
+<div class="dec" data-decision="downloads.5" data-title="How one row in the card shows progress">
+<p class="why">The row is what you read most. Three new ideas next to today's bar.</p>
+<div class="opts">
+<div class="opt" data-option="8.4F"><div class="demo" data-b="8.4F"></div>
+<div class="meta"><b>8.4F</b> Thin bar under the name (today) <span class="badge">REAL</span> <i>feels like Chrome's bubble, warmer</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="8.N1"><div class="demo" data-b="8.N1"></div>
+<div class="meta"><b>8.N1</b> New: the row fills up behind the text <span class="badge">REAL</span> <i>feels like a battery bar</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="8.N2"><div class="demo" data-b="8.N2"></div>
+<div class="meta"><b>8.N2</b> New: a ring round the file icon <span class="badge">REAL</span> <i>feels like an app installing on an iPhone</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="8.N3"><div class="demo" data-b="8.N3"></div>
+<div class="meta"><b>8.N3</b> New: big percent on the right <span class="badge">REAL</span> <i>feels like a clear readout</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+
+
+
+
+
+<div class="dec" data-decision="downloads.8" data-title="How a failed download looks">
+<p class="why">Say what went wrong in plain words and make the next step obvious.</p>
+<div class="opts">
+<div class="opt" data-option="8.6A"><div class="demo" data-b="8.6A"></div>
+<div class="meta"><b>8.6A</b> A red edge, the part is kept <span class="badge">REAL</span> <i>feels like a paused tape that resumes</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="8.6B"><div class="demo" data-b="8.6B"></div>
+<div class="meta"><b>8.6B</b> Shakes once, then offers the page <span class="badge">REAL</span> <span class="badge">NEEDS OK &gt;150 ms</span> <i>feels like a wrong password</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="8.N4"><div class="demo" data-b="8.N4"></div>
+<div class="meta"><b>8.N4</b> New: a red circle "!" on the icon <span class="badge">REAL</span> <i>feels like the circle check's twin</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+
+
+
+<div class="dec" data-decision="downloads.10" data-title="The Downloads page (Ctrl+J)">
+<p class="why">The full list as a tab. Try the chips, the headers, the cards.</p>
+<div class="opts">
+<div class="opt" data-option="8.7A"><div class="demo" data-b="8.7A"></div>
+<div class="meta"><b>8.7A</b> A list with filter chips and days <span class="badge">REAL</span> <i>feels like Gmail meets Windows Settings</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="8.7B"><div class="demo" data-b="8.7B"></div>
+<div class="meta"><b>8.7B</b> A dense table you can sort <span class="badge">REAL</span> <i>feels like File Explorer details</i> <button class="pick" type="button">Pick</button></div></div>
+<div class="opt" data-option="8.7C"><div class="demo" data-b="8.7C"></div>
+<div class="meta"><b>8.7C</b> A gallery of cards <span class="badge">REAL</span> <i>feels like a shelf of things you got</i> <button class="pick" type="button">Pick</button></div></div>
+</div>
+</div>
+
+<div class="inc"><h3>Included, untick what you do not want</h3>
+<label><input type="checkbox" checked data-include="downloads.u"> The button hides when nothing downloads, comes back for the next one <small>(from 8.1E)</small></label>
+<label><input type="checkbox" checked data-include="downloads.a"> Size unknown: a sweeping bar, then real progress <small>(from 8.3E)</small></label>
+<label><input type="checkbox" checked data-include="downloads.b"> Drag a finished file out to the desktop or a folder <small>(from 8.8A)</small></label>
+<label><input type="checkbox" checked data-include="downloads.c"> Drop a file on the terminal: its path is typed <small>(from 8.8B)</small></label>
+<label><input type="checkbox" checked data-include="downloads.d"> Peek at a picture or PDF before opening (Space) <small>(from 8.12B)</small></label>
+<label><input type="checkbox" checked data-include="downloads.e"> Many files at once: ask, then one grouped row <small>(from 8.10B)</small></label>
+<label><input type="checkbox" checked data-include="downloads.f"> Pause and resume, paused track shows stripes <small>(from 8.11A)</small></label>
+<label><input type="checkbox" checked data-include="downloads.g"> After a restart, downloads go on where they stopped <small>(from 8.11C)</small></label>
+<label><input type="checkbox" checked data-include="downloads.h"> Swipe a toast sideways to dismiss it <small>(from 8.13A)</small></label>
+<label><input type="checkbox" checked data-include="downloads.i"> Unsafe file blocked, hold 1 s to keep it anyway <small>(from 8.6C)</small></label>
+<label><input type="checkbox" checked data-include="downloads.j"> Disk too full: warn before the first byte, offer another drive <small>(from 8.6D)</small></label>
+<label><input type="checkbox" checked data-include="downloads.l"> Same name: Keep both or Replace (old file to Recycle Bin) <small>(from 8.10C)</small></label>
+<label><input type="checkbox" checked data-include="downloads.n"> Ask where to save, inline under the button <small>(from 8.9A)</small></label>
+<label><input type="checkbox" checked data-include="downloads.o"> A rule per file type: Save, Ask or Open <small>(from 8.9B)</small></label>
+<label><input type="checkbox" checked data-include="downloads.r"> Many finished items fold into a stack in the card <small>(from 8.4H)</small></label>
+<label><input type="checkbox" checked data-include="downloads.s"> Downloads page: tick rows for bulk actions, hold to clear all, 5 s Undo <small>(from 8.7A)</small></label>
+</div>
+
+<script>(()=>{try {
+var R=document.getElementById('frag-downloads');if(!R) return;
+var RM=window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches;
+function q(s,r){return (r||R).querySelector(s)}
+function qa(s,r){return [].slice.call((r||R).querySelectorAll(s))}
+function E(h){var t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstElementChild}
+var P={dl:'M12 4v11M7 10l5 5 5-5M5 19h14',back:'M15 6l-6 6 6 6',fwd:'M9 6l6 6-6 6',tray:'M4 14v5h16v-5M12 4v10M8 10l4 4 4-4',
+wifi:'M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01M3 3l18 18',se:'M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14zM16 16l4 4'};
+function I(p,c){return '<svg class="fd-i '+(c||'')+'" viewBox="0 0 24 24"><path d="'+p+'"/></svg>'}
+function OK(s){return '<svg class="fd-ok" width="'+s+'" height="'+s+'" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="M7.2 12.4l3.2 3.2 6.4-6.8"/></svg>'}
+function BAD(s){return '<svg class="fd-bad" width="'+s+'" height="'+s+'" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="M12 6.5v6.5M12 17.2v.3"/></svg>'}
+var COL={pdf:'#e5534b',zip:'#d4a72c',jpg:'#3ecf8e',png:'#3ecf8e',msi:'#6aa8ff',exe:'#6aa8ff',mp4:'#b48cff',iso:'#8d9aa6',csv:'#2fb36d'};
+var F=[['Quarterly-report-Q4','pdf',2.4],['holiday-photos','zip',412],['IMG_2041','jpg',3.1],['node-v24-x64','msi',31],['screen-recording','mp4',220],['ubuntu-26.04-amd64','iso',5900]];
+function FI(e){return e==='jpg'||e==='png'?'<span class="fd-th"></span>':'<span class="fd-fi" style="--c:'+COL[e]+'">'+e+'</span>'}
+function mb(x){return x>=1000?(x/1000).toFixed(1)+' GB':(x<10?x.toFixed(1):Math.round(x))+' MB'}
+function nm(f){return f[0]+'.'+f[1]}
+function row(f,o){
+o=o||{};var st=o.st||'run',w=st==='done'?100:st==='fail'?40:0;
+var m=o.meta||(st==='done'?mb(f[2])+' · Done':st==='fail'?'Failed: server said 403':'');
+return '<div class="fd-row" data-st="'+st+'"><span class="fd-ri">'+FI(f[1])+OK(12)+BAD(12)+'</span><span class="fd-rb"><span class="fd-rn">'+nm(f)+'</span><span class="fd-rm">'+m+'</span><span class="fd-tr"><i style="width:'+w+'%"></i></span></span></div>';
+}
+function paint(r,f,p,st,why){
+r.setAttribute('data-st',st);var b=q('.fd-tr i',r);if(b) b.style.width=(p*100).toFixed(1)+'%';
+var m=q('.fd-rm',r);if(m) m.textContent=st==='run'?mb(f[2]*p)+' of '+mb(f[2])+' · '+Math.max(1,Math.round((1-p)*4))+' s left':st==='done'?mb(f[2])+' · Done':'Failed: '+(why||'network dropped');
+}
+function sim(o){
+var p=o.from||0,st='run',t=setInterval(()=>{
+p=Math.min(1,p+.1/(o.secs||3)*(.6+Math.random()*.8));
+if(o.failAt&&p>=o.failAt){p=o.failAt;st='fail'} else if(p>=1) st='done';
+o.on(p,st);if(st!=='run') clearInterval(t);
+},100);
+o.on(p,st);return ()=>{clearInterval(t)};
+}
+function one(){var stop=null;return (o)=>{if(stop) stop();stop=sim(o)}}
+function replay(e,c){e.classList.remove(c);void e.offsetWidth;e.classList.add(c)}
+function pickF(){return F[Math.floor(Math.random()*4)]}
+function note(s,m){var n=q('.fd-note',s);if(!n){n=E('<span class="fd-note"></span>');s.appendChild(n)} n.textContent=m;n.classList.add('on');clearTimeout(n._t);n._t=setTimeout(()=>{n.classList.remove('on')},1600)}
+function hint(k,m,l){var h=E('<span class="fd-hint'+(l?' l':'')+'"></span>');h.textContent=m;k.s.appendChild(h)}
+function scene(d,o){
+o=o||{};
+d.innerHTML='<div class="fd-sc '+(o.c||'')+'"><div class="fd-tb"><span class="fd-nv">'+I(P.back)+I(P.fwd)+'</span><span class="fd-ad">files.example.org/releases</span><i class="fd-b fd-db">'+I(P.dl)+'</i></div><div class="fd-pg"><i style="width:70%"></i><i style="width:55%"></i>'+(o.btn===false?'':'<button type="button" class="fd-get">'+I(P.dl)+' Download</button>')+'</div></div>';
+var s=q('.fd-sc',d);return {s:s,db:q('.fd-db',s),get:q('.fd-get',s),pg:q('.fd-pg',s),tb:q('.fd-tb',s)};
+}
+var B={};
+B['8.2A']=(d)=>{
+var k=scene(d),n=0,c=E('<b class="fd-cnt" hidden></b>');k.db.appendChild(c);hint(k,'click Download');
+k.get.onclick=()=>{
+var S=k.s.getBoundingClientRect(),a=k.get.getBoundingClientRect(),b=k.db.getBoundingClientRect(),fl=E('<div class="fd-fly">'+FI(pickF()[1])+'</div>');k.s.appendChild(fl);
+var x0=a.left-S.left+18,y0=a.top-S.top,x1=b.left-S.left+3,y1=b.top-S.top+1,cx=x0+(x1-x0)*.35,cy=Math.min(y0,y1)-40,dur=RM?1:560,t0=performance.now();
+requestAnimationFrame(function fr(now){
+var t=Math.min(1,(now-t0)/dur),u=t*t*(3-2*t),m=1-u;
+fl.style.transform='translate('+(m*m*x0+2*m*u*cx+u*u*x1)+'px,'+(m*m*y0+2*m*u*cy+u*u*y1)+'px) scale('+(1-.5*t)+')';
+if(t<1) return requestAnimationFrame(fr);
+fl.remove();replay(k.db,'fd-bump');n++;c.textContent=n;c.hidden=false;k.db.classList.add('on');
+});
+};
+k.db.onclick=()=>{n=0;c.hidden=true;k.db.classList.remove('on')};
+};
+B['8.2B']=(d)=>{
+var k=scene(d),run=one(),to=0,ch=E('<span class="fd-chip">'+I(P.dl)+'<span class="fd-cn"></span><span class="fd-cp"></span></span>');
+k.db.replaceWith(ch);hint(k,'click Download');
+k.get.onclick=()=>{
+var f=pickF();clearTimeout(to);q('.fd-cn',ch).textContent=nm(f);ch.classList.add('w');
+run({secs:3,on:(p,st)=>{q('.fd-cp',ch).innerHTML=st==='run'?Math.round(p*100)+'%':OK(13);if(st!=='run') to=setTimeout(()=>{ch.classList.remove('w')},1500)}});
+};
+};
+B['8.2E']=(d)=>{
+var k=scene(d),run=one();hint(k,'click Download');
+k.get.onclick=()=>{
+var r=E('<span class="fd-rip"></span>');k.db.appendChild(r);replay(r,'go');setTimeout(()=>{r.remove()},400);
+replay(k.db,'fd-ndg');k.db.classList.add('on');run({secs:3,on:(p,st)=>{if(st!=='run') k.db.classList.remove('on')}});
+};
+};
+B['8.3A']=(d)=>{
+var k=scene(d),run=one(),g=E('<svg class="fd-ring" viewBox="0 0 26 26"><circle class="t" cx="13" cy="13" r="11.5"/><circle class="a" cx="13" cy="13" r="11.5" pathLength="100" transform="rotate(-90 13 13)" stroke-dasharray="0 100"/></svg>'),tip=E('<span class="fd-tip">No downloads</span>');
+k.db.appendChild(g);k.s.appendChild(tip);hint(k,'click Download, hover the button');var a=q('.a',g);g.style.opacity=0;
+k.db.onmouseenter=()=>{tip.classList.add('on')};k.db.onmouseleave=()=>{tip.classList.remove('on')};
+k.get.onclick=()=>{
+g.style.opacity=1;k.db.classList.add('on');
+run({secs:4,on:(p,st)=>{
+a.setAttribute('stroke-dasharray',(p*100).toFixed(1)+' 100');a.style.stroke=st==='done'?'#3ecf8e':'';
+tip.textContent=st==='run'?Math.round(p*100)+'% · '+Math.max(1,Math.round((1-p)*4))+' s left':'Done';
+if(st==='done') setTimeout(()=>{g.style.opacity=0;k.db.classList.remove('on')},1200);
+}});
+};
+};
+B['8.1D']=(d)=>{
+var k=scene(d),run=one();
+k.db.innerHTML='<span class="fd-tray">'+I(P.tray)+'<span class="fl">'+I(P.tray)+'</span></span><span class="fd-okb off">'+OK(11)+'</span>';
+var fl=q('.fl',k.db),ok=q('.fd-okb',k.db);hint(k,'click Download');
+k.db.onclick=()=>{ok.classList.add('off')};
+k.get.onclick=()=>{ok.classList.add('off');run({secs:4,on:(p,st)=>{fl.style.height=(st==='run'?p*100:0)+'%';if(st==='done') ok.classList.remove('off')}})};
+};
+B['8.3B']=(d)=>{
+var k=scene(d),run=one(),h=E('<span class="fd-hair"></span>');k.tb.appendChild(h);hint(k,'click Download');
+k.get.onclick=()=>{
+h.style.opacity=1;k.db.classList.add('on');
+run({secs:4,on:(p,st)=>{h.style.width=p*100+'%';if(st==='done'){k.db.classList.remove('on');setTimeout(()=>{h.style.opacity=0;setTimeout(()=>{h.style.width=0},160)},400)}}});
+};
+};
+function popDemo(d,cls){
+var k=scene(d,{btn:false,c:'t'}),p=E('<div class="fd-pop '+cls+' cl"><div class="fd-ph">Downloads</div>'+row(F[2],{st:'done'})+row(F[3],{st:'done'})+'<div class="fd-pf"><span>Open downloads page</span><kbd>Ctrl+J</kbd></div></div>');
+k.s.appendChild(p);hint(k,'click the arrow button',1);
+k.db.onclick=()=>{p.classList.toggle('cl');k.db.classList.toggle('on',!p.classList.contains('cl'))};
+return p;
+}
+B['8.4A']=(d)=>{popDemo(d,'fd-pa')};
+B['8.4B']=(d)=>{popDemo(d,'fd-pb')};
+B['8.4C']=(d)=>{popDemo(d,'fd-pc2')};
+B['8.4E']=(d)=>{var p=popDemo(d,'fd-pe');qa('.fd-row',p).forEach((r,i)=>{r.style.transitionDelay=(i*25)+'ms'})};
+function rowDemo(d,v){
+d.innerHTML='<div class="fd-sc fd-rd '+v+'" style="height:170px"><div class="fd-pop" style="top:10px;left:10px;right:10px;width:auto"><div class="fd-ph">Downloads</div>'+row(F[4])+row(F[0],{st:'done'})+row(F[1],{st:'fail'})+'</div></div>';
+var rs=qa('.fd-row',d);
+rs.forEach((r)=>{
+r.insertAdjacentHTML('beforeend','<span class="fd-pc"></span><span class="fd-bg"></span>');
+q('.fd-ri',r).insertAdjacentHTML('beforeend','<svg class="fd-rr" viewBox="0 0 36 36"><circle class="t" cx="18" cy="18" r="16"/><circle class="a" cx="18" cy="18" r="16" pathLength="100" transform="rotate(-90 18 18)" stroke-dasharray="0 100"/></svg>');
+});
+function upd(r,f,p,st,why){
+paint(r,f,p,st,why);var w=st==='done'?0:p*100;
+q('.fd-pc',r).textContent=st==='run'?Math.round(p*100)+'%':'';
+q('.fd-bg',r).style.width=w+'%';q('.fd-rr .a',r).setAttribute('stroke-dasharray',w.toFixed(1)+' 100');
+q('.fd-rr .t',r).style.opacity=st==='done'?0:1;
+}
+upd(rs[1],F[0],1,'done');upd(rs[2],F[1],.4,'fail','server said 403');
+(function loop(){sim({secs:5,on:(p,st)=>{upd(rs[0],F[4],p,st);if(st!=='run') setTimeout(loop,1500)}})})();
+}
+B['8.4F']=(d)=>{rowDemo(d,'v0')};
+B['8.N1']=(d)=>{rowDemo(d,'v1')};
+B['8.N2']=(d)=>{rowDemo(d,'v2')};
+B['8.N3']=(d)=>{rowDemo(d,'v3')};
+function doneDemo(d,fx,c){
+d.innerHTML='<div class="fd-sc '+(c||'')+'" style="cursor:pointer"><div class="fd-card">'+row(F[3])+'</div><span class="fd-hint">click to finish one</span></div>';
+var s=q('.fd-sc',d),r=q('.fd-row',s),run=one();paint(r,F[3],.7,'run');
+s.onclick=()=>{run({from:.7,secs:3,on:(p,st)=>{paint(r,F[3],p,st);if(st==='done') fx(r,s)}})};
+return r;
+}
+B['8.5A']=(d)=>{
+var r=doneDemo(d,(r)=>{replay(q('.fd-draw',r),'play')},'fd-dA');
+q('.fd-ri',r).insertAdjacentHTML('beforeend','<svg class="fd-draw" viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" pathLength="1" transform="rotate(-90 32 32)"/><path d="M20.5 33l8 8 15-16" pathLength="1"/></svg>');
+var o=new MutationObserver(()=>{if(r.getAttribute('data-st')!=='done') q('.fd-draw',r).classList.remove('play')});o.observe(r,{attributes:true,attributeFilter:['data-st']});
+};
+B['8.5B']=(d)=>{var r=doneDemo(d,(r)=>{replay(q('.fd-band',r),'go')});r.appendChild(E('<span class="fd-band"></span>'))};
+B['8.5C']=(d)=>{doneDemo(d,(r)=>{replay(q('.fd-ri',r),'fd-land')})};
+B['8.5D']=(d)=>{doneDemo(d,(r)=>{replay(r,'fd-pulse')})};
+B['8.5E']=(d)=>{
+var k=scene(d),run=one(),ok=E('<span class="fd-okb off">'+OK(11)+'</span>');k.db.appendChild(ok);hint(k,'click Download, then the arrow');
+k.db.onclick=()=>{if(!ok.classList.contains('off')) note(k.s,'Card opened: mark cleared');ok.classList.add('off')};
+k.get.onclick=()=>{ok.classList.add('off');run({secs:2,on:(p,st)=>{k.db.classList.toggle('on',st==='run');if(st==='done') ok.classList.remove('off')}})};
+};
+B['8.5F']=(d)=>{
+var k=scene(d),run=one(),dt=E('<span class="fd-dot" hidden></span>');k.db.appendChild(dt);hint(k,'click Download, then the arrow');
+k.db.onclick=()=>{dt.hidden=true};
+k.get.onclick=()=>{dt.hidden=true;run({secs:2,on:(p,st)=>{k.db.classList.toggle('on',st==='run');if(st==='done'){dt.hidden=false;replay(dt,'ping')}}})};
+};
+B['8.1B']=(d)=>{
+var k=scene(d),n=0,c=E('<b class="fd-cnt" hidden></b>');k.db.appendChild(c);hint(k,'click Download a few times');
+k.db.onclick=()=>{n=0;c.hidden=true};
+k.get.onclick=()=>{sim({secs:1.5,on:(p,st)=>{if(st==='done'){n++;c.textContent=n;c.hidden=false;replay(c,'fd-bump')}}})};
+};
+function failDemo(d,fx){
+d.innerHTML='<div class="fd-sc"><div class="fd-card" style="top:12px">'+row(F[0])+'</div><div class="fd-acts"></div><button type="button" class="fd-run">Start (it will fail)</button></div>';
+var s=q('.fd-sc',d),r=q('.fd-row',s),A=q('.fd-acts',s),run=one();
+function go(from){
+A.innerHTML='';r.className='fd-row';
+run({from:from||0,secs:3,failAt:from?0:.6,on:(p,st)=>{paint(r,F[0],p,st);if(st==='fail') fx(r,s,A,go)}});
+}
+q('.fd-run',s).onclick=()=>{go(0)};paint(r,F[0],0,'run');q('.fd-rm',r).textContent='Press Start';
+}
+B['8.6A']=(d)=>{
+failDemo(d,(r,s,A,go)=>{
+r.classList.add('edge');q('.fd-rm',r).innerHTML=I(P.wifi,'sm')+' Network dropped. The part you have is kept.';
+A.innerHTML='<button type="button" class="fd-btn pri">Retry from 60%</button>';A.firstChild.onclick=()=>{go(.6)};
+});
+};
+B['8.6B']=(d)=>{
+failDemo(d,(r,s,A)=>{
+replay(r,'fd-shake');q('.fd-rm',r).textContent='Link expired (403). Get a new one from the page.';
+A.innerHTML='<button type="button" class="fd-btn pri">Go to the page</button><button type="button" class="fd-btn">Copy link</button>';
+A.children[0].onclick=()=>{note(s,'Would open the page the link came from')};A.children[1].onclick=()=>{note(s,'Link copied')};
+});
+};
+B['8.N4']=(d)=>{
+failDemo(d,(r,s,A,go)=>{
+r.classList.add('bang');q('.fd-rm',r).textContent='Network dropped at 60%. Retry goes on from there.';
+A.innerHTML='<button type="button" class="fd-btn pri">Retry</button><button type="button" class="fd-btn">Remove</button>';
+A.children[0].onclick=()=>{go(.6)};A.children[1].onclick=()=>{note(s,'Removed from the list')};
+});
+};
+B['8.2C']=(d)=>{
+var k=scene(d,{c:'t'}),run=one(),p=null,to=0;hint(k,'click Download',1);
+k.get.onclick=()=>{
+if(p) p.remove();clearTimeout(to);var f=pickF();
+p=E('<div class="fd-pop fd-pa cl"><div class="fd-ph">Downloading</div>'+row(f)+'</div>');k.s.appendChild(p);var me=p,r=q('.fd-row',p);
+requestAnimationFrame(()=>{requestAnimationFrame(()=>{me.classList.remove('cl')})});
+run({secs:3,on:(x,st)=>{paint(r,f,x,st);if(st!=='run'){q('.fd-ph',me).textContent='Downloaded';to=setTimeout(()=>{me.classList.add('cl')},3000)}}});
+};
+};
+B['8.N5']=(d)=>{
+var k=scene(d,{c:'t'}),run=one(),to=0,sl=E('<div class="fd-slim cl">'+I(P.dl)+'<span class="nm"></span><span class="pc"></span></div>');k.s.appendChild(sl);hint(k,'click Download',1);
+k.get.onclick=()=>{
+clearTimeout(to);var f=pickF();q('.nm',sl).textContent=nm(f);sl.classList.remove('cl');
+run({secs:3,on:(x,st)=>{q('.pc',sl).innerHTML=st==='run'?Math.round(x*100)+'%':OK(14);if(st!=='run') to=setTimeout(()=>{sl.classList.add('cl')},3000)}});
+};
+};
+var PG=[[F[2],'Today','done','github.com'],[F[0],'Today','done','files.example.org'],[['invoice-2026-118','pdf',.4],'Today','fail','shop.example.com'],[F[3],'Yesterday','done','nodejs.org'],[['wallpaper-mountains','png',6.2],'Yesterday','done','unsplash.com'],[F[1],'Last week','done','drive.example.com'],[['budget-2027','csv',.3],'Last week','done','drive.example.com']];
+B['8.7A']=(d)=>{
+d.innerHTML='<div class="fd-sc w fd-pgv"><div class="fd-ph2">Downloads<span class="fd-se">'+I(P.se,'sm')+' Search</span></div><div class="fd-chips"></div><div class="fd-lst"></div></div>';
+var K={pdf:'Docs',csv:'Docs',jpg:'Images',png:'Images'},kind='All',L=q('.fd-lst',d);
+function draw(){
+var h='',g='';
+PG.forEach((x)=>{if(kind==='Failed'?x[2]!=='fail':kind!=='All'&&K[x[0][1]]!==kind) return;if(x[1]!==g){g=x[1];h += '<div class="fd-gh">'+g+'</div>'} h += row(x[0],{st:x[2],meta:x[2]==='fail'?'Failed: link expired':mb(x[0][2])+' · '+x[3]})});
+L.innerHTML=h||'<div class="fd-gh">Nothing here</div>';
+}
+['All','Docs','Images','Failed'].forEach((c)=>{
+var b=E('<button type="button" class="fd-chp" aria-pressed="'+(c==='All')+'"></button>');b.textContent=c;
+b.onclick=()=>{kind=c;qa('.fd-chp',d).forEach((x)=>{x.setAttribute('aria-pressed',x===b?'true':'false')});draw()};
+q('.fd-chips',d).appendChild(b);
+});
+draw();
+};
+B['8.7B']=(d)=>{
+d.innerHTML='<div class="fd-sc w fd-pgv"><table class="fd-tbl"><thead><tr><th data-k="0">Name</th><th data-k="1">Size</th><th data-k="2">From</th><th data-k="3">When</th></tr></thead><tbody></tbody></table></div>';
+var key=3,dir=1,ord={Today:0,Yesterday:1,'Last week':2};
+function val(x,k){return k===0?nm(x[0]):k===1?x[0][2]:k===2?x[3]:ord[x[1]]}
+function draw(){
+var s=PG.slice().sort((a,b)=>{var A=val(a,key),Z=val(b,key);return (A>Z?1:A<Z?-1:0)*dir});
+q('tbody',d).innerHTML=s.map((x)=>{return '<tr><td>'+(x[0][1]==='jpg'||x[0][1]==='png'?'<span class="fd-fi" style="--c:#3ecf8e"></span>':'<span class="fd-fi" style="--c:'+COL[x[0][1]]+'"></span>')+nm(x[0])+'</td><td>'+mb(x[0][2])+'</td><td style="color:var(--dim)">'+x[3]+'</td><td style="color:'+(x[2]==='fail'?'#ff7a7a':'var(--dim)')+'">'+(x[2]==='fail'?'Failed':x[1])+'</td></tr>'}).join('');
+qa('th',d).forEach((th)=>{th.textContent=th.textContent.replace(/ [↑↓]$/,'')+(+th.getAttribute('data-k')===key?(dir>0?' ↑':' ↓'):'')});
+}
+qa('th',d).forEach((th)=>{th.onclick=()=>{var k=+th.getAttribute('data-k');dir=k===key?-dir:1;key=k;draw()}});
+draw();
+};
+B['8.7C']=(d)=>{
+d.innerHTML='<div class="fd-sc w fd-pgv"><div class="fd-ph2">Today and this week</div><div class="fd-gal">'+PG.concat([[F[5],'Last week','done','ubuntu.com']]).map((x)=>{return '<div>'+FI(x[0][1])+'<span>'+nm(x[0])+'</span></div>'}).join('')+'</div></div>';
+var s=q('.fd-sc',d);qa('.fd-gal div',d).forEach((g)=>{g.onclick=()=>{note(s,'Would open '+q('span:last-child',g).textContent)}});
+};
+qa('.demo[data-b]').forEach((d)=>{var f=B[d.getAttribute('data-b')];if(f){try {f(d)} catch (e){d.textContent='Demo failed: '+e.message}}});
+} catch (e){}})();</script>
+</section>

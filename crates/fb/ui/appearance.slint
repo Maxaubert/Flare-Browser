@@ -1,0 +1,374 @@
+// The Appearance picker of the settings page (look plan H2): the theme as a grid of small previews, the accent colour
+// (ten swatches and a hex field), the background tint (six swatches and a strength slider) and the window material.
+// Its state is the `Appear` global, set by `theme_glue.rs`; every colour of a preview or swatch comes from Rust (the
+// palettes), the rest from `Theme`.
+import { Theme, Px, Motion } from "theme.slint";
+import { Segmented, Slider, FloatField } from "controls.slint";
+import { TextButton } from "page.slint";
+import { DockTile, DockButton, DockGlyphs } from "sidebar.slint";
+
+// One theme's preview: the ground, the sidebar, the ink and the accent it draws with.
+export struct ThemeSwatch {
+    label: string,
+    ground: color,
+    side: color,
+    text: color,
+    accent: color,
+}
+
+export global Appear {
+    // The dock's chosen style for the theme in force (0 to 4).
+    in property <int> dock-style: 0;
+    callback dock-style-picked(int);
+    in property <[ThemeSwatch]> themes;
+    // The ten accent swatches, which of them is in force (-1: the theme's own accent or a typed colour), and the typed
+    // colour's text and its error.
+    in property <[color]> accents;
+    in property <[string]> accent-names;
+    in property <int> accent-pick: -1;
+    in property <bool> accent-set;
+    in-out property <string> accent-hex;
+    in property <string> accent-note;
+    // The background tints (None first) with their colours, the one in force and its strength (0 to 1).
+    in property <[color]> tints;
+    in property <[string]> tint-names;
+    in property <int> tint: 0;
+    in property <float> tint-strength: 0.5;
+    in property <[string]> material-labels: ["Solid", "Mica (experimental)"];
+    in property <int> material: 0;
+    in property <string> material-note;
+    in property <string> theme-line;
+    callback accent-picked(int);
+    callback accent-reset();
+    callback accent-hex-edited(string);
+    callback tint-picked(int);
+    callback tint-strength-edited(float);
+    callback material-picked(int);
+}
+
+component SectionHead inherits VerticalLayout {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    spacing: 2px;
+    alignment: start;
+    if root.title != "": Text {
+        text: root.title;
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.text;
+        overflow: elide;
+    }
+    if root.line != "": Text {
+        text: root.line;
+        font-family: Theme.font-ui;
+        font-size: 12px;
+        color: root.line-error ? Theme.danger : Theme.dim;
+        wrap: word-wrap;
+    }
+}
+
+// A round colour swatch; `ring` marks the one in force.
+component Dot inherits Rectangle {
+    in property <color> fill;
+    in property <bool> on;
+    in property <string> label;
+    // A "none" swatch: drawn empty with a slash.
+    in property <bool> empty;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    background: root.empty ? transparent : root.fill;
+    border-width: root.on ? 2px : Px.hair();
+    border-color: root.on ? Theme.text : Theme.divider;
+    accessible-role: button;
+    accessible-label: root.on ? root.label + ", chosen" : root.label;
+    accessible-action-default => { root.clicked(); }
+    if root.empty: Rectangle {
+        x: 6px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 12px;
+        height: 2px;
+        background: Theme.dim;
+    }
+    if ta.has-hover && !root.on: Rectangle {
+        border-radius: 14px;
+        background: Theme.hover;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component ThemeTile inherits Rectangle {
+    in property <ThemeSwatch> s;
+    in property <bool> on;
+    callback clicked();
+    height: 82px;
+    border-radius: 10px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    border-width: root.on ? 2px : Px.hair();
+    border-color: root.on ? Theme.accent : Theme.divider;
+    animate border-color { duration: Motion.d(90ms); easing: ease-out; }
+    accessible-role: button;
+    accessible-label: root.on ? root.s.label + ", chosen" : root.s.label;
+    accessible-action-default => { root.clicked(); }
+    // The mini window.
+    Rectangle {
+        x: 7px;
+        y: 7px;
+        width: parent.width - 14px;
+        height: 46px;
+        border-radius: 6px;
+        background: root.s.ground;
+        clip: true;
+        border-width: Px.hair();
+        border-color: root.s.text.with-alpha(0.22);
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * 0.3;
+            height: parent.height;
+            background: root.s.side;
+        }
+        Rectangle {
+            x: parent.width * 0.3 + 6px;
+            y: 8px;
+            width: parent.width * 0.4;
+            height: 4px;
+            border-radius: 2px;
+            background: root.s.text.with-alpha(0.6);
+        }
+        Rectangle {
+            x: parent.width * 0.3 + 6px;
+            y: 17px;
+            width: parent.width * 0.25;
+            height: 4px;
+            border-radius: 2px;
+            background: root.s.text.with-alpha(0.3);
+        }
+        Rectangle {
+            x: parent.width - 20px;
+            y: parent.height - 18px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.s.accent;
+        }
+    }
+    Text {
+        x: 6px;
+        y: 56px;
+        width: parent.width - 12px;
+        height: 22px;
+        text: root.s.label;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        font-weight: root.on ? 600 : 400;
+        color: root.on ? Theme.text : Theme.text-soft;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// The rows of the Look section (look round H3). Each is a plain layout (no fixed places for text), so a longer line
+// wraps and a narrow column gives fewer columns, never an overlap. They share a frame: a hairline on top when
+// `divider`, a faint tint when a search matches (`tinted`), and the head (title and one line) above the control.
+component LookRow inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <bool> line-error;
+    in property <bool> divider;
+    if root.divider: Rectangle {
+        x: 18px;
+        y: 0px;
+        width: parent.width - 18px;
+        height: Px.hair();
+        background: Theme.divider;
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 12px;
+        if root.title != "" || root.line != "": SectionHead {
+            title: root.title;
+            line: root.line;
+            line-error: root.line-error;
+        }
+        @children
+    }
+}
+
+// A grid of round swatches, `per` to a row (a narrow column gets fewer), `n` of them.
+export component DotGrid inherits VerticalLayout {
+    in property <[color]> fills;
+    in property <[string]> names;
+    in property <int> chosen;
+    in property <bool> first-empty;
+    callback picked(int);
+    property <int> per: max(1, min(root.fills.length, floor((root.width + 6px) / 34px)));
+    property <int> rows: ceil(root.fills.length / root.per);
+    spacing: 6px;
+    for r in root.rows: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        for c in root.per: Rectangle {
+            property <int> k: r * root.per + c;
+            width: 28px;
+            height: 28px;
+            if self.k < root.fills.length: Dot {
+                fill: root.fills[parent.k];
+                empty: root.first-empty && parent.k == 0;
+                label: root.names[parent.k];
+                on: root.chosen == parent.k;
+                clicked => { root.picked(parent.k); }
+            }
+        }
+    }
+}
+
+// The theme: a grid of small previews, all in one row where they fit, else three or two to a row.
+export component ThemeTiles inherits LookRow {
+    // The theme in force (an index into the grid) and a failed save, in red.
+    in property <int> chosen;
+    in property <string> note;
+    callback picked(int);
+    // The card's heading names it: only an error is said here.
+    title: "";
+    line: root.note;
+    line-error: root.note != "";
+    property <int> cols: root.width >= 520px ? max(1, Appear.themes.length) : root.width >= 340px ? 3 : 2;
+    property <int> rows: Appear.themes.length > 0 ? ceil(Appear.themes.length / root.cols) : 1;
+    VerticalLayout {
+        spacing: 8px;
+        for r in root.rows: HorizontalLayout {
+            spacing: 8px;
+            for c in root.cols: Rectangle {
+                property <int> k: r * root.cols + c;
+                height: 82px;
+                if self.k < Appear.themes.length: ThemeTile {
+                    width: parent.width;
+                    s: Appear.themes[parent.k];
+                    on: root.chosen == parent.k;
+                    clicked => { root.picked(parent.k); }
+                }
+            }
+        }
+    }
+}
+
+// The accent colour: ten swatches, the theme's own, and a field for a typed colour.
+export component AccentRow inherits LookRow {
+    title: "Accent colour";
+    line: Appear.accent-note;
+    line-error: Appear.accent-note != "";
+    DotGrid {
+        fills: Appear.accents;
+        names: Appear.accent-names;
+        chosen: Appear.accent-pick;
+        picked(i) => { Appear.accent-picked(i); }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        FloatField {
+            width: 220px;
+            placeholder: "Own colour, like #3d8bfd";
+            text <=> Appear.accent-hex;
+            edited(t) => { Appear.accent-hex-edited(t); }
+            accepted(t) => { Appear.accent-hex-edited(t); }
+        }
+        if Appear.accent-set: VerticalLayout {
+            alignment: center;
+            TextButton {
+                kind: 2;
+                label: "Use the theme's own";
+                clicked => { Appear.accent-reset(); }
+            }
+        }
+    }
+}
+
+// The background colour: a hue to lean the ground toward (None first) and how strongly.
+export component TintRow inherits LookRow {
+    title: "Background colour";
+    DotGrid {
+        fills: Appear.tints;
+        names: Appear.tint-names;
+        chosen: Appear.tint;
+        first-empty: true;
+        picked(i) => { Appear.tint-picked(i); }
+    }
+    HorizontalLayout {
+        // The slider keeps room for its knob beside the track: pulled back, so the track starts under the swatches.
+        padding-left: -20px;
+        alignment: start;
+        Slider {
+            width: 300px;
+            label: "Background colour strength";
+            enabled: Appear.tint != 0;
+            value: Appear.tint-strength;
+            edited(v) => { Appear.tint-strength-edited(v); }
+        }
+    }
+}
+
+// The window material: Solid or Mica (experimental).
+export component MaterialRow inherits LookRow {
+    title: "Window material";
+    line: Appear.material-note != "" ? Appear.material-note : "Mica shows your wallpaper through (Windows 11).";
+    line-error: Appear.material-note != "";
+    HorizontalLayout {
+        alignment: start;
+        Segmented {
+            width: 400px;
+            labels: Appear.material-labels;
+            chosen: Appear.material;
+            picked(i) => { Appear.material-picked(i); }
+        }
+    }
+}
+
+// The dock's five styles, as numbered labels only: each theme's styles look different, so no preview is drawn.
+export component DockStyleChips inherits Rectangle {
+    height: 32px;
+    property <length> chip-w: (self.width - 4 * 6px) / 5;
+    for i in 5: Rectangle {
+        property <bool> on: Appear.dock-style == i;
+        x: i * (root.chip-w + 6px);
+        width: root.chip-w;
+        height: 32px;
+        border-radius: 8px;
+        background: self.on ? Theme.accent.with-alpha(0.16) : ta.has-hover ? Theme.text.with-alpha(0.06) : transparent;
+        border-width: self.on ? 2px : Px.hair();
+        border-color: self.on ? Theme.accent : Theme.divider;
+        accessible-role: button;
+        accessible-label: "Dock style " + (i + 1) + (self.on ? ", chosen" : "");
+        accessible-action-default => { Appear.dock-style-picked(i); }
+        Text {
+            text: "Style " + (i + 1);
+            font-family: Theme.font-ui;
+            font-size: 12.5px;
+            font-weight: parent.on ? 600 : 400;
+            color: parent.on ? Theme.text : Theme.text-soft;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ta := TouchArea {
+            clicked => { Appear.dock-style-picked(i); }
+        }
+    }
+}
+
+export component DockStyleRow inherits LookRow {
+    title: "Dock style";
+    line: "The colours of the dock's tiles.";
+    DockStyleChips { }
+}

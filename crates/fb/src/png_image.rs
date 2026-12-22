@@ -67,6 +67,15 @@ pub fn decode_png(bytes: &[u8], max_pixels: u64) -> Option<Rgba> {
 
 /// Encodes RGBA pixels (4 bytes a pixel, rows top to bottom) as a PNG. None when the pixels do not fill the size.
 pub fn encode_png(img: &Rgba) -> Option<Vec<u8>> {
+    encode(img, png::Compression::default())
+}
+
+/// [`encode_png`] made for speed both ways: a picture kept in memory and read again in a hurry.
+pub fn encode_png_fast(img: &Rgba) -> Option<Vec<u8>> {
+    encode(img, png::Compression::Fast)
+}
+
+fn encode(img: &Rgba, how: png::Compression) -> Option<Vec<u8>> {
     let n = (img.width as usize).checked_mul(img.height as usize)?;
     if img.width == 0 || img.height == 0 || img.pixels.len() != n.checked_mul(4)? {
         return None;
@@ -76,6 +85,7 @@ pub fn encode_png(img: &Rgba) -> Option<Vec<u8>> {
         let mut e = png::Encoder::new(&mut out, img.width, img.height);
         e.set_color(png::ColorType::Rgba);
         e.set_depth(png::BitDepth::Eight);
+        e.set_compression(how);
         let mut w = e.write_header().ok()?;
         w.write_image_data(&img.pixels).ok()?;
     }

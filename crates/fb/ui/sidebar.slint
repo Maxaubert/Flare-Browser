@@ -23,8 +23,35 @@ export struct TabRow {
     // The carry's offset of the row along the list.
     offset: length,
     // The browser's own page the tab shows (2026-12-12: pages open as tabs): 0 a web page, 1 Settings, 2 History,
-    // 3 Downloads. Its icon is the page's glyph.
+    // 3 Downloads, 4 Setup, 5 Bookmarks. Its icon is the page's glyph.
     page: int,
+    // The page's own colour (pick 9.1E: the front row's fill takes it), and the lines under the title in the row's hover
+    // card (pick 9.8A: the site, the ads blocked; empty for a browser page).
+    tint: color,
+    detail: string,
+    // Coloured tabs (T1): the row's washes, the site's colour at three strengths for this theme and the contrast checked
+    // in Rust. `tint` is then the front row's wash (its alpha in it); `wash` rests under the text, `wash-hover` while
+    // the pointer is on the row. When `coloured` is false (the setting is off) the rows are plain.
+    coloured: bool,
+    wash: color,
+    wash-hover: color,
+    // Tab row motion (look G1, set from Rust per frame): 1 a row not there yet (opening; a pinned row still in
+    // flight), 0 shown; and the pin's bump, 0 to 1 and back (a stepped size, no scale).
+    // Split view: its place in a split's group of rows (0 none, 1 first, 2 between, 3 last), and whether that group
+    // is the one shown.
+    group: int,
+    group-front: bool,
+    unborn: float,
+    bump: float,
+}
+
+// A row that is not in the list: a closed tab keeping its slot while it shrinks (`f` its height, 1 to 0), or a pinned
+// tab in flight along its arc (`x`, `y`: where it is in the list).
+export struct GhostRow {
+    tab: TabRow,
+    x: length,
+    y: length,
+    f: float,
 }
 
 // One row of the bookmarks section: a page or a folder (its pages under it when it is open).
@@ -127,74 +154,480 @@ export component SideButton inherits Rectangle {
     }
 }
 
-// A button row at the sidebar's foot (Settings, Collapse): the icon and its label, the icon alone (with a tooltip)
-// while collapsed.
-component FootRow inherits Rectangle {
-    in property <bool> collapsed;
+// What the dock draws for one tile (Max, 2026-12-17): the tool's number (`kind`, `foot_dock::Item::kind`; -1 is the "+" tile)
+// and its opaque colour and glyph colour, both given by Rust (`foot_dock::tiles`: the rainbow follows the tile's place).
+export struct DockTile {
+    kind: int,
+    colour: color,
+    ink: color,
+    // The 1.3 px ring inside the edge (clear: none), for the outline dock styles (`dock_style`).
+    ring: color,
+}
+
+export global DockGlyphs {
+    pure public function path-of(kind: int) -> string {
+        return kind == 0 ? Glyphs.cog : kind == 1 ? Glyphs.clock : kind == 2 ? Glyphs.download : kind == 3 ? Glyphs.shield
+            : kind == 4 ? Glyphs.terminal : kind == 5 ? Glyphs.puzzle : kind == 6 ? Glyphs.bookmark : Glyphs.plus-sidebar;
+    }
+}
+
+// One tile of the foot's dock (pick 9.16D): drawn only, the dock takes the pointer. The icon is 55 % of the tile
+// and a vector path, so it stays crisp at every size. The tile is opaque and takes its colour from the dock (the
+// rainbow by place); the glyph is its `ink` (white or black, by contrast). Downloads shows its progress as a ring round
+// the icon (`ring-mode` 1) and a ring with a check when a download ended well and nobody looked (2). A tile whose page
+// is in front swaps its colours.
+export component DockButton inherits Rectangle {
     in property <string> path;
+    in property <color> ring: transparent;
+    in property <length> radius: 9px;
     in property <string> label;
-    in property <string> tip-text;
+    in property <color> ink: white;
     in property <bool> active;
-    callback clicked();
-    callback menu(length, length, length, length);
+    in property <int> ring-mode: 0;
+    in property <float> ring-f: 0.25;
+    callback activate();
+    property <length> glyph: self.ring-mode == 2 ? self.width * 0.45 : self.width * 0.55;
+    height: self.width;
+    border-radius: root.radius;
+    border-width: root.ring.alpha > 0 ? 1.3px : 0px;
+    border-color: root.ring;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.activate(); }
+    // The tile in front swaps its colours (pick C, 2026-12-19): filled with the ink, the glyph in the dock panel's
+    // colour. A black or white ink that would vanish on the panel gives way to the text colour.
+    pure function light(c: color) -> float {
+        return (0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue) / 255;
+    }
+    property <color> fill: abs(root.light(root.ink) - root.light(Theme.side-flat)) < 0.25 ? Theme.text : root.ink;
+    property <color> mark: root.active ? Theme.side-flat : root.ink;
+    if root.active: Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: root.radius;
+        background: root.fill;
+    }
+    Path {
+        x: (root.width - root.glyph) / 2 - self.stroke-width / 2;
+        y: (root.height - root.glyph) / 2 - self.stroke-width / 2;
+        width: root.glyph + self.stroke-width;
+        height: root.glyph + self.stroke-width;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.ring-mode == 2 ? Glyphs.check : root.path;
+        fill: transparent;
+        stroke: root.mark;
+        stroke-width: 2.1 * root.glyph / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    property <length> ring-d: root.width * 0.82;
+    if root.ring-mode != 0: Rectangle {
+        x: (root.width - root.ring-d) / 2;
+        y: (root.height - root.ring-d) / 2;
+        width: root.ring-d;
+        height: root.ring-d;
+        border-radius: self.width / 2;
+        border-width: 1.6px;
+        border-color: root.ring-mode == 2 ? root.mark : root.mark.with-alpha(0.4);
+    }
+    if root.ring-mode == 1: Path {
+        x: (root.width - root.ring-d) / 2;
+        y: (root.height - root.ring-d) / 2;
+        width: root.ring-d;
+        height: root.ring-d;
+        viewbox-width: 26;
+        viewbox-height: 26;
+        commands: "M 13 1 A 12 12 0 " + (root.ring-f > 0.5 ? "1" : "0") + " 1 " + (13 + 12 * sin(root.ring-f * 360deg)) + " " + (13 - 12 * cos(root.ring-f * 360deg));
+        fill: transparent;
+        stroke: root.mark;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+    }
+}
+
+// The foot's floating dock (pick 9.16D, "Floating dock that magnifies"): a row of tiles (the tools in `tiles`, up to
+// seven, and a "+" tile that adds one) on a rounded panel; a column in the collapsed rail. A tile is 30 px and grows
+// toward 44 px: 30 + 14 * exp(-x*x / (2*30*30)), x the pointer's distance along the dock to the tile's middle. The
+// panel and the neighbours reflow. One pointer area takes the whole foot (a tile that grows never moves the thing that
+// listens), and the sizes are a plain function of the pointer: first from the rest middles, then once more from the
+// middles those sizes give, which lands where the mockup's own reflow does. `amount` eases the growth in and out.
+//
+// The dock under the pointer (about 247 px long for six tiles, more for seven) must fit its room: the sidebar's 224 px for the row,
+// and the same for the column, so a short window keeps its tabs. The padding goes
+// from 7 to 3 and the gaps from 4 to 2 first, then every tile gives up a little (the peak is then about 42.5 px for six
+// tiles, less for seven). The arithmetic is unrolled for seven slots (Slint has no loops in a binding); a slot past the
+// count is 0 px wide.
+export component FootDock inherits Rectangle {
+    in property <[DockTile]> tiles;
+    in property <bool> vertical;
+    in property <bool> settings-open;
+    in property <bool> history-open;
+    in property <bool> bookmarks-open;
+    in property <bool> downloads-open;
+    in property <bool> shield-open;
+    in property <bool> extensions-open;
+    in property <bool> term-open;
+    in property <int> dl-active;
+    in property <float> dl-fraction: -1;
+    in property <bool> dl-done;
+    callback settings();
+    callback history();
+    callback bookmarks();
+    callback downloads();
+    callback shield();
+    callback terminal();
+    callback extensions();
+    // A tile's menu (a right click on it, or a click on the "+" tile): its number (-1: the "+" tile) and its box in the window.
+    callback menu(int, length, length, length, length);
     callback tip(string, length, length, length, length);
-    // The button's box in the window, for the e2e's click and the menu.
-    out property <length> box-x: card.absolute-position.x;
-    out property <length> box-y: card.absolute-position.y;
-    out property <length> box-w: card.width;
-    out property <length> box-h: card.height;
-    height: 32px;
-    card := Rectangle {
-        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
-        y: 1px;
-        width: root.collapsed ? 32px : parent.width - 12px;
-        height: 30px;
-        border-radius: Theme.radius-row;
-        background: root.active ? Theme.text.with-alpha(0.09) : ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
-        animate background { duration: Motion.d(90ms); }
-        accessible-role: button;
-        accessible-label: root.label;
-        accessible-action-default => { root.clicked(); }
-        Path {
-            x: (root.collapsed ? (parent.width - 14px) / 2 : 9px) - self.stroke-width / 2;
-            y: (parent.height - 14px) / 2 - self.stroke-width / 2;
-            width: 14px + self.stroke-width;
-            height: 14px + self.stroke-width;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: root.path;
-            fill: transparent;
-            stroke: ta.has-hover ? Theme.text : Theme.icon;
-            stroke-width: 1.7 * 14px / 24;
-            stroke-line-cap: round;
-            stroke-line-join: round;
+    // A tile was dragged to place `to` (the tool's number, its new place in the row).
+    callback reorder(int, int);
+    // Picking a tile up (Max, 2026-12-18): a press that moves past `slop` lifts it, the others slide aside, a
+    // release puts it down, and Escape or a release far off the dock leaves the row as it was.
+    property <length> slop: 4px;
+    property <length> far: 48px;
+    out property <bool> lifted;
+    // The tile pressed (-1: none), the tile lifted and the place it would take now.
+    property <int> down-i: -1;
+    property <int> from: -1;
+    property <int> to: -1;
+    // The pointer while a tile is lifted.
+    property <length> mx;
+    property <length> my;
+    // A lifted tile's release is no click.
+    property <bool> swallow;
+    // How many tiles the dock draws (the seven slots are all there are).
+    property <int> n: min(7, root.tiles.length);
+    pure function kind-of(i: int) -> int {
+        return i >= 0 && i < root.n ? root.tiles[i].kind : -2;
+    }
+    // Every tile's x, y and size in the window, in order (seven slots; the frame tests). A slot past the count is 0 wide.
+    out property <[length]> boxes: [
+        root.absolute-position.x + root.tx(0), root.absolute-position.y + root.ty(0), root.w[0],
+        root.absolute-position.x + root.tx(1), root.absolute-position.y + root.ty(1), root.w[1],
+        root.absolute-position.x + root.tx(2), root.absolute-position.y + root.ty(2), root.w[2],
+        root.absolute-position.x + root.tx(3), root.absolute-position.y + root.ty(3), root.w[3],
+        root.absolute-position.x + root.tx(4), root.absolute-position.y + root.ty(4), root.w[4],
+        root.absolute-position.x + root.tx(5), root.absolute-position.y + root.ty(5), root.w[5],
+        root.absolute-position.x + root.tx(6), root.absolute-position.y + root.ty(6), root.w[6],
+    ];
+    // The place of Settings' tile (-1: not in the dock) and its box in the window (the e2e's click).
+    property <int> si: root.kind-of(0) == 0 ? 0 : root.kind-of(1) == 0 ? 1 : root.kind-of(2) == 0 ? 2
+        : root.kind-of(3) == 0 ? 3 : root.kind-of(4) == 0 ? 4 : root.kind-of(5) == 0 ? 5 : root.kind-of(6) == 0 ? 6 : -1;
+    out property <length> box-x: root.si >= 0 ? root.absolute-position.x + root.bx(root.si) : 0px;
+    out property <length> box-y: root.si >= 0 ? root.absolute-position.y + root.by(root.si) : 0px;
+    out property <length> box-w: root.si >= 0 ? root.w[root.si] : 0px;
+    out property <length> box-h: root.si >= 0 ? root.w[root.si] : 0px;
+    // The place of Downloads' tile and its box (the downloads card hangs by it).
+    property <int> di: root.kind-of(0) == 2 ? 0 : root.kind-of(1) == 2 ? 1 : root.kind-of(2) == 2 ? 2
+        : root.kind-of(3) == 2 ? 3 : root.kind-of(4) == 2 ? 4 : root.kind-of(5) == 2 ? 5 : root.kind-of(6) == 2 ? 6 : -1;
+    out property <length> dl-box-x: root.di >= 0 ? root.absolute-position.x + root.bx(root.di) : 0px;
+    out property <length> dl-box-y: root.di >= 0 ? root.absolute-position.y + root.by(root.di) : 0px;
+    out property <length> dl-box-w: root.di >= 0 ? root.w[root.di] : 0px;
+
+    property <bool> hovered: ta.has-hover;
+    // A lifted tile ends the magnifying: the places are the rest places.
+    property <float> amount: root.hovered && !root.lifted ? 1.0 : 0.0;
+    animate amount { duration: Motion.d(150ms); easing: ease-out; }
+    // The pointer along the dock: from the middle of the sidebar (a row) or from the dock's lower edge (a column). It
+    // keeps its last value when the pointer leaves, so the buttons shrink where they are.
+    property <length> at;
+    // The tile under the pointer (-1: none).
+    property <int> over: -1;
+
+    height: root.vertical ? 228px : 54px;
+
+    pure function size(middle: length) -> length {
+        let x = (middle - root.at) / 1px;
+        return 30px + 14px * root.amount * exp(-x * x / 1800);
+    }
+    // The sum of the first `k` of seven lengths.
+    pure function pref(a: [length], k: int) -> length {
+        return (k > 0 ? a[0] : 0px) + (k > 1 ? a[1] : 0px) + (k > 2 ? a[2] : 0px) + (k > 3 ? a[3] : 0px)
+            + (k > 4 ? a[4] : 0px) + (k > 5 ? a[5] : 0px) + (k > 6 ? a[6] : 0px);
+    }
+    // What the dock gives up when tiles `sum` long do not fit: the padding first, then the gaps, then every tile.
+    pure function excess-for(sum: length) -> length {
+        return max(0px, sum + 4px * root.gaps + 16px - root.room);
+    }
+    pure function pad-for(sum: length) -> length {
+        return 7px - min(4px, root.excess-for(sum) / 2);
+    }
+    pure function gap-for(sum: length) -> length {
+        return 4px - min(2px, max(0px, root.excess-for(sum) - 8px) / root.gaps);
+    }
+    pure function fit-for(sum: length) -> float {
+        return 1.0 - max(0px, root.excess-for(sum) - 8px - 2px * root.gaps) / max(1px, sum);
+    }
+    // Where the first tile is drawn when the tiles are `sum` long before the fit.
+    pure function start(sum: length) -> length {
+        let total = sum * root.fit-for(sum) + root.gap-for(sum) * max(0, root.n - 1);
+        return root.vertical ? -1px - root.pad-for(sum) - total : -total / 2;
+    }
+    // The row at rest (30 px tiles; seven are drawn a little smaller).
+    property <length> rest-sum: root.n * 30px;
+    property <length> rest-w: 30px * root.fit-for(root.rest-sum);
+    // Pass one: each tile's size from the rest middles, as drawn.
+    pure function f1(k: int) -> length {
+        return k < root.n
+            ? root.size(root.start(root.rest-sum) + root.rest-w / 2 + (root.rest-w + root.gap-for(root.rest-sum)) * k)
+            : 0px;
+    }
+    property <[length]> first: [root.f1(0), root.f1(1), root.f1(2), root.f1(3), root.f1(4), root.f1(5), root.f1(6)];
+    property <length> f-sum: root.pref(root.first, 7);
+    // Pass two: from the middles those sizes give, fitted as they would be drawn.
+    pure function g1(k: int) -> length {
+        return k < root.n
+            ? root.size(root.start(root.f-sum) + (root.pref(root.first, k) + root.first[k] / 2) * root.fit-for(root.f-sum)
+                + root.gap-for(root.f-sum) * k)
+            : 0px;
+    }
+    property <[length]> grown: [root.g1(0), root.g1(1), root.g1(2), root.g1(3), root.g1(4), root.g1(5), root.g1(6)];
+    property <length> g-sum: root.pref(root.grown, 7);
+    // The room along the dock: the column's own height over its 4 px foot; the row's is the full sidebar's, also while
+    // it slides (it is then cut at the sidebar's edge, not squeezed).
+    property <length> room: root.vertical ? 224px : max(root.width, 224px) - 2px;
+    property <int> gaps: max(1, root.n - 1);
+    property <length> pad: root.pad-for(root.g-sum);
+    property <length> gap: root.gap-for(root.g-sum);
+    property <float> fit: root.fit-for(root.g-sum);
+    pure function w1(k: int) -> length {
+        return Px.snap(root.grown[k] * root.fit);
+    }
+    property <[length]> w: [root.w1(0), root.w1(1), root.w1(2), root.w1(3), root.w1(4), root.w1(5), root.w1(6)];
+    // How far each tile starts from the first one.
+    pure function p1(k: int) -> length {
+        return root.pref(root.w, k) + root.gap * k;
+    }
+    property <[length]> pre: [root.p1(0), root.p1(1), root.p1(2), root.p1(3), root.p1(4), root.p1(5), root.p1(6)];
+    property <int> last: max(0, root.n - 1);
+    property <length> long: root.pre[root.last] + root.w[root.last] + 2 * root.pad + 2px;
+    property <length> panel-w: root.vertical ? 42px : root.long;
+    property <length> panel-h: root.vertical ? root.long : 44px;
+    property <length> panel-x: Px.snap(max(1px, (root.width - root.panel-w) / 2));
+    property <length> panel-y: root.vertical ? Px.snap(root.height - 4px - root.panel-h) : 6px;
+    pure function bx(i: int) -> length {
+        return root.vertical ? Px.snap((root.width - root.w[i]) / 2) : Px.snap(root.panel-x + 1px + root.pad + root.pre[i]);
+    }
+    // A row's tiles stand on one line and grow up out of the panel.
+    pure function by(i: int) -> length {
+        return root.vertical ? Px.snap(root.panel-y + 1px + root.pad + root.pre[i]) : Px.snap(root.panel-y + 38px - root.w[i]);
+    }
+    pure function inside(i: int, x: length, y: length) -> bool {
+        return root.w[i] > 0px && x >= root.bx(i) && x < root.bx(i) + root.w[i] && y >= root.by(i) && y < root.by(i) + root.w[i];
+    }
+    pure function hit(x: length, y: length) -> int {
+        return root.inside(0, x, y) ? 0 : root.inside(1, x, y) ? 1 : root.inside(2, x, y) ? 2
+            : root.inside(3, x, y) ? 3 : root.inside(4, x, y) ? 4 : root.inside(5, x, y) ? 5 : root.inside(6, x, y) ? 6 : -1;
+    }
+    // The short name: the tile's tooltip and its accessible name (`foot_dock::Item::name`).
+    pure function label-of(kind: int) -> string {
+        return kind == 0 ? "Settings" : kind == 1 ? "History" : kind == 2 ? "Downloads" : kind == 3 ? "Shield"
+            : kind == 4 ? "Terminal" : kind == 5 ? "Extensions" : kind == 6 ? "Bookmarks"
+            : "Add";
+    }
+    pure function active-of(kind: int) -> bool {
+        return kind == 0 ? root.settings-open && !root.shield-open && !root.extensions-open : kind == 1 ? root.history-open
+            : kind == 2 ? root.downloads-open : kind == 3 ? root.shield-open : kind == 4 ? root.term-open
+            : kind == 5 ? root.extensions-open : kind == 6 ? root.bookmarks-open : false;
+    }
+    function run(i: int) {
+        let kind = root.kind-of(i);
+        if (kind == 0) { root.settings(); }
+        else if (kind == 1) { root.history(); }
+        else if (kind == 2) { root.downloads(); }
+        else if (kind == 3) { root.shield(); }
+        else if (kind == 4) { root.terminal(); }
+        else if (kind == 5) { root.extensions(); }
+        else if (kind == 6) { root.bookmarks(); }
+        else if (kind == -1) { root.open-menu(i); }
+    }
+    // The menu of tile `i`, with its box in the window.
+    // How many tiles are tools (the "+" tile is not one, and never moves).
+    property <int> tools: root.n > 0 && root.kind-of(root.n - 1) == -1 ? root.n - 1 : root.n;
+    // The place tile `i` stands in now: the lifted one in its aim, the ones it passed moved one place back.
+    pure function slot(i: int) -> int {
+        if (!root.lifted) { return i; }
+        if (i == root.from) { return root.to; }
+        if (root.from < root.to && i > root.from && i <= root.to) { return i - 1; }
+        if (root.to < root.from && i >= root.to && i < root.from) { return i + 1; }
+        return i;
+    }
+    // The tile's colours follow the place it stands in.
+    pure function colour-at(i: int) -> color {
+        return root.tiles[root.slot(i)].colour;
+    }
+    pure function ink-at(i: int) -> color {
+        return root.tiles[root.slot(i)].ink;
+    }
+    pure function ring-at(i: int) -> color {
+        return root.tiles[root.slot(i)].ring;
+    }
+    // The place the pointer aims at, from the rest places as drawn (seven tiles rest a little under 30 px); far off
+    // the dock, the old one.
+    pure function aim(x: length, y: length) -> int {
+        if (root.is-far(x, y)) { return root.from; }
+        // (Never the live sizes: they still shrink back for a moment after the lift.)
+        let pitch = root.rest-w + root.gap-for(root.rest-sum);
+        let total = root.n * pitch - root.gap-for(root.rest-sum);
+        let pad = root.pad-for(root.rest-sum);
+        let first = root.vertical ? root.height - 4px - (total + 2 * pad + 2px) + 1px + pad : (root.width - total) / 2;
+        let along = (root.vertical ? y : x) - first - root.rest-w / 2;
+        return max(0, min(root.tools - 1, Math.round(along / pitch)));
+    }
+    pure function is-far(x: length, y: length) -> bool {
+        return x < root.panel-x - root.far || x > root.panel-x + root.panel-w + root.far
+            || y < root.panel-y - root.far || y > root.panel-y + root.panel-h + root.far;
+    }
+    // Where tile `i` is drawn: its place's, or under the pointer while it is the lifted one (held inside the panel).
+    pure function tx(i: int) -> length {
+        if (root.lifted && i == root.from && !root.vertical) {
+            return Px.snap(max(root.panel-x, min(root.panel-x + root.panel-w - root.w[i], root.mx - root.w[i] / 2)));
         }
-        if !root.collapsed: Text {
-            x: 32px;
-            width: max(0px, parent.width - 36px);
-            height: parent.height;
-            text: root.label;
-            font-family: Theme.font-ui;
-            font-size: 12.5px;
-            color: ta.has-hover || root.active ? Theme.text : Theme.dim;
-            vertical-alignment: center;
-            overflow: elide;
+        // In the rail the lifted tile stands a little out of the column.
+        return root.bx(root.slot(i)) + (root.lifted && i == root.from ? 3px : 0px);
+    }
+    pure function ty(i: int) -> length {
+        if (root.lifted && i == root.from) {
+            return root.vertical ? Px.snap(max(root.panel-y, min(root.panel-y + root.panel-h - root.w[i], root.my - root.w[i] / 2)))
+                : root.by(i) - 4px;
         }
-        ta := TouchArea {
-            clicked => { root.clicked(); }
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
-                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
-                    root.menu(card.absolute-position.x, card.absolute-position.y, card.width, card.height);
-                }
+        return root.by(root.slot(i));
+    }
+    public function cancel-drag() {
+        root.lifted = false;
+        root.down-i = -1;
+    }
+    function drag(x: length, y: length, start-x: length, start-y: length) {
+        if (root.down-i < 0) { return; }
+        if (!root.lifted) {
+            if (abs((x - start-x) / 1px) < root.slop / 1px && abs((y - start-y) / 1px) < root.slop / 1px) { return; }
+            root.from = root.down-i;
+            root.to = root.down-i;
+            root.lifted = true;
+            root.swallow = true;
+            root.over = -1;
+            root.tip("", 0px, 0px, 0px, 0px);
+        }
+        root.mx = x;
+        root.my = y;
+        root.to = root.aim(x, y);
+    }
+    function drop() {
+        root.down-i = -1;
+        if (!root.lifted) { return; }
+        let kind = root.kind-of(root.from);
+        let to = root.to;
+        let moved = to != root.from;
+        root.lifted = false;
+        if (moved) { root.reorder(kind, to); }
+    }
+    function open-menu(i: int) {
+        root.menu(root.kind-of(i), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i), root.w[i], root.w[i]);
+    }
+    function point(x: length, y: length) {
+        root.at = root.vertical ? y - (root.height - 4px) : x - root.width / 2;
+        let i = root.hit(x, y);
+        if (i != root.over) {
+            root.over = i;
+            if (i < 0) {
+                root.tip("", 0px, 0px, 0px, 0px);
+            } else {
+                // The tooltip stands by the tile's rest size: in the row above the size it grows to, in the rail beside.
+                let room = root.vertical ? 0px : 14px;
+                root.tip(root.label-of(root.kind-of(i)), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i) - room,
+                    root.w[i], root.w[i] + room);
             }
-            changed has-hover => {
-                if (root.collapsed && self.has-hover) {
-                    root.tip(root.tip-text, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
-                } else if (!self.has-hover) {
-                    root.tip("", 0px, 0px, 0px, 0px);
-                }
+        }
+    }
+    function press(x: length, y: length, right: bool) {
+        root.tip("", 0px, 0px, 0px, 0px);
+        let i = root.hit(x, y);
+        if (right && i >= 0) { root.open-menu(i); }
+        root.swallow = false;
+        root.down-i = !right && i >= 0 && i < root.tools && root.tools > 1 ? i : -1;
+    }
+    function click(x: length, y: length, from-x: length, from-y: length) {
+        let i = root.hit(x, y);
+        // A press on one tile let go on another does nothing.
+        if (i >= 0 && i == root.hit(from-x, from-y)) { root.run(i); }
+    }
+    changed hovered => {
+        if (!root.hovered) {
+            root.over = -1;
+            root.tip("", 0px, 0px, 0px, 0px);
+        }
+    }
+
+    // The panel's shadow (the mockup's 0 8px 20px): the software renderer draws no drop shadow, so three faint layers
+    // step down under it.
+    for a[i] in [0.09, 0.06, 0.03]: Rectangle {
+        x: root.panel-x;
+        y: root.panel-y + (i + 1) * 2px;
+        width: root.panel-w;
+        height: root.panel-h;
+        border-radius: 14px;
+        background: black.with-alpha(a);
+    }
+    // Turned from a row to a column (or back): the old pointer place means nothing there.
+    changed vertical => {
+        root.cancel-drag();
+        root.at = 10000px;
+        root.over = -1;
+    }
+    Rectangle {
+        x: root.panel-x;
+        y: root.panel-y;
+        width: root.panel-w;
+        height: root.panel-h;
+        border-radius: 14px;
+        background: Theme.side-flat;
+        border-width: 1px;
+        border-color: Theme.wash-14;
+    }
+    // Some styles' tiles are see-through: the lifted one carries the panel's colour, so no neighbour shows under it.
+    if root.lifted: Rectangle {
+        x: root.tx(root.from);
+        y: root.ty(root.from);
+        z: 1;
+        width: root.w[root.from];
+        height: self.width;
+        border-radius: 9px;
+        background: Theme.side-flat;
+    }
+    for t[i] in root.tiles: DockButton {
+        visible: i < 7;
+        x: root.tx(i);
+        y: root.ty(i);
+        z: root.lifted && i == root.from ? 1 : 0;
+        // The others slide aside; the lifted one stays on the pointer.
+        animate x, y { duration: root.lifted && i != root.from ? Motion.d(150ms) : 0ms; easing: ease-out; }
+        width: root.w[i];
+        background: root.colour-at(i);
+        ink: root.ink-at(i);
+        ring: root.ring-at(i);
+        path: DockGlyphs.path-of(t.kind);
+        label: root.label-of(t.kind);
+        active: root.active-of(t.kind);
+        ring-mode: t.kind == 2 ? (root.dl-active > 0 ? 1 : root.dl-done ? 2 : 0) : 0;
+        ring-f: root.dl-fraction < 0 ? 0.25 : max(0.03, min(0.999, root.dl-fraction));
+        animate ring-f { duration: Motion.d(150ms); easing: ease-out; }
+        accessible-checkable: t.kind == 4;
+        accessible-checked: t.kind == 4 && root.term-open;
+        activate => { root.run(i); }
+    }
+    ta := TouchArea {
+        clicked => { if (!root.swallow) { root.click(self.mouse-x, self.mouse-y, self.pressed-x, self.pressed-y); } }
+        pointer-event(e) => {
+            // (A TouchArea's `moved` is called only while it is pressed; a hover move comes as this event.)
+            if (e.kind == PointerEventKind.move) {
+                if (self.pressed) { root.drag(self.mouse-x, self.mouse-y, self.pressed-x, self.pressed-y); }
+                if (!root.lifted) { root.point(self.mouse-x, self.mouse-y); }
             }
+            if (e.kind == PointerEventKind.down) { root.press(self.mouse-x, self.mouse-y, e.button == PointerEventButton.right); }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { root.drop(); }
+            if (e.kind == PointerEventKind.cancel) { root.cancel-drag(); }
         }
     }
 }
@@ -205,42 +638,92 @@ component SideRow inherits Rectangle {
     in property <int> index;
     in property <bool> collapsed;
     in property <bool> carrying;
-    callback press(length /* pointer y, window */);
-    callback drag-moved(length);
+    // The new look's picks: the front row takes the page's own colour (9.1E), a hover card says more (9.8A).
+    in property <bool> tinted: false;
+    // A ghost (G1) takes no pointer; `shrink` is its height factor.
+    in property <bool> inert: false;
+    in property <float> shrink: 1.0;
+    callback press(length /* pointer x, window */, length /* pointer y, window */);
+    callback drag-moved(length, length);
     callback drag-released();
     // The press ended without a release reaching the row (Slint's `cancel`: the grab lost to Alt+Tab or the Win key).
     callback drag-cancelled();
     callback closed();
     callback tab-menu(length, length);
     callback tip(string, length, length, length, length);
+    // This row is the front tab (its place in the list), said when that changes: the list's marker follows it (9.14D).
+    callback activated(int, string);
+    // The list's one hover chip (4.1C) follows these: the pointer came on or left this row (its place and id), how far
+    // the pointer is from the row's middle (-1 to 1, the light leans toward it), and whether the row is pressed.
+    callback hovered(int, string, bool);
+    callback lean(float);
+    callback held(bool);
 
     property <bool> left-held: false;
+    property <bool> right-cancel: false;
     property <bool> hov: ta.has-hover || close-btn.over;
+    // The front row's fill (also the carried row's): the site's colour when the tabs are coloured, else the plain wash.
+    property <color> front-fill: root.tinted && root.tab.coloured ? root.tab.tint : Theme.text.with-alpha(0.09);
+    property <int> act-idx: root.tab.active ? root.index : -1;
+    changed act-idx => { if (root.act-idx >= 0) { root.activated(root.act-idx, root.tab.id); } }
+    init => { if (root.act-idx >= 0) { root.activated(root.act-idx, root.tab.id); } }
+    // The chip is told again when this row's place or tab changes under a still pointer (a tab opened above it).
+    property <string> tab-id: root.tab.id;
+    property <bool> down: ta.pressed;
+    changed hov => { if (root.index >= 0 && !root.inert) { root.hovered(root.index, root.tab.id, root.hov); } }
+    changed index => { if (root.hov && root.index >= 0 && !root.inert) { root.hovered(root.index, root.tab.id, true); } }
+    changed tab-id => { if (root.hov && root.index >= 0 && !root.inert) { root.hovered(root.index, root.tab.id, true); } }
+    changed down => { if (root.index >= 0 && !root.inert) { root.held(root.down); } }
     height: 30px;
+    // The carried row is drawn over its neighbours (a row later in the list would draw its text over it), and while it
+    // is carried the neighbours' text fades a little, so the two never read as one overlapped line.
+    property <bool> carried: root.carrying && root.tab.active && !root.inert;
+    property <bool> yields: root.carrying && !root.tab.active && !root.inert;
+    z: root.carried ? 5 : 0;
+    property <float> yield-f: root.yields ? 0.28 : 1.0;
+    animate yield-f { duration: Motion.d(90ms); easing: ease-out; }
+
+    // A member of a split sits 3 px in, clear of the group's bar.
+    property <length> indent: root.tab.group > 0 && !root.collapsed ? 3px : 0px;
 
     card := Rectangle {
-        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
-        y: root.tab.offset;
-        width: root.collapsed ? 32px : parent.width - 12px;
-        height: 30px;
+        // The bump (G1, 4.5D) grows the card by 2 px each side and back, a stepped size.
+        x: (root.collapsed ? (parent.width - 32px) / 2 : 6px) + root.indent - 2px * root.tab.bump;
+        y: root.tab.offset - 1px * root.tab.bump;
+        width: (root.collapsed ? 32px : parent.width - 12px) - root.indent + 4px * root.tab.bump;
+        height: 30px * root.shrink + 2px * root.tab.bump;
+        opacity: (1.0 - root.tab.unborn) * root.shrink * root.yield-f;
         border-radius: Theme.radius-row;
-        background: root.tab.active ? Theme.text.with-alpha(0.09)
-            : (root.hov && !root.carrying ? Theme.text.with-alpha(0.045) : transparent);
-        animate background { duration: Motion.d(90ms); }
-
+        // The front tab's fill is the list's sliding marker (9.14D); a carried row draws its own while it moves.
+        // A resting row of a coloured list carries its wash; the front row's is the marker (or this fill while carried).
+        // Never animated: a click or a key switch shows its new state at once (Max, 2026-12-16).
+        background: root.tab.active ? (root.carrying ? root.front-fill : transparent)
+            : root.tinted && root.tab.coloured ? root.tab.wash : transparent;
+        clip: true;
         ta := TouchArea {
+            enabled: !root.inert;
             mouse-cursor: root.carrying ? MouseCursor.grabbing : MouseCursor.default;
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                     root.left-held = true;
                     root.tip("", 0px, 0px, 0px, 0px);
-                    root.press(self.mouse-y + card.absolute-position.y);
+                    root.press(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && root.left-held) {
+                    // A right click while the row is held cancels the drag (and opens no menu).
+                    root.left-held = false;
+                    root.right-cancel = true;
+                    root.drag-cancelled();
+                } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                    // A cancel whose right button went up elsewhere must not eat this click's menu.
+                    root.right-cancel = false;
                 } else if (e.kind == PointerEventKind.up) {
                     if (e.button == PointerEventButton.left) {
                         root.left-held = false;
                         root.drag-released();
                     } else if (e.button == PointerEventButton.middle) {
                         root.closed();
+                    } else if (e.button == PointerEventButton.right && root.right-cancel) {
+                        root.right-cancel = false;
                     } else if (e.button == PointerEventButton.right) {
                         root.tab-menu(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
                     }
@@ -251,14 +734,20 @@ component SideRow inherits Rectangle {
                 }
             }
             moved => {
+                if (root.index >= 0 && !root.inert) {
+                    root.lean(max(-1.0, min(1.0, (self.mouse-x - parent.width / 2) / max(1px, parent.width / 2))));
+                }
                 if (root.left-held) {
-                    root.drag-moved(self.mouse-y + card.absolute-position.y);
+                    root.drag-moved(self.mouse-x + card.absolute-position.x, self.mouse-y + card.absolute-position.y);
                 }
             }
             // Collapsed, a row is an icon only: its title is its tooltip.
             changed has-hover => {
                 if (root.collapsed && self.has-hover && !self.pressed) {
                     root.tip(root.tab.title, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+                } else if (root.tinted && !root.collapsed && root.tab.detail != "" && self.has-hover && !self.pressed) {
+                    // 9.8A, the hover card: text only, the title, the site, the ads blocked.
+                    root.tip(root.tab.title + "\n" + root.tab.detail, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
                 } else if (!self.has-hover) {
                     root.tip("", 0px, 0px, 0px, 0px);
                 }
@@ -270,7 +759,7 @@ component SideRow inherits Rectangle {
             y: (parent.height - 16px) / 2;
             icon: root.tab.icon;
             has-icon: root.tab.has-icon;
-            glyph: root.tab.page == 1 ? Glyphs.cog : root.tab.page == 2 ? Glyphs.clock : root.tab.page == 3 ? Glyphs.download : "";
+            glyph: Glyphs.page(root.tab.page);
             // No loading or sleep marks on the row (Max, 2026-12-12: "remove the dot and moon that shows in the tab
             // bar to indicate loading or sleeping and other stuff if there's that too"): the icon and title stay as is.
             dim: false;
@@ -312,121 +801,127 @@ component SideRow inherits Rectangle {
     }
 }
 
-// One bookmark row. A click opens the page (or the folder); a right click asks for its menu.
-component BookmarkLine inherits Rectangle {
-    in property <BookmarkItem> item;
-    callback clicked();
-    callback menu(length, length);
-    height: 28px;
-    Rectangle {
-        x: root.item.inner ? 20px : 6px;
-        width: parent.width - self.x - 6px;
-        height: 26px;
-        y: 1px;
-        border-radius: Theme.radius-row;
-        background: ta.pressed ? Theme.text.with-alpha(0.08) : ta.has-hover ? Theme.text.with-alpha(0.045) : transparent;
-        animate background { duration: Motion.d(90ms); }
-        accessible-role: button;
-        accessible-label: root.item.title;
-        accessible-action-default => { root.clicked(); }
-        if root.item.folder: Path {
-            x: 8px - self.stroke-width / 2;
-            y: (parent.height - 14px) / 2 - self.stroke-width / 2;
-            width: 14px + self.stroke-width;
-            height: 14px + self.stroke-width;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: Glyphs.folder;
-            fill: root.item.open ? Theme.icon.with-alpha(0.3) : transparent;
-            stroke: ta.has-hover ? Theme.text-soft : Theme.icon;
-            stroke-width: 1.6 * 14px / 24;
-            stroke-line-join: round;
-        }
-        if !root.item.folder: SiteMark {
-            x: 8px;
-            y: (parent.height - self.height) / 2;
-            size: 14px;
-            has-icon: root.item.has-icon;
-            icon: root.item.icon;
-            letter: root.item.letter;
-            tint: root.item.tint;
-        }
-        Text {
-            x: 30px;
-            width: parent.width - 30px - (root.item.folder ? 26px : 8px);
-            height: parent.height;
-            text: root.item.title;
-            font-family: Theme.font-ui;
-            font-size: 12.5px;
-            color: ta.has-hover ? Theme.text : Theme.text-soft;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        // A folder's chevron: right while it is shut, down while it is open.
-        if root.item.folder: Path {
-            x: parent.width - 18px - self.stroke-width / 2;
-            y: (parent.height - 10px) / 2 - self.stroke-width / 2;
-            width: 10px + self.stroke-width;
-            height: 10px + self.stroke-width;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: root.item.open ? Glyphs.chevron-down : Glyphs.chevron-right;
-            fill: transparent;
-            stroke: Theme.dim;
-            stroke-width: 2.2 * 10px / 24;
-            stroke-line-cap: round;
-            stroke-line-join: round;
-        }
-        ta := TouchArea {
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
-                    root.menu(self.mouse-x + self.absolute-position.x, self.mouse-y + self.absolute-position.y);
-                }
-            }
-            clicked => { root.clicked(); }
-        }
-    }
-}
-
 export component Sidebar inherits Rectangle {
     in property <[TabRow]> rows;
+    // Tab row motion (G1): the rows that are not in the list now, and how far the list's end is from its slots.
+    in property <[GhostRow]> ghosts;
+    in property <length> tab-tail: 0px;
+    // The new look's picks (a window look other than Classic): the tab rows' tint and hover card, the foot's dock.
+    in property <bool> tinted: false;
+    // The height of the draggable top. Zero when the window's top row runs across the window above the sidebar (17E).
+    in property <length> top-h: Theme.bar-height;
     in property <bool> collapsed;
     in property <bool> carrying;
-    // The bookmarks section (hidden while the sidebar is collapsed).
-    in property <[BookmarkItem]> bookmarks;
-    // The store could not be read ("": it could): the empty bookmarks say so in place of the Ctrl+D hint.
-    in property <string> store-error;
-    callback bookmark-clicked(int);
-    callback bookmark-menu(int, length, length);
-    callback bookmark-folder();
     // Where the first row starts in the window, for the drag's lanes (the list scrolled in).
     out property <length> list-top: list.absolute-position.y + list.content-y;
-    callback tab-pressed(int, length);
-    callback tab-moved(length);
+    callback tab-pressed(int, length, length);
+    callback tab-moved(length, length);
     callback tab-released();
     callback tab-cancelled();
     callback tab-close(int);
     callback tab-menu(int, length, length);
     callback new-tab();
-    callback toggle();
     callback tip(string, length, length, length, length);
     // The settings row at the foot (Max, 2026-12-13: settings and collapse at the sidebar's bottom): lit while a
     // settings page is in front; a right click asks for its menu.
     in property <bool> settings-open;
     callback settings();
     callback settings-menu(length, length, length, length);
-    out property <length> cog-x: settings-row.box-x;
-    out property <length> cog-y: settings-row.box-y;
-    out property <length> cog-w: settings-row.box-w;
-    out property <length> cog-h: settings-row.box-h;
+    // The dock's other buttons (9.16D): History, Downloads with the progress of the files, Ad blocking and the
+    // terminal. `history-open`: the History tab is in front.
+    in property <bool> history-open;
+    in property <bool> bookmarks-open;
+    in property <bool> shield-open;
+    in property <bool> term-open;
+    callback shield();
+    callback terminal();
+    out property <[length]> dock-boxes: dock.boxes;
+    // The dock's tiles (Rust: `foot_dock::tiles`), the Extensions page open, and a tile's menu (its number, its box).
+    in property <[DockTile]> dock-tiles;
+    in property <bool> extensions-open;
+    callback extensions();
+    callback dock-menu(int, length, length, length, length);
+    callback dock-reorder(int, int);
+    // A tile is lifted (Escape puts it back).
+    out property <bool> dock-lifted: dock.lifted;
+    public function cancel-dock-drag() { dock.cancel-drag(); }
+    // Downloads' tile in the window (0 wide: not in the dock).
+    out property <length> dl-tile-x: dock.dl-box-x;
+    out property <length> dl-tile-y: dock.dl-box-y;
+    out property <length> dl-tile-w: dock.dl-box-w;
+    in property <bool> downloads-open;
+    in property <int> dl-active;
+    in property <float> dl-fraction: -1;
+    in property <bool> dl-done;
+    callback history();
+    callback bookmarks();
+    callback downloads();
+    out property <length> cog-x: dock.box-x;
+    out property <length> cog-y: dock.box-y;
+    out property <length> cog-w: dock.box-w;
+    out property <length> cog-h: dock.box-h;
 
-    // Under the top, the tab list (its new tab row at its end), the bookmarks' header and the bookmarks share the
-    // height. The bookmarks take at most 240 px, and at most 40 % of what they share with the tab list (two rows at
-    // least), so a short window keeps its tab list (audit 2026-12-06, 41).
-    property <length> shared-h: max(0px, body.height - (root.collapsed ? 0px : 30px));
-    property <length> bm-h: root.collapsed ? 0px
-        : root.bookmarks.length == 0 ? 34px
-        : min(root.bookmarks.length * 28px + 6px, min(240px, max(62px, root.shared-h * 0.4)));
+    // Under the top, the tab list (its new tab row at its end) takes the whole body; the foot is under it. No
+    // bookmarks block here (Max, 2026-12-15, round H1): bookmarks live in the address bar's list and the pages.
+    // The front tab's marker (9.14D): one shape under the front row. It moves at once, never a glide (Max,
+    // 2026-12-16); the page area keeps its own switch motion (9.14C).
+    property <int> mark-i: -1;
+    property <length> mark-top: 0px;
+    // The row the marker is on (its id), and whether the last move was the same row changing its place in the list (a tab
+    // opened or closed above it): then the marker rides the row's own slide.
+    property <string> mark-id;
+    property <bool> mark-snap: false;
+    // A new front row gets the shape at its slot and leaves the row's own offset alone: after the front tab closed,
+    // the next row slides up into the slot, and the shape must not jump down to meet it and glide back.
+    property <bool> mark-ok: root.mark-i >= 0 && root.mark-i < root.rows.length;
+    property <length> mark-off: root.mark-ok && root.mark-snap ? root.rows[root.mark-i].offset : 0px;
+    // The hover chip (4.1C, magnetic glide with lean): one shape that glides from the row the pointer was on to the one
+    // it is on, in the list's own coordinates (so a scroll moves it with the rows, never off them).
+    property <int> hov-i: -1;
+    property <string> hov-id;
+    property <bool> hov-on: false;
+    property <bool> hov-snap: true;
+    property <bool> hov-down: false;
+    property <float> hov-lean: 0.0;
+    property <length> hov-top: 0px;
+    property <bool> hov-ok: root.hov-i >= 0 && root.hov-i < root.rows.length;
+    property <length> hov-off: root.hov-ok ? root.rows[root.hov-i].offset : 0px;
+    property <bool> hov-front: root.hov-ok && root.rows[root.hov-i].active;
+    animate hov-top { duration: root.hov-snap ? 0ms : Motion.d(120ms); easing: ease-out; }
+    function hover-at(i: int, id: string, on: bool) {
+        if (on) {
+            leave.running = false;
+            root.hov-snap = !root.hov-on || id == root.hov-id;
+            root.hov-top = i * 32px;
+            root.hov-i = i;
+            root.hov-id = id;
+            root.hov-on = true;
+        } else if (id == root.hov-id) {
+            leave.running = true;
+        }
+    }
+    // The 2 px between rows is not a leave: the chip waits a moment before it fades.
+    leave := Timer {
+        interval: 70ms;
+        running: false;
+        triggered => {
+            root.hov-on = false;
+            self.running = false;
+        }
+    }
+    property <float> mark-born: root.mark-ok && root.mark-snap ? 1.0 - root.rows[root.mark-i].unborn : 1.0;
+    function mark-to(n: int, id: string) {
+        // The rows made again (a tab opened or closed elsewhere) say the same thing.
+        if (id == root.mark-id && n == root.mark-i) {
+            // It rides its row's own slide from here on.
+            root.mark-snap = true;
+            return;
+        }
+        root.mark-snap = id == root.mark-id;
+        root.mark-id = id;
+        root.mark-top = n * 32px;
+        root.mark-i = n;
+    }
     // The tab list's height, and the new tab row's top in the window (it scrolls with the list), for the e2e.
     out property <length> list-h: list.height;
     out property <length> new-tab-y: new-row.absolute-position.y;
@@ -446,7 +941,7 @@ export component Sidebar inherits Rectangle {
     VerticalLayout {
         // The top: the window moves by it.
         top := Rectangle {
-            height: Theme.bar-height;
+            height: root.top-h;
             WindowMoveArea {
                 width: parent.width;
                 height: parent.height;
@@ -458,29 +953,118 @@ export component Sidebar inherits Rectangle {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
-                height: max(0px, root.shared-h - root.bm-h);
-                content-height: max(self.height, root.rows.length * 32px + 32px + 4px);
+                height: max(0px, body.height);
+                content-height: max(self.height, root.rows.length * 32px + root.tab-tail + 32px + 4px);
                 interactive: !root.carrying;
+                // A held row is picked up at once: a press is not kept back to see whether it pans the list.
+                mouse-drag-pan-enabled: false;
+                // Split view (3A): one shared ground behind a group's rows and a thin bar at their left, accent when
+                // the group is the one shown.
+                for row[i] in root.rows: Rectangle {
+                    x: root.collapsed ? (parent.width - 38px) / 2 : 4px;
+                    // It moves with its rows when they make room for a tab from another window.
+                    y: i * 32px - (row.group == 1 ? 2px : 0px) + (root.carrying ? 0px : row.offset);
+                    width: root.collapsed ? 38px : parent.width - 8px;
+                    height: row.group == 1 ? 34px : 32px;
+                    visible: row.group > 0 && self.opacity > 0;
+                    // A new group's ground comes in softly.
+                    opacity: row.group > 0 ? 1 : 0;
+                    animate opacity { duration: Motion.d(150ms); easing: ease-out; }
+                    background: Theme.text.with-alpha(0.06);
+                    border-top-left-radius: row.group == 1 ? 8px : 0px;
+                    border-top-right-radius: row.group == 1 ? 8px : 0px;
+                    border-bottom-left-radius: row.group == 3 ? 8px : 0px;
+                    border-bottom-right-radius: row.group == 3 ? 8px : 0px;
+                    Rectangle {
+                        x: 1px;
+                        y: row.group == 1 ? 6px : 0px;
+                        width: 3px;
+                        height: parent.height - self.y - (row.group == 3 ? 6px : 0px);
+                        border-radius: 1.5px;
+                        background: row.group-front ? Theme.accent-line() : Theme.dim2;
+                    }
+                }
+                // 9.14D, the front tab's marker.
+                marker := Rectangle {
+                    property <length> indent: !root.collapsed && root.mark-i >= 0 && root.mark-i < root.rows.length && root.rows[root.mark-i].group > 0 ? 3px : 0px;
+                    x: (root.collapsed ? (parent.width - 32px) / 2 : 6px) + self.indent;
+                    width: (root.collapsed ? 32px : parent.width - 12px) - self.indent;
+                    y: root.mark-top + root.mark-off;
+                    height: 30px;
+                    // A pinned row in flight has not landed: the shape waits for it.
+                    opacity: root.mark-born;
+                    border-radius: Theme.radius-row;
+                    background: root.tinted && root.mark-i >= 0 && root.mark-i < root.rows.length && root.rows[root.mark-i].coloured
+                        ? root.rows[root.mark-i].tint : Theme.text.with-alpha(root.collapsed ? 0.14 : 0.09);
+                    visible: root.mark-i >= 0 && !root.carrying;
+                    // In the rail the chip is all there is of the title: a short accent bar on its left edge (mockup 9.10,
+                    // "the front tab keeps an accent bar") says which icon is the front tab, in any theme (look W3).
+                    if root.collapsed: Rectangle {
+                        x: 1px;
+                        y: (parent.height - self.height) / 2;
+                        width: 2px;
+                        height: 14px;
+                        border-radius: 1px;
+                        background: Theme.accent;
+                    }
+                }
+                chip := Rectangle {
+                    // The light leans 2 to 3 px toward the pointer (the chip itself moves a little) and deepens on a press.
+                    property <length> indent: !root.collapsed && root.hov-ok && root.rows[root.hov-i].group > 0 ? 3px : 0px;
+                    x: (root.collapsed ? (parent.width - 32px) / 2 : 6px) + self.indent + root.hov-lean * 2.5px;
+                    width: (root.collapsed ? 32px : parent.width - 12px) - self.indent;
+                    y: root.hov-top + root.hov-off;
+                    height: 30px;
+                    border-radius: Theme.radius-row;
+                    // In a coloured list the chip carries the hovered row's own hover wash, so the colour glides with it (the
+                    // row itself keeps its resting wash: its fill used to jump ahead of the chip).
+                    background: root.hov-down ? Theme.wash-2e
+                        : root.tinted && root.hov-ok && root.rows[root.hov-i].coloured ? root.rows[root.hov-i].wash-hover : Theme.wash-12;
+                    // Under the front row too (it is not drawn there, see `visible`): leaving that row never fades it in.
+                    opacity: root.hov-on && !root.carrying ? 1.0 : 0.0;
+                    animate opacity { duration: Motion.d(90ms); easing: ease-out; }
+                    animate x { duration: Motion.d(60ms); easing: ease-out; }
+                    animate background { duration: Motion.d(90ms); easing: ease-out; }
+                    // Gone at once when its row becomes the front one: a fading chip would make a click look animated.
+                    visible: self.opacity > 0.01 && !root.hov-front;
+                }
                 for row[i] in root.rows: SideRow {
                     y: i * 32px;
                     width: parent.width;
+                    activated(n, id) => { root.mark-to(n, id); }
+                    hovered(n, id, on) => { root.hover-at(n, id, on); }
+                    lean(v) => { root.hov-lean = v; }
+                    held(d) => { root.hov-down = d; }
                     tab: row;
                     index: i;
                     collapsed: root.collapsed;
                     carrying: root.carrying;
-                    press(y) => { root.tab-pressed(i, y); }
-                    drag-moved(y) => { root.tab-moved(y); }
+                    tinted: root.tinted;
+                    press(x, y) => { root.tab-pressed(i, x, y); }
+                    drag-moved(x, y) => { root.tab-moved(x, y); }
                     drag-released => { root.tab-released(); }
                     drag-cancelled => { root.tab-cancelled(); }
                     closed => { root.tab-close(i); }
                     tab-menu(x, y) => { root.tab-menu(i, x, y); }
                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 }
+                // G1: a closed tab keeps its slot and shrinks; a pinned tab flies along its arc.
+                for g in root.ghosts: SideRow {
+                    x: g.x;
+                    y: g.y;
+                    width: parent.width;
+                    tab: g.tab;
+                    index: -1;
+                    collapsed: root.collapsed;
+                    tinted: root.tinted;
+                    inert: true;
+                    shrink: g.f;
+                }
                 // The new tab row, right under the last tab (Max, 2026-12-11: "below the last tab, not at the bottom of the
                 // sidebar"): it scrolls with the tabs. Labelled when expanded (no tooltip), a plus with a tooltip when
                 // collapsed.
                 new-row := Rectangle {
-                    y: root.rows.length * 32px;
+                    y: root.rows.length * 32px + root.tab-tail;
                     width: parent.width;
                     height: 32px;
                     Rectangle {
@@ -531,93 +1115,34 @@ export component Sidebar inherits Rectangle {
                     }
                 }
             }
-            // The bookmarks: a header with the new folder button, then the rows (scrolled when there are many).
-            if !root.collapsed: Rectangle {
-                y: list.height;
-                width: parent.width;
-                height: 30px;
-                Rectangle {
-                    x: 12px;
-                    y: 0px;
-                    width: parent.width - 24px;
-                    height: Px.hair();
-                    background: Theme.divider;
-                }
-                Text {
-                    x: 14px;
-                    height: parent.height;
-                    text: "Bookmarks";
-                    font-family: Theme.font-ui;
-                    font-size: 11.5px;
-                    font-weight: 600;
-                    letter-spacing: 0.2px;
-                    color: Theme.dim;
-                    vertical-alignment: center;
-                }
-                SideButton {
-                    x: parent.width - 8px - self.width;
-                    y: (parent.height - self.height) / 2;
-                    size: 20px;
-                    glyph: 10px;
-                    path: Glyphs.plus-sidebar;
-                    label: "New folder";
-                    clicked => { root.bookmark-folder(); }
-                    hovered(on) => {
-                        root.tip(on ? "New folder" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
-                    }
-                }
-            }
-            // No bookmarks yet: one line says how to make one.
-            if !root.collapsed && root.bookmarks.length == 0: Rectangle {
-                y: list.height + 30px;
-                width: parent.width;
-                height: 34px;
-                Text {
-                    x: 14px;
-                    width: parent.width - 28px;
-                    height: 26px;
-                    text: root.store-error != "" ? "Bookmarks are not available." : "Press Ctrl+D to bookmark a page.";
-                    font-family: Theme.font-ui;
-                    font-size: 11.5px;
-                    color: Theme.dim;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-            if !root.collapsed && root.bookmarks.length > 0: Flickable {
-                y: list.height + 30px;
-                width: parent.width;
-                height: root.bm-h;
-                content-height: root.bookmarks.length * 28px + 6px;
-                for item[i] in root.bookmarks: BookmarkLine {
-                    y: i * 28px;
-                    width: parent.width;
-                    item: item;
-                    clicked => { root.bookmark-clicked(i); }
-                    menu(x, y) => { root.bookmark-menu(i, x, y); }
-                }
-            }
         }
-        // The foot: Settings, and under it Collapse or Expand.
+        // The foot: the floating dock (9.16D) in every window look, a column in the collapsed rail.
         foot := VerticalLayout {
             padding-top: 2px;
             padding-bottom: 4px;
-            settings-row := FootRow {
-                collapsed: root.collapsed;
-                path: Glyphs.cog;
-                label: "Settings";
-                tip-text: "Settings (Ctrl+,)";
-                active: root.settings-open;
-                clicked => { root.settings(); }
-                menu(x, y, w, h) => { root.settings-menu(x, y, w, h); }
-                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
-            }
-            FootRow {
-                collapsed: root.collapsed;
-                path: root.collapsed ? Glyphs.chevrons-right : Glyphs.chevrons-left;
-                label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
-                tip-text: self.label;
-                clicked => { root.toggle(); }
+            dock := FootDock {
+                height: root.collapsed ? 228px : 54px;
+                vertical: root.collapsed;
+                tiles: root.dock-tiles;
+                settings-open: root.settings-open;
+                history-open: root.history-open;
+                bookmarks-open: root.bookmarks-open;
+                downloads-open: root.downloads-open;
+                shield-open: root.shield-open;
+                extensions-open: root.extensions-open;
+                term-open: root.term-open;
+                dl-active: root.dl-active;
+                dl-fraction: root.dl-fraction;
+                dl-done: root.dl-done;
+                settings => { root.settings(); }
+                extensions => { root.extensions(); }
+                menu(k, x, y, w, h) => { root.dock-menu(k, x, y, w, h); }
+                reorder(k, to) => { root.dock-reorder(k, to); }
+                history => { root.history(); }
+                bookmarks => { root.bookmarks(); }
+                downloads => { root.downloads(); }
+                shield => { root.shield(); }
+                terminal => { root.terminal(); }
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
         }

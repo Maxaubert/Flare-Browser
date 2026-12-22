@@ -5,12 +5,13 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use crate::backend::{
     ControllerProbe, CookieImport, DownloadControl, ExtChange, FindAsk, ImportCookie, KeyFilter,
-    LoadedExtension, Nav, PageBridge, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend,
-    WebEvent,
+    LoadedExtension, Nav, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot, ViewSink,
+    WebBackend, WebEvent,
 };
 use crate::url::PhysRect;
 
@@ -36,12 +37,20 @@ pub enum Call {
     /// `suspend` and `resume` of the tab's page.
     Suspend(String),
     Resume(String),
+    /// `mute` of the tab's page.
+    Muted(String, bool),
+    /// `set_link_glance` of the tab's page.
+    LinkGlance(String, bool),
     /// `set_background` of the tab's page.
     Background(String, bool),
+    /// `set_page_look`: the scheme and the background.
+    PageLook(PageLook),
     /// `close_all` (the window is ending).
     CloseAll,
     /// The answer to a download: its id and the file it is saved to (None: refused).
     Download(u64, Option<std::path::PathBuf>),
+    /// `answer_permission`: the request's id and whether it was allowed.
+    Permission(u64, bool),
     /// A pause, resume or cancel of a download under way.
     DownloadControl(u64, DownloadControl),
     /// A find in the tab's page.
@@ -64,6 +73,8 @@ pub enum Call {
     Cdp(String, u64, String, String),
     /// An answer to the bridge's script: tab, context and the script.
     BridgeReply(String, i64, String),
+    /// The app's own site was mapped (host, folder) or unmapped.
+    MapSite(String, Option<std::path::PathBuf>),
     /// A view was asked for in a slot that is not a tab's page (an overlay).
     OpenView {
         slot: Slot,
@@ -72,12 +83,16 @@ pub enum Call {
         visible: bool,
     },
     ViewBounds(Slot, PhysRect),
+    /// `move_view`: the slot and its new parent window.
+    MoveView(Slot, isize),
     ViewVisible(Slot, bool),
     CloseView(Slot),
     /// `set_view_zoom` of an overlay (a page's is `Zoom`).
     ViewZoom(Slot, f64),
     /// `set_view_corners`: the slot and the radius.
     ViewCorners(Slot, f64),
+    /// `set_page_corners`: the radius for every page view.
+    PageCorners(f64),
 }
 
 /// How a test plays the page's DevTools: method and params in, the answer out.
@@ -93,6 +108,7 @@ pub struct FakeView {
     pub suspended: bool,
     /// Behind the front tab (`set_background`): its memory target is Low.
     pub background: bool,
+    pub muted: bool,
     /// The zoom asked for (`set_view_zoom`), kept as the host keeps it, also before the view is live.
     pub zoom: f64,
     /// The radius of its rounded corners (`set_view_corners`); 0: square.
@@ -104,6 +120,14 @@ pub struct FakeView {
 pub struct FakeState {
     pub calls: Vec<Call>,
     pub views: BTreeMap<Slot, FakeView>,
+    /// The window each moved view sits in (`move_view`); a view not here is in the window it was made in.
+    pub parents: BTreeMap<Slot, isize>,
+    /// The window new views are made in (`set_parent`; 0: not said).
+    pub window: isize,
+    /// Views whose window was destroyed while they were still in it ([`FakeWeb::destroy_window`]).
+    pub dead: std::collections::BTreeSet<Slot>,
+    /// `move_view` answers false, as an engine that refuses.
+    pub refuse_moves: bool,
     /// When set, `open` answers `Failed` instead of making a view.
     pub fail: Option<(String, bool)>,
     /// When set, a still answers with this PNG (else None: it could not be taken).
@@ -132,6 +156,10 @@ pub struct FakeState {
     pub cookies_refused: Vec<usize>,
     /// When set, `import_cookies` is never answered.
     pub cookies_silent: bool,
+    /// The last `set_page_look` (None: never asked), as the host keeps it for views made later.
+    pub look: Option<PageLook>,
+    /// The last `set_page_corners`: a page view made later takes it.
+    pub page_corners: f64,
 }
 
 #[derive(Clone)]
@@ -221,6 +249,12 @@ impl WebBackend for FakeWeb {
             });
             return;
         }
+        let page_corners = s.page_corners;
+        s.dead.remove(slot);
+        if s.window != 0 {
+            let window = s.window;
+            s.parents.insert(slot.clone(), window);
+        }
         s.views.insert(
             slot.clone(),
             FakeView {
@@ -229,8 +263,9 @@ impl WebBackend for FakeWeb {
                 visible,
                 suspended: false,
                 background: slot.is_page() && !visible,
+                muted: false,
                 zoom: 1.0,
-                corners: 0.0,
+                corners: if slot.is_page() { page_corners } else { 0.0 },
             },
         );
         drop(s);
@@ -270,6 +305,22 @@ impl WebBackend for FakeWeb {
 
     fn parent_moved(&mut self) {
         self.state.borrow_mut().calls.push(Call::ParentMoved);
+    }
+
+    fn set_parent(&mut self, parent: isize) {
+        self.state.borrow_mut().window = parent;
+    }
+
+    fn move_view(&mut self, slot: &Slot, parent: isize) -> bool {
+        let mut s = self.state.borrow_mut();
+        s.calls.push(Call::MoveView(slot.clone(), parent));
+        if s.views.contains_key(slot) {
+            if s.refuse_moves || s.dead.contains(slot) {
+                return false;
+            }
+            s.parents.insert(slot.clone(), parent);
+        }
+        true
     }
 
     fn set_view_visible(&mut self, slot: &Slot, visible: bool) {
@@ -339,6 +390,12 @@ impl WebBackend for FakeWeb {
         self.wake(&Slot::page(tab));
     }
 
+    fn set_page_look(&mut self, look: PageLook) {
+        let mut s = self.state.borrow_mut();
+        s.calls.push(Call::PageLook(look));
+        s.look = Some(look);
+    }
+
     fn set_background(&mut self, tab: &str, background: bool) {
         let mut s = self.state.borrow_mut();
         s.calls.push(Call::Background(tab.into(), background));
@@ -347,10 +404,27 @@ impl WebBackend for FakeWeb {
         }
     }
 
+    fn set_muted(&mut self, tab: &str, muted: bool) {
+        let mut s = self.state.borrow_mut();
+        s.calls.push(Call::Muted(tab.into(), muted));
+        if let Some(v) = s.views.get_mut(&Slot::page(tab)) {
+            v.muted = muted;
+        }
+    }
+
+    fn set_link_glance(&mut self, tab: &str, on: bool) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::LinkGlance(tab.into(), on));
+    }
+
     fn close_view(&mut self, slot: &Slot) {
         let mut s = self.state.borrow_mut();
         s.calls.push(close_call(slot));
         s.views.remove(slot);
+        s.parents.remove(slot);
+        s.dead.remove(slot);
     }
 
     fn close_all(&mut self) {
@@ -361,6 +435,13 @@ impl WebBackend for FakeWeb {
         }
         s.calls.push(Call::CloseAll);
         s.views.clear();
+    }
+
+    fn answer_permission(&mut self, id: u64, allow: bool) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::Permission(id, allow));
     }
 
     fn answer_download(&mut self, id: u64, save_to: Option<std::path::PathBuf>) {
@@ -421,6 +502,13 @@ impl WebBackend for FakeWeb {
         self.state.borrow_mut().bridge = bridge;
     }
 
+    fn map_site(&mut self, host: &str, folder: Option<&Path>) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::MapSite(host.into(), folder.map(Path::to_path_buf)));
+    }
+
     fn bridge_reply(&mut self, tab: &str, context: i64, js: &str) {
         self.state
             .borrow_mut()
@@ -466,6 +554,17 @@ impl WebBackend for FakeWeb {
             v.corners = radius;
         }
         s.calls.push(Call::ViewCorners(slot.clone(), radius));
+    }
+
+    fn set_page_corners(&mut self, radius: f64) {
+        let mut s = self.state.borrow_mut();
+        s.page_corners = radius;
+        for (slot, v) in s.views.iter_mut() {
+            if slot.is_page() {
+                v.corners = radius;
+            }
+        }
+        s.calls.push(Call::PageCorners(radius));
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {
@@ -583,6 +682,7 @@ impl WebBackend for FakeWeb {
                     .collect();
                 Some(Ok(CookieImport {
                     added: n - refused.len(),
+                    lasting: n - refused.len(),
                     refused,
                 }))
             }
@@ -601,7 +701,48 @@ impl WebBackend for FakeWeb {
             autofill: true,
             suspended: v.suspended,
             memory_low: slot.is_page() && v.background,
+            muted: v.muted,
             ..ControllerProbe::default()
         })
+    }
+}
+
+impl FakeWeb {
+    /// The app destroyed the window `window`: a view still in it is dead, as the engine's is.
+    pub fn destroy_window(&self, window: isize) {
+        let mut s = self.state.borrow_mut();
+        let dead: Vec<Slot> = s
+            .parents
+            .iter()
+            .filter(|(_, w)| **w == window)
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        s.dead.extend(dead);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn move_view_keeps_the_view_and_records_its_new_parent() {
+        let mut web = FakeWeb::new(Arc::new(|_| {}));
+        let slot = Slot::page("t1");
+        web.open("t1", "https://a.example/", PhysRect::default(), true);
+        let before = web.view(&slot);
+        web.move_view(&slot, 7);
+        assert_eq!(web.view(&slot), before, "not made again");
+        assert_eq!(web.state.borrow().parents.get(&slot), Some(&7));
+        assert!(web.calls().contains(&Call::MoveView(slot.clone(), 7)));
+    }
+
+    #[test]
+    fn move_view_of_a_slot_with_no_view_does_nothing() {
+        let mut web = FakeWeb::new(Arc::new(|_| {}));
+        web.move_view(&Slot::page("t9"), 7);
+        assert!(web.state.borrow().parents.is_empty());
+        assert!(web.view(&Slot::page("t9")).is_none());
     }
 }

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::shell::{ExtPlan, ExtState, Omni, PageState, Shell};
+use crate::shell::{ExtPlan, ExtState, InternalPage, Omni, PageState, Shell};
 use fb_tabs::keymap::{Key, vk};
 use fb_web::url::Phase;
 use fb_web::{ControllerProbe, Slot};
@@ -71,6 +71,26 @@ pub enum Cmd {
     Close(usize),
     /// The new tab button.
     NewTab,
+    /// The page of the pane `tab` takes the keys (split view): the engine's own focus event.
+    PaneFocus(String),
+    /// A left press at a point of the window (client pixels), as the split's pane click.
+    PaneClick(i32, i32),
+    /// A press on the tab row at `index` that stays held (split view's drag).
+    DragStart(usize),
+    /// The held row's pointer at a point of the window (client pixels).
+    DragTo(i32, i32, Option<usize>),
+    /// The held button goes up.
+    DragDrop,
+    /// The held drag is cancelled, as by a right click or a lost grab.
+    DragCancel,
+    /// The gap at `gap` (in the state's order) dragged by `(dx, dy)` client pixels and let go.
+    GapDrag {
+        gap: usize,
+        dx: i32,
+        dy: i32,
+    },
+    /// The double click on the gap at `gap`.
+    GapDouble(usize),
     /// A right click on the row at `index`: the tab menu.
     Menu(usize),
     /// A row of the open menu (its place).
@@ -135,6 +155,10 @@ pub enum Cmd {
     ClickPage,
     /// A left click through the window on the toolbar's address field (it types there: no centered bar, PR 13).
     ClickAddress,
+    /// The permission drawer's button (0 Allow once, 1 Allow always, 2 Block), as its click.
+    PermChoose(i32),
+    /// A picture of the open menu's window, written to this path.
+    MenuShot(String),
     /// Ctrl+F's bar opens and the text is typed into its field.
     Find(String),
     /// The find bar's next and previous buttons.
@@ -233,6 +257,14 @@ pub enum Cmd {
     },
     /// The pointer onto the close button (its tooltip shows), or off it with `"off": true`.
     TermCloseHover(bool),
+    /// `WM_CLOSE` to the main window, as its title bar's X or Alt+F4 send it (the real close path).
+    CloseWindow,
+    /// The window at `index` (oldest first) is the one the commands act on, the state describes, and used last.
+    FocusWindow(usize),
+    /// `WM_CLOSE` to every shown window of the UI thread, winit's own hidden one among them.
+    CloseAllWindows,
+    /// winit's own window is destroyed: no wake-up of the event loop arrives after this.
+    LoseLoopWindow,
     /// The detached window's own close (its title bar's X).
     TermCloseWindow,
     /// A key with its modifiers into the panel's key handler (the one its body's key callback calls): `"key"` is
@@ -526,6 +558,25 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "pick" => Cmd::Pick(index("index")?),
         "close" => Cmd::Close(index("index")?),
         "new-tab" => Cmd::NewTab,
+        "pane-focus" => Cmd::PaneFocus(v["tab"].as_str()?.to_string()),
+        "pane-click" => Cmd::PaneClick(
+            i32::try_from(v["x"].as_i64()?).ok()?,
+            i32::try_from(v["y"].as_i64()?).ok()?,
+        ),
+        "drag-start" => Cmd::DragStart(index("index")?),
+        "drag-to" => Cmd::DragTo(
+            i32::try_from(v["x"].as_i64()?).ok()?,
+            i32::try_from(v["y"].as_i64()?).ok()?,
+            index("window"),
+        ),
+        "drag-drop" => Cmd::DragDrop,
+        "drag-cancel" => Cmd::DragCancel,
+        "gap-drag" => Cmd::GapDrag {
+            gap: index("gap")?,
+            dx: i32::try_from(v["dx"].as_i64().unwrap_or(0)).ok()?,
+            dy: i32::try_from(v["dy"].as_i64().unwrap_or(0)).ok()?,
+        },
+        "gap-double" => Cmd::GapDouble(index("gap")?),
         "menu" => Cmd::Menu(index("index")?),
         "menu-pick" => Cmd::MenuPick(i32::try_from(v["item"].as_i64()?).ok()?),
         "menu-close" => Cmd::MenuClose,
@@ -550,7 +601,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "type-here" => Cmd::TypeHere(v["text"].as_str()?.to_string()),
         "press" => {
             let key = v["key"].as_str()?;
-            if !matches!(key, "down" | "up" | "home" | "end" | "enter" | "escape") {
+            if !matches!(
+                key,
+                "down" | "up" | "home" | "end" | "enter" | "escape" | "backspace"
+            ) {
                 return None;
             }
             Cmd::Press(key.to_string())
@@ -651,6 +705,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             stay: v["stay"].as_bool().unwrap_or(false),
         },
         "term-close-hover" => Cmd::TermCloseHover(!v["off"].as_bool().unwrap_or(false)),
+        "close-window" => Cmd::CloseWindow,
+        "focus-window" => Cmd::FocusWindow(index("index")?),
+        "close-all-windows" => Cmd::CloseAllWindows,
+        "lose-loop-window" => Cmd::LoseLoopWindow,
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {
             text: v["key"]
@@ -686,6 +744,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             dy: i32::try_from(v["dy"].as_i64()?).ok()?,
         },
         "snapshot" => Cmd::Snapshot(v["path"].as_str()?.to_string()),
+        "menu-shot" => Cmd::MenuShot(v["path"].as_str()?.to_string()),
+        "perm-choose" => Cmd::PermChoose(i32::try_from(index("button")?).ok()?),
         "downloads-popup-shot" => Cmd::DownloadsPopupShot(v["path"].as_str()?.to_string()),
         "settings-glow" => Cmd::SettingsGlow,
         "chord" => Cmd::Chord {
@@ -932,6 +992,7 @@ fn probe_json(probe: Option<&ControllerProbe>) -> Value {
             "child_windows": p.child_windows.len(),
             "suspended": p.suspended,
             "memory_low": p.memory_low,
+            "muted": p.muted,
         })
     }))
 }
@@ -1076,10 +1137,15 @@ pub fn tabs_json(shell: &Shell) -> Value {
                         Some(u32::from_be_bytes(b.get(16..20)?.try_into().ok()?))
                     }));
                 v["opened"] = json!(page.opened);
+                // A new tab: its row says so and may have the browser's own icon.
+                v["new_tab"] = json!(page.new_tab);
+                v["start_icon"] = json!(shell.start_icon(&t.id));
                 v["asleep"] = json!(shell.is_asleep(&t.id));
                 v["sleep"] = json!(shell.sleep_level(&t.id).word());
                 v["keep_awake"] = json!(shell.kept_awake(&t.id));
                 v["audio"] = json!(shell.playing(&t.id));
+                // The small picture of the page is made (the Ctrl+Tab switcher's).
+                v["pictured"] = json!(shell.thumb_of(&t.id).is_some());
                 v["guard"] = json!(shell.sleep_guard(&t.id).map(|g| g.word()));
                 v["probe"] = probe_json(web.probe(&t.id).as_ref());
                 // The browser's own page the tab shows (2026-12-12: pages open as tabs), else null.
@@ -1355,6 +1421,27 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     v["active"] = json!(shell.active());
     v["active_index"] = json!(shell.active().and_then(|a| shell.tabs().index_of(a)));
     v["mru"] = json!(shell.tabs().mru());
+    // The split shown: each pane's box (window client pixels) and the browser's page it draws.
+    v["split"] = shell.split_shown().map_or(Value::Null, |split| {
+        let area = shell.bounds();
+        let panes: Vec<Value> = split
+            .panes
+            .iter()
+            .map(|(id, r, page)| {
+                json!({
+                    "id": id,
+                    "box": [area.x + r.x, area.y + r.y, r.w, r.h],
+                    "page": page.map(InternalPage::label),
+                })
+            })
+            .collect();
+        let gaps: Vec<Value> = split
+            .gaps
+            .iter()
+            .map(|(r, row)| json!({"box": [area.x + r.x, area.y + r.y, r.w, r.h], "row": row}))
+            .collect();
+        json!({ "panes": panes, "gaps": gaps })
+    });
     // The shows and hides of the tabs' views, in order (PR 14: no other tab shows on the way to a new one).
     v["shown_log"] = json!(
         shell
@@ -1365,6 +1452,15 @@ pub fn shell_json(hwnd: isize, shell: &Shell, park: &Park, ui: &UiFacts) -> Valu
     );
     v["walking"] = json!(shell.walking());
     v["controllers"] = json!(web.controllers());
+    // The new tab page made ahead: in no tab list, its view hidden.
+    v["spare"] = shell.spare().map_or(Value::Null, |(id, ready)| {
+        let probe = web.probe(id);
+        json!({
+            "id": id,
+            "ready": ready,
+            "visible": probe.as_ref().map(|p| p.visible),
+        })
+    });
     let sc = shell.sleep_config();
     v["sleep"] = json!({
         "on": sc.on,
@@ -1498,6 +1594,34 @@ mod tests {
             foreground: false,
             problems: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_drag_commands_parse() {
+        for (text, cmd) in [
+            (r#""do":"drag-start","index":2"#, Cmd::DragStart(2)),
+            (r#""do":"drag-to","x":400,"y":8"#, Cmd::DragTo(400, 8, None)),
+            (
+                r#""do":"drag-to","x":400,"y":8,"window":1"#,
+                Cmd::DragTo(400, 8, Some(1)),
+            ),
+            (r#""do":"drag-drop""#, Cmd::DragDrop),
+            (r#""do":"drag-cancel""#, Cmd::DragCancel),
+            (
+                r#""do":"gap-drag","gap":0,"dx":40"#,
+                Cmd::GapDrag {
+                    gap: 0,
+                    dx: 40,
+                    dy: 0,
+                },
+            ),
+            (r#""do":"gap-double","gap":0"#, Cmd::GapDouble(0)),
+        ] {
+            let parsed = parse_cmd(&format!(r#"{{"id":1,{text}}}"#));
+            assert_eq!(parsed, Some((1, cmd)), "{text}");
+        }
+        let esc = parse_cmd(r#"{"id":1,"do":"key","key":"esc"}"#);
+        assert!(matches!(esc, Some((1, Cmd::Key { .. }))), "{esc:?}");
     }
 
     #[test]
@@ -1710,6 +1834,9 @@ mod tests {
             ("term-hide", Cmd::TermHide),
             ("term-focus", Cmd::TermFocus),
             ("term-close-window", Cmd::TermCloseWindow),
+            ("close-window", Cmd::CloseWindow),
+            ("close-all-windows", Cmd::CloseAllWindows),
+            ("lose-loop-window", Cmd::LoseLoopWindow),
             ("term-close-click", Cmd::TermCloseClick { stay: false }),
             ("term-close-hover", Cmd::TermCloseHover(true)),
         ] {
