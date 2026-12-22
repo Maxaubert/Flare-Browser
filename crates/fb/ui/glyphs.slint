@@ -15,6 +15,13 @@ export global Glyphs {
     out property <string> pin: "M15 3l6 6-3 1-4 4 .5 4.5L10 14l-6 6-1-1 6-6-4.5-4.5L9 8l4-4z";
     out property <string> menu-close: "M7 7l10 10M17 7L7 17";
     out property <string> badge-lock: "M5.5 11h13v9.5h-13zM8 11V8a4 4 0 0 1 8 0v3";
+    out property <string> home: "M4 11.2L12 4.2l8 7M6.2 9.6v10h11.6v-10M10 19.6v-5.4h4v5.4";
+    // The icon of a tab with none of a site: the browser's own pages (`AppPage::number`), and a new tab's
+    // (`StartIcon::number`, from 11). "": the site's.
+    public pure function page(n: int) -> string {
+        return n == 1 ? cog : n == 2 ? clock : n == 3 ? download : n == 4 ? moon : n == 5 ? bookmark
+            : n == 11 ? home : n == 12 ? badge-globe : n == 13 ? star : "";
+    }
     out property <string> badge-globe: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5a3.8 8.5 0 0 1 0 17a3.8 8.5 0 0 1 0-17z";
     // The sidebar button of the mockups (9.16B, 17E): a window frame with its left panel marked; it both collapses and
     // opens the sidebar.

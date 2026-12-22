@@ -275,6 +275,12 @@ export component AppWindow inherits Window {
     in-out property <string> start-address;
     in property <string> start-error;
     callback start-mode-picked(int);
+    in property <int> start-icon;
+    callback start-icon-picked(int);
+    out property <length> start-icon-x: settings.start-icon-x;
+    out property <length> start-icon-y: settings.start-icon-y;
+    out property <length> start-icon-w: settings.start-icon-w;
+    out property <length> start-icon-h: settings.start-icon-h;
     callback start-address-edited(string);
     out property <length> start-mode-x: settings.start-mode-x;
     out property <length> start-mode-y: settings.start-mode-y;
@@ -1334,6 +1340,8 @@ export component AppWindow inherits Window {
                             start-address <=> root.start-address;
                             start-error: root.start-error;
                             start-mode-picked(i) => { root.start-mode-picked(i); }
+                            start-icon: root.start-icon;
+                            start-icon-picked(i) => { root.start-icon-picked(i); }
                             start-address-edited(t) => { root.start-address-edited(t); }
                             newtab-background-picked(i) => { root.newtab-background-picked(i); }
                             newtab-choose => { root.newtab-choose(); }

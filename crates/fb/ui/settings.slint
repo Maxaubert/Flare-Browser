@@ -37,7 +37,7 @@ export global SettingsKeys {
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
     out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
-    out property <string> nt-start: "new tab page custom address url default home start page open website";
+    out property <string> nt-start: "new tab page custom address url default home start page open website icon home globe star";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
     out property <string> nt-pic: "new tab picture wallpaper choose file image photo dark layer";
     out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus your added";
@@ -763,6 +763,13 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> start-address;
     in property <string> start-error;
     callback start-mode-picked(int);
+    // The icon of a new tab: 0 home, 1 globe, 2 star, 3 the site's own (a custom address only).
+    in property <int> start-icon;
+    callback start-icon-picked(int);
+    out property <length> start-icon-x: start-icons.absolute-position.x;
+    out property <length> start-icon-y: start-icons.absolute-position.y;
+    out property <length> start-icon-w: start-shows ? start-icons.width : 0px;
+    out property <length> start-icon-h: start-icons.height;
     callback start-address-edited(string);
     // The two choices' box and the address field's (window coordinates), for the e2e's clicks.
     out property <length> start-mode-x: start-mode.absolute-position.x;
@@ -1155,6 +1162,17 @@ export component SettingsPage inherits Rectangle {
                                     edited(t) => { root.start-address-edited(t); }
                                     escape => { root.close(); }
                                 }
+                            }
+                        }
+                        StackRow {
+                            divider: true;
+                            title: "New tab icon";
+                            line: "In the tab list, until you go somewhere in the tab.";
+                            start-icons := Segmented {
+                                labels: root.start-custom ? ["Home", "Globe", "Star", "Site's own"] : ["Home", "Globe", "Star"];
+                                // The default page has no icon of its own: the globe stands in.
+                                chosen: !root.start-custom && root.start-icon == 3 ? 1 : root.start-icon;
+                                picked(i) => { root.start-icon-picked(i); }
                             }
                         }
                     }

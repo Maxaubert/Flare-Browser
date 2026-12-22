@@ -75,14 +75,18 @@ pub(super) fn saved_title(p: &PageState) -> String {
     }
 }
 
-/// A row's title: the page's title, else its address, else "New tab".
+pub(super) const NEW_TAB: &str = "New tab";
+
+/// A row's title: "New tab" for one, else the page's title, else its address.
 pub fn tab_title(p: &PageState) -> String {
-    if !p.title.trim().is_empty() {
+    if p.new_tab && p.failed.is_none() {
+        NEW_TAB.to_string()
+    } else if !p.title.trim().is_empty() {
         p.title.clone()
     } else if !shown_address(&p.url).is_empty() {
         p.url.clone()
     } else {
-        "New tab".to_string()
+        NEW_TAB.to_string()
     }
 }
 
@@ -150,6 +154,7 @@ impl Shell {
         {
             p.untouched = false;
             p.start_load = false;
+            p.new_tab = false;
             p.visited.clear();
         }
         if self.hold_tab.as_deref() == Some(id)

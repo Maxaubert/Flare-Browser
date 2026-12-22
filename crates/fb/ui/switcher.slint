@@ -4,6 +4,17 @@
 // switches with no bar) and goes when Ctrl is let go (`switcher_glue.rs`: its snapshot on a layered
 // window of ours over the live page, as the downloads card is shown). It takes no clicks and no keys. No motion.
 import { Theme, Px } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+
+component GlyphMark inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: Theme.icon;
+    stroke-width: 1.6 * self.width / 24;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
 
 export global SwitchLook {
     // One tab's box and the gap between boxes (logical px); the bar's padding.
@@ -27,6 +38,8 @@ export struct SwitchItem {
     tint: color,
     // The browser's own pages have no site icon: the first letter stands in.
     letter: string,
+    // A new tab's own icon instead (`Glyphs.page`); 0: none.
+    page: int,
     // The tab the walk is on.
     marked: bool,
 }
@@ -83,7 +96,14 @@ export component TabSwitcher inherits Window {
                         height: 16px;
                         source: it.icon;
                     }
-                    if !it.has-thumb && !it.has-icon: Text {
+                    if !it.has-thumb && !it.has-icon && it.page != 0: GlyphMark {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 28px;
+                        height: 28px;
+                        commands: Glyphs.page(it.page);
+                    }
+                    if !it.has-thumb && !it.has-icon && it.page == 0: Text {
                         text: it.letter;
                         font-family: Theme.font-ui;
                         font-size: 28px;
@@ -100,8 +120,15 @@ export component TabSwitcher inherits Window {
                     height: 16px;
                     source: it.icon;
                 }
+                if it.page != 0: GlyphMark {
+                    x: 14px;
+                    y: 8px + SwitchLook.pic-h + 12px;
+                    width: 16px;
+                    height: 16px;
+                    commands: Glyphs.page(it.page);
+                }
                 Text {
-                    x: it.has-icon ? 36px : 14px;
+                    x: it.has-icon || it.page != 0 ? 36px : 14px;
                     y: 8px + SwitchLook.pic-h + 8px;
                     width: parent.width - self.x - 12px;
                     height: 24px;

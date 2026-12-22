@@ -110,6 +110,15 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
         ),
         &json!({"saved": saved, "state": s["settings"]["start"]}),
     )?;
+    // The new tab icon: the third choice is the star (13).
+    std::thread::sleep(Duration::from_millis(400));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    let s = click_at(&mut run, &s["settings"]["start"]["icon_box"], 0.625)?;
+    check(
+        s["settings"]["start"]["icon"] == 2,
+        "a click chooses the star",
+        &s["settings"]["start"],
+    )?;
     if let Some(dir) = std::env::var_os("FB_E2E_SHOT_DIR") {
         std::thread::sleep(Duration::from_millis(500));
         let path = std::path::Path::new(&dir).join("newtab-url-settings.png");
@@ -147,6 +156,21 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
     )?;
     empty_field(&s)?;
     check(front_url(&s) == home, "the new tab is at the address", &s)?;
+    let front = |s: &Value| {
+        s["tabs"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["id"] == s["active"]).cloned())
+            .unwrap_or_default()
+    };
+    check(
+        front(&s)["new_tab"] == true && front(&s)["start_icon"] == 13,
+        "its row says New tab, with the star",
+        &front(&s),
+    )?;
+    if let Some(dir) = std::env::var_os("FB_E2E_SHOT_DIR") {
+        let path = std::path::Path::new(&dir).join("newtab-url-row.png");
+        run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
+    }
     let s = run.cmd(json!({"do": "type-here", "text": "pag"}))?;
     check(s["ui"]["address"] == "pag", "typing lands in the field", &s)?;
     let page: Value = run.script(false, PAGE)?;
@@ -179,6 +203,11 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
         s["tabs"].as_array().map_or(0, Vec::len) == tabs,
         "in the same tab",
         &s,
+    )?;
+    check(
+        front(&s)["new_tab"] == false && front(&s)["start_icon"] == 0,
+        "its row is the page's own again",
+        &front(&s),
     )?;
 
     // The new tab's own page is no visit.

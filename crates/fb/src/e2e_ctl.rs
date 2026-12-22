@@ -580,6 +580,8 @@ impl Ctl {
             "custom": app.get_start_custom(),
             "address": app.get_start_address().to_string(),
             "error": app.get_start_error().to_string(),
+            "icon": app.get_start_icon(),
+            "icon_box": [app.get_start_icon_x(), app.get_start_icon_y(), app.get_start_icon_w(), app.get_start_icon_h()],
             "mode_box": [app.get_start_mode_x(), app.get_start_mode_y(), app.get_start_mode_w(), app.get_start_mode_h()],
             "field_box": [app.get_start_field_x(), app.get_start_field_y(), app.get_start_field_w(), app.get_start_field_h()],
         });

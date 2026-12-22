@@ -2901,7 +2901,7 @@ impl Ctl {
         let coloured = self.tint_prefs.on;
         let (front, wash, wash_hover) = if coloured {
             // A page with no site (an app page, the new tab, a blank) has no colour of its own to wash with.
-            let base = if r.app_page.is_some() || host.is_empty() {
+            let base = if r.app_page.is_some() || r.start_icon != 0 || host.is_empty() {
                 tab_colour::Base::Neutral
             } else {
                 self.tint_cache
@@ -2952,7 +2952,7 @@ impl Ctl {
             sleep: r.sleep,
             keep_awake: r.keep_awake,
             offset: r.offset,
-            page: r.app_page.map_or(0, shell::AppPage::number),
+            page: r.app_page.map_or(r.start_icon, shell::AppPage::number),
             unborn: 0.0,
             bump: 0.0,
         }

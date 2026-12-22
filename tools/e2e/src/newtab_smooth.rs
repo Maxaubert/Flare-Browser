@@ -122,6 +122,10 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
             "a new tab page shows before its settings are in: {first}"
         ));
     }
+    let s = run.cmd(json!({"do": "noop"}))?;
+    if !(s["tabs"].as_array()).is_some_and(|t| t.iter().any(|t| t["start_icon"] == 11)) {
+        wrong.push("a new tab has no icon of its own".into());
+    }
     let a = area(&mut run)?;
     shot(&mut run, "newtab")?;
     // The address list open over the green page, then left by a tab switch: the window has last drawn the list over

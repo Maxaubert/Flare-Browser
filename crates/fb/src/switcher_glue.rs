@@ -367,7 +367,8 @@ impl Ctl {
                 .map_or(String::new(), |c| c.to_uppercase().collect())
                 .into(),
             title: title.as_str().into(),
-            has_icon: row.has_icon && r.app_page.is_none(),
+            has_icon: row.has_icon && r.app_page.is_none() && r.start_icon == 0,
+            page: r.start_icon,
             icon: row.icon,
             has_thumb: thumb.is_some(),
             thumb: thumb.unwrap_or_default(),

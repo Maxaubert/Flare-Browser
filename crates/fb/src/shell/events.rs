@@ -650,6 +650,7 @@ impl Shell {
             WebEvent::Url { url, .. } => {
                 // A new document: the count since the navigation began is its own.
                 p.blocked_kept = None;
+                p.moves_to(&url);
                 p.committed.clone_from(&url);
                 p.url = url;
             }
@@ -657,6 +658,7 @@ impl Shell {
                 // The same document stays (a `#fragment`, `history.pushState`): should a navigation have begun for
                 // it, the document keeps its count.
                 p.restore_blocked();
+                p.moves_to(&url);
                 p.committed.clone_from(&url);
                 // A step inside the page is a visit: the engine says no `Loaded` for `history.pushState` (single-page
                 // sites such as YouTube or GitHub), and the page's next title is then the new address's (audit
