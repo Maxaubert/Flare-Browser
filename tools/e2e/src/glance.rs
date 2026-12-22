@@ -48,7 +48,7 @@ fn gone(run: &mut Run) -> Result<Value, String> {
 
 /// A click on the element `id` of the page on show, with `modifiers` (1: Alt). It waits for the page's first paint:
 /// the engine drops input to a page that has not painted yet (seen 2026-12-21).
-fn click(run: &mut Run, id: &str, modifiers: u32) -> Result<(), String> {
+pub(crate) fn click(run: &mut Run, id: &str, modifiers: u32) -> Result<(), String> {
     let at = run.script_until(
         false,
         &format!("the element {id}"),

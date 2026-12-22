@@ -165,6 +165,7 @@ pub(crate) fn wire_winit_events(
                 }
                 if let Some(st) = reapply.take(Instant::now())
                     && !w.is_maximized()
+                    && !w.is_fullscreen()
                 {
                     w.set_size(slint::LogicalSize::new(st.width as f32, st.height as f32));
                     if !e2e && let (Some(x), Some(y)) = (st.x, st.y) {

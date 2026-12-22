@@ -12,6 +12,10 @@ use super::*;
 /// The room around the panes of a split, for the focused pane's ring (logical px).
 pub const RING_INSET: i32 = 3;
 
+/// Tells a page to leave full screen. Its answer means nothing.
+const EXIT_FULL: &str =
+    "void (document.fullscreenElement && document.exitFullscreen().catch(() => {}))";
+
 /// The split as the window draws it. Boxes are device pixels from the page area's corner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitShown {
@@ -323,10 +327,13 @@ impl Shell {
         }
     }
 
-    /// A page went into or out of full screen: its pane covers the page area, the others hide until it ends.
+    /// A page went into or out of full screen: it covers the whole window ([`Shell::page_full`]), and the other panes of
+    /// a split hide until it ends.
     pub(super) fn full_screen(&mut self, id: &str, on: bool) {
-        if on && self.is_visible(id) && self.front_in_split() {
-            self.focus_pane(id);
+        if on && self.is_visible(id) && self.app_page_of(id).is_none() {
+            if self.front_in_split() {
+                self.focus_pane(id);
+            }
             self.win.full = Some(id.to_string());
         } else if !on && self.win.full.as_deref() == Some(id) {
             self.win.full = None;
@@ -334,6 +341,38 @@ impl Shell {
             return;
         }
         self.sync_panes();
+    }
+
+    /// The page in full screen in this window, if any: the front tab, or the link popup. The window then covers its
+    /// monitor and shows only that page.
+    pub fn page_full(&self) -> Option<&str> {
+        if let Some(g) = self.win.glance.as_ref().filter(|g| g.full) {
+            return Some(&g.tab);
+        }
+        self.win
+            .full
+            .as_deref()
+            .filter(|id| self.active() == Some(id))
+    }
+
+    /// The app ends the full screen (another tab, a bar, Escape with the keys in the window): the window comes back at
+    /// once, and the page is told, so its own buttons follow. True when there was one.
+    pub fn end_full(&mut self) -> bool {
+        let popup = self.win.glance.as_ref().filter(|g| g.full);
+        let id = if let Some(id) = popup.map(|g| g.tab.clone()) {
+            self.glance_full(false);
+            id
+        } else if let Some(id) = self.win.full.take() {
+            self.sync_panes();
+            id
+        } else {
+            return false;
+        };
+        if self.has_view(&id) {
+            self.own_seq += 1;
+            self.web.run_script(&id, self.own_seq, EXIT_FULL);
+        }
+        true
     }
 
     // ---- the tab menu ----
@@ -383,7 +422,7 @@ impl Shell {
             log::info!("no split: {why:?}");
             return Vec::new();
         }
-        self.win.full = None;
+        self.end_full();
         self.win.switch = None;
         self.sync_panes();
         vec![self.keys_to_front()]

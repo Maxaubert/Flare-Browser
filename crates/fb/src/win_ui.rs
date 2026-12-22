@@ -54,6 +54,8 @@ pub(crate) struct WinUi {
     pub(crate) tip_timer: slint::Timer,
     /// The tooltip's own window while one shows (PR 23, [`tip_window`]): above the page's view, so the page stays live.
     pub(crate) tip_window: Option<tip_window::TipWindow>,
+    /// A page in full screen: the window's mode and the banner (`page_full`).
+    pub(crate) full: page_full::FullUi,
     /// The page area's click guard while the shown view waits for its still ([`click_guard`]).
     pub(crate) click_guard: Option<click_guard::ClickGuard>,
     /// The glow around the page while Claude works and Claude's pointer (PR 25, [`glow_window`]), made at the first
@@ -169,6 +171,7 @@ impl WinUi {
             tip_want: None,
             tip_timer: slint::Timer::default(),
             tip_window: None,
+            full: page_full::FullUi::default(),
             click_guard: None,
             glow_win: None,
             glow_timer: slint::Timer::default(),

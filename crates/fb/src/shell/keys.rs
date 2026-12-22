@@ -47,6 +47,14 @@ impl Shell {
         {
             return acts;
         }
+        // The keys are in the window, not in the page (which leaves full screen by itself on Escape).
+        if k.vk == fb_tabs::keymap::vk::ESCAPE
+            && !(k.ctrl || k.shift || k.alt)
+            && !self.overlay_open()
+            && self.end_full()
+        {
+            return vec![UiAct::FocusPage];
+        }
         if k.vk == fb_tabs::keymap::vk::ESCAPE
             && !(k.ctrl || k.shift || k.alt)
             && self.win.glance.is_some()
@@ -84,6 +92,19 @@ impl Shell {
     fn on_chord(&mut self, chord: Chord) -> Vec<UiAct> {
         self.close_menu();
         self.close_bookmark_menu();
+        // The bars, the pages and the terminal have no room beside a page in full screen: it ends for them. (A new
+        // front tab ends it too, in `front_changed`.)
+        if !matches!(
+            chord,
+            Chord::Reload
+                | Chord::Back
+                | Chord::Forward
+                | Chord::NextTab
+                | Chord::PrevTab
+                | Chord::CloseTab
+        ) {
+            self.end_full();
+        }
         let before = self.active().map(str::to_string);
         // The link popup in front: the keys are about it, or end it.
         if self.win.glance.is_some() {

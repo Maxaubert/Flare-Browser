@@ -403,3 +403,84 @@ fn the_stills_of_the_panes_are_let_go_with_the_overlay() {
     s.close_quick(false);
     assert!(s.still_parts().is_empty());
 }
+
+fn full(s: &mut Shell, tab: &str, on: bool) {
+    s.on_event(WebEvent::FullScreen {
+        tab: tab.into(),
+        on,
+    });
+}
+
+/// The scripts that told `tab` to leave full screen.
+fn told_to_leave(fake: &FakeWeb, tab: &str) -> usize {
+    fake.calls()
+        .iter()
+        .filter(|c| format!("{c:?}").contains("exitFullscreen") && format!("{c:?}").contains(tab))
+        .count()
+}
+
+#[test]
+fn one_page_alone_goes_into_full_screen_and_out_of_it() {
+    let (mut s, fake, _) = three();
+    full(&mut s, "t1", true);
+    assert_eq!(s.page_full(), None, "a tab behind cannot");
+    full(&mut s, "t3", true);
+    assert_eq!(s.page_full(), Some("t3"));
+    full(&mut s, "t3", false);
+    assert_eq!(s.page_full(), None);
+    assert_eq!(told_to_leave(&fake, "t3"), 0, "it left by itself");
+}
+
+#[test]
+fn another_tab_in_front_ends_full_screen_and_tells_the_page() {
+    let (mut s, fake, _) = three();
+    full(&mut s, "t3", true);
+    s.pick("t1");
+    assert_eq!(s.page_full(), None);
+    assert_eq!(told_to_leave(&fake, "t3"), 1);
+    s.pick("t3");
+    assert_eq!(s.page_full(), None, "it does not come back in it");
+}
+
+#[test]
+fn a_closed_or_failed_page_ends_full_screen() {
+    let (mut s, _fake, _) = three();
+    full(&mut s, "t3", true);
+    s.close_tab("t3");
+    assert_eq!(s.page_full(), None);
+    let front = s.active().unwrap().to_string();
+    full(&mut s, &front, true);
+    assert!(s.page_full().is_some());
+    s.on_event(WebEvent::Failed {
+        tab: front,
+        why: "gone".into(),
+        missing_runtime: false,
+    });
+    assert_eq!(s.page_full(), None);
+}
+
+#[test]
+fn escape_and_the_bars_keys_end_full_screen_but_reload_does_not() {
+    let key = |vk: u32, ctrl: bool| Key::new(vk, ctrl, false, false);
+    let esc = fb_tabs::keymap::vk::ESCAPE;
+    let (mut s, fake, _) = three();
+    for k in [
+        key(esc, false),
+        key(u32::from(b'L'), true),
+        key(u32::from(b'F'), true),
+    ] {
+        full(&mut s, "t3", true);
+        assert!(s.page_full().is_some());
+        s.on_key(&k, false);
+        assert_eq!(s.page_full(), None, "{k:?}");
+        s.on_key(&key(esc, false), false);
+        s.close_find();
+        s.close_omni(false);
+    }
+    assert!(told_to_leave(&fake, "t3") >= 3);
+    full(&mut s, "t3", true);
+    s.on_key(&key(esc, true), false);
+    assert!(s.page_full().is_some(), "Ctrl+Escape is not Escape");
+    s.on_key(&key(u32::from(b'R'), true), false);
+    assert!(s.page_full().is_some());
+}

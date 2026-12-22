@@ -51,6 +51,7 @@ mod ntp_page;
 mod ntp_read;
 mod ntp_widgets;
 mod omni_window;
+mod page_full;
 mod page_look;
 mod permissions;
 mod png_image;
@@ -412,9 +413,13 @@ fn window_attributes(
 /// The page's view in device pixels, as the window lays it out now: the page area less the window's resize band
 /// where the area reaches the window's edge (none while the window is maximised or full screen).
 fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
-    let band = hwnd_of(app)
-        .and_then(resize_edges::window_band)
-        .map_or(0, |b| b.x);
+    let band = if app.get_page_full() {
+        0
+    } else {
+        hwnd_of(app)
+            .and_then(resize_edges::window_band)
+            .map_or(0, |b| b.x)
+    };
     if app.get_resize_band() != band {
         app.set_resize_band(band);
     }
@@ -1955,6 +1960,7 @@ impl Ctl {
         self.shell.set_ui_scale(app.window().scale_factor());
         self.sync_popup_frame(app.window().scale_factor());
         self.sync_click_guard(&app);
+        self.sync_page_full(&app);
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
         let mut rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
@@ -2665,7 +2671,8 @@ impl Ctl {
     /// Looks at the window's size, place and mode: its normal bounds are saved when they changed. The e2e
     /// window is parked, so its place and mode are never saved (only its size).
     fn observe_window(&mut self) {
-        if self.ending {
+        // In full screen the place, the size and "maximised" saved last stay: the window comes back to them.
+        if self.ending || self.win.full.on {
             return;
         }
         let Some(app) = self.win.app.upgrade() else {
@@ -3059,7 +3066,11 @@ impl Ctl {
         };
         // No tooltip over an open toolbar popup: the pointer is on its way into the popup (PR 14), and the popup's
         // view would sit over the bubble.
-        if self.shell.dragging_any() || self.menu_is_up() || self.shell.ext_popup_open() {
+        if self.shell.dragging_any()
+            || self.menu_is_up()
+            || self.shell.ext_popup_open()
+            || self.win.full.on
+        {
             return;
         }
         // No tooltip while another app is in front (its rest may end after an Alt+Tab).

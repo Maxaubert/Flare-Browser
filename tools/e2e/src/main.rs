@@ -26,6 +26,7 @@ mod newtab_preload;
 mod newtab_smooth;
 mod newtab_url;
 mod omni;
+mod page_full;
 mod pages;
 mod pages_nav;
 mod permission_icon;
@@ -222,6 +223,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("glance", glance::dark, Needs::Nothing),
     ("glance-light", glance::light, Needs::Nothing),
     ("glance-pinned", glance::pinned, Needs::Nothing),
+    ("page-full", page_full::full, Needs::Nothing),
+    ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
     ("permission-icon", permission_icon::dark, Needs::Nothing),
     (
         "permission-icon-light",

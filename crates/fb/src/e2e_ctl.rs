@@ -654,6 +654,7 @@ impl Ctl {
             app.get_cog_h()
         ]);
         let mut state = state;
+        state["full"] = self.page_full_json(&app);
         state["window"] = self.win_id.0.into();
         state["windows"] = self.shell.windows_json();
         hook.write(&state);
