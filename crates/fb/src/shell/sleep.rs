@@ -194,6 +194,9 @@ impl Shell {
 
     /// The answer of one of the shell's own scripts: a scroll read goes on to its step.
     pub(super) fn own_answer(&mut self, id: u64, result: &Result<String, String>) {
+        if self.video_answer(id, result) {
+            return;
+        }
         let Some(r) = self.scroll_reads.remove(&id) else {
             // A scroll put back answers too: nothing to do.
             return;
@@ -310,6 +313,8 @@ impl Shell {
         self.scroll.remove(id);
         self.restore.remove(id);
         self.scroll_reads.retain(|_, r| r.tab != id);
+        self.video_asks.retain(|_, (t, _)| t != id);
+        self.videos.remove(id);
         self.download_tabs.retain(|_, t| t != id);
     }
 }

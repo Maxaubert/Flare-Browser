@@ -186,6 +186,16 @@ h.addEventListener('click', (e) => { e.preventDefault(); location.href = o + '/p
 document.getElementById('other').href = o + '/page-c'; document.getElementById('blank').href = o + '/page-c';</script>",
     ),
     (
+        "/video",
+        "fb-e2e video",
+        "<style>video{width:320px;height:180px;display:block}</style><h1>a page with a video</h1><div id=\"at\"></div>\
+<script>const c = document.createElement('canvas'); c.width = 320; c.height = 180; const g = c.getContext('2d'); let n = 0;\
+setInterval(() => { g.fillStyle = 'hsl(' + (n += 40) + ' 80% 50%)'; g.fillRect(0, 0, 320, 180); }, 100);\
+const v = document.createElement('video'); v.muted = true; v.srcObject = c.captureStream(); v.play();\
+const at = document.getElementById('at');\
+(location.search === '?shadow' ? at.attachShadow({mode: 'open'}) : at).append(v);</script>",
+    ),
+    (
         "/full",
         "fb-e2e full screen",
         "<style>#v{background:linear-gradient(90deg,#1fa040,#2040a0);width:320px;height:180px}</style>\

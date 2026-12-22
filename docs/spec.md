@@ -270,7 +270,8 @@ History search starts with indexed `LIKE` on URL and title. FTS5 is added only i
   the top row, find bar or docked terminal, Escape or a right click changes nothing (outside the window: below). A pinned tab
   stays pinned and a copy goes in; with one tab only, a new tab takes the other side.
 - Full screen (issue 132): a page that asks for it (a video's button) has the whole monitor: the window goes full
-  screen and only the page shows. A banner near the top says "<site> – To exit full screen, press Esc" with Chrome's times
+  screen and only the page shows. The monitor fades to black for the change and back, as in Chrome (150 ms to black, 80 ms when leaving, 280 ms back; not with
+  Windows' animations off). A banner near the top says "<site> – To exit full screen, press Esc" with Chrome's times
   (350 ms in, 3.8 s there, 700 ms out). It also ends with another tab in front, a permission question, a bar or page
   opened by its key, or a closed or failed page. The link popup's page can do the same; Escape then ends the full screen
   first, the popup next. F11 for the whole browser is not built.

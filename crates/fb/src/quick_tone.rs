@@ -50,6 +50,9 @@
 //! by [`FADE_IN_BY`], it fades in for a middle grey, and a read that comes later eases to the page's colour. A read
 //! ahead still under way at the open is kept, not asked again.
 //!
+//! Over a page that shows a video each read makes the video blink (issue 133), so the page is then read once, when the
+//! bar opens with no colour known for it, and not again.
+//!
 //! How the screen blends (`fb_win::advanced_color`) is read on a worker thread after each open: Windows' display
 //! queries ask the driver and may take some ms, and the open's motion runs on the window's thread.
 
@@ -621,6 +624,19 @@ impl Ctl {
         let page = self.tone_page_key(&tab).unwrap_or_default();
         let now = Instant::now();
         if self.win.qwin.tone.holds_off(&tab, page, open, now) {
+            return;
+        }
+        // Each read makes a video on show blink (issue 133): over one, only the first read of an open with no colour.
+        if self.shell.video_on_show(&tab)
+            && (!open
+                || self
+                    .win
+                    .qwin
+                    .tone
+                    .seen
+                    .get(&tab)
+                    .is_some_and(|(k, _)| *k == page))
+        {
             return;
         }
         let Some(f) = self.quick_tone_area() else {
