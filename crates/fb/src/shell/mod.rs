@@ -713,6 +713,10 @@ pub struct Shell {
     web: Box<dyn WebBackend>,
     /// Pictures of the tabs for the Ctrl+Tab switcher (pick 9.15).
     thumbs: crate::thumbs::Thumbs,
+    /// Front pages asked whether they show a video: the script's id to the tab and when.
+    video_asks: BTreeMap<u64, (String, Instant)>,
+    /// The tabs whose page showed one at the last answer.
+    videos: BTreeSet<String>,
     /// The downloads and their list.
     downloads: Downloads,
     /// Site permission questions, answers and grants (look pick 16A).
@@ -934,6 +938,8 @@ impl Shell {
             settle_at: None,
             sleeper: Sleeper::new(SleepConfig::default()),
             thumbs: crate::thumbs::Thumbs::new(),
+            video_asks: BTreeMap::new(),
+            videos: BTreeSet::new(),
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
             audio: BTreeSet::new(),

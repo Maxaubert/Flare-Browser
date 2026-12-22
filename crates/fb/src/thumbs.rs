@@ -223,6 +223,12 @@ impl Thumbs {
         self.poked = Some(now + SETTLE);
     }
 
+    /// A due picture was not taken because the page shows a video: the next try comes after the plain [`REFRESH`].
+    pub fn still_wanted(&mut self) {
+        self.same_runs = 0;
+        self.gap = REFRESH;
+    }
+
     /// The gap now: the cost-based one, doubled for each picture in a row that did not change, at most [`REFRESH_MAX`].
     fn current_gap(&self) -> std::time::Duration {
         (self.gap * 2u32.pow(self.same_runs.min(4))).min(REFRESH_MAX)

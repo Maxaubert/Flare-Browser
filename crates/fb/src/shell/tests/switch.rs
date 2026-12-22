@@ -249,13 +249,95 @@ fn an_ordinary_switch_has_no_picture_of_the_page_left_so_the_stand_in_must_carry
     );
 }
 
+/// The front page's answer to "do you show a video", as the engine gives it. False when it was not asked.
+fn says_video(s: &mut Shell, fake: &FakeWeb, video: bool) -> bool {
+    let ask = fake.calls().iter().rev().find_map(|c| match c {
+        Call::Script(_, id, js) if js == super::super::switch::VIDEO_ON_SHOW => Some(*id),
+        _ => None,
+    });
+    let result = Ok(video.to_string());
+    ask.is_some_and(|id| {
+        let open = s.video_asks.contains_key(&id);
+        s.on_event(WebEvent::Script { id, result });
+        open
+    })
+}
+
+/// A tick, and the front page says that it shows no video.
+fn tick_no_video(s: &mut Shell, fake: &FakeWeb, now: Instant) {
+    s.tick(now);
+    says_video(s, fake, false);
+}
+
+/// Issue 133: a picture of a page makes its video blink.
+#[test]
+fn a_page_with_a_video_on_show_is_pictured_only_when_it_is_left() {
+    let (mut s, fake, seen) = three();
+    loaded_all(&mut s);
+    let n = |f: &FakeWeb| {
+        let calls = f.calls();
+        calls
+            .iter()
+            .filter(|c| matches!(c, Call::Capture(t, _) if t == "t3"))
+            .count()
+    };
+    let t0 = Instant::now();
+    let before = n(&fake);
+    for k in 0..10 {
+        s.tick(t0 + Duration::from_secs(3 * k));
+        assert!(
+            says_video(&mut s, &fake, true),
+            "asked at every due time ({k})"
+        );
+        assert!(s.video_on_show("t3"));
+    }
+    assert_eq!(n(&fake), before, "a picture over a video");
+    // The video goes: pictures again.
+    s.tick(t0 + Duration::from_secs(33));
+    assert!(says_video(&mut s, &fake, false));
+    assert_eq!(n(&fake), before + 1);
+    assert!(!s.video_on_show("t3"));
+    // Left: its picture is taken, video or not.
+    s.pick("t2");
+    drain(&mut s, &seen);
+    // An answer that comes after the tab was left takes none.
+    let left = n(&fake);
+    s.pick("t3");
+    drain(&mut s, &seen);
+    s.tick(t0 + Duration::from_secs(90));
+    s.pick("t2");
+    let now = n(&fake);
+    says_video(&mut s, &fake, false);
+    assert_eq!(n(&fake), now, "a late answer pictured a tab left ({left})");
+}
+
+#[test]
+fn a_hung_page_is_asked_for_a_video_again_only_after_a_while() {
+    let (mut s, fake, _seen) = three();
+    loaded_all(&mut s);
+    let asks = |f: &FakeWeb| {
+        f.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Script(_, _, js) if js == super::super::switch::VIDEO_ON_SHOW))
+            .count()
+    };
+    let t0 = Instant::now();
+    s.tick(t0);
+    let first = asks(&fake);
+    assert!(first > 0);
+    s.tick(t0 + Duration::from_secs(5));
+    assert_eq!(asks(&fake), first);
+    s.tick(t0 + Duration::from_secs(11));
+    assert_eq!(asks(&fake), first + 1);
+}
+
 #[test]
 fn a_page_that_finished_loading_gets_its_picture_taken_soon_in_front_of_the_interval() {
     let (mut s, fake, _seen) = three();
     let front = s.active().expect("front").to_string();
     let t0 = Instant::now();
     // The first tick takes one (the interval had not started); the next, a second later, does not.
-    s.tick(t0);
+    tick_no_video(&mut s, &fake, t0);
     let n = |f: &FakeWeb| {
         f.calls()
             .iter()
@@ -263,7 +345,7 @@ fn a_page_that_finished_loading_gets_its_picture_taken_soon_in_front_of_the_inte
             .count()
     };
     let first = n(&fake);
-    s.tick(t0 + Duration::from_secs(1));
+    tick_no_video(&mut s, &fake, t0 + Duration::from_secs(1));
     assert_eq!(n(&fake), first);
     // A load that ends pokes it: a tick a settle later asks again (the first ask must be answered or it waits).
     assert!(first > 0, "the first tick took one");
@@ -284,7 +366,11 @@ fn a_page_that_finished_loading_gets_its_picture_taken_soon_in_front_of_the_inte
     });
     let asked = n(&fake);
     s.on_event(loaded_in(&front, "https://example.com/"));
-    s.tick(t0 + Duration::from_secs(1) + crate::thumbs::SETTLE + Duration::from_millis(10));
+    tick_no_video(
+        &mut s,
+        &fake,
+        t0 + Duration::from_secs(1) + crate::thumbs::SETTLE + Duration::from_millis(10),
+    );
     assert!(
         n(&fake) > asked,
         "a load end took a picture inside the interval"
@@ -316,7 +402,7 @@ fn a_tab_is_pictured_when_left_and_the_walk_is_shown() {
     };
     assert_eq!(s.walk_view(), None);
     // The first tick takes the front tab's picture (the refresh); the next one comes seconds later.
-    s.tick(Instant::now());
+    tick_no_video(&mut s, &fake, Instant::now());
     drain(&mut s, &seen);
     // Opening the tabs left t1 and t2 (their pictures were asked for before the still was set).
     let base = asks(&fake).len();

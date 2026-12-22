@@ -41,6 +41,8 @@ pub mod proc_watch;
 pub mod resize_edges;
 pub mod session_end;
 pub mod shell_open;
+#[cfg(windows)]
+pub mod shroud;
 pub mod single_instance;
 pub mod sys_stats;
 #[cfg(windows)]

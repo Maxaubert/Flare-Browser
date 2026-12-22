@@ -207,9 +207,13 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   (`Shell::glance_arrived`). Out: one `PrintWindow` picture of the card fades 160 ms. It starts only when the still's
   cover is down (`Ctl::glance_begins`), and only after a `sync` told the window of the popup. The still behind is always
   blurred. The cost per frame at 4K: unit test `frame_cost`.
+- A picture of a live page (`CapturePreview`, `Page.captureScreenshot`) makes a video on it blink for one to five frames, on a
+  real screen only (issue 133, recorded 2026-12-22). So `refresh_front_thumb` first asks the page (`VIDEO_ON_SHOW`), and a new
+  repeated capture must ask `Shell::video_on_show` too. e2e `page-video`.
 - Full screen (`page_full.rs`, issue 132): `Shell::page_full` says which page (tab or link popup), `Ctl::sync_page_full`
   is the only caller of `set_fullscreen` (never under `--e2e`), `page-full` in `app.slint` hides all but the page; the
-  banner is a layered window, never a page script. A real Escape is the engine's; the DevTools one does not count. The
+  banner is a layered window, never a page script. The change happens behind black (`fb_win::shroud`, from Prism X: a topmost
+  window over the monitor on its own thread, lifts by itself after 3 s; never under `--e2e`). A real Escape is the engine's; the DevTools one does not count. The
   engine grants full screen to a parked page only after CDP `Page.bringToFront`. e2e `page-full`, `page-full-esc` (hidden desktop).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
   `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`

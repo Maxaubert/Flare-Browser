@@ -6,7 +6,11 @@
 //! centre, in over [`IN_MS`], there for [`STAY_MS`], out over [`OUT_MS`]. It is a window of its own (layered, no clicks,
 //! no keys, never the focus), never a script in the page: a page could fake or hide that.
 //!
-//! Under `--e2e` the window's mode is never changed (it would pull the parked window onto the screen): the layout, the
+//! The change itself happens behind black, as in Chrome (`fb_win::shroud`): the monitor fades to black over
+//! [`BLACK_MS`] ([`BLACK_LEAVE_MS`] on the way out), the window changes, the black stays [`SETTLE_MS`] while the page draws at its new size, then fades out
+//! over [`LIFT_MS`]. With Windows' animations off there is no fade.
+//!
+//! Under `--e2e` there is no black and the window's mode is never changed (it would pull the parked window onto the screen): the layout, the
 //! banner and the wanted mode are what the e2e reads (`full` in the state).
 
 use std::time::{Duration, Instant};
@@ -30,6 +34,15 @@ use fb_win::layered;
 const IN_MS: u64 = 350;
 const STAY_MS: u64 = 3_800;
 const OUT_MS: u64 = 700;
+/// The black: its way in, the margin after it before the window changes, how long it stays after that, its way out.
+/// Prism X's times (its cover first lifted after 60 ms, which was too soon: the resize showed).
+/// The way in is shorter when the full screen ends: the engine has laid the page out as an ordinary one by then, still as
+/// big as the monitor, and that shows until it is black.
+const BLACK_MS: u32 = 150;
+const BLACK_LEAVE_MS: u32 = 80;
+const BLACK_MARGIN_MS: u64 = 40;
+const SETTLE_MS: u64 = 320;
+const LIFT_MS: u32 = 280;
 /// How far under the window's top edge the banner rests, and how far it moves on its way in and out (logical px).
 const TOP: f32 = 45.0;
 const TRAVEL: f32 = 24.0;
@@ -50,6 +63,10 @@ pub(crate) struct FullUi {
     told: Option<(String, String)>,
     banner: Option<Banner>,
     timer: slint::Timer,
+    /// The screen is black, or on its way there, for a change of the window.
+    black: bool,
+    /// The next step of that: the window's change, then the black's way out.
+    swap: slint::Timer,
 }
 
 /// The site the banner names for a page at `url`. A page made by another one (`blob:`) is that one's; a page with no
@@ -324,36 +341,86 @@ impl Ctl {
             return;
         }
         self.win.full.told.clone_from(&page);
-        if let Some((_, site)) = &page {
-            self.show_full_banner(app, site);
-        } else {
+        if page.is_none() {
             self.win.full.timer.stop();
             self.win.full.banner = None;
+        } else if self.win.full.on && !self.win.full.black {
+            // Another page took the full screen over.
+            self.show_full_banner(app);
         }
-        if page.is_some() == self.win.full.on {
+        if page.is_some() == self.win.full.on && !self.win.full.black {
             return;
         }
-        self.win.full.on = page.is_some();
-        app.set_page_full(self.win.full.on);
         self.hide_tip();
         self.end_tab_slide("full screen");
-        if self.win.full.on {
+        if page.is_some() {
             self.close_menus();
             self.dl_popup_gone();
         }
+        if self.e2e || crate::glow::reduced_motion() {
+            self.full_swap(app);
+            self.show_full_banner(app);
+            return;
+        }
+        // A change of mind while it is black (or going black) goes on from there.
+        self.win.full.black = true;
+        let black = if page.is_some() {
+            BLACK_MS
+        } else {
+            BLACK_LEAVE_MS
+        };
+        fb_win::shroud::raise(self.win.hwnd, black);
+        self.full_later(u64::from(black) + BLACK_MARGIN_MS, |c, app| {
+            c.full_swap(app);
+            c.full_later(SETTLE_MS, |c, app| {
+                c.win.full.black = false;
+                fb_win::shroud::lift(LIFT_MS);
+                c.show_full_banner(app);
+            });
+        });
+    }
+
+    /// Does `then` after `ms`, in place of the step that was waiting.
+    fn full_later(&mut self, ms: u64, then: fn(&mut Ctl, &AppWindow)) {
+        let win = self.win_id;
+        self.win.full.swap.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(ms),
+            move || {
+                with_win(win, move |c| {
+                    if let Some(app) = c.win.app.upgrade() {
+                        then(c, &app);
+                    }
+                });
+            },
+        );
+    }
+
+    /// The window goes into or out of full screen, as the shell says now.
+    fn full_swap(&mut self, app: &AppWindow) {
+        let on = self.shell.page_full().is_some();
+        if on == self.win.full.on {
+            return;
+        }
+        self.win.full.on = on;
+        app.set_page_full(on);
         if !self.e2e {
-            app.window().set_fullscreen(self.win.full.on);
+            app.window().set_fullscreen(on);
             if self.real_focus {
                 self.shell.focus_page();
             }
         }
     }
 
-    fn show_full_banner(&mut self, app: &AppWindow, site: &str) {
+    /// The banner for the page in full screen now, if any.
+    fn show_full_banner(&mut self, app: &AppWindow) {
+        let Some((_, site)) = self.win.full.told.clone() else {
+            return;
+        };
         let font = app.global::<crate::Theme>().get_font_ui().to_string();
         let reduced = !self.e2e && crate::glow::reduced_motion();
         let scale = app.window().scale_factor();
-        self.win.full.banner = Banner::show(self.win.hwnd, site, &font, scale, reduced);
+        self.win.full.banner = Banner::show(self.win.hwnd, &site, &font, scale, reduced);
         if self.win.full.banner.is_none() {
             log::warn!("the full screen banner could not show");
             return;
