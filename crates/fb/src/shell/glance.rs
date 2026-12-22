@@ -30,6 +30,8 @@ pub(crate) struct Glance {
     card: PhysRect,
     /// The view is shown.
     visible: bool,
+    /// The card has grown: the view may show over it.
+    arrived: bool,
     /// The view took the keys once.
     focused: bool,
     /// The close animation runs: the view is hidden and the card fades.
@@ -195,6 +197,7 @@ impl Shell {
             owner: owner.to_string(),
             card,
             visible: false,
+            arrived: false,
             focused: false,
             leaving: false,
             full: false,
@@ -228,7 +231,7 @@ impl Shell {
                 }
             })
         };
-        let show = !g.leaving && self.page_covered() && !self.overlay_open();
+        let show = g.arrived && !g.leaving && self.page_covered() && !self.overlay_open();
         let (tab, moved, changed, first) =
             (g.tab.clone(), g.card != card, g.visible != show, !g.focused);
         if moved {
@@ -302,6 +305,14 @@ impl Shell {
         }
         self.follow_overlay(Instant::now());
         vec![UiAct::FocusPage]
+    }
+
+    /// The card's way in ran out ([`Shell::glance_shown`] said it is drawn): its view shows.
+    pub fn glance_arrived(&mut self) {
+        if let Some(g) = self.win.glance.as_mut() {
+            g.arrived = true;
+        }
+        self.glance_step();
     }
 
     /// The close animation begins (the window ends it with [`Shell::close_glance`]).

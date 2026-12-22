@@ -1,7 +1,11 @@
 // The link popup (Glance, shell/glance.rs): the page's still dimmed, the card the popup's view sits on, and its
-// buttons in a column beside it. The view is a window of its own above the card: it shows once the card has grown.
+// buttons in a column beside it. The view is a window of its own above the card: it shows once the card has grown
+// (`arrived`), and at the close a picture of it fades with the card (`glance_fade.rs`).
+//
+// The still behind is blurred (`Ctl::still_wants_blur`), so the scrim can be light. The buttons do not depend on what is
+// behind them: a dark chip with a light edge in every look, as the tooltip is.
 
-import { Theme, Motion } from "theme.slint";
+import { Theme, Motion, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 
 component GlanceButton inherits Rectangle {
@@ -13,7 +17,9 @@ component GlanceButton inherits Rectangle {
     width: 32px;
     height: 32px;
     border-radius: 16px;
-    background: Theme.ground;
+    background: Theme.tip-ground;
+    border-width: Px.hair();
+    border-color: Theme.tip-ink.with-alpha(0.45);
     drop-shadow-blur: 8px;
     drop-shadow-color: Theme.shadow-soft;
     accessible-role: button;
@@ -21,7 +27,7 @@ component GlanceButton inherits Rectangle {
     accessible-action-default => { if root.live { root.activated(); } }
     Rectangle {
         border-radius: 16px;
-        background: touch.has-hover && root.live ? Theme.hover-hi : transparent;
+        background: touch.has-hover && root.live ? Theme.tip-ink.with-alpha(0.18) : transparent;
     }
     Path {
         width: 16px;
@@ -29,7 +35,7 @@ component GlanceButton inherits Rectangle {
         viewbox-width: 24;
         viewbox-height: 24;
         commands: root.path;
-        stroke: root.live ? Theme.text : Theme.dim2;
+        stroke: root.live ? Theme.tip-ink : Theme.tip-ink.with-alpha(0.4);
         stroke-width: 1.5px;
         fill: transparent;
     }
@@ -43,7 +49,11 @@ component GlanceButton inherits Rectangle {
 
 export component GlanceLayer inherits Rectangle {
     in property <bool> open;
+    // The page's still is drawn and nothing covers it any more: the way in starts now, not unseen under the page.
+    in property <bool> uncovered;
     in property <bool> leaving;
+    // Windows moves the card, in a window of its own (`glance_fade.rs`): the card here is drawn only while it rests.
+    in property <bool> pictured;
     in property <bool> can-split;
     in property <length> card-x;
     in property <length> card-y;
@@ -51,6 +61,8 @@ export component GlanceLayer inherits Rectangle {
     in property <length> card-h;
     // A click beside the card, or Close.
     callback dismiss();
+    // The card has grown: its view may show.
+    callback arrived();
     // The close animation ran out.
     callback left();
     // "Open as tab" (false), "Open in split" (true).
@@ -58,14 +70,23 @@ export component GlanceLayer inherits Rectangle {
     callback tip(string, length, length, length, length);
 
     // 0: gone, 1: there.
-    property <float> grown: root.open && !root.leaving ? 1 : 0;
-    animate grown { duration: Motion.d(130ms); easing: ease-out; }
-    property <float> size: 0.92 + 0.08 * root.grown;
+    property <bool> up: root.open && root.uncovered && !root.leaving;
+    property <float> grown: root.up ? 1 : 0;
+    animate grown { duration: root.up ? Motion.long(200ms) : Motion.long(160ms); easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    // Still while Windows moves the card: a change of an unseen card draws the page under it again too.
+    property <float> size: root.pictured ? 1 : 0.94 + 0.06 * root.grown;
+    property <bool> here;
+    changed up => { if !root.up { root.here = false; } }
     visible: root.open;
 
     Timer {
+        running: root.up && !root.here;
+        interval: max(1ms, Motion.long(200ms));
+        triggered => { root.here = true; root.arrived(); }
+    }
+    Timer {
         running: root.open && root.leaving;
-        interval: max(1ms, Motion.d(130ms));
+        interval: max(1ms, Motion.long(160ms));
         // The window closes the popup, which stops the timer.
         triggered => { root.left(); }
     }
@@ -73,7 +94,9 @@ export component GlanceLayer inherits Rectangle {
     if root.open: TouchArea {
         clicked => { root.dismiss(); }
         Rectangle {
-            background: Theme.scrim-base.with-alpha(0.45 * root.grown);
+            // Whole at once on the way in, with the blurred still: fading it too made each frame draw all of a 4K page
+            // (24 ms). It goes with the still.
+            background: Theme.scrim-base.with-alpha(root.leaving && !root.pictured ? 0.22 * root.grown : 0.22);
         }
     }
     if root.open: Rectangle {
@@ -83,7 +106,7 @@ export component GlanceLayer inherits Rectangle {
         height: root.card-h * root.size;
         border-radius: 10px;
         background: Theme.ground;
-        opacity: root.grown;
+        opacity: root.pictured ? (root.here && !root.leaving ? 1 : 0) : root.grown;
         drop-shadow-blur: 30px;
         drop-shadow-color: Theme.shadow-pop;
         // A click on the card (while its view is not up) is not a click beside it.
@@ -95,6 +118,7 @@ export component GlanceLayer inherits Rectangle {
         width: 32px;
         height: 112px;
         spacing: 8px;
+        opacity: root.grown;
         GlanceButton {
             path: Glyphs.close;
             label: "Close (Esc)";

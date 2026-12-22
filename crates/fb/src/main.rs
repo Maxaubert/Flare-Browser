@@ -34,6 +34,7 @@ mod drag_overlay;
 mod e2e;
 mod ext_worker;
 mod extensions;
+mod glance_fade;
 mod glow;
 mod glow_window;
 mod helper;
@@ -1868,6 +1869,11 @@ impl Ctl {
             if let Some(app) = self.win.app.upgrade() {
                 app.set_page_bare(true);
             }
+            // The link popup waits for this. Another cover may take its place at once: looked at after this turn.
+            if self.shell.glance().is_some() {
+                let win = self.win_id;
+                slint::Timer::single_shot(Duration::ZERO, move || with_win(win, Ctl::sync));
+            }
         }
     }
 
@@ -2188,6 +2194,7 @@ impl Ctl {
         }
         app.set_show_still(show_still);
         app.set_page_bare(self.win.cover.is_none());
+        self.glance_begins(&app);
         app.set_omni_open(v.omni);
         self.sync_quick_window();
         self.sync_omni_window();

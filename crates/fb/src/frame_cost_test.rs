@@ -118,4 +118,41 @@ fn frame_cost() {
         let share = screen.draw("tab switch, moving");
         assert!(share < 0.05, "the ring's motion stays small: {share}");
     }
+    screen.settle();
+
+    // The link popup's way in and out over the page's still.
+    let mut still = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
+        u32::try_from(app.get_page_w()).unwrap(),
+        u32::try_from(app.get_page_h()).unwrap(),
+    );
+    still
+        .make_mut_slice()
+        .fill(slint::Rgba8Pixel::new(90, 120, 160, 255));
+    app.set_still(slint::Image::from_rgba8(still));
+    app.set_has_still(true);
+    app.set_show_still(true);
+    let (w, h) = (app.get_page_w(), app.get_page_h());
+    app.set_glance_card(crate::PaneBox {
+        x: w / 10,
+        y: h / 20,
+        w: w * 8 / 10,
+        h: h * 9 / 10,
+    });
+    app.set_glance_open(true);
+    screen.draw("the still");
+    app.set_glance_uncovered(true);
+    let mut most = 0.0f64;
+    for what in ["popup in", "popup out"] {
+        app.set_glance_leaving(what == "popup out");
+        app.set_glance_pictured(true);
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(10));
+            most = most.max(screen.draw(what));
+        }
+        screen.settle();
+    }
+    println!(
+        "FRAME popup: at most {:.0} % of the window in one frame",
+        most * 100.0
+    );
 }

@@ -279,6 +279,7 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
     });
     let go = |nav: Nav| move || with_win(win, move |c| c.nav_button(nav));
     app.on_glance_dismiss(move || with_win(win, Ctl::glance_dismiss));
+    app.on_glance_arrived(move || with_win(win, Ctl::glance_arrived));
     app.on_glance_left(move || with_win(win, Ctl::glance_left));
     app.on_glance_keep(move |split| with_win(win, move |c| c.glance_keep(split)));
     app.on_back(go(Nav::Back));

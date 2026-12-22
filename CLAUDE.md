@@ -201,6 +201,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   address field (`ui/bar.slint` `PermIcon`, menu Allow / Block / Ask next time in `shell/perms.rs`), no note at the
   sidebar's foot (Max, 2026-12-21). e2e `permission-icon`.
 - `crates/fb-theme`: theme tokens (copied from Flare). `look.rs` is the chrome `Palette` (dark today): every colour in `ui/*.slint` is a `Theme` token, set only through `crates/fb/src/look.rs` (`apply_theme`, `join` for popup windows); no literal colours in `.slint`.
+- The link popup's motion (issue 131): Windows moves the card, not our drawing (`glance_fade.rs`, a layered window: a
+  see-through card over a 4K page took 20 to 26 ms a frame). In: a plain card grows 200 ms, then the view shows
+  (`Shell::glance_arrived`). Out: one `PrintWindow` picture of the card fades 160 ms. It starts only when the still's
+  cover is down (`Ctl::glance_begins`), and only after a `sync` told the window of the popup. The still behind is always
+  blurred. The cost per frame at 4K: unit test `frame_cost`.
 - Full screen (`page_full.rs`, issue 132): `Shell::page_full` says which page (tab or link popup), `Ctl::sync_page_full`
   is the only caller of `set_fullscreen` (never under `--e2e`), `page-full` in `app.slint` hides all but the page; the
   banner is a layered window, never a page script. A real Escape is the engine's; the DevTools one does not count. The
