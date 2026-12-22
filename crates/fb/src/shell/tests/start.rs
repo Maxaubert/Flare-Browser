@@ -122,12 +122,15 @@ fn the_last_tab_closed_gives_a_new_one_and_an_untouched_tab_is_not_reopened() {
 #[test]
 fn the_old_page_stays_until_the_new_one_has_loaded() {
     let (mut s, fake, seen, id) = open_new();
+    // The page answers when asked whether it has painted.
+    answers(&fake);
     let now = Instant::now();
     s.tick(now);
     assert!(visible(&fake, "t1"), "the old page is still up");
     drain_events(&mut s, &seen);
     s.on_event(loaded_in(&id, HOME));
     s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + 10));
+    drain_events(&mut s, &seen);
     s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + hold::SWAP_MS + 20));
     assert!(!visible(&fake, "t1"));
     assert!(visible(&fake, &id));
@@ -156,4 +159,22 @@ fn a_page_that_never_loads_holds_the_old_one_no_longer_than_any() {
     assert!(!visible(&fake, "t1"));
     assert!(visible(&fake, &id));
     assert_eq!(s.view().address, "");
+}
+
+/// Closed while it is in its place but has not said it painted there: the page under it was the only thing on the
+/// screen, so it must not go below the window to wait (issue 134).
+#[test]
+fn a_new_tab_closed_as_it_comes_in_leaves_the_page_under_it_where_it_is() {
+    let (mut s, fake, seen, id) = open_new();
+    let place = fake.probe("t1").unwrap().bounds;
+    drain_events(&mut s, &seen);
+    s.on_event(loaded_in(&id, HOME));
+    s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + 10));
+    assert!(!s.is_held(&id), "in its place");
+    assert!(visible(&fake, "t1") && visible(&fake, &id));
+    s.close_tab(&id);
+    assert_eq!(s.active(), Some("t1"));
+    assert!(visible(&fake, "t1"));
+    assert_eq!(fake.probe("t1").unwrap().bounds, place);
+    assert!(fake.probe(&id).is_none(), "nothing to wait for");
 }

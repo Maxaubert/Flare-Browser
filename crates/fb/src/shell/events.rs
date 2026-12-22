@@ -320,6 +320,7 @@ impl Shell {
                 self.tone_done.push((id, result));
             }
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
+            WebEvent::Cdp { id, .. } if id >= OWN_SCRIPTS => self.painted(id),
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
             }
