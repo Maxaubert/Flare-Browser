@@ -483,6 +483,13 @@ impl Shell {
                     p.blocked = p.blocked.saturating_add(1);
                 }
             }
+            // Nothing is left to show in full screen, and nothing on it to leave it with.
+            WebEvent::Gone { ref tab, .. } | WebEvent::Failed { ref tab, .. }
+                if self.win.full.as_deref() == Some(tab.as_str()) =>
+            {
+                self.end_full();
+                return self.on_page_event(e);
+            }
             // The page in front took the keys (a click on it): a popup over it closes, as in Chrome.
             WebEvent::Focus { tab, has: true } if self.active() == Some(tab.as_str()) => {
                 self.close_ext_popup("the page took the keys");

@@ -201,6 +201,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   address field (`ui/bar.slint` `PermIcon`, menu Allow / Block / Ask next time in `shell/perms.rs`), no note at the
   sidebar's foot (Max, 2026-12-21). e2e `permission-icon`.
 - `crates/fb-theme`: theme tokens (copied from Flare). `look.rs` is the chrome `Palette` (dark today): every colour in `ui/*.slint` is a `Theme` token, set only through `crates/fb/src/look.rs` (`apply_theme`, `join` for popup windows); no literal colours in `.slint`.
+- Full screen (`page_full.rs`, issue 132): `Shell::page_full` says which page (tab or link popup), `Ctl::sync_page_full`
+  is the only caller of `set_fullscreen` (never under `--e2e`), `page-full` in `app.slint` hides all but the page; the
+  banner is a layered window, never a page script. A real Escape is the engine's; the DevTools one does not count. The
+  engine grants full screen to a parked page only after CDP `Page.bringToFront`. e2e `page-full`, `page-full-esc` (hidden desktop).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
   `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`
   embeds it as icon resource 1 and `fb_win::window_icon::set` puts it on each window (and again on a DPI change).

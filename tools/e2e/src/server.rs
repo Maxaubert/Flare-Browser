@@ -185,6 +185,15 @@ const h = document.getElementById('handled'); h.href = o + '/page-c';\
 h.addEventListener('click', (e) => { e.preventDefault(); location.href = o + '/page-a'; });\
 document.getElementById('other').href = o + '/page-c'; document.getElementById('blank').href = o + '/page-c';</script>",
     ),
+    (
+        "/full",
+        "fb-e2e full screen",
+        "<style>#v{background:linear-gradient(90deg,#1fa040,#2040a0);width:320px;height:180px}</style>\
+<button id=\"go\">full screen</button><div id=\"v\"></div>\
+<script>document.getElementById('go').onclick = () => { window.fbAsk = 'asked';\
+const no = (e) => { window.fbAsk = 'refused: ' + e; };\
+try { document.getElementById('v').requestFullscreen().then(() => { window.fbAsk = 'in'; }, no); } catch (e) { no(e); } };</script>",
+    ),
     ("/page-a", "fb-e2e page a", "<p>Page A.</p>"),
     ("/page-b", "fb-e2e page b", "<p>Page B.</p>"),
     ("/page-c", "fb-e2e page c", "<p>Page C.</p>"),

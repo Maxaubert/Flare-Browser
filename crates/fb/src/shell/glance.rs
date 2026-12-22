@@ -35,7 +35,7 @@ pub(crate) struct Glance {
     /// The close animation runs: the view is hidden and the card fades.
     leaving: bool,
     /// The page put an element in full screen: the card covers the page area.
-    full: bool,
+    pub(super) full: bool,
 }
 
 /// What the window draws of the popup.
@@ -174,6 +174,8 @@ impl Shell {
         // One thing over the page at a time.
         self.menu_opens();
         self.end_hold("glance");
+        // The popup lies over the page: a page in full screen gives the window back first.
+        self.end_full();
         let id = self.win.tabs.reserve_id();
         self.pages.insert(
             id.clone(),
@@ -314,6 +316,12 @@ impl Shell {
     pub(super) fn glance_full(&mut self, on: bool) {
         if let Some(g) = self.win.glance.as_mut() {
             g.full = on;
+            let radius = if on {
+                0.0
+            } else {
+                RADIUS * f64::from(self.win.ui_scale)
+            };
+            self.web.set_view_corners(&Slot::page(&g.tab), radius);
         }
         self.glance_step();
     }
@@ -346,6 +354,7 @@ impl Shell {
         if split && !self.glance_can_split() {
             return Vec::new();
         }
+        self.end_full();
         // Gone as a popup before the front changes, which would otherwise end it.
         let Some(g) = self.win.glance.take() else {
             return Vec::new();
@@ -364,7 +373,7 @@ impl Shell {
             {
                 log::info!("no split: {why:?}");
             }
-            self.win.full = None;
+            self.end_full();
         }
         self.web
             .set_view_corners(&Slot::page(&id), self.page_corners);

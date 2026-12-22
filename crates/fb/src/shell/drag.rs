@@ -548,7 +548,7 @@ impl Shell {
         if let Err(why) = done {
             log::info!("no split: {why:?}");
         }
-        self.win.full = None;
+        self.end_full();
         let _ = self.pick(&front);
         self.win.switch = None;
         self.sync_panes();

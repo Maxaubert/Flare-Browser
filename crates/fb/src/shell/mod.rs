@@ -1860,6 +1860,10 @@ impl Shell {
     fn front_changed(&mut self, before: Option<&str>) {
         // The link popup belongs to the page before.
         self.drop_glance();
+        // So does a full screen, unless the page in it is the front one still.
+        if self.win.full.as_deref() != self.active() {
+            self.end_full();
+        }
         self.win.switch = None;
         let under = self.active().is_some_and(|a| self.under_hold(a));
         // A tab that waited unseen is left again: it hides, and nothing moves from it.

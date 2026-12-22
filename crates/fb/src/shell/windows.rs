@@ -263,7 +263,7 @@ impl Shell {
         }
         self.win.shown.remove(id);
         if self.win.full.as_deref() == Some(id) {
-            self.win.full = None;
+            self.end_full();
         }
         // Its box was the old window's.
         self.placed.remove(id);

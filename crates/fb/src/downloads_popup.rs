@@ -240,7 +240,10 @@ impl Ctl {
         if toasts != self.win.dpop.seen {
             self.win.dpop.seen = toasts;
             if self.win.dpop.mode != Mode::Open {
-                self.dl_popup_toast();
+                // Not over a page in full screen: the button's mark tells it later.
+                if !self.win.full.on {
+                    self.dl_popup_toast();
+                }
             }
         }
         if self.win.dpop.mode == Mode::Open {
@@ -744,7 +747,7 @@ impl Ctl {
     }
 
     /// The exit is over (or there is none): the card hides.
-    fn dl_popup_gone(&mut self) {
+    pub(crate) fn dl_popup_gone(&mut self) {
         self.win.dpop.motion = Motion::Still;
         self.win.dpop.timer.stop();
         if let Some(h) = self.win.dpop.hwnd

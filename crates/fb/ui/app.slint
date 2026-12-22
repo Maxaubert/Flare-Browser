@@ -211,7 +211,11 @@ export component AppWindow inherits Window {
     // The page is a rounded card inset from the frame (15.5E).
     property <bool> card: root.window-look == 1;
     // The card's gap to the window's right and lower edges.
-    property <length> card-m: root.card ? Px.snap(6px) : 0px;
+    property <length> card-m: root.card && !root.page-full ? Px.snap(6px) : 0px;
+    // A page is in full screen: only the page shows, over the whole window (`page_full.rs`).
+    in property <bool> page-full;
+    // The docked terminal takes its part of the page area now (its state stays while a page is in full screen).
+    property <bool> dock-shown: root.term-docked && !root.page-full;
     in property <bool> carrying;
     // The sidebar's width now, eased by the glue frame by frame between the rail and the full width (PR 11,
     // `side_slide.rs`, Flare's curve), and whether that slide runs. Unset, the rest widths.
@@ -986,12 +990,13 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             Rectangle {
-                height: root.row-across ? Theme.bar-height : 0px;
+                height: root.row-across && !root.page-full ? Theme.bar-height : 0px;
             }
             HorizontalLayout {
                 side := Sidebar {
                     // Whole device pixels at every step, as Flare's sliding panel keeps to.
-                    width: Px.snap(root.side-w-now);
+                    width: root.page-full ? 0px : Px.snap(root.side-w-now);
+                    visible: !root.page-full;
                     rows: root.rows;
                     ghosts: root.tab-ghosts;
                     tab-tail: root.tab-tail;
@@ -1044,12 +1049,12 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     // The row sits above (placed by hand): this keeps its room in the column.
                     Rectangle {
-                        height: root.row-across ? 0px : Theme.bar-height;
+                        height: root.row-across || root.page-full ? 0px : Theme.bar-height;
                     }
                     // Always made (its field keeps the text), shown as a row only while open.
                     find-row := FindBar {
-                        height: root.find-open ? Px.snap(36px) : 0px;
-                        visible: root.find-open;
+                        height: root.find-open && !root.page-full ? Px.snap(36px) : 0px;
+                        visible: root.find-open && !root.page-full;
                         query <=> root.find-query;
                         readout: root.find-readout;
                         can-step: root.find-can-step;
@@ -1068,14 +1073,14 @@ export component AppWindow inherits Window {
                         // The whole content area unless a docked terminal shares it (the boxes are Rust's then). As the
                         // card (15.5E) it keeps clear of the window's right and lower edge, and its corners are round
                         // (the page's view gets the same corners from the engine).
-                        x: root.term-docked ? root.page-box-x : 0px;
-                        y: root.term-docked ? root.page-box-y : 0px;
-                        width: root.term-docked ? root.page-box-w : max(0px, parent.width - root.card-m);
-                        height: root.term-docked ? root.page-box-h : max(0px, parent.height - root.card-m);
+                        x: root.dock-shown ? root.page-box-x : 0px;
+                        y: root.dock-shown ? root.page-box-y : 0px;
+                        width: root.dock-shown ? root.page-box-w : max(0px, parent.width - root.card-m);
+                        height: root.dock-shown ? root.page-box-h : max(0px, parent.height - root.card-m);
                         // In a split the side's colour shows between the panes; each pane has its own ground.
                         background: root.panes-on ? Theme.side : Theme.ground;
-                        border-radius: root.card && !root.term-docked ? 8px : 0px;
-                        clip: root.card && !root.term-docked;
+                        border-radius: root.card && !root.term-docked && !root.page-full ? 8px : 0px;
+                        clip: root.card && !root.term-docked && !root.page-full;
                         // Split view: the panes' grounds, and the focused pane's ring in the room around it.
                         for p in root.pane-grounds: Rectangle {
                             x: (root.page-x - root.page-l + p.x) * 1phx;
@@ -1374,7 +1379,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     // The splitter between the page and a docked terminal.
-                    if root.term-docked: Rectangle {
+                    if root.dock-shown: Rectangle {
                         x: root.split-box-x;
                         y: root.split-box-y;
                         width: root.split-box-w;
@@ -1400,7 +1405,7 @@ export component AppWindow inherits Window {
                         y: root.panel-box-y;
                         width: root.term-docked ? root.panel-box-w : 0px;
                         height: root.term-docked ? root.panel-box-h : 0px;
-                        visible: root.term-docked;
+                        visible: root.dock-shown;
                         frame: root.term-frame;
                         place: root.term-side;
                         find-open: root.term-find-open;
@@ -1440,6 +1445,7 @@ export component AppWindow inherits Window {
             y: 0px;
             width: root.row-across ? root.width : max(0px, root.width - side.width);
             height: Theme.bar-height;
+            visible: !root.page-full;
             background: root.card ? Theme.side : Theme.title;
             // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
             // audit 2026-12-06, 31): the tools move to the sidebar's top. They come
