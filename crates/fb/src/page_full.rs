@@ -46,16 +46,30 @@ const CLASS: &[u16] = &[b'F' as u16, b'b' as u16, b'F' as u16, b's' as u16, 0];
 pub(crate) struct FullUi {
     /// The window shows only the page now.
     pub(crate) on: bool,
+    /// The page the banner was last shown for, and its site: another one gets the banner again.
+    told: Option<(String, String)>,
     banner: Option<Banner>,
     timer: slint::Timer,
+}
+
+/// The site the banner names for a page at `url`. A page made by another one (`blob:`) is that one's; a page with no
+/// site of its own (`data:`, a file) is said to be just a page, never left out.
+fn site_of(url: &str) -> String {
+    let inner = ["blob:", "filesystem:"]
+        .iter()
+        .find_map(|p| url.strip_prefix(p))
+        .unwrap_or(url);
+    let host = crate::page_look::host_of(inner);
+    if host.is_empty() {
+        "This page".to_string()
+    } else {
+        host
+    }
 }
 
 /// The banner's words before the key.
 fn words(site: &str) -> String {
     let n = site.chars().count();
-    if n == 0 {
-        return "To exit full screen, press".to_string();
-    }
     let site: String = if n > SITE_MAX {
         let end: String = site.chars().skip(n - SITE_MAX + 1).collect();
         format!("\u{2026}{end}")
@@ -302,16 +316,25 @@ impl Ctl {
         if self.shell.page_full().is_some() && self.shell.view().perm_drawer.open {
             self.shell.end_full();
         }
-        let url = self.shell.page_full().map(|id| {
-            self.shell
-                .page_of(id)
-                .map_or(String::new(), |p| p.url.clone())
+        let page = self.shell.page_full().map(|id| {
+            let url = self.shell.page_of(id).map_or("", |p| p.url.as_str());
+            (id.to_string(), site_of(url))
         });
-        if url.is_some() == self.win.full.on {
+        if page == self.win.full.told {
             return;
         }
-        self.win.full.on = url.is_some();
-        app.set_page_full(url.is_some());
+        self.win.full.told.clone_from(&page);
+        if let Some((_, site)) = &page {
+            self.show_full_banner(app, site);
+        } else {
+            self.win.full.timer.stop();
+            self.win.full.banner = None;
+        }
+        if page.is_some() == self.win.full.on {
+            return;
+        }
+        self.win.full.on = page.is_some();
+        app.set_page_full(self.win.full.on);
         self.hide_tip();
         self.end_tab_slide("full screen");
         if self.win.full.on {
@@ -322,13 +345,6 @@ impl Ctl {
             app.window().set_fullscreen(self.win.full.on);
             if self.real_focus {
                 self.shell.focus_page();
-            }
-        }
-        match url {
-            Some(url) => self.show_full_banner(app, &crate::page_look::host_of(&url)),
-            None => {
-                self.win.full.timer.stop();
-                self.win.full.banner = None;
             }
         }
     }
@@ -383,11 +399,25 @@ mod tests {
             words("example.com"),
             "example.com \u{2013} To exit full screen, press"
         );
-        assert_eq!(words(""), "To exit full screen, press");
         let long = format!("{}.example.com", "a".repeat(200));
         let w = words(&long);
         assert!(w.starts_with('\u{2026}') && w.contains(".example.com \u{2013}"));
         assert!(w.chars().count() < 100);
+    }
+
+    #[test]
+    fn every_page_is_named() {
+        assert_eq!(site_of("https://www.example.com/watch?v=1"), "example.com");
+        assert_eq!(site_of("blob:https://example.com/1234-5678"), "example.com");
+        for url in [
+            "data:text/html,hi",
+            "about:blank",
+            "blob:null/1234",
+            "file:///C:/a.html",
+            "",
+        ] {
+            assert_eq!(site_of(url), "This page", "{url}");
+        }
     }
 
     #[test]

@@ -382,3 +382,15 @@ fn the_popups_video_covers_the_window_and_escape_in_the_window_ends_it_first() {
     assert!(s.glance().is_some(), "the popup stays");
     assert_eq!(s.on_key(&esc, false), vec![UiAct::LeaveGlance]);
 }
+
+#[test]
+fn a_popup_over_a_page_in_full_screen_ends_it() {
+    let (mut s, _fake, seen) = one();
+    s.on_event(WebEvent::FullScreen {
+        tab: "t1".into(),
+        on: true,
+    });
+    assert_eq!(s.page_full(), Some("t1"));
+    ask(&mut s, &seen, "t1", OTHER, true).expect("a popup");
+    assert_eq!(s.page_full(), None);
+}

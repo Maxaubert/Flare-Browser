@@ -174,6 +174,8 @@ impl Shell {
         // One thing over the page at a time.
         self.menu_opens();
         self.end_hold("glance");
+        // The popup lies over the page: a page in full screen gives the window back first.
+        self.end_full();
         let id = self.win.tabs.reserve_id();
         self.pages.insert(
             id.clone(),
