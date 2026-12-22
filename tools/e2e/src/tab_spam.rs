@@ -13,6 +13,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetParent, GetWindowRect,
     GetWindowThreadProcessId, IsWindowVisible,
@@ -92,10 +95,14 @@ fn windows(main: isize, pid: u32) -> (Vec<String>, Vec<String>) {
         pid,
         out: Vec::new(),
     };
-    // SAFETY: both outlive their calls; the callbacks run only inside them.
+    // Device pixels, as the app places its views: scaled, the view parked at 20,000 is at 8,900 on a 225 % screen and
+    // counted as one over the page (2026-12-22).
+    // SAFETY: a setting of this thread, put back below; both outlive their calls; the callbacks run only inside them.
     unsafe {
+        let before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         EnumWindows(Some(top), (&raw mut over) as LPARAM);
         EnumChildWindows(main as HWND, Some(child), (&raw mut views) as LPARAM);
+        SetThreadDpiAwarenessContext(before);
     }
     (over.out, views.out)
 }
