@@ -297,8 +297,14 @@ fn a_page_with_a_video_on_show_is_pictured_only_when_it_is_left() {
     assert!(says_video(&mut s, &fake, false));
     assert_eq!(n(&fake), before + 1);
     assert!(!s.video_on_show("t3"));
-    // Left: its picture is taken, video or not.
+    // Left: its picture is taken, video or not. (The e2e cannot check this: the engine may give a blank one, which is
+    // dropped.)
+    s.tick(t0 + Duration::from_secs(60));
+    assert!(says_video(&mut s, &fake, true));
+    drain(&mut s, &seen);
+    let front = n(&fake);
     s.pick("t2");
+    assert_eq!(n(&fake), front + 1, "no picture when the page was left");
     drain(&mut s, &seen);
     // An answer that comes after the tab was left takes none.
     let left = n(&fake);

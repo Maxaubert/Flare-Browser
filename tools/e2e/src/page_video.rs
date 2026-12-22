@@ -40,15 +40,9 @@ pub fn video(ctx: &Ctx) -> Result<(), String> {
             check(!yes, &format!("{path}: a picture over a video"), &s)?;
             std::thread::sleep(Duration::from_millis(200));
         }
-        if path == "/video" {
-            // Left, it gets its picture for the switcher.
-            run.key("ctrl+t")?;
-            waits_for_picture(&mut run, "the page left has no picture")?;
-        } else {
-            // The video goes: the page is an ordinary one again.
-            run.script(false, "document.getElementById('at').remove()")?;
-            waits_for_picture(&mut run, "no picture after the video went")?;
-        }
+        // The video goes: the page is an ordinary one again.
+        run.script(false, "document.getElementById('at').remove()")?;
+        waits_for_picture(&mut run, "no picture after the video went")?;
         run.quit()?;
     }
     Ok(())
