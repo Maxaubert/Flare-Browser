@@ -8,6 +8,7 @@
 //! never reach. This file holds the pure parts: the files, the script, the closed list of messages with their size
 //! and shape checks, the rate limit, the saved settings and the import of a picture or a video.
 
+use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -25,7 +26,7 @@ pub const ORIGIN: &str = "https://newtab.fbapp.localhost";
 /// The engine's virtual host serves files only: the bare root `/` is a 404 (found on screen, look W2), so the page is
 /// named by its file.
 pub const URL: &str = "https://newtab.fbapp.localhost/index.html";
-/// The profile's folder of the page's files (rewritten at each start) and, inside it, the imported media.
+/// The profile's folder of the page's files (checked at each start) and, inside it, the imported media.
 pub const DIR: &str = "ntp";
 pub const MEDIA_DIR: &str = "media";
 /// The saved settings of the page (outside the served folder).
@@ -55,10 +56,56 @@ pub fn is_page(url: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('?') || rest.starts_with('#'))
 }
 
+/// The start of the name of the empty file that says which version's files the folder holds ([`mark`]).
+const MARK: &str = "files-";
+
+/// The name of the marker of this build's files.
+fn mark() -> String {
+    let mut h = std::hash::DefaultHasher::new();
+    ASSETS.hash(&mut h);
+    format!("{MARK}{:016x}", h.finish())
+}
+
+/// The page's files are in `<profile>\ntp\`: the folder. When this version wrote them before, only their sizes are
+/// looked at here, and a thread compares the bytes: reading them held the window's start for 0.2 s and more (a virus
+/// scanner looks into each script as it is opened).
+pub fn ready_assets(profile: &Path) -> std::io::Result<PathBuf> {
+    let dir = profile.join(DIR);
+    let there = |name: &str, len: usize| {
+        std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.len() == len as u64)
+    };
+    if !there(&mark(), 0)
+        || !dir.join(MEDIA_DIR).is_dir()
+        || !ASSETS.iter().all(|(name, text)| there(name, text.len()))
+    {
+        return write_assets(profile);
+    }
+    let profile = profile.to_path_buf();
+    let spawned = std::thread::Builder::new()
+        .name("fb-ntp-files".into())
+        .spawn(move || {
+            if let Err(e) = write_assets(&profile) {
+                log::warn!("the new tab page's files could not be checked: {e}");
+            }
+        });
+    if let Err(e) = spawned {
+        log::warn!("the new tab page's files were not checked: {e}");
+    }
+    Ok(dir)
+}
+
 /// Writes the page's files to `<profile>\ntp\` (a file already the same is left) and returns the folder.
-pub fn write_assets(profile: &Path) -> std::io::Result<PathBuf> {
+fn write_assets(profile: &Path) -> std::io::Result<PathBuf> {
     let dir = profile.join(DIR);
     std::fs::create_dir_all(dir.join(MEDIA_DIR))?;
+    let mark = mark();
+    // Another version's marker goes first: its files are about to change.
+    for old in std::fs::read_dir(&dir)?.flatten() {
+        let name = old.file_name();
+        if name.to_string_lossy().starts_with(MARK) && name.to_string_lossy() != mark {
+            std::fs::remove_file(old.path())?;
+        }
+    }
     for (name, text) in ASSETS {
         let file = dir.join(name);
         if std::fs::read(&file).is_ok_and(|old| old == text.as_bytes()) {
@@ -68,6 +115,7 @@ pub fn write_assets(profile: &Path) -> std::io::Result<PathBuf> {
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, &file)?;
     }
+    std::fs::write(dir.join(mark), "")?;
     Ok(dir)
 }
 
@@ -1378,6 +1426,36 @@ mod tests {
             std::fs::read_to_string(d.join("app.js")).unwrap(),
             ASSETS[4].1
         );
+    }
+
+    #[test]
+    fn a_start_reads_no_file_of_its_own_version_and_repairs_one_behind() {
+        let profile = tempfile::tempdir().unwrap();
+        let d = ready_assets(profile.path()).unwrap();
+        let (app, right) = (d.join("app.js"), ASSETS[4].1);
+        assert!(d.join(mark()).is_file());
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), right);
+        // The same size, other bytes: found by the thread, a moment later.
+        std::fs::write(&app, "x".repeat(right.len())).unwrap();
+        ready_assets(profile.path()).unwrap();
+        let t = Instant::now();
+        while std::fs::read(&app).is_ok_and(|b| b != right.as_bytes()) {
+            assert!(t.elapsed() < Duration::from_secs(20), "never repaired");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Another size, a missing file or another version's marker: written before the answer.
+        let whole = || {
+            ready_assets(profile.path()).unwrap();
+            assert_eq!(std::fs::read_to_string(&app).unwrap(), right);
+        };
+        std::fs::write(&app, "short").unwrap();
+        whole();
+        std::fs::remove_file(&app).unwrap();
+        whole();
+        std::fs::rename(d.join(mark()), d.join("files-old")).unwrap();
+        std::fs::write(&app, "x".repeat(right.len())).unwrap();
+        whole();
+        assert!(!d.join("files-old").exists() && d.join(mark()).is_file());
     }
 
     #[test]
