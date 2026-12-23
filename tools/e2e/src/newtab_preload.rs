@@ -1,8 +1,12 @@
 //! `newtab-preload`: a new tab page is made ahead, hidden, and Ctrl+T gives it a tab; another is made after.
-//! `newtab-time` (by name only) measures a new tab, then memory and CPU at rest. It asks nothing of the app a build
-//! without the preload lacks, so the same runner measures an older exe (`--exe`).
+//! `newtab-time` (by name only) measures a new tab, from the moment the app handles Ctrl+T (its log's `new tab key`) to
+//! the page on the screen. It asks nothing of the app a build without the preload lacks, so the same runner measures an
+//! older exe (`--exe`); one without that log line is timed from the runner's command, up to 50 ms earlier.
 //!
-//! `newtab-time` environment: `FB_NT_RUNS` (15), `FB_NT_WALL` (a wallpaper's id, such as `aurora`).
+//! `newtab-time` environment: `FB_NT_RUNS` (9, about a minute), `FB_NT_WALL` (a wallpaper's id, such as `aurora`),
+//! `FB_NT_ADDRESS` (new tabs at the person's own address: a whole one, or a page of the test server such as
+//! `/slow-picture`; not `/green`, which the first tab shows), `FB_NT_REST` (`1`: then memory and CPU at rest too,
+//! about a minute more).
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -10,7 +14,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::newtab_smooth::area;
+use crate::newtab_smooth::{area, read_log};
 use crate::newtab_url::os_type;
 use crate::{Ctx, Run, frames};
 
@@ -27,7 +31,7 @@ fn flags() -> [OsString; 2] {
 }
 
 /// The first page is up, alone.
-fn start(ctx: &Ctx, prepare: fn(&Path) -> std::io::Result<()>) -> Result<Run, String> {
+fn start(ctx: &Ctx, prepare: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<Run, String> {
     let url = format!("{}/green", ctx.base);
     let mut run = Run::start_with(ctx, &url, &flags(), prepare)?;
     run.wait_for("the first page", Duration::from_secs(60), |s| {
@@ -190,13 +194,44 @@ fn wall(profile: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The numbers after `key` in the log's lines that hold `what`, in order of size.
+fn numbers(log: &str, what: &str, key: &str) -> Vec<u64> {
+    let mut all: Vec<u64> = log
+        .lines()
+        .filter(|l| l.contains(what))
+        .filter_map(|l| l.split_once(key)?.1.split_whitespace().next()?.parse().ok())
+        .collect();
+    all.sort_unstable();
+    all
+}
+
+/// Prints the median, least and most of `sorted`.
+fn spread(what: &str, sorted: &[u64]) {
+    if let (Some(least), Some(most)) = (sorted.first(), sorted.last()) {
+        let median = sorted[sorted.len() / 2];
+        println!("{what}: median {median} ms, least {least}, most {most}");
+    }
+}
+
 pub fn time(ctx: &Ctx) -> Result<(), String> {
     let runs: usize = std::env::var("FB_NT_RUNS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(15);
-    let mut run = start(ctx, wall)?;
-    let mut times = Vec::new();
+        .unwrap_or(9);
+    let own = std::env::var("FB_NT_ADDRESS").ok().map(|a| {
+        if a.starts_with('/') {
+            format!("{}{a}", ctx.base)
+        } else {
+            a
+        }
+    });
+    println!("new tabs at {}", own.as_deref().unwrap_or("our own page"));
+    let mut run = start(ctx, |p| {
+        wall(p)?;
+        own.as_deref()
+            .map_or(Ok(()), |a| crate::tab_perf::own_address(p, a))
+    })?;
+    let (mut times, mut unmarked) = (Vec::new(), 0);
     for i in 0..runs {
         std::thread::sleep(Duration::from_secs(3));
         let a = area(&mut run)?;
@@ -210,7 +245,10 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
             .iter()
             .find(|f| f.ms >= from && f.page_share < 0.05 && f.detail >= FLAT)
             .ok_or("the new tab page never showed")?;
-        times.push(painted.ms - from);
+        // The app looks for the runner's commands every 50 ms: that wait is not the new tab's.
+        let handled = frames::logged_at(&read_log(&run), "new tab key", from);
+        unmarked += usize::from(handled.is_none());
+        times.push(painted.ms.saturating_sub(handled.unwrap_or(from)));
         if i == 0 {
             let wall = run.script(false, "window.__ntp?window.__ntp.report().kind:null")?;
             println!("the wallpaper: {wall}");
@@ -218,14 +256,37 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
         run.key("ctrl+w")?;
     }
     println!("ms from Ctrl+T to the page on screen: {times:?}");
+    if unmarked > 0 {
+        println!("{unmarked} of them from the runner's command: no \"new tab key\" in the log");
+    }
     times.sort_unstable();
-    println!(
-        "median {} ms, least {}, most {}",
-        times[times.len() / 2],
-        times[0],
-        times[times.len() - 1]
+    spread("Ctrl+T to the page on screen", &times);
+    if std::env::var("FB_NT_REST").is_ok_and(|v| v == "1") {
+        at_rest(&run)?;
+    }
+    let log = run.profile().join("logs").join("fb.log");
+    run.quit()?;
+    let text = std::fs::read_to_string(&log).map_err(|e| format!("the log: {e}"))?;
+    spread(
+        "of it the app's own work (handler)",
+        &numbers(&text, "action=new-tab", " handler="),
     );
-    // At rest, a web page in front.
+    spread(
+        "of it the wait for the page, unseen",
+        &numbers(&text, "new tab shown (", " after_ms="),
+    );
+    crate::tab_perf::report(&text);
+    // How long each new page waited unseen before it took its place, and why it did (`hold.rs`).
+    for line in text.lines().filter(|l| l.contains("new tab shown (")) {
+        if let Some(at) = line.find("new tab shown (") {
+            println!("  {}", &line[at..]);
+        }
+    }
+    Ok(())
+}
+
+/// Memory and CPU at rest, a web page in front.
+fn at_rest(run: &Run) -> Result<(), String> {
     std::thread::sleep(Duration::from_secs(20));
     // The median of five looks, two seconds apart.
     let (mut ws, mut commit) = (Vec::new(), Vec::new());
@@ -249,15 +310,5 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
         commit[2] as f64 / 1048576.0,
         used
     );
-    let log = run.profile().join("logs").join("fb.log");
-    run.quit()?;
-    let text = std::fs::read_to_string(&log).map_err(|e| format!("the log: {e}"))?;
-    crate::tab_perf::report(&text);
-    // How long each new page waited unseen before it took its place, and why it did (`hold.rs`).
-    for line in text.lines().filter(|l| l.contains("new tab shown (")) {
-        if let Some(at) = line.find("new tab shown (") {
-            println!("  {}", &line[at..]);
-        }
-    }
     Ok(())
 }

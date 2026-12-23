@@ -74,11 +74,13 @@ fn shown(log: &str) -> Vec<(&str, u64)> {
         .collect()
 }
 
-/// Whether the new tabs `shown` came up at their pages' first paint, not at the end of their loads.
+/// Whether the new tabs `shown` came up at their pages' first paint, not at the end of their loads. One may miss it,
+/// for a slow CI PC.
 fn at_first_paint(shown: &[(&str, u64)]) -> Result<(), String> {
-    let mut times: Vec<u64> = shown.iter().map(|(_, ms)| *ms).collect();
-    times.sort_unstable();
-    if times.len() != OPENS || times[OPENS / 2] >= SHOP_SLOW_MS {
+    let good = (shown.iter())
+        .filter(|(why, ms)| *why == "first paint" && *ms < SHOP_SLOW_MS)
+        .count();
+    if shown.len() != OPENS || good + 1 < OPENS {
         return Err(format!(
             "the new tabs did not show before their pages' loads ended: {shown:?} ms"
         ));
@@ -104,7 +106,7 @@ pub fn shows_at_first_paint(ctx: &Ctx) -> Result<(), String> {
     let log = read_log(&run);
     let shown = shown(&log);
     println!(
-        "new tabs shown after {shown:?} ms; {} frames, {bare} empty",
+        "new tabs shown (why, after ms): {shown:?}; {} frames, {bare} empty",
         seen.len()
     );
     run.quit()?;

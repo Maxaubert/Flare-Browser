@@ -62,10 +62,23 @@ pub struct Area {
     pub skip: (i32, i32),
 }
 
+/// The fewest frames a second a recording must have. Low, for a slow CI PC: a recording that works has many more.
+const MIN_RATE: u64 = 5;
+
 /// Whether a recording of `len_ms` can say that nothing wrong was on the screen: its frames came at `times` (ms since
 /// it began), and `failed` captures gave none. The answer is the longest time without a frame.
 fn enough(times: &[u64], failed: usize, len_ms: u64) -> Result<u64, String> {
-    let _ = failed;
+    let n = times.len();
+    if failed > 0 {
+        return Err(format!(
+            "{failed} captures of the window failed, {n} worked: an empty frame could be missed"
+        ));
+    }
+    if n == 0 || (n as u64) * 1000 < MIN_RATE * len_ms {
+        return Err(format!(
+            "only {n} frames were recorded in {len_ms} ms: too few to go by"
+        ));
+    }
     let mut last = 0;
     let mut gap = 0;
     for &t in times.iter().chain([&len_ms]) {
@@ -248,6 +261,15 @@ fn log_ms(line: &str) -> Option<u64> {
     Some(((n(0, 2)? * 60 + n(3, 5)?) * 60 + n(6, 8)?) * 1000 + n(9, 12)?)
 }
 
+/// When (wall clock, ms) the app's log first said `what` in the ten seconds from `from` on.
+pub fn logged_at(log: &str, what: &str, from: u64) -> Option<u64> {
+    let day = 24 * 3_600_000;
+    log.lines().filter(|l| l.contains(what)).find_map(|l| {
+        let since = (log_ms(l)? + day - from % day) % day;
+        (since < 10_000).then_some(from + since)
+    })
+}
+
 /// Wall clock, ms since 1970.
 pub fn wall_ms() -> u64 {
     std::time::SystemTime::now()
@@ -293,7 +315,7 @@ fn sample(px: &[u8], cw: i32, ch: i32, a: Area, want: [u8; 3]) -> Frame {
 
 #[cfg(test)]
 mod tests {
-    use super::{enough, log_near, same_hue};
+    use super::{enough, log_near, logged_at, same_hue};
 
     #[test]
     fn a_recording_with_too_few_frames_says_nothing() {
@@ -326,6 +348,21 @@ mod tests {
         let near = log_near(log, 5 * day + 1200, 200, 100);
         assert_eq!(near.len(), 2, "{near:?}");
         assert!(log_near(log, 5 * day + 1200, 10, 10).is_empty());
+    }
+
+    #[test]
+    fn a_moment_of_the_log_is_given_on_the_wall_clock() {
+        let log = "[2026-12-23T23:59:58.000Z DEBUG diag] new tab key\n\
+                   [2026-12-23T23:59:59.990Z INFO  diag] other\n\
+                   [2026-12-24T00:00:00.020Z DEBUG diag] new tab key\n";
+        let day = 24 * 3_600_000;
+        // Asked just before midnight: the first line is from before, the last one is 30 ms later.
+        assert_eq!(
+            logged_at(log, "new tab key", 5 * day - 10),
+            Some(5 * day + 20)
+        );
+        assert_eq!(logged_at(log, "new tab key", 5 * day + 21), None);
+        assert_eq!(logged_at(log, "nothing", 5 * day - 10), None);
     }
 
     #[test]

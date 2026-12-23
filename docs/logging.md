@@ -12,6 +12,7 @@ For the views' own steps too, start the app with `FB_LOG=info,diag=debug`.
 |---|---|
 | `action=new-tab tab=t5 total_ms=314 done=ntp-ready ...` | One tab action (`new-tab`, `close-tab`, `switch-tab`), every one of them (since 2026-12-23). |
 | `new tab shown (ready) tab=t5 after_ms=300` | A new tab that waited unseen took its place. `first paint`: a page at your own address had something to show, its load may still go on. |
+| `new tab key` | (debug) Ctrl+T is handled now. The e2e's `newtab-time` counts from this line's time. |
 | `start log=40 ui=95 ... loaded=900` | The steps of the start, once: ms from the process's start until each was done. `layout` is the first layout of the window, `restored` the saved tabs, `view` the first page's view. |
 | `ui stall ms=1344 last=engine-close ui_cpu_ms=0 sys_cpu=99% turns=0 window=still front=true` | The window did not answer for this long. See "How to read a stall". |
 | `slow loop turn ms=140 last=sync` | One turn of the event loop (timers, events, drawing) took 100 ms or more. |
@@ -120,5 +121,7 @@ Three separate causes, found with a screen recording lined up with `fb.log` (log
   taken of the unpainted one. The list now waits for the new page, at most 0.7 s (`hold.rs`, `OVERLAY_MS`).
 - Not fixed: the window keeps what it last drew under the views. Between two tabs that are both there, an old
   still (with the address list) can show for a frame or two before the switch effect covers it.
-- Test: `fb-e2e ... newtab-smooth` records the page area while tabs open, also at key-repeat speed. By hand,
-  `FB_E2E_FRAME_DIR` keeps a small picture of every change and `FB_PERF_PROFILE` gives it a copy of a real look.
+- Test: `fb-e2e ... newtab-smooth` records the page area while tabs open, also at key-repeat speed;
+  `newtab-url-fast` does so for new tabs at your own address. A recording with a failed capture, or under 5 frames a
+  second, fails. By hand, `FB_E2E_FRAME_DIR` keeps a small picture of every change and `FB_PERF_PROFILE` gives it a
+  copy of a real look.
