@@ -362,7 +362,8 @@ fn a_links_tab_that_is_a_file_goes_and_its_view_waits_for_the_download() {
     link_to_file(&mut s, false);
     assert_eq!(s.active(), Some("t2"));
     let acts = turns_into_file(&mut s, "t2");
-    assert_eq!(acts, [UiAct::FocusPage]);
+    // The person may be typing in another window or in the terminal by now.
+    assert_eq!(acts, [UiAct::KeysIfFree]);
     drain(&mut s, &seen);
     assert_eq!(order(&s), ["t1"]);
     assert_eq!(s.active(), Some("t1"));
@@ -374,6 +375,17 @@ fn a_links_tab_that_is_a_file_goes_and_its_view_waits_for_the_download() {
     assert!(!fake.calls().contains(&Call::Close("t2".into())));
     file_moves(&mut s, fb_web::DownloadState::Done);
     assert_eq!(count(&fake, &Call::Close("t2".into())), 1);
+}
+
+#[test]
+fn a_tab_opened_behind_and_picked_at_once_gets_the_keys_when_its_view_is_there() {
+    let (mut s, _fake, seen) = on_page(None);
+    link_behind(&mut s, "t1");
+    s.pick("t2");
+    assert_eq!(s.active(), Some("t2"));
+    let ready = std::mem::take(&mut *seen.lock().unwrap());
+    let acts: Vec<UiAct> = ready.into_iter().flat_map(|e| s.on_event(e)).collect();
+    assert_eq!(acts, [UiAct::FocusPage]);
 }
 
 #[test]
@@ -441,7 +453,7 @@ fn a_file_in_the_last_tab_leaves_the_window_a_new_one() {
     link_to_file(&mut s, false);
     s.close_tab("t1");
     let acts = turns_into_file(&mut s, "t2");
-    assert_eq!(acts, [UiAct::FocusAddress]);
+    assert_eq!(acts, [UiAct::KeysIfFree]);
     drain(&mut s, &seen);
     assert_eq!(order(&s), ["t3"]);
     assert_eq!(s.page().url, START_PAGE);

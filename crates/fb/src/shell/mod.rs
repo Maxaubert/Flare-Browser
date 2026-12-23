@@ -185,6 +185,9 @@ pub enum UiAct {
     SelectOmni,
     /// The page in front takes the keys.
     FocusPage,
+    /// The tab in front changed by itself, not by the person: its page (or the address field of a blank one) takes the
+    /// keys, but not in a window behind, nor from a field or terminal that has them.
+    KeysIfFree,
     /// The history page's search field takes the keys.
     FocusHistory,
     /// The bookmarks page takes the keys.
@@ -2005,6 +2008,11 @@ impl Shell {
         if woke {
             self.win.focus_when_ready = Some(now.clone());
         } else {
+            // A tab opened behind whose view is still being made: its page takes the keys once that exists.
+            let making = |p: &PageState| !p.ready && p.failed.is_none();
+            if self.pages.get(&now).is_some_and(making) && self.focus_front() == UiAct::FocusPage {
+                self.win.focus_when_ready = Some(now.clone());
+            }
             // The front page gets the normal memory target, even while an overlay hides it.
             self.web.set_background(&now, false);
             let area = self.pane_of(&now).unwrap_or(self.win.bounds);
@@ -2190,7 +2198,7 @@ impl Shell {
 
     /// Who takes the keys when the tab in front changed: the address field for a blank page, else the page.
     /// A probe tab waiting on `about:blank` counts as the address it waits to open.
-    fn focus_front(&self) -> UiAct {
+    pub(crate) fn focus_front(&self) -> UiAct {
         if let Some(page) = self.internal_page() {
             return page.focus();
         }

@@ -415,21 +415,23 @@ impl Ctl {
         }
         // On the way out the page takes the keys only when nothing else has them by now; typed address text stays.
         let page_has_keys = on || {
-            // The terminal's own window: its find field too, and the body of one just made that Windows has yet to show.
-            let detached = self.win.term.window.as_ref().is_some_and(|w| {
-                w.get_term_focused()
-                    || hwnd_of_window(w.window()).is_some_and(fb_win::system_caret::has_focus)
-            });
-            let taken = detached
-                || crate::address_held(app)
-                || app.get_find_focused()
-                || app.get_term_focused();
+            let taken = self.keys_taken(app);
             let was = self.win.full.page.take();
             was.is_some_and(|id| self.shell.page_keys_after_full(&id, taken))
         };
         if self.real_focus && page_has_keys {
             self.shell.focus_page();
         }
+    }
+
+    /// The address field (typed text counts too), the find bar or the terminal has the keys.
+    pub(crate) fn keys_taken(&self, app: &AppWindow) -> bool {
+        // The terminal's own window: its find field too, and the body of one just made that Windows has yet to show.
+        let detached = self.win.term.window.as_ref().is_some_and(|w| {
+            w.get_term_focused()
+                || hwnd_of_window(w.window()).is_some_and(fb_win::system_caret::has_focus)
+        });
+        detached || crate::address_held(app) || app.get_find_focused() || app.get_term_focused()
     }
 
     /// The banner for the page in full screen now, if any.

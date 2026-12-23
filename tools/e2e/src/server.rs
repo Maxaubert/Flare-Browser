@@ -200,7 +200,9 @@ document.getElementById('other').href = o + '/page-c'; document.getElementById('
         "<style>a{display:inline-block;padding:14px;margin:4px}iframe{display:block;width:300px;height:90px;margin:8px}</style>\
 <a id=\"one\" href=\"/page-a\">one</a><a id=\"two\" href=\"/page-b\">two</a>\
 <a id=\"blank\" target=\"_blank\" href=\"/page-c\">new window</a><a id=\"own\" href=\"/page-c\">the page's own</a>\
-<script>window.fbOwn = 0; for (const k of ['click', 'auxclick']) document.getElementById('own').addEventListener(k, \
+<span id=\"card\"><a id=\"held\" href=\"/page-a\">in a card</a></span>\
+<script>for (const k of ['click', 'auxclick']) document.getElementById('card').addEventListener(k, (e) => e.stopPropagation()); \
+window.fbOwn = 0; for (const k of ['click', 'auxclick']) document.getElementById('own').addEventListener(k, \
 (e) => { e.preventDefault(); window.fbOwn += 1; });\
 window.fbFrames = {shut: [], free: []}; addEventListener('message', (e) => { for (const id of ['shut', 'free']) \
 if (document.getElementById(id).contentWindow === e.source) window.fbFrames[id].push(e.data); });</script>\
