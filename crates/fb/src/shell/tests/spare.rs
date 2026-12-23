@@ -4,6 +4,7 @@ use super::*;
 use crate::shell::ntp::NTP_LOAD_MS;
 use crate::shell::spare::{SPARE_DELAY_MS, SPARE_MAX_MS, WARM_MS};
 use crate::start_page::StartPage;
+use fb_store::Write;
 
 /// Long past the delay, also with a front page that never says it loaded.
 fn quiet() -> Instant {
@@ -144,23 +145,161 @@ fn quick_new_tabs_do_not_make_spares_between_them() {
     assert!(s.spare().is_none());
 }
 
+/// The person's own new tab address, and how the engine is told it.
+const OWN: &str = "https://example.com/";
+
+fn own_page() -> StartPage {
+    StartPage {
+        custom: true,
+        address: "example.com".into(),
+        ..StartPage::default()
+    }
+}
+
+/// How often a view was opened at the person's address or sent there.
+fn visits_of_own(fake: &FakeWeb) -> usize {
+    fake.calls()
+        .iter()
+        .filter(|c| matches!(c, Call::Open { url, .. } | Call::Navigate(_, url) if url == OWN))
+        .count()
+}
+
+/// A shell with the person's address and the blank view made ahead (`FB_WARM_VIEW`), its first page up.
+fn warm_shell() -> (Shell, FakeWeb, Seen) {
+    let (s, fake, seen) = shell();
+    let mut s = s.with_start_page(own_page()).with_warm_view(true);
+    s.serve_ntp(Path::new("C:/profile/ntp"));
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    (s, fake, seen)
+}
+
+/// The blank view, made and ready: its id.
+fn made_blank(s: &mut Shell, seen: &Seen) -> String {
+    let id = made(s, seen);
+    s.tick(quiet());
+    assert_eq!(s.spare(), Some((id.as_str(), true)));
+    id
+}
+
+#[test]
+fn a_blank_view_made_ahead_visits_nothing_until_its_tab_opens() {
+    let (mut s, fake, seen) = warm_shell();
+    let before = order(&s);
+    let blank = made_blank(&mut s, &seen);
+    assert_eq!(order(&s), before);
+    let view = fake.view(&Slot::page(&blank)).expect("a view");
+    assert_eq!(view.url, "", "sent nowhere");
+    assert!(!view.visible && view.muted && view.background);
+    assert_eq!(visits_of_own(&fake), 0);
+    assert_eq!(opens(&fake), 0);
+    s.take_store_ops();
+
+    assert_eq!(s.new_blank_tab(), [UiAct::FocusAddress]);
+    assert_eq!(s.active(), Some(blank.as_str()));
+    assert!(s.spare().is_none());
+    assert_eq!(visits_of_own(&fake), 1);
+    assert!(
+        fake.calls()
+            .contains(&Call::Navigate(blank.clone(), OWN.into()))
+    );
+    assert!(s.is_untouched(&blank) && s.page().loading);
+    assert_eq!(s.page().url, OWN);
+    assert_eq!(s.view().address, "");
+    let view = fake.view(&Slot::page(&blank)).unwrap();
+    assert!(view.visible && !view.muted && !view.background);
+    assert!(view.bounds.y > 1_000, "it paints below the window first");
+    assert!(visible(&fake, "t1"), "the old page stays up meanwhile");
+
+    // Its own page's load is no visit, also once the person clicked in it.
+    s.touch_front();
+    s.on_event(WebEvent::Url {
+        tab: blank.clone(),
+        url: OWN.into(),
+    });
+    s.on_event(loaded_in(&blank, OWN));
+    let visit = |op: &StoreOp| matches!(op, StoreOp::Write(Write::Visit { .. }));
+    assert!(!s.take_store_ops().iter().any(visit));
+}
+
+#[test]
+fn a_blank_view_is_kept_when_a_widget_saves_or_time_goes() {
+    let (mut s, _fake, seen) = warm_shell();
+    let blank = made_blank(&mut s, &seen);
+    s.spares_stale(Some("t1"), Instant::now());
+    s.tick(quiet());
+    s.tick(quiet() + Duration::from_millis(SPARE_MAX_MS));
+    assert_eq!(s.spare(), Some((blank.as_str(), true)));
+}
+
+#[test]
+fn a_change_of_the_new_tab_page_does_not_give_the_wrong_view() {
+    // Ctrl+T before the next look at the spare: each kind is refused for the other page.
+    let (mut s, fake, seen) = warm_shell();
+    let blank = made_blank(&mut s, &seen);
+    s.set_start_page(StartPage::default());
+    s.new_blank_tab();
+    assert_ne!(s.active(), Some(blank.as_str()));
+    s.tick(Instant::now());
+    assert!(s.spare().is_none());
+    assert!(fake.view(&Slot::page(&blank)).is_none());
+
+    let (s, fake, seen) = web_ntp_shell();
+    let mut s = s.with_warm_view(true);
+    let ours = made(&mut s, &seen);
+    answers(&mut s, &seen, &ours);
+    s.set_start_page(own_page());
+    s.new_blank_tab();
+    assert_ne!(s.active(), Some(ours.as_str()));
+    assert_eq!(visits_of_own(&fake), 1);
+    s.tick(Instant::now());
+    assert!(fake.view(&Slot::page(&ours)).is_none());
+}
+
+#[test]
+fn a_blank_view_that_is_not_ready_is_not_used() {
+    let (mut s, fake, seen) = warm_shell();
+    s.tick(Instant::now() + Duration::from_millis(SPARE_DELAY_MS + 100));
+    s.tick(quiet());
+    let blank = s.spare().expect("a spare").0.to_string();
+    // The engine has not answered yet.
+    s.new_blank_tab();
+    assert_ne!(s.active(), Some(blank.as_str()));
+    assert_eq!(visits_of_own(&fake), 1);
+    // It is there for the next one.
+    drain(&mut s, &seen);
+    s.tick(Instant::now());
+    s.new_blank_tab();
+    assert_eq!(s.active(), Some(blank.as_str()));
+}
+
+#[test]
+fn only_the_window_in_front_has_a_blank_view() {
+    let (mut s, fake, seen) = warm_shell();
+    let two = s.new_window().expect("a second window");
+    let blank = made_blank(&mut s, &seen);
+    s.set_front(two);
+    s.tick(quiet());
+    assert!(s.spare().is_none());
+    assert!(fake.view(&Slot::page(&blank)).is_none());
+}
+
+/// Without the switch there is no view ahead at all.
 #[test]
 fn the_persons_own_address_is_never_made_ahead() {
     let (mut s, fake, seen) = web_ntp_shell();
     let spare = made(&mut s, &seen);
-    s.set_start_page(StartPage {
-        custom: true,
-        address: "example.com".into(),
-        ..StartPage::default()
-    });
+    s.set_start_page(own_page());
     s.tick(quiet());
     assert!(s.spare().is_none());
     assert!(fake.view(&Slot::page(&spare)).is_none());
     s.tick(quiet());
     s.tick(quiet());
     assert!(s.spare().is_none());
+    assert_eq!(visits_of_own(&fake), 0);
     s.new_blank_tab();
-    assert_eq!(s.page().url, "https://example.com/");
+    assert_eq!(s.page().url, OWN);
+    assert_eq!(visits_of_own(&fake), 1);
 }
 
 #[test]
