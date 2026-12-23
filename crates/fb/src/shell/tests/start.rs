@@ -123,8 +123,14 @@ fn the_last_tab_closed_gives_a_new_one_and_an_untouched_tab_is_not_reopened() {
 #[test]
 fn the_old_page_stays_until_the_new_one_has_loaded() {
     let (mut s, fake, seen, id) = open_new();
-    // The page answers when asked whether it has painted.
-    answers(&fake);
+    // The page has nothing to show until its load ends; then it answers when asked whether it has painted.
+    fake.state.borrow_mut().cdp = Some(Box::new(|_, js| {
+        if js.contains("first-contentful-paint") {
+            Err("the page went".into())
+        } else {
+            Ok("{}".into())
+        }
+    }));
     let now = Instant::now();
     s.tick(now);
     assert!(visible(&fake, "t1"), "the old page is still up");
@@ -135,6 +141,49 @@ fn the_old_page_stays_until_the_new_one_has_loaded() {
     s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS + hold::SWAP_MS + 20));
     assert!(!visible(&fake, "t1"));
     assert!(visible(&fake, &id));
+}
+
+/// The questions for the first paint asked of `tab`.
+fn first_paint_asks(fake: &FakeWeb, tab: &str) -> Vec<u64> {
+    fake.calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            fb_web::fake::Call::Cdp(t, id, _, p)
+                if t == tab && p.contains("first-contentful-paint") =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_page_shows_at_its_first_paint_though_it_still_loads() {
+    let (mut s, fake, _seen, id) = open_new();
+    let answer = |s: &mut Shell, n: u64, result: Result<String, String>| {
+        s.on_event(WebEvent::Cdp {
+            tab: id.clone(),
+            id: n,
+            result,
+        });
+    };
+    let asked = first_paint_asks(&fake, &id);
+    assert_eq!(asked.len(), 1);
+    // The blank page went when the address came: no paint, and the new page is asked at the next look.
+    answer(&mut s, asked[0], Err("navigated".into()));
+    assert!(s.is_held(&id));
+    s.tick(Instant::now());
+    let asked = first_paint_asks(&fake, &id);
+    assert_eq!(asked.len(), 2);
+    s.tick(Instant::now() + Duration::from_millis(hold::PAINT_MS * 10));
+    assert!(s.is_held(&id), "it has said nothing yet");
+    assert_eq!(first_paint_asks(&fake, &id).len(), 2, "asked once");
+    // It drew: it is in its place at once, no load has ended.
+    answer(&mut s, asked[1], Ok("{}".into()));
+    assert!(!s.is_held(&id));
+    assert!(s.page().loading);
+    assert!(visible(&fake, "t1"), "the old page is still under it");
 }
 
 #[test]

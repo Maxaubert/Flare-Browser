@@ -4,6 +4,7 @@
 //! - `newtab-url`: the address is set through the settings page's New tab section; a new tab opens it with an empty
 //!   address field that has the keys, no frame of the page area is empty on the way, the load is no visit, a click on
 //!   the page or Escape shows the address, Enter takes the tab elsewhere, and a restart keeps the setting.
+//! - `newtab-first-paint`: a page that loads long shows as soon as it has something to show.
 //! - `newtab-url-focus` (hidden desktop, `--e2e-focus`): the page grabs for the keys (`autofocus`, late `focus()`);
 //!   typed keys, delivered as Windows delivers them, still land in the address field.
 
@@ -12,8 +13,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::newtab_smooth::{area, read_log};
+use crate::server::SHOP_SLOW_MS;
 use crate::settings_cog::section;
-use crate::tabs::{WAIT, check, front_title};
+use crate::tabs::{WAIT, check, front_title, start_with_settings};
 use crate::{Ctx, Run, frames};
 
 /// The settings list's New tab entry (`settings_nav.rs`).
@@ -55,6 +58,45 @@ fn click_at(run: &mut Run, b: &Value, across: f64) -> Result<Value, String> {
     let x = (f(0) + f(2) * across).round() as i64;
     let y = (f(1) + f(3) / 2.0).round() as i64;
     run.cmd(json!({"do": "click-at", "x": x, "y": y}))
+}
+
+/// `newtab-first-paint`: a new tab at a page whose picture takes 1.5 s shows once its text is there, not at the end of
+/// its load, and no frame on the way is empty.
+pub fn shows_at_first_paint(ctx: &Ctx) -> Result<(), String> {
+    let settings = json!({"new_tab_address":
+        {"custom": true, "address": format!("{}/slow-picture", ctx.base)}});
+    let mut run = start_with_settings(ctx, "/focus-grab", GRABBED, settings)?;
+    std::thread::sleep(Duration::from_millis(500));
+    let rec = frames::Recorder::start(run.hwnd()?, area(&mut run)?, [0, 0, 0]);
+    std::thread::sleep(Duration::from_millis(300));
+    const OPENS: usize = 5;
+    for _ in 0..OPENS {
+        run.key("ctrl+t")?;
+        std::thread::sleep(Duration::from_millis(2200));
+    }
+    let seen = rec.finish()?;
+    let bare = seen.iter().filter(|f| f.detail < 0.004).count();
+    let log = read_log(&run);
+    let mut shown: Vec<u64> = log
+        .lines()
+        .filter_map(|l| l.split_once("new tab shown (")?.1.split_once("after_ms="))
+        .filter_map(|(_, ms)| ms.trim().parse().ok())
+        .collect();
+    shown.sort_unstable();
+    println!(
+        "new tabs shown after {shown:?} ms; {} frames, {bare} empty",
+        seen.len()
+    );
+    run.quit()?;
+    if bare > 0 {
+        return Err(format!("{bare} empty frames while a new tab came up"));
+    }
+    if shown.len() != OPENS || shown[OPENS / 2] >= SHOP_SLOW_MS {
+        return Err(format!(
+            "the new tabs did not show before their pages' loads ended: {shown:?} ms"
+        ));
+    }
+    Ok(())
 }
 
 pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {

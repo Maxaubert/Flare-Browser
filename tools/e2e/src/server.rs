@@ -258,6 +258,12 @@ var f = document.createElement('iframe'); f.src = 'http://' + host + '/page-a'; 
 var i = document.getElementById('i'); function grab() { window.focus(); i.blur(); i.focus(); } grab(); addEventListener('load', grab); \
 setTimeout(grab, 300); setTimeout(grab, 1500); setTimeout(function () { grab(); document.title = 'fb-e2e grabbed'; }, 2500);</script>",
     ),
+    // Its text is there at once, but its load ends only when its picture has failed, after `SHOP_SLOW_MS`.
+    (
+        "/slow-picture",
+        "fb-e2e slow picture",
+        "<style>body{margin:0}div{height:200px;background:#c06020}</style><div></div><p>A page with a picture that takes long.</p><img src=\"/shop/slow\">",
+    ),
     // Two pages filled with one strong colour each (PR 15): a frame that shows anything else in the page area while
     // the centered bar opens (the window's ground, a page from before) is seen at once.
     (
