@@ -39,6 +39,10 @@ pub(super) const CLOSE_MS: u64 = 2_000;
 /// order, so the frames come after the show or the move asked for just before.
 const PAINTED: &str = r#"{"expression":"new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))","awaitPromise":true,"returnByValue":true,"silent":true}"#;
 
+/// As [`PAINTED`], once the page has drawn its first text or picture: a new tab at the person's own address shows then,
+/// not when all of it has loaded. The blank page before it never answers; its call fails when the address comes.
+const FIRST_PAINT: &str = r#"{"expression":"new Promise(r=>{const go=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1)));const seen=l=>l.some(e=>e.name==='first-contentful-paint');if(seen(performance.getEntriesByType('paint')))go();else new PerformanceObserver((l,o)=>{if(seen(l.getEntries())){o.disconnect();go()}}).observe({type:'paint',buffered:true})})","awaitPromise":true,"returnByValue":true,"silent":true}"#;
+
 /// How far below its place a view waits: below any window.
 const PARK_Y: i32 = 20_000;
 
@@ -52,6 +56,10 @@ pub(super) struct Hold {
     /// The number of the last [`PAINTED`] asked of it, and whether it was answered.
     asked: u64,
     painted: bool,
+    /// The question was for the page's first paint ([`FIRST_PAINT`]), and it could not be answered: the page went to
+    /// another address meanwhile, or its view is not there yet. It is asked again at the next look.
+    first: bool,
+    again: bool,
     /// The views on the screen when it began to wait.
     under: Vec<String>,
 }
@@ -145,30 +153,62 @@ impl Shell {
             placed: None,
             asked: 0,
             painted: false,
+            first: false,
+            again: false,
             under,
         });
-        self.ask_painted();
+        let first = (self.pages.get(id)).is_some_and(|p| p.start_load && p.start_done.is_none());
+        self.ask_painted(first);
     }
 
-    /// Asks the waiting view to say when it has painted, from now on.
-    fn ask_painted(&mut self) {
+    /// Asks the waiting view to say when it has painted, from now on; `first`: when it has anything to show at all.
+    fn ask_painted(&mut self, first: bool) {
         let Some(h) = self.win.hold.as_mut() else {
             return;
         };
         self.own_seq += 1;
         h.asked = self.own_seq;
         h.painted = false;
-        self.web.cdp(&h.tab, h.asked, "Runtime.evaluate", PAINTED);
+        h.first = first;
+        h.again = false;
+        let js = if first { FIRST_PAINT } else { PAINTED };
+        self.web.cdp(&h.tab, h.asked, "Runtime.evaluate", js);
+    }
+
+    /// The load of the new tab at the person's address ended: a page that drew no text and no picture until now is
+    /// not waited for longer.
+    pub(super) fn start_loaded(&mut self, id: &str) {
+        let waits = (self.win.hold.as_ref())
+            .is_some_and(|h| h.tab == id && h.placed.is_none() && h.first && !h.painted);
+        if waits {
+            self.ask_painted(false);
+        }
+    }
+
+    /// The new tab at the person's address `id` waits below the window and has said that it painted.
+    pub(super) fn start_painted(&self, id: &str) -> bool {
+        (self.win.hold.as_ref()).is_some_and(|h| h.tab == id && h.painted)
     }
 
     /// The answer to the [`PAINTED`] numbered `id`, in whichever window asked. A page that cannot answer (it failed,
-    /// or went to another address meanwhile) is not waited for.
-    pub(super) fn painted(&mut self, id: u64) {
+    /// or went to another address meanwhile) is not waited for, but for its first paint it is asked again.
+    pub(super) fn painted(&mut self, id: u64, ok: bool) {
         let holds = std::iter::once(&mut self.win).chain(self.parked.values_mut());
         for h in holds.filter_map(|w| w.hold.as_mut()) {
             if h.asked == id {
-                h.painted = true;
+                h.again = h.first && !ok;
+                h.painted = !h.again;
             }
+        }
+        // A new tab at the person's address shows at once, not at the next look.
+        let shows = (self.win.hold.as_ref()).is_some_and(|h| {
+            h.asked == id
+                && h.painted
+                && h.placed.is_none()
+                && self.pages.get(&h.tab).is_some_and(|p| p.start_load)
+        });
+        if shows {
+            self.hold_step(Instant::now());
         }
     }
 
@@ -189,7 +229,7 @@ impl Shell {
                 now.saturating_duration_since(h.since).as_millis()
             );
             self.win.hold = Some(h);
-            self.ask_painted();
+            self.ask_painted(false);
             return;
         }
         self.win.hold = Some(h);
@@ -222,6 +262,12 @@ impl Shell {
             self.end_hold("swapped");
             return true;
         }
+        if h.again && self.has_view(&h.tab) {
+            self.ask_painted(true);
+        }
+        let Some(h) = &self.win.hold else {
+            return false;
+        };
         if !self.has_view(&h.tab) {
             self.end_hold("gone");
         } else if !self.ntp_waiting(&h.tab)
@@ -230,7 +276,8 @@ impl Shell {
                 || (h.painted
                     && now.saturating_duration_since(h.since) >= Duration::from_millis(PAINT_MS)))
         {
-            self.place_held("ready", now);
+            let first = h.first && h.painted;
+            self.place_held(if first { "first paint" } else { "ready" }, now);
         } else if now.saturating_duration_since(h.since)
             >= Duration::from_millis(if self.win.closing.is_empty() {
                 HOLD_MS

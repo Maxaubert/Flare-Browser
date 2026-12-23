@@ -320,7 +320,9 @@ impl Shell {
                 self.tone_done.push((id, result));
             }
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
-            WebEvent::Cdp { id, .. } if id >= OWN_SCRIPTS => self.painted(id),
+            WebEvent::Cdp { id, result, .. } if id >= OWN_SCRIPTS => {
+                self.painted(id, result.is_ok());
+            }
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
             }
@@ -559,6 +561,7 @@ impl Shell {
             WebEvent::Loading { .. } => fb_win::diag::at(&tab, "nav_at"),
             WebEvent::Loaded { .. } => {
                 fb_win::diag::at(&tab, "loaded_at");
+                self.start_loaded(&tab);
                 // Not the blank page the start's extensions wait on.
                 if self.active() == Some(tab.as_str()) && self.hold_tab.as_ref() != Some(&tab) {
                     fb_win::diag::start_done("loaded");

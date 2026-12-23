@@ -11,7 +11,7 @@ For the views' own steps too, start the app with `FB_LOG=info,diag=debug`.
 | Line | Meaning |
 |---|---|
 | `action=new-tab tab=t5 total_ms=314 done=ntp-ready ...` | One tab action (`new-tab`, `close-tab`, `switch-tab`), every one of them (since 2026-12-23). |
-| `new tab shown (ready) tab=t5 after_ms=300` | A new tab that waited unseen took its place. |
+| `new tab shown (ready) tab=t5 after_ms=300` | A new tab that waited unseen took its place. `first paint`: a page at your own address had something to show, its load may still go on. |
 | `start log=40 ui=95 ... loaded=900` | The steps of the start, once: ms from the process's start until each was done. `layout` is the first layout of the window, `restored` the saved tabs, `view` the first page's view. |
 | `ui stall ms=1344 last=engine-close ui_cpu_ms=0 sys_cpu=99% turns=0 window=still front=true` | The window did not answer for this long. See "How to read a stall". |
 | `slow loop turn ms=140 last=sync` | One turn of the event loop (timers, events, drawing) took 100 ms or more. |

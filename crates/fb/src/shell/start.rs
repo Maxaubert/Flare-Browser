@@ -100,11 +100,12 @@ impl Shell {
     }
 
     /// The new tab at the person's address has nothing painted yet: it waits unseen as the new tab page does
-    /// (`hold.rs`). A moment after its load ended, however it ended, it counts as painted.
+    /// (`hold.rs`). It says when it has; a moment after its load ended, however it ended, it counts as painted anyway.
     pub(super) fn start_waiting(&self, id: &str, now: Instant) -> bool {
         self.pages.get(id).is_some_and(|p| {
             p.start_load
                 && p.failed.is_none()
+                && !self.start_painted(id)
                 && p.start_done.is_none_or(|at| {
                     now.saturating_duration_since(at) < Duration::from_millis(hold::PAINT_MS)
                 })

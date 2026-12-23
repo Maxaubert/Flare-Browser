@@ -237,6 +237,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("sidebar-newtab", tabs::new_tab_row, Needs::Nothing),
     ("newtab-url", newtab_url::set_and_use, Needs::Nothing),
     (
+        "newtab-first-paint",
+        newtab_url::shows_at_first_paint,
+        Needs::Nothing,
+    ),
+    (
         "newtab-url-focus",
         newtab_url::keeps_the_keys,
         Needs::HiddenDesktop,
