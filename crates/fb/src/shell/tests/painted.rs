@@ -91,3 +91,43 @@ fn a_page_that_answers_at_once_still_waits_the_shortest_time() {
     s.tick(Instant::now());
     assert!(s.is_held(&next));
 }
+
+/// Issue 134: a page that says "ready" after a close was put in its place with nothing painted.
+#[test]
+fn a_page_that_says_ready_after_a_close_still_has_to_paint() {
+    let (mut s, fake, gone, next) = closed_front();
+    s.ntp_ready(&next);
+    s.tick(Instant::now() + ms(hold::PAINT_MS * 5));
+    assert!(s.is_held(&next), "nothing painted yet");
+    assert!(up(&fake, &gone));
+    answer(&mut s, &next, asked(&fake, &next)[0]);
+    s.tick(Instant::now() + ms(hold::PAINT_MS * 5));
+    assert!(!s.is_held(&next));
+}
+
+/// Issue 134: a new tab closed before it was ever seen brought the next hidden page up at once, with nothing painted,
+/// and hid the page on the screen.
+#[test]
+fn a_new_tab_closed_unseen_leaves_the_screen_as_it_is_until_the_next_page_has_painted() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    drain(&mut s, &seen);
+    loaded_all(&mut s);
+    let old = s.active().unwrap().to_string();
+    let first = on_ntp_page(&mut s, &seen, &fake);
+    let second = on_ntp_page(&mut s, &seen, &fake);
+    assert!(s.is_held(&second) && up(&fake, &old));
+    // The page of the first is ready, but was never on the screen.
+    s.ntp_ready(&first);
+    s.close_tab(&second);
+    assert_eq!(s.active(), Some(first.as_str()));
+    assert!(s.is_held(&first));
+    let t = Instant::now() + ms(hold::PAINT_MS + 10);
+    s.tick(t);
+    assert!(s.is_held(&first) && up(&fake, &old), "nothing painted yet");
+    answer(&mut s, &first, *asked(&fake, &first).last().unwrap());
+    s.tick(t + ms(1));
+    assert!(!s.is_held(&first) && up(&fake, &old), "in its place");
+    answer(&mut s, &first, *asked(&fake, &first).last().unwrap());
+    s.tick(t + ms(hold::SWAP_MS + 2));
+    assert!(up(&fake, &first) && !up(&fake, &old));
+}

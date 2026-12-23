@@ -16,6 +16,69 @@ const FLAT: f64 = 0.004;
 /// The green page's colour.
 const GREEN: [u8; 3] = [0x1f, 0xa0, 0x40];
 
+/// Prints the frames with an empty page area while tabs closed, each with the app's log lines around it. What is wrong,
+/// if there are any.
+fn empty_while_closing(run: &Run, closing: &[frames::Frame]) -> Option<String> {
+    let bare: Vec<&frames::Frame> = closing.iter().filter(|f| f.detail < FLAT).collect();
+    println!("closing: {} frames, {} empty", closing.len(), bare.len());
+    let log = read_log(run);
+    for f in bare.iter().take(4) {
+        println!("  empty at {} (frame clock, ms), mean {:?}", f.ms, f.mean);
+        let near: Vec<String> = (closing.iter())
+            .filter(|n| n.ms.abs_diff(f.ms) <= 100)
+            .map(|n| format!("{}:{:.3}", n.ms, n.detail))
+            .collect();
+        println!("  the frames around it: {}", near.join(" "));
+        for line in frames::log_near(&log, f.ms, 600, 100) {
+            println!("    {line}");
+        }
+    }
+    (!bare.is_empty()).then(|| {
+        format!(
+            "{} of {} frames had an empty page area while tabs closed",
+            bare.len(),
+            closing.len()
+        )
+    })
+}
+
+/// Rounds of [`close_fast`], and the new tabs of each.
+const ROUNDS: usize = 5;
+const TABS: usize = 8;
+
+/// `newtab-close-fast`: only the closes of a held Ctrl+W, many times over (issue 134: a frame now and then was empty,
+/// on a slow PC only).
+pub fn close_fast(ctx: &Ctx) -> Result<(), String> {
+    let flags = [
+        OsString::from("--e2e-web-ntp"),
+        OsString::from("--e2e-motion"),
+    ];
+    let mut run = Run::start_with(ctx, &format!("{}/green", ctx.base), &flags, prepare)?;
+    run.wait_for("the first page", Duration::from_secs(60), |s| {
+        s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    std::thread::sleep(Duration::from_secs(1));
+    let mut listed = 0;
+    open(&mut run, 2000, &mut listed)?;
+    let a = area(&mut run)?;
+    let mut closing = Vec::new();
+    for _ in 0..ROUNDS {
+        for _ in 0..TABS {
+            open(&mut run, 60, &mut listed)?;
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        let rec = frames::Recorder::start(run.hwnd()?, a, [0, 0, 0]);
+        std::thread::sleep(Duration::from_millis(200));
+        for _ in 0..TABS {
+            run.key("ctrl+w")?;
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        std::thread::sleep(Duration::from_millis(1200));
+        closing.extend(rec.finish()?);
+    }
+    empty_while_closing(&run, &closing).map_or(Ok(()), Err)
+}
+
 /// The front view's box, once it is shown and its page has had time to paint.
 pub(crate) fn area(run: &mut Run) -> Result<frames::Area, String> {
     let s = run.cmd(json!({"do": "noop"}))?;
@@ -208,26 +271,7 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
         close(&mut run, 500)?;
     }
     let closing = rec.finish()?;
-    let bare = closing.iter().filter(|f| f.detail < FLAT).count();
-    println!("closing: {} frames, {bare} empty", closing.len());
-    let log = read_log(&run);
-    for f in closing.iter().filter(|f| f.detail < FLAT).take(4) {
-        println!("  empty at {} (frame clock, ms), mean {:?}", f.ms, f.mean);
-        let near: Vec<String> = (closing.iter())
-            .filter(|n| n.ms.abs_diff(f.ms) <= 100)
-            .map(|n| format!("{}:{:.3}", n.ms, n.detail))
-            .collect();
-        println!("  the frames around it: {}", near.join(" "));
-        for line in frames::log_near(&log, f.ms, 600, 100) {
-            println!("    {line}");
-        }
-    }
-    if bare > 0 {
-        wrong.push(format!(
-            "{bare} of {} frames had an empty page area while tabs closed",
-            closing.len()
-        ));
-    }
+    wrong.extend(empty_while_closing(&run, &closing));
     // Between tabs that are there, after the list was open over another page's still; then typing at once.
     for _ in 0..3 {
         open(&mut run, 900, &mut listed)?;

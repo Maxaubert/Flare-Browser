@@ -240,7 +240,8 @@ impl Shell {
         self.ntp_nav.remove(tab);
         self.ntp_said.insert(tab.to_string());
         if self.is_held(tab) {
-            self.place_held("ready", Instant::now());
+            // After a close it still has to paint: "ready" says nothing of a view that was hidden (issue 134).
+            self.hold_step(Instant::now());
         }
         fb_win::diag::finish(tab, "ntp-ready");
         self.ntp_fails = 0;

@@ -1914,7 +1914,9 @@ impl Shell {
         self.win.site_menu = None;
         self.close_ext_popup("another tab in front");
         // The new front tab's page is not painted yet and another view is up: that one stays until it is.
-        let holds = !under && self.active().is_some_and(|a| self.can_hold(a));
+        let unpainted =
+            !under && unseen.is_some() && self.active().is_some_and(|a| self.can_wait_unseen(a));
+        let holds = unpainted || (!under && self.active().is_some_and(|a| self.can_hold(a)));
         if let Some(b) = before
             && self.has_view(b)
             && !before_unseen
@@ -1980,7 +1982,7 @@ impl Shell {
         } else {
             self.win.air.phase = Phase::Live;
             if holds {
-                self.start_hold(&now);
+                self.start_hold(&now, unpainted);
             } else if !woke {
                 // The window draws nothing under a view that shows: shown now, the page tab's pixels would stay
                 // under it, and the next tab to open would flash them (Max, 2026-12-12).
