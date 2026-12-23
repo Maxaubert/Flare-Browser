@@ -260,6 +260,9 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   loads it. Until the page is clicked, Escape is pressed or the tab is sent somewhere, the address field stays empty
   and keeps the keys (the page's autofocus does not take them), that load is no history visit and Ctrl+Shift+T does
   not reopen it. Restored tabs, links and duplicates are ordinary tabs.
+- Text typed in the address field, in any tab, stays when another app takes the keys (Alt+Tab) or a new tab's page
+  tries to: the next letter goes on after it. Enter, Escape, a click on the page, the centered bar, another part of
+  the window taking the keys and another tab end it, and the field shows the page's address (2026-12-23).
 - A new tab's row (issue 129, 2026-12-22): it says "New tab" whatever the site's own title, in the list, the switcher and
   the window's title, until the person goes somewhere in it (a link, an address). A move the site makes by itself before
   the first click keeps it. Its icon is chosen in settings, New tab, "New tab icon": the site's own (default; custom

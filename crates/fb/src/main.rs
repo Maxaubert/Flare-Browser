@@ -425,6 +425,20 @@ fn window_attributes(
     }
 }
 
+/// The address field is the person's: it has the keys, or holds text typed before the window lost them. The page's
+/// address does not go into it.
+fn address_held(app: &AppWindow) -> bool {
+    app.get_address_focused() || app.get_address_edited()
+}
+
+/// The address field let the keys go. To another part of this window (the find bar, a page of ours): typed text is
+/// dropped. To another app or to the page (`keys-away`): it stays; a click on the page drops it (`Ctl::on_event`).
+fn address_left(app: &AppWindow) {
+    if app.get_address_edited() && !app.get_address_focused() && !app.get_keys_away() {
+        app.invoke_drop_typed();
+    }
+}
+
 /// The page's view in device pixels, as the window lays it out now: the page area less the window's resize band
 /// where the area reaches the window's edge (none while the window is maximised or full screen).
 fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
@@ -741,8 +755,9 @@ impl Ctl {
         if matches!(e, WebEvent::Focus { has: true, .. })
             && self.real_focus
             && let Some(app) = self.win.app.upgrade()
-            && app.get_address_focused()
+            && address_held(&app)
         {
+            // Typed text counts too: the field lost the keys before this event came.
             app.invoke_blur_address();
         }
         let _span = diag::span(event_word(&e));
@@ -816,7 +831,7 @@ impl Ctl {
                     if let Some(app) = self.win.app.upgrade()
                         && !app.get_address_focused()
                     {
-                        app.invoke_focus_address();
+                        app.invoke_hold_address();
                     }
                 }
                 UiAct::FocusOmni | UiAct::SelectOmni => {
@@ -830,6 +845,8 @@ impl Ctl {
                                 );
                             }
                         }
+                        // The bar shows the page's address, and so does the toolbar field.
+                        app.invoke_drop_typed();
                         // Hides the toolbar field's own list under the bar.
                         app.set_omni_open(true);
                     }
@@ -2016,7 +2033,7 @@ impl Ctl {
             // Another switch ends a slide under way (its picture is of a tab no longer the one left).
             self.end_tab_slide("switch");
             repaint_page_area(&app);
-        } else if !app.get_address_focused() && app.get_draft().as_str() != v.address {
+        } else if !address_held(&app) && app.get_draft().as_str() != v.address {
             // The field shows the page's address now (PR 16): the field's own `changed url` runs only at its next
             // frame, so after Back or Forward it showed the address before until something else drew.
             app.invoke_show_address();
@@ -2032,9 +2049,9 @@ impl Ctl {
         {
             self.end_tab_slide("overlay");
         }
-        // The toolbar field without the keys shows the page, untouched: an Enter on an internal page's name after it
-        // is the name again (the centered bar keeps what is typed in it while it is open).
-        if !app.get_address_focused() && self.shell.omni() == shell::Omni::Closed {
+        // The toolbar field without the keys or typed text shows the page, untouched: an Enter on an internal page's
+        // name after it is the name again (the centered bar keeps what is typed in it while it is open).
+        if !address_held(&app) && self.shell.omni() == shell::Omni::Closed {
             self.shell.address_reset();
         }
         app.set_loading(v.loading);

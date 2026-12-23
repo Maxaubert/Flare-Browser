@@ -813,6 +813,11 @@ export component AppWindow inherits Window {
     out property <length> list-top: side.list-top;
     out property <bool> address-focused: bar.input-has-focus;
     changed address-focused => { if (self.address-focused) { root.address-gained(); } }
+    // The field holds text the person typed (see `WebBar.edited`).
+    out property <bool> address-edited: bar.edited;
+    // The window is without the keys: another app or window, or the page's child window, has them (set with the
+    // window's own focus events).
+    in property <bool> keys-away;
     // Where the suggestion list's first row starts (logical, in the window), for the e2e's real clicks.
     // It keeps to the window: a narrow window moves it left of the field rather than cut its right end (audit 2026-12-07,
     // finding 29).
@@ -947,14 +952,22 @@ export component AppWindow inherits Window {
     callback key(string, bool, bool, bool, bool) -> bool;
 
     public function focus-address() { bar.focus-address(); }
+    // The address field takes the keys and keeps typed text as it is.
+    public function hold-address() { bar.hold-address(); }
+    // Typed text in the address field goes, the keys stay where they are.
+    public function drop-typed() { bar.drop-typed(); }
     // The centered bar takes the keys, the page's address in it, selected (PR 13).
     // Ctrl+L with the centered bar open: the keys back in its field, its text selected; text and list stay.
     // The tab in front changed: the address field shows its address.
     public function show-address() { bar.show-address(); }
-    // Lets the address field go (the page takes the keys back).
-    public function blur-address() { keys.focus(); }
+    // Lets the address field go (the page takes the keys back). Typed text goes here: the field may be without the keys
+    // already, and then nothing else would drop it.
+    public function blur-address() {
+        bar.drop-typed();
+        keys.focus();
+    }
     // Puts text in the address field as if it was typed (the e2e's typing; the handler is called by Rust).
-    public function type-address(text: string) { bar.draft = text; }
+    public function type-address(text: string) { bar.type-text(text); }
     // The history page's search field takes the keys.
     public function focus-history() { history.focus-search(); }
     // The bookmarks page takes the keys (Escape closes it).

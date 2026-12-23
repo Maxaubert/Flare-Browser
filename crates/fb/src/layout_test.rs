@@ -924,6 +924,36 @@ fn a_page_click_escape_and_a_tab_switch_drop_typed_address_text() {
     assert_eq!(app.get_draft(), "https://a.test/b");
 }
 
+/// The window's syncs leave typed text alone while the window is without the keys, and a new tab whose page came up
+/// (`HoldAddress`) does not select it. Keys that only move inside the window drop it.
+#[test]
+fn typed_address_text_is_held_against_syncs_and_dropped_inside_the_window() {
+    let app = typed_git();
+    app.set_keys_away(true);
+    window_loses_the_keys(&app);
+    crate::address_left(&app);
+    assert!(crate::address_held(&app));
+    assert_eq!(app.get_draft(), "git", "the window lost the keys");
+    app.invoke_hold_address();
+    app.set_keys_away(false);
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+    pump();
+    press_key(&app, "h".into());
+    assert_eq!(app.get_draft(), "gith", "held, not selected");
+    // Ctrl+L and a new tab still select it all.
+    app.invoke_focus_address();
+    press_key(&app, "x".into());
+    assert_eq!(app.get_draft(), "x");
+    // The downloads page takes the keys inside the window.
+    app.invoke_focus_downloads();
+    pump();
+    assert!(!app.get_address_focused());
+    crate::address_left(&app);
+    assert!(!crate::address_held(&app));
+    assert_eq!(app.get_draft(), "https://a.test/");
+}
+
 /// Round H1: the whole window as pictures, for people to look at. Set `FB_LOOK_SHOT_DIR`; without it this only checks
 /// that every state draws. States: sidebar open, collapsed rail, small window, dark and light, Forward hidden or shown,
 /// loading (Stop) and the address pill in focus.
