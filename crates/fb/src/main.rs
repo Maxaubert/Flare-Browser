@@ -219,6 +219,7 @@ fn main() -> ExitCode {
     }
     init_log(&profile);
     diag::log_panics();
+    diag::step("log");
     log::info!(
         "{} {} starting (e2e: {})",
         names::PRODUCT_TITLE,

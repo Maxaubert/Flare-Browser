@@ -35,6 +35,7 @@ pub(crate) fn run(
     app.global::<SettingsFind>()
         .on_hit(|text, query| settings_find::hit(&text, &query));
     look::start(&app, &theme_glue::ThemeUi::new(profile, e2e).look());
+    fb_win::diag::step("ui");
     let placed = place_window(&app, profile, e2e);
     wire_winit_events(
         &app,
@@ -49,6 +50,7 @@ pub(crate) fn run(
         app.window().set_maximized(true);
     }
     wire_window(&app, MAIN_WINDOW);
+    fb_win::diag::step("wired");
 
     // winit makes the native window once the event loop runs: the rest starts when it exists (looked
     // for every 10 ms, for up to 10 s).
@@ -305,6 +307,7 @@ fn start(
 ) -> Result<Live, String> {
     let e2e = args.e2e;
     let hwnd = hwnd_of(app).ok_or("the window has no HWND")?;
+    fb_win::diag::step("window");
     let real_focus = set_window_mode(hwnd, args);
     // The app icon in the title bar, Alt+Tab and the taskbar (again on every DPI change, `wire_winit_events`).
     fb_win::window_icon::set(hwnd);
@@ -376,7 +379,9 @@ fn start(
     if let Some((folder, popup)) = args.probe_extension() {
         shell = shell.with_extension(ext_plan(folder, popup));
     }
+    fb_win::diag::step("shell");
     let (exts, ext_worker) = start_extensions(args, profile);
+    fb_win::diag::step("extensions");
     // The store's pages (PR 11): on whenever install by store id is (its endpoint), the e2e's fake site in a test.
     // Under `--e2e` only the fake site counts: with no site flag there is no home and no detail page, so a run
     // never opens the real store.
@@ -398,6 +403,7 @@ fn start(
             Err(e) => log::warn!("the new tab page's files could not be written: {e}"),
         }
     }
+    fb_win::diag::step("ntp_files");
     shell.take_keys();
     // The ad blocker: its switches as saved (a small capped file), its credits for the About section, and the
     // filter and scripts the engine asks (before the first view). Its thread starts once the controller exists.
@@ -429,6 +435,7 @@ fn start(
     } else {
         shell.take_requests();
     }
+    fb_win::diag::step("adblock");
     let store = Arc::new(SessionStore::new(
         profile.join(names::SESSION_FILE),
         SAVE_DELAY,
@@ -442,6 +449,7 @@ fn start(
     let (marker, unclean) = crash::Marker::begin(profile, e2e);
     let marker = Arc::new(marker);
     let session_end = watch_session_end(&store, &window_store, &db, &marker);
+    fb_win::diag::step("stores");
     tab_colour::remove_leftover(profile);
     let saved = store.load();
     let others = saved.others.clone();
@@ -451,12 +459,16 @@ fn start(
         .then(|| crash_glue::CrashAsk::new(saved.clone()));
     // Before the first layout: a restored split's panes are sized by it.
     shell.set_ui_scale(app.window().scale_factor());
+    fb_win::diag::step("session");
+    let area = page_rect(app);
+    fb_win::diag::step("layout");
     if crash_ask.is_some() {
         log::info!("the last run ended badly: the restore card is up");
-        shell.restore(&Session::default(), None, page_rect(app));
+        shell.restore(&Session::default(), None, area);
     } else {
-        shell.restore(&saved, url.as_deref(), page_rect(app));
+        shell.restore(&saved, url.as_deref(), area);
     }
+    fb_win::diag::step("restored");
     // The first start (look H4): the setup page opens in its own tab, over the page area.
     if (args.setup && !e2e)
         || setup_glue::needed(
@@ -536,8 +548,10 @@ fn start(
     if !ctl.borrow().crash_pending() {
         ctl.borrow_mut().restore_windows(&others);
     }
+    fb_win::diag::step("controller");
     ctl.borrow_mut().sync();
     ctl.borrow().sync_custom_page(true);
+    fb_win::diag::step("synced");
 
     // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
     // so the window and the page come first.

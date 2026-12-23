@@ -538,6 +538,10 @@ impl Run {
         }
         let job = Job::kill_on_close().map_err(|e| format!("the runner's job: {e}"))?;
         let mut command = Command::new(exe);
+        // A failed scenario can then say what the tabs and views did (`frames::log_near`).
+        if std::env::var_os("FB_LOG").is_none() {
+            command.env("FB_LOG", "info,diag=debug");
+        }
         command
             .arg("--e2e")
             .arg("--user-data-dir")

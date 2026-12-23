@@ -92,6 +92,10 @@ fn prepare(profile: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn read_log(run: &Run) -> String {
+    std::fs::read_to_string(run.profile().join("logs").join("fb.log")).unwrap_or_default()
+}
+
 pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     let flags = [
         OsString::from("--e2e-web-ntp"),
@@ -206,8 +210,17 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     let closing = rec.finish()?;
     let bare = closing.iter().filter(|f| f.detail < FLAT).count();
     println!("closing: {} frames, {bare} empty", closing.len());
-    for f in closing.iter().filter(|f| f.detail < FLAT) {
+    let log = read_log(&run);
+    for f in closing.iter().filter(|f| f.detail < FLAT).take(4) {
         println!("  empty at {} (frame clock, ms), mean {:?}", f.ms, f.mean);
+        let near: Vec<String> = (closing.iter())
+            .filter(|n| n.ms.abs_diff(f.ms) <= 100)
+            .map(|n| format!("{}:{:.3}", n.ms, n.detail))
+            .collect();
+        println!("  the frames around it: {}", near.join(" "));
+        for line in frames::log_near(&log, f.ms, 600, 100) {
+            println!("    {line}");
+        }
     }
     if bare > 0 {
         wrong.push(format!(
@@ -306,8 +319,7 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
     if after["wall"] == true && (after["shown"] != true || after["alive"] != true) {
         wrong.push(format!("the lost canvas stayed up: {after}"));
     }
-    let log =
-        std::fs::read_to_string(run.profile().join("logs").join("fb.log")).unwrap_or_default();
+    let log = read_log(&run);
     let late = log.matches("new tab shown (late)").count();
     println!("new tabs shown late: {late}");
     if late > 0 {
