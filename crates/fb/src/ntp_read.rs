@@ -827,7 +827,7 @@ fn from_selector(html: &str, tags: &[Tag], sel: &Selector) -> Option<Price> {
             let close = format!("</{}", t.name);
             let mut depth = 1;
             let mut pos = t.end;
-            let mut end = html.len().min(t.end + 4000);
+            let mut end = html.floor_char_boundary(t.end + 4000);
             while depth > 0 {
                 let n = find_ci(html, &open, pos);
                 let c = find_ci(html, &close, pos);
@@ -1153,6 +1153,15 @@ mod tests {
         assert_eq!(find_price(html, Some("#p1")).unwrap().amount, 1499.0);
         assert!(find_price(html, Some("div p")).is_none());
         assert!(find_price(html, Some(".missing")).is_none());
+    }
+
+    /// Audit 2026-12-23: the cut 4000 bytes on fell inside a letter of more than one byte, which ended the thread.
+    #[test]
+    fn a_long_unclosed_element_with_other_letters_is_cut_between_letters() {
+        for pad in 0..3 {
+            let html = format!("<p class=\"x\">{}{}", "a".repeat(pad), "å€".repeat(3000));
+            assert!(find_price(&html, Some("p.x")).is_none());
+        }
     }
 
     #[test]

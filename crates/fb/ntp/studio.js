@@ -7,6 +7,8 @@
   var logs = [];
   var sheetEl = null, onCloseSheet = null;
   var preview = null;
+  /* An editor with typed code answers here whether it may go; close() itself always closes. */
+  var mayLeave = null;
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function btn(label, cls, on) { var b = el('button', cls || 'btn', label); b.type = 'button'; if (on) b.addEventListener('click', on); return b; }
@@ -26,12 +28,14 @@
     var box = el('div', 'sheetbox frost' + (wide ? ' wide' : ''));
     box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true');
     sheetEl.appendChild(box);
-    sheetEl.onpointerdown = function (e) { if (e.target === sheetEl) close(); };
+    sheetEl.onpointerdown = function (e) { if (e.target === sheetEl) leave(close); };
     document.addEventListener('keydown', onKey, true);
     return box;
   }
-  function onKey(e) { if (e.key === 'Escape' && sheetEl && !sheetEl.hidden) { e.stopPropagation(); close(); } }
+  function onKey(e) { if (e.key === 'Escape' && sheetEl && !sheetEl.hidden) { e.stopPropagation(); if (!e.repeat) leave(close); } }
+  function leave(then) { if (!mayLeave || mayLeave()) then(); }
   function close() {
+    mayLeave = null;
     if (preview) { try { preview.destroy(); } catch (e) { /* none */ } preview = null; }
     if (!sheetEl || sheetEl.hidden) return;
     sheetEl.hidden = true; sheetEl.textContent = '';
@@ -40,9 +44,9 @@
   }
   function header(box, title, back) {
     var hd = el('div', 'sh-hd');
-    if (back) { var b = btn('←', 'x', back); b.setAttribute('aria-label', 'Back'); hd.appendChild(b); }
+    if (back) { var b = btn('←', 'x', function () { leave(back); }); b.setAttribute('aria-label', 'Back'); hd.appendChild(b); }
     hd.appendChild(el('h2', null, title));
-    var x = btn('×', 'x', close); x.setAttribute('aria-label', 'Close'); hd.appendChild(x);
+    var x = btn('×', 'x', function () { leave(close); }); x.setAttribute('aria-label', 'Close'); hd.appendChild(x);
     box.appendChild(hd);
   }
 
@@ -165,13 +169,15 @@
   }
 
   /* ------------------------------------------------------------------------------------------------ editor */
-  function templateRec(t) { return { id: t.manifest.id, custom: true, manifest: t.manifest, html: t.html, js: t.js, approved: { hosts: [], perms: [] }, fresh: true }; }
+  /* A new widget never takes the id of one the person has: saving it would replace that one. */
+  function freeId(id) { var n = 1, out = id; while (ctx.S.widgets[out] || B.BUILTIN[out]) out = id.slice(0, 36) + '-' + (++n); return out; }
+  function templateRec(t) { var m = Object.assign({}, t.manifest, { id: freeId(t.manifest.id) }); return { id: m.id, custom: true, manifest: m, html: t.html, js: t.js, approved: { hosts: [], perms: [] }, fresh: true }; }
 
   function openEditor(rec) {
     var start = rec || templateRec(B.TEMPLATES[0]);
     var box = sheet(true);
     header(box, rec && !rec.fresh ? 'Edit ' + start.manifest.name : 'New widget', openGallery);
-    var st = { tab: 'manifest', manifest: JSON.stringify(start.manifest, null, 2), html: start.html || '', js: start.js || '', saved: !start.fresh };
+    var st = { tab: 'manifest', manifest: JSON.stringify(start.manifest, null, 2), html: start.html || '', js: start.js || '', saved: !start.fresh, dirty: false };
     var prior = start.approved || { hosts: [], perms: [] };
 
     var ed = el('div', 'ed'); box.appendChild(ed);
@@ -184,7 +190,7 @@
       var b = btn(t[1], null, function () { setTab(t[0]); }); b.setAttribute('role', 'tab'); tabsEl.appendChild(b); tabBtns[t[0]] = b;
     });
     var tplWrap = el('div', 'tpls'); tplWrap.style.marginLeft = 'auto';
-    B.TEMPLATES.forEach(function (t) { tplWrap.appendChild(btn(t.name, 'btn', function () { var r = templateRec(t); st.manifest = JSON.stringify(r.manifest, null, 2); st.html = r.html; st.js = r.js; setTab(st.tab); refresh(true); })); });
+    B.TEMPLATES.forEach(function (t) { tplWrap.appendChild(btn(t.name, 'btn', function () { if (!mayGo()) return; st.dirty = false; var r = templateRec(t); st.manifest = JSON.stringify(r.manifest, null, 2); st.html = r.html; st.js = r.js; setTab(st.tab); refresh(true); })); });
     tabsEl.appendChild(tplWrap);
 
     var code = el('div', 'code'); left.appendChild(code);
@@ -203,7 +209,7 @@
       ln.textContent = out.join('\n'); ln.scrollTop = ta.scrollTop;
     }
     ta.addEventListener('scroll', function () { ln.scrollTop = ta.scrollTop; });
-    ta.addEventListener('input', function () { st[st.tab] = ta.value; lines(); st.saved = false; schedule(); });
+    ta.addEventListener('input', function () { st[st.tab] = ta.value; lines(); st.saved = false; st.dirty = true; schedule(); });
     ta.addEventListener('keydown', function (e) {
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -212,10 +218,10 @@
           var a = ta.value.lastIndexOf('\n', s - 1) + 1;
           if (ta.value.slice(a, a + 2) === '  ') { ta.value = ta.value.slice(0, a) + ta.value.slice(a + 2); ta.selectionStart = Math.max(a, s - 2); ta.selectionEnd = Math.max(a, en - 2); }
         } else { ta.value = ta.value.slice(0, s) + '  ' + ta.value.slice(en); ta.selectionStart = ta.selectionEnd = s + 2; }
-        st[st.tab] = ta.value; lines(); schedule();
+        st[st.tab] = ta.value; st.dirty = true; lines(); schedule();
       } else if (e.key === 'Enter') {
         var s2 = ta.selectionStart, a2 = ta.value.lastIndexOf('\n', s2 - 1) + 1, indent = /^[ \t]*/.exec(ta.value.slice(a2, s2))[0];
-        if (indent) { e.preventDefault(); ta.value = ta.value.slice(0, s2) + '\n' + indent + ta.value.slice(ta.selectionEnd); ta.selectionStart = ta.selectionEnd = s2 + 1 + indent.length; st[st.tab] = ta.value; lines(); schedule(); }
+        if (indent) { e.preventDefault(); ta.value = ta.value.slice(0, s2) + '\n' + indent + ta.value.slice(ta.selectionEnd); ta.selectionStart = ta.selectionEnd = s2 + 1 + indent.length; st[st.tab] = ta.value; st.dirty = true; lines(); schedule(); }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(false); }
     });
 
@@ -233,8 +239,15 @@
 
     var foot = el('div', 'sh-foot'); box.appendChild(foot);
     var fnote = el('span', 'note'); fnote.style.margin = '0'; foot.appendChild(fnote); foot.appendChild(el('span', 'sp'));
-    foot.appendChild(btn('Import a file', 'btn', function () { ctx.pickFile(); }));
-    foot.appendChild(btn('Cancel', 'btn', close));
+    foot.appendChild(btn('Import a file', 'btn', function () { leave(ctx.pickFile); }));
+    foot.appendChild(btn('Cancel', 'btn', function () { leave(close); }));
+    var askedAt = 0;
+    function mayGo() {
+      if (!st.dirty || Date.now() - askedAt < 4000) return true;
+      askedAt = Date.now(); fnote.textContent = 'Your code is not saved. Do that again to drop it.'; fnote.className = 'note err';
+      return false;
+    }
+    mayLeave = mayGo;
     var bSave = btn('Save', 'btn', function () { save(false); });
     var bAdd = btn('Save and add to page', 'btn pri', function () { save(true); });
     foot.appendChild(bSave); foot.appendChild(bAdd);
@@ -306,9 +319,10 @@
       var needs = M.describePermissions(v.manifest)[0].perm !== 'none';
       if (needs && !cb.checked) { fnote.textContent = 'Tick "I understand and allow this" first.'; fnote.className = 'note err'; return; }
       var rec2 = { custom: true, manifest: v.manifest, html: st.html, js: st.js, approved: { hosts: cb.checked ? v.manifest.hosts : [], perms: cb.checked ? v.manifest.permissions : [] } };
+      var code0 = st.manifest + st.html + st.js;
       ctx.installRecord(rec2).then(function (r) {
         if (!r.ok) { fnote.textContent = r.note || 'The widget could not be saved.'; fnote.className = 'note err'; return; }
-        st.saved = true; prior = rec2.approved; fnote.textContent = 'Saved.'; fnote.className = 'note';
+        st.saved = true; st.dirty = code0 !== st.manifest + st.html + st.js; prior = rec2.approved; fnote.textContent = 'Saved.'; fnote.className = 'note';
         if (add) { ctx.addWidget(v.manifest.id); close(); } else refresh(false);
       });
     }

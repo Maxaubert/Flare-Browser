@@ -22,15 +22,15 @@
       function money(v, ccy) { if (v == null) return '-'; try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: ccy || 'NOK', maximumFractionDigits: v >= 100 ? 0 : 2 }).format(v); } catch (e) { return String(Math.round(v * 100) / 100) + (ccy ? ' ' + ccy : ''); } }
       function clean(v) {
         return Array.isArray(v) ? v.filter(function (x) { return x && typeof x.url === 'string' && /^https:\/\//.test(x.url) && x.url.length < 2000; }).slice(0, MAX).map(function (x) {
-          return { id: String(x.id || uid()).slice(0, 12), url: x.url, title: String(x.title || '').slice(0, 140), cur: isFinite(x.cur) ? +x.cur : null, ccy: String(x.ccy || '').slice(0, 3), added: x.added && isFinite(x.added.p) ? { p: +x.added.p, t: +x.added.t || 0 } : null, hist: Array.isArray(x.hist) ? x.hist.filter(function (h) { return Array.isArray(h) && isFinite(h[0]) && isFinite(h[1]); }).slice(-90) : [], target: isFinite(x.target) && x.target > 0 ? +x.target : 0, sel: String(x.sel || '').slice(0, 120), last: +x.last || 0, err: String(x.err || '').slice(0, 140), warn: x.warn === 'amazon' || x.warn === 'prisjakt' ? x.warn : '', below: x.below === true };
+          return { id: String(x.id || uid()).slice(0, 12), url: x.url, title: String(x.title || '').slice(0, 140), cur: isFinite(x.cur) ? +x.cur : null, ccy: String(x.ccy || '').slice(0, 3), added: x.added && isFinite(x.added.p) ? { p: +x.added.p, t: +x.added.t || 0 } : null, hist: Array.isArray(x.hist) ? x.hist.filter(function (h) { return Array.isArray(h) && isFinite(h[0]) && isFinite(h[1]); }).slice(-90) : [], target: isFinite(x.target) && x.target > 0 ? +x.target : 0, sel: String(x.sel || '').slice(0, 120), last: +x.last || 0, wait: +x.wait || 0, err: String(x.err || '').slice(0, 140), warn: x.warn === 'amazon' || x.warn === 'prisjakt' ? x.warn : '', below: x.below === true };
         }) : [];
       }
       function check(it, force) {
         if (busy[it.id]) return Promise.resolve();
         busy[it.id] = true; draw();
         return widget.price.read(it.url, { selector: it.sel, force: !!force }).then(function (r) {
-          if (r.throttled) { it.err = r.blocked ? 'The shop asked us to stop. Trying again tomorrow.' : ''; if (force) msg = 'Checked a little while ago. Flare keeps to every 6 hours; by hand it can be every 30 minutes.'; return; }
-          var now = Date.now(); it.last = now; it.err = ''; it.warn = r.warn || it.warn;
+          if (r.throttled) { if (r.blocked) it.wait = Date.now() + DAY; it.err = r.blocked ? 'The shop asked us to stop. Trying again tomorrow.' : ''; if (force) msg = 'Checked a little while ago. Flare keeps to every 6 hours; by hand it can be every 30 minutes.'; return; }
+          var now = Date.now(); it.last = now; it.wait = 0; it.err = ''; it.warn = r.warn || it.warn;
           if (r.title && !it.title) it.title = r.title;
           if (!it.added) it.added = { p: r.price, t: now };
           var prev = it.cur; it.cur = r.price; it.ccy = r.currency || it.ccy;
@@ -40,9 +40,9 @@
           if (below && !it.below) widget.toast((it.title || widget.ui.host(it.url)).slice(0, 60) + ' is ' + money(r.price, it.ccy) + ', at or under your ' + money(it.target, it.ccy));
           else if (prev != null && r.price < prev * 0.95) widget.toast((it.title || widget.ui.host(it.url)).slice(0, 60) + ' dropped to ' + money(r.price, it.ccy));
           it.below = below;
-        }).catch(function (e) { it.err = String(e.message || e).slice(0, 140); }).then(function () { delete busy[it.id]; save(); draw(); });
+        }).catch(function (e) { it.err = String(e.message || e).slice(0, 140); if (/stop|refuse|robots|FINN/i.test(it.err)) it.wait = Date.now() + DAY; }).then(function () { delete busy[it.id]; save(); draw(); });
       }
-      function autoCheck() { var due = items.filter(function (i) { return !busy[i.id] && Date.now() - i.last > SIX + 60000 && !/stop|refuse|robots|FINN/i.test(i.err); }); (function next() { var i = due.shift(); if (!i) return; check(i, false).then(function () { setTimeout(next, 5200); }); })(); }
+      function autoCheck() { var due = items.filter(function (i) { return !busy[i.id] && Date.now() - i.last > SIX + 60000 && !(i.wait > Date.now()); }); (function next() { var i = due.shift(); if (!i) return; check(i, false).then(function () { setTimeout(next, 5200); }); })(); }
       function card(it, k) {
         var c = document.createElement('div'); c.className = 'it w-fade' + (it.below ? ' hit' : ''); c.style.animationDelay = k * 40 + 'ms';
         var ch = it.added && it.cur != null ? (it.cur - it.added.p) : 0, pct = it.added && it.added.p ? ch / it.added.p * 100 : 0;
@@ -106,6 +106,13 @@
           }, function (e) { fm.textContent = String(e.message || e).slice(0, 160); fm.className = 'fm err'; f.querySelector('#ad').disabled = false; f.querySelector('#ad').textContent = 'Add and check'; f.querySelector('#as').classList.remove('hid'); });
         });
       }
+      /* Another page (or the settings) changed the list. A product being read now keeps its object, which the read
+         writes to; a form the person is filling in stays. */
+      function take(v) {
+        items = clean(v).map(function (x) { var o = busy[x.id] && items.filter(function (y) { return y.id === x.id; })[0]; if (!o) return x; o.target = x.target; o.below = x.below; o.hist = x.hist; return o; });
+        if (!adding && !root.querySelector('.tgt')) draw();
+      }
+      widget.storage.onChange('items', function () { widget.storage.get('items', []).then(take); });
       widget.storage.get('items', []).then(function (v) { items = clean(v); draw(); widget.every(30 * 60 * 1000, autoCheck); });
       widget.onVisible(function (v) { if (v) draw(); });
     }
@@ -145,6 +152,7 @@
         }).catch(function (e) { widget.ui.state(root, 'error', 'Could not read the history', String(e.message || e).slice(0, 80), { label: 'Try again', run: load }); });
       }
       widget.ui.state(root, 'loading');
+      widget.storage.onChange('state', function () { widget.storage.get('state', {}).then(function (s) { cut = +(s && s.cut) || 0; off = !!(s && s.off); load(); }); });
       widget.storage.get('state', {}).then(function (s) { cut = +(s && s.cut) || 0; off = !!(s && s.off); ready = true; widget.every(20000, function () { tries = 0; return load(); }); });
     }
     var SHOPPING_HTML = '<style>body{padding:14px 14px 8px}#root{height:100%;display:flex;flex-direction:column}.hd{display:flex;align-items:center;gap:8px}.hd p{margin:0 0 6px 2px;flex:1}.dim{color:var(--t-dim)}.sw{position:relative;width:32px;height:18px;flex:none}.sw input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer;z-index:1}.sw i{position:absolute;inset:0;border-radius:9px;background:var(--t-hover-hi);transition:background .25s}.sw i::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--t-text);transition:transform .4s var(--spring)}.sw input:checked+i{background:var(--t-accent)}.sw input:checked+i::after{transform:translateX(14px);background:var(--t-on-accent)}.cl{border:0;background:var(--t-hover);color:var(--t-text-soft);height:24px;padding:0 10px;border-radius:12px;font-size:11.5px;cursor:pointer}.cl:hover{background:var(--t-hover-hi)}.lst{flex:1;overflow:auto;scrollbar-width:thin;margin:0 -6px;padding:0 6px;display:flex;flex-direction:column;gap:2px}.row{display:flex;align-items:center;gap:11px;border:0;background:none;padding:7px 8px;border-radius:13px;cursor:pointer;text-align:left;transition:background .2s,transform .4s var(--spring)}.row:hover{background:var(--t-hover);transform:translateX(2px)}.sh{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;color:#fff;font:700 12px var(--font-display);flex:none;box-shadow:inset 0 -9px 12px rgba(0,0,0,.18),0 4px 10px -4px rgba(0,0,0,.45)}.tm{display:block;font-weight:500}.row small{font-size:11px}.go{color:var(--t-dim);font-size:18px}.nt{font-size:10.5px;padding-top:6px}.emp{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:22px 10px;color:var(--t-dim);font-size:12.5px}.emp b{color:var(--t-text);font:600 15px var(--font-display)}.ei{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:var(--t-hover);color:var(--t-accent-ink)}</style><div id="root"></div>';

@@ -729,3 +729,67 @@ test('edit mode saves every change at once and sends what waits when it ends', (
   assert.match(src, /Escape'\) \{ if \(S\.editing\) setEditing\(false\)/);
   assert.match(src, /C\.leaveOnEmptyClick\(.*\)\) setEditing\(false\)/);
 });
+
+// Audit 2026-12-23: what widgets keep.
+function shippedJs(id) { return B.BUILTIN[id].js; }
+
+test('storage: any city or feed gives a key the app takes, and plain keys stay as they are', () => {
+  const m = /W\.storageKey = (function \(s\) \{[\s\S]*?\n    \});/.exec(WG.sdk.toString());
+  const key = new Function('return ' + m[1])();
+  assert.equal(key('place:oslo'), 'place:oslo');
+  const texts = ['place:new york', 'place:tromsø', 'place:ålesund', 'cache.feed:https://example.com/rss?a=1&b=2', 'x'.repeat(500), 'x'.repeat(501), '', '東京'];
+  const keys = texts.map(key);
+  keys.forEach((k) => assert.match(k, M.KEY_RE));
+  assert.equal(new Set(keys).size, texts.length);
+});
+
+test('storage: the size limit counts bytes, as the app does', () => {
+  const g = { perms: ['storage'], hosts: [] };
+  const call = (value) => M.validateCall({ v: 1, id: 1, m: 'storage.set', p: { key: 'k', value } }, g).ok;
+  assert.equal(call('x'.repeat(65536)), true);
+  assert.equal(call('å'.repeat(32768)), true);
+  assert.equal(call('å'.repeat(32769)), false);
+});
+
+function inst(deps) {
+  const i = Object.create(WG.Instance.prototype);
+  const out = [];
+  Object.assign(i, { wid: 'todo', deps, logs: [], errors: 0, perms: ['storage'], hosts: [], bucket: { take: () => true }, port: { postMessage: (m) => out.push(m) } });
+  return { i, out };
+}
+const settle = () => new Promise((r) => setTimeout(r, 5));
+
+test('storage: a refused save says so and the old value stays', async () => {
+  const { i, out } = inst({ storageLoad: async () => ({ a: '1' }), storageSet: async () => { throw new Error('the quota is full'); } });
+  i.onCall({ v: 1, id: 1, m: 'storage.set', p: { key: 'a', value: '2' } });
+  await settle();
+  assert.equal(out[0].ok, false);
+  assert.match(out[0].err, /quota/);
+  i.onCall({ v: 1, id: 2, m: 'storage.get', p: { key: 'a' } });
+  await settle();
+  assert.equal(out[1].r.value, '1');
+});
+
+test('storage: a change made on another page reaches this one', async () => {
+  const { i, out } = inst({ storageLoad: async () => ({ a: '1', b: '1' }), storageSet: async () => {} });
+  i.stored('a', '9'); // never read yet: nothing to correct
+  i.onCall({ v: 1, id: 1, m: 'storage.get', p: { key: 'a' } });
+  await settle();
+  i.stored('a', '2');
+  await settle();
+  assert.deepEqual(out[1], { v: 1, ev: 'stored', key: 'a' });
+  i.onCall({ v: 1, id: 2, m: 'storage.get', p: { key: 'a' } });
+  await settle();
+  assert.equal(out[2].r.value, '2');
+  i.stored(null, null);
+  await settle();
+  i.onCall({ v: 1, id: 3, m: 'storage.keys', p: {} });
+  await settle();
+  assert.deepEqual(out.at(-1).r.keys, []);
+});
+
+test('price watch: a shop that refused is asked again when its day is over', () => {
+  const src = shippedJs('pricewatch');
+  assert.ok(!/SIX \+ 60000 && !\//.test(src), 'the due list goes by time, not by the words of an old error');
+  assert.match(src, /!\(i\.wait > Date\.now\(\)\)/);
+});

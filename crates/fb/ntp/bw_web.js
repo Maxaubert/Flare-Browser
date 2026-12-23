@@ -54,11 +54,12 @@
       function place() {
         var city = String(widget.options.city || '').trim();
         if (!city) return widget.getLocation();
-        return widget.storage.get('place:' + city.toLowerCase(), null).then(function (p) {
+        var key = widget.storageKey('place:' + city.toLowerCase());
+        return widget.storage.get(key, null).then(function (p) {
           if (p) return p;
           return widget.searchPlace(city).then(function (list) {
             if (!list.length) throw new Error('No place called "' + city.slice(0, 30) + '"');
-            widget.storage.set('place:' + city.toLowerCase(), list[0]);
+            widget.storage.set(key, list[0]);
             return list[0];
           });
         });
@@ -240,6 +241,7 @@
       var root = document.getElementById('root'), feeds = [], items = [], viewing = 'news', errs = {};
       var DEFAULTS = [{ n: 'BBC World', u: 'https://feeds.bbci.co.uk/news/world/rss.xml' }, { n: 'NRK', u: 'https://www.nrk.no/toppsaker.rss' }, { n: 'Ars Technica', u: 'https://feeds.arstechnica.com/arstechnica/index' }];
       function save() { return widget.storage.set('feeds', feeds); }
+      function okFeeds(f) { return f.filter(function (x) { return x && typeof x.u === 'string' && /^https:\/\//.test(x.u); }).slice(0, 8); }
       function when(s) { var t = Date.parse(s); if (!t) return 0; return t; }
       function draw(stale, at) {
         root.innerHTML = '<div class="hd"><p class="w-title">News</p><span class="dim sm st"></span><button class="gear" title="Choose feeds" aria-label="Choose feeds">' + widget.ui.icon('list', 16) + '</button></div><ul class="w-list lst"></ul>';
@@ -291,7 +293,8 @@
         }).catch(function (e) { widget.ui.state(root, 'offline', 'No news right now', String(e.message || e).slice(0, 80), { label: 'Try again', run: load }); });
       }
       widget.ui.state(root, 'loading');
-      widget.storage.get('feeds', null).then(function (f) { feeds = Array.isArray(f) ? f.filter(function (x) { return x && typeof x.u === 'string' && /^https:\/\//.test(x.u); }).slice(0, 8) : DEFAULTS.slice(); if (!Array.isArray(f)) save(); widget.every(15 * 60 * 1000, load); });
+      widget.storage.onChange('feeds', function () { widget.storage.get('feeds', null).then(function (f) { if (!Array.isArray(f)) return; feeds = okFeeds(f); if (viewing === 'feeds') { if (!document.getElementById('fu').value) drawFeeds(); } else load(); }); });
+      widget.storage.get('feeds', null).then(function (f) { feeds = Array.isArray(f) ? okFeeds(f) : DEFAULTS.slice(); if (!Array.isArray(f)) save(); widget.every(15 * 60 * 1000, load); });
       widget.onOptions(load);
     }
     var RSS_HTML = '<style>body{padding:14px 14px 8px}#root{height:100%;display:flex;flex-direction:column}.hd{display:flex;align-items:baseline;gap:8px}.hd p{margin:0 0 6px 2px}.hd .st{margin-left:auto}.gear{border:0;background:var(--t-hover);color:var(--t-text-soft);width:28px;height:26px;border-radius:9px;cursor:pointer;display:grid;place-items:center}.gear:hover{background:var(--t-hover-hi)}.sm{font-size:11px}.dim{color:var(--t-dim)}.lst{flex:1;overflow:auto;scrollbar-width:thin;margin:0 -6px;padding:0 6px}.lst li{padding:9px 0}.ti{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;line-height:1.3;color:var(--t-text);text-decoration:none}.ti:hover{color:var(--t-accent-ink);text-decoration:none}.mt{font-size:11.5px;margin-top:3px}.src{font-weight:600;color:var(--t-text-soft)}.ft{font-size:11.5px;padding-top:6px}.fl li{display:flex;align-items:center;gap:8px}.x{border:0;background:none;color:var(--t-dim);font-size:20px;cursor:pointer;width:28px;height:28px;border-radius:8px}.x:hover{background:var(--t-hover);color:var(--t-danger)}.add{display:flex;gap:8px;margin-top:8px}.add input{flex:1;min-width:0}.done{height:26px;margin-left:auto}</style><div id="root"></div>';

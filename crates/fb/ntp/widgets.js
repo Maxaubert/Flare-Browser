@@ -11,7 +11,7 @@
   /* This function's text is put in each widget's page. It has no access to anything of the host page. */
   function sdk() {
     'use strict';
-    var port = null, seq = 0, pend = {}, queue = [], handlers = { theme: [], options: [], visible: [] };
+    var port = null, seq = 0, pend = {}, queue = [], handlers = { theme: [], options: [], visible: [], stored: [] };
     var readyRes;
     var ready = new Promise(function (r) { readyRes = r; });
     var NAMES = ['ground', 'groundSolid', 'text', 'textSoft', 'dim', 'dim2', 'accent', 'accentHi', 'accentInk', 'onAccent', 'surface', 'line', 'hover', 'hoverHi', 'side', 'field', 'danger', 'violet', 'link', 'divider', 'shadowCard'];
@@ -65,6 +65,7 @@
           else if (m.ev === 'options') { W.options = m.options; handlers.options.forEach(function (h) { try { h(m.options); } catch (x) { console.error(x); } }); }
           else if (m.ev === 'visible') { W.visible = !!m.visible; handlers.visible.forEach(function (h) { try { h(W.visible); } catch (x) { console.error(x); } }); }
           else if (m.ev === 'size') { W.size = m.size; }
+          else if (m.ev === 'stored') { handlers.stored.slice().forEach(function (h) { if (m.key === null || h.key === m.key) try { h.fn(); } catch (x) { console.error(x); } }); }
         };
         W.options = d.options || {}; W.size = d.size || W.size; W.visible = d.visible !== false; W.id = d.wid;
         applyTheme(d.theme);
@@ -79,7 +80,18 @@
     W.onVisible = function (fn) { handlers.visible.push(fn); };
     W.getOptions = function () { return ready.then(function () { return W.options; }); };
     W.getLocation = function () { return send('location.get'); };
+    /* Any text as a storage key: letters, digits and _ . : - stay, the rest is written as its code, and a long one is
+       cut. A changed one ends with a sum of the whole text, so two of them do not meet. */
+    W.storageKey = function (s) {
+      s = String(s);
+      if (/^[A-Za-z0-9_.:-]{1,64}$/.test(s)) return s;
+      var h = 5381, out = '';
+      for (var i = 0; i < s.length; i++) { h = (h * 33 ^ s.charCodeAt(i)) >>> 0; out += /[A-Za-z0-9_.:-]/.test(s[i]) ? s[i] : '_' + s.charCodeAt(i).toString(16); }
+      return out.slice(0, 54) + '-' + h.toString(36);
+    };
     W.storage = {
+      /* fn runs when another open page (or the settings) changed what is kept under the key. */
+      onChange: function (key, fn) { handlers.stored.push({ key: key, fn: fn }); },
       get: function (key, fallback) { return send('storage.get', { key: key }).then(function (r) { if (r == null || r.value == null) return fallback; try { return JSON.parse(r.value); } catch (e) { return fallback; } }); },
       set: function (key, value) { var s = JSON.stringify(value); return send('storage.set', { key: key, value: s === undefined ? 'null' : s }); },
       remove: function (key) { return send('storage.remove', { key: key }); },
@@ -107,7 +119,7 @@
     W.toast = function (text) { return send('toast', { text: String(text).slice(0, 140) }); };
     /* Runs loader; on success keeps the answer, on failure gives the last kept one (stale: true). Needs storage. */
     W.cached = function (key, loader) {
-      var k = 'cache.' + key;
+      var k = W.storageKey('cache.' + key);
       return Promise.resolve().then(loader).then(function (data) {
         var at = Date.now();
         W.storage.set(k, { t: at, d: data }).catch(function () { /* no storage: no cache */ });
@@ -329,7 +341,15 @@
         this.deps.openUrl(p.url); this.reply(id, true, {}); break;
       case 'storage.get': this.ensureStore().then(function (c) { self.reply(id, true, { value: Object.prototype.hasOwnProperty.call(c, p.key) ? c[p.key] : null }); }); break;
       case 'storage.keys': this.ensureStore().then(function (c) { self.reply(id, true, { keys: Object.keys(c).slice(0, 200) }); }); break;
-      case 'storage.set': this.ensureStore().then(function (c) { c[p.key] = p.value; self.deps.storageSet(self.wid, p.key, p.value); self.reply(id, true, {}); }); break;
+      case 'storage.set': 
+        this.ensureStore().then(function (c) {
+          var had = Object.prototype.hasOwnProperty.call(c, p.key), old = c[p.key];
+          c[p.key] = p.value;
+          return Promise.resolve(self.deps.storageSet(self.wid, p.key, p.value)).then(function () { self.reply(id, true, {}); }, function (e) {
+            if (c[p.key] === p.value) { if (had) c[p.key] = old; else delete c[p.key]; }
+            self.reply(id, false, null, e && e.message ? e.message : 'it could not be saved');
+          });
+        }); break;
       case 'storage.remove': this.ensureStore().then(function (c) { delete c[p.key]; self.deps.storageDel(self.wid, p.key); self.reply(id, true, {}); }); break;
       case 'fetch':
         if (!this.fetchBucket.take(performance.now())) { this.reply(id, false, null, 'too many requests: wait a little'); break; }
@@ -362,6 +382,16 @@
       default: this.reply(id, false, null, 'unknown method');
     }
   };
+  /* Another page changed what this widget keeps (value null: it is gone; key null: all of it is). */
+  Instance.prototype.stored = function (key, value) {
+    var self = this;
+    if (!this.store) return; /* never read yet: the first read gets it */
+    this.store.then(function (c) {
+      if (key === null) Object.keys(c).forEach(function (k) { delete c[k]; });
+      else if (typeof value === 'string') c[key] = value; else delete c[key];
+      self.push('stored', { key: key });
+    });
+  };
   Instance.prototype.setTheme = function (t) { this.theme = t; this.push('theme', { theme: safeVars(t) }); };
   Instance.prototype.setOptions = function (o) { this.options = o; this.push('options', { options: o }); };
   Instance.prototype.setVisible = function (v) { if (this.visible === v) return; this.visible = v; this.push('visible', { visible: v }); };
@@ -373,8 +403,7 @@
     this.frame.srcdoc = '';
   };
 
-  var api = { sdk: sdk, buildSrcdoc: buildSrcdoc, safeVars: safeVars, FRAME_CSP: FRAME_CSP, BASE_CSS: BASE_CSS, TOKEN_NAMES: TOKEN_NAMES };
-  if (typeof document !== 'undefined') api.Instance = Instance;
+  var api = { sdk: sdk, buildSrcdoc: buildSrcdoc, safeVars: safeVars, FRAME_CSP: FRAME_CSP, BASE_CSS: BASE_CSS, TOKEN_NAMES: TOKEN_NAMES, Instance: Instance };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FBWidgets = api;
 })(typeof window !== 'undefined' ? window : globalThis);

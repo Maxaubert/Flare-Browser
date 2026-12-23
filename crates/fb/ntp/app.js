@@ -581,6 +581,8 @@
     function gone() { if (!t.parentNode) return; t.classList.add('out'); setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 300); }
     setTimeout(gone, 8000);
   }
+  /* The same widget twice on this page: the other one takes what this one kept. */
+  function storedHere(from, wid, k, v) { eachInst(function (o) { if (o !== from && o.wid === wid) o.inst.stored(k, v); }); }
   function instDeps(it, c) {
     return {
       fetch: function (wid, url, body) { var m = { t: 'widget_fetch', wid: wid, url: url }; if (body) m.body = body; return queued(function () { return send(m, 15000); }).then(function (r) { if (r && r.ok) return { status: r.status, ctype: String(r.ctype || ''), text: String(r.text || '') }; throw new Error((r && r.note) || 'the request failed'); }); },
@@ -591,8 +593,8 @@
       feedRead: function (wid, url) { return queued(function () { return send({ t: 'feed_read', wid: wid, url: url }, 20000); }).then(function (r) { if (r && r.ok) return { title: String(r.title || ''), items: Array.isArray(r.items) ? r.items : [] }; throw new Error((r && r.note) || 'the feed could not be read'); }); },
       toast: function (name, text) { showToast(name, text); },
       storageLoad: function (wid) { return send({ t: 'wstore_get', wid: wid }).then(function (r) { return r && r.ok ? r.data : {}; }); },
-      storageSet: function (wid, k, v) { send({ t: 'wstore_set', wid: wid, key: k, value: v }); },
-      storageDel: function (wid, k) { send({ t: 'wstore_del', wid: wid, key: k }); },
+      storageSet: function (wid, k, v) { return send({ t: 'wstore_set', wid: wid, key: k, value: v }).then(function (r) { if (!r || !r.ok) throw new Error((r && r.note) || 'it could not be saved'); storedHere(c, wid, k, v); }); },
+      storageDel: function (wid, k) { storedHere(c, wid, k, null); send({ t: 'wstore_del', wid: wid, key: k }); },
       openUrl: function (url) { send({ t: 'open_url', url: url }); },
       resized: function (px) {
         var cur = itemOf(it.id); if (!cur || !cur.auto || dragging) return;
@@ -1212,6 +1214,7 @@
   }
   pushes.push(function (m) {
     if (m.push === 'state') applyAll(m);
+    else if (m.push === 'stored') eachInst(function (o) { if (m.reset === true) o.inst.stored(null, null); else if (o.wid === m.wid && typeof m.key === 'string') o.inst.stored(m.key, m.value); });
     else if (m.push === 'layout') { if (!S.editing && m.layout) { S.layout = G.cleanLayout(m.layout); ensureDefault(); ensureAll(S.layout.items).then(renderGrid); } }
     else if (m.push === 'widgets') { if (m.widgets) { m.widgets.forEach(function (r) { var v = r && r.manifest ? M.validateManifest(r.manifest) : null; if (v && v.ok && !B.BUILTIN[v.manifest.id]) S.widgets[v.manifest.id] = { id: v.manifest.id, custom: r.custom === true, manifest: v.manifest, approved: { hosts: (r.approved && r.approved.hosts) || [], perms: (r.approved && r.approved.perms) || [] } }; }); } }
     else if (m.push === 'tiles') { if (m.tiles) { S.tiles = C.cleanTiles(m.tiles); } if (typeof m.hidden === 'number') S.hidden = Math.max(0, m.hidden | 0); if (typeof m.canAdd === 'boolean') S.canAdd = m.canAdd; S.note = typeof m.note === 'string' ? m.note.slice(0, 120) : ''; renderTiles(); if (S.editing) buildPanel(true); }

@@ -11,6 +11,9 @@
   var KEY_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
   var CTRL = /[\u0000-\u001f\u007f]/;
 
+  /* The app counts bytes (UTF-8), not characters. */
+  function byteLen(s) { return s.length > 65536 ? s.length : new TextEncoder().encode(s).length; }
+
   function str(v, max) { return typeof v === 'string' && v.length <= max && !CTRL.test(v) ? v : null; }
   function int(v, lo, hi) { return typeof v === 'number' && isFinite(v) && v === Math.floor(v) && v >= lo && v <= hi ? v : null; }
 
@@ -152,7 +155,7 @@
     'options.get': { need: null, check: function () { return {}; } },
     'location.get': { need: 'location', check: function () { return {}; } },
     'storage.get': { need: 'storage', check: function (p) { return KEY_RE.test(p.key) ? { key: p.key } : null; } },
-    'storage.set': { need: 'storage', check: function (p) { return KEY_RE.test(p.key) && typeof p.value === 'string' && p.value.length <= 65536 ? { key: p.key, value: p.value } : null; } },
+    'storage.set': { need: 'storage', check: function (p) { return KEY_RE.test(p.key) && typeof p.value === 'string' && byteLen(p.value) <= 65536 ? { key: p.key, value: p.value } : null; } },
     'storage.remove': { need: 'storage', check: function (p) { return KEY_RE.test(p.key) ? { key: p.key } : null; } },
     'storage.keys': { need: 'storage', check: function () { return {}; } },
     'fetch': { need: 'host_fetch', check: function (p, ctx) {
