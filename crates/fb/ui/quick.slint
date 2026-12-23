@@ -258,13 +258,13 @@ export component QuickBar inherits Rectangle {
         input.focus();
     }
 
-    // Opens empty, the keys in its field.
+    // Opens with the draft put in `text` (empty when there is none), all of it selected: typing starts a new one.
     public function show() {
-        root.text = "";
         root.scroll = 0px;
         root.menu = 0;
         root.kb = false;
         input.focus();
+        input.select-all();
     }
     // Open already: the keys come back to its field; its text stays.
     public function refocus() {

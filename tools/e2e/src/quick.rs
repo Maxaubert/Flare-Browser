@@ -752,9 +752,13 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
         ),
         &s,
     )?;
-    // Opened again it is empty (the bar keeps no draft); its key from Windows closes it too.
+    // Opened again it has the text that was not sent; its key from Windows closes it too.
     let s = open_bar(ctx, &mut run, "quick-bar-toggle-again")?;
-    check(s["quick"]["text"] == "", "it opens empty again", &s)?;
+    check(
+        s["quick"]["text"] == "a draft",
+        "it opens with the unsent text",
+        &s,
+    )?;
     let presses = s["settings"]["quick_key"]["front_presses"]
         .as_u64()
         .unwrap_or(0);
@@ -780,8 +784,16 @@ pub fn bar(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the bar closed again", WAIT, quick_closed)?;
     // A click outside the bar (on the page) closes it.
     let s = open_bar(ctx, &mut run, "quick-bar-again")?;
-    check(s["quick"]["text"] == "", "it opens empty", &s)?;
+    check(
+        s["quick"]["text"] == "a draft",
+        "the draft is still there",
+        &s,
+    )?;
+    // It is selected: typing starts a new one.
     run.cmd(json!({"do": "type-here", "text": "not this"}))?;
+    run.wait_for("the new text alone", WAIT, |s| {
+        s["quick"]["text"] == "not this"
+    })?;
     run.cmd(json!({"do": "click-page"}))?;
     let s = run.wait_for("the bar closed by a click outside", WAIT, quick_closed)?;
     check(sent(&s).is_empty(), "a click outside sent nothing", &s)?;

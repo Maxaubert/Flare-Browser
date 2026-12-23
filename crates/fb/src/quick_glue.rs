@@ -480,6 +480,11 @@ pub struct QuickUi {
     held: Option<Held>,
     /// The text of the last refused send, for the card's "Start Claude".
     refused: Option<String>,
+    /// A text that was not sent and is no longer in the bar's field (a held one refused later, a reply from the card):
+    /// the bar opens with it.
+    pub(crate) draft: Option<String>,
+    /// The text in the bar's field was sent: the next open starts empty.
+    sent_out: bool,
     /// A permission prompt or a question menu waits in the terminal (set by the helper's hooks). Cleared late, never
     /// early: by the question's answer, the next prompt, the turn's end or the shell's end (a stale flag costs one
     /// refused send; an early clear would paste the text into the menu).
@@ -514,6 +519,8 @@ impl QuickUi {
             enter_for: None,
             held: None,
             refused: None,
+            draft: None,
+            sent_out: false,
             waiting: false,
             bar: crate::helper::BarSends::default(),
             bar_turn: false,
@@ -648,6 +655,23 @@ impl QuickUi {
         self.waiting = false;
         self.bar_turn = false;
         self.carded = false;
+    }
+
+    /// What the bar opens with, `left` being the text still in its field: that text unless it was sent, else a refused
+    /// one, else nothing.
+    pub fn open_text(&mut self, left: &str) -> String {
+        if !std::mem::take(&mut self.sent_out) && !left.trim().is_empty() {
+            return left.to_string();
+        }
+        self.draft.take().unwrap_or_default()
+    }
+
+    /// `text`, refused before, went after all (the card's "Start"): it is no draft any more, nor in the field (`left`).
+    fn went(&mut self, text: &str, left: &str) {
+        if self.draft.as_deref() == Some(text) {
+            self.draft = None;
+        }
+        self.sent_out |= left.trim() == text.trim();
     }
 
     /// A text waits for its session.
@@ -792,6 +816,12 @@ impl Ctl {
             let pinch = matches!(sent, Some(Sent::Now { .. } | Sent::Held));
             let queued = matches!(sent, Some(Sent::Now { queued: true } | Sent::Held));
             self.quick_window_out(pinch, queued);
+        }
+        match sent {
+            Some(Sent::Now { .. } | Sent::Held) => self.win.quick.sent_out = true,
+            // It is in the field still.
+            Some(Sent::Refused) => self.win.quick.draft = None,
+            None => {}
         }
         if matches!(sent, Some(Sent::Now { .. } | Sent::Held)) {
             // The send dot follows the pinch (or comes at once with no motion, where the bar closes at once) and
@@ -1112,6 +1142,7 @@ impl Ctl {
         self.close_term_tab(r.new, Some(r.old));
         self.helper.turn_on = self.win.quick.session_back(r.was, self.helper.turn_on);
         self.win.quick.refused = Some(text.to_string());
+        self.win.quick.draft = Some(text.to_string());
         self.sync_picker();
         self.show_card(CardModel::restart_failed(&r.name));
     }
@@ -1373,6 +1404,7 @@ impl Ctl {
     fn quick_refuse(&mut self, why: Refusal, text: &str) {
         log::info!("a quick message was not sent: {why:?}");
         self.win.quick.refused = Some(text.to_string());
+        self.win.quick.draft = Some(text.to_string());
         let name = self
             .win
             .picker
@@ -1515,7 +1547,11 @@ impl Ctl {
                 };
                 let prelude = self.quick_start_prelude();
                 match self.win.quick.refused.take() {
-                    Some(text) if started => self.quick_hold(&text, prelude),
+                    Some(text) if started => {
+                        let left = self.win.qwin.text();
+                        self.win.quick.went(&text, &left);
+                        self.quick_hold(&text, prelude);
+                    }
                     Some(text) => self.quick_refuse(Refusal::NotRunning, &text),
                     None => {}
                 }
@@ -1580,6 +1616,30 @@ fn join_held(old: &str, new: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit 2026-12-23: a text typed in the bar was lost by Escape, a click outside or a refused send.
+    #[test]
+    fn the_bar_opens_with_the_text_that_was_not_sent() {
+        let mut q = QuickUi::new();
+        assert_eq!(q.open_text(""), "");
+        assert_eq!(q.open_text("half a thought"), "half a thought");
+        // Sent: gone, once.
+        q.sent_out = true;
+        assert_eq!(q.open_text("hello"), "");
+        assert_eq!(q.open_text("next"), "next");
+        // Held, then refused: back, unless something else was typed; then it comes after that.
+        q.sent_out = true;
+        q.draft = Some("held".into());
+        assert_eq!(q.open_text("held"), "held");
+        q.draft = Some("held".into());
+        assert_eq!(q.open_text("typed since"), "typed since");
+        assert_eq!(q.open_text(""), "held");
+        assert_eq!(q.open_text(""), "");
+        // Sent by the card's button after all.
+        q.draft = Some("again".into());
+        q.went("again", "again");
+        assert_eq!(q.open_text("again"), "");
+    }
 
     /// Review of PR 52: a line held for the old agent (Claude's `/model opus`) never reaches the new one, and the new
     /// agent gets the whole wait.

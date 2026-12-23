@@ -1069,6 +1069,7 @@ impl Ctl {
                 w.set_pinch(0.0);
                 w.set_said(0.0);
                 w.set_open(true);
+                w.set_text(self.win.quick.open_text(&w.get_text()).into());
                 w.invoke_show_bar();
             }
             self.size_quick_window();
