@@ -765,6 +765,12 @@ fn new_row_in_view(s: &Value) -> bool {
     new_row_under_last(s) && y >= top - 1.0 && y + 32.0 <= top + h + 1.0
 }
 
+/// The full list is scrolled to its end: the new tab row at the list's foot, over the 4 px the list keeps free there.
+fn new_row_at_foot(s: &Value) -> bool {
+    let foot = side_y(s, "tab_list_y") + side_y(s, "tab_list_h");
+    (side_y(s, "new_tab_y") + 32.0 + 4.0 - foot).abs() <= 1.0
+}
+
 /// `sidebar-newtab` (Max, 2026-12-11: "add the new tab button below the last tab, not at the bottom of the
 /// sidebar"): the New tab row is right under the last tab and moves down as tabs open; a click on it opens a tab.
 /// With more tabs than the list shows it is at the list's end; a tab opened there in front scrolls the list to its end,
@@ -899,14 +905,16 @@ fn new_tab_row_moving(ctx: &Ctx) -> Result<(), String> {
         ),
         &s,
     )?;
-    // The last tab closed: its row shrinks away, and the list ends at the new tab row again.
+    // The last tab closed: its row shrinks away and the list follows, no empty slot left under the new tab row.
     run.cmd(json!({"do": "close", "index": n}))?;
     let s = rows_at_rest(&mut run)?;
     check(
-        tabs(&s).len() == n && new_row_in_view(&s),
+        tabs(&s).len() == n && new_row_in_view(&s) && new_row_at_foot(&s),
         &format!(
-            "the new tab row ({}) is in view once the closed tab's row is gone",
-            side_y(&s, "new_tab_y")
+            "the new tab row ({}) is at the list's foot once the closed tab's row is gone (the list: {} + {})",
+            side_y(&s, "new_tab_y"),
+            side_y(&s, "tab_list_y"),
+            side_y(&s, "tab_list_h")
         ),
         &s,
     )?;
