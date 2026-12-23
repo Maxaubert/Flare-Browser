@@ -567,6 +567,7 @@ impl Shell {
                 fb_win::diag::at(&tab, "view_at");
             }
             WebEvent::Loading { .. } => fb_win::diag::at(&tab, "nav_at"),
+            WebEvent::Url { .. } => self.address_came(&tab),
             WebEvent::Loaded { .. } => {
                 fb_win::diag::at(&tab, "loaded_at");
                 self.start_loaded(&tab);

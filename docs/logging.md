@@ -11,7 +11,7 @@ For the views' own steps too, start the app with `FB_LOG=info,diag=debug`.
 | Line | Meaning |
 |---|---|
 | `action=new-tab tab=t5 total_ms=314 done=ntp-ready ...` | One tab action (`new-tab`, `close-tab`, `switch-tab`), every one of them (since 2026-12-23). |
-| `new tab shown (ready) tab=t5 after_ms=300` | A new tab that waited unseen took its place. `first paint`: a page at your own address had something to show, its load may still go on. |
+| `new tab shown (ready) tab=t5 after_ms=300` | A new tab that waited unseen took its place. `first paint`: a page whose view was just made (at your own address, or of a tab that slept) had something to show, its load may still go on. |
 | `new tab key` | (debug) Ctrl+T is handled now. The e2e's `newtab-time` counts from this line's time. |
 | `start log=40 ui=95 ... loaded=900` | The steps of the start, once: ms from the process's start until each was done. `layout` is the first layout of the window, `restored` the saved tabs, `view` the first page's view. |
 | `ui stall ms=1344 last=engine-close ui_cpu_ms=0 sys_cpu=99% turns=0 window=still front=true` | The window did not answer for this long. See "How to read a stall". |
@@ -109,7 +109,7 @@ Three separate causes, found with a screen recording lined up with `fb.log` (log
   window's own surface showed: black, the ground, or whatever Slint last drew under the views (an old still with the
   address list). The tab switch effect lay over the same gap. Now the old view stays up and the new one waits below
   the window until its page says ready (`shell/hold.rs`, at most 4 s); new tabs have no effect. A closed front tab's
-  view stays up the same way until the next one is in place. In the log:
+  view stays up the same way until the next one is in place, 0.7 s at most when that one slept (`WAKE_MS`). In the log:
   `new tab waits unseen`, `new tab shown (ready|late|...)`.
 - **Another wallpaper with parts out of place.** The page drew its default look before its settings came. Now nothing
   but the ground shows until then (`html.live`), with no entrance animations.
@@ -123,6 +123,7 @@ Three separate causes, found with a screen recording lined up with `fb.log` (log
 - Not fixed: the window keeps what it last drew under the views. Between two tabs that are both there, an old
   still (with the address list) can show for a frame or two before the switch effect covers it.
 - Test: `fb-e2e ... newtab-smooth` records the page area while tabs open, also at key-repeat speed;
-  `newtab-url-fast` does so for new tabs at your own address. A recording with a failed capture, or under 5 frames a
+  `newtab-url-fast` does so for new tabs at your own address, `newtab-close-sleeping` while the front tab is closed
+  onto one that sleeps. A recording with a failed capture, or under 5 frames a
   second, fails. By hand, `FB_E2E_FRAME_DIR` keeps a small picture of every change and `FB_PERF_PROFILE` gives it a
   copy of a real look.

@@ -9,7 +9,8 @@
 //! A close of the tab in front is the same: its view stays on the screen until the next one is painted and in place,
 //! and only then is it closed. A view shown again needs a moment before it has something to show, too. A closed page
 //! is muted while it waits, and it never waits longer than [`CLOSE_MS`] for
-//! each of the two (a page that let the first run out is not asked to wait for again).
+//! each of the two (a page that let the first run out is not asked to wait for again). When the next tab slept, its
+//! view is only made then and its page loads: the closed one waits for its first paint, [`WAKE_MS`] at most.
 //!
 //! "Has it painted" is asked of the page, not guessed by a time: it answers after two animation frames
 //! ([`PAINTED`]), once while it waits unseen and once in its place. On a busy PC a fixed wait ran out first, and the
@@ -35,6 +36,10 @@ pub(super) const OVERLAY_MS: u64 = 700;
 /// The longest a closed tab's page stays on the screen (ms).
 pub(super) const CLOSE_MS: u64 = 2_000;
 
+/// The same when the next tab slept (ms): its page comes from the network, and the closed one is not to stay up for
+/// all of a slow load. A first guess, not measured.
+const WAKE_MS: u64 = 700;
+
 /// Answers once the page has made two frames: the first is on its way to the screen by then. The engine takes calls in
 /// order, so the frames come after the show or the move asked for just before.
 const PAINTED: &str = r#"{"expression":"new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))","awaitPromise":true,"returnByValue":true,"silent":true}"#;
@@ -58,6 +63,8 @@ pub(super) struct Hold {
     painted: bool,
     /// It was hidden until now, and takes its place only once it has painted ([`Shell::can_wait_unseen`]).
     unpainted: bool,
+    /// It slept until now ([`Shell::can_hold_woken`]).
+    woken: bool,
     /// The question was for the page's first paint ([`FIRST_PAINT`]), and it could not be answered: the page went to
     /// another address meanwhile, or its view is not there yet. It is asked again at the next look.
     first: bool,
@@ -114,6 +121,18 @@ impl Shell {
                     && self.win.shown.iter().any(|v| v != id && self.has_view(v))))
     }
 
+    /// A closed tab's view is on the screen and the new front tab `id` sleeps: that view stays while the one of `id`,
+    /// made next, waits below the window.
+    pub(super) fn can_hold_woken(&self, id: &str) -> bool {
+        self.asleep.contains(id)
+            && self.pages.contains_key(id)
+            && !self.win.closing.is_empty()
+            && self.app_page_of(id).is_none()
+            && !self.newtab_covers(id)
+            && !self.front_in_split()
+            && !self.overlay_open()
+    }
+
     /// A new tab that was never seen is left again, for `id`, whose own view is hidden: it has nothing to show yet, so
     /// what is on the screen stays until it has (issue 134).
     pub(super) fn can_wait_unseen(&self, id: &str) -> bool {
@@ -144,8 +163,8 @@ impl Shell {
         }
     }
 
-    /// The view of `id` goes below the window, shown there so the page paints.
-    pub(super) fn start_hold(&mut self, id: &str, unpainted: bool) {
+    /// The view of `id` goes below the window, shown there so the page paints; `woken`: it slept until now.
+    pub(super) fn start_hold(&mut self, id: &str, unpainted: bool, woken: bool) {
         let area = self.pane_of(id).unwrap_or(self.win.bounds);
         let parked = PhysRect {
             y: area.y + PARK_Y,
@@ -169,11 +188,15 @@ impl Shell {
             asked: 0,
             painted: false,
             unpainted,
+            woken,
             first: false,
             again: false,
             under,
         });
-        let first = (self.pages.get(id)).is_some_and(|p| p.start_load && p.start_done.is_none());
+        // A view that is still being made cannot answer yet, which is not "painted" (a page that failed never will).
+        let first = (self.pages.get(id)).is_some_and(|p| {
+            (p.start_load && p.start_done.is_none()) || (!p.ready && p.failed.is_none())
+        });
         self.ask_painted(first);
     }
 
@@ -191,8 +214,18 @@ impl Shell {
         self.web.cdp(&h.tab, h.asked, "Runtime.evaluate", js);
     }
 
-    /// The load of the new tab at the person's address ended: a page that drew no text and no picture until now is
-    /// not waited for longer.
+    /// The waiting tab's address came: its document is there now, so it is asked for its first paint at once, not at
+    /// the next look. The answer to the question before counts no more.
+    pub(super) fn address_came(&mut self, id: &str) {
+        let waits = (self.win.hold.as_ref())
+            .is_some_and(|h| h.tab == id && h.placed.is_none() && h.first && !h.painted);
+        if waits {
+            self.ask_painted(true);
+        }
+    }
+
+    /// The load of the waiting tab ended: a page that drew no text and no picture until now is not waited for
+    /// longer.
     pub(super) fn start_loaded(&mut self, id: &str) {
         let waits = (self.win.hold.as_ref())
             .is_some_and(|h| h.tab == id && h.placed.is_none() && h.first && !h.painted);
@@ -303,6 +336,8 @@ impl Shell {
         } else if now.saturating_duration_since(h.since)
             >= Duration::from_millis(if self.win.closing.is_empty() && !h.unpainted {
                 HOLD_MS
+            } else if h.woken {
+                WAKE_MS
             } else {
                 CLOSE_MS
             })
