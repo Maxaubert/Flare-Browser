@@ -318,6 +318,14 @@ impl Shell {
         }
     }
 
+    /// A new tab at the end, in front, on the built-in new tab page, also when the person has an address of their own
+    /// for new tabs (Settings' "Customize").
+    pub fn new_builtin_tab(&mut self) -> Vec<UiAct> {
+        self.close_menu();
+        self.new_tab(START_PAGE, Place::End, true);
+        vec![UiAct::FocusAddress]
+    }
+
     /// A tile menu's "Open in new tab": the site opens in a tab behind; the page in front stays. False when the
     /// address is not a web page's.
     pub fn tile_open_behind(&mut self, url: &str) -> bool {

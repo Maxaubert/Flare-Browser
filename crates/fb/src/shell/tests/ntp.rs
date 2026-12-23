@@ -228,6 +228,26 @@ fn opened_at_the_page(fake: &FakeWeb, id: &str) -> bool {
 }
 
 #[test]
+fn the_built_in_page_opens_for_customize_also_with_an_own_address() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    s.set_start_page(crate::start_page::StartPage {
+        custom: true,
+        address: "example.com".into(),
+        ..Default::default()
+    });
+    assert_eq!(s.new_builtin_tab(), [UiAct::FocusAddress]);
+    drain(&mut s, &seen);
+    let id = s.active().unwrap().to_string();
+    assert_ne!(id, "t1");
+    assert!(opened_at_the_page(&fake, &id));
+    assert_eq!(s.page().url, START_PAGE);
+    assert!(!s.is_untouched(&id));
+    // Any other new tab still opens the person's address.
+    s.new_blank_tab();
+    assert_eq!(s.page().url, "https://example.com/");
+}
+
+#[test]
 fn a_late_page_gives_only_its_tab_the_slint_page_and_comes_back_when_it_answers() {
     // Loaded but not ready, and not even loaded.
     for loaded in [true, false] {

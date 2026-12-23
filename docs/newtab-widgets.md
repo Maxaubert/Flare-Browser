@@ -207,7 +207,7 @@ rebuilt https address go to the page. There is no network. The widget has a swit
 
 ## Settings > New tab
 
-When the web page is in use, Settings shows: Customize (opens a new tab in edit mode), the tile count, hidden sites, Widgets (how many;
+When the web page is in use, Settings shows: Customize (opens a new tab in edit mode, on this page also when a custom new tab address is set), the tile count, hidden sites, Widgets (how many;
 Reset the page asks twice and keeps the wallpaper, name and tiles), Price history (clears the older prices of every watched product,
 keeps the products and the latest price) and Shopping searches list (hides what the widget lists now; the history is never touched).
 The fallback Slint page keeps its Background and Picture rows.
