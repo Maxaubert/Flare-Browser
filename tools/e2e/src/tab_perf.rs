@@ -55,6 +55,15 @@ pub(crate) fn prepare(profile: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Sets the person's own new tab address in the profile; the rest of a copied `settings.json` stays.
+pub(crate) fn own_address(profile: &Path, address: &str) -> std::io::Result<()> {
+    let file = profile.join("settings.json");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    v["new_tab_address"] = json!({"custom": true, "address": address});
+    std::fs::write(file, v.to_string())
+}
+
 pub fn perf(ctx: &Ctx) -> Result<(), String> {
     let cycles: usize = std::env::var("FB_PERF_CYCLES")
         .ok()

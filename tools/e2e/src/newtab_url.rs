@@ -60,6 +60,32 @@ fn click_at(run: &mut Run, b: &Value, across: f64) -> Result<Value, String> {
     run.cmd(json!({"do": "click-at", "x": x, "y": y}))
 }
 
+/// The new tabs `newtab-first-paint` opens.
+const OPENS: usize = 5;
+
+/// Why each new tab took its place and how long it had waited (ms), in the log's order.
+fn shown(log: &str) -> Vec<(&str, u64)> {
+    log.lines()
+        .filter_map(|l| {
+            let (why, rest) = l.split_once("new tab shown (")?.1.split_once(')')?;
+            let ms = rest.split_once("after_ms=")?.1;
+            Some((why, ms.trim().parse().ok()?))
+        })
+        .collect()
+}
+
+/// Whether the new tabs `shown` came up at their pages' first paint, not at the end of their loads.
+fn at_first_paint(shown: &[(&str, u64)]) -> Result<(), String> {
+    let mut times: Vec<u64> = shown.iter().map(|(_, ms)| *ms).collect();
+    times.sort_unstable();
+    if times.len() != OPENS || times[OPENS / 2] >= SHOP_SLOW_MS {
+        return Err(format!(
+            "the new tabs did not show before their pages' loads ended: {shown:?} ms"
+        ));
+    }
+    Ok(())
+}
+
 /// `newtab-first-paint`: a new tab at a page whose picture takes 1.5 s shows once its text is there, not at the end of
 /// its load, and no frame on the way is empty.
 pub fn shows_at_first_paint(ctx: &Ctx) -> Result<(), String> {
@@ -69,7 +95,6 @@ pub fn shows_at_first_paint(ctx: &Ctx) -> Result<(), String> {
     std::thread::sleep(Duration::from_millis(500));
     let rec = frames::Recorder::start(run.hwnd()?, area(&mut run)?, [0, 0, 0]);
     std::thread::sleep(Duration::from_millis(300));
-    const OPENS: usize = 5;
     for _ in 0..OPENS {
         run.key("ctrl+t")?;
         std::thread::sleep(Duration::from_millis(2200));
@@ -77,12 +102,7 @@ pub fn shows_at_first_paint(ctx: &Ctx) -> Result<(), String> {
     let seen = rec.finish()?;
     let bare = seen.iter().filter(|f| f.detail < 0.004).count();
     let log = read_log(&run);
-    let mut shown: Vec<u64> = log
-        .lines()
-        .filter_map(|l| l.split_once("new tab shown (")?.1.split_once("after_ms="))
-        .filter_map(|(_, ms)| ms.trim().parse().ok())
-        .collect();
-    shown.sort_unstable();
+    let shown = shown(&log);
     println!(
         "new tabs shown after {shown:?} ms; {} frames, {bare} empty",
         seen.len()
@@ -91,12 +111,7 @@ pub fn shows_at_first_paint(ctx: &Ctx) -> Result<(), String> {
     if bare > 0 {
         return Err(format!("{bare} empty frames while a new tab came up"));
     }
-    if shown.len() != OPENS || shown[OPENS / 2] >= SHOP_SLOW_MS {
-        return Err(format!(
-            "the new tabs did not show before their pages' loads ended: {shown:?} ms"
-        ));
-    }
-    Ok(())
+    at_first_paint(&shown)
 }
 
 pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
@@ -370,4 +385,38 @@ pub fn keeps_the_keys(ctx: &Ctx) -> Result<(), String> {
         &page,
     )?;
     run.quit()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{at_first_paint, shown};
+
+    #[test]
+    fn the_reason_and_the_wait_are_read_from_the_log() {
+        let log = "[2026-12-23T00:00:01.050Z DEBUG diag] new tab waits unseen tab=t2\n\
+                   [2026-12-23T00:00:01.250Z INFO  diag] new tab shown (first paint) tab=t2 after_ms=70\n\
+                   [2026-12-23T00:00:03.250Z INFO  diag] new tab shown (ready) tab=t3 after_ms=1600\n";
+        assert_eq!(shown(log), [("first paint", 70), ("ready", 1600)]);
+    }
+
+    #[test]
+    fn one_new_tab_of_five_may_miss_its_first_paint() {
+        let all = [50, 60, 70, 80, 90].map(|ms| ("first paint", ms));
+        assert!(at_first_paint(&all).is_ok());
+        let mut one = all;
+        one[4] = ("ready", 1600);
+        assert!(at_first_paint(&one).is_ok());
+        let mut two = one;
+        two[3] = ("ready", 1600);
+        assert!(at_first_paint(&two).is_err());
+        // Shown early, but not for its first paint; or for it, but as late as the load's end.
+        let mut early = one;
+        early[3] = ("ready", 80);
+        assert!(at_first_paint(&early).is_err());
+        let mut late = one;
+        late[3] = ("first paint", 1500);
+        assert!(at_first_paint(&late).is_err());
+        // One never showed.
+        assert!(at_first_paint(&all[..4]).is_err());
+    }
 }

@@ -49,7 +49,7 @@ pub fn same_hue(px: [u8; 3], want: [u8; 3]) -> bool {
 
 pub struct Recorder {
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<Result<Vec<Frame>, String>>>,
+    thread: Option<JoinHandle<Result<Recording, String>>>,
 }
 
 /// The page area in the client area, physical pixels, and the bar's column (x from, x to) left out of the samples.
@@ -60,6 +60,29 @@ pub struct Area {
     pub w: i32,
     pub h: i32,
     pub skip: (i32, i32),
+}
+
+/// Whether a recording of `len_ms` can say that nothing wrong was on the screen: its frames came at `times` (ms since
+/// it began), and `failed` captures gave none. The answer is the longest time without a frame.
+fn enough(times: &[u64], failed: usize, len_ms: u64) -> Result<u64, String> {
+    let _ = failed;
+    let mut last = 0;
+    let mut gap = 0;
+    for &t in times.iter().chain([&len_ms]) {
+        gap = gap.max(t.saturating_sub(last));
+        last = t;
+    }
+    Ok(gap)
+}
+
+/// What the recorder's thread gives back.
+struct Recording {
+    frames: Vec<Frame>,
+    /// The captures that failed.
+    failed: usize,
+    /// Wall clock, as the frames'.
+    from: u64,
+    to: u64,
 }
 
 impl Recorder {
@@ -74,14 +97,25 @@ impl Recorder {
         }
     }
 
-    /// Stops and gives the frames.
+    /// Stops and gives the frames; an error when there are too few of them to go by ([`enough`]).
     pub fn finish(mut self) -> Result<Vec<Frame>, String> {
         self.stop.store(true, Ordering::SeqCst);
-        self.thread
+        let r = self
+            .thread
             .take()
             .ok_or("no recorder")?
             .join()
-            .map_err(|_| "the recorder panicked".to_string())?
+            .map_err(|_| "the recorder panicked".to_string())??;
+        let len_ms = r.to.saturating_sub(r.from);
+        let times: Vec<u64> = (r.frames.iter())
+            .map(|f| f.ms.saturating_sub(r.from))
+            .collect();
+        let gap = enough(&times, r.failed, len_ms)?;
+        println!(
+            "  recorded {} frames in {len_ms} ms, at most {gap} ms apart",
+            times.len()
+        );
+        Ok(r.frames)
     }
 }
 
@@ -94,7 +128,7 @@ impl Drop for Recorder {
     }
 }
 
-fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<Frame>, String> {
+fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Recording, String> {
     let hwnd = hwnd as HWND;
     // Device pixels, as the areas are: unaware, a scaled screen gives only the window's top left part.
     // SAFETY: a setting of this thread, which ends with the recording.
@@ -126,9 +160,11 @@ fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<
         let len = usize::try_from(cw * ch).unwrap_or(0) * 4;
         let px = std::slice::from_raw_parts(bits, len);
         let mut frames = Vec::new();
+        let mut failed = 0;
         // By hand: `FB_E2E_FRAME_DIR` keeps a small picture of the window at each change, to be looked at.
         let dir = std::env::var_os("FB_E2E_FRAME_DIR");
         let mut kept: Vec<(u64, crate::shots::Picture)> = Vec::new();
+        let from = wall_ms();
         while !stop.load(Ordering::SeqCst) {
             if PrintWindow(hwnd, dc, PW_FLAGS) != 0 {
                 let f = sample(px, cw, ch, a, want);
@@ -136,12 +172,15 @@ fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<
                     keep(&mut kept, f.ms, px, cw, ch);
                 }
                 frames.push(f);
+            } else {
+                failed += 1;
             }
             // No pause: a window parked off screen keeps the app's GDI paints only while it is being read, and a
             // paint that lands between two reads is lost for good (softbuffer copies each changed area once). With
             // a 2 ms pause `newtab-no-stale-page` failed about 1 run in 6 on a correct app, with 30 ms 1 in 2.
             std::thread::sleep(Duration::ZERO);
         }
+        let to = wall_ms();
         SelectObject(dc, old);
         DeleteObject(bmp as HGDIOBJ);
         DeleteDC(dc);
@@ -153,7 +192,12 @@ fn record(hwnd: isize, a: Area, want: [u8; 3], stop: &AtomicBool) -> Result<Vec<
                     .map_err(|e| format!("a frame: {e}"))?;
             }
         }
-        Ok(frames)
+        Ok(Recording {
+            frames,
+            failed,
+            from,
+            to,
+        })
     }
 }
 
@@ -249,7 +293,30 @@ fn sample(px: &[u8], cw: i32, ch: i32, a: Area, want: [u8; 3]) -> Frame {
 
 #[cfg(test)]
 mod tests {
-    use super::{log_near, same_hue};
+    use super::{enough, log_near, same_hue};
+
+    #[test]
+    fn a_recording_with_too_few_frames_says_nothing() {
+        assert!(enough(&[], 0, 1000).is_err());
+        assert!(enough(&[], 0, 0).is_err());
+        // Two seconds need ten frames.
+        let nine: Vec<u64> = (1..10).map(|i| i * 200).collect();
+        assert!(enough(&nine, 0, 2000).is_err());
+        assert!(enough(&[&nine[..], &[1900]].concat(), 0, 2000).is_ok());
+        // A capture that failed may have been the one with the empty page area.
+        let many: Vec<u64> = (0..100).map(|i| i * 20).collect();
+        assert!(enough(&many, 1, 2000).is_err());
+    }
+
+    #[test]
+    fn the_longest_time_without_a_frame_is_told() {
+        let mut times: Vec<u64> = (1..=20).map(|i| i * 10).collect();
+        times.extend([500, 510]);
+        assert_eq!(enough(&times, 0, 600), Ok(300));
+        // Before the first frame and after the last one count too.
+        assert_eq!(enough(&times, 0, 1000), Ok(490));
+        assert_eq!(enough(&[400, 410, 420], 0, 500), Ok(400));
+    }
 
     #[test]
     fn the_log_lines_around_a_moment_are_found() {
