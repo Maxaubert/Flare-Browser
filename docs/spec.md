@@ -220,14 +220,16 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
 - **Entry.** `FlareBrowser.exe --import-file <path> --user-data-dir <dir> [--import-dry-run]`. Without
   `--user-data-dir` the launch is refused (exit 2) and the file is left alone: it never runs on the default profile.
   It is not the app: no window of the app, no tabs, no session, no ad blocker, no terminal, no hand-off to a running
-  instance. A running instance on the profile makes it end with the report word `app-running`.
+  instance. A running instance on the profile makes it end with the report word `app-running`, the file kept.
 - **No screen.** The engine needs a parent window for its one view, so a plain tool window that is never shown (no
   taskbar button, never active) holds one hidden `about:blank` view of the profile; the cookies go in through it and
   everything closes. The run then waits (up to 20 s) for the engine's processes to end, as a normal quit does: the
   engine writes the cookie jar as it ends.
 - **The file** (JSON, UTF-8, `version` 1, `source` `zen` or `chrome`; lists `cookies`, `history`, `bookmarks`) is read once
-  with `fb_guard::read_capped` (64 MiB), and **deleted at once**, also when its content is bad (a dry run keeps it, for
-  the real run after Max's yes). A path that is not a regular file, a device name or over the limit is not read and not
+  with `fb_guard::read_capped` (64 MiB). Then the run takes the profile's lock and **deletes the file** before anything
+  else, also when its content is bad (a dry run takes no lock and keeps it, for the real run after Max's yes). A file
+  that cannot be deleted ends the run (`file-not-deleted`) with nothing imported. A path that is not a regular file, a
+  device name or over the limit is not read and not
   deleted. Checks (`import_file.rs`): version, source, list limits (100 000 cookies, 600 000 history rows, 100 000
   bookmarks: a list over its limit refuses the whole file); per record: no control characters, host (letters, digits,
   `-`, `_`, one leading dot), cookie name (no space, `;`, `=`, `,`, `"`), value (no `;`), path (starts with `/`), sizes,
@@ -243,6 +245,8 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   is kept as the file gave it.
 - **The report** `<profile>\import-report.json`: counts, site names, reasons from a fixed list. Never a value, a cookie name,
   an address or a title. Exit code 0 when everything asked was done, 1 when the report names an error, 2 when refused.
+  Also errors: a store write that failed (`store-write-failed`, no count given), any cookie the engine refused
+  (`cookies-refused`; the others stay in), an engine not seen to end (`engine-did-not-end`, `engine-end-unknown`).
 
 ## 7. Tabs, navigation, session
 

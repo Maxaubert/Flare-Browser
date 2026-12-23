@@ -32,10 +32,10 @@ Max: Zen / Firefox and Chrome, run by me by hand (not a button in the app), so h
 
 | From | Cookies | History | Bookmarks | Logins |
 |---|---|---|---|---|
-| Zen | Yes. `cookies.sqlite` holds them in plain text. | Yes (`places.sqlite`). | Yes (`places.sqlite`). | No. Bitwarden holds them. |
+| Zen | Yes. `cookies.sqlite` holds them in plain text. | Yes (`places.sqlite`). | Yes (`places.sqlite`). | No. |
 | Chrome | **No.** Chrome 127 and later locks cookies with app-bound encryption: only Chrome's own elevation service can read them, on purpose, to stop malware. I will not build around that. I check the cookie file's version prefix and say what is true on this PC. If this PC's cookies are the older kind that the same Windows user can read with the profile's key, those are copied through the normal Windows data-protection call. | Yes (`History`). | Yes (`Bookmarks`). | No. |
 
-Chrome's "Login Data" (saved passwords) is not copied: Max uses Bitwarden.
+Chrome's "Login Data" (saved passwords) is not copied.
 
 ### Spec
 
@@ -48,7 +48,7 @@ Chrome's "Login Data" (saved passwords) is not copied: Max uses Bitwarden.
 ### Plan
 
 4. **PR 4, `--import-file` in the app and the store ops.** Narrow, tested (`fb-store` batch ops, a unit test per source row type, an e2e `import-file` with a fixture JSON and a throwaway profile). Cookies through the cookie manager in `fb-web` behind the `WebBackend` trait (rule 13).
-5. **PR 5, `tools/import-browser`** (Zen reader, Chrome reader with the version check). Then I run it for Max: counts first, his yes, then the import, then a check that he is logged in on two sites he names. The Zen profile folders found on this PC: `hu02knv2.Default (release)` and `hq1ng9m7.Default Profile`; I ask which one is the main one if both have cookies.
+5. **PR 5, `tools/import-browser`** (Zen reader, Chrome reader with the version check). Run by hand: counts first, the owner's yes, then the import.
 
 ## Order
 

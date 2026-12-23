@@ -29,7 +29,10 @@ pub fn list(root: &Path) -> Vec<Listed> {
             continue;
         }
         let cookies = tempfile::tempdir().ok().and_then(|t| {
-            let c = open_copy(&cj, t.path()).ok()?;
+            // A count without the newest rows would be a wrong one: not readable.
+            let (c, None) = open_copy(&cj, t.path()).ok()? else {
+                return None;
+            };
             c.query_row("SELECT COUNT(*) FROM moz_cookies", [], |r| {
                 r.get::<_, i64>(0)
             })
@@ -68,7 +71,10 @@ pub fn read(profile: &Path) -> Result<(Export, Stats), String> {
     let cj = profile.join("cookies.sqlite");
     if cj.is_file() {
         match open_copy(&cj, tmp.path()) {
-            Ok(c) => cookies(&c, &mut ex, &mut st),
+            Ok((c, note)) => {
+                st.notes.extend(note);
+                cookies(&c, &mut ex, &mut st);
+            }
             Err(e) => st.notes.push(e),
         }
     } else {
@@ -77,7 +83,8 @@ pub fn read(profile: &Path) -> Result<(Export, Stats), String> {
     let pl = profile.join("places.sqlite");
     if pl.is_file() {
         match open_copy(&pl, tmp.path()) {
-            Ok(c) => {
+            Ok((c, note)) => {
+                st.notes.extend(note);
                 history(&c, &mut ex);
                 bookmarks(&c, &mut ex);
             }
@@ -291,6 +298,44 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert_eq!((l[0].name.as_str(), l[0].cookies), ("abc.Default", Some(5)));
         assert_eq!(std::fs::read(p.join("cookies.sqlite")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_copied_is_said_in_the_output() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let p = root.path().join("abc.Default");
+        std::fs::create_dir(&p).unwrap();
+        fixture(&p);
+        let held: Vec<_> = ["cookies.sqlite-wal", "places.sqlite-wal"]
+            .iter()
+            .map(|n| {
+                // Nobody else may open it.
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .share_mode(0)
+                    .open(p.join(n))
+                    .unwrap()
+            })
+            .collect();
+        let (ex, st) = read(&p).unwrap();
+        assert_eq!(ex.cookies.len(), 3, "the rest is still read");
+        let text = crate::model::counts_text(&ex, &st);
+        for n in ["cookies.sqlite-wal", "places.sqlite-wal"] {
+            assert!(
+                text.contains(&format!("note: could not copy {n} (")),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            list(root.path())[0].cookies,
+            None,
+            "no count that may be short"
+        );
+        drop(held);
+        assert!(read(&p).unwrap().1.notes.is_empty());
+        assert_eq!(list(root.path())[0].cookies, Some(5));
     }
 
     #[test]

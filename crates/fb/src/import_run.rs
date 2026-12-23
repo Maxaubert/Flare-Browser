@@ -1,7 +1,7 @@
-//! The one-off import's run (`--import-file`, PR 4 of docs/downloads-popup-and-import.md): read the file, delete it,
-//! check it, put its history and bookmarks in `browser.db` and its cookies in the engine's profile, write
-//! `<profile>\import-report.json` (counts only) and end. `--import-dry-run` stops after the check and writes no
-//! record to the profile.
+//! The one-off import's run (`--import-file`, PR 4 of docs/downloads-popup-and-import.md): read the file, take the
+//! profile's lock, delete the file, check it, put its history and bookmarks in `browser.db` and its cookies in the
+//! engine's profile, write `<profile>\import-report.json` (counts only) and end. `--import-dry-run` stops
+//! after the check and writes no record to the profile.
 //!
 //! No window of any kind. It is not the app: no Slint, no tabs, no session, no ad blocker, no terminal and no
 //! hand-off. The engine needs a parent window to make a view, so a plain window that is never shown (`STATIC` class,
@@ -10,9 +10,11 @@
 //! engine's own processes run in the app's job like any run, and the run waits for them to end so the cookie
 //! jar is written out (the engine writes it as it shuts down).
 //!
-//! The file holds secrets. It is read once with the capped reader, deleted at once (also when its content is bad),
-//! kept in memory only, and never printed or logged. A launch that finds an instance of the app on the profile does
-//! nothing but report that (it never hands anything to it). A file that is not a regular file, is a device name or is
+//! The file holds secrets. It is read once with the capped reader, kept in memory only, and never printed or logged.
+//! It is deleted before anything else is done with it (also when its content is bad), and an import never goes on with
+//! the file still there: one that cannot be deleted ends the run (`file-not-deleted`). Only the profile's lock comes
+//! first: a launch that finds an instance of the app on the profile does nothing but report that (it never hands
+//! anything to it) and leaves the file for the next try. A file that is not a regular file, is a device name or is
 //! over the size limit is not read and not deleted: it is not an import file, and the caller removes its own.
 
 use std::path::Path;
@@ -55,13 +57,35 @@ pub fn run(file: &Path, dry_run: bool, profile: &Path, job: Option<&Job>) -> Exi
             return finish(profile, None, None, &out);
         }
     };
-    // Deleted at once, whatever it holds. A dry run keeps it: the real run, after the person's yes, needs it.
-    if !dry_run {
-        match std::fs::remove_file(file) {
-            Ok(()) => out.file_deleted = true,
-            Err(e) => log::warn!("import: the file could not be deleted: {e}"),
+    // A dry run takes no lock and keeps the file: the real run, after the person's yes, needs it.
+    let _guard = if dry_run {
+        None
+    } else {
+        // The profile is the app's: no second instance may be using it. Before the delete, so an import that cannot
+        // start loses nothing.
+        let guard = match single_instance::acquire(&single_instance::instance_names(profile)) {
+            Ok(Acquired::First(guard)) => guard,
+            Ok(Acquired::Second) => {
+                log::warn!("import: the app is running on this profile");
+                out.error = Some("app-running");
+                return finish(profile, None, None, &out);
+            }
+            Err(e) => {
+                // Fail closed: without the lock the profile may be in use.
+                log::warn!("import: the single-instance lock: {e}");
+                out.error = Some("lock-failed");
+                return finish(profile, None, None, &out);
+            }
+        };
+        // Deleted whatever it holds, and the import goes on only without it.
+        if let Err(e) = std::fs::remove_file(file) {
+            log::error!("import: the file could not be deleted: {e}");
+            out.error = Some("file-not-deleted");
+            return finish(profile, None, None, &out);
         }
-    }
+        out.file_deleted = true;
+        Some(guard)
+    };
     let parsed = match import_file::parse(&bytes, now_s()) {
         Ok(p) => p,
         Err(why) => {
@@ -80,32 +104,11 @@ pub fn run(file: &Path, dry_run: bool, profile: &Path, job: Option<&Job>) -> Exi
     if dry_run {
         return finish(profile, Some(&parsed), None, &out);
     }
-    // The profile is the app's: no second instance may be using it.
-    let instance = single_instance::instance_names(profile);
-    let _guard = match single_instance::acquire(&instance) {
-        Ok(Acquired::First(guard)) => Some(guard),
-        Ok(Acquired::Second) => {
-            log::warn!("import: the app is running on this profile");
-            out.error = Some("app-running");
-            return finish(profile, Some(&parsed), None, &out);
-        }
-        Err(e) => {
-            // Fail closed: without the lock the profile may be in use.
-            log::warn!("import: the single-instance lock: {e}");
-            out.error = Some("lock-failed");
-            return finish(profile, Some(&parsed), None, &out);
-        }
-    };
     apply_records(profile, &parsed, &mut out);
     if !parsed.cookies.is_empty() {
         match apply_cookies_checked(profile, &parsed.cookies, job) {
             Ok((done, ended)) => {
-                out.cookies_applied = Some(done.added);
-                out.cookies_refused = Some(done.refused.len());
-                out.engine_ended = ended;
-                if ended == Some(false) {
-                    out.error.get_or_insert("engine-did-not-end");
-                }
+                out.cookies_went_in(done.added, done.refused.len(), ended);
             }
             Err(why) => {
                 out.error.get_or_insert(why);
@@ -195,11 +198,16 @@ fn apply_records(profile: &Path, parsed: &Parsed, out: &mut Outcome) {
             for w in writes {
                 db.write(w);
             }
-            out.bookmarks = Some(done);
             db.write(Write::ImportVisits(parsed.visits.clone()));
-            out.history_written = Some(parsed.visits.len());
+            // The counts are given only when every write is known to be in the file.
             if !db.flush(STORE_WAIT) {
                 out.error.get_or_insert("store-timeout");
+            } else if db.failed_writes() > 0 {
+                log::error!("import: {} store writes failed", db.failed_writes());
+                out.error.get_or_insert("store-write-failed");
+            } else {
+                out.bookmarks = Some(done);
+                out.history_written = Some(parsed.visits.len());
             }
         }
         _ => {
@@ -447,6 +455,96 @@ mod tests {
         assert_eq!(r["error"], "wrong-version");
         assert_eq!(r["file_deleted"], true);
         assert!(!profile.join(names::DB_FILE).exists());
+    }
+
+    /// A profile folder and an import file with one address and one bookmark (no cookie: a cookie starts the engine).
+    fn records(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let profile = dir.join("p");
+        std::fs::create_dir(&profile).unwrap();
+        let f = dir.join("import.json");
+        let text = serde_json::json!({
+            "version": 1, "source": "zen", "cookies": [],
+            "history": [{"url": "https://a.example/", "title": "A", "visits": 2, "last_visit": 1_700_000_000_000_i64}],
+            "bookmarks": [{"url": "https://b.example/", "title": "B", "folder": ""}]
+        });
+        std::fs::write(&f, text.to_string()).unwrap();
+        (profile, f)
+    }
+
+    fn report_of(profile: &Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(profile.join(REPORT_FILE)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn history_and_bookmarks_alone_go_in_with_no_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let (profile, f) = records(dir.path());
+        assert_eq!(run(&f, false, &profile, None), ExitCode::SUCCESS);
+        assert!(!f.exists());
+        let r = report_of(&profile);
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["history"]["written"], 1);
+        assert_eq!(r["bookmarks"]["added"], 1);
+    }
+
+    #[test]
+    fn a_failed_store_write_fails_the_import_and_no_count_is_claimed() {
+        for table in ["visits", "bookmarks"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (profile, f) = records(dir.path());
+            let path = profile.join(names::DB_FILE);
+            drop(fb_store::Store::open(&path).unwrap());
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(&format!(
+                    "CREATE TRIGGER no BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'refused'); END;"
+                ))
+                .unwrap();
+            assert_eq!(run(&f, false, &profile, None), ExitCode::FAILURE, "{table}");
+            let r = report_of(&profile);
+            assert_eq!(r["ok"], false);
+            assert_eq!(r["error"], "store-write-failed", "{table}");
+            assert!(r["history"]["written"].is_null() && r["bookmarks"]["added"].is_null());
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_deleted_ends_the_run_before_anything_is_written() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (profile, f) = records(dir.path());
+        // Others may read it (FILE_SHARE_READ, 1) but not delete it.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&f)
+            .unwrap();
+        assert_eq!(run(&f, false, &profile, None), ExitCode::FAILURE);
+        let r = report_of(&profile);
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["error"], "file-not-deleted");
+        assert_eq!(r["file_deleted"], false);
+        assert!(!profile.join(names::DB_FILE).exists());
+        drop(held);
+        assert_eq!(run(&f, false, &profile, None), ExitCode::SUCCESS);
+    }
+
+    #[test]
+    fn an_import_with_the_app_open_keeps_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (profile, f) = records(dir.path());
+        let app = single_instance::acquire(&single_instance::instance_names(&profile)).unwrap();
+        assert!(matches!(app, Acquired::First(_)));
+        assert_eq!(run(&f, false, &profile, None), ExitCode::FAILURE);
+        assert!(f.exists(), "the file is there for the next try");
+        let r = report_of(&profile);
+        assert_eq!(r["error"], "app-running");
+        assert_eq!(r["file_deleted"], false);
+        assert!(!profile.join(names::DB_FILE).exists());
+        // The app closed: the same file goes in.
+        drop(app);
+        assert_eq!(run(&f, false, &profile, None), ExitCode::SUCCESS);
+        assert!(!f.exists());
     }
 
     #[test]

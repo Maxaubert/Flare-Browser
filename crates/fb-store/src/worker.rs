@@ -8,8 +8,9 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,8 @@ pub struct Db {
     /// Disconnects when the thread ends (its sender is dropped on the way out), so a close can wait a
     /// bounded time.
     ended: Mutex<Option<Receiver<()>>>,
+    /// The writes that did not reach the file ([`Db::failed_writes`]).
+    failed: Arc<AtomicUsize>,
 }
 
 impl Db {
@@ -58,11 +61,13 @@ impl Db {
     fn start(opener: Opener) -> Self {
         let (tx, rx) = channel();
         let (ended_tx, ended_rx) = channel::<()>();
+        let failed = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&failed);
         let thread = std::thread::Builder::new()
             .name("fb-store".into())
             .spawn(move || {
                 let _ended = ended_tx;
-                run(opener, rx);
+                run(opener, rx, &count);
             });
         let thread = match thread {
             Ok(t) => Some(t),
@@ -75,6 +80,7 @@ impl Db {
             tx: Mutex::new(thread.as_ref().map(|_| tx)),
             thread: Mutex::new(thread),
             ended: Mutex::new(Some(ended_rx)),
+            failed,
         }
     }
 
@@ -88,6 +94,7 @@ impl Db {
     /// Queues a write.
     pub fn write(&self, w: Write) {
         if !self.send(Job::Write(w)) {
+            self.failed.fetch_add(1, Ordering::Relaxed);
             log::debug!("the store is closed: a write was dropped");
         }
     }
@@ -103,6 +110,12 @@ impl Db {
     pub fn flush(&self, within: Duration) -> bool {
         let (tx, rx) = channel();
         self.send(Job::Flush(tx)) && rx.recv_timeout(within).is_ok()
+    }
+
+    /// How many writes so far did not reach the file: the write failed, or the store was not open. [`Db::flush`] only
+    /// says the jobs were run, so a caller that must know its writes are in asks this after it.
+    pub fn failed_writes(&self) -> usize {
+        self.failed.load(Ordering::Relaxed)
     }
 
     /// Ends the thread after the jobs sent before (the file is closed, its log folded in), waiting as long
@@ -161,7 +174,7 @@ impl Drop for Db {
     }
 }
 
-fn run(opener: Opener, rx: Receiver<Job>) {
+fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
     let store = match opener {
         Opener::File(path) => Store::open(&path),
         #[cfg(test)]
@@ -189,13 +202,16 @@ fn run(opener: Opener, rx: Receiver<Job>) {
             continue;
         };
         match job {
-            Job::Write(w) => {
-                if let Some(s) = &store
-                    && let Err(e) = s.apply(&w)
-                {
+            Job::Write(w) => match store.as_ref().map(|s| s.apply(&w)) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => {
+                    failed.fetch_add(1, Ordering::Relaxed);
                     log::warn!("a store write failed: {e}");
                 }
-            }
+                None => {
+                    failed.fetch_add(1, Ordering::Relaxed);
+                }
+            },
             Job::Read(r, reply) => {
                 if matches!(r, Read::Suggest { .. }) && queue.iter().any(is_suggest) {
                     // A newer suggestion question follows: this answer would be dropped anyway.
@@ -226,7 +242,6 @@ fn is_suggest(job: &Job) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::time::Instant;
 
     fn ask(db: &Db, r: Read) -> Answer {
@@ -302,6 +317,28 @@ mod tests {
         let db = Db::open(path);
         db.write(visit("https://a.example/", 1));
         assert!(matches!(ask(&db, Read::Bookmarks), Answer::Failed(_)));
+        assert_eq!(db.failed_writes(), 1, "a dropped write is counted");
+    }
+
+    #[test]
+    fn a_failed_write_is_counted_though_the_flush_is_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("browser.db");
+        drop(Store::open(&path).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER no_b BEFORE INSERT ON urls WHEN NEW.url LIKE '%b.example%'
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+            )
+            .unwrap();
+        let db = Db::open(path);
+        db.write(visit("https://a.example/", 1));
+        assert!(db.flush(Duration::from_secs(10)));
+        assert_eq!(db.failed_writes(), 0);
+        db.write(visit("https://b.example/", 2));
+        assert!(db.flush(Duration::from_secs(10)));
+        assert_eq!(db.failed_writes(), 1);
     }
 
     #[test]
