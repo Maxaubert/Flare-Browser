@@ -836,6 +836,94 @@ fn nine_tiles_are_four_in_a_row_and_thirteen_are_six() {
     }
 }
 
+/// The window's change handlers run, as they do at its next frame.
+fn pump() {
+    slint::platform::update_timers_and_animations();
+}
+
+fn press_key(app: &crate::AppWindow, text: slint::SharedString) {
+    use slint::platform::WindowEvent;
+    let w = app.window();
+    w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    w.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// The window with `git` typed into its address field, on a page at `https://a.test/`.
+fn typed_git() -> crate::AppWindow {
+    let app = window(1, 1280, 800, false, 0, false);
+    app.set_url("https://a.test/".into());
+    pump();
+    app.invoke_focus_address();
+    pump();
+    for c in ["g", "i", "t"] {
+        press_key(&app, c.into());
+    }
+    pump();
+    assert!(app.get_address_focused());
+    assert_eq!(app.get_draft(), "git", "typed over the address");
+    app
+}
+
+/// Another app takes the keys, as an Alt+Tab or a page that calls `focus()` does.
+fn window_loses_the_keys(app: &crate::AppWindow) {
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(false));
+    pump();
+    assert!(!app.get_address_focused());
+}
+
+/// Text typed in the address field was dropped when the window lost the keys (an Alt+Tab, a page that took them).
+#[test]
+fn typed_address_text_stays_when_the_window_loses_the_keys() {
+    let app = typed_git();
+    window_loses_the_keys(&app);
+    assert_eq!(app.get_draft(), "git", "kept while another app is in front");
+    // The page goes on loading meanwhile, and its address changes.
+    app.set_url("https://a.test/home".into());
+    pump();
+    assert_eq!(app.get_draft(), "git", "kept when the address changes");
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+    pump();
+    assert!(app.get_address_focused());
+    press_key(&app, "h".into());
+    pump();
+    assert_eq!(app.get_draft(), "gith", "the next letter goes after it");
+}
+
+/// The explicit ends show the page's address: a click on the page (`blur-address`), Escape, another tab
+/// (`show-address`), with the keys in the field or after the window lost them.
+#[test]
+fn a_page_click_escape_and_a_tab_switch_drop_typed_address_text() {
+    use slint::platform::Key;
+    for lost in [false, true] {
+        let start = || {
+            let app = typed_git();
+            if lost {
+                window_loses_the_keys(&app);
+            }
+            app
+        };
+        let app = start();
+        app.invoke_blur_address();
+        pump();
+        assert_eq!(app.get_draft(), "https://a.test/", "a page click ({lost})");
+        let app = start();
+        app.invoke_show_address();
+        pump();
+        assert_eq!(app.get_draft(), "https://a.test/", "a tab switch ({lost})");
+    }
+    let app = typed_git();
+    press_key(&app, Key::Escape.into());
+    pump();
+    assert_eq!(app.get_draft(), "https://a.test/", "Escape");
+    // Nothing typed since: the field follows the page again.
+    window_loses_the_keys(&app);
+    app.set_url("https://a.test/b".into());
+    pump();
+    assert_eq!(app.get_draft(), "https://a.test/b");
+}
+
 /// Round H1: the whole window as pictures, for people to look at. Set `FB_LOOK_SHOT_DIR`; without it this only checks
 /// that every state draws. States: sidebar open, collapsed rail, small window, dark and light, Forward hidden or shown,
 /// loading (Stop) and the address pill in focus.
