@@ -74,7 +74,7 @@ impl Shell {
         let new = self.app_page_of(id).is_none()
             && (self.pages.get(id)).is_some_and(|p| p.failed.is_none() && (p.new_tab || blank(p)));
         if new {
-            self.start_page.icon.number()
+            self.start_page.icon_number()
         } else {
             0
         }

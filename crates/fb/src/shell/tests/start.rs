@@ -229,7 +229,7 @@ fn title(s: &mut Shell, tab: &str, title: &str) {
 #[test]
 fn a_new_tab_at_an_address_says_new_tab_until_the_person_goes_somewhere_in_it() {
     let (mut s, _fake, _seen, id) = open_new();
-    let new = ("New tab".to_string(), StartIcon::Home.number());
+    let new = ("New tab".to_string(), 0);
     land(&mut s, &id, HOME);
     title(&mut s, &id, "My site");
     assert_eq!(front_row(&s), new);

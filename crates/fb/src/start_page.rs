@@ -19,28 +19,28 @@ pub const BAD_ADDRESS: &str =
 /// A new tab's icon, until the person goes somewhere in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StartIcon {
+    /// The icon of the site at the person's address (the default page has none: the house).
     #[default]
+    Site,
     Home,
     Globe,
     Star,
-    /// The icon of the site at the person's address (the default page has none: the globe).
-    Site,
 }
 
 impl StartIcon {
     /// In the order of the settings page's choices.
     const ALL: [(StartIcon, &'static str); 4] = [
+        (StartIcon::Site, "site"),
         (StartIcon::Home, "home"),
         (StartIcon::Globe, "globe"),
         (StartIcon::Star, "star"),
-        (StartIcon::Site, "site"),
     ];
 
     pub fn from_index(i: i32) -> StartIcon {
         usize::try_from(i)
             .ok()
             .and_then(|i| Self::ALL.get(i))
-            .map_or(StartIcon::Home, |(icon, _)| *icon)
+            .map_or(StartIcon::default(), |(icon, _)| *icon)
     }
 
     pub fn index(self) -> i32 {
@@ -55,7 +55,7 @@ impl StartIcon {
         Self::ALL
             .iter()
             .find(|(_, word)| *word == w)
-            .map_or(StartIcon::Home, |(icon, _)| *icon)
+            .map_or(StartIcon::default(), |(icon, _)| *icon)
     }
 
     /// The number the window draws it by (`Glyphs.page`, after the browser's own pages'); 0: the site's icon.
@@ -93,6 +93,14 @@ impl StartPage {
     /// The address a new blank tab opens (None: the default page).
     pub fn url(&self) -> Option<String> {
         self.custom.then(|| parse(&self.address)).flatten()
+    }
+
+    /// The number of the icon a new tab's row has ([`StartIcon::number`]): the default page has no site of its own.
+    pub fn icon_number(&self) -> i32 {
+        match self.icon {
+            StartIcon::Site if self.url().is_none() => StartIcon::Home.number(),
+            icon => icon.number(),
+        }
     }
 
     /// The error to show under the field ("" for none; an empty field is no error).
@@ -186,9 +194,21 @@ mod tests {
             };
             assert_eq!(StartPage::from_json(&p.to_json()), p);
         }
-        assert_eq!(StartIcon::from_index(-1), StartIcon::Home);
-        assert_eq!(StartIcon::from_index(9), StartIcon::Home);
+        assert_eq!(StartIcon::from_index(-1), StartIcon::Site);
+        assert_eq!(StartIcon::from_index(9), StartIcon::Site);
         let old = StartPage::from_json(&json!({"custom": true, "address": "a.b", "icon": 7}));
-        assert_eq!(old.icon, StartIcon::Home);
+        assert_eq!(old.icon, StartIcon::Site);
+    }
+
+    #[test]
+    fn the_sites_own_icon_is_the_default_and_the_house_where_there_is_no_site() {
+        let mut p = StartPage::default();
+        assert_eq!(p.icon_number(), StartIcon::Home.number());
+        p.custom = true;
+        assert_eq!(p.icon_number(), StartIcon::Home.number(), "no address yet");
+        p.address = "example.com".into();
+        assert_eq!(p.icon_number(), 0);
+        p.icon = StartIcon::Star;
+        assert_eq!(p.icon_number(), StartIcon::Star.number());
     }
 }

@@ -763,7 +763,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> start-address;
     in property <string> start-error;
     callback start-mode-picked(int);
-    // The icon of a new tab: 0 home, 1 globe, 2 star, 3 the site's own (a custom address only).
+    // The icon of a new tab: 0 the site's own (a custom address only), 1 home, 2 globe, 3 star.
     in property <int> start-icon;
     callback start-icon-picked(int);
     out property <length> start-icon-x: start-icons.absolute-position.x;
@@ -1169,10 +1169,10 @@ export component SettingsPage inherits Rectangle {
                             title: "New tab icon";
                             line: "In the tab list, until you go somewhere in the tab.";
                             start-icons := Segmented {
-                                labels: root.start-custom ? ["Home", "Globe", "Star", "Site's own"] : ["Home", "Globe", "Star"];
-                                // The default page has no icon of its own: the globe stands in.
-                                chosen: !root.start-custom && root.start-icon == 3 ? 1 : root.start-icon;
-                                picked(i) => { root.start-icon-picked(i); }
+                                labels: root.start-custom ? ["Site's own", "Home", "Globe", "Star"] : ["Home", "Globe", "Star"];
+                                // The default page has no icon of its own: the house stands in.
+                                chosen: root.start-custom ? root.start-icon : max(0, root.start-icon - 1);
+                                picked(i) => { root.start-icon-picked(root.start-custom ? i : i + 1); }
                             }
                         }
                     }
