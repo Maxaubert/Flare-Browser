@@ -159,7 +159,7 @@ pub fn escape(ctx: &Ctx) -> Result<(), String> {
 }
 
 /// `page-full-keys` (hidden desktop only): who has the keys once a full screen ended. The page after Escape; the find
-/// bar and the new tab's address field after their keys, which the page must not take back.
+/// bar, the terminal in its own window and the new tab's address field, which the page must not take them back from.
 pub fn keys(ctx: &Ctx) -> Result<(), String> {
     let url = format!("{}/full", ctx.base);
     let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
@@ -184,6 +184,30 @@ pub fn keys(ctx: &Ctx) -> Result<(), String> {
         s["full"]["on"] == false && s["find"]["focused"] == true && window(s)
     })?;
     run.cmd(json!({"do": "find-close"}))?;
+
+    // The person is in the terminal's own window when the page leaves full screen by itself.
+    crate::term::open(&mut run)?;
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the terminal in its own window", WAIT, |s| {
+        s["term"]["window"]["styled"] == true
+    })?;
+    enter(&mut run)?;
+    run.cmd(json!({"do": "term-focus"}))?;
+    run.wait_for("the terminal's window with the keys", WAIT, |s| {
+        s["full"]["on"] == true && s["term"]["window"]["focused"] == true && window(s)
+    })?;
+    run.script(false, "void document.exitFullscreen()")?;
+    run.wait_for("the page out of full screen by itself", WAIT, |s| {
+        s["full"]["on"] == false
+    })?;
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(
+        s["term"]["window"]["focused"] == true && window(&s),
+        "the terminal's window kept the keys",
+        &s,
+    )?;
+    run.cmd(json!({"do": "term-hide"}))?;
 
     enter(&mut run)?;
     run.key("ctrl+t")?;
