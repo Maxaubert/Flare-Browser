@@ -398,7 +398,7 @@ fn start(
     // The new tab is a web page served from the exe's own files (look N1). Without its files on disk the Slint page
     // is used, as before.
     if args.web_ntp() {
-        match ntp_page::write_assets(profile) {
+        match ntp_page::ready_assets(profile) {
             Ok(folder) => shell.serve_ntp(&folder),
             Err(e) => log::warn!("the new tab page's files could not be written: {e}"),
         }
