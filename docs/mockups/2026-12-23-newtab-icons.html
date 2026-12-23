@@ -1,0 +1,45 @@
+<!doctype html><meta charset="utf-8"><title>New tab icons: pick</title>
+<style>
+ body{margin:0;padding:28px;background:#0c0c0c;color:#dedacf;font:15px "Segoe UI",sans-serif}
+ h1{font-size:22px;margin:0 0 6px} h2{font-size:17px;margin:30px 0 6px} p{margin:0 0 14px;color:#a9a69c;max-width:900px;line-height:1.5}
+ svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;display:block}
+ .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;max-width:1180px}
+ .c{background:#171717;border:1px solid #ffffff14;border-radius:12px;padding:14px}
+ .c b{display:block;font-size:16px} .c small{display:block;color:#a9a69c;margin:2px 0 12px;min-height:36px;font-size:13px}
+ .big{display:flex;gap:16px;align-items:center;margin-bottom:12px}
+ .row{display:flex;align-items:center;gap:10px;height:30px;border-radius:6px;padding:0 10px;font-size:13px;margin-top:6px}
+ .d{background:#2b2b2a;color:#dedacf}.l{background:#d5d9e3;color:#2a3040}.k{background:#dccfa8;color:#4a4030}
+ .rec{border-color:#fe8f34}.tag{color:#fe8f34;font-size:13px;font-weight:600}
+ .set{max-width:760px;background:#1e1e1d;border:1px solid #ffffff14;border-radius:12px;padding:16px 18px;margin-top:10px}
+ .set .t{font-weight:600}.set .s{color:#a9a69c;font-size:13px;margin:2px 0 12px}
+ .tiles{display:flex;gap:8px;flex-wrap:wrap}.tile{width:92px;padding:12px 4px 9px;border-radius:10px;background:#2a2a29;text-align:center;font-size:12.5px;border:1.5px solid transparent;cursor:pointer}
+ .tile svg,.tile .fav{margin:0 auto 8px}.tile.on{border-color:#dedacf;background:#343432}
+ .fav{width:20px;height:20px;border-radius:5px;background:#2a6df4;color:#fff;font:700 13px/20px "Segoe UI";text-align:center}
+</style>
+<h1>New tab icons: pick the ones to keep</h1>
+<p>For issue 146. The plus icon in the address field goes, Globe and Star go, Home stays. "Site's own" is first and the default. Every icon is drawn as in the browser: one line, the text's colour. The rows show it at its real size (16 px) in the Dark, Light and Cream looks.</p>
+<h2>The icons</h2><div class="grid" id="g"></div>
+<h2>How the choice could look in Settings</h2>
+<p>Icons with a name under them, not words only. The four marked "my pick" are used here. Click one to try it.</p>
+<div class="set"><div class="t">A. With a custom address</div><div class="s">Site's own is first and the default.</div><div class="tiles" id="a"></div></div>
+<div class="set"><div class="t">B. With the default page</div><div class="s">The default page is the browser's own, so "Site's own" shows the stand-in. My pick for that is Spark.</div><div class="tiles" id="b"></div></div>
+<script>
+const I=[
+["Home","Stays as it is today.","M4 11.2L12 4.2l8 7M6.2 9.6v10h11.6v-10M10 19.6v-5.4h4v5.4",0],
+["Spark","Something new. Also my pick for the default page's stand-in.","M12 3.5c.7 5 3.3 7.8 8.5 8.5-5.2.7-7.8 3.5-8.5 8.5-.7-5-3.3-7.8-8.5-8.5 5.2-.7 7.8-3.5 8.5-8.5z",1],
+["Flame","The browser's own name.","M12 3.2c.6 3.4 5.8 5.3 5.8 10.6a5.8 5.8 0 0 1-11.6 0c0-2.3 1.1-3.8 2.4-5 .2 1.6.9 2.5 1.9 2.9-.3-3.2.2-6.2 1.5-8.5z",1],
+["Compass","Going somewhere new.","M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM15.6 8.4l-2 5.2-5.2 2 2-5.2z",1],
+["Rocket","A quick start.","M12 3c3 2.2 4.4 5.2 4.4 8.6L14.8 16H9.2l-1.6-4.4C7.6 8.200 9 5.2 12 3zM7.700 12.200L5 15v3.600l3.600-2.200M16.300 12.200L19 15v3.600l-3.600-2.200M12 8.300a1.500 1.500 0 1 0 0 3 1.500 1.500 0 0 0 0-3zM12 18.500V21",1],
+["Grid","The page's tiles.","M4.500 4.500h6v6h-6zM13.500 4.500h6v6h-6zM4.500 13.500h6v6h-6zM13.500 13.500h6v6h-6z",0],
+["Blank page","A tab with nothing in it yet.","M6.500 3.500h7l4.500 4.500v12.500h-11.500zM13.500 3.500V8H18",0],
+["Window","A plain browser window.","M4 5h16v14H4zM4 9.300h16M6.700 7.200h.01M9.200 7.200h.01",0],
+["Planet","Close to the globe, but its own shape.","M12 6.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM7 14.200c-2.600 1.700-4.200 3.200-3.800 4 .7 1.200 5.200-.4 10-3.300s8.200-6.200 7.500-7.400c-.4-.7-2.400-.3-5 .8",0],
+["Coffee","A calm start of the day.","M5 9.500h11.500v5.500a4.500 4.500 0 0 1-4.500 4.500H9.500A4.500 4.500 0 0 1 5 15zM16.500 11h1.300a2.300 2.300 0 0 1 0 4.600h-1.300M8.500 3.500v2.700M13 3.500v2.700",0],
+["Heart","A favourite page.","M12 19.500S4 14.800 4 9.300A4.200 4.200 0 0 1 12 7.400a4.200 4.200 0 0 1 8 1.900c0 5.500-8 10.200-8 10.200z",0],
+["Bolt","Fast.","M13 3L5.500 13.500H11L10 21l8-11h-5.700z",0]];
+const s=(p,n)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24"><path d="${p}"/></svg>`;
+g.innerHTML=I.map(([n,w,p,r])=>`<div class="c ${r?'rec':''}"><b>${n} ${r?'<span class="tag">my pick</span>':''}</b><small>${w}</small><div class="big">${s(p,56)}${s(p,28)}${s(p,16)}</div>${['d','l','k'].map(k=>`<div class="row ${k}">${s(p,16)}New tab</div>`).join('')}</div>`).join('');
+const fav='<div class="fav">E</div>',use=I.filter((x,i)=>i==0||x[3]);
+const fill=(el,own)=>{el.innerHTML=`<div class="tile on">${own}Site's own</div>`+use.map(x=>`<div class="tile">${s(x[2],20)}${x[0]}</div>`).join('');el.onclick=e=>{const t=e.target.closest('.tile');if(t){el.querySelectorAll('.tile').forEach(q=>q.classList.toggle('on',q==t))}}};
+fill(a,fav);fill(b,s(I[1][2],20));
+</script>
