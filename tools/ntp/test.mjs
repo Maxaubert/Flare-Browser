@@ -814,6 +814,7 @@ test('wallpaper: a video that is no longer the wallpaper stops and lets go of it
     p.setWall(next);
     assert.equal(vid.paused, true, next.kind);
     assert.equal(vid.hasAttribute('src'), false, next.kind);
+    assert.equal(vid.readyState, 0, next.kind + ': without load() the element keeps the file');
     p.setWall(VIDEO);
     assert.equal(vid.getAttribute('src'), VIDEO.media);
     vid.loaded();
