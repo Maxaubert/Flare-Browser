@@ -90,6 +90,35 @@ fn a_click_before_the_page_loaded_still_counts_no_visit_of_the_new_tabs_own_page
     assert!(visits(&mut s).is_empty());
 }
 
+/// A link clicked on the new tab's page while that page still loads: its load is cut off, and the link is a visit.
+#[test]
+fn a_link_clicked_before_the_new_tabs_own_page_loaded_is_a_visit() {
+    let (mut s, _fake, _seen, id) = open_new();
+    let next = "http://127.0.0.1:1/next";
+    let loading = |url: &str, nav| WebEvent::Loading {
+        tab: id.clone(),
+        url: url.into(),
+        nav,
+    };
+    s.on_event(loading(HOME, 1));
+    s.on_event(WebEvent::Url {
+        tab: id.clone(),
+        url: HOME.into(),
+    });
+    s.touch_front();
+    s.on_event(loading(next, 2));
+    s.on_event(WebEvent::Loaded {
+        tab: id.clone(),
+        url: HOME.into(),
+        ok: false,
+        status: "9".into(),
+        nav: 1,
+    });
+    assert!(visits(&mut s).is_empty());
+    land(&mut s, &id, next);
+    assert_eq!(visits(&mut s), [next]);
+}
+
 #[test]
 fn the_field_keeps_the_keys_when_the_page_comes_up_and_when_the_tab_comes_back() {
     let (mut s, _fake, seen) = custom();
@@ -271,6 +300,36 @@ fn the_chosen_icon_is_on_every_new_tab_and_the_sites_own_is_the_sites() {
     s.set_start_page(start);
     s.new_blank_tab();
     assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Globe.number()));
+}
+
+/// "Site's own" follows the page each new tab opened, not the choice made since.
+#[test]
+fn a_new_tab_open_already_keeps_its_icon_when_the_new_tab_page_changes() {
+    let (mut s, _fake, seen) = shell();
+    s.open(START_PAGE, rect(800));
+    drain(&mut s, &seen);
+    let icon = |s: &Shell, id: &str| {
+        s.view()
+            .rows
+            .iter()
+            .find(|r| r.id == id)
+            .unwrap()
+            .start_icon
+    };
+    assert_eq!(icon(&s, "t1"), StartIcon::Home.number());
+    s.set_start_page(StartPage {
+        custom: true,
+        address: HOME.into(),
+        ..StartPage::default()
+    });
+    assert_eq!(icon(&s, "t1"), StartIcon::Home.number());
+    s.on_key(&ctrl(vk::T), false);
+    let id = s.active().unwrap().to_string();
+    assert!(s.is_untouched(&id));
+    assert_eq!(icon(&s, &id), 0);
+    s.set_start_page(StartPage::default());
+    assert_eq!(icon(&s, &id), 0);
+    assert_eq!(icon(&s, "t1"), StartIcon::Home.number());
 }
 
 /// The browser's own new tab page, as it really is: with a title, and taken from the one made ahead.

@@ -188,6 +188,23 @@ mod tests {
     }
 
     #[test]
+    fn blank_tabs_alone_are_nothing_to_ask_about() {
+        assert!(!should_ask(true, &session(&["about:blank", "About:Blank"])));
+        // With a real page or one of the browser's own they come back too, and count.
+        let mixed = session(&["about:blank", "https://a.example/"]);
+        assert!(should_ask(true, &mixed));
+        assert_eq!(restorable_tabs(&mixed), 2);
+        assert!(should_ask(true, &session(&["about:blank", "fb:history"])));
+        // The real page may be in another window.
+        let mut windows = session(&["about:blank"]);
+        windows.others.push(fb_tabs::restore::SavedWindow {
+            tabs: session(&["https://a.example/"]).tabs,
+            ..Default::default()
+        });
+        assert!(should_ask(true, &windows));
+    }
+
+    #[test]
     fn start_fresh_keeps_the_old_session_and_never_deletes_it() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(fb_win::names::SESSION_FILE);

@@ -176,6 +176,34 @@ fn the_centered_bar_opens_on_the_recent_pages_and_goes_back_to_them_when_emptied
     assert_eq!(s.records().recent_rows, None);
 }
 
+/// A new tab at the person's own address that nothing was done with is as empty as a blank one.
+#[test]
+fn a_new_tab_nobody_used_is_no_tab_to_switch_to() {
+    let (s, _fake, seen) = shell();
+    let mut s = s.with_start_page(crate::start_page::StartPage {
+        custom: true,
+        address: "http://127.0.0.1:1/home".into(),
+        ..Default::default()
+    });
+    s.open("http://127.0.0.1:1/a", rect(800));
+    drain(&mut s, &seen);
+    s.on_key(&ctrl(vk::T), false);
+    let first = s.active().unwrap().to_string();
+    s.on_key(&ctrl(vk::T), false);
+    drain(&mut s, &seen);
+    assert!(s.is_untouched(&first) && s.active() != Some(first.as_str()));
+    s.address_typed("hom");
+    assert!(s.records().tab_hits.is_empty());
+    // Used: worth going back to.
+    s.touch(&first);
+    s.address_typed("home");
+    let hits = s.records().tab_hits;
+    assert_eq!(
+        hits.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        [first.as_str()]
+    );
+}
+
 #[test]
 fn the_centered_bar_offers_the_open_tabs_first_and_switches_to_one() {
     let (mut s, fake, seen) = three();
