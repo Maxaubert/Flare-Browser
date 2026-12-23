@@ -1156,7 +1156,7 @@ export component SettingsPage inherits Rectangle {
                                 line: root.start-error;
                                 line-error: root.start-error != "";
                                 start-field := Field {
-                                    glyph: Glyphs.plus-sidebar;
+                                    glyph: "";
                                     placeholder: "example.com";
                                     text <=> root.start-address;
                                     edited(t) => { root.start-address-edited(t); }

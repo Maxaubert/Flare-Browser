@@ -269,6 +269,8 @@ export component Field inherits Rectangle {
         input.focus();
         input.select-all();
     }
+    // An empty glyph: no icon, and the text starts where the icon would.
+    property <length> text-x: root.glyph == "" ? 11px : 34px;
     height: 34px;
     border-radius: 8px;
     // Pick 3.5A: a 1.5 px border that turns accent when the field holds the keys.
@@ -285,8 +287,8 @@ export component Field inherits Rectangle {
         stroke-units: 1.9;
     }
     FocusScope {
-        x: 34px;
-        width: parent.width - 44px;
+        x: root.text-x;
+        width: parent.width - root.text-x - 10px;
         height: parent.height;
         capture-key-pressed(event) => {
             if (event.text == Key.Return) {

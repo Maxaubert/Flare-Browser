@@ -3,7 +3,7 @@
 //! The colour comes from the site's icon: the strongest vivid hue among its pixels ([`dominant`]), else a quiet
 //! neutral (an icon of greys, black or white), else, for a site with no icon yet, the hue [`hashed`] takes from its
 //! host. The colour is kept per host ([`Cache`], in memory and in a small file in the profile, read back with every
-//! field checked). [`wash`] turns a colour into the row's three washes (resting, hovered, in front) for one theme: the
+//! field checked). [`wash`] turns a colour into the row's two washes (resting, in front) for one theme: the
 //! colour is first made clean (vivid, not muddy, neither too dark nor too pale), then each wash's strength is lowered
 //! until the row's text still reads at 4.5 to 1 on it. Pure and tested; the glue gives the washes to the window.
 
@@ -58,12 +58,12 @@ impl Intensity {
             .and_then(|i| Self::ALL.get(i).copied())
     }
 
-    /// The strengths (resting, hovered, in front) before the contrast check, for a dark ground.
-    fn alphas(self) -> (f32, f32, f32) {
+    /// The strengths (resting, in front) before the contrast check, for a dark ground.
+    fn alphas(self) -> (f32, f32) {
         match self {
-            Intensity::Subtle => (0.03, 0.09, 0.16),
-            Intensity::Normal => (0.05, 0.14, 0.25),
-            Intensity::Strong => (0.085, 0.20, 0.34),
+            Intensity::Subtle => (0.03, 0.16),
+            Intensity::Normal => (0.05, 0.25),
+            Intensity::Strong => (0.085, 0.34),
         }
     }
 }
@@ -249,8 +249,6 @@ pub fn remove_leftover(profile: &std::path::Path) {
 pub struct Ground {
     /// The sidebar's colour as the eye gets it (over the window's ground when it has an alpha).
     pub side: Rgb,
-    /// The hover chip's colour (white or black at a few per cent), which lies under a hovered row.
-    pub chip: [u8; 4],
     /// The front row's text, and the other rows'.
     pub text: Rgb,
     pub soft: Rgb,
@@ -267,7 +265,6 @@ impl Ground {
         let ground = (p.ground_solid[0], p.ground_solid[1], p.ground_solid[2]);
         Self {
             side: over(p.side, ground),
-            chip: p.wash_12,
             text: (p.text[0], p.text[1], p.text[2]),
             soft: (p.text_soft[0], p.text_soft[1], p.text_soft[2]),
             dark,
@@ -275,11 +272,10 @@ impl Ground {
     }
 }
 
-/// A row's three washes as RGBA, for one theme: resting, hovered, in front.
+/// A row's two washes as RGBA, for one theme: resting and in front. (A hovered row shows the plain grey chip.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Wash {
     pub rest: [u8; 4],
-    pub hover: [u8; 4],
     pub front: [u8; 4],
 }
 
@@ -355,14 +351,14 @@ pub fn clean(c: Rgb, dark: bool) -> Rgb {
     hsl_to_rgb(h, s.clamp(0.55, 0.92), l.clamp(lo, hi))
 }
 
-/// The three washes of `base` on `ground` at `k`'s strength. Each strength is lowered, in steps, until the row's text
+/// The two washes of `base` on `ground` at `k`'s strength. Each strength is lowered, in steps, until the row's text
 /// reads at 4.5 to 1 on the colour it lies on (never below what the bare sidebar gives, when that is lower).
 pub fn wash(base: Base, g: &Ground, k: Intensity) -> Wash {
     let colour = match base {
         Base::Colour(c) => clean(c, g.dark),
         Base::Neutral => g.text,
     };
-    let (ar, ah, af) = k.alphas();
+    let (ar, af) = k.alphas();
     // A light ground needs a little more of a colour to show.
     let boost = if g.dark { 1.0 } else { 1.15 };
     // Neutral rows (an icon with no hue) rest quieter than coloured ones.
@@ -371,8 +367,6 @@ pub fn wash(base: Base, g: &Ground, k: Intensity) -> Wash {
     } else {
         1.0
     };
-    let chip_a = f32::from(g.chip[3]) / 255.0;
-    let chip = (g.chip[0], g.chip[1], g.chip[2]);
     let fit = |a: f32, ink: Rgb, floor_ground: Rgb| -> f32 {
         let floor = contrast(ink, floor_ground).min(4.5);
         // Checked at the alpha the window gets (a whole number of 255ths).
@@ -386,11 +380,9 @@ pub fn wash(base: Base, g: &Ground, k: Intensity) -> Wash {
         }
         a.max(0.0)
     };
-    let under_hover = over(chip, chip_a, g.side);
-    let hover = fit(ah, g.soft, under_hover);
     let front = fit(af, g.text, g.side);
     // The resting wash is never the strongest (a lower strength only reads better).
-    let rest = fit(ar * calm / boost, g.soft, g.side).min(hover).min(front);
+    let rest = fit(ar * calm / boost, g.soft, g.side).min(front);
     let px = |a: f32| {
         [
             colour.0,
@@ -401,7 +393,6 @@ pub fn wash(base: Base, g: &Ground, k: Intensity) -> Wash {
     };
     Wash {
         rest: px(rest),
-        hover: px(hover),
         front: px(front),
     }
 }
@@ -552,8 +543,8 @@ mod tests {
     }
 
     /// Many colours (the colour wheel at several saturations and lights, the greys, the extremes) in the five themes at
-    /// every strength: the text reads at 4.5 to 1 (or as well as the bare sidebar does) on every wash, and the hovered
-    /// and front washes show more than the resting one.
+    /// every strength: the text reads at 4.5 to 1 (or as well as the bare sidebar does) on every wash, and the front
+    /// wash shows more than the resting one.
     #[test]
     fn text_reads_on_every_wash_in_every_theme() {
         let mut colours: Vec<Base> = vec![Base::Neutral];
@@ -573,19 +564,15 @@ mod tests {
         ]);
         for (name, pal, dark) in palettes() {
             let g = Ground::of(&pal, dark);
-            let chip_a = f32::from(g.chip[3]) / 255.0;
             for k in Intensity::ALL {
                 let mut shown = 0;
                 for base in &colours {
                     let w = wash(*base, &g, k);
                     let px = |c: [u8; 4]| ((c[0], c[1], c[2]), f32::from(c[3]) / 255.0);
                     let (cr, ar) = px(w.rest);
-                    let (ch, ah) = px(w.hover);
                     let (cf, af) = px(w.front);
-                    let under_hover = over((g.chip[0], g.chip[1], g.chip[2]), chip_a, g.side);
                     let checks = [
                         ("rest", g.soft, over(cr, ar, g.side), g.side),
-                        ("hover", g.soft, over(ch, ah, under_hover), under_hover),
                         ("front", g.text, over(cf, af, g.side), g.side),
                     ];
                     for (which, ink, on, bare) in checks {
@@ -596,7 +583,7 @@ mod tests {
                             contrast(ink, on)
                         );
                     }
-                    assert!(af >= ar - 0.001 && ah >= ar - 0.001, "{name} {base:?}");
+                    assert!(af >= ar - 0.001, "{name} {base:?}");
                     if af > 0.05 {
                         shown += 1;
                     }

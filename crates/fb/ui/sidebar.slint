@@ -30,11 +30,10 @@ export struct TabRow {
     tint: color,
     detail: string,
     // Coloured tabs (T1): the row's washes, the site's colour at three strengths for this theme and the contrast checked
-    // in Rust. `tint` is then the front row's wash (its alpha in it); `wash` rests under the text, `wash-hover` while
-    // the pointer is on the row. When `coloured` is false (the setting is off) the rows are plain.
+    // in Rust. `tint` is then the front row's wash (its alpha in it); `wash` rests under the text, and goes
+    // while the pointer is on the row: a hover is the same grey on every row (issue 145). When `coloured` is false (the setting is off) the rows are plain.
     coloured: bool,
     wash: color,
-    wash-hover: color,
     // Tab row motion (look G1, set from Rust per frame): 1 a row not there yet (opening; a pinned row still in
     // flight), 0 shown; and the pin's bump, 0 to 1 and back (a stepped size, no scale).
     // Split view: its place in a split's group of rows (0 none, 1 first, 2 between, 3 last), and whether that group
@@ -698,7 +697,7 @@ component SideRow inherits Rectangle {
         // A resting row of a coloured list carries its wash; the front row's is the marker (or this fill while carried).
         // Never animated: a click or a key switch shows its new state at once (Max, 2026-12-16).
         background: root.tab.active ? (root.carrying ? root.front-fill : transparent)
-            : root.tinted && root.tab.coloured ? root.tab.wash : transparent;
+            : root.tinted && root.tab.coloured && !(root.hov && !root.inert) ? root.tab.wash : transparent;
         clip: true;
         ta := TouchArea {
             enabled: !root.inert;
@@ -1016,10 +1015,8 @@ export component Sidebar inherits Rectangle {
                     y: root.hov-top + root.hov-off;
                     height: 30px;
                     border-radius: Theme.radius-row;
-                    // In a coloured list the chip carries the hovered row's own hover wash, so the colour glides with it (the
-                    // row itself keeps its resting wash: its fill used to jump ahead of the chip).
-                    background: root.hov-down ? Theme.wash-2e
-                        : root.tinted && root.hov-ok && root.rows[root.hov-i].coloured ? root.rows[root.hov-i].wash-hover : Theme.wash-12;
+                    // The same grey on every row, coloured or not (issue 145).
+                    background: root.hov-down ? Theme.wash-2e : Theme.wash-12;
                     // Under the front row too (it is not drawn there, see `visible`): leaving that row never fades it in.
                     opacity: root.hov-on && !root.carrying ? 1.0 : 0.0;
                     animate opacity { duration: Motion.d(90ms); easing: ease-out; }

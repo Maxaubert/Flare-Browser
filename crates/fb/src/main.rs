@@ -2911,7 +2911,7 @@ impl Ctl {
         let (tr, tg, tb) = page_look::mark_colour(key);
         self.keep_tint(r, &host);
         let coloured = self.tint_prefs.on;
-        let (front, wash, wash_hover) = if coloured {
+        let (front, wash) = if coloured {
             // A page with no site (an app page, the new tab, a blank) has no colour of its own to wash with.
             let base = if r.app_page.is_some() || r.start_icon != 0 || host.is_empty() {
                 tab_colour::Base::Neutral
@@ -2922,11 +2922,10 @@ impl Ctl {
             };
             let w = tab_colour::wash(base, &self.tint_ground, self.tint_prefs.intensity);
             let c = |p: [u8; 4]| slint::Color::from_argb_u8(p[3], p[0], p[1], p[2]);
-            (c(w.front), c(w.rest), c(w.hover))
+            (c(w.front), c(w.rest))
         } else {
             (
                 slint::Color::from_rgb_u8(tr, tg, tb),
-                slint::Color::default(),
                 slint::Color::default(),
             )
         };
@@ -2950,7 +2949,6 @@ impl Ctl {
             tint: front,
             coloured,
             wash,
-            wash_hover,
             detail: detail.into(),
             id: r.id.as_str().into(),
             title: r.title.as_str().into(),
