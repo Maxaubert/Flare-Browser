@@ -404,6 +404,24 @@ fn a_file_opened_behind_leaves_the_front_tab_as_it_is() {
 }
 
 #[test]
+fn a_file_opened_behind_keeps_the_order_of_the_links_around_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _fake, seen) = on_page(Some(dir.path().into()));
+    link_behind(&mut s, "t1");
+    s.on_event(WebEvent::NewTab {
+        tab: "t1".into(),
+        url: FILE.into(),
+        behind: true,
+    });
+    drain(&mut s, &seen);
+    assert_eq!(order(&s), ["t1", "t2", "t3"]);
+    turns_into_file(&mut s, "t3");
+    assert_eq!(order(&s), ["t1", "t2"]);
+    link_behind(&mut s, "t1");
+    assert_eq!(order(&s), ["t1", "t2", "t4"]);
+}
+
+#[test]
 fn a_links_tab_whose_file_was_refused_closes_with_its_view() {
     let (mut s, fake, seen) = on_page(None);
     link_to_file(&mut s, false);

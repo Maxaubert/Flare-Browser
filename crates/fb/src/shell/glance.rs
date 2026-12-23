@@ -305,7 +305,26 @@ impl Shell {
             self.glance_lingering
                 .insert(id, (self.win_id, tab.to_string()));
         }
+        self.pass_last_behind(tab);
         self.close_tab_here(tab)
+    }
+
+    /// The tab `tab` goes by itself. Was it the last one its page opened behind it, the one before it is that now, so
+    /// the next one still goes after the ones opened so before.
+    fn pass_last_behind(&mut self, tab: &str) {
+        let page = self.last_behind.iter().find(|(_, last)| *last == tab);
+        let Some(page) = page.map(|(page, _)| page.clone()) else {
+            return;
+        };
+        let left = (self.win.tabs.index_of(tab))
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| self.win.tabs.tabs().get(i))
+            .map(|t| t.id.clone())
+            .filter(|l| *l != page && self.page_opened.contains(l));
+        match left {
+            Some(left) => self.last_behind.insert(page, left),
+            None => self.last_behind.remove(&page),
+        };
     }
 
     /// The views ended popups and empty tabs left in the window `win` for their downloads go with it, as its tabs'
