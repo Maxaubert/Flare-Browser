@@ -499,7 +499,7 @@ impl Ctl {
                 left_button();
             }
             fill(w, &card);
-            w.set_reply(SharedString::default());
+            // A reply typed and not sent stays in its field.
             w.invoke_to_top();
         }
         w.set_mode(slint_mode(card.kind, self.win.card.mode));
@@ -1083,8 +1083,8 @@ impl Ctl {
         }
         let shown = self.win.quick.cards;
         match self.quick_send(&text) {
-            // A refused send put its own card in this one's place.
-            Sent::Refused => {}
+            // A refused send put its own card in this one's place: the bar opens with the text.
+            Sent::Refused => self.win.quick.draft = Some(text.clone()),
             Sent::Now { .. } | Sent::Held if self.win.quick.cards == shown => self.close_card(true),
             _ => {}
         }

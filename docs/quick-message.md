@@ -55,7 +55,7 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
     nobody chose to take them (a page's script focusing its own field): the bar's window takes them back; 3 take-backs
     in a row that do not give it the keys close the bar. The count starts from 0 again once the field kept the keys
     for 3 s since the last take-back (`TAKE_BACK_QUIET`): a page that takes them now and then over a long message does
-    not close the bar (the bar keeps no draft). When Windows already counts the bar's window as holding the
+    not close the bar. When Windows already counts the bar's window as holding the
     keys, no focus message comes, so Slint is told (`WindowActiveChanged`). A close gives the keys back to the main
     window and the page at once, not after the motion. The old 250 ms watch is gone.
   - The bar window's focus is read from its own window procedure (`WM_SETFOCUS`, `WM_KILLFOCUS`; `listen_focus`):
@@ -358,7 +358,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   it is open, `Shell::open_quick` returns `UiAct::CloseQuick` and the bar cancels as by Escape. It comes by the key
   from Windows (`WM_HOTKEY` on the main window, registered while the bar's window is in front too) and by Slint's
   key path in the bar's own window (the field forwards the app's chords, `QuickBar.key`, `window_chord` in
-  `main.rs`, so Ctrl+L, Ctrl+T and the rest also act from it). The bar keeps no draft: it opens empty each time.
+  `main.rs`, so Ctrl+L, Ctrl+T and the rest also act from it). The bar keeps a text that was not sent
+  (2026-12-23, it opened empty before): it opens with it, all selected, so typing starts a new one. A text refused
+  later (a session that did not start) and a refused reply from the card come back there too; a sent one is gone.
 - Esc or a click outside closes it. Empty Enter does nothing. Shift+Enter is a new line (the bar grows to 4 lines,
   then scrolls). The bar keeps no history in this PR.
 
