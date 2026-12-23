@@ -7,7 +7,8 @@
 //! Two files are downloads (PR 6): `/file.bin` is [`FILE_LEN`] known bytes ([`file_bytes`]) sent at once as an
 //! attachment named [`FILE_NAME`], and `/slow.bin` claims [`SLOW_LEN`] bytes but sends a first piece and then a
 //! little at a time, so a test can cancel it while it runs. It stops when the browser goes away, and after
-//! [`SLOW_LIMIT`] at most.
+//! [`SLOW_LIMIT`] at most. `/steady.bin` is sent as slowly, but whole: all its [`STEADY_LEN`] bytes, in some seconds.
+//! `/files` links to it.
 //!
 //! The ad blocker's fixtures (PR 7), written here, never a real list: `/lists/fixture.txt` ([`FIXTURE_LIST`],
 //! with an ETag, 304 to it), `/lists/resources.json` (one scriptlet, [`FIXTURE_RESOURCES`]), `/ad-page` (a page
@@ -33,6 +34,12 @@ pub const SLOW_LEN: usize = 64 * 1024 * 1024;
 pub const SLOW_LIMIT: Duration = Duration::from_secs(120);
 /// The name `/slow.bin` is sent with.
 pub const SLOW_NAME: &str = "fb-e2e slow.bin";
+
+/// The size of `/steady.bin`: 64 KB at once, then 1 KB every 100 ms, about 6 s in all. A download cut before its end
+/// is short of it.
+pub const STEADY_LEN: usize = (64 + 60) * 1024;
+/// The name `/steady.bin` is sent with.
+pub const STEADY_NAME: &str = "fb-e2e steady.bin";
 
 /// The bytes of `/file.bin`: a pattern that is not the same in any two places near each other.
 pub fn file_bytes() -> Vec<u8> {
@@ -226,6 +233,13 @@ const at = document.getElementById('at');\
 <script>document.getElementById('go').onclick = () => { window.fbAsk = 'asked';\
 const no = (e) => { window.fbAsk = 'refused: ' + e; };\
 try { document.getElementById('v').requestFullscreen().then(() => { window.fbAsk = 'in'; }, no); } catch (e) { no(e); } };</script>",
+    ),
+    // Links to a file (`downloads-new-tab`).
+    (
+        "/files",
+        "fb-e2e files",
+        "<style>a{display:inline-block;padding:14px;margin:4px}</style>\
+<a id=\"blank\" target=\"_blank\" href=\"/steady.bin\">a file in a new window</a><a id=\"plain\" href=\"/steady.bin\">a file</a>",
     ),
     ("/page-a", "fb-e2e page a", "<p>Page A.</p>"),
     ("/page-b", "fb-e2e page b", "<p>Page B.</p>"),
@@ -728,6 +742,10 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
     if bare == "/slow.bin" {
         let first = vec![b's'; 64 * 1024];
         return send_file(stream, SLOW_NAME, &first, SLOW_LEN, Some(SLOW_LIMIT));
+    }
+    if bare == "/steady.bin" {
+        let first = vec![b's'; 64 * 1024];
+        return send_file(stream, STEADY_NAME, &first, STEADY_LEN, Some(SLOW_LIMIT));
     }
     let (status, extra, body) = respond(path, &cookie);
     let mut out = stream;

@@ -7,6 +7,9 @@
 //!   and Show in folder launch nothing; after a restart the row is still there.
 //! - `downloads-cancel`: a slow download runs, its partial file in the profile's downloads folder, pauses, resumes
 //!   and is cancelled: its row says cancelled and the folder holds no file (the engine's partial file is gone).
+//! - `downloads-new-tab`: a link to a file that opens a new tab, in front (`target=_blank`) and behind (Ctrl): the
+//!   empty tab goes while the file still comes, the page of the link is in front, and the file arrives whole. Nothing
+//!   of it is left to open again, and a restart downloads nothing.
 //! - `find-count`: Ctrl+F puts the keys in the bar's field, a word typed there with three matches is found three
 //!   times in a page, F3 and Shift+F3 move the active match, Escape closes the bar, and the page stays live
 //!   (visible, scripts run) in a page area the bar's row made shorter.
@@ -16,8 +19,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::server::{FILE_LEN, FILE_NAME, SLOW_NAME, file_bytes};
-use crate::tabs::{WAIT, check, front_title, start, typed};
+use crate::glance::press;
+use crate::server::{FILE_LEN, FILE_NAME, SLOW_NAME, STEADY_LEN, STEADY_NAME, file_bytes};
+use crate::tabs::{WAIT, active, check, front_title, start, tabs, typed, views_follow_front};
 use crate::{Ctx, Run, check_park};
 
 /// The downloads part of the state.
@@ -389,6 +393,90 @@ pub fn cancel(ctx: &Ctx) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    run.quit()
+}
+
+/// `downloads-new-tab`.
+pub fn new_tab(ctx: &Ctx) -> Result<(), String> {
+    const FROM: &str = "fb-e2e files";
+    let mut run = start(ctx, "/files", FROM)?;
+    let dir = folder(&run);
+    run.wait_for("the downloads list read", WAIT, |s| {
+        downloads(s)["loaded"] == true
+    })?;
+    let rows = |s: &Value| downloads(s)["items"].as_array().map_or(0, Vec::len);
+    // How often the page of the links was shown or hidden.
+    let moves = |s: &Value| {
+        s["shown_log"]
+            .as_array()
+            .map_or(0, |l| l.iter().filter(|e| e[1] == "t1").count())
+    };
+    // (the link, the modifiers, the file's name)
+    let clicks = [
+        ("blank", 0, STEADY_NAME),
+        ("plain", 2, "fb-e2e steady (1).bin"),
+    ];
+    for (n, (id, modifiers, name)) in clicks.into_iter().enumerate() {
+        let before = moves(&run.cmd(json!({"do": "noop"}))?);
+        press(&mut run, id, "left", modifiers)?;
+        // The tab is gone while the server still sends: a view closed too early would cut the file.
+        let s = run.wait_for(
+            &format!("the empty tab of {id} gone while its file comes"),
+            WAIT,
+            |s| {
+                rows(s) == n + 1
+                    && item(s, 0)["state"] == "running"
+                    && tabs(s).len() == 1
+                    && active(s) == "t1"
+                    && front_title(s, FROM)
+                    && views_follow_front(s)
+            },
+        )?;
+        check(
+            modifiers == 0 || moves(&s) == before,
+            "the page in front hid or showed for a file opened behind it",
+            &s,
+        )?;
+        check(
+            s["closed"].as_array().is_some_and(Vec::is_empty),
+            &format!("the tab of {id} is among the closed ones"),
+            &s,
+        )?;
+        let s = run.wait_for(&format!("the file of {id} ended"), WAIT, |s| {
+            item(s, 0)["state"] != "running"
+        })?;
+        check(
+            item(&s, 0)["state"] == "done"
+                && item(&s, 0)["received"] == STEADY_LEN
+                && item(&s, 0)["total"] == STEADY_LEN,
+            &format!("the file of {id} did not come whole: {}", item(&s, 0)),
+            &s,
+        )?;
+        let bytes = saved_bytes(&dir.join(name), STEADY_LEN)?;
+        if bytes.iter().any(|b| *b != b's') {
+            return Err(format!("the bytes of {name} differ from the server's"));
+        }
+        check(
+            tabs(&s).len() == 1 && active(&s) == "t1" && views_follow_front(&s),
+            "the page of the link is in front after the download",
+            &s,
+        )?;
+    }
+    check_park(&run.cmd(json!({"do": "noop"}))?)?;
+    run.quit()?;
+    // The next start has the page alone and downloads nothing.
+    let profile = run.take_profile()?;
+    let mut run = Run::start_on(ctx, "", &[], profile)?;
+    run.wait_for("the page after the restart", Duration::from_secs(45), |s| {
+        front_title(s, FROM) && downloads(s)["loaded"] == true && rows(s) == 2
+    })?;
+    std::thread::sleep(Duration::from_secs(1));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(
+        tabs(&s).len() == 1 && rows(&s) == 2,
+        "the restart opened the file again",
+        &s,
+    )?;
     run.quit()
 }
 
