@@ -18,8 +18,6 @@
 //!
 //! [`Timeline::step`] is called each 16 ms tick with the clock, so the tests run without a window.
 
-use std::borrow::Cow;
-
 use fb_win::layered::{self, Canvas};
 use serde_json::Value;
 use windows_sys::Win32::Foundation::{HWND, POINT};
@@ -312,20 +310,60 @@ pub fn alpha8(alpha: f64) -> u8 {
     (alpha.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// The most threads one picture is stretched by.
+const BANDS_MAX: usize = 6;
+/// A smaller part of a picture than this many pixels is not worth a thread.
+const BAND_MIN_PX: usize = 200_000;
+
+/// Runs `draw` on `out` cut in bands of whole rows (`row` bytes each), each on a thread of its own but the last; it
+/// gets the band's first row and its bytes. False when a thread could not start (the picture is then not whole).
+fn in_bands(out: &mut [u8], row: usize, draw: impl Fn(usize, &mut [u8]) + Sync) -> bool {
+    if row == 0 || out.is_empty() {
+        return false;
+    }
+    let rows = out.len() / row;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let bands = (out.len() / 4 / BAND_MIN_PX).clamp(1, threads.min(BANDS_MAX));
+    let each = rows.div_ceil(bands).max(1);
+    let draw = &draw;
+    std::thread::scope(|s| {
+        let mut ok = true;
+        let mut parts = out.chunks_mut(each * row).enumerate().peekable();
+        while let Some((i, part)) = parts.next() {
+            if parts.peek().is_none() {
+                draw(i * each, part);
+            } else {
+                ok &= std::thread::Builder::new()
+                    .name("fb-stretch".into())
+                    .spawn_scoped(s, move || draw(i * each, part))
+                    .is_ok();
+            }
+        }
+        ok
+    })
+}
+
+/// [`smooth_into`] a buffer of its own.
+#[cfg(test)]
+pub fn smooth(p: &StillPixels, w: i32, h: i32) -> Option<Vec<u8>> {
+    let n = usize::try_from(w).ok()? * usize::try_from(h).ok()? * 4;
+    let mut out = vec![0u8; n];
+    smooth_into(p, w, h, &mut out).then_some(out)
+}
+
 /// The picture stretched to `w` by `h` with a bilinear filter (a mid-size picture is smaller than a large page
-/// area: stretched by nearest pixel it moves and comes to rest in blocks). The same bytes when the size is the same.
-pub fn smooth(p: &StillPixels, w: i32, h: i32) -> Option<Cow<'_, [u8]>> {
-    if w <= 0 || h <= 0 || p.w <= 0 || p.h <= 0 {
-        return None;
+/// area: stretched by nearest pixel it moves and comes to rest in blocks), into `out` (`w * h * 4` bytes). The same
+/// bytes when the size is the same. False when a size or the bytes are wrong, or no thread could start.
+pub fn smooth_into(p: &StillPixels, w: i32, h: i32, out: &mut [u8]) -> bool {
+    let size = |v: i32| usize::try_from(v).unwrap_or(0);
+    let (sw, sh, dw, dh) = (size(p.w), size(p.h), size(w), size(h));
+    if sw * sh * dw * dh == 0 || p.bgra.len() != sw * sh * 4 || out.len() != dw * dh * 4 {
+        return false;
     }
-    let (sw, sh) = (usize::try_from(p.w).ok()?, usize::try_from(p.h).ok()?);
-    if p.bgra.len() != sw * sh * 4 {
-        return None;
+    if (dw, dh) == (sw, sh) {
+        out.copy_from_slice(&p.bgra);
+        return true;
     }
-    if (w, h) == (p.w, p.h) {
-        return Some(Cow::Borrowed(&p.bgra));
-    }
-    let (dw, dh) = (usize::try_from(w).ok()?, usize::try_from(h).ok()?);
     // For each destination place: the two source places and the weight of the second (of 256).
     let places = |d: usize, s: usize| -> Vec<(usize, usize, u32)> {
         (0..d)
@@ -337,7 +375,6 @@ pub fn smooth(p: &StillPixels, w: i32, h: i32) -> Option<Cow<'_, [u8]>> {
             .collect()
     };
     let (xs, ys) = (places(dw, sw), places(dh, sh));
-    let mut out = vec![0u8; dw * dh * 4];
     // A source row stretched sideways, kept while the rows below still need it: a stretched picture uses each one
     // for several of its rows, and this runs on the UI thread at every switch.
     let stretch = |y: usize, into: &mut [u32]| {
@@ -348,26 +385,35 @@ pub fn smooth(p: &StillPixels, w: i32, h: i32) -> Option<Cow<'_, [u8]>> {
             }
         }
     };
-    let (mut top, mut bottom) = (vec![0u32; dw * 4], vec![0u32; dw * 4]);
-    let (mut top_of, mut bottom_of) = (usize::MAX, usize::MAX);
-    for (row, &(y0, y1, fy)) in out.chunks_exact_mut(dw * 4).zip(&ys) {
-        if top_of != y0 && bottom_of == y0 {
-            std::mem::swap(&mut top, &mut bottom);
-            std::mem::swap(&mut top_of, &mut bottom_of);
+    in_bands(out, dw * 4, |first, band| {
+        let (mut top, mut bottom) = (vec![0u32; dw * 4], vec![0u32; dw * 4]);
+        let (mut top_of, mut bottom_of) = (usize::MAX, usize::MAX);
+        for (row, &(y0, y1, fy)) in band.chunks_exact_mut(dw * 4).zip(&ys[first..]) {
+            if top_of != y0 && bottom_of == y0 {
+                std::mem::swap(&mut top, &mut bottom);
+                std::mem::swap(&mut top_of, &mut bottom_of);
+            }
+            if top_of != y0 {
+                stretch(y0, &mut top);
+                top_of = y0;
+            }
+            if bottom_of != y1 {
+                stretch(y1, &mut bottom);
+                bottom_of = y1;
+            }
+            for ((v, &t), &b) in row.iter_mut().zip(&top).zip(&bottom) {
+                *v = ((t * (256 - fy) + b * fy + 0x8000) >> 16) as u8;
+            }
         }
-        if top_of != y0 {
-            stretch(y0, &mut top);
-            top_of = y0;
-        }
-        if bottom_of != y1 {
-            stretch(y1, &mut bottom);
-            bottom_of = y1;
-        }
-        for ((v, &t), &b) in row.iter_mut().zip(&top).zip(&bottom) {
-            *v = ((t * (256 - fy) + b * fy + 0x8000) >> 16) as u8;
-        }
+    })
+}
+
+/// `out` filled with one opaque colour (r, g, b).
+fn flat_into(ground: [u8; 3], out: &mut [u8]) {
+    let px = [ground[2], ground[1], ground[0], 255];
+    for p in out.as_chunks_mut::<4>().0 {
+        *p = px;
     }
-    Some(Cow::Owned(out))
 }
 
 const GROUND_CLASS: &[u16] = &[
@@ -414,31 +460,38 @@ const NEW_CLASS: &[u16] = &[
 struct Pane {
     hwnd: HWND,
     canvas: Canvas,
-    shown: bool,
+    /// What it shows now: the rows and how strong. None: it is hidden.
+    shown: Option<(Crop, u8)>,
 }
 
 impl Pane {
-    /// A hidden pop-up over the page area, holding `px`.
+    /// A hidden pop-up over the page area, holding `canvas`.
     fn new(
         class: &[u16],
         owner: isize,
         at: POINT,
         (w, h): (i32, i32),
-        px: &[u8],
+        canvas: Canvas,
     ) -> Result<Pane, &'static str> {
-        let canvas = Canvas::new(w, h, px).ok_or("no-picture")?;
         let hwnd = layered::create_overlay(class, owner, (at.x, at.y, w, h)).ok_or("no-window")?;
         Ok(Pane {
             hwnd,
             canvas,
-            shown: false,
+            shown: None,
         })
     }
 
-    /// Shows the rows of the picture that `layer` leaves inside the area, or hides the pop-up.
+    /// Shows the rows of the picture that `layer` leaves inside the area, or hides the pop-up. Nothing
+    /// when it is shown so already: each show of a picture copies all of it.
     fn put(&mut self, at: POINT, layer: Option<Layer>) -> Result<(), &'static str> {
         let c = layer.and_then(|l| Some((crop(self.canvas.h, l.dy)?, alpha8(l.alpha))));
         match c {
+            Some(now) if self.shown == Some(now) => {}
+            // The same rows at another strength: only that is told.
+            Some((c, alpha)) if alpha > 0 && self.shown.is_some_and(|(was, _)| was == c) => {
+                Canvas::fade(self.hwnd as isize, alpha)?;
+                self.shown = Some((c, alpha));
+            }
             Some((c, alpha)) if alpha > 0 => {
                 let at = POINT {
                     x: at.x,
@@ -446,17 +499,16 @@ impl Pane {
                 };
                 self.canvas
                     .show(self.hwnd as isize, at, c.src_y, c.rows, alpha)?;
-                if !self.shown {
+                if self.shown.is_none() {
                     // SAFETY: our own window, shown without activation.
                     unsafe { ShowWindow(self.hwnd, SW_SHOWNOACTIVATE) };
-                    self.shown = true;
                 }
+                self.shown = Some((c, alpha));
             }
             _ => {
-                if self.shown {
+                if self.shown.take().is_some() {
                     // SAFETY: our own window, hidden.
                     unsafe { ShowWindow(self.hwnd, SW_HIDE) };
-                    self.shown = false;
                 }
             }
         }
@@ -524,19 +576,31 @@ impl Running {
             dy: 0.0,
             alpha: 1.0,
         };
-        let old_px = smooth(old, w, h).ok_or("no-area")?;
-        let mut old = Pane::new(OLD_CLASS, owner, at, (w, h), &old_px)?;
+        // The three pictures are as large as the page area: they are drawn at the same time, straight into their
+        // bitmaps, since the window waits for them.
+        let blank = || Canvas::blank(w, h).ok_or("no-picture");
+        let (mut old_px, mut new_px, mut flat) = (blank()?, blank()?, blank()?);
+        let drawn = {
+            let (o, n, g) = (old_px.pixels(), new_px.pixels(), flat.pixels());
+            std::thread::scope(|s| {
+                let spawn = |name: &str| std::thread::Builder::new().name(name.into());
+                let g = spawn("fb-ground").spawn_scoped(s, move || flat_into(ground, g));
+                let n = spawn("fb-new").spawn_scoped(s, move || smooth_into(new, w, h, n));
+                let o = smooth_into(old, w, h, o);
+                let g = g.is_ok_and(|t| t.join().is_ok()); // sync-ok: a few ms of drawing, shared by threads
+                let n = n.is_ok_and(|t| t.join().unwrap_or(false)); // sync-ok: as above
+                o && n && g
+            })
+        };
+        if !drawn {
+            return Err("no-area");
+        }
+        let mut old = Pane::new(OLD_CLASS, owner, at, (w, h), old_px)?;
         old.put(at, Some(full))?;
-        drop(old_px);
-        let n = usize::try_from(i64::from(w) * i64::from(h)).map_err(|_| "no-area")?;
-        let flat = [ground[2], ground[1], ground[0], 255].repeat(n);
-        let mut back = Pane::new(GROUND_CLASS, owner, at, (w, h), &flat)?;
-        drop(flat);
+        let mut back = Pane::new(GROUND_CLASS, owner, at, (w, h), flat)?;
         back.put(at, Some(full))?;
         under(&back, &old);
-        let new_px = smooth(new, w, h).ok_or("no-area")?;
-        let new = Pane::new(NEW_CLASS, owner, at, (w, h), &new_px)?;
-        drop(new_px);
+        let new = Pane::new(NEW_CLASS, owner, at, (w, h), new_px)?;
         under(&old, &new);
         Ok(Running {
             ground: back,
@@ -813,6 +877,37 @@ mod tests {
     }
 
     #[test]
+    fn a_large_picture_stretched_in_bands_is_the_same_as_in_one() {
+        let (sw, sh) = (90_i32, 61_i32);
+        let p = StillPixels {
+            w: sw,
+            h: sh,
+            bgra: (0..sw * sh * 4).map(|i| (i * 89 % 251) as u8).collect(),
+        };
+        // Large enough for several bands, its height no multiple of them.
+        let (w, h) = (1501, 1003);
+        assert!((w * h) as usize / BAND_MIN_PX > 4);
+        let out = smooth(&p, w, h).expect("sized");
+        let row = w as usize * 4;
+        let mut rows = vec![0u8; out.len()];
+        assert!(in_bands(&mut rows, row, |first, band| {
+            for (i, r) in band.chunks_exact_mut(row).enumerate() {
+                r.copy_from_slice(&out[(first + i) * row..][..row]);
+            }
+        }));
+        assert_eq!(rows, out, "every row once, in its place");
+        // The mix of each row by hand, over the seams between bands too.
+        for y in 0..h {
+            let at = ((f64::from(y) + 0.5) * f64::from(sh) / f64::from(h) - 0.5)
+                .clamp(0.0, f64::from(sh - 1));
+            let (y0, fy) = (at as i32, ((at - f64::from(at as i32)) * 256.0) as u32);
+            let px = |y: i32| u32::from(p.bgra[(y.min(sh - 1) * sw * 4) as usize]) * 256;
+            let want = (px(y0) * (256 - fy) + px(y0 + 1) * fy + 0x8000) >> 16;
+            assert_eq!(u32::from(out[y as usize * row]), want, "row {y}");
+        }
+    }
+
+    #[test]
     fn a_stretched_picture_is_smooth_between_its_pixels() {
         let p = StillPixels {
             w: 2,
@@ -827,8 +922,55 @@ mod tests {
             "{blue:?}"
         );
         assert!(out.chunks(4).all(|c| c[3] == 255));
-        assert_eq!(smooth(&p, 2, 1).expect("same").as_ref(), &p.bgra[..]);
+        assert_eq!(smooth(&p, 2, 1).expect("same"), p.bgra);
         assert!(smooth(&p, 0, 1).is_none());
+    }
+
+    /// What a switch holds the window for before the pictures move, and one step of the move, at a 4K page area. Not
+    /// asserted (the PC decides it): `cargo test --release -p fb --bin FlareBrowser slide_cost -- --nocapture`.
+    #[test]
+    fn slide_cost_at_4k() {
+        const OWNER: &[u16] = &[b'F' as u16, b'b' as u16, b'Y' as u16, 0];
+        let owner =
+            layered::create_overlay(OWNER, 0, (-32000, -32000, 3840, 2160)).expect("an owner");
+        let (w, h) = (3336, 2076);
+        let (pw, ph) = (1280, 797);
+        let pic = |k: i32| StillPixels {
+            w: pw,
+            h: ph,
+            bgra: (0..pw * ph * 4).map(|i| (i * k % 251) as u8).collect(),
+        };
+        let (old, new) = (pic(89), pic(53));
+        let (mut start, mut steps) = (Vec::new(), Vec::new());
+        for _ in 0..if cfg!(debug_assertions) { 1 } else { 40 } {
+            let t = std::time::Instant::now();
+            let mut run = Running::start(
+                owner as isize,
+                (0, 0, w, h),
+                "t2",
+                1,
+                (&old, &new),
+                [1, 2, 3],
+            )
+            .expect("a slide");
+            start.push(t.elapsed().as_secs_f64() * 1000.0);
+            for i in 0..9 {
+                let t = std::time::Instant::now();
+                assert_eq!(run.step(f64::from(i) * 16.0, true), None);
+                steps.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        for (what, ms) in [("start", &mut start), ("one step", &mut steps)] {
+            ms.sort_by(f64::total_cmp);
+            println!(
+                "SLIDE {what}: median {:.1} ms, p95 {:.1} ms of {}",
+                ms[ms.len() / 2],
+                ms[ms.len() * 95 / 100],
+                ms.len()
+            );
+        }
+        // SAFETY: our own window, destroyed once.
+        unsafe { DestroyWindow(owner) };
     }
 
     /// The real pop-ups, far off the screen (they take no focus and no pointer): their order, and which show.
@@ -1108,7 +1250,7 @@ mod tests {
             h: img.height as i32,
             bgra: img.pixels,
         };
-        smooth(&p, w, h).expect("sized").into_owned()
+        smooth(&p, w, h).expect("sized")
     }
 
     /// Picture sheets of a switch between two different test pages (set `FB_LOOK_SHOT_DIR` to keep them).
@@ -1138,7 +1280,7 @@ mod tests {
         // No picture of the new page: its stand-in comes, going down, on light pages.
         let ground = [0xf6, 0xf3, 0xec];
         let sw = sweep_pixels(crate::page_look::accent_colour("a.example"), ground, -1);
-        let cover = smooth(&sw, size.0, size.1).expect("sized").into_owned();
+        let cover = smooth(&sw, size.0, size.1).expect("sized");
         let shots = run_frames(&page_a, (&page_b, &cover), size, ground, -1);
         assert_eq!(shots.last(), Some(&page_a));
         save_sheet("914c-stand-in-down", &shots, size);
