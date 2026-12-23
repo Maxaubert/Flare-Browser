@@ -5,8 +5,8 @@
 //!
 //! `newtab-time` environment: `FB_NT_RUNS` (9, about a minute), `FB_NT_WALL` (a wallpaper's id, such as `aurora`),
 //! `FB_NT_ADDRESS` (new tabs at the person's own address: a whole one, or a page of the test server such as
-//! `/slow-picture`; not `/green`, which the first tab shows), `FB_NT_REST` (`1`: then memory and CPU at rest too,
-//! about a minute more).
+//! `/slow-picture`; not `/green`, which the first tab shows; a slow one takes up to 4.5 s a new tab), `FB_NT_REST`
+//! (`1`: then memory and CPU at rest too, about a minute more).
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -213,6 +213,25 @@ fn spread(what: &str, sorted: &[u64]) {
     }
 }
 
+/// Our own page is recorded this long after Ctrl+T (ms).
+const OURS_MS: u64 = 1500;
+
+/// The longest a new tab at the person's address is recorded (ms): the app shows it after 4 s as it is (`HOLD_MS` in
+/// `hold.rs`).
+const OWN_MS: u64 = 4500;
+
+/// Waits until the new tab at the person's address, opened at `from` (wall clock, ms), took its place, by the app's
+/// log, and a moment more for its frames; [`OWN_MS`] at most.
+fn own_shown(run: &Run, from: u64) {
+    while frames::wall_ms().saturating_sub(from) < OWN_MS {
+        if frames::logged_at(&read_log(run), "new tab shown (", from).is_some() {
+            std::thread::sleep(Duration::from_millis(300));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 pub fn time(ctx: &Ctx) -> Result<(), String> {
     let runs: usize = std::env::var("FB_NT_RUNS")
         .ok()
@@ -231,7 +250,7 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
         own.as_deref()
             .map_or(Ok(()), |a| crate::tab_perf::own_address(p, a))
     })?;
-    let (mut times, mut unmarked) = (Vec::new(), 0);
+    let (mut times, mut unmarked, mut missed) = (Vec::new(), 0, 0);
     for i in 0..runs {
         std::thread::sleep(Duration::from_secs(3));
         let a = area(&mut run)?;
@@ -239,23 +258,35 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(200));
         let from = frames::wall_ms();
         run.key("ctrl+t")?;
-        std::thread::sleep(Duration::from_millis(1500));
+        if own.is_some() {
+            own_shown(&run, from);
+        } else {
+            std::thread::sleep(Duration::from_millis(OURS_MS));
+        }
         let frames = rec.finish()?;
         let painted = frames
             .iter()
-            .find(|f| f.ms >= from && f.page_share < 0.05 && f.detail >= FLAT)
-            .ok_or("the new tab page never showed")?;
-        // The app looks for the runner's commands every 50 ms: that wait is not the new tab's.
-        let handled = frames::logged_at(&read_log(&run), "new tab key", from);
-        unmarked += usize::from(handled.is_none());
-        times.push(painted.ms.saturating_sub(handled.unwrap_or(from)));
-        if i == 0 {
+            .find(|f| f.ms >= from && f.page_share < 0.05 && f.detail >= FLAT);
+        if let Some(painted) = painted {
+            // The app looks for the runner's commands every 50 ms: that wait is not the new tab's.
+            let handled = frames::logged_at(&read_log(&run), "new tab key", from);
+            unmarked += usize::from(handled.is_none());
+            times.push(painted.ms.saturating_sub(handled.unwrap_or(from)));
+        } else {
+            missed += 1;
+        }
+        if i == 0 && own.is_none() {
             let wall = run.script(false, "window.__ntp?window.__ntp.report().kind:null")?;
             println!("the wallpaper: {wall}");
         }
         run.key("ctrl+w")?;
     }
     println!("ms from Ctrl+T to the page on screen: {times:?}");
+    if missed > 0 {
+        println!(
+            "{missed} of {runs} new tabs showed nothing while they were recorded: not in the numbers"
+        );
+    }
     if unmarked > 0 {
         println!("{unmarked} of them from the runner's command: no \"new tab key\" in the log");
     }
@@ -281,6 +312,12 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
         if let Some(at) = line.find("new tab shown (") {
             println!("  {}", &line[at..]);
         }
+    }
+    // A web page may be slow now and then; our own page may not.
+    if missed > 0 && (own.is_none() || times.is_empty()) {
+        return Err(format!(
+            "the new tab page never showed in {missed} of {runs} new tabs"
+        ));
     }
     Ok(())
 }

@@ -64,6 +64,7 @@ action first, often a close before the page was ready), `timeout` (10 s), `gone`
 FB_LOG=info,diag=debug FB_PERF_CYCLES=40 cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe tab-perf
 ```
 
+`FB_PERF_CYCLES` is 8 by default (about a minute); 40 takes about three minutes and gives steadier numbers.
 `FB_PERF_PROFILE` copies the look, new tab settings and extensions of a profile (read only). `FB_PERF_OUT` keeps
 the log.
 
