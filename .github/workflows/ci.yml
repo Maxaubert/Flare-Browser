@@ -104,6 +104,7 @@ jobs:
           name: FlareBrowser-${{ github.sha }}
           path: |
             target/release/FlareBrowser.exe
+            target/release/fb-claude.exe
             target/release/conpty.dll
             target/release/OpenConsole.exe
             target/release/THIRD-PARTY-NOTICES.md

@@ -1373,7 +1373,7 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     if !prompt.contains("browsing assistant") || !prompt.contains("Ask the person first") {
         return Err(format!("system-prompt.md: {prompt:?}"));
     }
-    for shim in ["claude.cmd", "claude"] {
+    for shim in ["claude.exe", "claude"] {
         if !hdir.join("bin").join(shim).is_file() {
             return Err(format!("no shim {shim}"));
         }
@@ -1381,7 +1381,7 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     // The panel's own shell finds the shim first.
     clean_line(
         &mut run,
-        r"echo ('fb-shim-' + ((Get-Command claude).Source -like '*\helper\bin\claude.cmd'))",
+        r"echo ('fb-shim-' + ((Get-Command claude).Source -like '*\helper\bin\claude.exe'))",
         "fb-shim-True",
     )?;
     // The driver.
@@ -1507,8 +1507,8 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     }
     // The shim.
     let shim = got(&dir, "shim.out");
-    let want_cfg = format!("--mcp-config \"{}\"", hdir.join("mcp.json").display());
-    if !shim.starts_with("ARGS: ")
+    let want_cfg = hdir.join("mcp.json").display().to_string();
+    if !shim.starts_with("ARGS: --mcp-config ")
         || !shim.contains(&want_cfg)
         || !shim.contains("--append-system-prompt-file")
         || !shim.trim_end().ends_with("hello world")

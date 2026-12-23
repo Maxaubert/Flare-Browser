@@ -80,6 +80,7 @@ mod win_ui;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod chip_test;
+mod claude_args;
 mod click_guard;
 mod dock_style;
 mod e2e_ctl;

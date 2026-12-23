@@ -5,10 +5,16 @@ edition = "2024"
 license.workspace = true
 publish = false
 build = "build.rs"
+default-run = "FlareBrowser"
 
 [[bin]]
 name = "FlareBrowser"
 path = "src/main.rs"
+
+# `claude` in the terminal (see the file).
+[[bin]]
+name = "fb-claude"
+path = "src/bin/fb-claude.rs"
 
 [dependencies]
 fb-adblock = { path = "../fb-adblock" }
