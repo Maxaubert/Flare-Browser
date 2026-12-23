@@ -62,7 +62,6 @@ pub(crate) fn window(
         detail: Default::default(),
         coloured: false,
         wash: Default::default(),
-        wash_hover: Default::default(),
         unborn: 0.0,
         bump: 0.0,
     };
@@ -1032,6 +1031,8 @@ fn h3_settings_window(
     app.set_appearance(t.appearance.index());
     app.set_sun_custom("Custom (59.91, 10.75)".into());
     app.set_sun_place(12);
+    app.set_start_custom(true);
+    app.set_start_address("example.com".into());
     app.set_newtab_hidden(2);
     app.set_newtab_line("Your picture: holiday.jpg".into());
     fill_newtab_thumbs(&app);
@@ -1941,7 +1942,6 @@ fn m1_rows(active: usize, pinned: usize, offsets: &[f32]) -> slint::ModelRc<crat
             detail: Default::default(),
             coloured: false,
             wash: Default::default(),
-            wash_hover: Default::default(),
             unborn: 0.0,
             bump: 0.0,
         })
@@ -2192,7 +2192,6 @@ fn m1_glide_pictures() {
                     detail: Default::default(),
                     coloured: false,
                     wash: Default::default(),
-                    wash_hover: Default::default(),
                     unborn: 0.0,
                     bump: 0.0,
                 });
@@ -2241,7 +2240,6 @@ fn m1_glide_pictures() {
                         detail: Default::default(),
                         coloured: false,
                         wash: Default::default(),
-                        wash_hover: Default::default(),
                         unborn: if i == 3 { 1.0 - k as f32 / 2.0 } else { 0.0 },
                         bump: 0.0,
                     }
@@ -2370,7 +2368,6 @@ fn t1_rows(
                 detail: (*host).into(),
                 coloured: on,
                 wash: c(w.rest),
-                wash_hover: c(w.hover),
                 unborn: 0.0,
                 bump: 0.0,
             }
@@ -2461,6 +2458,53 @@ fn t1_coloured_tab_pictures() {
             );
         }
         m1_sheet(name, &tiles);
+    }
+}
+
+/// Issue 145: the pointer on a tab shows the same grey whatever the site's colour, in every theme.
+#[test]
+fn a_hovered_tab_is_the_same_grey_on_every_site() {
+    use crate::tab_colour::Intensity;
+    use fb_theme::look::Palette;
+    use slint::platform::WindowEvent;
+    for (name, pal, dark) in [
+        ("dark", Palette::dark(), true),
+        ("oled", Palette::oled(), true),
+        ("light", Palette::light(), false),
+        ("cream", Palette::cream(), false),
+        ("noctua", Palette::noctua(), true),
+    ] {
+        crate::look::apply_theme(&pal, dark, false);
+        let mut seen = Vec::new();
+        for on in [true, false] {
+            let app = window(1, 1280, 800, false, 0, true);
+            crate::look::join(&app, &app);
+            app.set_rows(t1_rows(&pal, dark, Intensity::Strong, on, 2));
+            settle();
+            for row in [3usize, 4, 6] {
+                let f = app.get_layout_facts();
+                app.window().dispatch_event(WindowEvent::PointerMoved {
+                    position: slint::LogicalPosition::new(
+                        100.0,
+                        f.tab_list_y + 32.0 * row as f32 + 15.0,
+                    ),
+                });
+                settle();
+                let _ = app.window().take_snapshot();
+                settle();
+                let (b, w, _) = t1_crop(&app);
+                let at = |r: usize| {
+                    let i = ((r * 32 + 5) * 2 * w + 200) * 4;
+                    [b[i], b[i + 1], b[i + 2]]
+                };
+                assert_ne!(at(row), at(row + 1), "{name}: the hover shows");
+                seen.push(at(row));
+            }
+        }
+        assert!(
+            seen.iter().all(|c| *c == seen[0]),
+            "{name}: hovered rows differ: {seen:?}"
+        );
     }
 }
 

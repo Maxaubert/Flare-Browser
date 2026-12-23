@@ -66,7 +66,6 @@ mod tests {
             detail: Default::default(),
             coloured: false,
             wash: Default::default(),
-            wash_hover: Default::default(),
             unborn: 0.0,
             bump: 0.0,
         };
