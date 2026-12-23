@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
+import { openPage } from './page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = path.join(here, '..', '..', 'crates', 'fb', 'ntp');
@@ -792,4 +793,108 @@ test('price watch: a shop that refused is asked again when its day is over', () 
   const src = shippedJs('pricewatch');
   assert.ok(!/SIX \+ 60000 && !\//.test(src), 'the due list goes by time, not by the words of an old error');
   assert.match(src, /!\(i\.wait > Date\.now\(\)\)/);
+});
+
+// Audit 2026-12-23: the page script itself, run whole on a small stand-in document (page.mjs).
+const VIDEO = { kind: 'video', media: 'media/wall-ab12.mp4' };
+const CUSTOM = { custom: true, manifest: { id: 'mine', name: 'Mine', version: '1.0.0', size: { min: { w: 2, h: 2 }, default: { w: 4, h: 3 }, max: { w: 12, h: 12 } }, options: [{ key: 'big', type: 'toggle', label: 'Big', default: false }, { key: 'city', type: 'text', label: 'City', default: 'Oslo' }], permissions: ['location'], hosts: [] }, approved: { hosts: [], perms: ['location'] } };
+const card = (id, opts, y = 0) => ({ id, kind: 'widget', wid: 'mine', x: 0, y, w: 4, h: 3, opts });
+const layoutOf = (...items) => ({ v: 1, set: true, items, place: null, preset: '' });
+async function page(state) {
+  const p = openPage(dir, { C, W, G, M, B }, state && { layout: layoutOf(), widgets: [CUSTOM], ...state });
+  await p.tick(1000);
+  return p;
+}
+
+test('wallpaper: a video that is no longer the wallpaper stops and lets go of its file', async () => {
+  for (const next of [{ kind: 'plain' }, { kind: 'aurora' }, { kind: 'picture', media: 'media/wall-cd34.jpg' }, { kind: 'video', media: '' }]) {
+    const p = await page({ prefs: { wall: VIDEO } }), vid = p.ids.wvid;
+    vid.loaded();
+    assert.equal(vid.paused, false);
+    p.setWall(next);
+    assert.equal(vid.paused, true, next.kind);
+    assert.equal(vid.hasAttribute('src'), false, next.kind);
+    p.setWall(VIDEO);
+    assert.equal(vid.getAttribute('src'), VIDEO.media);
+    vid.loaded();
+    assert.equal(vid.paused, false, 'chosen again, it plays');
+  }
+});
+
+test('wallpaper: no poster is kept from a video that was left at once, and the next time it is made', async () => {
+  const p = await page({ prefs: { wall: VIDEO } }), vid = p.ids.wvid;
+  vid.loaded();
+  p.setWall({ kind: 'plain', media: VIDEO.media });
+  await p.tick(1000);
+  assert.equal(p.S.wall.poster, '');
+  assert.deepEqual(p.posters, []);
+  p.setWall(VIDEO);
+  vid.loaded();
+  await p.tick(1000);
+  assert.deepEqual(p.posters, [4]);
+  assert.match(p.S.wall.poster, /^data:image\/jpeg/);
+});
+
+test('wallpaper: nothing is drawn before the saved settings are in, and without them the page still has one', async () => {
+  assert.deepEqual((await page({ prefs: { wall: { kind: 'plain' } } })).kinds, []);
+  const drawn = W.SHADER_IDS.find((k) => k !== 'aurora');
+  assert.deepEqual([...new Set((await page({ prefs: { wall: { kind: drawn } } })).kinds)], [drawn]);
+  const p = await page(null);
+  assert.deepEqual(p.kinds, [], 'the app has not answered yet');
+  await p.tick(60000);
+  assert.equal(p.engine.kind, 'aurora');
+  assert.ok(p.ids.wc.classList.contains('on') && p.root.classList.contains('live'));
+});
+
+test('options: a change made on another page reaches the running widget, and only a real change does', async () => {
+  const p = await page({ layout: layoutOf(card('a', {})) });
+  assert.equal(p.insts.length, 1);
+  assert.deepEqual(p.insts[0].options, { big: false, city: 'Oslo' });
+  p.push({ push: 'layout', layout: layoutOf(card('a', { big: true, city: 'Bergen' })) });
+  await p.tick(100);
+  assert.equal(p.insts.length, 1, 'not made again');
+  assert.deepEqual(p.insts[0].options, { big: true, city: 'Bergen' });
+  // The app may give the keys back in another order, and a card that only moved has the same options.
+  p.push({ push: 'layout', layout: layoutOf(card('a', { city: 'Bergen', big: true }, 6)) });
+  await p.tick(100);
+  assert.equal(p.insts[0].told.length, 1);
+});
+
+test('options: undo and redo give the widget the options the layout has', async () => {
+  const p = await page({ layout: layoutOf(card('a', {})) });
+  p.setEditing(true);
+  await p.api.addWidget('mine', {});
+  p.card('a').querySelector('.opt').click();
+  p.ids.pop.querySelector('.sw-switch').click();
+  assert.equal(p.insts[0].options.big, true);
+  assert.equal(p.insts[0].told.length, 1);
+  const same = () => assert.deepEqual(p.insts[0].options, M.mergeOptions(CUSTOM.manifest, G.find(p.S.layout.items, 'a').opts));
+  p.key('z');
+  assert.equal(p.insts[0].options.big, false);
+  same();
+  p.key('y');
+  assert.equal(p.insts[0].options.big, true);
+  same();
+});
+
+test('visible: a widget below the fold stays not visible when the tab is shown again', async () => {
+  const p = await page({ layout: layoutOf(card('a', {}), card('b', {}, 40)) });
+  const [a, b] = p.insts;
+  p.see('a', true); p.see('b', false);
+  assert.deepEqual([a.visible, b.visible], [true, false]);
+  p.hide(true);
+  assert.deepEqual([a.visible, b.visible], [false, false]);
+  p.hide(false);
+  assert.deepEqual([a.visible, b.visible], [true, false]);
+  p.see('b', true);
+  assert.equal(b.visible, true);
+});
+
+test('visible: a widget made again below the fold does not start as visible', async () => {
+  const p = await page({ layout: layoutOf(card('a', {}), card('b', {}, 40)) });
+  p.see('a', true); p.see('b', false);
+  await p.api.installRecord({ manifest: CUSTOM.manifest, html: '', js: '', approved: CUSTOM.approved });
+  await p.tick(100);
+  assert.deepEqual(p.insts.map((i) => i.dead), [true, true, false, false]);
+  assert.deepEqual(p.insts.slice(2).map((i) => i.visible), [true, false]);
 });
