@@ -126,6 +126,8 @@
     var blur = k.needsMedia ? w.blur : 0;
     img.style.filter = vid.style.filter = blur ? 'blur(' + blur + 'px)' : '';
     img.style.transform = vid.style.transform = blur ? 'scale(1.06)' : '';
+    /* A video that is no longer the wallpaper lets go of its file: behind another layer it would play on, unseen. */
+    if (!(w.kind === 'video' && w.media && mediaIsVideo(w.media)) && vid.hasAttribute('src')) { vid.pause(); vid.removeAttribute('src'); vid.load(); }
     if (k.shader) {
       engine.setColors(palette(), S.theme.dark);
       engine.setSpeed(w.speed);
@@ -165,6 +167,7 @@
     if (S.wall.poster || posterTried === S.wall.media) return;
     posterTried = S.wall.media;
     setTimeout(function () {
+      if (S.wall.kind !== 'video' || vid.readyState < 2) { posterTried = ''; return; } /* left already: the next time it is up */
       try {
         var cv = document.createElement('canvas'); cv.width = 480; cv.height = 270;
         cv.getContext('2d').drawImage(vid, 0, 0, 480, 270);
@@ -630,9 +633,17 @@
     return c;
   }
   var io = window.IntersectionObserver ? new IntersectionObserver(function (es) {
-    es.forEach(function (e) { var id = e.target.dataset.id; var c = cells[id]; if (c && c.inst) c.inst.setVisible(e.isIntersecting && !document.hidden); });
+    es.forEach(function (e) { var id = e.target.dataset.id; var c = cells[id]; if (!c) return; c.onScreen = e.isIntersecting; if (c.inst) c.inst.setVisible(inSight(c)); });
   }, { threshold: 0.01 }) : null;
-  document.addEventListener('visibilitychange', function () { eachInst(function (o) { o.inst.setVisible(!document.hidden); }); });
+  /* The observer tells only of changes: the last one is kept, for a tab shown again and a widget made again. */
+  function inSight(c) { return !document.hidden && c.onScreen !== false; }
+  document.addEventListener('visibilitychange', function () { eachInst(function (o) { o.inst.setVisible(inSight(o)); }); });
+  /* Options changed elsewhere (another new tab page, undo) reach the running widget. */
+  function syncOptions(it, c) {
+    var m = c.inst && c.wid === it.wid && manifestOf(it.wid); if (!m) return;
+    var o = M.mergeOptions(m, it.opts);
+    if (JSON.stringify(o) !== JSON.stringify(c.inst.options)) c.inst.setOptions(o);
+  }
 
   /* Brings the elements in line with the items: new ones appear, gone ones leave. */
   function renderGrid() {
@@ -647,7 +658,7 @@
         c.el.classList.add('nomove');
         var r0 = G.rect(it, geo); c.el.style.transform = 'translate(' + r0.x + 'px,' + r0.y + 'px)';
         requestAnimationFrame(function () { requestAnimationFrame(function () { c.el.classList.remove('nomove'); }); });
-      }
+      } else syncOptions(it, c);
       c.el.style.setProperty('--k', String(k));
     });
     Object.keys(cells).forEach(function (id) {
@@ -720,8 +731,8 @@
       c.inst.destroy(); if (io) io.unobserve(c.el); c.inst = null; c.el.classList.remove('live'); c.el.classList.add('loading');
       widgetRec(it.wid).then(function (rec) {
         if (!rec || cells[id] !== c) return;
-        var inst = new WG.Instance({ rec: rec, theme: S.theme, options: M.mergeOptions(rec.manifest, it.opts), deps: instDeps(it, c) });
-        c.inst = inst; c.el.insertBefore(inst.frame, c.el.firstChild);
+        var inst = new WG.Instance({ rec: rec, theme: S.theme, options: M.mergeOptions(rec.manifest, (itemOf(id) || it).opts), deps: instDeps(it, c) });
+        c.inst = inst; inst.setVisible(inSight(c)); c.el.insertBefore(inst.frame, c.el.firstChild);
         var r = c.r || G.rect(it, geo); inst.setSize(Math.round(r.w), Math.round(r.h));
         var origCall = inst.onCall.bind(inst);
         inst.onCall = function (d) { if (d && d.m === 'ready') { c.el.classList.remove('loading'); c.el.classList.add('live'); } origCall(d); };
@@ -957,7 +968,7 @@
         S.widgets[m.id] = { id: m.id, custom: true, manifest: m, approved: rec.approved };
         recs[m.id] = { id: m.id, custom: true, manifest: m, html: rec.html, js: rec.js, approved: rec.approved };
         // a widget already on the page runs the new code
-        Object.keys(cells).forEach(function (id) { var c = cells[id]; if (c.wid === m.id && c.inst) { var it = itemOf(id); c.inst.destroy(); c.inst = null; c.el.classList.remove('live'); c.el.classList.add('loading'); widgetRec(m.id).then(function (rec2) { if (!rec2 || cells[id] !== c) return; var inst = new WG.Instance({ rec: rec2, theme: S.theme, options: M.mergeOptions(rec2.manifest, it.opts), deps: instDeps(it, c) }); c.inst = inst; c.el.insertBefore(inst.frame, c.el.firstChild); var oc = inst.onCall.bind(inst); inst.onCall = function (d) { if (d && d.m === 'ready') { c.el.classList.remove('loading'); c.el.classList.add('live'); } oc(d); }; }); } });
+        Object.keys(cells).forEach(function (id) { var c = cells[id]; if (c.wid === m.id && c.inst) { var it = itemOf(id); c.inst.destroy(); c.inst = null; c.el.classList.remove('live'); c.el.classList.add('loading'); widgetRec(m.id).then(function (rec2) { if (!rec2 || cells[id] !== c) return; var inst = new WG.Instance({ rec: rec2, theme: S.theme, options: M.mergeOptions(rec2.manifest, (itemOf(id) || it).opts), deps: instDeps(it, c) }); c.inst = inst; inst.setVisible(inSight(c)); c.el.insertBefore(inst.frame, c.el.firstChild); var oc = inst.onCall.bind(inst); inst.onCall = function (d) { if (d && d.m === 'ready') { c.el.classList.remove('loading'); c.el.classList.add('live'); } oc(d); }; }); } });
       }
       return { ok: !!(r && r.ok), note: r && r.note };
     });
@@ -1261,7 +1272,8 @@
       else { applyAll({}).then(show, show); }
     }, 400 << Math.min(tries, 3));
   }
-  applyTheme(); applyWall(); renderClock(); renderTiles();
+  /* No wallpaper yet: the saved one is not known, and nothing of the page shows before it is (applyAll draws it). */
+  applyTheme(); syncReasons(); renderClock(); renderTiles();
   boot(0);
 
   /* ----------------------------------------------------------------- measuring -------------------------------- */
