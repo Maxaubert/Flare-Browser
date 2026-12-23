@@ -142,6 +142,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tab-perf", tab_perf::perf, Needs::ByName),
     ("tab-spam", tab_spam::spam, Needs::ByName),
     ("newtab-smooth", newtab_smooth::smooth, Needs::Nothing),
+    (
+        "newtab-close-fast",
+        newtab_smooth::close_fast,
+        Needs::Nothing,
+    ),
     ("newtab-preload", newtab_preload::preload, Needs::Nothing),
     ("newtab-time", newtab_preload::time, Needs::ByName),
     (

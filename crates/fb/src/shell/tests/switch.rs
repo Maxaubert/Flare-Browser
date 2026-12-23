@@ -90,7 +90,10 @@ fn tabs_opened_faster_than_they_load_keep_the_same_old_page_up() {
     assert!(fake.probe(&first).unwrap().visible);
     s.ntp_ready(&first);
     drain(&mut s, &seen);
+    // Ready and painted, it takes its place; the old one hides after it.
     s.tick(later());
+    drain(&mut s, &seen);
+    s.tick(later() + Duration::from_secs(1));
     assert!(!fake.probe(&front).unwrap().visible);
 }
 
@@ -117,6 +120,8 @@ fn a_page_that_never_says_ready_is_shown_anyway_and_a_close_of_the_old_one_shows
     s.ntp_ready(&next);
     drain(&mut s, &seen);
     s.tick(later());
+    drain(&mut s, &seen);
+    s.tick(later() + Duration::from_secs(1));
     assert!(fake.probe(&front).is_none());
     assert_eq!(fake.probe(&next).unwrap().bounds, area);
     assert!(fake.probe(&next).unwrap().visible);

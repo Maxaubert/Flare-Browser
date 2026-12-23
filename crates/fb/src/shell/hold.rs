@@ -56,6 +56,8 @@ pub(super) struct Hold {
     /// The number of the last [`PAINTED`] asked of it, and whether it was answered.
     asked: u64,
     painted: bool,
+    /// It was hidden until now, and takes its place only once it has painted ([`Shell::can_wait_unseen`]).
+    unpainted: bool,
     /// The question was for the page's first paint ([`FIRST_PAINT`]), and it could not be answered: the page went to
     /// another address meanwhile, or its view is not there yet. It is asked again at the next look.
     first: bool,
@@ -112,6 +114,18 @@ impl Shell {
                     && self.win.shown.iter().any(|v| v != id && self.has_view(v))))
     }
 
+    /// A new tab that was never seen is left again, for `id`, whose own view is hidden: it has nothing to show yet, so
+    /// what is on the screen stays until it has (issue 134).
+    pub(super) fn can_wait_unseen(&self, id: &str) -> bool {
+        self.has_view(id)
+            && self.app_page_of(id).is_none()
+            && !self.newtab_covers(id)
+            && !self.front_in_split()
+            && !self.overlay_open()
+            && !self.win.shown.contains(id)
+            && self.win.shown.iter().any(|v| self.has_view(v))
+    }
+
     /// The view of `id` is on the screen under the one that waits or comes in (that one is closed before it is done).
     /// It has its picture, and it is all there is to see: moved away to wait, it left the window empty.
     pub(super) fn under_hold(&self, id: &str) -> bool {
@@ -125,12 +139,13 @@ impl Shell {
     /// The views of closed tabs that stayed on the screen are closed.
     pub(super) fn close_lingering(&mut self) {
         for id in std::mem::take(&mut self.win.closing) {
+            log::debug!(target: diag::TARGET, "a closed tab's view goes tab={id}");
             self.web.close(&id);
         }
     }
 
     /// The view of `id` goes below the window, shown there so the page paints.
-    pub(super) fn start_hold(&mut self, id: &str) {
+    pub(super) fn start_hold(&mut self, id: &str, unpainted: bool) {
         let area = self.pane_of(id).unwrap_or(self.win.bounds);
         let parked = PhysRect {
             y: area.y + PARK_Y,
@@ -153,6 +168,7 @@ impl Shell {
             placed: None,
             asked: 0,
             painted: false,
+            unpainted,
             first: false,
             again: false,
             under,
@@ -198,6 +214,12 @@ impl Shell {
             if h.asked == id {
                 h.again = h.first && !ok;
                 h.painted = !h.again;
+                log::debug!(
+                    target: diag::TARGET,
+                    "new tab painted tab={} in_place={} ok={ok}",
+                    h.tab,
+                    h.placed.is_some()
+                );
             }
         }
         // A new tab at the person's address shows at once, not at the next look.
@@ -272,14 +294,14 @@ impl Shell {
             self.end_hold("gone");
         } else if !self.ntp_waiting(&h.tab)
             && !self.start_waiting(&h.tab, now)
-            && (self.win.closing.is_empty()
+            && ((self.win.closing.is_empty() && !h.unpainted)
                 || (h.painted
                     && now.saturating_duration_since(h.since) >= Duration::from_millis(PAINT_MS)))
         {
             let first = h.first && h.painted;
             self.place_held(if first { "first paint" } else { "ready" }, now);
         } else if now.saturating_duration_since(h.since)
-            >= Duration::from_millis(if self.win.closing.is_empty() {
+            >= Duration::from_millis(if self.win.closing.is_empty() && !h.unpainted {
                 HOLD_MS
             } else {
                 CLOSE_MS
