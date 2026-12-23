@@ -207,6 +207,7 @@ fn the_page_brought_to_the_front_by_a_key_or_a_pop_up_takes_the_keys() {
     let acts = s.on_event(WebEvent::NewTab {
         tab: "t1".into(),
         url: "http://127.0.0.1:1/popup".into(),
+        behind: false,
     });
     assert_eq!(acts, vec![UiAct::FocusPage]);
     let tab = s.active().unwrap().to_string();

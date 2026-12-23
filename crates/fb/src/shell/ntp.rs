@@ -419,6 +419,8 @@ impl Shell {
     /// once the window has drawn the page area without the new tab page) when the tab left the blank page.
     pub(super) fn newtab_sync(&mut self) -> bool {
         self.page_opened.retain(|id| self.pages.contains_key(id));
+        self.last_behind
+            .retain(|page, last| self.pages.contains_key(page) && self.pages.contains_key(last));
         let want = self
             .active()
             .filter(|a| self.newtab_covers(a))

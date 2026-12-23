@@ -26,6 +26,7 @@ fn a_pages_popup_opens_as_a_tab_beside_it() {
     s.on_event(WebEvent::NewTab {
         tab: "t1".into(),
         url: "http://127.0.0.1:1/popup".into(),
+        behind: false,
     });
     assert_eq!(order(&s), ["t1", "t4", "t2", "t3"]);
     assert_eq!(s.active(), Some("t4"));
@@ -35,6 +36,53 @@ fn a_pages_popup_opens_as_a_tab_beside_it() {
         "http://127.0.0.1:1/popup"
     );
     assert_eq!(s.page_of("t1").unwrap().opened, 1);
+}
+
+/// Sends the page of `tab`'s request for a tab behind it: the window is asked for nothing.
+fn link_behind(s: &mut Shell, tab: &str) {
+    let acts = s.on_event(WebEvent::NewTab {
+        tab: tab.into(),
+        url: "http://127.0.0.1:1/later".into(),
+        behind: true,
+    });
+    assert!(acts.is_empty(), "{acts:?}");
+}
+
+#[test]
+fn links_opened_behind_leave_the_page_and_stand_in_the_order_of_the_clicks() {
+    let (mut s, fake, seen) = three();
+    s.pick("t1");
+    drain(&mut s, &seen);
+    link_behind(&mut s, "t1");
+    link_behind(&mut s, "t1");
+    assert_eq!(order(&s), ["t1", "t4", "t5", "t2", "t3"]);
+    assert_eq!(s.active(), Some("t1"));
+    assert!(visible(&fake, "t1") && !visible(&fake, "t4") && !visible(&fake, "t5"));
+    assert_eq!(s.page_of("t1").unwrap().opened, 2);
+    // Their pages take no keys as their views come.
+    let ready = seen.lock().unwrap().drain(..).collect::<Vec<_>>();
+    assert!(!ready.is_empty());
+    let acts: Vec<UiAct> = ready.into_iter().flat_map(|e| s.on_event(e)).collect();
+    assert!(acts.is_empty(), "{acts:?}");
+    // Another page's go beside that one.
+    link_behind(&mut s, "t2");
+    assert_eq!(order(&s), ["t1", "t4", "t5", "t2", "t6", "t3"]);
+    // The last one closed: beside the page again.
+    s.close_tab("t5");
+    link_behind(&mut s, "t1");
+    assert_eq!(order(&s), ["t1", "t7", "t4", "t2", "t6", "t3"]);
+}
+
+#[test]
+fn links_opened_behind_a_pinned_page_lead_the_unpinned_tabs() {
+    let (mut s, _, _) = three();
+    s.toggle_pin("t1");
+    s.toggle_pin("t2");
+    s.pick("t1");
+    link_behind(&mut s, "t1");
+    link_behind(&mut s, "t1");
+    assert_eq!(order(&s), ["t1", "t2", "t4", "t5", "t3"]);
+    assert_eq!(s.active(), Some("t1"));
 }
 
 #[test]

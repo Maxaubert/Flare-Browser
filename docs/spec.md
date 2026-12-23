@@ -313,7 +313,9 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   opened by its key, or a closed or failed page. The link popup's page can do the same; Escape then ends the full screen
   first, the popup next. F11 for the whole browser is not built.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
-- Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block.
+- Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block. The tab opens beside its
+  page, in front. A link clicked with Ctrl or the middle button opens behind it, after the ones opened so before
+  (with Shift too: in front), as in Chrome.
 - Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.
 
 Windows (tab drag step 4):

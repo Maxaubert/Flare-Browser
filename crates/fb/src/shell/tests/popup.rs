@@ -553,6 +553,7 @@ fn a_link_of_the_toolbar_popup_opens_a_tab_that_takes_the_keys() {
         event: Box::new(WebEvent::NewTab {
             tab: "t1".into(),
             url: "http://127.0.0.1:1/x".into(),
+            behind: false,
         }),
     });
     assert_eq!(acts, vec![UiAct::FocusPage]);

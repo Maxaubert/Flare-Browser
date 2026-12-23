@@ -9,11 +9,17 @@
 //! Only a person's click (`isTrusted`) on a link counts: a redirect or a script's navigation raises no click, so
 //! a sign-in that sends the page elsewhere is left alone. A pinned tab's link that looks like a sign-in (its host, path
 //! or query) stays in the tab too.
+//!
+//! The same script sees a click with Ctrl or the middle button, whose tab opens behind the page: the engine's own
+//! request for a window does not say how the link was clicked.
 
 /// The window name of an explicit request (Alt+click).
 pub const NAME_ASKED: &str = "fb-glance";
 /// The window name of a pinned tab's plain click on a link to another site.
 pub const NAME_LINK: &str = "fb-glance-link";
+/// The start of the window name of a link whose tab opens behind; a number follows, so that two quick clicks never
+/// share a window.
+pub const NAME_BEHIND: &str = "fb-behind-";
 
 /// The helpers both scripts share.
 const HELPERS: &str = r#"
@@ -47,6 +53,32 @@ const ALT: &str = r#"
     hush.call(e);
     open(u.href, '__ASKED__');
   }, true);
+"#;
+
+/// A click on a link with Ctrl, or with the middle button (Shift asks for the front: the engine's own way), in any
+/// frame. Last in line, as [`PINNED`]. The window is asked for before the click is stopped: a frame that may open none
+/// (a sandbox without `allow-popups`) gets null, and the click stays the engine's. For a request the host handles
+/// without a window the engine gives a stand-in, not null.
+const BEHIND: &str = r#"
+  let asked = 0;
+  const behind = (e) => {
+    if (!e.isTrusted || e.defaultPrevented) return;
+    const a = linkOf(e);
+    if (!a || a.hasAttribute('download') || a.isContentEditable) return;
+    const u = urlOf(a);
+    if (u && open(u.href, '__BEHIND__' + (++asked))) stop.call(e);
+  };
+  const wanted = {
+    click: (e) => e.button === 0 && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey,
+    auxclick: (e) => e.button === 1 && !e.shiftKey,
+  };
+  for (const kind of ['click', 'auxclick']) {
+    window.addEventListener(kind, (e) => {
+      if (!e.isTrusted) return;
+      window.removeEventListener(kind, behind);
+      if (wanted[kind](e)) window.addEventListener(kind, behind);
+    }, true);
+  }
 "#;
 
 /// A pinned tab's plain click on a link to another site, in the top frame. Last in line: a page that handled the
@@ -87,11 +119,12 @@ fn wrap(body: &str) -> String {
     format!("(() => {{{HELPERS}{body}}})();")
         .replace("__ASKED__", NAME_ASKED)
         .replace("__LINK__", NAME_LINK)
+        .replace("__BEHIND__", NAME_BEHIND)
 }
 
 /// The script every tab's page gets.
-pub fn alt_script() -> String {
-    wrap(ALT)
+pub fn page_script() -> String {
+    wrap(&format!("{ALT}{BEHIND}"))
 }
 
 /// The script a pinned tab's page gets besides.
@@ -107,6 +140,14 @@ pub fn request(name: Option<&str>, uri: &str, user: bool) -> Option<bool> {
         _ => return None,
     };
     (user && is_web(uri)).then_some(asked)
+}
+
+/// Whether a request for a window is a link's whose tab opens behind the page.
+pub fn behind(name: Option<&str>, uri: &str, user: bool) -> bool {
+    let ours = name
+        .and_then(|n| n.strip_prefix(NAME_BEHIND))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    ours && user && is_web(uri)
 }
 
 /// An `http` or `https` address: the only ones a popup opens.
@@ -133,13 +174,39 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_opens_behind_only_for_our_name_after_a_click_to_a_web_address() {
+        let u = "https://example.com/a";
+        assert!(behind(Some("fb-behind-1"), u, true));
+        assert!(behind(Some("fb-behind-27"), "http://example.com/", true));
+        assert!(!behind(Some("fb-behind-1"), u, false));
+        for name in [
+            None,
+            Some(""),
+            Some("_blank"),
+            Some(NAME_BEHIND),
+            Some("fb-behind-x"),
+            Some(NAME_ASKED),
+            Some(NAME_LINK),
+        ] {
+            assert!(!behind(name, u, true), "{name:?}");
+        }
+        for bad in ["javascript:alert(1)", "file:///c:/x", "about:blank", ""] {
+            assert!(!behind(Some("fb-behind-1"), bad, true), "{bad}");
+        }
+        // It is no request for the link popup.
+        assert_eq!(request(Some("fb-behind-1"), u, true), None);
+    }
+
+    #[test]
     fn the_scripts_name_their_window_and_leave_nothing_on_window() {
-        for s in [alt_script(), pinned_script()] {
+        for s in [page_script(), pinned_script()] {
             assert!(s.starts_with("(() => {") && s.ends_with("})();"));
             assert!(!s.contains("__ASKED__") && !s.contains("__LINK__"));
+            assert!(!s.contains("__BEHIND__"));
             assert!(!s.contains("window.fb") && !s.contains("globalThis"));
         }
-        assert!(alt_script().contains("'fb-glance')"));
+        assert!(page_script().contains("'fb-glance')"));
+        assert!(page_script().contains("'fb-behind-' + "));
         assert!(pinned_script().contains("'fb-glance-link')"));
         assert!(
             pinned_script().contains("'fb-glance-off'") && PINNED_OFF.contains("'fb-glance-off'")

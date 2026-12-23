@@ -374,8 +374,11 @@ impl Shell {
                 }
             }
             // A link the popup opens in a new window becomes a tab beside its page.
-            WebEvent::NewTab { tab, url } => {
-                self.new_tab_by_page(&url, tab);
+            // It is in front, which closes a toolbar popup that had the keys: its page takes them once its view exists.
+            WebEvent::NewTab { tab, url, .. } => {
+                let id = self.new_tab_by_page(&url, tab);
+                self.win.focus_when_ready = Some(id);
+                return vec![UiAct::FocusPage];
             }
             // The host holds a download until it is answered: one from the popup is answered as the page's is.
             WebEvent::Download { id, file, url, .. } => self.begin_download(id, &file, &url),

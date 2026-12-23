@@ -1478,7 +1478,7 @@ impl WebHost {
             glance,
         );
         if slot.is_page() {
-            add_document_script(&webview, &crate::glance::alt_script(), |_| {});
+            add_document_script(&webview, &crate::glance::page_script(), |_| {});
             // A view made again (a wake, a reload after a crash) starts its pinned script anew.
             if let Some(id) = self.link_glance.borrow_mut().get_mut(&slot.owner) {
                 *id = None;
@@ -2381,6 +2381,7 @@ fn take_new_windows(
             let _ = unsafe { args.SetHandled(true) };
             return Ok(());
         }
+        let behind = crate::glance::behind(name.as_deref(), &uri, user);
         let mut plan = popup_plan(&uri, name.as_deref(), features, user, (0, 0));
         let blob = plan == PopupPlan::Refuse(PopupRefusal::Scheme) && own_blob(&uri, &from);
         // A blob the page made itself opens after the person's click; another site's stays refused.
@@ -2402,7 +2403,11 @@ fn take_new_windows(
         // SAFETY: `args` is live for the whole callback.
         let _ = unsafe { args.SetHandled(true) };
         match window_route(plan, blob, &uri) {
-            WindowRoute::NewTab => events.send(|tab| WebEvent::NewTab { tab, url: uri }),
+            WindowRoute::NewTab => events.send(|tab| WebEvent::NewTab {
+                tab,
+                url: uri,
+                behind,
+            }),
             WindowRoute::InPlace => {
                 let u = wide(&uri);
                 // SAFETY: `w` is live; `u` is NUL-terminated and outlives the call.
