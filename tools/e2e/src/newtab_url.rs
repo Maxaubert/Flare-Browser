@@ -110,12 +110,12 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
         ),
         &json!({"saved": saved, "state": s["settings"]["start"]}),
     )?;
-    // The new tab icon: the third choice is the star (13).
+    // The new tab icon: the fourth choice is the star (13).
     std::thread::sleep(Duration::from_millis(400));
     let s = run.cmd(json!({"do": "noop"}))?;
-    let s = click_at(&mut run, &s["settings"]["start"]["icon_box"], 0.625)?;
+    let s = click_at(&mut run, &s["settings"]["start"]["icon_box"], 0.875)?;
     check(
-        s["settings"]["start"]["icon"] == 2,
+        s["settings"]["start"]["icon"] == 3,
         "a click chooses the star",
         &s["settings"]["start"],
     )?;

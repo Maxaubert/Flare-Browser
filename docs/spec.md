@@ -258,8 +258,8 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   not reopen it. Restored tabs, links and duplicates are ordinary tabs.
 - A new tab's row (issue 129, 2026-12-22): it says "New tab" whatever the site's own title, in the list, the switcher and
   the window's title, until the person goes somewhere in it (a link, an address). A move the site makes by itself before
-  the first click keeps it. Its icon is chosen in settings, New tab, "New tab icon": Home (default), Globe, Star, or
-  the site's own (custom address only); it counts for the default page too. After a restart the tab is an ordinary one.
+  the first click keeps it. Its icon is chosen in settings, New tab, "New tab icon": the site's own (default; custom
+  address only, the default page has Home), Home, Globe or Star; it counts for the default page too. After a restart the tab is an ordinary one.
 - The address bar shows the URL, accepts a URL or a search, and shows suggestions from history and bookmarks.
   The centered bar (Ctrl+L) opens with a list: the recent pages, newest first (one row per page, not the page in
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for
