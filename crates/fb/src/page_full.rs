@@ -406,9 +406,9 @@ impl Ctl {
         app.set_page_full(on);
         if !self.e2e {
             app.window().set_fullscreen(on);
-            if self.real_focus {
-                self.shell.focus_page();
-            }
+        }
+        if self.real_focus {
+            self.shell.focus_page();
         }
     }
 

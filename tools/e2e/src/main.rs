@@ -235,6 +235,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("page-full", page_full::full, Needs::Nothing),
     ("page-video", page_video::video, Needs::Nothing),
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
+    ("page-full-keys", page_full::keys, Needs::HiddenDesktop),
     ("permission-icon", permission_icon::dark, Needs::Nothing),
     (
         "permission-icon-light",

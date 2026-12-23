@@ -157,3 +157,43 @@ pub fn escape(ctx: &Ctx) -> Result<(), String> {
     page_left(&mut run)?;
     run.quit()
 }
+
+/// `page-full-keys` (hidden desktop only): who has the keys once a full screen ended. The page after Escape; the find
+/// bar and the new tab's address field after their keys, which the page must not take back.
+pub fn keys(ctx: &Ctx) -> Result<(), String> {
+    let url = format!("{}/full", ctx.base);
+    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    run.wait_for("the page", WAIT, |s| {
+        front_title(s, TITLE) && s["loading"] != true
+    })?;
+    // The window's own class: the keys are not in the page's child window.
+    let window = |s: &Value| s["keys_class"] == "Window Class";
+
+    enter(&mut run)?;
+    run.cmd(json!({"do": "os-key", "key": "esc"}))?;
+    run.wait_for("the page with the keys after Escape", WAIT, |s| {
+        s["full"]["on"] == false && !window(s) && s["keys_class"] != ""
+    })?;
+
+    enter(&mut run)?;
+    run.key("ctrl+f")?;
+    // A page that takes the keys back has done so by then.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    run.cmd(json!({"do": "noop"}))?;
+    run.wait_for("the find bar with the keys", WAIT, |s| {
+        s["full"]["on"] == false && s["find"]["focused"] == true && window(s)
+    })?;
+    run.cmd(json!({"do": "find-close"}))?;
+
+    enter(&mut run)?;
+    run.key("ctrl+t")?;
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    run.cmd(json!({"do": "noop"}))?;
+    run.wait_for("the new tab's address field with the keys", WAIT, |s| {
+        s["full"]["on"] == false
+            && tabs(s).len() == 2
+            && s["ui"]["address_focused"] == true
+            && window(s)
+    })?;
+    run.quit()
+}
