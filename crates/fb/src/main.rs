@@ -2927,6 +2927,12 @@ impl Ctl {
         } else {
             None
         };
+        // A new tab at the person's address has the icon kept for its site until the page has said its own.
+        let icon = icon.or_else(|| {
+            (self.shell.takes_kept_icon(&r.id))
+                .then(|| self.site_mark(&r.url, &r.title, MARK_ROW).icon)
+                .flatten()
+        });
         // The page's own colour (9.1E) and the hover card's lines (9.8A): the title, the site, the ads blocked.
         let host = page_look::host_of(&r.url);
         let key = if host.is_empty() {

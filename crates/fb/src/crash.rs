@@ -66,9 +66,19 @@ pub fn restorable_tabs(saved: &Session) -> usize {
         .count()
 }
 
-/// The card's question has to be asked: the last run ended badly and there is something to bring back.
+/// The card's question has to be asked: the last run ended badly and there is something to bring back. Blank tabs
+/// alone are nothing: they come back without a question.
 pub fn should_ask(unclean: bool, saved: &Session) -> bool {
-    unclean && restorable_tabs(saved) > 0
+    unclean
+        && saved
+            .tabs
+            .iter()
+            .chain(saved.others.iter().flat_map(|w| &w.tabs))
+            .any(|t| {
+                crate::shell::AppPage::from_saved(&t.url).is_some()
+                    || crate::shell::restorable(&t.url)
+                        .is_some_and(|url| url != crate::shell::START_PAGE)
+            })
 }
 
 /// Start fresh: `session.json` is copied to `session.crashed.json` (a copy made beside it first and renamed over

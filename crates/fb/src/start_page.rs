@@ -95,10 +95,11 @@ impl StartPage {
         self.custom.then(|| parse(&self.address)).flatten()
     }
 
-    /// The number of the icon a new tab's row has ([`StartIcon::number`]): the default page has no site of its own.
-    pub fn icon_number(&self) -> i32 {
+    /// The number of the icon a new tab's row has ([`StartIcon::number`]). `at_address`: the tab was opened at the
+    /// person's address, whatever is set now; the default page has no site of its own.
+    pub fn icon_number(&self, at_address: bool) -> i32 {
         match self.icon {
-            StartIcon::Site if self.url().is_none() => StartIcon::Home.number(),
+            StartIcon::Site if !at_address => StartIcon::Home.number(),
             icon => icon.number(),
         }
     }
@@ -203,12 +204,10 @@ mod tests {
     #[test]
     fn the_sites_own_icon_is_the_default_and_the_house_where_there_is_no_site() {
         let mut p = StartPage::default();
-        assert_eq!(p.icon_number(), StartIcon::Home.number());
-        p.custom = true;
-        assert_eq!(p.icon_number(), StartIcon::Home.number(), "no address yet");
-        p.address = "example.com".into();
-        assert_eq!(p.icon_number(), 0);
+        assert_eq!(p.icon_number(false), StartIcon::Home.number());
+        assert_eq!(p.icon_number(true), 0);
         p.icon = StartIcon::Star;
-        assert_eq!(p.icon_number(), StartIcon::Star.number());
+        assert_eq!(p.icon_number(false), StartIcon::Star.number());
+        assert_eq!(p.icon_number(true), StartIcon::Star.number());
     }
 }

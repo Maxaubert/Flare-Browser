@@ -332,6 +332,28 @@ fn a_new_tab_open_already_keeps_its_icon_when_the_new_tab_page_changes() {
     assert_eq!(icon(&s, "t1"), StartIcon::Home.number());
 }
 
+/// The icon kept for the site stands in on a new tab at the address only.
+#[test]
+fn the_sites_kept_icon_is_for_new_tabs_at_the_address_until_they_go_somewhere() {
+    let (mut s, _fake, _seen, id) = open_new();
+    assert!(s.takes_kept_icon(&id) && !s.takes_kept_icon("t1"));
+    let mut start = s.start_page().clone();
+    start.icon = StartIcon::Star;
+    s.set_start_page(start.clone());
+    assert!(!s.takes_kept_icon(&id), "the browser's own icon is chosen");
+    start.icon = StartIcon::Site;
+    s.set_start_page(start);
+    land(&mut s, &id, HOME);
+    s.touch_front();
+    assert!(s.takes_kept_icon(&id));
+    land(&mut s, &id, "http://127.0.0.1:1/news");
+    assert!(!s.takes_kept_icon(&id));
+    // A blank tab has the house.
+    s.set_start_page(StartPage::default());
+    s.new_blank_tab();
+    assert!(!s.takes_kept_icon(s.active().unwrap()));
+}
+
 /// The browser's own new tab page, as it really is: with a title, and taken from the one made ahead.
 #[test]
 fn the_default_page_has_the_chosen_icon_until_the_tab_goes_somewhere() {

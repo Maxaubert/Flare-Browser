@@ -259,7 +259,8 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   address, every new blank tab (Ctrl+T, the sidebar row, menus, the last tab closed, a start with nothing to restore)
   loads it. Until the page is clicked, Escape is pressed or the tab is sent somewhere, the address field stays empty
   and keeps the keys (the page's autofocus does not take them), that load is no history visit and Ctrl+Shift+T does
-  not reopen it. Restored tabs, links and duplicates are ordinary tabs.
+  not reopen it; other tabs' suggestions do not offer it as an open tab. Restored tabs,
+  links and duplicates are ordinary tabs.
 - Text typed in the address field, in any tab, stays when another app takes the keys (Alt+Tab) or a new tab's page
   tries to: the next letter goes on after it. So does text that an Enter refused (an address that may not open).
   An Enter that is taken, Escape, a click on the page, the centered bar, another part of the window taking the keys
@@ -267,7 +268,9 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
 - A new tab's row (issue 129, 2026-12-22): it says "New tab" whatever the site's own title, in the list, the switcher and
   the window's title, until the person goes somewhere in it (a link, an address). A move the site makes by itself before
   the first click keeps it. Its icon is chosen in settings, New tab, "New tab icon": the site's own (default; custom
-  address only, the default page has Home), Home, Globe or Star; it counts for the default page too. After a restart the tab is an ordinary one.
+  address only, the default page has Home), Home, Globe or Star; it counts for the default page too. "The site's own"
+  goes by the page the tab opened, not by a later change of the setting, and the icon kept for the site shows until the
+  page says its own. After a restart the tab is an ordinary one.
 - The address bar shows the URL, accepts a URL or a search, and shows suggestions from history and bookmarks.
   The centered bar (Ctrl+L) opens with a list: the recent pages, newest first (one row per page, not the page in
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for

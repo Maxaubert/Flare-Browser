@@ -71,13 +71,17 @@ impl Shell {
         let blank = |p: &PageState| {
             p.url.eq_ignore_ascii_case(START_PAGE) && !self.page_opened.contains(id)
         };
-        let new = self.app_page_of(id).is_none()
-            && (self.pages.get(id)).is_some_and(|p| p.failed.is_none() && (p.new_tab || blank(p)));
-        if new {
-            self.start_page.icon_number()
-        } else {
-            0
-        }
+        (self.pages.get(id))
+            .filter(|p| self.app_page_of(id).is_none() && p.failed.is_none())
+            .filter(|&p| p.new_tab || blank(p))
+            .map_or(0, |p| self.start_page.icon_number(p.new_tab))
+    }
+
+    /// The row of the tab `id` has the site's own icon as a new tab at the person's address: until the page has said
+    /// its icon, the one kept for the site stands in.
+    pub fn takes_kept_icon(&self, id: &str) -> bool {
+        self.start_icon(id) == 0
+            && (self.pages.get(id)).is_some_and(|p| p.new_tab && p.failed.is_none())
     }
 
     /// The tab `id` is a new tab at the person's address that nothing was done with yet.

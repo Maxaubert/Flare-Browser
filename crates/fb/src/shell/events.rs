@@ -754,7 +754,8 @@ impl Shell {
                     };
                     // A `#fragment` step's `Loaded` is no new page (review of PR 19, 4).
                     // Nor is a new tab's own page a visit (it would fill the history and the top tiles).
-                    if p.untouched || (p.start_load && p.loaded == 1) {
+                    // A link followed in it before that page's load ended is one (`new_tab` is gone by then).
+                    if p.untouched || (p.start_load && p.new_tab && p.loaded == 1) {
                         p.visited.clone_from(&at);
                     } else if recordable(&at)
                         && without_fragment(&p.visited) != without_fragment(&at)
