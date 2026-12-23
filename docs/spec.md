@@ -319,7 +319,9 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block. The tab opens beside its
   page, in front. A link clicked with Ctrl or the middle button opens behind it, after the ones opened so before
-  (with Shift too: in front), as in Chrome.
+  (with Shift too: in front), as in Chrome. A tab opened so whose link turns out to be a file closes by itself, with no
+  entry among the closed tabs; its view waits hidden until the download ends. Any other tab whose first page is a file
+  becomes a blank one, so a restart does not download it again.
 - Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.
 
 Windows (tab drag step 4):

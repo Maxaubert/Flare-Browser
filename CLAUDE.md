@@ -190,6 +190,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   host, path or query) stays in the tab. e2e `glance`, `glance-light`, `glance-pinned` (the menu item is not driven).
   The same page script asks for the tab of a Ctrl+click or middle click, which opens behind (`NAME_BEHIND`,
   `Shell::new_tab_behind`): the engine's request does not say how a link was clicked. e2e `links-behind`.
+  A link that is a file: `Shell::empty_tab_downloads` closes its empty tab, the view stays in `glance_lingering` until
+  the download ends. e2e `downloads-new-tab`.
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan: `docs/arch-split-plan.md` (`main.rs` and `shell/` done; `url.rs`
