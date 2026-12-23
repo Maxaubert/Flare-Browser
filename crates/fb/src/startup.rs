@@ -361,9 +361,15 @@ fn start(
         },
     );
     let start = start_page::read(&profile.join(names::SETTINGS_FILE));
+    // An experiment, off unless asked for: a blank view made ahead for the person's own new tab address.
+    let warm_view = std::env::var("FB_WARM_VIEW").is_ok_and(|v| v == "1");
+    if warm_view {
+        log::info!("FB_WARM_VIEW: a blank view is made ahead for the own new tab address");
+    }
     let mut shell = Shell::new(Box::new(host), downloads_folder)
         .with_sleep(sleep)
-        .with_start_page(start);
+        .with_start_page(start)
+        .with_warm_view(warm_view);
     // The theme the profile chose, told to the engine before its first view.
     let theme_ui = theme_glue::ThemeUi::new(profile, args.e2e);
     let tint_ground = {

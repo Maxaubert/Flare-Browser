@@ -101,7 +101,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   (`spares_stale`): it drew the old text and could save it back.
   Repeats double the wait before the next one (3 s up to 5 min). e2e `newtab-preload`; `newtab-time` (by name)
   measures, also against an older exe (`FB_NT_ADDRESS`: at the person's own address; `FB_NT_REST=1`: memory and CPU
-  too).
+  too). Experiment, only with `FB_WARM_VIEW=1`: for the own address one blank view, sent nowhere, waits in the front
+  window (log word `made_ahead=yes-blank`).
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size

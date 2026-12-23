@@ -837,6 +837,8 @@ pub struct Shell {
     start_page: crate::start_page::StartPage,
     /// The tab being made is a new one at that address.
     opening_start: bool,
+    /// A blank view is made ahead for that address (`FB_WARM_VIEW`, an experiment, `spare.rs`).
+    warm_view: bool,
     /// A spare new tab page failed: none is made before this.
     spare_off: Option<Instant>,
     /// When a spare last went out of date, and how long the next one waits (`spare.rs`).
@@ -966,6 +968,7 @@ impl Shell {
             opening_by_page: false,
             start_page: Default::default(),
             opening_start: false,
+            warm_view: false,
             spare_off: None,
             spare_stale: None,
             web_ntp: false,

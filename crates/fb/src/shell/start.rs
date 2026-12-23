@@ -39,9 +39,18 @@ impl Shell {
     /// page. The answer is its id.
     pub(super) fn new_start_tab(&mut self, place: Place, front: bool) -> String {
         let custom = self.start_page.url();
-        // The new tab page made ahead becomes the tab (never for the person's own address, which is not preloaded).
-        let ahead = if custom.is_some() {
-            "made_ahead=own-address"
+        // The new tab page made ahead becomes the tab (never for the person's own address, which is not preloaded; at
+        // most a blank view waits for it, `FB_WARM_VIEW`).
+        let ahead = if let Some(url) = &custom {
+            if front && self.warm_view {
+                if let Some(id) = self.adopt_blank(&place, url) {
+                    diag::note(&id, "made_ahead=yes-blank");
+                    return id;
+                }
+                "made_ahead=no-blank"
+            } else {
+                "made_ahead=own-address"
+            }
         } else if !front {
             "made_ahead=behind"
         } else {

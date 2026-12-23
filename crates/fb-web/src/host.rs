@@ -1331,9 +1331,10 @@ impl WebHost {
         }
     }
 
-    /// Puts the view where it was asked to be and sends it to its address.
+    /// Puts the view where it was asked to be and sends it to its address (an empty one: nowhere).
     fn go_live(view: &mut View, live: Live, low_memory: bool, overlay: bool) {
         let url = wide(&view.url);
+        let blank = view.url.is_empty();
         // SAFETY: `live` holds live COM objects owned here.
         unsafe {
             let _ = live.controller.SetBounds(to_rect(view.bounds));
@@ -1347,6 +1348,9 @@ impl WebHost {
         let go = {
             let webview = live.webview.clone();
             move || {
+                if blank {
+                    return;
+                }
                 // SAFETY: a live view; `url` is NUL-terminated and outlives the call.
                 if let Err(e) = unsafe { webview.Navigate(PCWSTR(url.as_ptr())) } {
                     log::warn!(

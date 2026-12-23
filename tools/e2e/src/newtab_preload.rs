@@ -6,7 +6,8 @@
 //! `newtab-time` environment: `FB_NT_RUNS` (9, about a minute), `FB_NT_WALL` (a wallpaper's id, such as `aurora`),
 //! `FB_NT_ADDRESS` (new tabs at the person's own address: a whole one, or a page of the test server such as
 //! `/slow-picture`; not `/green`, which the first tab shows; a slow one takes up to 4.5 s a new tab), `FB_NT_REST`
-//! (`1`: then memory and CPU at rest too, about a minute more).
+//! (`1`: then memory and CPU at rest too, about a minute more). The app reads `FB_WARM_VIEW` (`1`: a blank view is
+//! made ahead for `FB_NT_ADDRESS`): run once with it and once without, and compare.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -251,6 +252,7 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
             .map_or(Ok(()), |a| crate::tab_perf::own_address(p, a))
     })?;
     let (mut times, mut unmarked, mut missed) = (Vec::new(), 0, 0);
+    let mut back = 0;
     for i in 0..runs {
         std::thread::sleep(Duration::from_secs(3));
         let a = area(&mut run)?;
@@ -279,6 +281,10 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
             let wall = run.script(false, "window.__ntp?window.__ntp.report().kind:null")?;
             println!("the wallpaper: {wall}");
         }
+        if own.is_some() {
+            let s = run.cmd(json!({"do": "noop"}))?;
+            back += usize::from(s["bar"]["can_back"] == true);
+        }
         run.key("ctrl+w")?;
     }
     println!("ms from Ctrl+T to the page on screen: {times:?}");
@@ -306,6 +312,18 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
         "of it the wait for the page, unseen",
         &numbers(&text, "new tab shown (", " after_ms="),
     );
+    if own.is_some() {
+        let ahead = |word: &str| {
+            text.lines()
+                .filter(|l| l.contains("action=new-tab") && l.contains(word))
+                .count()
+        };
+        println!(
+            "a blank view made ahead: used by {} new tabs, not there for {}; Back was on in {back} of {runs}",
+            ahead("made_ahead=yes-blank"),
+            ahead("made_ahead=no-blank")
+        );
+    }
     crate::tab_perf::report(&text);
     // How long each new page waited unseen before it took its place, and why it did (`hold.rs`).
     for line in text.lines().filter(|l| l.contains("new tab shown (")) {

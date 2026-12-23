@@ -43,7 +43,8 @@ action first, often a close before the page was ready), `timeout` (10 s), `gone`
 - `view_at`, `nav_at`, `loaded_at`: ms from the action until the view was there, the load began and the load ended.
 - `engine-*`: a call into the engine that took 2 ms or more (`engine-close`, `engine-visible`, ...).
 - `made_ahead`: whether a new tab was the page made ahead: `yes`, `none` (not there yet), `painting`, `unusable`,
-  `behind` (a tab in the background) or `own-address` (never made ahead).
+  `behind` (a tab in the background) or `own-address` (never made ahead). With `FB_WARM_VIEW=1` (an experiment) a new
+  tab at your own address says `yes-blank` (it took the blank view made ahead) or `no-blank` (none was ready).
 - `stills_open`: pictures of pages still under way when the action began.
 
 ## How to read a stall
