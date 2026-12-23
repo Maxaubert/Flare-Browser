@@ -2447,10 +2447,29 @@ fn remove_document_script(webview: &ICoreWebView2, id: &str) {
 
 /// Runs `js` in the document on show; nothing waits for it.
 fn run_in_page(webview: &ICoreWebView2, js: &str) {
-    let h = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
-    let js = wide(js);
-    // SAFETY: a live view and handler; `js` is NUL-terminated and outlives the call.
-    let _ = unsafe { webview.ExecuteScript(PCWSTR(js.as_ptr()), &h) };
+    let _ = evaluate(webview, js, |_| ());
+}
+
+/// Runs `js` in the page's main frame without a user gesture (`ExecuteScript` counts as a click of the person). The
+/// answer is the value as JSON, as `ExecuteScript` gives it.
+fn evaluate(
+    webview: &ICoreWebView2,
+    js: &str,
+    done: impl FnOnce(Result<String, String>) + 'static,
+) -> windows::core::Result<()> {
+    let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
+        done(match err {
+            Ok(()) => Ok(crate::scripts::evaluated(&json)),
+            Err(e) => Err(e.message()),
+        });
+        Ok(())
+    }));
+    let (m, p) = (
+        wide("Runtime.evaluate"),
+        wide(&crate::scripts::evaluate_params(js)),
+    );
+    // SAFETY: a live view and handler; both strings are NUL-terminated and outlive the call.
+    unsafe { webview.CallDevToolsProtocolMethod(PCWSTR(m.as_ptr()), PCWSTR(p.as_ptr()), &h) }
 }
 
 fn add_pinned_script(webview: &ICoreWebView2, tab: &str, wanted: &LinkGlance) {
@@ -3337,6 +3356,26 @@ impl WebBackend for WebHost {
         // SAFETY: a plain query on the view's own window, live with its controller; `b` is a valid out value.
         let kind = unsafe { GetWindowRgnBox(hwnd.0, &raw mut b) };
         (kind > 1).then_some([b.left, b.top, b.right, b.bottom])
+    }
+
+    fn run_quiet_script(&mut self, tab: &str, id: u64, js: &str) {
+        let Some(l) = self.awake(&Slot::page(tab)) else {
+            (self.sink)(WebEvent::Script {
+                id,
+                result: Err("no web view".to_string()),
+            });
+            return;
+        };
+        let sink = Arc::clone(&self.sink);
+        let r = evaluate(&l.webview, js, move |result| {
+            sink(WebEvent::Script { id, result });
+        });
+        if let Err(e) = r {
+            (self.sink)(WebEvent::Script {
+                id,
+                result: Err(e.message()),
+            });
+        }
     }
 
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str) {

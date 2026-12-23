@@ -9,7 +9,6 @@
 use fb_tabs::restore::Session;
 
 use crate::crash;
-use crate::shell::ShellView;
 use crate::{AppWindow, Ctl};
 
 /// The question being asked: the session the crash left, and how many tabs of it would come back.
@@ -60,8 +59,8 @@ impl Ctl {
     }
 
     /// Shows the card while it is owed and the blank page is in front; else the question is over.
-    pub(crate) fn show_crash(&mut self, app: &AppWindow, v: &ShellView) {
-        if self.crash.is_some() && !v.newtab {
+    pub(crate) fn show_crash(&mut self, app: &AppWindow) {
+        if self.crash.is_some() && !self.shell.front_is_blank() {
             // The person went somewhere else: that is Start fresh.
             self.crash_fresh();
         }

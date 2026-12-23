@@ -73,7 +73,7 @@ impl Shell {
         self.own_seq += 1;
         let id = self.own_seq;
         self.video_asks.insert(id, (tab.clone(), now));
-        self.web.run_script(&tab, id, VIDEO_ON_SHOW);
+        self.web.run_quiet_script(&tab, id, VIDEO_ON_SHOW);
     }
 
     /// The page's answer to [`VIDEO_ON_SHOW`]: with no video on show its picture is taken. False when `id` is not such

@@ -188,7 +188,7 @@ impl Shell {
         self.own_seq += 1;
         let script = self.own_seq;
         self.scroll_reads.insert(script, r);
-        self.web.run_script(id, script, SCROLL_READ);
+        self.web.run_quiet_script(id, script, SCROLL_READ);
         false
     }
 

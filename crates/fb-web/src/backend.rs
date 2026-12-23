@@ -949,6 +949,11 @@ pub trait WebBackend {
     fn run_script(&mut self, tab: &str, id: u64, js: &str) {
         self.run_view_script(&Slot::page(tab), id, js);
     }
+    /// [`WebBackend::run_script`] that is not a click: `run_script` gives the page a user gesture, so a page that
+    /// waits for one could open a window. What the app asks a page by itself goes through this.
+    fn run_quiet_script(&mut self, tab: &str, id: u64, js: &str) {
+        self.run_script(tab, id, js);
+    }
     /// Runs a script in the view of `slot`, as `run_script` does in a tab's page. A slot with no view
     /// answers at once with an error.
     fn run_view_script(&mut self, slot: &Slot, id: u64, js: &str);

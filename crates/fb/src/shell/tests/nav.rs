@@ -872,3 +872,38 @@ fn a_typed_name_of_the_page_is_a_search() {
     drain(&mut s, &seen);
     assert_eq!(s.internal_page(), Some(InternalPage::History));
 }
+
+/// Audit 2026-12-23: with the web new tab page in use the restore card answered itself with "Start fresh", since its
+/// test asked for the page drawn in the window.
+#[test]
+fn the_front_counts_as_blank_with_the_web_new_tab_page_too() {
+    let (mut s, fake, seen) = web_ntp_shell();
+    assert!(!s.front_is_blank(), "a site");
+    let blank = on_ntp_page(&mut s, &seen, &fake);
+    assert!(s.front_is_blank());
+    assert!(!s.view().newtab, "the page is not drawn in the window");
+    assert!(s.submit_address("http://127.0.0.1:1/b"));
+    assert!(!s.front_is_blank());
+    s.close_tab(&blank);
+    let _ = s.toggle_settings();
+    assert!(!s.front_is_blank(), "a page of the browser");
+}
+
+/// Audit 2026-12-23: a tab whose page stopped working took no address until it was reloaded.
+#[test]
+fn an_address_typed_in_a_tab_whose_page_is_gone_gets_a_new_view_there() {
+    let (mut s, fake, seen) = three();
+    drain(&mut s, &seen);
+    let id = s.active().unwrap().to_string();
+    s.on_event(WebEvent::Gone {
+        tab: id.clone(),
+        why: "ended".into(),
+    });
+    let before = fake.calls().len();
+    assert!(s.submit_address("http://127.0.0.1:1/again"));
+    let new = fake.calls()[before..].to_vec();
+    assert!(new.iter().any(
+        |c| matches!(c, Call::Open { tab, url, .. } if *tab == id && url == "http://127.0.0.1:1/again")
+    ));
+    assert!(!new.iter().any(|c| matches!(c, Call::Navigate(..))));
+}

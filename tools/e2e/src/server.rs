@@ -284,7 +284,7 @@ setTimeout(grab, 300); setTimeout(grab, 1500); setTimeout(function () { grab(); 
     (
         "/auto-popup",
         "fb-e2e auto popup",
-        "<p>This page tries to open a window by itself.</p><script>setTimeout(() => { window.open('/scripted'); document.title = 'fb-e2e auto popup tried'; }, 50);</script>",
+        "<p>This page tries to open a window by itself.</p><script>let n = 0; const go = () => { window.open('/scripted'); if (++n === 20) document.title = 'fb-e2e auto popup tried'; if (n < 200) setTimeout(go, 100); }; setTimeout(go, 50);</script>",
     ),
 ];
 

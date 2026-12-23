@@ -6,13 +6,14 @@
 //! out of what is typed.
 
 /// The text the field should show for `typed`: `typed` plus the rest of the first of `urls` (best first) that it
-/// starts, or None when none does. The typed letters keep the case the person typed.
+/// starts, or None when none does, or when `typed` is one of them as it is. The typed letters keep the case the person typed.
 pub fn complete<'a>(typed: &str, urls: impl IntoIterator<Item = &'a str>) -> Option<String> {
     if typed.is_empty() || typed.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
     let with_scheme = starts_with_ci(typed, "http://") || starts_with_ci(typed, "https://");
     let with_www = starts_with_ci(typed, "www.");
+    let mut found = None;
     for url in urls {
         let mut shown = url;
         if !with_scheme {
@@ -37,12 +38,14 @@ pub fn complete<'a>(typed: &str, urls: impl IntoIterator<Item = &'a str>) -> Opt
         } else {
             rest.split(['/', '?', '#']).next().unwrap_or("")
         };
+        // The whole address of a page the person knows is typed: Enter goes there, not to a longer one
+        // (`example.com` never becomes `example.com.br`).
         if rest.is_empty() || rest == "/" {
-            continue;
+            return None;
         }
-        return Some(format!("{typed}{rest}"));
+        found = found.or_else(|| Some(format!("{typed}{rest}")));
     }
-    None
+    found
 }
 
 fn starts_with_ci(text: &str, prefix: &str) -> bool {
@@ -66,6 +69,22 @@ mod tests {
         assert_eq!(complete("exa", urls).as_deref(), Some("example.com"));
         assert_eq!(complete("ww", urls).as_deref(), None);
         assert_eq!(complete("www.ex", urls).as_deref(), Some("www.example.com"));
+    }
+
+    #[test]
+    fn a_whole_address_is_never_made_longer() {
+        let hosts = ["https://example.com.br/", "https://example.com/"];
+        assert_eq!(complete("example.com", hosts), None);
+        assert_eq!(
+            complete("example.co", hosts).as_deref(),
+            Some("example.com.br")
+        );
+        let paths = ["https://github.com/foo-bar", "https://github.com/foo"];
+        assert_eq!(complete("github.com/foo", paths), None);
+        assert_eq!(
+            complete("github.com/fo", paths).as_deref(),
+            Some("github.com/foo-bar")
+        );
     }
 
     #[test]

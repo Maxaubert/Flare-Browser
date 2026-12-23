@@ -377,17 +377,20 @@ impl TermTab {
         self.mark_dirty();
     }
 
-    /// Ends the shell (and what it started) without waiting: the console host is closed on a thread of its own,
-    /// which is what ends the reader's blocked read.
+    /// Ends the shell (and what it started) without waiting. All of it on a thread of its own: finding what the shell
+    /// started held the window for up to 10 s on a busy PC, and closing the console host waits too (that is what ends
+    /// the reader's blocked read).
     pub fn close(&mut self) {
         self.shared.closing.store(true, Ordering::SeqCst);
         lk(&self.shared.input).take();
         let pty = lk(&self.shared.pty).take();
         if let Some(mut p) = pty {
-            p.kill();
             let spawned = std::thread::Builder::new()
                 .name("fb-term-close".into())
-                .spawn(move || drop(p));
+                .spawn(move || {
+                    p.kill();
+                    drop(p);
+                });
             if let Err(e) = spawned {
                 log::warn!("the terminal's close thread: {e}");
             }
@@ -1829,10 +1832,10 @@ impl Panel {
 
     /// Ends every shell and waits at most `within` for their threads (a quit never hangs on a console host).
     pub fn close_within(&mut self, within: Duration) -> bool {
+        let t0 = Instant::now();
         for t in &mut self.tabs {
             t.close();
         }
-        let t0 = Instant::now();
         while t0.elapsed() < within {
             if self.tabs.iter().all(TermTab::finished) {
                 break;

@@ -389,7 +389,7 @@ impl Shell {
     /// Runs the helper's fixed script `js` in the page of the tab `tab`; the answer comes back by `id` (from
     /// [`HELPER_IDS`] up) through [`Shell::take_helper`].
     pub fn helper_script(&mut self, tab: &str, id: u64, js: &str) {
-        self.web.run_view_script(&Slot::page(tab), id, js);
+        self.web.run_quiet_script(tab, id, js);
     }
 
     /// Asks for a picture of the page of the tab `tab`; it comes back by `token` (from [`HELPER_IDS`] up). The
