@@ -891,6 +891,19 @@ fn typed_address_text_stays_when_the_window_loses_the_keys() {
     assert_eq!(app.get_draft(), "gith", "the next letter goes after it");
 }
 
+/// An Enter that was refused (an address that may not open) leaves the text to correct, over an Alt+Tab too. Nothing
+/// takes the text here: no `submit` handler is set.
+#[test]
+fn refused_address_text_stays_when_the_window_loses_the_keys() {
+    let app = typed_git();
+    press_key(&app, slint::platform::Key::Return.into());
+    pump();
+    assert!(app.get_address_focused());
+    assert_eq!(app.get_draft(), "git", "refused, still there");
+    window_loses_the_keys(&app);
+    assert_eq!(app.get_draft(), "git", "kept while another app is in front");
+}
+
 /// The explicit ends show the page's address: a click on the page (`blur-address`), Escape, another tab
 /// (`show-address`), with the keys in the field or after the window lost them.
 #[test]
@@ -932,6 +945,8 @@ fn typed_address_text_is_held_against_syncs_and_dropped_inside_the_window() {
     app.set_keys_away(true);
     window_loses_the_keys(&app);
     crate::address_left(&app);
+    // The sync that follows `address-blurred`.
+    crate::show_page_address(&app, "https://a.test/");
     assert!(crate::address_held(&app));
     assert_eq!(app.get_draft(), "git", "the window lost the keys");
     app.invoke_hold_address();
@@ -952,6 +967,10 @@ fn typed_address_text_is_held_against_syncs_and_dropped_inside_the_window() {
     crate::address_left(&app);
     assert!(!crate::address_held(&app));
     assert_eq!(app.get_draft(), "https://a.test/");
+    // The syncs show the page's address again, before the field's own `changed url` runs.
+    app.set_url("https://a.test/next".into());
+    crate::show_page_address(&app, "https://a.test/next");
+    assert_eq!(app.get_draft(), "https://a.test/next");
 }
 
 /// Round H1: the whole window as pictures, for people to look at. Set `FB_LOOK_SHOT_DIR`; without it this only checks

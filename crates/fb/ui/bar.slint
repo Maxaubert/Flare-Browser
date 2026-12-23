@@ -294,7 +294,7 @@ export component WebBar inherits Rectangle {
     in property <bool> starred;
     in-out property <string> draft;
     // The person typed in the field since it last showed the page's address: the text stays while the window or the
-    // page takes the keys, until Escape, Enter, a click on the page or another tab.
+    // page takes the keys, until Escape, an Enter that is taken, a click on the page or another tab.
     out property <bool> edited;
     // Pick 17E and 15.6A: the row holds Back, Forward and Reload itself (`NavButtons`, at the window's far left), and
     // this is the address field alone, a pill that fills the box it is given. Its text is centered until it has the
@@ -456,7 +456,8 @@ export component WebBar inherits Rectangle {
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {
-                    root.edited = false;
+                    // Typed text stays the person's until it is taken (`Ctl::submit`): a refused one is there to
+                    // correct.
                     root.submit(input.text);
                     return accept;
                 }

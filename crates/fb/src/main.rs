@@ -439,6 +439,15 @@ fn address_left(app: &AppWindow) {
     }
 }
 
+/// A sync's part of the address field: it shows the page's address now, unless it is the person's (PR 16). The field's
+/// own `changed url` runs only at its next frame, so after Back or Forward it showed the address before until something
+/// else drew.
+fn show_page_address(app: &AppWindow, address: &str) {
+    if !address_held(app) && app.get_draft().as_str() != address {
+        app.invoke_show_address();
+    }
+}
+
 /// The page's view in device pixels, as the window lays it out now: the page area less the window's resize band
 /// where the area reaches the window's edge (none while the window is maximised or full screen).
 fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
@@ -2033,10 +2042,8 @@ impl Ctl {
             // Another switch ends a slide under way (its picture is of a tab no longer the one left).
             self.end_tab_slide("switch");
             repaint_page_area(&app);
-        } else if !address_held(&app) && app.get_draft().as_str() != v.address {
-            // The field shows the page's address now (PR 16): the field's own `changed url` runs only at its next
-            // frame, so after Back or Forward it showed the address before until something else drew.
-            app.invoke_show_address();
+        } else {
+            show_page_address(&app, &v.address);
         }
         if let Some((from, to)) = self.shell.take_switch() {
             let _span = diag::span("tab-effect");
@@ -2995,9 +3002,12 @@ impl Ctl {
         self.apply(acts);
     }
 
-    /// The address field's Enter: the page goes there and takes the keys back.
+    /// The address field's Enter: the page goes there and takes the keys back. Refused text stays in the field as typed.
     fn submit(&mut self, text: &str) {
         if self.shell.submit_address(text) {
+            if let Some(app) = self.win.app.upgrade() {
+                app.invoke_drop_typed();
+            }
             // The page takes the keys; an internal page kept by an Enter on its own name keeps them.
             let act = self.shell.focus_in_front();
             self.apply(vec![act]);
