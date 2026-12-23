@@ -228,6 +228,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   banner is a layered window, never a page script. The change happens behind black (`fb_win::shroud`, from Prism X: a topmost
   window over the monitor on its own thread, lifts by itself after 3 s; never under `--e2e`). A real Escape is the engine's; the DevTools one does not count. The
   engine grants full screen to a parked page only after CDP `Page.bringToFront`. e2e `page-full`, `page-full-esc` (hidden desktop).
+  On the way out the page takes the keys back only when `Shell::page_keys_after_full` says so (e2e `page-full-keys`, hidden desktop).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
   `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`
   embeds it as icon resource 1 and `fb_win::window_icon::set` puts it on each window (and again on a DPI change).

@@ -61,6 +61,8 @@ pub(crate) struct FullUi {
     pub(crate) on: bool,
     /// The page the banner was last shown for, and its site: another one gets the banner again.
     told: Option<(String, String)>,
+    /// The page last in full screen, kept until the window is back.
+    page: Option<String>,
     banner: Option<Banner>,
     timer: slint::Timer,
     /// The screen is black, or on its way there, for a change of the window.
@@ -341,6 +343,9 @@ impl Ctl {
             return;
         }
         self.win.full.told.clone_from(&page);
+        if let Some((id, _)) = &page {
+            self.win.full.page = Some(id.clone());
+        }
         if page.is_none() {
             self.win.full.timer.stop();
             self.win.full.banner = None;
@@ -407,7 +412,14 @@ impl Ctl {
         if !self.e2e {
             app.window().set_fullscreen(on);
         }
-        if self.real_focus {
+        // On the way out the page takes the keys only when nothing else has them by now; typed address text stays.
+        let page_has_keys = on || {
+            let taken =
+                crate::address_held(app) || app.get_find_focused() || app.get_term_focused();
+            let was = self.win.full.page.take();
+            was.is_some_and(|id| self.shell.page_keys_after_full(&id, taken))
+        };
+        if self.real_focus && page_has_keys {
             self.shell.focus_page();
         }
     }

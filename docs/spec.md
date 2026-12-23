@@ -317,7 +317,8 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   screen and only the page shows. The monitor fades to black for the change and back, as in Chrome (150 ms to black, 80 ms when leaving, 280 ms back; not with
   Windows' animations off). A banner near the top says "<site> – To exit full screen, press Esc" with Chrome's times
   (350 ms in, 3.8 s there, 700 ms out). It also ends with another tab in front, a permission question, a bar or page
-  opened by its key, or a closed or failed page. The link popup's page can do the same; Escape then ends the full screen
+  opened by its key, or a closed or failed page. Out of it, the page takes the keys back, but never from a field, bar
+  or tab that has them by then (Ctrl+T, Ctrl+L, Ctrl+F). The link popup's page can do the same; Escape then ends the full screen
   first, the popup next. F11 for the whole browser is not built.
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block. The tab opens beside its

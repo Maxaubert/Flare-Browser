@@ -1685,12 +1685,13 @@ impl Shell {
             diag::begin(diag::Kind::SwitchTab, id);
             self.front_changed(before.as_deref());
             diag::part(id, "handler", started.elapsed());
-            return vec![self.keys_to_front()];
+            return vec![self.focus_front()];
         }
         Vec::new()
     }
 
-    /// Who takes the keys once another tab is in front: a page tab's page, else the page.
+    /// Who takes the keys once another tab is in front: a page tab's page, else the page, a blank one too (a click on
+    /// a tab, a close and the tab keys use [`Shell::focus_front`]: the address field for a blank tab).
     fn keys_to_front(&self) -> UiAct {
         let other = if self.page().untouched {
             UiAct::FocusAddress
@@ -1801,7 +1802,7 @@ impl Shell {
         if closed.front_changed {
             self.front_changed(before.as_deref().filter(|b| *b != id));
             if acts.is_empty() {
-                acts.push(self.keys_to_front());
+                acts.push(self.focus_front());
             }
         }
         self.perms.tab_closed(id);

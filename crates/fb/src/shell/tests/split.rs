@@ -501,3 +501,35 @@ fn escape_and_the_bars_keys_end_full_screen_but_reload_does_not() {
     s.on_key(&key(u32::from(b'R'), true), false);
     assert!(s.page_full().is_some());
 }
+
+#[test]
+fn a_page_out_of_full_screen_takes_the_keys_only_while_nothing_else_has_them() {
+    let (mut s, _fake, _) = three();
+    let esc = Key::new(fb_tabs::keymap::vk::ESCAPE, false, false, false);
+    full(&mut s, "t3", true);
+    s.on_key(&esc, false);
+    assert!(s.page_keys_after_full("t3", false), "Escape");
+    // Ctrl+F: the find bar's field has the keys. One left open without them stops nothing.
+    full(&mut s, "t3", true);
+    s.on_key(&ctrl(vk::F), false);
+    assert!(!s.page_keys_after_full("t3", true));
+    assert!(s.page_keys_after_full("t3", false));
+    s.close_find();
+    // The centered bar and the quick message bar, open or on their way out.
+    full(&mut s, "t3", true);
+    s.on_key(&ctrl(vk::L), false);
+    assert!(!s.page_keys_after_full("t3", false));
+    s.close_omni(true);
+    assert!(!s.page_keys_after_full("t3", false));
+    s.finish_omni();
+    full(&mut s, "t3", true);
+    s.on_key(&ctrl(vk::SPACE), false);
+    assert!(!s.page_keys_after_full("t3", false));
+    s.close_quick(false);
+    assert!(s.page_keys_after_full("t3", false));
+    // Ctrl+T: another tab shows.
+    full(&mut s, "t3", true);
+    s.on_key(&ctrl(vk::T), false);
+    assert_eq!(s.page_full(), None);
+    assert!(!s.page_keys_after_full("t3", false));
+}
