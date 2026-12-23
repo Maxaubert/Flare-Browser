@@ -51,7 +51,10 @@ pub fn list(root: &Path) -> Vec<Listed> {
             continue;
         }
         let cookies = tempfile::tempdir().ok().and_then(|t| {
-            let c = open_copy(&cj, t.path()).ok()?;
+            // A count without the newest rows would be a wrong one: not readable.
+            let (c, None) = open_copy(&cj, t.path()).ok()? else {
+                return None;
+            };
             c.query_row("SELECT COUNT(*) FROM cookies", [], |r| r.get::<_, i64>(0))
                 .ok()
                 .map(|n| n as usize)
@@ -107,7 +110,8 @@ pub fn read(root: &Path, profile: &Path) -> Result<(Export, Stats), String> {
     let cj = cookie_file(profile);
     if cj.is_file() {
         match open_copy(&cj, tmp.path()) {
-            Ok(c) => {
+            Ok((c, note)) => {
+                st.notes.extend(note);
                 let key = profile_key(root)
                     .map(|k| Gcm::new(&k))
                     .map_err(|e| st.notes.push(e))
@@ -123,7 +127,10 @@ pub fn read(root: &Path, profile: &Path) -> Result<(Export, Stats), String> {
     let h = profile.join("History");
     if h.is_file() {
         match open_copy(&h, tmp.path()) {
-            Ok(c) => history(&c, &mut ex),
+            Ok((c, note)) => {
+                st.notes.extend(note);
+                history(&c, &mut ex);
+            }
             Err(e) => st.notes.push(e),
         }
     } else {

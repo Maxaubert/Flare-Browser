@@ -32,23 +32,23 @@ Max: Zen / Firefox and Chrome, run by me by hand (not a button in the app), so h
 
 | From | Cookies | History | Bookmarks | Logins |
 |---|---|---|---|---|
-| Zen | Yes. `cookies.sqlite` holds them in plain text. | Yes (`places.sqlite`). | Yes (`places.sqlite`). | No. Bitwarden holds them. |
+| Zen | Yes. `cookies.sqlite` holds them in plain text. | Yes (`places.sqlite`). | Yes (`places.sqlite`). | No. |
 | Chrome | **No.** Chrome 127 and later locks cookies with app-bound encryption: only Chrome's own elevation service can read them, on purpose, to stop malware. I will not build around that. I check the cookie file's version prefix and say what is true on this PC. If this PC's cookies are the older kind that the same Windows user can read with the profile's key, those are copied through the normal Windows data-protection call. | Yes (`History`). | Yes (`Bookmarks`). | No. |
 
-Chrome's "Login Data" (saved passwords) is not copied: Max uses Bitwarden.
+Chrome's "Login Data" (saved passwords) is not copied.
 
 ### Spec
 
 - **How cookies get in.** The app's own engine API: `ICoreWebView2CookieManager::AddOrUpdateCookie`, one call per cookie, into the profile the app really uses. No file in the profile is edited. Session cookies (no expiry) are kept as session cookies; expired ones are skipped.
 - **How history and bookmarks get in.** Through the app's own store (`fb-store`): new `StoreOp`s for a batch of visits and a batch of bookmarks, using the same code paths as a live visit and a star. Visit counts and times are kept. Duplicates (same address) are merged, never doubled. Only `http` and `https` addresses (`shell::from_records`).
-- **The tool.** `tools/import-browser/` (a small Rust binary, run by me): reads the source profile from a COPY of the files (the browser may be running and has them locked), writes one temporary JSON file in the session scratchpad, and starts or talks to the app through its e2e-style hook, not through any new path in the shipped app. The app gets one small, narrow, documented entry: `--import-file <path>` (only with `--user-data-dir` of the real profile), which reads the JSON, applies it, deletes the file, writes a report, and exits. The JSON holds secrets: it lives only in the scratchpad and is deleted after, success or not.
+- **The tool.** `tools/import-browser/` (a small Rust binary, run by me): reads the source profile from a COPY of the files (the browser may be running and has them locked), writes one temporary JSON file in the session scratchpad, and starts or talks to the app through its e2e-style hook, not through any new path in the shipped app. The app gets one small, narrow, documented entry: `--import-file <path>` (only with `--user-data-dir` of the real profile), which reads the JSON, deletes the file, applies it, writes a report, and exits. The JSON holds secrets: it lives only in the scratchpad and is deleted before anything is imported. An import that cannot start (the app is open, or the file cannot be deleted) leaves it and reports `"file_deleted": false`.
 - **Safety.** The source browsers are only read. Nothing is sent over the network. The report names counts only (cookies per site, history rows, bookmarks), never values. Max sees the counts and says yes before the cookies go in; "no" ends it with nothing written.
 - **Not in the app:** no import button, no menu, no setting. If Max wants a button later, that is a new plan.
 
 ### Plan
 
 4. **PR 4, `--import-file` in the app and the store ops.** Narrow, tested (`fb-store` batch ops, a unit test per source row type, an e2e `import-file` with a fixture JSON and a throwaway profile). Cookies through the cookie manager in `fb-web` behind the `WebBackend` trait (rule 13).
-5. **PR 5, `tools/import-browser`** (Zen reader, Chrome reader with the version check). Then I run it for Max: counts first, his yes, then the import, then a check that he is logged in on two sites he names. The Zen profile folders found on this PC: `hu02knv2.Default (release)` and `hq1ng9m7.Default Profile`; I ask which one is the main one if both have cookies.
+5. **PR 5, `tools/import-browser`** (Zen reader, Chrome reader with the version check). Run by hand: counts first, the owner's yes, then the import.
 
 ## Order
 

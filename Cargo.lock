@@ -1414,6 +1414,7 @@ dependencies = [
  "png",
  "pulldown-cmark",
  "raw-window-handle",
+ "rusqlite",
  "serde_json",
  "slint",
  "slint-build",

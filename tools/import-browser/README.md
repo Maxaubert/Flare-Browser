@@ -14,13 +14,15 @@ cargo run -p import-browser -- zen --profile "<folder name>" --out <scratch>\imp
 - `--list` shows the profiles with their cookie count and age. `--root DIR` replaces the default folder
   (`%APPDATA%\zen\Profiles`, `%LOCALAPPDATA%\Google\Chrome\User Data`).
 - `--counts` prints totals and the top 20 sites, and writes nothing. `--out` writes the import file (it must not
-  exist) and prints the same counts. The file holds cookie values: keep it in a scratch folder. The app deletes it.
+  exist) and prints the same counts. The file holds cookie values: keep it in a scratch folder. The app deletes it when
+  the import goes on; if the report says `"file_deleted": false`, delete it by hand.
 - Nothing prints a cookie value, cookie name, address or title.
 
 ## What it does
 
 - Every SQLite file is read from a COPY in a temp folder (with its `-wal`), so a running browser is fine.
-  The originals are only read. A file the browser holds locked is reported, not forced.
+  The originals are only read. A file the browser holds locked is reported, not forced. A `-wal` that cannot be
+  copied gives a `note:` line (the newest rows may be missing); `--list` then shows the count as not readable.
 - Zen: `cookies.sqlite` (plain text; cookies partitioned by top site are skipped), `places.sqlite` (history with
   visit count and time, bookmarks one folder level deep, http and https only).
 - Chrome: `History`, `Bookmarks`, and `Network\Cookies`. A value that starts with `v10` or `v11` is AES-256-GCM
@@ -29,17 +31,6 @@ cargo run -p import-browser -- zen --profile "<folder name>" --out <scratch>\imp
 - **Chrome `v20` values (app-bound encryption, Chrome 127 and later) are counted and never copied.** Only Chrome's
   own elevation service may open them, on purpose, and this tool does not try. The counts say
   "N cookies are app-bound encrypted and cannot be copied".
-
-## Checked on Max's PC (2026-12-14, counts only)
-
-| Source | Cookies in file | Copyable | Not copyable |
-|---|---|---|---|
-| Zen `hu02knv2.Default (release)` | 1688 | 1415 | 273 partitioned |
-| Chrome `Default` | 1249 | 0 | 1249 app-bound (v20) |
-| Chrome `Profile 2` | 78 | 0 | 78 app-bound (v20) |
-
-So Chrome cookies cannot be copied on this PC; Chrome's history and bookmarks can. The other Zen profile folder
-(`hq1ng9m7.Default Profile`) has no cookie file.
 
 ## Tests
 

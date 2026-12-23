@@ -435,6 +435,24 @@ pub struct Outcome {
     pub engine_ended: Option<bool>,
 }
 
+impl Outcome {
+    /// The engine answered for the cookies: the counts, and whether that is a success. The jar is written as the engine
+    /// ends, so only an end that was seen counts: not ended is a failure, and so is not known (`None`). Any refused
+    /// cookie is a failure too (a login may be missing), though the ones taken stay in. An earlier error keeps its word.
+    pub fn cookies_went_in(&mut self, added: usize, refused: usize, ended: Option<bool>) {
+        self.cookies_applied = Some(added);
+        self.cookies_refused = Some(refused);
+        self.engine_ended = ended;
+        let why = match ended {
+            Some(false) => "engine-did-not-end",
+            None => "engine-end-unknown",
+            Some(true) if refused > 0 => "cookies-refused",
+            Some(true) => return,
+        };
+        self.error.get_or_insert(why);
+    }
+}
+
 fn counts(map: &BTreeMap<&'static str, usize>) -> Value {
     Value::Object(
         map.iter()
@@ -975,6 +993,33 @@ mod tests {
         assert_eq!(r["bookmarks"]["added"], 1);
         assert_eq!(r["bookmarks"]["folders_made"], 1);
         assert_eq!(r["skipped"]["cookies"]["bad-host"], 1);
+    }
+
+    #[test]
+    fn cookies_are_a_success_only_when_all_went_in_and_the_engine_was_seen_to_end() {
+        let p = parse(&file(json!([cookie()]), json!([]), json!([])), NOW).unwrap();
+        for (refused, ended, error) in [
+            (0, Some(true), Value::Null),
+            (1, Some(true), json!("cookies-refused")),
+            (0, Some(false), json!("engine-did-not-end")),
+            (0, None, json!("engine-end-unknown")),
+            (1, None, json!("engine-end-unknown")),
+        ] {
+            let mut o = Outcome::default();
+            o.cookies_went_in(3, refused, ended);
+            let r = report(Some(&p), None, &o);
+            assert_eq!(r["error"], error);
+            assert_eq!(r["ok"], error.is_null());
+            assert_eq!(r["cookies"]["applied"], 3);
+            assert_eq!(r["cookies"]["refused"], refused);
+            assert_eq!(r["cookies"]["engine_ended"], json!(ended));
+        }
+        let mut o = Outcome {
+            error: Some("store-write-failed"),
+            ..Default::default()
+        };
+        o.cookies_went_in(3, 1, Some(true));
+        assert_eq!(o.error, Some("store-write-failed"));
     }
 
     #[test]

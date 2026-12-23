@@ -5,8 +5,9 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 /// Copies `src` (and `src-wal`) into `dir` and opens the copy. The copy is the one that is opened read-write, so
-/// SQLite can replay the log; the original is untouched.
-pub fn open_copy(src: &Path, dir: &Path) -> Result<Connection, String> {
+/// SQLite can replay the log; the original is untouched. A log that could not be copied does not stop the read: the
+/// note beside the connection says that the newest rows may be missing, and the caller shows it.
+pub fn open_copy(src: &Path, dir: &Path) -> Result<(Connection, Option<String>), String> {
     let name = src
         .file_name()
         .and_then(|n| n.to_str())
@@ -19,14 +20,21 @@ pub fn open_copy(src: &Path, dir: &Path) -> Result<Connection, String> {
         )
     })?;
     let wal = src.with_file_name(format!("{name}-wal"));
+    let mut note = None;
     if wal.is_file() {
-        let _ = std::fs::copy(&wal, dir.join(format!("{name}-wal")));
+        if let Err(e) = std::fs::copy(&wal, dir.join(format!("{name}-wal"))) {
+            note = Some(format!(
+                "could not copy {name}-wal ({}); the newest rows of {name} may be missing",
+                e.kind()
+            ));
+        }
     }
-    Connection::open_with_flags(
+    let conn = Connection::open_with_flags(
         &dst,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(|e| format!("could not open the copy of {name}: {e}"))
+    .map_err(|e| format!("could not open the copy of {name}: {e}"))?;
+    Ok((conn, note))
 }
 
 /// The newest change time of a file and its -wal, in unix seconds (0 when unknown).
