@@ -9,8 +9,8 @@
 use windows_sys::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, POINT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP,
-    HDC, HGDIOBJ, ReleaseDC, SelectObject,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC,
+    HBITMAP, HDC, HGDIOBJ, ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -182,26 +182,39 @@ pub struct Canvas {
     dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
+    bits: *mut u8,
+    len: usize,
     pub w: i32,
     pub h: i32,
+}
+
+/// The bytes of a picture of `w` by `h`; None when it is empty or too large.
+fn byte_len(w: i32, h: i32) -> Option<usize> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    (usize::try_from(w).ok()?)
+        .checked_mul(usize::try_from(h).ok()?)?
+        .checked_mul(4)
 }
 
 impl Canvas {
     /// Makes the DIB from `px` (BGRA, `w * h * 4` bytes, top down). None when the size or the bytes are wrong or GDI
     /// refuses.
     pub fn new(w: i32, h: i32, px: &[u8]) -> Option<Canvas> {
-        if w <= 0
-            || h <= 0
-            || px.len()
-                != usize::try_from(w)
-                    .ok()?
-                    .checked_mul(usize::try_from(h).ok()?)?
-                    .checked_mul(4)?
-        {
+        if px.len() != byte_len(w, h)? {
             return None;
         }
-        // SAFETY: GDI objects made here; the copy stays inside the DIB's `w * h * 4` bytes (`px` is exactly that
-        // long, checked); the bitmap is selected into the DC once and both are let go in `drop`.
+        let mut c = Canvas::blank(w, h)?;
+        c.pixels().copy_from_slice(px);
+        Some(c)
+    }
+
+    /// Makes a black DIB, to be drawn through [`Canvas::pixels`]: a large picture is then written once, not made
+    /// beside it and copied. None when the size is empty or GDI refuses.
+    pub fn blank(w: i32, h: i32) -> Option<Canvas> {
+        let len = byte_len(w, h)?;
+        // SAFETY: GDI objects made here; the bitmap is selected into the DC once and both are let go in `drop`.
         unsafe {
             let dc = CreateCompatibleDC(std::ptr::null_mut());
             if dc.is_null() {
@@ -211,9 +224,26 @@ impl Canvas {
                 DeleteDC(dc);
                 return None;
             };
-            std::ptr::copy_nonoverlapping(px.as_ptr(), bits, px.len());
             let old = SelectObject(dc, bmp as HGDIOBJ);
-            Some(Canvas { dc, bmp, old, w, h })
+            Some(Canvas {
+                dc,
+                bmp,
+                old,
+                bits,
+                len,
+                w,
+                h,
+            })
+        }
+    }
+
+    /// The picture's bytes (BGRA, `w * h * 4`, top down).
+    pub fn pixels(&mut self) -> &mut [u8] {
+        // SAFETY: GDI may still hold calls that read the bitmap: they are done after the flush. The DIB's bits are
+        // `len` bytes and live as long as the bitmap, which `self` owns and lends here to one user at a time.
+        unsafe {
+            GdiFlush();
+            std::slice::from_raw_parts_mut(self.bits, self.len)
         }
     }
 
@@ -251,6 +281,33 @@ impl Canvas {
             cy: rows,
         };
         self.put(hwnd, at, size, src_y, alpha)
+    }
+
+    /// Makes the window `hwnd` as strong as `alpha` (0 to 255) with the picture it shows already: nothing is copied.
+    /// Err with why not.
+    pub fn fade(hwnd: isize, alpha: u8) -> Result<(), &'static str> {
+        let blend = BLENDFUNCTION {
+            BlendOp: u8::try_from(AC_SRC_OVER).unwrap_or(0),
+            BlendFlags: 0,
+            SourceConstantAlpha: alpha,
+            AlphaFormat: 0,
+        };
+        // SAFETY: `blend` lives for the call; with no picture, place or size given the window keeps its own; a stale
+        // window handle fails the call.
+        let ok = unsafe {
+            UpdateLayeredWindow(
+                hwnd as HWND,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                0,
+                &raw const blend,
+                ULW_ALPHA,
+            ) != 0
+        };
+        if ok { Ok(()) } else { Err("no-fade") }
     }
 
     fn put(
