@@ -804,8 +804,14 @@ fn fresh_stem() -> String {
 /// Copies the picture or video at `src` into `<profile>\ntp\media\` under a fresh name and returns the page's name
 /// for it (`media/wall-....mp4`). The file is checked before anything is kept: a real file (not a device), within the
 /// size cap (counted while copying, not only from its length), and its first bytes are the kind asked for. A
-/// picture also gets its pixel count checked. The path is never saved; the earlier wallpaper files go.
-pub fn import_media(src: &Path, kind: Media, profile: &Path) -> Result<String, String> {
+/// picture also gets its pixel count checked. The path is never saved; the earlier wallpaper files go, but not `used`
+/// (the page's name of the wallpaper set now): the new one may still be turned down by the page.
+pub fn import_media(
+    src: &Path,
+    kind: Media,
+    profile: &Path,
+    used: Option<&str>,
+) -> Result<String, String> {
     let name_bad = src
         .file_name()
         .and_then(|n| n.to_str())
@@ -880,14 +886,15 @@ pub fn import_media(src: &Path, kind: Media, profile: &Path) -> Result<String, S
         let _ = std::fs::remove_file(&tmp);
         return Err("The file could not be kept.".into());
     }
-    // The earlier wallpaper files go (one is kept).
+    let used = used.and_then(|u| u.rsplit('/').next());
+    // The earlier wallpaper files go.
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let p = e.path();
             let old = p
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("wall-") && n != final_name);
+                .is_some_and(|n| n.starts_with("wall-") && n != final_name && Some(n) != used);
             if old {
                 let _ = std::fs::remove_file(p);
             }
@@ -1485,7 +1492,7 @@ mod tests {
         let src = dir.path().join("holiday.mp4");
         std::fs::write(&src, mp4_bytes(5000)).unwrap();
         let profile = dir.path().join("profile");
-        let first = import_media(&src, Media::Video, &profile).unwrap();
+        let first = import_media(&src, Media::Video, &profile, None).unwrap();
         assert!(media_name_ok(&first), "{first}");
         assert!(first.ends_with(".mp4"));
         assert_eq!(
@@ -1494,7 +1501,7 @@ mod tests {
         );
         // The path of the original is nowhere in the name.
         assert!(!first.contains("holiday"));
-        let second = import_media(&src, Media::Video, &profile).unwrap();
+        let second = import_media(&src, Media::Video, &profile, None).unwrap();
         assert_ne!(first, second);
         assert!(!profile.join(DIR).join(&first).exists());
         assert!(profile.join(DIR).join(&second).exists());
@@ -1503,6 +1510,10 @@ mod tests {
             .flatten()
             .collect();
         assert_eq!(left.len(), 1);
+        // The wallpaper in use stays until another one is set (the page may turn the new one down).
+        let third = import_media(&src, Media::Video, &profile, Some(&second)).unwrap();
+        assert!(profile.join(DIR).join(&second).exists());
+        assert!(profile.join(DIR).join(&third).exists());
     }
 
     #[test]
@@ -1512,19 +1523,19 @@ mod tests {
         let exe = dir.path().join("setup.mp4");
         std::fs::write(&exe, b"MZ\x90\0\x03\0\0\0 not a video").unwrap();
         assert!(
-            import_media(&exe, Media::Video, &profile)
+            import_media(&exe, Media::Video, &profile, None)
                 .unwrap_err()
                 .contains("MP4")
         );
         let vid = dir.path().join("v.mp4");
         std::fs::write(&vid, mp4_bytes(100)).unwrap();
         assert!(
-            import_media(&vid, Media::Picture, &profile)
+            import_media(&vid, Media::Picture, &profile, None)
                 .unwrap_err()
                 .contains("PNG")
         );
-        assert!(import_media(dir.path(), Media::Video, &profile).is_err());
-        assert!(import_media(&dir.path().join("none.mp4"), Media::Video, &profile).is_err());
+        assert!(import_media(dir.path(), Media::Video, &profile, None).is_err());
+        assert!(import_media(&dir.path().join("none.mp4"), Media::Video, &profile, None).is_err());
         let media = profile.join(DIR).join(MEDIA_DIR);
         let n = std::fs::read_dir(&media).map_or(0, Iterator::count);
         assert_eq!(n, 0, "nothing is kept after a refusal");
@@ -1538,7 +1549,7 @@ mod tests {
         let mut b = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
         b.extend_from_slice(b"junk junk junk junk");
         std::fs::write(&fake, b).unwrap();
-        assert!(import_media(&fake, Media::Picture, &profile).is_err());
+        assert!(import_media(&fake, Media::Picture, &profile, None).is_err());
         assert_eq!(
             std::fs::read_dir(profile.join(DIR).join(MEDIA_DIR)).map_or(0, Iterator::count),
             0

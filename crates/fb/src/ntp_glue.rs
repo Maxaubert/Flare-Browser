@@ -352,6 +352,17 @@ impl Ctl {
         }
     }
 
+    /// What a widget keeps under `key` changed: the other open pages take it, so that none of them writes its older
+    /// copy back.
+    fn ntp_push_stored(&mut self, wid: &str, key: &str, except: Option<&str>) {
+        let value = self.ntp.wstore.all(wid)[key].clone();
+        self.ntp_push(
+            "stored",
+            json!({ "wid": wid, "key": key, "value": value }),
+            except,
+        );
+    }
+
     // ---- Settings > New tab: the page's own actions (look N4) ----
 
     /// "Customize": a new tab that opens in edit mode.
@@ -378,8 +389,8 @@ impl Ctl {
             "layout": self.ntp.layout,
             "widgets": Vec::<Value>::new(),
         });
+        self.ntp_push("stored", json!({ "reset": true }), None);
         self.ntp_push("state", body, None);
-        // The push does not carry what the widgets stored.
         self.shell.spares_stale(None, Instant::now());
         self.ntp.note = "The layout and the widgets are back to the start.".into();
         self.sync();
@@ -390,12 +401,13 @@ impl Ctl {
         let n = self.ntp.wstore.forget_price_history();
         if n > 0 {
             self.ntp_save_wstore();
+            self.ntp_push_stored(ntp_widgets::PRICE_WIDGET, "items", None);
             self.shell.spares_stale(None, Instant::now());
         }
         self.ntp.note = match n {
             0 => "There was no price history to clear.".into(),
-            1 => "Cleared 1 older price. Open pages show it on their next visit.".into(),
-            n => format!("Cleared {n} older prices. Open pages show it on their next visit."),
+            1 => "Cleared 1 older price.".into(),
+            n => format!("Cleared {n} older prices."),
         };
         self.sync();
     }
@@ -406,6 +418,7 @@ impl Ctl {
             .wstore
             .hide_shop_searches(now_secs().saturating_mul(1000));
         self.ntp_save_wstore();
+        self.ntp_push_stored(ntp_widgets::SHOP_WIDGET, "state", None);
         self.shell.spares_stale(None, Instant::now());
         self.ntp.note =
             "The shopping searches list is empty now. Your history is untouched.".into();
@@ -534,6 +547,7 @@ impl Ctl {
                     self.ntp.wstore_dirty.get_or_insert_with(Instant::now);
                     if self.ntp.wstore.all(&wid) != before {
                         self.shell.spares_stale(Some(tab), Instant::now());
+                        self.ntp_push_stored(&wid, &key, Some(tab));
                     }
                 }
                 self.ntp_answer_result(tab, id, res);
@@ -545,6 +559,7 @@ impl Ctl {
                     self.ntp.wstore_dirty.get_or_insert_with(Instant::now);
                     if self.ntp.wstore.all(&wid) != before {
                         self.shell.spares_stale(Some(tab), Instant::now());
+                        self.ntp_push_stored(&wid, &key, Some(tab));
                     }
                 }
                 self.ntp_answer_result(tab, id, Ok(()));
@@ -829,7 +844,12 @@ impl Ctl {
             .spawn({
                 let tab_s = tab_s.clone();
                 move || {
-                    let v = work();
+                    // A panic in the work must still free its place among the four.
+                    let v = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                        .unwrap_or_else(|_| {
+                            log::error!("a read for a widget panicked");
+                            ntp_page::answer(id, false, json!({ "note": "The request failed." }))
+                        });
                     let _ = slint::invoke_from_event_loop(move || {
                         with_app(move |c| {
                             c.ntp.fetching = c.ntp.fetching.saturating_sub(1);
@@ -1320,6 +1340,7 @@ impl Ctl {
         }
         self.ntp.picking = true;
         let (owner, profile, tab) = (self.win.hwnd, self.ntp.profile.clone(), tab.to_string());
+        let used = self.ntp.state.wall["media"].as_str().map(str::to_string);
         let started = std::thread::Builder::new()
             .name("fb-ntp-pick".into())
             .spawn({
@@ -1329,7 +1350,8 @@ impl Ctl {
                         Media::Picture => fb_win::file_dialog::pick_picture(owner),
                         Media::Video => fb_win::file_dialog::pick_video(owner),
                     };
-                    let result = picked.map(|p| ntp_page::import_media(&p, kind, &profile));
+                    let result =
+                        picked.map(|p| ntp_page::import_media(&p, kind, &profile, used.as_deref()));
                     // The event loop may be gone (a quit): then nobody is waiting for the answer.
                     let _ = slint::invoke_from_event_loop(move || {
                         with_app(move |c| {
