@@ -1207,6 +1207,16 @@ impl Shell {
         self.win.focus_when_ready = Some(id);
     }
 
+    /// The tab in front is a new one nobody went anywhere with, whichever page draws it (the web new tab page, the
+    /// one drawn in the window, the person's own address): the restore card stays up over it.
+    pub fn front_is_blank(&self) -> bool {
+        self.active().is_some_and(|id| {
+            self.app_page_of(id).is_none()
+                && (self.pages.get(id))
+                    .is_none_or(|p| p.untouched || p.url.eq_ignore_ascii_case(START_PAGE))
+        })
+    }
+
     /// The restore card's Restore (look pick window.p): the saved session comes back as at a normal start, and the
     /// blank tabs that were open under the card go. Tabs the person made another page of stay.
     pub fn restore_over_blank(&mut self, saved: &Session, bounds: PhysRect) {

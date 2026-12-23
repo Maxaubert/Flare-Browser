@@ -166,7 +166,37 @@ impl Shell {
         if let Some(p) = self.pages.get_mut(id) {
             p.url = url.to_string();
         }
+        // Its page stopped working: the old view takes no address, so it gets a new one there.
+        if self.page_is_gone(id) {
+            return self.remake_view(id);
+        }
         self.web.navigate(id, url);
+    }
+
+    /// The page of the tab `id` stopped working (its process ended), so its view is of no use.
+    fn page_is_gone(&self, id: &str) -> bool {
+        (self.pages.get(id)).is_some_and(|p| p.failed.is_some() && !p.ready)
+            && !self.asleep.contains(id)
+    }
+
+    /// The tab `id` gets a new view at its address.
+    fn remake_view(&mut self, id: &str) {
+        let Some(url) = self.pages.get(id).map(|p| p.url.clone()) else {
+            return;
+        };
+        let front = self.active() == Some(id);
+        self.perms.tab_closed(id);
+        self.web.close(id);
+        // The new view starts awake and silent: the old one's sleep and sound go with it.
+        self.audio.remove(id);
+        self.woke_from_level_1(id);
+        self.win.shown.remove(id);
+        if self.win.full.as_deref() == Some(id) {
+            self.win.full = None;
+        }
+        self.make_view(id, &url, front);
+        // A pane beside the focused one is shown again at its box.
+        self.sync_panes();
     }
 
     /// The page tab `id` becomes a web tab at `url`: a new tab takes its place (pinned as it was, in front when it
@@ -601,23 +631,9 @@ impl Shell {
         if self.wake(id, false) {
             return;
         }
-        let Some(p) = self.pages.get(id) else { return };
-        if p.failed.is_some() && !p.ready {
-            let url = p.url.clone();
-            let front = self.active() == Some(id);
-            self.perms.tab_closed(id);
-            self.web.close(id);
-            // The new view starts awake and silent: the old one's sleep and sound go with it.
-            self.audio.remove(id);
-            self.woke_from_level_1(id);
-            self.win.shown.remove(id);
-            if self.win.full.as_deref() == Some(id) {
-                self.win.full = None;
-            }
-            self.make_view(id, &url, front);
-            // A pane beside the focused one is shown again at its box.
-            self.sync_panes();
-        } else {
+        if self.page_is_gone(id) {
+            self.remake_view(id);
+        } else if self.pages.contains_key(id) {
             self.web.go(id, Nav::Reload);
         }
     }

@@ -374,8 +374,9 @@ fn pe_subsystem(path: &std::path::Path) -> Option<u16> {
     Some(u16::from_le_bytes(s))
 }
 
+/// `with_image`: whether it is a window app is read too, from its file (a virus scanner may look at each one).
 #[cfg(windows)]
-fn proc_info(pid: u32) -> ProcInfo {
+fn proc_info(pid: u32, with_image: bool) -> ProcInfo {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -401,7 +402,8 @@ fn proc_info(pid: u32) -> ProcInfo {
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
     // SAFETY: `buf` holds `len` units and `len` is updated to the count written.
-    let named = unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) } != 0;
+    let named =
+        with_image && unsafe { QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len) } != 0;
     // ProcessConsoleHostProcess (49): the pid of the process's console host, with flags in the
     // two low bits.
     let mut host: usize = 0;
@@ -435,7 +437,7 @@ fn proc_info(pid: u32) -> ProcInfo {
 /// The console host of a process (flags masked off), None when it cannot be read.
 #[cfg(windows)]
 fn console_host_of(pid: u32) -> Option<usize> {
-    proc_info(pid).console
+    proc_info(pid, false).console
 }
 
 #[cfg(windows)]
@@ -532,7 +534,7 @@ fn kill_descendants(root: u32) {
     let cache = std::cell::RefCell::new(std::collections::HashMap::<u32, ProcInfo>::new());
     let info = |pid: u32| {
         *cache.borrow_mut().entry(pid).or_insert_with(|| {
-            let mut i = proc_info(pid);
+            let mut i = proc_info(pid, true);
             i.console_visible = i.console.is_some_and(|h| {
                 host_is_visible(
                     h as u32,
@@ -1118,7 +1120,7 @@ mod tests {
         let parents: std::collections::HashMap<u32, u32> = rows.iter().copied().collect();
         let windowed = visible_window_owners();
         let owners = hosts_of(&windowed);
-        let host = proc_info(pid).console?;
+        let host = proc_info(pid, true).console?;
         Some(host_is_visible(
             host as u32,
             &|x| parents.get(&x).copied(),

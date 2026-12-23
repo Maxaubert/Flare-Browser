@@ -763,7 +763,7 @@ impl Shell {
                         && at == url
                     {
                         self.own_seq += 1;
-                        self.web.run_script(
+                        self.web.run_quiet_script(
                             &tab,
                             self.own_seq,
                             &format!("window.scrollTo({x}, {y})"),

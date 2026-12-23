@@ -370,7 +370,7 @@ impl Shell {
         };
         if self.has_view(&id) {
             self.own_seq += 1;
-            self.web.run_script(&id, self.own_seq, EXIT_FULL);
+            self.web.run_quiet_script(&id, self.own_seq, EXIT_FULL);
         }
         true
     }

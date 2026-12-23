@@ -2223,7 +2223,7 @@ impl Ctl {
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
         self.show_newtab(&app, &v);
-        self.show_crash(&app, &v);
+        self.show_crash(&app);
         self.show_appearance(&app);
         self.show_window_look(&app);
         app.set_helper_actions(self.helper.actions());
