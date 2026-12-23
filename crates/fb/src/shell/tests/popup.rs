@@ -532,6 +532,38 @@ fn a_popup_stays_inside_the_page_and_a_second_click_closes_it() {
     assert!(fake.view(&Slot::overlay("t1")).is_none());
 }
 
+/// A link the popup opens in a new window: its tab comes to the front, the popup that had the keys goes, and the new
+/// page takes them.
+#[test]
+fn a_link_of_the_toolbar_popup_opens_a_tab_that_takes_the_keys() {
+    let (mut s, _fake, seen) = installed_shell(true);
+    s.open("http://127.0.0.1:1/page", rect(800));
+    drain(&mut s, &seen);
+    let anchor = PhysRect {
+        x: 700,
+        y: 5,
+        w: 26,
+        h: 26,
+    };
+    s.ext_action(0, anchor);
+    drain(&mut s, &seen);
+    assert!(s.ext_popup().is_some());
+    let acts = s.on_event(WebEvent::View {
+        slot: Slot::overlay("t1"),
+        event: Box::new(WebEvent::NewTab {
+            tab: "t1".into(),
+            url: "http://127.0.0.1:1/x".into(),
+        }),
+    });
+    assert_eq!(acts, vec![UiAct::FocusPage]);
+    assert!(s.ext_popup().is_none());
+    assert_eq!(order(&s), ["t1", "t2"]);
+    assert_eq!(s.active(), Some("t2"));
+    let ready = seen.lock().unwrap().drain(..).collect::<Vec<_>>();
+    let acts: Vec<UiAct> = ready.into_iter().flat_map(|e| s.on_event(e)).collect();
+    assert_eq!(acts, vec![UiAct::FocusPage]);
+}
+
 /// Audit 2026-12-07, finding 18, with the pages as tabs (2026-12-12): a toolbar button pressed with the settings
 /// tab in front opens no popup (the tab has no page for it to act on); from the page's tab it opens.
 #[test]
