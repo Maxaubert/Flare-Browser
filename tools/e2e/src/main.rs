@@ -148,6 +148,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         newtab_smooth::close_fast,
         Needs::Nothing,
     ),
+    (
+        "newtab-close-sleeping",
+        newtab_smooth::close_sleeping,
+        Needs::Nothing,
+    ),
     ("newtab-preload", newtab_preload::preload, Needs::Nothing),
     ("newtab-time", newtab_preload::time, Needs::ByName),
     (

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::tabs::front_title;
+use crate::server::LATE_TITLE;
+use crate::tabs::{active, check, front_title, tabs};
 use crate::{Ctx, Run, frames, shots};
 
 /// Under this share of samples off the commonest colour a frame is empty (the ground, black, one flat picture).
@@ -122,6 +123,73 @@ fn fast(ctx: &Ctx, own: Option<String>) -> Result<(), String> {
     } else {
         Err(wrong.join("\n"))
     }
+}
+
+/// The tabs `newtab-close-sleeping` closes, each onto one that sleeps.
+const SLEEPERS: usize = 4;
+
+/// `newtab-close-sleeping`: the front tab of a restored session is closed, again and again, and the next one sleeps: its
+/// view is made then, and its page is served late (`server::LATE_MS`). The closed page stays up until that one has
+/// painted: no frame may be empty. On a PC so slow that the app gave up waiting (it says so in its log), a close says
+/// nothing; one of them has to.
+pub fn close_sleeping(ctx: &Ctx) -> Result<(), String> {
+    let saved: Vec<Value> = (0..=SLEEPERS)
+        .map(|i| json!({"url": format!("{}/late?n={i}", ctx.base), "title": format!("Saved {i}")}))
+        .collect();
+    let session = json!({"version": 1, "tabs": saved, "active": 0}).to_string();
+    let flags = [OsString::from("--e2e-motion")];
+    let mut run = Run::start_with(ctx, "", &flags, |p| {
+        std::fs::write(p.join(fb_win::names::SESSION_FILE), session)
+    })?;
+    run.wait_for("the restored front tab", Duration::from_secs(30), |s| {
+        tabs(s).len() == SLEEPERS + 1 && front_title(s, LATE_TITLE)
+    })?;
+    std::thread::sleep(Duration::from_secs(1));
+    let a = area(&mut run)?;
+    let rec = frames::Recorder::start(run.hwnd()?, a, [0, 0, 0]);
+    std::thread::sleep(Duration::from_millis(200));
+    // The tab each close brought to the front, from when until when (wall clock, ms).
+    let mut closes = Vec::new();
+    for _ in 0..SLEEPERS {
+        let before = run.cmd(json!({"do": "noop"}))?;
+        let from = frames::wall_ms();
+        let next = active(&run.key("ctrl+w")?);
+        check(
+            tabs(&before)
+                .iter()
+                .any(|t| t["id"] == next.as_str() && t["asleep"] == true),
+            "the next tab did not sleep",
+            &before,
+        )?;
+        run.wait_for("the woken tab", Duration::from_secs(5), |s| {
+            active(s) == next && front_title(s, LATE_TITLE)
+        })?;
+        std::thread::sleep(Duration::from_millis(1000));
+        closes.push((next, from, frames::wall_ms()));
+    }
+    let seen = rec.finish()?;
+    let log = read_log(&run);
+    for line in log.lines().filter(|l| l.contains("new tab shown (")) {
+        println!("  {line}");
+    }
+    closes.retain(|(tab, _, _)| {
+        !log.lines()
+            .any(|l| l.contains(&format!("new tab shown (late) tab={tab} ")))
+    });
+    println!("{} of {SLEEPERS} closes in time", closes.len());
+    if closes.is_empty() {
+        return Err("no woken page painted in time: nothing to go by".into());
+    }
+    let judged: Vec<frames::Frame> = (seen.into_iter())
+        .filter(|f| {
+            closes
+                .iter()
+                .any(|(_, from, to)| (*from..*to).contains(&f.ms))
+        })
+        .collect();
+    let wrong = empty_while(&run, "closed onto sleeping ones", &judged);
+    run.quit()?;
+    wrong.map_or(Ok(()), Err)
 }
 
 /// The front view's box, once it is shown and its page has had time to paint.

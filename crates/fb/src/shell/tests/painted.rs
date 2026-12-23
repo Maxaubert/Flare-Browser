@@ -131,3 +131,88 @@ fn a_new_tab_closed_unseen_leaves_the_screen_as_it_is_until_the_next_page_has_pa
     s.tick(t + ms(hold::SWAP_MS + 2));
     assert!(up(&fake, &first) && !up(&fake, &old));
 }
+
+/// The engine has no view of `tab` yet, or its page went elsewhere: the question numbered `id` fails.
+fn refuse(s: &mut Shell, tab: &str, id: u64) {
+    s.on_event(WebEvent::Cdp {
+        tab: tab.into(),
+        id,
+        result: Err("no web view".into()),
+    });
+}
+
+/// The front one of two restored tabs, `t1`, was closed: `t2` slept, and its view is only being made now.
+fn closed_onto_a_sleeping_tab() -> (Shell, FakeWeb) {
+    let (mut s, fake, seen) = shell();
+    s.restore(
+        &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
+        None,
+        rect(800),
+    );
+    drain(&mut s, &seen);
+    assert!(s.is_asleep("t2"));
+    s.close_tab("t1");
+    assert_eq!(s.active(), Some("t2"));
+    (s, fake)
+}
+
+/// The closed page went at once, and the window was empty until the next one was made and loaded.
+#[test]
+fn a_page_closed_onto_a_sleeping_tab_stays_until_that_one_has_painted() {
+    let (mut s, fake) = closed_onto_a_sleeping_tab();
+    let t = Instant::now();
+    assert!(up(&fake, "t1") && s.is_held("t2"));
+    let first = asked(&fake, "t2");
+    assert_eq!(first.len(), 1);
+    // The view is not there yet: no paint, and it is asked again at the next look.
+    refuse(&mut s, "t2", first[0]);
+    s.tick(t + ms(hold::PAINT_MS + 10));
+    assert!(up(&fake, "t1") && s.is_held("t2"), "nothing painted yet");
+    let again = asked(&fake, "t2");
+    assert_eq!(again.len(), 2);
+    answer(&mut s, "t2", again[1]);
+    let placed = t + ms(hold::PAINT_MS + 20);
+    s.tick(placed);
+    assert!(up(&fake, "t1") && !s.is_held("t2"), "in its place");
+    answer(&mut s, "t2", *asked(&fake, "t2").last().unwrap());
+    s.tick(placed + ms(hold::SWAP_MS + 1));
+    assert!(!up(&fake, "t1") && up(&fake, "t2"));
+    assert_eq!(fake.controllers(), 1);
+}
+
+/// It loads from the network: the closed page does not stay for as long as for a page that was there.
+#[test]
+fn a_woken_page_that_never_paints_holds_the_closed_one_for_a_shorter_time() {
+    let (mut s, fake) = closed_onto_a_sleeping_tab();
+    let t = Instant::now();
+    s.tick(t + ms(hold::CLOSE_MS / 5));
+    assert!(up(&fake, "t1") && s.is_held("t2"));
+    let late = t + ms(hold::CLOSE_MS / 2);
+    s.tick(late);
+    assert!(!s.is_held("t2"));
+    s.tick(late + ms(hold::SWAP_MS + 1));
+    assert!(!up(&fake, "t1") && up(&fake, "t2"));
+}
+
+/// A tab opened or woken a moment ago has no view to ask: its failed answer counted as painted.
+#[test]
+fn a_next_page_whose_view_is_still_being_made_has_not_painted() {
+    for failed in [false, true] {
+        let (mut s, fake, seen) = three();
+        drain(&mut s, &seen);
+        loaded_all(&mut s);
+        let p = s.pages.get_mut("t2").unwrap();
+        p.ready = false;
+        p.failed = failed.then(|| "gone".to_string());
+        s.close_tab("t3");
+        assert_eq!(s.active(), Some("t2"));
+        let t = Instant::now();
+        for after in [hold::PAINT_MS + 10, hold::PAINT_MS + hold::SWAP_MS + 20] {
+            refuse(&mut s, "t2", *asked(&fake, "t2").last().unwrap());
+            s.tick(t + ms(after));
+        }
+        // A page that failed never will: it is not waited for.
+        assert_eq!(up(&fake, "t3"), !failed, "failed: {failed}");
+        assert_eq!(s.is_held("t2"), !failed, "failed: {failed}");
+    }
+}

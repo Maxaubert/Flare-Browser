@@ -301,6 +301,12 @@ setTimeout(grab, 300); setTimeout(grab, 1500); setTimeout(function () { grab(); 
         "fb-e2e slow picture",
         "<style>body{margin:0}div{height:200px;background:#c06020}</style><div></div><p>A page with a picture that takes long.</p><img src=\"/shop/slow\">",
     ),
+    // Its answer comes only after `LATE_MS`.
+    (
+        "/late",
+        LATE_TITLE,
+        "<style>body{margin:0}div{height:200px;background:#2060c0}</style><div></div><p>A page that is served late.</p>",
+    ),
     // Two pages filled with one strong colour each (PR 15): a frame that shows anything else in the page area while
     // the centered bar opens (the window's ground, a page from before) is seen at once.
     (
@@ -546,6 +552,13 @@ pub const SHOP_TITLE: &str = "fb-e2e shop";
 /// The value of the shop's password field: it must never show in a snapshot.
 pub const SHOP_SECRET: &str = "hunter2-fb-secret";
 
+/// `/late`'s title.
+pub const LATE_TITLE: &str = "fb-e2e late";
+
+/// How long `/late` takes to answer: with the time to make a view, well under what a closed page waits for a tab that
+/// slept (0.7 s, `WAKE_MS` in `hold.rs`).
+pub const LATE_MS: u64 = 250;
+
 /// How long `/shop/slow` takes to answer.
 pub const SHOP_SLOW_MS: u64 = 1500;
 
@@ -665,6 +678,9 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
     let bare = path.split(['?', '#']).next().unwrap_or("");
     if bare == "/shop/slow" {
         std::thread::sleep(Duration::from_millis(SHOP_SLOW_MS));
+    }
+    if bare == "/late" {
+        std::thread::sleep(Duration::from_millis(LATE_MS));
     }
     match bare {
         "/hang" => {
