@@ -10,6 +10,8 @@
 //! Ask only once every file is written. The engine's processes are in the job object and end with us.
 
 use crate::settings_writer;
+use fb_win::diag;
+use slint::winit_030::winit::event::{StartCause, WindowEvent};
 use slint::winit_030::winit::event_loop::ActiveEventLoop;
 use slint::winit_030::{CustomApplicationHandler, EventResult};
 use std::cell::RefCell;
@@ -68,11 +70,35 @@ pub fn loop_ended() {
     TICKS.with(|t| t.borrow_mut().take());
 }
 
-/// The winit hook that ends a loop whose posted quit did not arrive.
+/// The winit hook that ends a loop whose posted quit did not arrive. It also tells the log's stall watchdog when the
+/// loop turns and when it waits (there is one hook for the whole app).
 pub struct EndLoop;
 
 impl CustomApplicationHandler for EndLoop {
+    fn new_events(&mut self, _: &ActiveEventLoop, _: StartCause) -> EventResult {
+        diag::loop_woke();
+        EventResult::Propagate
+    }
+
+    fn window_event(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: slint::winit_030::winit::window::WindowId,
+        _: Option<&slint::winit_030::winit::window::Window>,
+        _: Option<&slint::Window>,
+        event: &WindowEvent,
+    ) -> EventResult {
+        // Until the turn ends or a named piece of work begins.
+        diag::crumb(match event {
+            WindowEvent::RedrawRequested => "draw",
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => "resize",
+            _ => "window-event",
+        });
+        EventResult::Propagate
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) -> EventResult {
+        diag::loop_waits();
         if !event_loop.exiting() && direct_exit_due(ASKED.get().copied(), Instant::now()) {
             log::warn!("quit: the posted quit did not arrive: ending the event loop directly");
             event_loop.exit();

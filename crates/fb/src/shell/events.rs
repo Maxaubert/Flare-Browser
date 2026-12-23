@@ -552,17 +552,29 @@ impl Shell {
         self.flush_perms();
         let probe_tab = self.ext_tab.as_deref() == Some(tab.as_str());
         match &e {
-            WebEvent::Ready { .. } => fb_win::diag::at(&tab, "view_at"),
+            WebEvent::Ready { .. } => {
+                fb_win::diag::step("view");
+                fb_win::diag::at(&tab, "view_at");
+            }
             WebEvent::Loading { .. } => fb_win::diag::at(&tab, "nav_at"),
             WebEvent::Loaded { .. } => {
                 fb_win::diag::at(&tab, "loaded_at");
+                // Not the blank page the start's extensions wait on.
+                if self.active() == Some(tab.as_str()) && self.hold_tab.as_ref() != Some(&tab) {
+                    fb_win::diag::start_done("loaded");
+                }
                 // The new tab page is done when it says ready, not at its load.
                 if !self.ntp_waiting(&tab) {
                     fb_win::diag::finish(&tab, "loaded");
                 }
             }
             WebEvent::Gone { .. } => fb_win::diag::finish(&tab, "gone"),
-            WebEvent::Failed { .. } => fb_win::diag::finish(&tab, "failed"),
+            WebEvent::Failed { .. } => {
+                if self.active() == Some(tab.as_str()) {
+                    fb_win::diag::start_done("failed");
+                }
+                fb_win::diag::finish(&tab, "failed");
+            }
             _ => {}
         }
         if self.pages.contains_key(&tab) {

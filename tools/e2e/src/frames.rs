@@ -183,6 +183,27 @@ fn keep(kept: &mut Vec<(u64, crate::shots::Picture)>, ms: u64, px: &[u8], cw: i3
     }
 }
 
+/// The lines of the app's log within `before` ms before and `after` ms after the wall clock time `ms`.
+pub fn log_near(log: &str, ms: u64, before: u64, after: u64) -> Vec<&str> {
+    let day = 24 * 3_600_000;
+    let at = ms % day;
+    log.lines()
+        .filter(|l| {
+            log_ms(l).is_some_and(|t| {
+                let since = (t + day - at) % day;
+                since <= after || day - since <= before
+            })
+        })
+        .collect()
+}
+
+/// The time of day of a log line (`[2026-12-23T07:08:41.050Z ...`), in ms.
+fn log_ms(line: &str) -> Option<u64> {
+    let t = line.strip_prefix('[')?.split_once('T')?.1.get(..12)?;
+    let n = |from: usize, to: usize| t.get(from..to)?.parse::<u64>().ok();
+    Some(((n(0, 2)? * 60 + n(3, 5)?) * 60 + n(6, 8)?) * 1000 + n(9, 12)?)
+}
+
 /// Wall clock, ms since 1970.
 pub fn wall_ms() -> u64 {
     std::time::SystemTime::now()
@@ -228,7 +249,17 @@ fn sample(px: &[u8], cw: i32, ch: i32, a: Area, want: [u8; 3]) -> Frame {
 
 #[cfg(test)]
 mod tests {
-    use super::same_hue;
+    use super::{log_near, same_hue};
+
+    #[test]
+    fn the_log_lines_around_a_moment_are_found() {
+        let log = "[2026-12-23T00:00:01.050Z INFO  diag] a\n[2026-12-23T00:00:01.250Z INFO  diag] b\nno time\n\
+                   [2026-12-23T00:00:09.000Z INFO  diag] c\n";
+        let day = 24 * 3_600_000;
+        let near = log_near(log, 5 * day + 1200, 200, 100);
+        assert_eq!(near.len(), 2, "{near:?}");
+        assert!(log_near(log, 5 * day + 1200, 10, 10).is_empty());
+    }
 
     #[test]
     fn the_page_colour_is_known_at_any_brightness() {

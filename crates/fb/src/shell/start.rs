@@ -40,15 +40,23 @@ impl Shell {
     pub(super) fn new_start_tab(&mut self, place: Place, front: bool) -> String {
         let custom = self.start_page.url();
         // The new tab page made ahead becomes the tab (never for the person's own address, which is not preloaded).
-        if custom.is_none()
-            && front
-            && let Some(id) = self.adopt_spare(&place)
-        {
-            return id;
-        }
+        let ahead = if custom.is_some() {
+            "made_ahead=own-address"
+        } else if !front {
+            "made_ahead=behind"
+        } else {
+            match self.adopt_spare(&place) {
+                Ok(id) => {
+                    diag::note(&id, "made_ahead=yes");
+                    return id;
+                }
+                Err(why) => why,
+            }
+        };
         self.opening_start = custom.is_some();
         let id = self.new_tab(custom.as_deref().unwrap_or(START_PAGE), place, front);
         self.opening_start = false;
+        diag::note(&id, ahead);
         id
     }
 

@@ -182,7 +182,7 @@ impl Shell {
             self.placed.insert(h.tab.clone(), area);
             self.web.set_bounds(&h.tab, area);
             h.placed = Some(now);
-            log::debug!(
+            log::info!(
                 target: diag::TARGET,
                 "new tab shown ({why}) tab={} after_ms={}",
                 h.tab,

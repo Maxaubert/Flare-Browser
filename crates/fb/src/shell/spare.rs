@@ -277,19 +277,22 @@ impl Shell {
         });
     }
 
-    /// The spare becomes a tab at `place`, in front. None: there is none to use, and the tab is made as any other.
-    pub(super) fn adopt_spare(&mut self, place: &Place) -> Option<String> {
-        let spare = self.win.spare.as_ref()?;
+    /// The spare becomes a tab at `place`, in front. Err: there is none to use (why, for the log), and the tab is made
+    /// as any other.
+    pub(super) fn adopt_spare(&mut self, place: &Place) -> Result<String, &'static str> {
+        let Some(spare) = self.win.spare.as_ref() else {
+            return Err("made_ahead=none");
+        };
         // While it paints below the window its page is visible already, and would say nothing when its tab shows it.
         if matches!(spare.warm, Warm::Showing(_)) {
-            return None;
+            return Err("made_ahead=painting");
         }
         let tab = spare.tab.clone();
         let usable = self.web_ntp_active()
             && !self.ntp_fallback.contains(&tab)
             && self.pages.get(&tab).is_some_and(|p| p.failed.is_none());
         if !usable {
-            return None;
+            return Err("made_ahead=unusable");
         }
         self.win.spare = None;
         let now = Instant::now();
@@ -312,6 +315,6 @@ impl Shell {
         // The most visited sites may have changed since it asked.
         self.lib.ask_tiles();
         diag::part(&id, "handler", now.elapsed());
-        Some(id)
+        Ok(id)
     }
 }

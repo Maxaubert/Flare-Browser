@@ -14,12 +14,12 @@ use std::time::{Duration, Instant};
 /// The log target of the action lines: `FB_LOG=info,diag=debug` shows every action, not only the slow ones.
 pub const TARGET: &str = "diag";
 
-/// An action that took longer is logged at info.
-pub const SLOW_ACTION: Duration = Duration::from_millis(200);
 /// An action that waits for a page and has none by now is logged as it stands.
 pub const ACTION_LIMIT: Duration = Duration::from_secs(10);
 /// A piece of the UI thread's work that took longer is logged.
 pub const SLOW_SPAN: Duration = Duration::from_millis(50);
+/// One turn of the event loop (its timers, events and drawing) that took longer is logged.
+pub const SLOW_TURN: Duration = Duration::from_millis(100);
 /// The event loop's heartbeat (the app's 50 ms tick) may be this old before it is a stall: 150 ms and one tick.
 pub const STALL_AFTER: Duration = Duration::from_millis(200);
 /// The watchdog's own 100 ms took this long: the PC slept, and the window's silence is not told.
@@ -142,6 +142,14 @@ impl Actions {
         }
     }
 
+    /// A word on how the action went, at the end of its line.
+    pub fn note(&mut self, tab: &str, note: &str) {
+        if let Some(a) = self.of(tab) {
+            a.note.push(' ');
+            a.note.push_str(note);
+        }
+    }
+
     /// A piece of the UI thread's work that every open action waited for.
     pub fn busy(&mut self, name: &'static str, ms: u64) {
         for a in &mut self.open {
@@ -212,8 +220,11 @@ fn millis(d: Duration) -> u64 {
 pub const STUCK_AFTER: Duration = Duration::from_secs(2);
 
 static ACTIONS: Mutex<Actions> = Mutex::new(Actions { open: Vec::new() });
-/// What the UI thread did last: a fixed word and when it began.
-static LAST: Mutex<(&str, Option<Instant>)> = Mutex::new(("start", None));
+/// What the UI thread does now, and the last piece of work that ended.
+static DOING: Mutex<Doing> = Mutex::new(Doing {
+    now: "start",
+    ended: "none",
+});
 /// When each picture of a page still under way was asked for.
 static STILLS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 /// A picture not answered by now never will be (its view closed first): it is no longer counted.
@@ -223,22 +234,82 @@ fn actions<R>(f: impl FnOnce(&mut Actions) -> R) -> R {
     f(&mut ACTIONS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// Every action, so the log tells how long they usually take (a person makes few of them).
 fn emit(line: &Line) {
-    let level = if line.total >= SLOW_ACTION {
-        log::Level::Info
-    } else {
-        log::Level::Debug
-    };
-    log::log!(target: TARGET, level, "{}", line.text);
+    log::info!(target: TARGET, "{}", line.text);
 }
 
 fn emit_all(lines: Vec<Line>) {
     lines.iter().for_each(emit);
 }
 
+/// The word while the event loop waits for something to do.
+const IDLE: &str = "idle";
+/// The word inside a turn of the event loop, between the named pieces of work.
+const LOOP: &str = "loop";
+
+/// What the UI thread does, in fixed words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Doing {
+    now: &'static str,
+    ended: &'static str,
+}
+
+impl Doing {
+    /// A piece of work begins: the word it began in comes back at its end.
+    fn begin(&mut self, what: &'static str) -> &'static str {
+        std::mem::replace(&mut self.now, what)
+    }
+
+    fn end(&mut self, what: &'static str, outer: &'static str) {
+        *self = Doing {
+            now: outer,
+            ended: what,
+        };
+    }
+
+    /// For a line of the log: between named pieces, the one that ended last helps to find the place.
+    fn words(self) -> String {
+        if self.now == IDLE || self.now == LOOP {
+            format!("{} after={}", self.now, self.ended)
+        } else {
+            self.now.to_string()
+        }
+    }
+}
+
+fn doing<R>(f: impl FnOnce(&mut Doing) -> R) -> R {
+    f(&mut DOING.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// Notes what the UI thread starts to do (for the stall line). Fixed words only.
 pub fn crumb(what: &'static str) {
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = (what, Some(Instant::now()));
+    doing(|d| d.begin(what));
+}
+
+/// How many turns the event loop made, and when the one under way began (ms from [`EPOCH`], 0: it waits).
+static TURNS: AtomicU64 = AtomicU64::new(0);
+static TURN_AT: AtomicU64 = AtomicU64::new(0);
+
+/// The event loop woke: a turn begins.
+pub fn loop_woke() {
+    TURNS.fetch_add(1, Relaxed);
+    TURN_AT.store(since_epoch(), Relaxed);
+    crumb(LOOP);
+}
+
+/// The event loop is about to wait: the turn is over.
+pub fn loop_waits() {
+    let at = TURN_AT.swap(0, Relaxed);
+    let was = doing(|d| {
+        let was = d.ended;
+        d.now = IDLE;
+        was
+    });
+    let took = since_epoch().saturating_sub(at);
+    if at != 0 && took >= millis(SLOW_TURN) {
+        log::info!(target: TARGET, "slow loop turn ms={took} last={was}");
+    }
 }
 
 pub fn begin(kind: Kind, tab: &str) {
@@ -256,6 +327,11 @@ pub fn begin(kind: Kind, tab: &str) {
 
 pub fn waits(tab: &str) {
     actions(|a| a.waits(tab));
+}
+
+/// A word on how the tab's action went (fixed words only).
+pub fn note(tab: &str, note: &str) {
+    actions(|a| a.note(tab, note));
 }
 
 pub fn part(tab: &str, name: &'static str, took: Duration) {
@@ -320,13 +396,15 @@ pub fn still_answered(at: Instant, bytes: usize) {
 /// action when it took 2 ms or more, and a line of its own when it was slow.
 pub struct Span {
     name: &'static str,
+    /// What it began in.
+    outer: &'static str,
     start: Instant,
 }
 
 pub fn span(name: &'static str) -> Span {
-    crumb(name);
     Span {
         name,
+        outer: doing(|d| d.begin(name)),
         start: Instant::now(),
     }
 }
@@ -334,6 +412,7 @@ pub fn span(name: &'static str) -> Span {
 impl Drop for Span {
     fn drop(&mut self) {
         let took = self.start.elapsed();
+        doing(|d| d.end(self.name, self.outer));
         if took >= Duration::from_millis(2) {
             actions(|a| a.busy(self.name, millis(took)));
         }
@@ -341,6 +420,35 @@ impl Drop for Span {
             log::info!(target: TARGET, "slow ui={} ms={}", self.name, took.as_millis());
         }
     }
+}
+
+// ---- the start ----
+
+/// The steps of the start so far: a name and the ms since the process began. None once they are told.
+static STEPS: Mutex<Option<Vec<(&'static str, u64)>>> = Mutex::new(Some(Vec::new()));
+
+/// A step of the start is done. Nothing after [`start_done`].
+pub fn step(name: &'static str) {
+    if let Some(s) = STEPS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        s.push((name, sys::process_age_ms()));
+    }
+}
+
+/// The start is over with `name` (the first page loaded, or failed): one line with every step, once.
+pub fn start_done(name: &'static str) {
+    step(name);
+    let steps = STEPS.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(steps) = steps {
+        log::info!(target: TARGET, "start{}", step_words(&steps));
+    }
+}
+
+fn step_words(steps: &[(&'static str, u64)]) -> String {
+    let mut text = String::new();
+    for (name, ms) in steps {
+        let _ = write!(text, " {name}={ms}");
+    }
+    text
 }
 
 // ---- the stall watchdog ----
@@ -383,8 +491,13 @@ struct Stall {
     since: u64,
     ui: u64,
     system: (u64, u64),
-    /// What the UI thread had begun when the stall was seen (later it has moved on).
-    last: &'static str,
+    /// What the UI thread did when the stall was seen (later it has moved on).
+    last: Doing,
+    /// The turns the event loop had made by then: more at the end say that it ran, but its timers did not.
+    turns: u64,
+    /// What Windows did with the window then (`moving`, `menu`), and whether it was the one in front.
+    window: &'static str,
+    front: bool,
     told: bool,
 }
 
@@ -423,7 +536,10 @@ fn watch(thread: &sys::Thread) {
                     since: beat,
                     ui: ui_before,
                     system: sys::system_times(),
-                    last: last(),
+                    last: doing(|d| *d),
+                    turns: TURNS.load(Relaxed),
+                    window: thread.window_mode(),
+                    front: sys::in_front(),
                     told: false,
                 });
             }
@@ -434,28 +550,27 @@ fn watch(thread: &sys::Thread) {
                     log::warn!(
                         target: TARGET,
                         "ui stall ongoing: {age} ms so far, last={}",
-                        s.last
+                        s.last.words()
                     );
                 }
             }
             (Some(s), false) => {
                 log::warn!(
                     target: TARGET,
-                    "ui stall ms={} last={} ui_cpu_ms={} sys_cpu={}",
+                    "ui stall ms={} last={} ui_cpu_ms={} sys_cpu={} turns={} window={} front={}",
                     beat.saturating_sub(s.since),
-                    s.last,
+                    s.last.words(),
                     thread.cpu_ms().saturating_sub(s.ui),
                     percent(s.system, sys::system_times()),
+                    TURNS.load(Relaxed).saturating_sub(s.turns),
+                    s.window,
+                    s.front,
                 );
                 stall = None;
             }
             (None, false) => ui_before = thread.cpu_ms(),
         }
     }
-}
-
-fn last() -> &'static str {
-    LAST.lock().unwrap_or_else(|e| e.into_inner()).0
 }
 
 /// The share of the time between two readings `(busy, total)` that the processors were busy.
@@ -472,12 +587,18 @@ mod sys {
     use windows_sys::Win32::Foundation::{
         DUPLICATE_SAME_ACCESS, DuplicateHandle, FILETIME, HANDLE,
     };
+    use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetCurrentThread, GetSystemTimes, GetThreadTimes,
+        GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId,
+        GetProcessTimes, GetSystemTimes, GetThreadTimes,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GUI_INMENUMODE, GUI_INMOVESIZE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GUITHREADINFO,
+        GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
     };
 
-    /// A real handle of one thread (kept for the run).
-    pub struct Thread(usize);
+    /// A real handle of one thread (kept for the run), and its id.
+    pub struct Thread(usize, u32);
 
     pub fn this_thread() -> Option<Thread> {
         let mut h: HANDLE = std::ptr::null_mut();
@@ -494,7 +615,8 @@ mod sys {
                 DUPLICATE_SAME_ACCESS,
             )
         };
-        (ok != 0).then_some(Thread(h as usize))
+        // SAFETY: a plain query.
+        (ok != 0).then_some(Thread(h as usize, unsafe { GetCurrentThreadId() }))
     }
 
     fn zero() -> FILETIME {
@@ -508,7 +630,57 @@ mod sys {
         (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)
     }
 
+    /// How long this process has run.
+    pub fn process_age_ms() -> u64 {
+        let (mut c, mut e, mut k, mut u) = (zero(), zero(), zero(), zero());
+        // SAFETY: the pseudo-handle of this process and four valid out values.
+        let ok = unsafe {
+            GetProcessTimes(
+                GetCurrentProcess(),
+                &raw mut c,
+                &raw mut e,
+                &raw mut k,
+                &raw mut u,
+            )
+        };
+        if ok == 0 {
+            return 0;
+        }
+        let mut now = zero();
+        // SAFETY: a valid out value.
+        unsafe { GetSystemTimeAsFileTime(&raw mut now) };
+        units(now).saturating_sub(units(c)) / 10_000
+    }
+
+    /// The window in front of all is one of this process.
+    pub fn in_front() -> bool {
+        let mut pid = 0;
+        // SAFETY: plain queries; `pid` is a valid out value, and no window in front gives 0.
+        unsafe {
+            GetWindowThreadProcessId(GetForegroundWindow(), &raw mut pid);
+            pid == GetCurrentProcessId()
+        }
+    }
+
     impl Thread {
+        /// What Windows does with the thread's windows: it holds the app's timers while one is moved or sized.
+        pub fn window_mode(&self) -> &'static str {
+            // SAFETY: plain old data; all zeroes is a valid value of it.
+            let mut g: GUITHREADINFO = unsafe { std::mem::zeroed() };
+            g.cbSize = u32::try_from(std::mem::size_of::<GUITHREADINFO>()).unwrap_or(0);
+            // SAFETY: a valid in-out value of the size it says; an ended thread fails the call.
+            if unsafe { GetGUIThreadInfo(self.1, &raw mut g) } == 0 {
+                return "?";
+            }
+            if g.flags & GUI_INMOVESIZE != 0 {
+                "moving"
+            } else if g.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE) != 0 {
+                "menu"
+            } else {
+                "still"
+            }
+        }
+
         pub fn cpu_ms(&self) -> u64 {
             let (mut c, mut e, mut k, mut u) = (zero(), zero(), zero(), zero());
             // SAFETY: a live thread handle and four valid out values.
@@ -550,6 +722,15 @@ mod sys {
         pub fn cpu_ms(&self) -> u64 {
             0
         }
+        pub fn window_mode(&self) -> &'static str {
+            "?"
+        }
+    }
+    pub fn process_age_ms() -> u64 {
+        0
+    }
+    pub fn in_front() -> bool {
+        false
     }
     pub fn system_times() -> (u64, u64) {
         (0, 0)
@@ -696,7 +877,7 @@ pub fn log_panics() {
                     f,
                     "PANIC thread={} at={place} last={}\n{trace}",
                     thread.name().unwrap_or("?"),
-                    last(),
+                    doing(|d| *d).words(),
                 );
             }
             PANICKING.store(false, Relaxed);
@@ -793,6 +974,46 @@ mod tests {
         f.write(b"aaaaaaaa\n");
         f.write(b"bbbbbbbb\n");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "bbbbbbbb\n");
+    }
+
+    #[test]
+    fn work_inside_work_gives_the_outer_word_back() {
+        let mut d = Doing {
+            now: LOOP,
+            ended: "none",
+        };
+        let outer = d.begin("tick");
+        let inner = d.begin("sync");
+        assert_eq!((outer, inner), (LOOP, "tick"));
+        assert_eq!(d.words(), "sync");
+        d.end("sync", inner);
+        assert_eq!(d.words(), "tick");
+        d.end("tick", outer);
+        assert_eq!(d.words(), "loop after=tick");
+        d.now = IDLE;
+        assert_eq!(d.words(), "idle after=tick");
+    }
+
+    #[test]
+    fn a_note_ends_the_actions_line() {
+        let t = Instant::now();
+        let mut a = Actions::default();
+        let _ = a.begin(Kind::NewTab, "t5", " stills_open=1".into(), t);
+        a.note("t5", "made_ahead=no");
+        let line = a.finish("t5", "loaded", at(t, 7)).expect("open");
+        assert_eq!(
+            line.text,
+            "action=new-tab tab=t5 total_ms=7 done=loaded stills_open=1 made_ahead=no"
+        );
+    }
+
+    #[test]
+    fn the_steps_of_the_start_are_told_in_order() {
+        assert_eq!(
+            step_words(&[("log", 12), ("shown", 90)]),
+            " log=12 shown=90"
+        );
+        assert!(sys::process_age_ms() < 24 * 3600 * 1000);
     }
 
     #[test]

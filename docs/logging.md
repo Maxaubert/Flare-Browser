@@ -4,14 +4,17 @@ The log is `<profile>\logs\fb.log` (the profile is `%APPDATA%\FlareBrowser`). At
 A thread of its own writes it, so a slow disk never holds the window. It holds tab ids, fixed words and numbers,
 never an address, a title or typed text (code: `crates/fb-win/src/diag.rs`).
 
-For every action, not only the slow ones, start the app with `FB_LOG=info,diag=debug`.
+For the views' own steps too, start the app with `FB_LOG=info,diag=debug`.
 
 ## Lines to look for
 
 | Line | Meaning |
 |---|---|
-| `action=new-tab tab=t5 total_ms=314 done=ntp-ready ...` | One tab action (`new-tab`, `close-tab`, `switch-tab`). Logged when it took 200 ms or more. |
-| `ui stall ms=1344 last=engine-close ui_cpu_ms=0 sys_cpu=99%` | The window did not answer for this long. `last` is what it began last. |
+| `action=new-tab tab=t5 total_ms=314 done=ntp-ready ...` | One tab action (`new-tab`, `close-tab`, `switch-tab`), every one of them (since 2026-12-23). |
+| `new tab shown (ready) tab=t5 after_ms=300` | A new tab that waited unseen took its place. |
+| `start log=40 ui=95 ... loaded=900` | The steps of the start, once: ms from the process's start until each was done. `layout` is the first layout of the window, `restored` the saved tabs, `view` the first page's view. |
+| `ui stall ms=1344 last=engine-close ui_cpu_ms=0 sys_cpu=99% turns=0 window=still front=true` | The window did not answer for this long. See "How to read a stall". |
+| `slow loop turn ms=140 last=sync` | One turn of the event loop (timers, events, drawing) took 100 ms or more. |
 | `ui stall ongoing: ...` | A stall of 2 s or more that has not ended yet. |
 | `slow ui=sync ms=80` | One piece of the window's work took 50 ms or more. |
 | `engine=still ms=1087 kib=23` | A picture of a page took 500 ms or more. |
@@ -38,14 +41,21 @@ action first, often a close before the page was ready), `timeout` (10 s), `gone`
 - `view_close`: closing the view.
 - `view_at`, `nav_at`, `loaded_at`: ms from the action until the view was there, the load began and the load ended.
 - `engine-*`: a call into the engine that took 2 ms or more (`engine-close`, `engine-visible`, ...).
+- `made_ahead`: whether a new tab was the page made ahead: `yes`, `none` (not there yet), `painting`, `unusable`,
+  `behind` (a tab in the background) or `own-address` (never made ahead).
 - `stills_open`: pictures of pages still under way when the action began.
 
 ## How to read a stall
 
+- `last` is what the window did when the stall was seen. `idle after=tick`: nothing, it waited for Windows, and the
+  tick was only the last thing to end. `loop after=...`: inside a turn, between two named pieces. Before 2026-12-23
+  `last=tick` meant either.
+- `turns`: how often the event loop went round meanwhile. 0: it was stuck in one place. Many: the loop ran, but its
+  timers did not, so the window still took clicks.
+- `window=moving` or `menu`: Windows held the app's timers, no real stall. `front=false`: another app was in front.
 - `ui_cpu_ms` near `ms`: the app itself was busy (drawing, decoding).
 - `ui_cpu_ms` near 0: the app waited for something, mostly the engine (`last=engine-...`).
 - `sys_cpu` near 100%: the whole PC was busy.
-- A move or resize of the window can report a stall that is not one: Windows holds the app's timers then.
 
 ## Measuring tabs
 
