@@ -82,6 +82,42 @@ fn a_pages_window_becomes_the_new_tabs_view_and_its_close_ends_the_tab() {
 }
 
 #[test]
+fn a_pages_window_shows_the_address_it_asked_for_only_once_it_is_there() {
+    let (mut s, _, _) = three();
+    s.pick("t1");
+    let bank = "https://bank.example/";
+    ask_window(&mut s, "t1", bank, 9);
+    let blank = |s: &Shell| {
+        let p = s.page_of("t4").unwrap();
+        assert_eq!(p.url, START_PAGE);
+        assert_eq!(Security::of(&p.url), Security::None);
+    };
+    blank(&s);
+    // Its page has the keys, not the address field.
+    assert_eq!(s.focus_front(), UiAct::FocusPage);
+    // On its way there it is still the opener's to write into; so is it when the load comes to nothing.
+    s.on_event(WebEvent::Loading {
+        tab: "t4".into(),
+        url: bank.into(),
+        nav: 1,
+    });
+    blank(&s);
+    s.on_event(WebEvent::Loaded {
+        tab: "t4".into(),
+        url: bank.into(),
+        ok: false,
+        status: String::new(),
+        nav: 1,
+    });
+    blank(&s);
+    s.on_event(WebEvent::Url {
+        tab: "t4".into(),
+        url: bank.into(),
+    });
+    assert_eq!(s.page_of("t4").unwrap().url, bank);
+}
+
+#[test]
 fn a_blank_window_a_page_writes_into_opens_as_a_live_tab() {
     let (mut s, fake, _) = three();
     s.pick("t1");

@@ -303,6 +303,8 @@ impl PageState {
     fn back_to_committed(&mut self) {
         if !self.committed.is_empty() {
             self.url.clone_from(&self.committed);
+        } else if self.window {
+            self.url = START_PAGE.to_string();
         }
     }
 }
@@ -1327,6 +1329,9 @@ impl Shell {
             self.web.answer_window(ask, Some(id));
             if let Some(p) = self.pages.get_mut(id) {
                 p.window = true;
+                // Its opener can write into it until its first page comes, and the address it asked for may never: the
+                // bar shows where the window is, not where it is said to go.
+                p.url = START_PAGE.to_string();
             }
         }
         self.keep_muted(id);
@@ -2227,7 +2232,9 @@ impl Shell {
             .as_deref()
             .filter(|_| self.hold_tab.as_deref() == self.active());
         let url = held.unwrap_or(&self.page().url);
-        if self.page().untouched || url.eq_ignore_ascii_case(START_PAGE) {
+        // A page's own window is no blank tab to type an address in, blank or not.
+        let blank = url.eq_ignore_ascii_case(START_PAGE) && !self.page().window;
+        if self.page().untouched || blank {
             UiAct::FocusAddress
         } else {
             UiAct::FocusPage
