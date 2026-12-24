@@ -655,6 +655,15 @@ document.title = 'fb-e2e heavy ready';</script>"
     html("fb-e2e heavy", &format!("<div id=\"box\"></div>{script}"))
 }
 
+/// How often each path (with its query) was asked for.
+static HITS: std::sync::Mutex<std::collections::BTreeMap<String, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// How often `path` (with its query) was asked for.
+pub fn hits(path: &str) -> usize {
+    HITS.lock().map_or(0, |h| h.get(path).copied().unwrap_or(0))
+}
+
 /// The longest request head read (the request line and the headers); the rest is ignored.
 const HEAD_MAX: usize = 16 * 1024;
 
@@ -681,8 +690,13 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
     if bare == "/shop/slow" {
         std::thread::sleep(Duration::from_millis(SHOP_SLOW_MS));
     }
+    if let Ok(mut seen) = HITS.lock() {
+        *seen.entry(path.to_string()).or_default() += 1;
+    }
     if bare == "/late" {
-        std::thread::sleep(Duration::from_millis(LATE_MS));
+        // `?ms=<n>`: so long, instead of `LATE_MS`.
+        let ms = (path.split_once("?ms=")).and_then(|(_, q)| q.split('&').next()?.parse().ok());
+        std::thread::sleep(Duration::from_millis(ms.unwrap_or(LATE_MS)));
     }
     match bare {
         "/hang" => {

@@ -6,7 +6,11 @@
 //! `newtab-time` environment: `FB_NT_RUNS` (9, about a minute), `FB_NT_WALL` (a wallpaper's id, such as `aurora`),
 //! `FB_NT_ADDRESS` (new tabs at the person's own address: a whole one, or a page of the test server such as
 //! `/slow-picture`; not `/green`, which the first tab shows; a slow one takes up to 4.5 s a new tab), `FB_NT_REST`
-//! (`1`: then memory and CPU at rest too, about a minute more).
+//! (`1`: then memory and CPU at rest too, about a minute more). `FB_E2E_NO_AHEAD=1` (any scenario) starts the app without
+//! the blank view made ahead for `FB_NT_ADDRESS`: run once with it and once without, and compare.
+//!
+//! `newtab-own-ahead`: that blank view asks the person's address for nothing until Ctrl+T, then for one page; the old
+//! page stays up while a slow site answers, and Back has nowhere to go.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -58,6 +62,62 @@ fn spare(run: &mut Run, other_than: &str) -> Result<String, String> {
         return Err(format!("the spare shows: {}", s["spare"]));
     }
     Ok(s["spare"]["id"].as_str().unwrap_or_default().to_string())
+}
+
+/// How long the site of `newtab-own-ahead` takes to answer.
+const SITE_MS: u64 = 1_000;
+
+pub fn own_ahead(ctx: &Ctx) -> Result<(), String> {
+    let path = format!("/late?ms={SITE_MS}&own-ahead");
+    let address = format!("{}{path}", ctx.base);
+    let mut run = start(ctx, |p| crate::tab_perf::own_address(p, &address))?;
+    let mut last = spare(&mut run, "")?;
+    // What a hidden page would have asked for by now.
+    std::thread::sleep(Duration::from_secs(1));
+    let before = crate::server::hits(&path);
+    if before != 0 {
+        return Err(format!(
+            "the address was asked {before} times before Ctrl+T"
+        ));
+    }
+    let rec = frames::Recorder::start(run.hwnd()?, area(&mut run)?, GREEN);
+    std::thread::sleep(Duration::from_millis(300));
+    for n in 1..=3 {
+        run.key("ctrl+t")?;
+        let s = run.wait_for(
+            "the address in the view made ahead",
+            Duration::from_secs(20),
+            |s| {
+                s["active"] == last.as_str()
+                    && s["loading"] != true
+                    && crate::tabs::front_title(s, crate::server::LATE_TITLE)
+            },
+        )?;
+        let asked = crate::server::hits(&path);
+        if asked != n || s["bar"]["can_back"] == true || tabs(&s) != n + 1 {
+            return Err(format!(
+                "after new tab {n}: {asked} requests, Back {}, {} tabs",
+                s["bar"]["can_back"],
+                tabs(&s)
+            ));
+        }
+        if s["ui"]["address"] != "" || s["ui"]["address_focused"] != true {
+            return Err(format!("the address field: {}", s["ui"]));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        last = spare(&mut run, &last)?;
+    }
+    let seen = rec.finish()?;
+    // The first page is one green all over: flat, but not empty.
+    let bare = (seen.iter())
+        .filter(|f| f.detail < FLAT && f.page_share < 0.5)
+        .count();
+    println!("{} frames, {bare} empty", seen.len());
+    run.quit()?;
+    if bare > 0 {
+        return Err(format!("{bare} of {} frames were empty", seen.len()));
+    }
+    Ok(())
 }
 
 /// How its document came to be, and what it is now.
@@ -251,6 +311,7 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
             .map_or(Ok(()), |a| crate::tab_perf::own_address(p, a))
     })?;
     let (mut times, mut unmarked, mut missed) = (Vec::new(), 0, 0);
+    let mut back = 0;
     for i in 0..runs {
         std::thread::sleep(Duration::from_secs(3));
         let a = area(&mut run)?;
@@ -279,6 +340,10 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
             let wall = run.script(false, "window.__ntp?window.__ntp.report().kind:null")?;
             println!("the wallpaper: {wall}");
         }
+        if own.is_some() {
+            let s = run.cmd(json!({"do": "noop"}))?;
+            back += usize::from(s["bar"]["can_back"] == true);
+        }
         run.key("ctrl+w")?;
     }
     println!("ms from Ctrl+T to the page on screen: {times:?}");
@@ -306,6 +371,18 @@ pub fn time(ctx: &Ctx) -> Result<(), String> {
         "of it the wait for the page, unseen",
         &numbers(&text, "new tab shown (", " after_ms="),
     );
+    if own.is_some() {
+        let ahead = |word: &str| {
+            text.lines()
+                .filter(|l| l.contains("action=new-tab") && l.contains(word))
+                .count()
+        };
+        println!(
+            "a blank view made ahead: used by {} new tabs, not there for {}; Back was on in {back} of {runs}",
+            ahead("made_ahead=yes-blank"),
+            ahead("made_ahead=no-blank")
+        );
+    }
     crate::tab_perf::report(&text);
     // How long each new page waited unseen before it took its place, and why it did (`hold.rs`).
     for line in text.lines().filter(|l| l.contains("new tab shown (")) {

@@ -8,6 +8,9 @@
 //!
 //! Only our own page is made ahead. The person's own new tab address is not: a hidden site would be visited, and
 //! could play, download or open windows, for a tab nobody opened.
+//!
+//! With that address the spare is a blank view that was never sent anywhere, in the front window only. Ctrl+T sends it
+//! to the address, so a new tab does not wait for its view to be made (about 50 ms).
 
 use super::*;
 
@@ -49,11 +52,13 @@ pub(crate) struct Spare {
     pub(super) tab: String,
     since: Instant,
     warm: Warm,
+    /// A view sent nowhere, for the person's own address; else it has our own page.
+    blank: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Warm {
-    /// Its page has not said it is ready.
+    /// Its page has not said it is ready (a blank one: the engine has not made the view).
     Loading,
     /// Shown below the window since then, to paint.
     Showing(Instant),
@@ -62,6 +67,13 @@ enum Warm {
 }
 
 impl Shell {
+    /// Whether a blank view is made ahead for the person's own new tab address: always, but for a test's
+    /// `--e2e-no-view-ahead`.
+    pub fn with_blank_ahead(mut self, on: bool) -> Self {
+        self.blank_ahead = on;
+        self
+    }
+
     /// The selected window's spare: its id, and whether it is ready for its tab (loaded, painted and hidden).
     pub fn spare(&self) -> Option<(&str, bool)> {
         self.win
@@ -110,7 +122,7 @@ impl Shell {
 
     /// What a widget keeps changed (notes typed in another tab, a to-do, a reset): a spare drew it before, would
     /// show the old text and could save it over the new one. Every window's goes; `by`, if it is a spare itself,
-    /// changes nothing (its own page's saves as it loads).
+    /// changes nothing (its own page's saves as it loads). A blank one drew nothing and stays.
     pub(crate) fn spares_stale(&mut self, by: Option<&str>, now: Instant) {
         if by.is_some_and(|t| self.is_spare(t)) {
             return;
@@ -123,7 +135,8 @@ impl Shell {
                 now.saturating_duration_since(*at) < Duration::from_millis(STALE_CALM_MS)
             })
             .map(|(_, wait)| wait);
-        let wait = if self.win.spare.is_some() || self.parked.values().any(|w| w.spare.is_some()) {
+        let drew = |w: &WinState| w.spare.as_ref().is_some_and(|s| !s.blank);
+        let wait = if drew(&self.win) || self.parked.values().any(drew) {
             let wait = last.map_or(STALE_MS, |w| (w * 2).min(STALE_MAX_MS));
             self.spare_stale = Some((now, wait));
             wait
@@ -132,7 +145,7 @@ impl Shell {
         };
         let after = Some(now + Duration::from_millis(wait));
         for id in self.windows() {
-            if self.select(id) {
+            if self.select(id) && self.win.spare.as_ref().is_none_or(|s| !s.blank) {
                 self.drop_spare();
                 self.win.spare_after = after;
             }
@@ -145,12 +158,22 @@ impl Shell {
         self.web_ntp_active() && self.start_page.url().is_none() && self.ext.is_none()
     }
 
+    /// New tabs open the person's own address, and the selected window is the one a blank view is worth having in.
+    fn blank_wanted(&self) -> bool {
+        self.blank_ahead
+            && self.front == self.win_id
+            && self.start_page.url().is_some()
+            && self.ext.is_none()
+    }
+
     /// Things are quiet enough to make a view nobody waits for.
     fn spare_may_start(&self, now: Instant, after: Instant) -> bool {
         // Not before the start is over, nor in a window behind, nor while a new or closed tab waits.
         self.front == self.win_id
             && self.hold_tab.is_none()
             && self.settle_at.is_none()
+            // The first view of the run is a web tab's, which waits for the saved extensions (`first_address`).
+            && !self.exts.must_hold()
             && self.win.hold.is_none()
             && self.win.closing.is_empty()
             && self.win.glance.is_none()
@@ -186,11 +209,18 @@ impl Shell {
             }
         }
         if let Some(s) = &self.win.spare {
-            let (tab, since) = (s.tab.clone(), s.since);
+            let (tab, since, blank) = (s.tab.clone(), s.since, s.blank);
             let failed = self.ntp_fallback.contains(&tab)
                 || self.pages.get(&tab).is_none_or(|p| p.failed.is_some());
-            let old = now.saturating_duration_since(since) >= Duration::from_millis(SPARE_MAX_MS);
-            if failed || old || !self.spare_wanted() {
+            // Nothing in a blank one ages.
+            let old = !blank
+                && now.saturating_duration_since(since) >= Duration::from_millis(SPARE_MAX_MS);
+            let wanted = if blank {
+                self.blank_wanted()
+            } else {
+                self.spare_wanted()
+            };
+            if failed || old || !wanted {
                 if failed {
                     // Never a loop of views that fail: none for a while.
                     log::info!("the new tab page made ahead failed: none for a while");
@@ -202,7 +232,9 @@ impl Shell {
             }
             return self.warm_spare(&tab, now);
         }
-        if !self.spare_wanted() || self.spare_off.is_some_and(|until| now < until) {
+        if !(self.spare_wanted() || self.blank_wanted())
+            || self.spare_off.is_some_and(|until| now < until)
+        {
             return false;
         }
         let Some(after) = self.win.spare_after else {
@@ -220,10 +252,13 @@ impl Shell {
     fn warm_spare(&mut self, tab: &str, now: Instant) -> bool {
         let area = self.win.bounds;
         let said = self.ntp_said.contains(tab);
+        let made = self.pages.get(tab).is_some_and(|p| p.ready);
         let Some(s) = self.win.spare.as_mut() else {
             return false;
         };
         let next = match s.warm {
+            // It has no page to paint.
+            Warm::Loading if s.blank && made => Warm::Done,
             Warm::Loading if said => Warm::Showing(now),
             Warm::Showing(at)
                 if now.saturating_duration_since(at) >= Duration::from_millis(WARM_MS) =>
@@ -258,18 +293,26 @@ impl Shell {
     }
 
     fn make_spare(&mut self, now: Instant) {
+        let blank = self.blank_wanted();
         let id = self.win.tabs.reserve_id();
-        self.pages.insert(
-            id.clone(),
+        // No address: the engine makes the view and sends it nowhere.
+        let page = if blank {
+            PageState::default()
+        } else {
             PageState {
                 url: START_PAGE.to_string(),
                 loading: true,
                 ..PageState::default()
-            },
-        );
+            }
+        };
+        self.pages.insert(id.clone(), page);
         let area = self.win.bounds;
         self.placed.insert(id.clone(), area);
-        let first = self.ntp_first(&id, START_PAGE);
+        let first = if blank {
+            ""
+        } else {
+            self.ntp_first(&id, START_PAGE)
+        };
         self.web.open(&id, first, area, false);
         self.web.set_muted(&id, true);
         self.web.set_background(&id, true);
@@ -277,6 +320,7 @@ impl Shell {
             tab: id,
             since: now,
             warm: Warm::Loading,
+            blank,
         });
     }
 
@@ -291,7 +335,8 @@ impl Shell {
             return Err("made_ahead=painting");
         }
         let tab = spare.tab.clone();
-        let usable = self.web_ntp_active()
+        let usable = !spare.blank
+            && self.web_ntp_active()
             && !self.ntp_fallback.contains(&tab)
             && self.pages.get(&tab).is_some_and(|p| p.failed.is_none());
         if !usable {
@@ -319,5 +364,39 @@ impl Shell {
         self.lib.ask_tiles();
         diag::part(&id, "handler", now.elapsed());
         Ok(id)
+    }
+
+    /// The blank view made ahead becomes a tab at `place`, in front, and is sent to the person's address `url` now.
+    /// None: there is none that is ready, and the tab is made as any other.
+    pub(super) fn adopt_blank(&mut self, place: &Place, url: &str) -> Option<String> {
+        let usable = |s: &Spare| {
+            s.blank
+                && s.warm == Warm::Done
+                && (self.pages.get(&s.tab)).is_some_and(|p| p.ready && p.failed.is_none())
+        };
+        if !self.win.spare.as_ref().is_some_and(usable) {
+            return None;
+        }
+        let tab = self.win.spare.take()?.tab;
+        let now = Instant::now();
+        self.spare_later(now);
+        let before = self.active().map(str::to_string);
+        let id = self.win.tabs.open_as(tab, place, true);
+        diag::begin(diag::Kind::NewTab, &id);
+        diag::waits(&id);
+        // As `make_view` has it for a new tab at this address, but its view is there.
+        let page = PageState {
+            ready: true,
+            ..PageState::new_start(url)
+        };
+        self.pages.insert(id.clone(), page);
+        self.web.set_muted(&id, false);
+        // Not `go_to`: that is the person sending the tab somewhere.
+        self.web.navigate(&id, url);
+        self.front_changed(before.as_deref());
+        // A new tab appears as it is: no switch effect.
+        self.win.switch = None;
+        diag::part(&id, "handler", now.elapsed());
+        Some(id)
     }
 }

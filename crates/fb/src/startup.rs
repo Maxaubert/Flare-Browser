@@ -363,7 +363,8 @@ fn start(
     let start = start_page::read(&profile.join(names::SETTINGS_FILE));
     let mut shell = Shell::new(Box::new(host), downloads_folder)
         .with_sleep(sleep)
-        .with_start_page(start);
+        .with_start_page(start)
+        .with_blank_ahead(!(args.e2e && args.e2e_no_view_ahead));
     // The theme the profile chose, told to the engine before its first view.
     let theme_ui = theme_glue::ThemeUi::new(profile, args.e2e);
     let tint_ground = {

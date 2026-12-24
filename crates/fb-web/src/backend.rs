@@ -819,7 +819,8 @@ impl Default for PageLook {
 /// (see [`Slot`]). The methods that take a tab act on its page.
 pub trait WebBackend {
     /// Makes the tab's page view (asynchronously, the first time also the browser environment) and
-    /// opens `url` in it at `bounds`. A view the tab already has is only moved and sent to `url`.
+    /// opens `url` in it at `bounds`. A view the tab already has is only moved and sent to `url`. A new view with an
+    /// empty `url` is sent nowhere until [`WebBackend::navigate`].
     fn open(&mut self, tab: &str, url: &str, bounds: PhysRect, visible: bool) {
         self.open_view(&Slot::page(tab), url, bounds, visible);
     }
