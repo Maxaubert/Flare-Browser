@@ -412,3 +412,28 @@ fn without_the_web_page_nothing_changes() {
             fb_web::fake::Call::Open { url, .. } if url == crate::ntp_page::URL)));
     assert!(!s.ntp_in_use());
 }
+
+#[test]
+fn a_click_or_a_close_that_lands_on_a_blank_tab_gives_the_address_field_the_keys() {
+    // The built-in web page, and the page drawn in the window.
+    for web_ntp in [true, false] {
+        let (mut s, _fake, seen) = if web_ntp { web_ntp_shell() } else { shell() };
+        if !web_ntp {
+            s.open("http://127.0.0.1:1/a", rect(800));
+            drain(&mut s, &seen);
+        }
+        s.new_blank_tab();
+        drain(&mut s, &seen);
+        let blank = s.active().unwrap().to_string();
+        assert_eq!(s.pick("t1"), [UiAct::FocusPage], "{web_ntp}");
+        assert_eq!(s.pick(&blank), [UiAct::FocusAddress], "{web_ntp}");
+        // A page after it is closed.
+        let after = s.new_tab("http://127.0.0.1:1/b", Place::End, true);
+        drain(&mut s, &seen);
+        let acts = s.close_tab(&after);
+        assert_eq!(s.active(), Some(blank.as_str()));
+        assert_eq!(acts, [UiAct::FocusAddress], "{web_ntp}");
+        // A close that lands on a web page still gives that page the keys.
+        assert_eq!(s.close_tab(&blank), [UiAct::FocusPage], "{web_ntp}");
+    }
+}

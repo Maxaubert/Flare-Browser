@@ -87,7 +87,14 @@ pub(crate) fn wire_winit_events(
     use slint::winit_030::EventResult;
     use slint::winit_030::winit::event::WindowEvent;
     let mut reapply = Reapply::new(placed, Instant::now());
+    let weak = app.as_weak();
     app.window().on_winit_window_event(move |w, ev| {
+        // Told before Slint takes the keys from its focused item, so the address field's `blurred` finds it set.
+        if let WindowEvent::Focused(has) = ev
+            && let Some(app) = weak.upgrade()
+        {
+            app.set_keys_away(!*has);
+        }
         match ev {
             WindowEvent::RedrawRequested => {
                 still_cover::frame_began(win.0);
@@ -486,6 +493,9 @@ fn wire_records(app: &AppWindow, win: WinId) {
     });
     app.on_address_blurred(move || {
         with_win(win, |c| {
+            if let Some(app) = c.win.app.upgrade() {
+                address_left(&app);
+            }
             c.shell.end_suggest();
             c.sync();
         })

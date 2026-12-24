@@ -66,9 +66,19 @@ pub fn restorable_tabs(saved: &Session) -> usize {
         .count()
 }
 
-/// The card's question has to be asked: the last run ended badly and there is something to bring back.
+/// The card's question has to be asked: the last run ended badly and there is something to bring back. Blank tabs
+/// alone are nothing: they come back without a question.
 pub fn should_ask(unclean: bool, saved: &Session) -> bool {
-    unclean && restorable_tabs(saved) > 0
+    unclean
+        && saved
+            .tabs
+            .iter()
+            .chain(saved.others.iter().flat_map(|w| &w.tabs))
+            .any(|t| {
+                crate::shell::AppPage::from_saved(&t.url).is_some()
+                    || crate::shell::restorable(&t.url)
+                        .is_some_and(|url| url != crate::shell::START_PAGE)
+            })
 }
 
 /// Start fresh: `session.json` is copied to `session.crashed.json` (a copy made beside it first and renamed over
@@ -185,6 +195,23 @@ mod tests {
             &session(&["file:///c:/x", "javascript:1"])
         ));
         assert_eq!(restorable_tabs(&some), 2);
+    }
+
+    #[test]
+    fn blank_tabs_alone_are_nothing_to_ask_about() {
+        assert!(!should_ask(true, &session(&["about:blank", "About:Blank"])));
+        // With a real page or one of the browser's own they come back too, and count.
+        let mixed = session(&["about:blank", "https://a.example/"]);
+        assert!(should_ask(true, &mixed));
+        assert_eq!(restorable_tabs(&mixed), 2);
+        assert!(should_ask(true, &session(&["about:blank", "fb:history"])));
+        // The real page may be in another window.
+        let mut windows = session(&["about:blank"]);
+        windows.others.push(fb_tabs::restore::SavedWindow {
+            tabs: session(&["https://a.example/"]).tabs,
+            ..Default::default()
+        });
+        assert!(should_ask(true, &windows));
     }
 
     #[test]

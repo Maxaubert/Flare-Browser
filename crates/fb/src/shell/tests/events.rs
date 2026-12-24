@@ -301,3 +301,186 @@ fn a_tabs_document_number_moves_on_a_load_and_a_commit() {
     });
     assert!(g(&s) > g1);
 }
+
+// ---- a link that is a file ----
+
+const PAGE: &str = "http://127.0.0.1:1/a";
+const FILE: &str = "http://127.0.0.1:1/file.zip";
+
+/// A shell with one tab on [`PAGE`], loaded, whose downloads go to `folder` (none: they are refused).
+fn on_page(folder: Option<PathBuf>) -> (Shell, FakeWeb, Seen) {
+    let (mut s, fake, seen) = shell_with(folder);
+    s.open(PAGE, rect(800));
+    drain(&mut s, &seen);
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: PAGE.into(),
+    });
+    loaded_all(&mut s);
+    (s, fake, seen)
+}
+
+/// The page `t1` opens [`FILE`] in the new tab `t2`.
+fn link_to_file(s: &mut Shell, behind: bool) {
+    s.on_event(WebEvent::NewTab {
+        tab: "t1".into(),
+        url: FILE.into(),
+        behind,
+    });
+    assert_eq!(order(s), ["t1", "t2"]);
+}
+
+/// The view of `tab` turns out to load a file.
+fn turns_into_file(s: &mut Shell, tab: &str) -> Vec<UiAct> {
+    s.on_event(WebEvent::Download {
+        tab: tab.into(),
+        id: 1,
+        file: "file.zip".into(),
+        host: "127.0.0.1".into(),
+        url: FILE.into(),
+    })
+}
+
+fn file_moves(s: &mut Shell, state: fb_web::DownloadState) {
+    s.on_event(WebEvent::DownloadProgress {
+        id: 1,
+        received: 3,
+        total: Some(3),
+        state,
+    });
+}
+
+/// Nothing the next start or Ctrl+Shift+T opens is the file.
+fn file_is_forgotten(s: &Shell) -> bool {
+    s.closed().iter().all(|c| c.tab.url != FILE) && s.session().tabs.iter().all(|t| t.url != FILE)
+}
+
+#[test]
+fn a_links_tab_that_is_a_file_goes_and_its_view_waits_for_the_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, fake, seen) = on_page(Some(dir.path().into()));
+    link_to_file(&mut s, false);
+    assert_eq!(s.active(), Some("t2"));
+    let acts = turns_into_file(&mut s, "t2");
+    assert_eq!(acts, [UiAct::FocusPage]);
+    drain(&mut s, &seen);
+    assert_eq!(order(&s), ["t1"]);
+    assert_eq!(s.active(), Some("t1"));
+    assert!(visible(&fake, "t1") && !visible(&fake, "t2"));
+    assert!(fake.calls().contains(&Call::Muted("t2".into(), true)));
+    assert!(s.closed().is_empty() && file_is_forgotten(&s));
+    // Closing the view could end the download: it goes with its end.
+    file_moves(&mut s, fb_web::DownloadState::Running);
+    assert!(!fake.calls().contains(&Call::Close("t2".into())));
+    file_moves(&mut s, fb_web::DownloadState::Done);
+    assert_eq!(count(&fake, &Call::Close("t2".into())), 1);
+}
+
+#[test]
+fn a_file_opened_behind_leaves_the_front_tab_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, fake, seen) = on_page(Some(dir.path().into()));
+    link_to_file(&mut s, true);
+    drain(&mut s, &seen);
+    let before = fake.calls().len();
+    let acts = turns_into_file(&mut s, "t2");
+    assert!(acts.is_empty(), "{acts:?}");
+    drain(&mut s, &seen);
+    assert_eq!(order(&s), ["t1"]);
+    assert_eq!(s.active(), Some("t1"));
+    assert!(visible(&fake, "t1") && file_is_forgotten(&s));
+    let calls = fake.calls()[before..].to_vec();
+    let touched = calls.iter().any(|c| match c {
+        Call::Visible(t, _) | Call::Focus(t) => t == "t1",
+        Call::Close(_) => true,
+        _ => false,
+    });
+    assert!(!touched, "{calls:?}");
+    file_moves(&mut s, fb_web::DownloadState::Done);
+    assert!(fake.calls().contains(&Call::Close("t2".into())));
+    // The next link opened behind stands beside the page.
+    link_behind(&mut s, "t1");
+    assert_eq!(order(&s), ["t1", "t3"]);
+}
+
+#[test]
+fn a_file_opened_behind_keeps_the_order_of_the_links_around_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _fake, seen) = on_page(Some(dir.path().into()));
+    link_behind(&mut s, "t1");
+    s.on_event(WebEvent::NewTab {
+        tab: "t1".into(),
+        url: FILE.into(),
+        behind: true,
+    });
+    drain(&mut s, &seen);
+    assert_eq!(order(&s), ["t1", "t2", "t3"]);
+    turns_into_file(&mut s, "t3");
+    assert_eq!(order(&s), ["t1", "t2"]);
+    link_behind(&mut s, "t1");
+    assert_eq!(order(&s), ["t1", "t2", "t4"]);
+}
+
+#[test]
+fn a_links_tab_whose_file_was_refused_closes_with_its_view() {
+    let (mut s, fake, seen) = on_page(None);
+    link_to_file(&mut s, false);
+    turns_into_file(&mut s, "t2");
+    drain(&mut s, &seen);
+    assert!(fake.calls().contains(&Call::Download(1, None)));
+    assert_eq!(order(&s), ["t1"]);
+    assert!(visible(&fake, "t1") && file_is_forgotten(&s));
+    s.end_hold("the test");
+    assert!(fake.calls().contains(&Call::Close("t2".into())));
+}
+
+#[test]
+fn a_file_in_the_last_tab_leaves_the_window_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, fake, seen) = on_page(Some(dir.path().into()));
+    link_to_file(&mut s, false);
+    s.close_tab("t1");
+    let acts = turns_into_file(&mut s, "t2");
+    assert_eq!(acts, [UiAct::FocusAddress]);
+    drain(&mut s, &seen);
+    assert_eq!(order(&s), ["t3"]);
+    assert_eq!(s.page().url, START_PAGE);
+    assert!(!visible(&fake, "t2") && file_is_forgotten(&s));
+    assert!(!fake.calls().contains(&Call::Close("t2".into())));
+}
+
+#[test]
+fn a_links_tab_that_showed_a_page_stays_when_it_loads_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _fake, _seen) = on_page(Some(dir.path().into()));
+    link_to_file(&mut s, false);
+    s.on_event(WebEvent::Url {
+        tab: "t2".into(),
+        url: "http://127.0.0.1:1/thanks".into(),
+    });
+    assert!(turns_into_file(&mut s, "t2").is_empty());
+    assert_eq!(order(&s), ["t1", "t2"]);
+    assert_eq!(s.active(), Some("t2"));
+    assert_eq!(s.page().url, "http://127.0.0.1:1/thanks");
+}
+
+#[test]
+fn a_tab_no_page_opened_stays_and_never_loads_its_file_again() {
+    let dir = tempfile::tempdir().unwrap();
+    // A second launch's address.
+    let (mut s, _fake, seen) = on_page(Some(dir.path().into()));
+    s.open_handed(FILE);
+    drain(&mut s, &seen);
+    turns_into_file(&mut s, "t2");
+    assert_eq!(order(&s), ["t1", "t2"]);
+    assert_eq!(s.page().url, START_PAGE);
+    assert!(file_is_forgotten(&s));
+    // A saved session's tab.
+    let (mut s, _fake, seen) = shell_with(Some(dir.path().into()));
+    s.restore(&saved(&[FILE], 0), None, rect(800));
+    drain(&mut s, &seen);
+    turns_into_file(&mut s, "t1");
+    assert_eq!(order(&s), ["t1"]);
+    assert!(file_is_forgotten(&s));
+    assert_eq!(s.view().rows[0].title, "New tab");
+}

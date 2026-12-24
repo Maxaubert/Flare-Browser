@@ -31,7 +31,8 @@ impl Shell {
         }
         self.lib_win = self.win_id;
         self.lib.typed(text, now);
-        // Both fields offer the open tabs that match too ("Switch to tab"): one list, one rule.
+        // Both fields offer the open tabs that match too ("Switch to tab"): one list, one rule. An untouched new tab
+        // is as good as blank: there is nothing in it to switch to.
         let front = self.active();
         let tabs: Vec<(&str, &str, &str)> = self
             .win
@@ -41,6 +42,7 @@ impl Shell {
             .filter_map(|t| {
                 self.pages
                     .get(&t.id)
+                    .filter(|p| !p.untouched)
                     .map(|p| (t.id.as_str(), p.url.as_str(), p.title.as_str()))
             })
             .collect();

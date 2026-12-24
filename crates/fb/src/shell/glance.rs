@@ -286,7 +286,49 @@ impl Shell {
         true
     }
 
-    /// The views ended popups left in the window `win` for their downloads go with it, as its tabs' views do.
+    /// The first page of the tab `tab` turned out to be a file, the download `id`: the tab has nothing to show, and its
+    /// address must not be opened again (a wake, a restart, Ctrl+Shift+T), or the file is downloaded twice. A tab a page
+    /// opened for the link goes, as in Chrome; any other stays, a blank one.
+    pub(super) fn empty_tab_downloads(&mut self, tab: &str, id: u64) -> Vec<UiAct> {
+        if let Some(p) = self.pages.get_mut(tab) {
+            p.url = START_PAGE.to_string();
+            p.title.clear();
+        }
+        if !self.page_opened.contains(tab) || self.win.tabs.index_of(tab).is_none() {
+            return Vec::new();
+        }
+        if self.win.focus_when_ready.as_deref() == Some(tab) {
+            self.win.focus_when_ready = None;
+        }
+        // Not for a refused download: no end of it is told.
+        if self.download_wins.contains_key(&id) {
+            self.glance_lingering
+                .insert(id, (self.win_id, tab.to_string()));
+        }
+        self.pass_last_behind(tab);
+        self.close_tab_here(tab)
+    }
+
+    /// The tab `tab` goes by itself. Was it the last one its page opened behind it, the one before it is that now, so
+    /// the next one still goes after the ones opened so before.
+    fn pass_last_behind(&mut self, tab: &str) {
+        let page = self.last_behind.iter().find(|(_, last)| *last == tab);
+        let Some(page) = page.map(|(page, _)| page.clone()) else {
+            return;
+        };
+        let left = (self.win.tabs.index_of(tab))
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| self.win.tabs.tabs().get(i))
+            .map(|t| t.id.clone())
+            .filter(|l| *l != page && self.page_opened.contains(l));
+        match left {
+            Some(left) => self.last_behind.insert(page, left),
+            None => self.last_behind.remove(&page),
+        };
+    }
+
+    /// The views ended popups and empty tabs left in the window `win` for their downloads go with it, as its tabs'
+    /// views do.
     pub(super) fn close_glance_lingering(&mut self, win: WinId) {
         let gone: BTreeSet<String> = (self.glance_lingering.values())
             .filter(|(w, _)| *w == win)

@@ -194,6 +194,16 @@ impl Shell {
         vec![self.focus_front()]
     }
 
+    /// The full screen of the page `was` ended and the window is back: whether that page takes the keys again (Escape,
+    /// its own button). Not when another page shows by now, nor when a bar has the keys or gets them (`taken`: a field
+    /// in the window has them), as after Ctrl+T, Ctrl+L or Ctrl+F.
+    pub fn page_keys_after_full(&self, was: &str, taken: bool) -> bool {
+        !taken
+            && self.win.omni == Omni::Closed
+            && self.win.quick == Omni::Closed
+            && self.shown_tab() == Some(was)
+    }
+
     /// Ctrl was let go: a Ctrl+Tab walk ends where it landed.
     pub fn ctrl_released(&mut self) {
         self.win.tabs.commit_walk();

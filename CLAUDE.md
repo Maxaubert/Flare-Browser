@@ -190,6 +190,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   host, path or query) stays in the tab. e2e `glance`, `glance-light`, `glance-pinned` (the menu item is not driven).
   The same page script asks for the tab of a Ctrl+click or middle click, which opens behind (`NAME_BEHIND`,
   `Shell::new_tab_behind`): the engine's request does not say how a link was clicked. e2e `links-behind`.
+  A link that is a file: `Shell::empty_tab_downloads` closes its empty tab, the view stays in `glance_lingering` until
+  the download ends. e2e `downloads-new-tab`.
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan: `docs/arch-split-plan.md` (`main.rs` and `shell/` done; `url.rs`
@@ -226,6 +228,7 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   banner is a layered window, never a page script. The change happens behind black (`fb_win::shroud`, from Prism X: a topmost
   window over the monitor on its own thread, lifts by itself after 3 s; never under `--e2e`). A real Escape is the engine's; the DevTools one does not count. The
   engine grants full screen to a parked page only after CDP `Page.bringToFront`. e2e `page-full`, `page-full-esc` (hidden desktop).
+  On the way out the page takes the keys back only when `Shell::page_keys_after_full` says so (e2e `page-full-keys`, hidden desktop).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
   `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`
   embeds it as icon resource 1 and `fb_win::window_icon::set` puts it on each window (and again on a DPI change).

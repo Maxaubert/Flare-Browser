@@ -27,6 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetClientRect, SW_SHOWNOACTIVATE, ShowWindow,
 };
 
+use crate::term_glue::hwnd_of_window;
 use crate::{AppWindow, Ctl, with_win};
 use fb_win::layered;
 
@@ -61,6 +62,8 @@ pub(crate) struct FullUi {
     pub(crate) on: bool,
     /// The page the banner was last shown for, and its site: another one gets the banner again.
     told: Option<(String, String)>,
+    /// The page last in full screen, kept until the window is back.
+    page: Option<String>,
     banner: Option<Banner>,
     timer: slint::Timer,
     /// The screen is black, or on its way there, for a change of the window.
@@ -341,6 +344,9 @@ impl Ctl {
             return;
         }
         self.win.full.told.clone_from(&page);
+        if let Some((id, _)) = &page {
+            self.win.full.page = Some(id.clone());
+        }
         if page.is_none() {
             self.win.full.timer.stop();
             self.win.full.banner = None;
@@ -406,9 +412,23 @@ impl Ctl {
         app.set_page_full(on);
         if !self.e2e {
             app.window().set_fullscreen(on);
-            if self.real_focus {
-                self.shell.focus_page();
-            }
+        }
+        // On the way out the page takes the keys only when nothing else has them by now; typed address text stays.
+        let page_has_keys = on || {
+            // The terminal's own window: its find field too, and the body of one just made that Windows has yet to show.
+            let detached = self.win.term.window.as_ref().is_some_and(|w| {
+                w.get_term_focused()
+                    || hwnd_of_window(w.window()).is_some_and(fb_win::system_caret::has_focus)
+            });
+            let taken = detached
+                || crate::address_held(app)
+                || app.get_find_focused()
+                || app.get_term_focused();
+            let was = self.win.full.page.take();
+            was.is_some_and(|id| self.shell.page_keys_after_full(&id, taken))
+        };
+        if self.real_focus && page_has_keys {
+            self.shell.focus_page();
         }
     }
 

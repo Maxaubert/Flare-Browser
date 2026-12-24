@@ -235,6 +235,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("page-full", page_full::full, Needs::Nothing),
     ("page-video", page_video::video, Needs::Nothing),
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
+    ("page-full-keys", page_full::keys, Needs::HiddenDesktop),
     ("permission-icon", permission_icon::dark, Needs::Nothing),
     (
         "permission-icon-light",
@@ -318,6 +319,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("store-suggest-input", store::suggest_input, Needs::Nothing),
     ("downloads-save", downloads::save, Needs::Nothing),
     ("downloads-cancel", downloads::cancel, Needs::Nothing),
+    ("downloads-new-tab", downloads::new_tab, Needs::Nothing),
     ("downloads-popup", downloads::popup, Needs::Nothing),
     ("find-count", downloads::find, Needs::Nothing),
     ("adblock-block", adblock::block, Needs::Nothing),

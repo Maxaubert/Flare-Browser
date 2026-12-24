@@ -293,6 +293,9 @@ export component WebBar inherits Rectangle {
     in property <bool> can-star;
     in property <bool> starred;
     in-out property <string> draft;
+    // The person typed in the field since it last showed the page's address: the text stays while the window or the
+    // page takes the keys, until Escape, an Enter that is taken, a click on the page or another tab.
+    out property <bool> edited;
     // Pick 17E and 15.6A: the row holds Back, Forward and Reload itself (`NavButtons`, at the window's far left), and
     // this is the address field alone, a pill that fills the box it is given. Its text is centered until it has the
     // keys.
@@ -346,16 +349,28 @@ export component WebBar inherits Rectangle {
     animate burst { duration: Motion.d(150ms); easing: ease-out; }
     changed starred => { root.burst = root.starred ? 1 : 0; }
     public function focus-address() { input.focus(); input.select-all(); }
+    // The field takes the keys; typed text is not selected, so the next letter goes on after it.
+    public function hold-address() { input.focus(); }
+    // Typed text goes: the field shows the page's address.
+    public function drop-typed() {
+        root.edited = false;
+        root.draft = root.url;
+    }
+    // Puts text in the field as if it was typed.
+    public function type-text(text: string) {
+        root.edited = true;
+        root.draft = text;
+    }
     // Another tab came to the front: the field shows its address, typed text or not (selected while the
     // field holds the keys).
     public function show-address() {
-        root.draft = root.url;
+        root.drop-typed();
         if (input.has-focus) { input.select-all(); }
     }
 
     // The field shows the page's address unless it is being typed in.
     changed url => {
-        if (!input.has-focus) {
+        if (!input.has-focus && !root.edited) {
             root.draft = root.url;
         }
     }
@@ -441,11 +456,13 @@ export component WebBar inherits Rectangle {
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {
+                    // Typed text stays the person's until it is taken (`Ctl::submit`): a refused one is there to
+                    // correct.
                     root.submit(input.text);
                     return accept;
                 }
                 if (event.text == Key.Escape) {
-                    root.draft = root.url;
+                    root.drop-typed();
                     root.escape();
                     return accept;
                 }
@@ -473,12 +490,17 @@ export component WebBar inherits Rectangle {
                 single-line: true;
                 accessible-role: text-input;
                 accessible-label: "Address";
-                edited => { root.typed(self.text); }
+                edited => {
+                    root.edited = true;
+                    root.typed(self.text);
+                }
                 changed has-focus => {
                     if (self.has-focus) {
-                        self.select-all();
+                        if (!root.edited) { self.select-all(); }
                     } else {
-                        root.draft = root.url;
+                        // Typed text stays here: `main.rs` (`address_left`) drops it when the keys only moved to
+                        // another part of this window.
+                        if (!root.edited) { root.draft = root.url; }
                         root.blurred();
                     }
                 }

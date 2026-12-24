@@ -860,7 +860,7 @@ pub struct Shell {
     ntp_inbox: Vec<(String, String)>,
     /// The front window has a link popup: the page's key hook takes Escape (it answers at once, with no borrow).
     glance_keys: Rc<std::cell::Cell<bool>>,
-    /// Views of ended popups kept until the downloads they started end, by download.
+    /// Views of ended popups, and of tabs whose link was a file, kept until the downloads they started end, by download.
     glance_lingering: BTreeMap<u64, (WinId, String)>,
     /// The tabs whose page has the pinned link rule.
     linked: BTreeSet<String>,
@@ -1685,12 +1685,13 @@ impl Shell {
             diag::begin(diag::Kind::SwitchTab, id);
             self.front_changed(before.as_deref());
             diag::part(id, "handler", started.elapsed());
-            return vec![self.keys_to_front()];
+            return vec![self.focus_front()];
         }
         Vec::new()
     }
 
-    /// Who takes the keys once another tab is in front: a page tab's page, else the page.
+    /// Who takes the keys once another tab is in front: a page tab's page, else the page, a blank one too (a click on
+    /// a tab, a close and the tab keys use [`Shell::focus_front`]: the address field for a blank tab).
     fn keys_to_front(&self) -> UiAct {
         let other = if self.page().untouched {
             UiAct::FocusAddress
@@ -1788,7 +1789,12 @@ impl Shell {
         // last view, and waking a sleeping tab after that would start a whole new one (audit 2026-12-13, 1).
         let had_view = self.release_tab(id, index, pinned);
         // The view to close stays up when it is on the screen; with no next view to wait for it goes below.
-        let lingers = had_view && on_screen && (closed.front_changed || self.win.hold.is_some());
+        // The view of a tab whose link was a file waits unseen for its download: closing it could end that.
+        let downloads = self.glance_lingering.values().any(|(_, t)| t == id);
+        let lingers = had_view
+            && !downloads
+            && on_screen
+            && (closed.front_changed || self.win.hold.is_some());
         if lingers {
             self.web.set_muted(id, true);
             self.win.closing.push(id.to_string());
@@ -1796,14 +1802,17 @@ impl Shell {
         if closed.front_changed {
             self.front_changed(before.as_deref().filter(|b| *b != id));
             if acts.is_empty() {
-                acts.push(self.keys_to_front());
+                acts.push(self.focus_front());
             }
         }
         self.perms.tab_closed(id);
         if self.win.hold.is_none() {
             self.close_lingering();
         }
-        if had_view && !lingers {
+        if downloads {
+            self.web.set_visible(id, false);
+            self.web.set_muted(id, true);
+        } else if had_view && !lingers {
             self.web.close(id);
         }
         // A pane closed beside the one in front: the others fill its space.

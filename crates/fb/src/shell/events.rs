@@ -424,6 +424,9 @@ impl Shell {
                 if empty && self.glance().is_some_and(|(g, _)| g == tab) {
                     return self.close_glance();
                 }
+                if empty {
+                    return self.empty_tab_downloads(&tab, id);
+                }
             }
             WebEvent::DownloadProgress {
                 id,
@@ -438,10 +441,10 @@ impl Shell {
                 self.download_moved(id, state.ended(), finished);
                 if state.ended() {
                     self.download_tabs.remove(&id);
-                    // An ended popup's view goes once the last download it started has ended.
+                    // The view an ended popup or an empty tab left goes once the last download it started has ended.
                     if let Some((_, tab)) = self.glance_lingering.remove(&id) {
                         if self.glance_lingering.values().any(|(_, t)| *t == tab) {
-                            log::debug!("the popup's view waits for another download");
+                            log::debug!("a view waits for another download");
                         } else {
                             self.web.close(&tab);
                         }
@@ -751,7 +754,8 @@ impl Shell {
                     };
                     // A `#fragment` step's `Loaded` is no new page (review of PR 19, 4).
                     // Nor is a new tab's own page a visit (it would fill the history and the top tiles).
-                    if p.untouched || (p.start_load && p.loaded == 1) {
+                    // A link followed in it before that page's load ended is one (`new_tab` is gone by then).
+                    if p.untouched || (p.start_load && p.new_tab && p.loaded == 1) {
                         p.visited.clone_from(&at);
                     } else if recordable(&at)
                         && without_fragment(&p.visited) != without_fragment(&at)
