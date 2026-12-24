@@ -415,6 +415,22 @@ fn closing_a_window_shuts_a_closed_page_that_still_waited_on_its_screen() {
 }
 
 #[test]
+fn closing_a_window_shuts_a_closed_page_that_was_just_hidden() {
+    let (mut s, fake, seen, two) = two_windows();
+    assert!(s.move_tab("t1", two));
+    assert!(s.move_tab("t2", two));
+    drain(&mut s, &seen);
+    loaded_all(&mut s);
+    let front = s.active().unwrap().to_string();
+    s.close_tab(&front);
+    s.end_hold("the test");
+    let view = fake.view(&Slot::page(&front)).expect("closed later");
+    assert!(!view.visible);
+    assert!(s.close_window(two));
+    assert!(fake.view(&Slot::page(&front)).is_none());
+}
+
+#[test]
 fn mute_goes_with_the_tab_to_another_window() {
     let (mut s, fake, _seen, two) = two_windows();
     s.open_menu("t1", Instant::now());

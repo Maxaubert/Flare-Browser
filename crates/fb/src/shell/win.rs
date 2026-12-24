@@ -58,6 +58,8 @@ pub(super) struct WinState {
     pub(super) overlay_held: bool,
     /// Views of closed tabs still on the screen while the next one paints.
     pub(super) closing: Vec<String>,
+    /// Views of closed tabs that were just hidden, and when: they are closed a moment later (`hold.rs`).
+    pub(super) leaving: Vec<(String, Instant)>,
     /// The new tab page made ahead of its tab (`spare.rs`).
     pub(super) spare: Option<super::spare::Spare>,
     /// A spare just taken for a tab, whose view waits for its page's frame (`spare.rs`).
@@ -135,6 +137,7 @@ impl WinState {
             hold: None,
             overlay_held: false,
             closing: Vec::new(),
+            leaving: Vec::new(),
             spare: None,
             spare_after: None,
             taken: None,

@@ -429,5 +429,5 @@ fn a_new_tab_closed_as_it_comes_in_leaves_the_page_under_it_where_it_is() {
     assert_eq!(s.active(), Some("t1"));
     assert!(visible(&fake, "t1"));
     assert_eq!(fake.probe("t1").unwrap().bounds, place);
-    assert!(fake.probe(&id).is_none(), "nothing to wait for");
+    assert!(!visible(&fake, &id), "nothing to wait for");
 }

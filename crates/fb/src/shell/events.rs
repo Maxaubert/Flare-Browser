@@ -101,6 +101,7 @@ impl Shell {
         if self.spare_tick(now) {
             changed = true;
         }
+        self.close_left(now);
         if self.hold_step(now) {
             changed = true;
         }

@@ -177,6 +177,7 @@ fn a_page_closed_onto_a_sleeping_tab_stays_until_that_one_has_painted() {
     answer(&mut s, "t2", *asked(&fake, "t2").last().unwrap());
     s.tick(placed + ms(hold::SWAP_MS + 1));
     assert!(!up(&fake, "t1") && up(&fake, "t2"));
+    left(&mut s);
     assert_eq!(fake.controllers(), 1);
 }
 
