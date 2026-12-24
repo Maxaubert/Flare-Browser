@@ -43,6 +43,44 @@ fn at(run: &mut Run, percent: u32, what: &str) -> Result<(bool, bool), String> {
     Ok((!near(&v[0]), !near(&v[1])))
 }
 
+/// An AI click's own sources: the box DevTools gives for the button and the viewport it is checked against are in the
+/// page's own pixels, as the click is, and a click in that box's middle lands.
+fn ai_points(run: &mut Run) -> Result<(), String> {
+    let doc = run.cdp("DOM.getDocument", &json!({}))?;
+    let node = run.cdp(
+        "DOM.querySelector",
+        &json!({"nodeId": doc["root"]["nodeId"], "selector": "#go"}),
+    )?;
+    let quads = run.cdp("DOM.getContentQuads", &json!({"nodeId": node["nodeId"]}))?;
+    let metrics = run.cdp("Page.getLayoutMetrics", &json!({}))?;
+    let page = run.script(
+        false,
+        "[document.getElementById('go').getBoundingClientRect().x, innerWidth, devicePixelRatio]",
+    )?;
+    let view = &metrics["cssVisualViewport"]["clientWidth"];
+    let q = &quads["quads"][0];
+    println!("    the button's box {q}, the viewport {view}; the page says {page}");
+    let near = |a: &Value, b: &Value, by: f64| {
+        a.as_f64()
+            .zip(b.as_f64())
+            .is_some_and(|(a, b)| (a - b).abs() <= by)
+    };
+    // The viewport leaves out the scroll bar.
+    if !near(&q[0], &page[0], 1.0) || !near(view, &page[1], 20.0) {
+        return Err("DevTools and the page count in other pixels".into());
+    }
+    let mid =
+        |a: usize, b: usize| (q[a].as_f64().unwrap_or(0.0) + q[b].as_f64().unwrap_or(0.0)) / 2.0;
+    for kind in ["mousePressed", "mouseReleased"] {
+        run.cdp(
+            "Input.dispatchMouseEvent",
+            &json!({"type": kind, "x": mid(0, 4), "y": mid(1, 5), "button": "left", "clickCount": 1}),
+        )?;
+    }
+    run.script_until(false, "the AI's click", "window.fbHit", WAIT, |v| *v == 2)
+        .map(drop)
+}
+
 fn saved(run: &Run) -> Value {
     std::fs::read_to_string(run.profile().join("settings.json"))
         .ok()
@@ -68,6 +106,7 @@ fn site(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     // A click by the DevTools Protocol lands where the page says the element is.
     click(&mut run, "go", 0)?;
     run.script_until(false, "the click", "window.fbHit", WAIT, |v| *v == 1)?;
+    ai_points(&mut run)?;
     run.key("ctrl+plus")?;
     at(&mut run, 175, "Ctrl and plus")?;
     let s = run.cmd(json!({"do": "noop"}))?;

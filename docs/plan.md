@@ -2276,8 +2276,9 @@ pointer, the chip and preview there), the fade, and a maximised one-tab window d
 - PR 28: the settings page's sections, the cog and the dock list were built in code, not through mockups: Max to say
   if the look stands. The refused keys for the terminal include Ctrl+A/C/V/X/Y/Z (copy and paste), Ctrl with the
   arrows, Home, End, Delete and Insert, Ctrl+Shift+F, Alt+F4, Alt+Tab and Alt+Space; Max to say if any should be
-  allowed. The page's own Ctrl+0, Ctrl+-, Ctrl+P and Ctrl+S (zoom, print, save) are still allowed, and the key would
-  take them from every page: Max to say if they should be refused too (review of PR 28, 3). A panel too narrow for
+  allowed. The page's own Ctrl+P and Ctrl+S (print, save) are still allowed, and the key would take them from every
+  page: Max to say if they should be refused too (review of PR 28, 3). The zoom keys and F11 are the app's since
+  2026-12-24 and are refused. A panel too narrow for
   "+" (under 100 px of header slot) has no New-tab control, and the Hide chip is gone (the close button and the key
   remain): Max to say if that stands.
 - PR 30: the Toolbar section, the toolbar menus and the loading cover were built in code, not through mockups: Max to

@@ -1342,6 +1342,8 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     app.global::<crate::SettingsSections>()
         .set_zoom_extra("130%".into());
     save_png(&name("find-zoom"), &app);
+    app.set_settings_zoom_open(true);
+    save_png(&name("find-zoom-open"), &app);
     let app = h3_settings_window(t, w, h, 0);
     app.set_settings_look_more(true);
     save_png(&name("look-more"), &app);

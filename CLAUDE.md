@@ -237,7 +237,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Page zoom: `site_zoom.rs` (the list, pure), `shell/zoom.rs`, `fb-web/src/page_zoom.rs`. The engine asks the zoom rule
   (`WebBackend::set_zoom_rule`) inside its own commit callback; a queued event would be too late. A change within 300 ms of
   a commit is the engine's own memory and is put back; a later one is the wheel (`WebEvent::Zoom`), never sent back to its
-  page. Setting it at `NavigationStarting` does not help the first frame (measured) and would move the old page. A
+  page. Set at
+  `NavigationStarting` instead, a page's first script still saw the old one (measured), and the old page would move. A
   DevTools `mouseWheel` with Ctrl does not zoom: use `os-wheel`. e2e `zoom-site`, `zoom-keys` (hidden desktop).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
   `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`
