@@ -295,7 +295,7 @@ fn no_blank_view_takes_the_place_of_the_page_that_waits_for_the_extensions() {
         ..Session::default()
     };
     s.restore(&saved, None, rect(800));
-    s.tick(quiet());
+    s.tick(Instant::now() + Duration::from_millis(SPARE_DELAY_MS + 100));
     s.tick(quiet());
     assert!(s.spare().is_none());
     // The first new tab waits on the blank page, as any first tab, and goes to the address once they are in step.
