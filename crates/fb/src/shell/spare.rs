@@ -116,17 +116,20 @@ impl Shell {
             return;
         }
         let back = self.win_id;
-        if self.win.spare.is_some() || self.parked.values().any(|w| w.spare.is_some()) {
-            let soon = self.spare_stale.is_some_and(|(at, _)| {
-                now.saturating_duration_since(at) < Duration::from_millis(STALE_CALM_MS)
-            });
-            let wait = match self.spare_stale {
-                Some((_, last)) if soon => (last * 2).min(STALE_MAX_MS),
-                _ => STALE_MS,
-            };
+        // The last wait, if it still counts: not after a calm time.
+        let last = self
+            .spare_stale
+            .filter(|(at, _)| {
+                now.saturating_duration_since(*at) < Duration::from_millis(STALE_CALM_MS)
+            })
+            .map(|(_, wait)| wait);
+        let wait = if self.win.spare.is_some() || self.parked.values().any(|w| w.spare.is_some()) {
+            let wait = last.map_or(STALE_MS, |w| (w * 2).min(STALE_MAX_MS));
             self.spare_stale = Some((now, wait));
-        }
-        let wait = self.spare_stale.map_or(STALE_MS, |(_, wait)| wait);
+            wait
+        } else {
+            last.unwrap_or(STALE_MS)
+        };
         let after = Some(now + Duration::from_millis(wait));
         for id in self.windows() {
             if self.select(id) {

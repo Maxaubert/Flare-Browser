@@ -267,6 +267,39 @@ fn a_widget_that_saves_on_a_timer_does_not_keep_making_views() {
 }
 
 #[test]
+fn after_a_calm_time_a_save_with_no_spare_waits_the_short_time_again() {
+    use crate::shell::spare::STALE_MS;
+    let (mut s, _fake, seen) = web_ntp_shell();
+    made(&mut s, &seen);
+    // The front page has loaded, so nothing else holds a spare back.
+    answers(&mut s, &seen, "t1");
+    let mut now = Instant::now();
+    // Each spare goes out of date soon after the one before: the wait grows.
+    for _ in 0..5 {
+        s.spares_stale(Some("t1"), now);
+        assert!(s.spare().is_none());
+        now += Duration::from_secs(6 * 60);
+        s.tick(now);
+        drain(&mut s, &seen);
+        let id = s.spare().expect("a fresh one").0.to_string();
+        s.ntp_ready(&id);
+    }
+    // A save while there is no spare.
+    s.drop_spare();
+    let short = Duration::from_millis(STALE_MS + 100);
+    // Soon after: the long wait still counts.
+    now += Duration::from_secs(60);
+    s.spares_stale(Some("t1"), now);
+    s.tick(now + short);
+    assert!(s.spare().is_none(), "the wait stays long");
+    // Long after: the short one again.
+    now += Duration::from_secs(16 * 60);
+    s.spares_stale(Some("t1"), now);
+    s.tick(now + short);
+    assert!(s.spare().is_some(), "the short wait again");
+}
+
+#[test]
 fn a_spare_goes_nowhere_by_itself() {
     let (mut s, fake, seen) = web_ntp_shell();
     let spare = made(&mut s, &seen);

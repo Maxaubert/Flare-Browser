@@ -43,6 +43,9 @@ pub struct NtpGlue {
     icons: HashMap<String, String>,
     /// The tiles as last pushed: the records', the icons' and the choices' counts of changes.
     tiles_key: Option<(u64, u64, u64)>,
+    /// The tiles each tab on the page has (a hash of the message, icons too), so equal ones are not sent again: a
+    /// message wakes a suspended tab.
+    tiles_given: HashMap<String, u64>,
     /// A file dialog or an import is running.
     picking: bool,
     /// The theme and motion as last given to the pages (text), to see a change.
@@ -50,6 +53,7 @@ pub struct NtpGlue {
     /// Battery saver is on (looked at every two seconds).
     saver: bool,
     saver_at: Option<Instant>,
+    read_saver: fn() -> bool,
     /// The last look at the pushes (every 200 ms at most).
     looked: Option<Instant>,
     /// File dialog requests under `--e2e` (counted, never shown).
@@ -100,10 +104,12 @@ impl NtpGlue {
             acts: Limiter::new(ACT_RATE, Duration::from_secs(1)),
             icons: HashMap::new(),
             tiles_key: None,
+            tiles_given: HashMap::new(),
             picking: false,
             pushed: String::new(),
             saver: false,
             saver_at: None,
+            read_saver: fb_win::power::battery_saver,
             looked: None,
             dialog_requests: 0,
             layout: ntp_widgets::read_layout(profile),
@@ -125,6 +131,31 @@ impl NtpGlue {
                 now_secs(),
             ),
         }
+    }
+
+    /// Those of `tabs` that do not have the tiles message `body` yet. All of them count as having it from now on.
+    fn tiles_owed(&mut self, tabs: &[String], body: &Value) -> Vec<String> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        body.to_string().hash(&mut h);
+        let mark = h.finish();
+        tabs.iter()
+            .filter(|t| self.tiles_given.insert((*t).clone(), mark) != Some(mark))
+            .cloned()
+            .collect()
+    }
+
+    /// The motion flags as the page takes them. Battery saver is read here, at most every two seconds, so the first
+    /// page's first answer has it too.
+    fn motion(&mut self, reduce: bool, now: Instant) -> Value {
+        if self
+            .saver_at
+            .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(2))
+        {
+            self.saver_at = Some(now);
+            self.saver = (self.read_saver)();
+        }
+        json!({ "reduce": reduce, "saver": self.saver })
     }
 
     /// Forgets the tile icons of every site not in `keep`.
@@ -213,13 +244,13 @@ impl Ctl {
     }
 
     /// Windows' animation effects are off, or battery saver is on: the page holds still.
-    fn ntp_motion(&self) -> Value {
+    fn ntp_motion(&mut self) -> Value {
         let reduce = self
             .win
             .app
             .upgrade()
             .is_some_and(|a| a.global::<Motion>().get_reduce());
-        json!({ "reduce": reduce, "saver": self.ntp.saver })
+        self.ntp.motion(reduce, Instant::now())
     }
 
     /// The tiles on show, in the person's order: the sites added first, the most visited after, as the Slint page makes
@@ -303,9 +334,9 @@ impl Ctl {
         })
     }
 
-    /// What the page needs to draw: the theme, the motion flags, its settings and its tiles.
-    fn ntp_state(&self) -> Value {
-        let mut m = match self.ntp_tiles_msg("") {
+    /// What the page needs to draw: the theme, the motion flags, its settings and its tiles (`tiles`, the message).
+    fn ntp_state(&mut self, tiles: Value) -> Value {
+        let mut m = match tiles {
             Value::Object(m) => m,
             _ => serde_json::Map::new(),
         };
@@ -365,12 +396,12 @@ impl Ctl {
 
     // ---- Settings > New tab: the page's own actions (look N4) ----
 
-    /// "Customize": a new tab that opens in edit mode.
+    /// "Customize": a new tab on the built-in page, in edit mode (never the person's own new tab address).
     pub(crate) fn ntp_settings_customize(&mut self) {
         self.ntp.edit_next = Some(Instant::now());
         // A page made ahead has its state already and would not open in edit mode.
         self.shell.drop_spare();
-        let acts = self.shell.new_blank_tab();
+        let acts = self.shell.new_builtin_tab();
         self.apply(acts);
     }
 
@@ -483,7 +514,9 @@ impl Ctl {
         }
         match req {
             Req::GetState => {
-                let mut st = self.ntp_state();
+                let tiles = self.ntp_tiles_msg("");
+                self.ntp.tiles_owed(&[tab.to_string()], &tiles);
+                let mut st = self.ntp_state(tiles);
                 if self
                     .ntp
                     .edit_next
@@ -497,9 +530,11 @@ impl Ctl {
                 self.ntp_send(tab, &v);
             }
             Req::MostVisited => {
-                // The answer is what is known now; the store's fresh list arrives as a push (the tiles' key moves).
+                // The answer is what is known now; the store's fresh list arrives as a push, if it differs.
                 self.shell.ntp_refresh_tiles();
-                let v = ntp_page::answer(id, true, self.ntp_tiles_msg(""));
+                let tiles = self.ntp_tiles_msg("");
+                self.ntp.tiles_owed(&[tab.to_string()], &tiles);
+                let v = ntp_page::answer(id, true, tiles);
                 self.ntp_send(tab, &v);
             }
             Req::ReportReady => {
@@ -1294,10 +1329,11 @@ impl Ctl {
         ntp_page::answer(id, true, json!({ "places": out }))
     }
 
-    /// Every page on the new tab gets the tiles again.
+    /// Every page on the new tab gets the tiles again, also those that have them (a person's action is answered).
     pub(crate) fn ntp_push_tiles(&mut self, note: &str) {
         let body = self.ntp_tiles_msg(note);
         self.ntp.tiles_key = Some(self.ntp_key());
+        self.ntp.tiles_owed(&self.shell.ntp_tabs(), &body);
         self.ntp_push("tiles", body, None);
     }
 
@@ -1396,16 +1432,11 @@ impl Ctl {
         {
             self.ntp_save_wstore();
         }
-        if self.shell.ntp_tabs().is_empty() {
+        let tabs = self.shell.ntp_tabs();
+        // A tab that left the page may come back to a kept one with old tiles: it is owed them again.
+        self.ntp.tiles_given.retain(|t, _| tabs.contains(t));
+        if tabs.is_empty() {
             return;
-        }
-        if self
-            .ntp
-            .saver_at
-            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2))
-        {
-            self.ntp.saver_at = Some(now);
-            self.ntp.saver = fb_win::power::battery_saver();
         }
         if self
             .ntp
@@ -1426,8 +1457,16 @@ impl Ctl {
                 self.ntp_push("state", json!({ "theme": theme, "motion": motion }), None);
             }
         }
-        if self.ntp.tiles_key != Some(self.ntp_key()) {
-            self.ntp_push_tiles("");
+        // The counts move on every key typed in the address bar too: only tiles that differ are sent.
+        let key = self.ntp_key();
+        if self.ntp.tiles_key != Some(key) {
+            self.ntp.tiles_key = Some(key);
+            let mut body = self.ntp_tiles_msg("");
+            let owed = self.ntp.tiles_owed(&tabs, &body);
+            body["push"] = json!("tiles");
+            for tab in owed {
+                self.ntp_send(&tab, &body);
+            }
         }
     }
 }
@@ -1544,5 +1583,39 @@ mod tests {
         }
         assert_eq!(n.icons.len(), ICONS_MAX);
         assert!(n.icons.contains_key(&format!("s{ICONS_MAX}.example")));
+    }
+
+    #[test]
+    fn equal_tiles_are_sent_to_nobody_and_changed_ones_to_every_tab() {
+        let mut n = NtpGlue::new(
+            &std::env::temp_dir().join("fb-ntp-tiles-test-not-made"),
+            true,
+        );
+        let tabs = ["t1".to_string(), "t2".to_string()];
+        let body = |icon: &str| json!({ "tiles": [{ "url": "https://a.example/", "icon": icon }] });
+        // One page got them in its answer: only the other one is owed them.
+        n.tiles_owed(&tabs[..1], &body(""));
+        assert_eq!(n.tiles_owed(&tabs, &body("")), tabs[1..]);
+        assert!(n.tiles_owed(&tabs, &body("")).is_empty());
+        // A new icon alone is a change.
+        let icon = body("data:image/png;base64,AA==");
+        assert_eq!(n.tiles_owed(&tabs, &icon), tabs);
+        assert!(n.tiles_owed(&tabs, &icon).is_empty());
+    }
+
+    #[test]
+    fn the_first_answer_has_battery_saver() {
+        let mut n = NtpGlue::new(
+            &std::env::temp_dir().join("fb-ntp-saver-test-not-made"),
+            true,
+        );
+        n.read_saver = || true;
+        let now = Instant::now();
+        assert_eq!(n.motion(false, now)["saver"], json!(true));
+        // Read again only after two seconds.
+        n.read_saver = || false;
+        assert_eq!(n.motion(false, now)["saver"], json!(true));
+        let later = now + Duration::from_secs(2);
+        assert_eq!(n.motion(false, later)["saver"], json!(false));
     }
 }

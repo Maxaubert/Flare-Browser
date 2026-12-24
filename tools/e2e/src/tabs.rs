@@ -12,6 +12,7 @@
 //!   hidden tab is placed when it comes to the front.
 //! - `tabs-drag-pin`: a drag in the sidebar reorders the tabs; a pinned tab leads and stays in its group.
 
+use std::ffi::OsString;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -757,10 +758,24 @@ fn new_row_under_last(s: &Value) -> bool {
     (side_y(s, "new_tab_y") - (side_y(s, "tab_rows_y") + n * 32.0)).abs() <= 1.0
 }
 
+/// The new tab row is under the last tab and in full inside the tab list's box.
+fn new_row_in_view(s: &Value) -> bool {
+    let (top, h) = (side_y(s, "tab_list_y"), side_y(s, "tab_list_h"));
+    let y = side_y(s, "new_tab_y");
+    new_row_under_last(s) && y >= top - 1.0 && y + 32.0 <= top + h + 1.0
+}
+
+/// The full list is scrolled to its end: the new tab row at the list's foot, over the 4 px the list keeps free there.
+fn new_row_at_foot(s: &Value) -> bool {
+    let foot = side_y(s, "tab_list_y") + side_y(s, "tab_list_h");
+    (side_y(s, "new_tab_y") + 32.0 + 4.0 - foot).abs() <= 1.0
+}
+
 /// `sidebar-newtab` (Max, 2026-12-11: "add the new tab button below the last tab, not at the bottom of the
 /// sidebar"): the New tab row is right under the last tab and moves down as tabs open; a click on it opens a tab.
 /// With more tabs than the list shows it is at the list's end; a tab opened there in front scrolls the list to its end,
 /// so the new tab and the row stay in view (review of PR 54), and a click on it works. Collapsed, it is a plus with the tooltip "New tab (Ctrl+T)". A shot is written (`sidebar-newtab.png`).
+/// The full list is then run again with the rows' motion on ([`new_tab_row_moving`]).
 pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     let s = run.wait_for(
@@ -807,18 +822,16 @@ pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
         tabs(s).len() == n && new_row_under_last(s)
     })?;
     let (top, h) = (side_y(&s, "tab_list_y"), side_y(&s, "tab_list_h"));
-    let in_view = |s: &Value| {
-        let y = side_y(s, "new_tab_y");
-        new_row_under_last(s) && y >= top - 1.0 && y + 32.0 <= top + h + 1.0
-    };
     // Scrolled up, then a new tab: the list goes back to its end, the row in full at the list's foot.
     run.cmd(
         json!({"do": "wheel-at", "x": 60, "y": (top + h / 2.0).round() as i64, "dy": 100_000}),
     )?;
-    run.wait_for("the list scrolled to its top", WAIT, |s| !in_view(s))?;
+    run.wait_for("the list scrolled to its top", WAIT, |s| {
+        !new_row_in_view(s)
+    })?;
     run.cmd(json!({"do": "new-tab"}))?;
     let s = run.wait_for("the list followed the new tab to its end", WAIT, |s| {
-        tabs(s).len() == n + 1 && in_view(s)
+        tabs(s).len() == n + 1 && new_row_in_view(s)
     })?;
     // A click on the row opens a tab, and the row stays in view under it.
     let y = side_y(&s, "new_tab_y") + 16.0;
@@ -826,7 +839,7 @@ pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
     run.wait_for(
         "a tab opened from the list's end, the row still in view",
         WAIT,
-        |s| tabs(s).len() == n + 2 && in_view(s),
+        |s| tabs(s).len() == n + 2 && new_row_in_view(s),
     )?;
 
     // Collapsed: the plus under the last tab, its tooltip "New tab (Ctrl+T)".
@@ -848,5 +861,62 @@ pub fn new_tab_row(ctx: &Ctx) -> Result<(), String> {
     })?;
     run.cmd(json!({"do": "click-at", "x": (side_w / 2.0).round() as i64, "y": y.round() as i64}))?;
     run.wait_for("a tab opened by the plus", WAIT, |s| tabs(s).len() == n + 3)?;
+    run.quit()?;
+    new_tab_row_moving(ctx)
+}
+
+/// The state once the rows' motion (150 ms) has ended. A motion's steps write no state, so it is asked for.
+fn rows_at_rest(run: &mut Run) -> Result<Value, String> {
+    let mut s = Value::Null;
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_millis(400));
+        s = run.cmd(json!({"do": "noop"}))?;
+        if new_row_under_last(&s) {
+            return Ok(s);
+        }
+    }
+    check(false, "the tab rows came to rest", &s)?;
+    Ok(s)
+}
+
+/// The full list of [`new_tab_row`] with the rows' motion on, as in a normal run: an opening row grows from nothing, and
+/// the new tab row must still be in view when it is done, and after a close there too.
+fn new_tab_row_moving(ctx: &Ctx) -> Result<(), String> {
+    let flags = [OsString::from("--e2e-motion")];
+    let mut run = Run::start_with(ctx, &format!("{}/page-a", ctx.base), &flags, |_| Ok(()))?;
+    let s = run.wait_for("the page of the motion run", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e page a") && new_row_under_last(s)
+    })?;
+    check_park(&s)?;
+    let n = (side_y(&s, "tab_list_h") / 32.0).ceil() as usize + 2;
+    for _ in tabs(&s).len()..n {
+        run.cmd(json!({"do": "new-tab"}))?;
+    }
+    rows_at_rest(&mut run)?;
+    run.cmd(json!({"do": "new-tab"}))?;
+    let s = rows_at_rest(&mut run)?;
+    check(
+        tabs(&s).len() == n + 1 && new_row_in_view(&s),
+        &format!(
+            "the new tab row ({}) is in view once the new tab's row has grown (the list: {} + {})",
+            side_y(&s, "new_tab_y"),
+            side_y(&s, "tab_list_y"),
+            side_y(&s, "tab_list_h")
+        ),
+        &s,
+    )?;
+    // The last tab closed: its row shrinks away and the list follows, no empty slot left under the new tab row.
+    run.cmd(json!({"do": "close", "index": n}))?;
+    let s = rows_at_rest(&mut run)?;
+    check(
+        tabs(&s).len() == n && new_row_in_view(&s) && new_row_at_foot(&s),
+        &format!(
+            "the new tab row ({}) is at the list's foot once the closed tab's row is gone (the list: {} + {})",
+            side_y(&s, "new_tab_y"),
+            side_y(&s, "tab_list_y"),
+            side_y(&s, "tab_list_h")
+        ),
+        &s,
+    )?;
     run.quit()
 }

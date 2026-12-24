@@ -953,7 +953,9 @@ export component Sidebar inherits Rectangle {
                 y: 0px;
                 width: parent.width;
                 height: max(0px, body.height);
-                content-height: max(self.height, root.rows.length * 32px + root.tab-tail + 32px + 4px);
+                // An opening row's negative tail is left out: the scroll to the end (`changed row-count`) runs once, while
+                // that row still grows, and must land where the list ends when it is done.
+                content-height: max(self.height, root.rows.length * 32px + max(0px, root.tab-tail) + 32px + 4px);
                 interactive: !root.carrying;
                 // A held row is picked up at once: a press is not kept back to see whether it pans the list.
                 mouse-drag-pan-enabled: false;
