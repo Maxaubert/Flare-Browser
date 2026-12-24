@@ -81,6 +81,7 @@ fn a_blank_tab_a_page_opened_stays_a_live_view() {
         tab: "t1".to_string(),
         url: START_PAGE.to_string(),
         behind: false,
+        ask: None,
     });
     drain(&mut s, &seen);
     let opened = s.active().unwrap().to_string();
@@ -119,6 +120,7 @@ fn a_blank_tab_a_page_opened_never_gets_the_web_page() {
         tab: "t1".to_string(),
         url: START_PAGE.to_string(),
         behind: false,
+        ask: None,
     });
     drain(&mut s, &seen);
     let opened = s.active().unwrap().to_string();

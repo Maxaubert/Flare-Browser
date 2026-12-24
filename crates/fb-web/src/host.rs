@@ -225,6 +225,8 @@ struct View {
     asked: Option<Instant>,
     /// Moved while its controller was still being made: it is put in `parent` when it comes.
     moved: bool,
+    /// The page's request this view answers once it is live (`answer_window`).
+    ask: Option<WindowAsk>,
     /// The parent's child windows just before the overlay's controller was asked for: its window is not one of them.
     before: Vec<HWND>,
 }
@@ -246,6 +248,64 @@ struct Permission {
 }
 
 type Permissions = Rc<RefCell<HashMap<u64, Permission>>>;
+
+/// A page's request for a window. The page's script stands still until it is answered, so it is always answered: with
+/// a view ([`WindowAsk::give`]), or with nothing when it is dropped.
+struct WindowAsk {
+    args: ICoreWebView2NewWindowRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+
+impl WindowAsk {
+    /// `webview`, a new view that was sent nowhere yet, becomes the window. False: the engine refused it.
+    fn give(self, webview: &ICoreWebView2) -> bool {
+        // SAFETY: the arguments are held open by the deferral; `webview` is a live COM object.
+        match unsafe { self.args.SetNewWindow(webview) } {
+            Ok(()) => true,
+            Err(e) => {
+                log::warn!("a view could not become a page's window: {}", e.message());
+                false
+            }
+        }
+    }
+}
+
+impl Drop for WindowAsk {
+    fn drop(&mut self) {
+        // SAFETY: both are live COM objects; the deferral is completed once, here.
+        unsafe {
+            let _ = self.args.SetHandled(true);
+            let _ = self.deferral.Complete();
+        }
+    }
+}
+
+/// The requests the app has not answered yet, by id, and the last id.
+#[derive(Clone, Default)]
+struct WindowAsks {
+    held: Rc<RefCell<HashMap<u64, WindowAsk>>>,
+    last: Rc<Cell<u64>>,
+}
+
+impl WindowAsks {
+    /// Holds the request open. None: the engine gave no deferral, and the address is all there is.
+    fn hold(&self, args: &ICoreWebView2NewWindowRequestedEventArgs) -> Option<u64> {
+        // SAFETY: `args` is the live argument of the callback that calls this.
+        let deferral = unsafe { args.GetDeferral() }.ok()?;
+        let id = self.last.get() + 1;
+        self.last.set(id);
+        let ask = WindowAsk {
+            args: args.clone(),
+            deferral,
+        };
+        self.held.borrow_mut().insert(id, ask);
+        Some(id)
+    }
+
+    fn take(&self, id: u64) -> Option<WindowAsk> {
+        self.held.borrow_mut().remove(&id)
+    }
+}
 /// The downloads under way (the window said yes), by id, until they end.
 type Running = Rc<RefCell<HashMap<u64, ICoreWebView2DownloadOperation>>>;
 
@@ -396,6 +456,7 @@ pub struct WebHost {
     /// Permission requests waiting for the window, by id (the ids count on in `download_seq`'s own way).
     permissions: Permissions,
     permission_seq: Rc<Cell<u64>>,
+    window_asks: WindowAsks,
     running: Running,
     /// Each page's find, once it was first asked for (its two change handlers are set then).
     finds: HashMap<Slot, PageFind>,
@@ -730,6 +791,7 @@ impl WebHost {
             download_seq: Rc::new(Cell::new(0)),
             permissions: Rc::default(),
             permission_seq: Rc::new(Cell::new(0)),
+            window_asks: WindowAsks::default(),
             running: Rc::default(),
             finds: HashMap::new(),
             extensions: Rc::default(),
@@ -1332,6 +1394,7 @@ impl WebHost {
     }
 
     /// Puts the view where it was asked to be and sends it to its address (an empty one: nowhere).
+    /// A page's own window ([`WindowAsk`]) is sent there by the engine.
     fn go_live(view: &mut View, live: Live, low_memory: bool, overlay: bool) {
         let url = wide(&view.url);
         let blank = view.url.is_empty();
@@ -1363,7 +1426,7 @@ impl WebHost {
         // An overlay (a toolbar popup) is readied first: its first document must get the popup's scripts (PR 17).
         if overlay {
             crate::sizer::prepare(&live.webview, go);
-        } else {
+        } else if !view.ask.take().is_some_and(|ask| ask.give(&live.webview)) {
             go();
         }
         if low_memory {
@@ -1480,9 +1543,17 @@ impl WebHost {
             ViewSink::new(&self.sink, slot),
             app_links.clone(),
             glance,
+            slot.is_page().then(|| self.window_asks.clone()),
         );
+        // A view about to become a page's window ([`WindowAsk`]) takes its scripts another way for its first page.
+        let window = (self.state.views.get(slot)).is_some_and(|v| v.ask.is_some());
+        if let (true, Some(scripts)) = (window, &scripts) {
+            scripts.hear_window(&webview, crate::glance::page_script());
+        }
         if slot.is_page() {
-            add_document_script(&webview, &crate::glance::page_script(), |_| {});
+            if !window {
+                add_document_script(&webview, &crate::glance::page_script(), |_| {});
+            }
             // A view made again (a wake, a reload after a crash) starts its pinned script anew.
             if let Some(id) = self.link_glance.borrow_mut().get_mut(&slot.owner) {
                 *id = None;
@@ -2085,6 +2156,7 @@ impl WebHost {
                 window: None,
                 parent: self.parent,
                 moved: false,
+                ask: None,
                 before: Vec::new(),
             },
         );
@@ -2277,7 +2349,7 @@ fn hear_process_failed(
     let _ = unsafe { webview.add_ProcessFailed(&h, &mut token) };
 }
 
-/// `window.close()` does nothing here; it is only noted.
+/// A page's `window.close()` that the engine lets through: the app closes the tab a page opened, nothing else.
 fn note_close_requests(webview: &ICoreWebView2, sink: ViewSink) {
     let mut token = 0i64;
     let h = WindowCloseRequestedEventHandler::create(Box::new(move |w, _a| {
@@ -2332,13 +2404,14 @@ fn hear_audio(webview: &ICoreWebView2, sink: ViewSink) {
 
 /// A page's answer to a request for a window ([`popup_plan`]): one after the person's click opens as a new
 /// tab beside the page ([`WebEvent::NewTab`]); a request no click started, or an address that may not open,
-/// opens nothing. The new tab is a page of its own, so `window.opener` is not kept. Every request is noted for
-/// the log by site.
+/// opens nothing. The new tab keeps its link to the page (`window.opener`, a sign-in needs it) through `asks`; without
+/// them, and behind the page, it is a page of its own. Every request is noted for the log by site.
 fn take_new_windows(
     webview: &ICoreWebView2,
     events: ViewSink,
     links: AppLinks,
     glance: Option<(LinkGlance, String)>,
+    asks: Option<WindowAsks>,
 ) {
     let h = NewWindowRequestedEventHandler::create(Box::new(move |w, args| {
         let (Some(w), Some(args)) = (w, args) else {
@@ -2406,11 +2479,22 @@ fn take_new_windows(
         events.send(|tab| WebEvent::Note { tab, note });
         // SAFETY: `args` is live for the whole callback.
         let _ = unsafe { args.SetHandled(true) };
-        match window_route(plan, blob, &uri) {
+        let route = window_route(plan, blob);
+        // A tab opened behind is a link's own page: the page that asked does not wait for its view.
+        let ask = asks
+            .as_ref()
+            .filter(|_| route == WindowRoute::NewTab && !behind)
+            .and_then(|a| a.hold(&args));
+        let blank = uri.trim().is_empty() || uri.trim().eq_ignore_ascii_case("about:blank");
+        match route {
+            // A blank window is for the page that asked to write into or to send somewhere: without its link to
+            // the page it shows nothing, ever.
+            WindowRoute::NewTab if blank && ask.is_none() => {}
             WindowRoute::NewTab => events.send(|tab| WebEvent::NewTab {
                 tab,
-                url: uri,
+                url: if blank { "about:blank".into() } else { uri },
                 behind,
+                ask,
             }),
             WindowRoute::InPlace => {
                 let u = wide(&uri);
@@ -2431,7 +2515,11 @@ fn take_new_windows(
 type LinkGlance = Rc<RefCell<HashMap<String, Option<String>>>>;
 
 /// Has the engine run `js` at the start of every document of the view; `then` gets the script's id.
-fn add_document_script(webview: &ICoreWebView2, js: &str, then: impl FnOnce(String) + 'static) {
+pub(crate) fn add_document_script(
+    webview: &ICoreWebView2,
+    js: &str,
+    then: impl FnOnce(String) + 'static,
+) {
     let h =
         AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |err, id| {
             match err {
@@ -2556,13 +2644,10 @@ enum WindowRoute {
 }
 
 /// The route of a request: `own_blob` is a `blob:` of the asking page's own origin.
-fn window_route(plan: PopupPlan, own_blob: bool, uri: &str) -> WindowRoute {
+fn window_route(plan: PopupPlan, own_blob: bool) -> WindowRoute {
     match plan {
         PopupPlan::InPlace | PopupPlan::Popup => {
-            // A blank pop-up the page means to write into has nothing to show in a tab of its own.
-            if uri.trim().is_empty() || uri.trim().eq_ignore_ascii_case("about:blank") {
-                WindowRoute::Nothing
-            } else if own_blob {
+            if own_blob {
                 WindowRoute::InPlace
             } else {
                 WindowRoute::NewTab
@@ -3030,6 +3115,16 @@ impl WebBackend for WebHost {
 
     fn answer_permission(&mut self, id: u64, allow: bool) {
         self.finish_permission(id, allow);
+    }
+
+    fn answer_window(&mut self, ask: u64, tab: Option<&str>) {
+        // One that is not taken over by a view is dropped, which answers the page.
+        let ask = self.window_asks.take(ask);
+        if let Some(v) = tab.and_then(|t| self.state.views.get_mut(&Slot::page(t)))
+            && v.live.is_none()
+        {
+            v.ask = ask;
+        }
     }
 
     fn answer_download(&mut self, id: u64, save_to: Option<PathBuf>) {
@@ -3892,31 +3987,17 @@ mod tests {
             PopupPlan::Refuse(PopupRefusal::Scheme)
         );
         assert!(own_blob(blob, from));
-        assert_eq!(
-            window_route(PopupPlan::InPlace, true, blob),
-            WindowRoute::InPlace
-        );
+        assert_eq!(window_route(PopupPlan::InPlace, true), WindowRoute::InPlace);
         // Another site's blob stays refused.
         assert!(!own_blob(blob, "https://other.example/"));
         assert_eq!(
-            window_route(PopupPlan::Refuse(PopupRefusal::Scheme), false, blob),
+            window_route(PopupPlan::Refuse(PopupRefusal::Scheme), false),
             WindowRoute::Refused
         );
-        let link = "https://shop.example/help";
+        assert_eq!(window_route(PopupPlan::InPlace, false), WindowRoute::NewTab);
+        assert_eq!(window_route(PopupPlan::Popup, false), WindowRoute::NewTab);
         assert_eq!(
-            window_route(PopupPlan::InPlace, false, link),
-            WindowRoute::NewTab
-        );
-        assert_eq!(
-            window_route(PopupPlan::Popup, false, link),
-            WindowRoute::NewTab
-        );
-        assert_eq!(
-            window_route(PopupPlan::Popup, false, "about:blank"),
-            WindowRoute::Nothing
-        );
-        assert_eq!(
-            window_route(PopupPlan::Refuse(PopupRefusal::Blocked), false, link),
+            window_route(PopupPlan::Refuse(PopupRefusal::Blocked), false),
             WindowRoute::Nothing
         );
     }

@@ -310,6 +310,9 @@ pub enum WebEvent {
         tab: String,
         url: String,
         behind: bool,
+        /// The engine's own request, waiting for [`WebBackend::answer_window`]: the new tab's view given to it keeps
+        /// its link to the page (`window.opener`) and what a form sent. None: `url` is all there is.
+        ask: Option<u64>,
     },
     /// The person asked for a link in a popup over the page ([`crate::glance`]): `asked` for Alt+click and the
     /// context menu's item, false for a pinned tab's click on a link to another site. `url` is http or https.
@@ -550,7 +553,8 @@ pub enum NoteKind {
     /// A browser process failed; the detail is the process ([`process_word`]), with its reason and exit code when
     /// the browser says them.
     Process,
-    /// The page called `window.close()`, which does nothing here.
+    /// The page called `window.close()` and the engine lets it (a page opened it). The view stays: the app closes
+    /// the tab, or nothing.
     CloseIgnored,
     /// The page asked for a permission and it was denied; the detail is the permission ([`permission_word`]).
     Permission,
@@ -895,6 +899,10 @@ pub trait WebBackend {
     /// false denies it. Unknown ids are ignored. A request whose page closed or went to another site is denied by
     /// the engine itself.
     fn answer_permission(&mut self, id: u64, allow: bool);
+    /// The answer to a page's request for a window ([`WebEvent::NewTab`]'s `ask`). `tab`: its view, just opened and
+    /// not live yet, becomes that window. None, or a view that cannot: the page gets no window (`url` still opens in
+    /// the tab, as a page of its own). The page that asked waits, so every request must be answered at once.
+    fn answer_window(&mut self, _ask: u64, _tab: Option<&str>) {}
     /// Pauses, resumes or cancels a download under way. Unknown or ended ones are ignored.
     fn download_control(&mut self, id: u64, control: DownloadControl);
     /// A find in the tab's page; answered by `WebEvent::Found` (also later, as the page changes). A tab
@@ -1042,6 +1050,7 @@ mod tests {
             tab: "t1".into(),
             url: "https://private.example/?token=abc".into(),
             behind: false,
+            ask: None,
         };
         assert_eq!(format!("{n:?}"), "WebEvent::NewTab");
         let f = WebEvent::Favicon {

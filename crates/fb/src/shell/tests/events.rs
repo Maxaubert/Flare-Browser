@@ -27,6 +27,7 @@ fn a_pages_popup_opens_as_a_tab_beside_it() {
         tab: "t1".into(),
         url: "http://127.0.0.1:1/popup".into(),
         behind: false,
+        ask: None,
     });
     assert_eq!(order(&s), ["t1", "t4", "t2", "t3"]);
     assert_eq!(s.active(), Some("t4"));
@@ -38,12 +39,65 @@ fn a_pages_popup_opens_as_a_tab_beside_it() {
     assert_eq!(s.page_of("t1").unwrap().opened, 1);
 }
 
+/// The answers to the pages' requests for a window, in order.
+fn window_answers(fake: &FakeWeb) -> Vec<(u64, Option<String>)> {
+    fake.calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            fb_web::fake::Call::Window(ask, tab) => Some((ask, tab)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ask_window(s: &mut Shell, tab: &str, url: &str, ask: u64) {
+    s.on_event(WebEvent::NewTab {
+        tab: tab.into(),
+        url: url.into(),
+        behind: false,
+        ask: Some(ask),
+    });
+}
+
+fn closes_itself(s: &mut Shell, tab: &str) -> Vec<UiAct> {
+    s.on_event(WebEvent::Note {
+        tab: tab.into(),
+        note: fb_web::WebNote::new(fb_web::NoteKind::CloseIgnored, "", ""),
+    })
+}
+
+#[test]
+fn a_pages_window_becomes_the_new_tabs_view_and_its_close_ends_the_tab() {
+    let (mut s, fake, _) = three();
+    s.pick("t1");
+    ask_window(&mut s, "t1", "http://127.0.0.1:1/signin", 7);
+    assert_eq!(window_answers(&fake), [(7, Some("t4".to_string()))]);
+    assert_eq!(s.active(), Some("t4"));
+    // The page under it cannot end its own tab this way.
+    closes_itself(&mut s, "t1");
+    assert_eq!(order(&s), ["t1", "t4", "t2", "t3"]);
+    closes_itself(&mut s, "t4");
+    assert_eq!(order(&s), ["t1", "t2", "t3"]);
+    assert_eq!(s.active(), Some("t1"));
+}
+
+#[test]
+fn a_blank_window_a_page_writes_into_opens_as_a_live_tab() {
+    let (mut s, fake, _) = three();
+    s.pick("t1");
+    ask_window(&mut s, "t1", "about:blank", 8);
+    assert_eq!(window_answers(&fake), [(8, Some("t4".to_string()))]);
+    assert_eq!(fake.view(&Slot::page("t4")).unwrap().url, "about:blank");
+    assert!(visible(&fake, "t4"));
+}
+
 /// Sends the page of `tab`'s request for a tab behind it: the window is asked for nothing.
 fn link_behind(s: &mut Shell, tab: &str) {
     let acts = s.on_event(WebEvent::NewTab {
         tab: tab.into(),
         url: "http://127.0.0.1:1/later".into(),
         behind: true,
+        ask: None,
     });
     assert!(acts.is_empty(), "{acts:?}");
 }
@@ -326,6 +380,7 @@ fn link_to_file(s: &mut Shell, behind: bool) {
         tab: "t1".into(),
         url: FILE.into(),
         behind,
+        ask: None,
     });
     assert_eq!(order(s), ["t1", "t2"]);
 }
@@ -424,6 +479,7 @@ fn a_file_opened_behind_keeps_the_order_of_the_links_around_it() {
         tab: "t1".into(),
         url: FILE.into(),
         behind: true,
+        ask: None,
     });
     drain(&mut s, &seen);
     assert_eq!(order(&s), ["t1", "t2", "t3"]);

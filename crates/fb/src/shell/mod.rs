@@ -271,6 +271,8 @@ pub struct PageState {
     pub tint: Option<SavedTint>,
     /// Pop-ups the page opened as tabs.
     pub opened: u32,
+    /// It is a window its opener page asked for, with a link to that page: `window.close()` closes its tab.
+    pub window: bool,
     /// The address the engine last said it shows (`url` runs ahead of it while a typed address loads).
     pub committed: String,
     /// The number of the navigation that began last.
@@ -829,6 +831,8 @@ pub struct Shell {
     /// Tabs a page opened (`window.open`): a blank one of them is live, its opener writes into it, so it never shows
     /// the new tab page.
     page_opened: BTreeSet<String>,
+    /// The page's request for a window that is being answered now (`WebEvent::NewTab`'s `ask`).
+    window_ask: Option<u64>,
     /// The tab each page opened behind it last: the next one goes after it, in the order of the clicks.
     last_behind: BTreeMap<String, String>,
     /// A tab a page opens is being made: its view is not hidden at birth.
@@ -964,6 +968,7 @@ impl Shell {
             store_tabs: BTreeMap::new(),
             popup_log: Vec::new(),
             page_opened: BTreeSet::new(),
+            window_ask: None,
             last_behind: BTreeMap::new(),
             opening_by_page: false,
             start_page: Default::default(),
@@ -1314,6 +1319,16 @@ impl Shell {
             diag::waits(id);
         }
         self.web.open(id, first, area, visible);
+        // The window a page asked for, unless the start holds the tab on another address.
+        if self.opening_by_page
+            && first == url
+            && let Some(ask) = self.window_ask.take()
+        {
+            self.web.answer_window(ask, Some(id));
+            if let Some(p) = self.pages.get_mut(id) {
+                p.window = true;
+            }
+        }
         self.keep_muted(id);
         self.sync_link_glance();
         if visible {
@@ -1371,6 +1386,7 @@ impl Shell {
             start_done: None,
             new_tab: false,
             opened: 0,
+            window: false,
             committed: String::new(),
             nav: 0,
             visited: String::new(),

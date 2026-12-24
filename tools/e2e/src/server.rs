@@ -262,6 +262,12 @@ try { document.getElementById('v').requestFullscreen().then(() => { window.fbAsk
         "<p><a id=\"blank\" href=\"/popup-target\" target=\"_blank\" style=\"display:inline-block;padding:20px\">a link that opens a new window</a></p>",
     ),
     (
+        "/signin",
+        "fb-e2e signin",
+        "<form id=\"f\" method=\"post\" action=\"/posted\" target=\"_blank\"><button id=\"send\" style=\"padding:20px\">send</button></form>\
+<script>addEventListener('message', e => { document.title = 'fb-e2e signed in ' + e.data; });</script>",
+    ),
+    (
         "/popup-target",
         "fb-e2e popup target",
         "<p>Opened in a tab of its own.</p>",
@@ -699,6 +705,12 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
         std::thread::sleep(Duration::from_millis(ms.unwrap_or(LATE_MS)));
     }
     match bare {
+        // The title says how it was asked for: a form that opens a new window keeps what it sent.
+        "/posted" => {
+            let method = line.split_whitespace().next().unwrap_or("");
+            let page = html(&format!("fb-e2e sent by {method}"), "<p>Sent.</p>");
+            return send_text(stream, "200 OK", "text/html; charset=utf-8", "", &page);
+        }
         "/hang" => {
             // Takes the request and says nothing: a network that never answers.
             std::thread::sleep(HANG_LIMIT);
