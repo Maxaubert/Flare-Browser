@@ -191,6 +191,20 @@ The full run after it, 2026-12-22 (`--runs 3`, commit aea89c7, release build, We
 - Not explained: the app alone with 1 tab (about 39 MiB) and the rest of the growth from 1 to 10 tabs (about 12 MiB).
 - `fb-ram` does not turn on the web new tab page or its preloaded tab, so their cost is not in these rows.
 
+## 2026-12-24, a blank view ready for the own new tab address
+
+`newtab-time` with `FB_NT_ADDRESS=/slow-picture` (a page of the test server), release build, with the view and without it
+(`FB_E2E_NO_AHEAD=1`), taking turns:
+
+| | Without | With |
+|---|---:|---:|
+| Ctrl+T to the page on screen, median of 40 (ms) | 315 | 271 |
+| Private working set at rest, mean of 3 (MB) | 97.9 | 108.4 |
+| Private commit at rest, mean of 3 (MB) | 206.2 | 225.2 |
+| CPU in 30 s at rest, mean of 3 (s) | 0.48 | 0.54 |
+
+One window has the view, however many are open. `fb-ram` sets no own address, so its rows do not have it.
+
 ## Open
 
 - Real Edge with the same pages is not measured: the tool would have to start `msedge.exe`, which shows a window

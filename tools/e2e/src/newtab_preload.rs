@@ -108,7 +108,10 @@ pub fn own_ahead(ctx: &Ctx) -> Result<(), String> {
         last = spare(&mut run, &last)?;
     }
     let seen = rec.finish()?;
-    let bare = seen.iter().filter(|f| f.detail < FLAT).count();
+    // The first page is one green all over: flat, but not empty.
+    let bare = (seen.iter())
+        .filter(|f| f.detail < FLAT && f.page_share < 0.5)
+        .count();
     println!("{} frames, {bare} empty", seen.len());
     run.quit()?;
     if bare > 0 {
