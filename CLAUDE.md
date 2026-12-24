@@ -231,6 +231,14 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   window over the monitor on its own thread, lifts by itself after 3 s; never under `--e2e`). A real Escape is the engine's; the DevTools one does not count. The
   engine grants full screen to a parked page only after CDP `Page.bringToFront`. e2e `page-full`, `page-full-esc` (hidden desktop).
   On the way out the page takes the keys back only when `Shell::page_keys_after_full` says so (e2e `page-full-keys`, hidden desktop).
+- F11 (`shell/zoom.rs`, `WinState::browser_full`): `Shell::bars_hidden` (F11 or a page in full screen) decides the window's
+  mode and `bars-hidden` in `app.slint`; `page-full` still means a page's own. While it is on, `UiAct::FocusAddress` opens
+  the centered bar. e2e `full-browser`.
+- Page zoom: `site_zoom.rs` (the list, pure), `shell/zoom.rs`, `fb-web/src/page_zoom.rs`. The engine asks the zoom rule
+  (`WebBackend::set_zoom_rule`) inside its own commit callback; a queued event would be too late. A change within 300 ms of
+  a commit is the engine's own memory and is put back; a later one is the wheel (`WebEvent::Zoom`), never sent back to its
+  page. Setting it at `NavigationStarting` does not help the first frame (measured) and would move the old page. A
+  DevTools `mouseWheel` with Ctrl does not zoom: use `os-wheel`. e2e `zoom-site`, `zoom-keys` (hidden desktop).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).
   `python tools/make-icon.py` turns the colour one into `build/icon.ico` (committed) and the README picture; `build.rs`
   embeds it as icon resource 1 and `fb_win::window_icon::set` puts it on each window (and again on a DPI change).

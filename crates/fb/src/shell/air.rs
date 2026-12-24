@@ -37,6 +37,7 @@ impl Shell {
         let on = self.newtab_gate(id, on);
         if on {
             self.win.shown.insert(id.to_string());
+            self.fit_zoom(id);
         } else {
             self.win.shown.remove(id);
         }

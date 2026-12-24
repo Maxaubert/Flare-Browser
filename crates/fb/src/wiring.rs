@@ -393,12 +393,16 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
             if !Shell::takes_key(&key) {
                 return false;
             }
-            // While the terminal holds the keys only Ctrl+` and Ctrl+, are the app's: Ctrl+L, Ctrl+R, Ctrl+W and the rest
-            // are the shell's (the panel's own key handler gets them).
+            // While the terminal holds the keys only Ctrl+`, Ctrl+, and F11 (the way out of full screen) are the app's:
+            // Ctrl+L, Ctrl+R, Ctrl+W and the rest are the shell's (the panel's own key handler gets them).
             if weak.upgrade().is_some_and(|a| a.get_term_focused())
                 && !matches!(
                     keymap::chord_of(&key),
-                    Some(keymap::Chord::Terminal | keymap::Chord::Settings)
+                    Some(
+                        keymap::Chord::Terminal
+                            | keymap::Chord::Settings
+                            | keymap::Chord::FullScreen
+                    )
                 )
             {
                 return false;
@@ -759,6 +763,20 @@ fn wire_settings(app: &AppWindow, win: WinId) {
         with_win(win, move |c| {
             c.shell.permission_choose(i);
             c.sync();
+        })
+    });
+    app.on_zoom_reset(move || {
+        with_win(win, |c| {
+            c.shell.zoom_reset();
+            c.sync();
+        })
+    });
+    app.global::<SettingsSections>().on_zoom_picked(move |i| {
+        with_win(win, move |c| {
+            if let Some(&percent) = site_zoom::CHOICES.get(row_index(i)) {
+                c.shell.set_default_zoom(percent);
+                c.sync();
+            }
         })
     });
     app.on_perm_icon(move |i, x, y, w, h| {

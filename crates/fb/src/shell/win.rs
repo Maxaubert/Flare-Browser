@@ -47,6 +47,8 @@ pub(super) struct WinState {
     pub(super) split_up: bool,
     /// The tab whose page is in full screen: in a split it covers the page area and the other panes hide.
     pub(super) full: Option<String>,
+    /// F11's full screen: the window covers its monitor and the bars are hidden.
+    pub(super) browser_full: bool,
     /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
     pub(super) focus_when_ready: Option<String>,
     /// A web tab that took the front from a page tab: its view shows once the window has drawn the page area
@@ -132,6 +134,7 @@ impl WinState {
             shown: BTreeSet::new(),
             split_up: false,
             full: None,
+            browser_full: false,
             focus_when_ready: None,
             reveal: None,
             hold: None,

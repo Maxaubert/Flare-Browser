@@ -364,6 +364,9 @@ fn start(
     let mut shell = Shell::new(Box::new(host), downloads_folder)
         .with_sleep(sleep)
         .with_start_page(start)
+        .with_zoom(site_zoom::SiteZoom::from_value(
+            &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(site_zoom::SETTINGS_KEY),
+        ))
         .with_blank_ahead(!(args.e2e && args.e2e_no_view_ahead));
     // The theme the profile chose, told to the engine before its first view.
     let theme_ui = theme_glue::ThemeUi::new(profile, args.e2e);

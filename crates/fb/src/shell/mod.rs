@@ -112,6 +112,7 @@ mod start;
 mod switch;
 mod win;
 mod windows;
+mod zoom;
 
 use air::Airspace;
 pub use drag::{DestFrame, DragShown, Landing, Over};
@@ -567,6 +568,8 @@ pub struct ShellView {
     pub downloads_mark: Mark,
     /// The permission drawer (16A): the question of the tab in front.
     pub perm_drawer: DrawerView,
+    /// The zoom chip's percent; None: the page is at the default zoom.
+    pub zoom: Option<u16>,
     /// The permission icons in the address field, and the open icon's menu.
     pub site_perms: Vec<SiteItem>,
     pub site_menu: Option<SiteMenu>,
@@ -849,6 +852,11 @@ pub struct Shell {
     spare_off: Option<Instant>,
     /// When a spare last went out of date, and how long the next one waits (`spare.rs`).
     spare_stale: Option<(Instant, u64)>,
+    /// Each site's zoom, shared with the engine's zoom rule (`zoom.rs`).
+    zoom: Rc<std::cell::RefCell<crate::site_zoom::SiteZoom>>,
+    zoom_unsaved: bool,
+    /// Pages that take their zoom when they next show.
+    zoom_late: BTreeSet<String>,
     /// The new tab page is a web page in the tab's own view (look N1): served from the app, with the page bridge.
     /// The tab's address stays `about:blank` for everything else in the shell (the engine's events for the page's
     /// address are renamed, [`Shell::alias_ntp`]).
@@ -978,6 +986,9 @@ impl Shell {
             blank_ahead: true,
             spare_off: None,
             spare_stale: None,
+            zoom: Rc::default(),
+            zoom_unsaved: false,
+            zoom_late: BTreeSet::new(),
             web_ntp: false,
             ntp_down: None,
             ntp_said: BTreeSet::new(),
@@ -1570,6 +1581,7 @@ impl Shell {
                 self.note_perm_shown(d.open);
                 d
             },
+            zoom: self.zoom_chip(),
             site_perms: self.site_permissions(),
             site_menu: self.site_menu(),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.

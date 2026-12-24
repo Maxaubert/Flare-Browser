@@ -352,6 +352,75 @@ fn a_narrow_address_field_shows_only_the_icons_that_fit() {
     assert!(counts.iter().any(|n| (1..4).contains(n)), "{counts:?}");
 }
 
+/// The zoom chip, the permission icons and the star never lie over each other, and a narrow field drops the chip.
+#[test]
+fn the_zoom_chip_keeps_clear_of_the_icons_and_goes_in_a_narrow_field() {
+    let (mut seen, mut gone) = (0, 0);
+    for look in [0, 1] {
+        let app = window(look, 1100, 500, false, 0, true);
+        app.global::<crate::Motion>().set_reduce(true);
+        app.set_can_star(true);
+        app.set_security(1);
+        app.set_zoom("500%".into());
+        app.set_perm_icons(slint::ModelRc::new(slint::VecModel::from(
+            (0..4)
+                .map(|kind| crate::PermIcon {
+                    kind,
+                    tone: 0,
+                    tip: "Camera allowed".into(),
+                })
+                .collect::<Vec<_>>(),
+        )));
+        for w in (360..=1100).step_by(4) {
+            app.window().set_size(slint::PhysicalSize::new(w, 500));
+            let (field, chip) = (app.get_field_w(), app.get_zoom_w());
+            if chip <= 0.0 {
+                gone += 1;
+                assert!(
+                    field < 200.0 + SLACK,
+                    "look {look}, {w}: no chip in {field}"
+                );
+                continue;
+            }
+            seen += 1;
+            assert!(
+                field >= 200.0 - SLACK,
+                "look {look}, {w}: a chip in {field}"
+            );
+            let (px, pw) = (app.get_perm_x(), app.get_perm_w());
+            assert!(
+                pw <= 0.0 || px + pw <= app.get_zoom_x() + SLACK,
+                "look {look}, {w}: icons to {} over the chip at {}",
+                px + pw,
+                app.get_zoom_x()
+            );
+            assert!(field - pw - chip >= 128.0 - SLACK, "look {look}, {w}");
+        }
+    }
+    assert!(seen > 0 && gone > 0, "{seen} with the chip, {gone} without");
+}
+
+/// F11: the page has the whole window, but for the find bar, which stays.
+#[test]
+fn with_the_bars_hidden_the_page_has_the_whole_window() {
+    for look in [0, 1, 2] {
+        for collapsed in [false, true] {
+            let app = window(look, 1100, 700, collapsed, 1, true);
+            app.global::<crate::Motion>().set_reduce(true);
+            app.set_bars_hidden(true);
+            let name = format!("look {look}, collapsed {collapsed}");
+            let f = app.get_layout_facts();
+            let got = [f.page_x, f.page_y, f.page_w, f.page_h];
+            for (g, want) in got.iter().zip([0.0, 0.0, 1100.0, 700.0]) {
+                assert!((g - want).abs() <= SLACK, "{name}: the page at {got:?}");
+            }
+            app.set_find_open(true);
+            let f = app.get_layout_facts();
+            assert!(f.page_y > 20.0, "{name}: no find bar at {}", f.page_y);
+        }
+    }
+}
+
 /// Look picks 10.3E and 10.7A: the new tab page draws its eight backgrounds and the tiles in the page area.
 #[test]
 fn the_new_tab_page_draws_each_background_and_its_tiles() {
@@ -1266,6 +1335,13 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
             },
         );
     }
+    let app = h3_settings_window(t, w, h, 0);
+    app.set_settings_query("page zoom".into());
+    app.global::<crate::SettingsSections>()
+        .set_zoom_chosen(crate::site_zoom::CHOICES.len() as i32);
+    app.global::<crate::SettingsSections>()
+        .set_zoom_extra("130%".into());
+    save_png(&name("find-zoom"), &app);
     let app = h3_settings_window(t, w, h, 0);
     app.set_settings_look_more(true);
     save_png(&name("look-more"), &app);

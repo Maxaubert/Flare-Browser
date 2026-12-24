@@ -92,6 +92,10 @@ impl Shell {
     fn on_chord(&mut self, chord: Chord) -> Vec<UiAct> {
         self.close_menu();
         self.close_bookmark_menu();
+        if chord == Chord::FullScreen {
+            self.toggle_browser_full();
+            return Vec::new();
+        }
         // The bars, the pages and the terminal have no room beside a page in full screen: it ends for them. (A new
         // front tab ends it too, in `front_changed`.)
         if !matches!(
@@ -102,6 +106,9 @@ impl Shell {
                 | Chord::NextTab
                 | Chord::PrevTab
                 | Chord::CloseTab
+                | Chord::ZoomIn
+                | Chord::ZoomOut
+                | Chord::ZoomReset
         ) {
             self.end_full();
         }
@@ -154,6 +161,9 @@ impl Shell {
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
             Chord::Settings => return self.toggle_settings(),
             Chord::QuickMessage => return self.open_quick(),
+            Chord::ZoomIn | Chord::ZoomOut => self.zoom_step(chord == Chord::ZoomIn),
+            Chord::ZoomReset => self.zoom_reset(),
+            Chord::FullScreen => {}
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.win.find.open || self.win.find.query.is_empty() {

@@ -342,6 +342,11 @@ export component WebBar inherits Rectangle {
     // The first icon's left end in the window (each next one is 22 px further), and the room they take (0: none shown).
     out property <length> perm-x: perm-row.absolute-position.x;
     out property <length> perm-w: perm-row.width;
+    // The page's zoom when it is not the default one ("125%"; "" for none): a chip left of the star. A click resets it.
+    in property <string> zoom;
+    callback zoom-reset();
+    out property <length> zoom-x: zoom-chip.absolute-position.x;
+    out property <length> zoom-w: zoom-chip.width;
     // Nothing draws past the bar's end, under the tools (a narrow window).
     clip: true;
     // The star's pop and burst (4.9B): 0 at rest, run up to 1 when the page becomes bookmarked.
@@ -452,7 +457,7 @@ export component WebBar inherits Rectangle {
         }
         FocusScope {
             x: root.security != 0 ? Px.snap(30px) : Px.snap(10px);
-            width: max(0px, parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px)) - perm-row.width);
+            width: max(0px, parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px)) - perm-row.width - zoom-chip.room);
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {
@@ -520,8 +525,8 @@ export component WebBar inherits Rectangle {
         // The permission icons: icons only, so each has a tooltip. A narrow field shows only the first ones that leave
         // the address 64 px of text (128 px with the lock and the star), camera and microphone before the others.
         perm-row := Rectangle {
-            property <int> shown: max(0, min(root.perms.length, floor((parent.width - Px.snap(128px)) / Px.snap(22px))));
-            x: parent.width - self.width - (star.visible ? Px.snap(27px) : Px.snap(5px));
+            property <int> shown: max(0, min(root.perms.length, floor((parent.width - Px.snap(128px) - zoom-chip.room) / Px.snap(22px))));
+            x: parent.width - self.width - (star.visible ? Px.snap(27px) : Px.snap(5px)) - zoom-chip.room;
             y: (parent.height - self.height) / 2;
             width: self.shown * Px.snap(22px);
             height: Px.snap(22px);
@@ -532,6 +537,39 @@ export component WebBar inherits Rectangle {
                 item: p;
                 activated => { root.perm-clicked(i, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
                 hovered(on) => { root.tip(on ? p.tip : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+            }
+        }
+        zoom-chip := Rectangle {
+            property <length> room: self.visible ? self.width + Px.snap(4px) : 0px;
+            visible: root.zoom != "" && parent.width >= Px.snap(200px);
+            x: parent.width - self.width - (star.visible ? Px.snap(27px) : Px.snap(5px));
+            y: (parent.height - self.height) / 2;
+            width: self.visible ? Px.snap(zoom-text.preferred-width + 12px) : 0px;
+            height: Px.snap(20px);
+            border-radius: Theme.radius-button;
+            background: zta.has-hover ? Theme.hover-hi : Theme.hover;
+            accessible-role: button;
+            accessible-label: "Reset zoom, now " + root.zoom;
+            accessible-action-default => { root.zoom-reset(); }
+            zoom-text := Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.zoom;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            zta := TouchArea {
+                enabled: zoom-chip.visible;
+                clicked => {
+                    root.tip("", 0px, 0px, 0px, 0px);
+                    root.zoom-reset();
+                }
+                changed has-hover => {
+                    root.tip(self.has-hover ? "Reset zoom (Ctrl+0)" : "", zoom-chip.absolute-position.x, zoom-chip.absolute-position.y, zoom-chip.width, zoom-chip.height);
+                }
             }
         }
         // The star: an icon only, so it has a tooltip.

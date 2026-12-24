@@ -484,6 +484,12 @@ impl Ctl {
                 "answered": [n, last.map(|(k, _)| k.word()), last.map(|(_, a)| a)],
             });
         }
+        state["zoom"] = serde_json::json!({
+            "default": self.shell.default_zoom(),
+            "chip": app.get_zoom().to_string(),
+            "x": app.get_zoom_x(),
+            "w": app.get_zoom_w(),
+        });
         state["drag"] = self.drag_json();
         // The old keys, from the bar's window (the e2e's scenarios read them).
         let ow = state["omni"]["window"].clone();
@@ -1305,6 +1311,16 @@ impl Ctl {
             }
             // A typed key as Windows delivers it, to the window that has the keys: only where the window takes the
             // keys for real (`--e2e-focus` on the hidden desktop). Its key up comes 150 ms later.
+            Cmd::OsWheel(up) => {
+                if self.real_focus {
+                    const CTRL: u32 = 0x11;
+                    let p = fb_win::page_key::press(CTRL, true, false, false);
+                    fb_win::page_key::wheel(&p, up);
+                    slint::Timer::single_shot(Duration::from_millis(150), move || {
+                        fb_win::page_key::release(&p);
+                    });
+                }
+            }
             Cmd::OsKey(key) => {
                 if self.real_focus {
                     let p = fb_win::page_key::press(key.vk, key.ctrl, key.shift, key.alt);
@@ -1327,6 +1343,14 @@ impl Ctl {
                 // child window the e2e never clicks into), so the handler a real click outside runs is called.
                 self.quick_close_outside();
             }
+            // The chip in the address field, and a choice of Settings' "Page zoom".
+            Cmd::ZoomChip => {
+                let (x, w) = (app.get_zoom_x(), app.get_zoom_w());
+                click_at(&app, x + w / 2.0, 18.0);
+            }
+            Cmd::ZoomDefault(i) => app
+                .global::<SettingsSections>()
+                .invoke_zoom_picked(i as i32),
             // An untouched new tab: the click a person's would be (the view itself takes no click here).
             Cmd::ClickPage
                 if self

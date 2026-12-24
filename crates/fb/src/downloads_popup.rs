@@ -240,8 +240,8 @@ impl Ctl {
         if toasts != self.win.dpop.seen {
             self.win.dpop.seen = toasts;
             if self.win.dpop.mode != Mode::Open {
-                // Not over a page in full screen: the button's mark tells it later.
-                if !self.win.full.on {
+                // Not in full screen, where its button is not there: the button's mark tells it later.
+                if !self.win.full.wide {
                     self.dl_popup_toast();
                 }
             }

@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::backend::{
     ControllerProbe, CookieImport, DownloadControl, ExtChange, FindAsk, ImportCookie, KeyFilter,
     LoadedExtension, Nav, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot, ViewSink,
-    WebBackend, WebEvent,
+    WebBackend, WebEvent, ZoomRule,
 };
 use crate::url::PhysRect;
 
@@ -160,6 +160,8 @@ pub struct FakeState {
     pub cookies_silent: bool,
     /// The last `set_page_look` (None: never asked), as the host keeps it for views made later.
     pub look: Option<PageLook>,
+    /// The zoom rule the window handed over: a page takes it as it opens and as it goes somewhere.
+    pub zoom_rule: Option<ZoomRule>,
     /// The last `set_page_corners`: a page view made later takes it.
     pub page_corners: f64,
 }
@@ -252,6 +254,10 @@ impl WebBackend for FakeWeb {
             return;
         }
         let page_corners = s.page_corners;
+        let zoom = match &s.zoom_rule {
+            Some(rule) if slot.is_page() => rule(url),
+            _ => 1.0,
+        };
         s.dead.remove(slot);
         if s.window != 0 {
             let window = s.window;
@@ -266,7 +272,7 @@ impl WebBackend for FakeWeb {
                 suspended: false,
                 background: slot.is_page() && !visible,
                 muted: false,
-                zoom: 1.0,
+                zoom,
                 corners: if slot.is_page() { page_corners } else { 0.0 },
             },
         );
@@ -278,8 +284,10 @@ impl WebBackend for FakeWeb {
         {
             let mut s = self.state.borrow_mut();
             s.calls.push(Call::Navigate(tab.into(), url.into()));
+            let zoom = s.zoom_rule.as_ref().map(|rule| rule(url));
             if let Some(v) = s.views.get_mut(&Slot::page(tab)) {
                 v.url = url.into();
+                v.zoom = zoom.unwrap_or(v.zoom);
             }
         }
         self.wake(&Slot::page(tab));
@@ -557,6 +565,10 @@ impl WebBackend for FakeWeb {
         });
     }
 
+    fn set_zoom_rule(&mut self, rule: ZoomRule) {
+        self.state.borrow_mut().zoom_rule = Some(rule);
+    }
+
     fn set_view_corners(&mut self, slot: &Slot, radius: f64) {
         let mut s = self.state.borrow_mut();
         if let Some(v) = s.views.get_mut(slot) {
@@ -711,6 +723,7 @@ impl WebBackend for FakeWeb {
             suspended: v.suspended,
             memory_low: slot.is_page() && v.background,
             muted: v.muted,
+            zoom_milli: (v.zoom * 1000.0).round() as u32,
             ..ControllerProbe::default()
         })
     }

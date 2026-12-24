@@ -245,6 +245,15 @@ try { document.getElementById('v').requestFullscreen().then(() => { window.fbAsk
     ),
     ("/page-a", "fb-e2e page a", "<p>Page A.</p>"),
     ("/page-b", "fb-e2e page b", "<p>Page B.</p>"),
+    // The screen ratio the page's first script saw, and the one its first frame was drawn at.
+    (
+        "/zoom",
+        "fb-e2e zoom",
+        "<script>window.fbFirst = devicePixelRatio; window.fbHit = 0; \
+         requestAnimationFrame(() => window.fbFrame = devicePixelRatio);</script><p>A page to zoom.</p>\
+         <button id=\"go\" style=\"position:absolute;left:300px;top:200px;width:40px;height:20px\" \
+         onclick=\"window.fbHit++\">Hit</button><div style=\"height:3000px\"></div>",
+    ),
     ("/page-c", "fb-e2e page c", "<p>Page C.</p>"),
     (
         "/nav-1",

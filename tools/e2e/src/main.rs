@@ -54,6 +54,7 @@ mod term_ready;
 mod tips;
 mod toolbar_pins;
 mod windows;
+mod zoom;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -243,6 +244,10 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("glance-light", glance::light, Needs::Nothing),
     ("glance-pinned", glance::pinned, Needs::Nothing),
     ("links-behind", links::behind, Needs::Nothing),
+    ("zoom-site", zoom::dark, Needs::Nothing),
+    ("zoom-site-light", zoom::light, Needs::Nothing),
+    ("zoom-keys", zoom::keys, Needs::HiddenDesktop),
+    ("full-browser", zoom::browser, Needs::Nothing),
     ("page-full", page_full::full, Needs::Nothing),
     ("page-video", page_video::video, Needs::Nothing),
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),

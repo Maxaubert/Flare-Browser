@@ -1343,8 +1343,8 @@ Tests:
 Known gaps:
 - Max's "wake squeeze" (the page scaled to 0.975 at the start) is not done: the page is the engine's window, so it
   would have to be resized (it lays itself out again) or hidden behind a still.
-- The pointer's place uses the window's scale, not a page zoom (Ctrl and the wheel): on a zoomed page it is off by the
-  zoom.
+- (Closed 2026-12-24: the pointer's place counts the page's zoom. A DevTools click on a page at 150 % lands where the
+  page says the element is, e2e `zoom-site`.)
 - The glow follows the page area, not a tab: if the person brings another tab to the front during a turn, the glow
   shows around that one.
 - One turn for the app: two `claude` sessions in two terminal tabs share it (the first stop ends it).

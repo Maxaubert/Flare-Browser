@@ -211,9 +211,11 @@ export component AppWindow inherits Window {
     // The page is a rounded card inset from the frame (15.5E).
     property <bool> card: root.window-look == 1;
     // The card's gap to the window's right and lower edges.
-    property <length> card-m: root.card && !root.page-full ? Px.snap(6px) : 0px;
+    property <length> card-m: root.card && !root.bars-hidden ? Px.snap(6px) : 0px;
     // A page is in full screen: only the page shows, over the whole window (`page_full.rs`).
     in property <bool> page-full;
+    // The sidebar and the top row are gone and the window covers its monitor: a page in full screen, or F11.
+    in property <bool> bars-hidden;
     // The docked terminal takes its part of the page area now (its state stays while a page is in full screen).
     property <bool> dock-shown: root.term-docked && !root.page-full;
     in property <bool> carrying;
@@ -351,6 +353,10 @@ export component AppWindow inherits Window {
     callback site-menu-dismissed();
     out property <length> perm-x: bar.perm-x;
     out property <length> perm-w: bar.perm-w;
+    in property <string> zoom;
+    callback zoom-reset();
+    out property <length> zoom-x: bar.zoom-x;
+    out property <length> zoom-w: bar.zoom-w;
     // The ad blocker: the shield button's count and the shield page (PR 7).
     in property <bool> shield-open;
     in property <int> shield-count;
@@ -1012,13 +1018,13 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             Rectangle {
-                height: root.row-across && !root.page-full ? Theme.bar-height : 0px;
+                height: root.row-across && !root.bars-hidden ? Theme.bar-height : 0px;
             }
             HorizontalLayout {
                 side := Sidebar {
                     // Whole device pixels at every step, as Flare's sliding panel keeps to.
-                    width: root.page-full ? 0px : Px.snap(root.side-w-now);
-                    visible: !root.page-full;
+                    width: root.bars-hidden ? 0px : Px.snap(root.side-w-now);
+                    visible: !root.bars-hidden;
                     rows: root.rows;
                     ghosts: root.tab-ghosts;
                     tab-tail: root.tab-tail;
@@ -1071,7 +1077,7 @@ export component AppWindow inherits Window {
                 VerticalLayout {
                     // The row sits above (placed by hand): this keeps its room in the column.
                     Rectangle {
-                        height: root.row-across || root.page-full ? 0px : Theme.bar-height;
+                        height: root.row-across || root.bars-hidden ? 0px : Theme.bar-height;
                     }
                     // Always made (its field keeps the text), shown as a row only while open.
                     find-row := FindBar {
@@ -1101,8 +1107,8 @@ export component AppWindow inherits Window {
                         height: root.dock-shown ? root.page-box-h : max(0px, parent.height - root.card-m);
                         // In a split the side's colour shows between the panes; each pane has its own ground.
                         background: root.panes-on ? Theme.side : Theme.ground;
-                        border-radius: root.card && !root.term-docked && !root.page-full ? 8px : 0px;
-                        clip: root.card && !root.term-docked && !root.page-full;
+                        border-radius: root.card && !root.term-docked && !root.bars-hidden ? 8px : 0px;
+                        clip: root.card && !root.term-docked && !root.bars-hidden;
                         // Split view: the panes' grounds, and the focused pane's ring in the room around it.
                         for p in root.pane-grounds: Rectangle {
                             x: (root.page-x - root.page-l + p.x) * 1phx;
@@ -1458,7 +1464,7 @@ export component AppWindow inherits Window {
             }
         }
         // Page 5E, Quiet Pro: a hairline along the sidebar's right edge, under the row.
-        if root.window-look == 2: Rectangle {
+        if root.window-look == 2 && !root.bars-hidden: Rectangle {
             x: side.width - Px.hair();
             y: Theme.bar-height;
             width: Px.hair();
@@ -1472,7 +1478,7 @@ export component AppWindow inherits Window {
             y: 0px;
             width: root.row-across ? root.width : max(0px, root.width - side.width);
             height: Theme.bar-height;
-            visible: !root.page-full;
+            visible: !root.bars-hidden;
             background: root.card ? Theme.side : Theme.title;
             // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
             // audit 2026-12-06, 31): the tools move to the sidebar's top. They come
@@ -1568,6 +1574,8 @@ export component AppWindow inherits Window {
                 suggest-move(d) => { root.suggest-move(d); }
                 blurred => { root.address-blurred(); }
                 star-clicked => { root.star-clicked(); }
+                zoom: root.zoom;
+                zoom-reset => { root.zoom-reset(); }
                 perms: root.perm-icons;
                 perm-clicked(i, x, y, w, h) => { root.perm-icon(i, x, y, w, h); }
                 back => { root.back(); }

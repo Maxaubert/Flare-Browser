@@ -1,0 +1,244 @@
+//! `zoom-site`: a site's zoom is on from its page's first script, is kept over a restart and is nobody else's.
+//! `full-browser`: F11 gives the page the whole window and gives it back.
+
+use serde_json::{Value, json};
+use std::time::Duration;
+
+use crate::glance::click;
+use crate::omni::shot_path;
+use crate::tabs::{WAIT, check, front_title, open_tab, start_with_settings, tabs};
+use crate::{Ctx, Run, shots};
+
+const TITLE: &str = "fb-e2e zoom";
+const START: Duration = Duration::from_secs(45);
+
+/// Goes to `base` + `/zoom?<n>` and waits for that very page.
+fn go(run: &mut Run, base: &str, n: u32) -> Result<Value, String> {
+    run.cmd(json!({"do": "address", "text": format!("{}/zoom?{n}", base)}))?;
+    run.wait_for(&format!("the page {n}"), WAIT, |s| {
+        front_title(s, TITLE)
+            && s["probe"]["url"]
+                .as_str()
+                .is_some_and(|u| u.starts_with(base) && u.ends_with(&format!("?{n}")))
+    })
+}
+
+/// The page in front is at `percent`. The answer: its first script saw another zoom, and its first frame was drawn at another.
+/// (The engine puts the zoom on by itself after it is told: the page's first script may be before it.)
+fn at(run: &mut Run, percent: u32, what: &str) -> Result<(bool, bool), String> {
+    let s = run.wait_for(&format!("{what}: {percent} %"), WAIT, |s| {
+        s["probe"]["zoom"] == percent * 10
+    })?;
+    let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0);
+    let want = f64::from(percent) / 100.0 * scale;
+    let near = |v: &Value| v.as_f64().is_some_and(|d| (d - want).abs() < 0.02 * scale);
+    let v = run.script_until(
+        false,
+        &format!("{what}: the page's own ratio {want}"),
+        "[window.fbFirst, window.fbFrame, devicePixelRatio]",
+        WAIT,
+        |v| near(&v[2]) && !v[1].is_null(),
+    )?;
+    println!("    {what}: first script, first frame, now: {v}");
+    Ok((!near(&v[0]), !near(&v[1])))
+}
+
+fn saved(run: &Run) -> Value {
+    std::fs::read_to_string(run.profile().join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .map_or(Value::Null, |v| v["page_zoom"].clone())
+}
+
+fn shoot(ctx: &Ctx, run: &mut Run, name: &str) -> Result<(), String> {
+    let path = shot_path(ctx, run, name)?;
+    run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
+    println!("    shot: {}", path.display());
+    Ok(())
+}
+
+fn site(ctx: &Ctx, appearance: &str) -> Result<(), String> {
+    let mut run = start_with_settings(
+        ctx,
+        "/zoom?0",
+        TITLE,
+        json!({"appearance": appearance, "page_zoom": {"default": 100, "sites": {&ctx.base: 150}}}),
+    )?;
+    at(&mut run, 150, "a saved site at the start")?;
+    // A click by the DevTools Protocol lands where the page says the element is.
+    click(&mut run, "go", 0)?;
+    run.script_until(false, "the click", "window.fbHit", WAIT, |v| *v == 1)?;
+    run.key("ctrl+plus")?;
+    at(&mut run, 175, "Ctrl and plus")?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(s["zoom"]["chip"] == "175%", "the chip says 175%", &s)?;
+    let file = saved(&run);
+    check(
+        file["sites"][&ctx.base] == 175,
+        &format!("the file says 175 ({file})"),
+        &s,
+    )?;
+    shoot(ctx, &mut run, &format!("zoom-chip-{appearance}"))?;
+
+    let s = go(&mut run, &ctx.ad_base, 1)?;
+    at(&mut run, 100, "another site")?;
+    check(s["zoom"]["chip"] == "", "a chip on a site not zoomed", &s)?;
+    go(&mut run, &ctx.base, 2)?;
+    at(&mut run, 175, "the first site again")?;
+    run.script(false, "window.fbHit = 7")?;
+    run.key("ctrl+r")?;
+    run.script_until(false, "the page loaded again", "window.fbHit", WAIT, |v| {
+        *v == 0
+    })?;
+    at(&mut run, 175, "after a reload")?;
+    go(&mut run, &ctx.base, 6)?;
+    at(&mut run, 175, "another page of the site")?;
+
+    // A second tab of the site, and a change that reaches the first one.
+    open_tab(&mut run, ctx, "/zoom?3", TITLE)?;
+    at(&mut run, 175, "a second tab of the site")?;
+    run.key("ctrl+minus")?;
+    at(&mut run, 150, "Ctrl and minus")?;
+    run.key("ctrl+1")?;
+    at(&mut run, 150, "the tab behind")?;
+
+    run.cmd(json!({"do": "zoom-chip"}))?;
+    at(&mut run, 100, "a click on the chip")?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(s["zoom"]["chip"] == "", "the chip stays", &s)?;
+
+    // The default zoom of Settings, and the site zoomed by hand keeps its own.
+    run.key("ctrl+minus")?;
+    run.cmd(json!({"do": "zoom-default", "index": 7}))?;
+    at(&mut run, 90, "a zoomed site under a new default")?;
+    go(&mut run, &ctx.ad_base, 4)?;
+    at(&mut run, 125, "a site with the default zoom")?;
+    run.key("ctrl+t")?;
+    let s = run.wait_for("the new tab", WAIT, |s| tabs(s).len() == 3)?;
+    check(s["zoom"]["chip"] == "", "a chip on the new tab page", &s)?;
+
+    // Back and forth between two sites.
+    let (mut late, mut drawn) = (0, 0);
+    for n in 10..22 {
+        let (base, percent) = if n % 2 == 0 {
+            (&ctx.base, 90)
+        } else {
+            (&ctx.ad_base, 125)
+        };
+        go(&mut run, base, n)?;
+        let (l, d) = at(&mut run, percent, "back and forth")?;
+        late += u32::from(l);
+        drawn += u32::from(d);
+    }
+    println!("    of 12 pages {late} began at the old zoom, {drawn} had drawn at it");
+
+    run.quit()?;
+    let profile = run.take_profile()?;
+    let mut run = Run::start_on(ctx, &format!("{}/zoom?5", ctx.base), &[], profile)?;
+    run.wait_for("the page after a restart", START, |s| front_title(s, TITLE))?;
+    at(&mut run, 90, "after a restart")?;
+    run.quit()
+}
+
+/// `zoom-keys` (hidden desktop only): the keys and the wheel as Windows delivers them, into the engine's own window. The
+/// engine has zoom keys of its own: one press is one step. The wheel is the engine's, and is kept for the site.
+pub fn keys(ctx: &Ctx) -> Result<(), String> {
+    let url = format!("{}/zoom?0", ctx.base);
+    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    run.wait_for("the page with the keys", WAIT, |s| {
+        front_title(s, TITLE) && s["loading"] != true && s["keys_class"] != "Window Class"
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    let steady = |run: &mut Run, percent: u32, what: &str| {
+        at(run, percent, what)?;
+        std::thread::sleep(Duration::from_millis(500));
+        run.cmd(json!({"do": "noop"}))?;
+        at(run, percent, what)
+    };
+    run.cmd(json!({"do": "os-key", "key": "ctrl+plus"}))?;
+    steady(&mut run, 110, "one real press")?;
+    run.cmd(json!({"do": "os-wheel", "up": true}))?;
+    let s = run.wait_for("the wheel's zoom kept", WAIT, |s| {
+        s["probe"]["zoom"].as_u64().is_some_and(|z| z > 1100)
+            && s["zoom"]["chip"].as_str().is_some_and(|c| c != "110%")
+    })?;
+    let chip = s["zoom"]["chip"].as_str().unwrap_or_default().to_string();
+    let percent: u32 = chip.trim_end_matches('%').parse().unwrap_or(0);
+    println!("    one notch of the wheel: {chip}");
+    check(
+        saved(&run)["sites"][&ctx.base] == percent,
+        &format!("the file says {percent} ({})", saved(&run)),
+        &s,
+    )?;
+    go(&mut run, &ctx.ad_base, 1)?;
+    steady(&mut run, 100, "another site after the wheel")?;
+    go(&mut run, &ctx.base, 2)?;
+    steady(&mut run, percent, "the wheeled site again")?;
+    run.cmd(json!({"do": "os-key", "key": "ctrl+0"}))?;
+    steady(&mut run, 100, "a real Ctrl and 0")?;
+    run.quit()
+}
+
+pub fn dark(ctx: &Ctx) -> Result<(), String> {
+    site(ctx, "dark")
+}
+
+pub fn light(ctx: &Ctx) -> Result<(), String> {
+    site(ctx, "light")
+}
+
+fn full(s: &Value) -> bool {
+    let (win, page) = (&s["ui"]["window"], &s["ui"]["page_rect"]);
+    s["full"]["bars_hidden"] == true
+        && page[0] == 0
+        && page[1] == 0
+        && page[2] == win[0]
+        && page[3] == win[1]
+        && s["probe"]["bounds"] == *page
+}
+
+/// `full-browser`.
+pub fn browser(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start_with_settings(ctx, "/zoom?0", TITLE, json!({"appearance": "dark"}))?;
+    let before = run.cmd(json!({"do": "noop"}))?;
+    run.key("f11")?;
+    let s = run.wait_for("the page over the whole window", WAIT, full)?;
+    let banner = &s["full"]["banner"];
+    check(
+        banner["key"] == "F11" && s["full"]["f11"] == true && s["full"]["on"] == false,
+        &format!("the banner names F11 ({banner})"),
+        &s,
+    )?;
+    std::thread::sleep(Duration::from_millis(500));
+    run.cmd(json!({"do": "noop"}))?;
+    let path = shot_path(ctx, &run, "full-browser")?;
+    shots::save(run.hwnd()?, None, &path)?;
+    println!("    shot: {}", path.display());
+
+    // Escape is the page's. The find bar opens over the page and full screen stays.
+    run.key("esc")?;
+    run.key("ctrl+f")?;
+    run.wait_for("the find bar in full screen", WAIT, |s| {
+        s["full"]["bars_hidden"] == true && s["ui"]["page_rect"][1] != 0
+    })?;
+    run.cmd(json!({"do": "find-close"}))?;
+    run.wait_for("the page whole again", WAIT, full)?;
+    // The address is typed in the centered bar: the field is hidden.
+    run.key("ctrl+t")?;
+    run.wait_for("a new tab and the centered bar", WAIT, |s| {
+        tabs(s).len() == 2 && s["omni"]["state"] == "open" && s["full"]["bars_hidden"] == true
+    })?;
+    run.key("esc")?;
+    run.key("ctrl+w")?;
+    run.wait_for("the first page, whole", WAIT, |s| {
+        tabs(s).len() == 1 && full(s)
+    })?;
+    run.key("f11")?;
+    let rect = before["ui"]["page_rect"].clone();
+    run.wait_for("the window as it was", WAIT, |s| {
+        s["full"]["bars_hidden"] == false
+            && s["full"]["banner"].is_null()
+            && s["ui"]["page_rect"] == rect
+    })?;
+    run.quit()
+}

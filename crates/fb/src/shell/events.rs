@@ -535,6 +535,7 @@ impl Shell {
             WebEvent::Focus { tab, has: true } if self.is_visible(&tab) => self.focus_pane(&tab),
             WebEvent::Focus { .. } => {}
             WebEvent::FullScreen { tab, on } => self.full_screen(&tab, on),
+            WebEvent::Zoom { tab, url, percent } => self.on_zoom(&tab, &url, percent),
             e => return self.on_page_event(e),
         }
         Vec::new()

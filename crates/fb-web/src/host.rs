@@ -76,10 +76,11 @@ use crate::backend::{
     ColorScheme, ControllerProbe, CookieImport, CookieSameSite, DownloadControl, DownloadState,
     ExtChange, FindAsk, FindMatches, ImportCookie, KeyFilter, KeyPress, LoadedExtension, Nav,
     NoteKind, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend,
-    WebEvent, WebNote,
+    WebEvent, WebNote, ZoomRule,
 };
 use crate::bridge::DocBridge;
 use crate::filter::{DocScripts, MainDocument, filter_requests, watch_requests};
+use crate::page_zoom::PageZoom;
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
     failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob,
@@ -211,6 +212,8 @@ struct View {
     /// The zoom the app asked for (`set_view_zoom`), also before the view is live: an overlay takes it before its
     /// first navigation (PR 17).
     zoom: f64,
+    /// A tab's page at its site's zoom, once the view is live.
+    page_zoom: Option<Rc<PageZoom>>,
     /// The radius of the view's rounded corners, device px (`set_view_corners`); 0: square.
     corners: f64,
     /// The window region last put on the view's window: its width, height and corner diameter.
@@ -482,6 +485,8 @@ pub struct WebHost {
     /// The radius of every page view's rounded corners (look plan P4, the inset page card; `set_page_corners`), device
     /// px: kept for the views made later. 0: square.
     page_corners: f64,
+    /// The zoom each page starts with (`set_zoom_rule`).
+    zoom_rule: Rc<RefCell<Option<ZoomRule>>>,
 }
 
 fn to_rect(r: PhysRect) -> RECT {
@@ -542,7 +547,7 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// A string out of a COM `PWSTR` getter.
-fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
+pub(crate) fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
     let mut p = PWSTR::null();
     match f(&mut p) {
         Ok(()) => take_pwstr(p),
@@ -803,6 +808,7 @@ impl WebHost {
             look: Cell::new(PageLook::default()),
             link_glance: LinkGlance::default(),
             page_corners: 0.0,
+            zoom_rule: Rc::default(),
         }
     }
 
@@ -1306,6 +1312,14 @@ impl WebHost {
                         return;
                     }
                 }
+                if slot.is_page() {
+                    view.page_zoom = Some(PageZoom::hear(
+                        &live.controller,
+                        &live.webview,
+                        Rc::clone(&self.zoom_rule),
+                        ViewSink::new(&self.sink, slot),
+                    ));
+                }
                 Self::go_live(
                     view,
                     live,
@@ -1406,6 +1420,12 @@ impl WebHost {
             // first viewport is then the one the app sized its box for.
             if overlay && (view.zoom - 1.0).abs() > 1e-9 {
                 let _ = live.controller.SetZoomFactor(view.zoom);
+            }
+        }
+        if let Some(z) = &view.page_zoom {
+            let want = z.rule_of(&view.url);
+            if (want - 1.0).abs() > 1e-9 {
+                z.put(want);
             }
         }
         let go = {
@@ -2145,6 +2165,7 @@ impl WebHost {
                 background: slot.is_page() && !visible,
                 muted: false,
                 zoom: 1.0,
+                page_zoom: None,
                 asked: None,
                 put: Instant::now(),
                 corners: if slot.is_page() {
@@ -3415,11 +3436,19 @@ impl WebBackend for WebHost {
         // Kept for a view not live yet: it takes it as it goes live (an overlay before its first navigation).
         if let Some(v) = self.state.views.get_mut(slot) {
             v.zoom = factor;
+            if let Some(z) = &v.page_zoom {
+                z.put(factor);
+                return;
+            }
         }
         if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
             let _ = unsafe { l.controller.SetZoomFactor(factor) };
         }
+    }
+
+    fn set_zoom_rule(&mut self, rule: ZoomRule) {
+        *self.zoom_rule.borrow_mut() = Some(rule);
     }
 
     fn set_view_corners(&mut self, slot: &Slot, radius: f64) {
@@ -3632,6 +3661,9 @@ impl WebBackend for WebHost {
                 autofill_on(&l.webview),
             )
         };
+        let mut zoom = 1.0f64;
+        // SAFETY: `controller` is live; `zoom` is a valid out value.
+        let _ = unsafe { l.controller.ZoomFactor(&mut zoom) };
         let suspended = is_suspended(&l.webview);
         let muted = l.webview.cast::<ICoreWebView2_8>().ok().is_some_and(|w| {
             let mut on = BOOL(0);
@@ -3655,6 +3687,7 @@ impl WebBackend for WebHost {
             autofill,
             suspended,
             memory_low,
+            zoom_milli: (zoom * 1000.0).round().max(0.0) as u32,
         })
     }
 }

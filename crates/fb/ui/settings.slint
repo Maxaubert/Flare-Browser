@@ -32,6 +32,7 @@ export global SettingsKeys {
     out property <string> tint: "background colour tint hue swatch strength ground sidebar sidebar ground page";
     out property <string> material: "window material solid mica backdrop wallpaper windows 11 experimental wallpaper";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill flat row";
+    out property <string> zoom: "page zoom size bigger smaller larger text percent default sites ctrl plus minus";
     out property <string> hide-fwd: "hide forward button back arrow next navigation layout when it cannot go";
     out property <string> tab-slide: "tab switch effect slide fade animation another tab page rises fades switch";
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
@@ -75,6 +76,11 @@ export global SettingsSections {
     // "Switch with the sun" was part of the System theme, which is gone: its two rows are hidden until Max says
     // where it belongs.
     out property <bool> sun-offered: false;
+    // "Page zoom" (Look, Window): `site_zoom::CHOICES`, the one in force (past the end: `zoom-extra`, one from settings.json).
+    out property <[string]> zoom-choices: ["50%", "67%", "75%", "80%", "90%", "100%", "110%", "125%", "150%", "175%", "200%"];
+    in property <int> zoom-chosen: 5;
+    in property <string> zoom-extra;
+    callback zoom-picked(int);
     out property <[string]> sun-places: ["Oslo", "Bergen", "Tromso", "Stockholm", "Copenhagen", "Helsinki", "London", "Berlin", "New York", "Los Angeles", "Tokyo", "Sydney"];
     out property <[string]> appearance-labels: ["Dark", "OLED", "Light", "Cream", "Noctua"];
     // The window's arrangement (look plan P4), in `fb_theme::look::WindowLook::index` order.
@@ -814,7 +820,8 @@ export component SettingsPage inherits Rectangle {
     property <int> look-hidden: Appear.material-note != "" ? 2 : 3;
     property <bool> g-theme: root.l-theme || root.l-accent || root.l-tint || root.l-dock || root.l-material || root.l-setup
         || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place)));
-    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd);
+    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd)
+        || root.shows(0, SettingsKeys.zoom);
     property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep);
     property <bool> n-edit: root.newtab-web && root.shows(3, SettingsKeys.nt-edit);
     property <bool> n-above-count: root.n-edit
@@ -889,6 +896,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <length> scroll-y <=> list.content-y;
     // The place list and the Advanced folds open or shut (the headless pictures set them).
     in-out property <bool> place-open: false;
+    in-out property <bool> zoom-open: false;
     in-out property <bool> agent-open: false;
     in-out property <bool> files-open: false;
     out property <length> content-h: list.content-height;
@@ -1004,6 +1012,16 @@ export component SettingsPage inherits Rectangle {
                     title: "Hide Forward when it cannot go";
                     checked: root.hide-forward;
                     toggled => { root.hide-forward-toggled(); }
+                }
+                if root.shows(0, SettingsKeys.zoom): DropdownRow {
+                    divider: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd);
+                    title: "Page zoom";
+                    line: "Sites you zoomed yourself keep their own.";
+                    open <=> root.zoom-open;
+                    options: SettingsSections.zoom-choices;
+                    extra: SettingsSections.zoom-extra;
+                    chosen: SettingsSections.zoom-chosen;
+                    picked(i) => { SettingsSections.zoom-picked(i); }
                 }
             }
 

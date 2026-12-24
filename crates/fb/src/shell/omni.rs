@@ -99,8 +99,12 @@ impl Shell {
 
     /// Where the keys go once the centered bar is gone: the page open over the page area (history, shield,
     /// extensions, downloads), else the tab in front's page, or the toolbar field for a blank tab.
+    /// While F11 hides the field, the page takes them: the field's stand-in is the bar itself, which would open again.
     pub(super) fn focus_under_omni(&self) -> UiAct {
-        self.focus_front()
+        match self.focus_front() {
+            UiAct::FocusAddress if self.win.browser_full => UiAct::FocusPage,
+            act => act,
+        }
     }
 
     /// Escape, a click outside it, or Enter: the centered bar closes. `fade`: it fades out over the still first

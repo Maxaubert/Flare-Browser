@@ -6,6 +6,9 @@
 //! centre, in over [`IN_MS`], there for [`STAY_MS`], out over [`OUT_MS`]. It is a window of its own (layered, no clicks,
 //! no keys, never the focus), never a script in the page: a page could fake or hide that.
 //!
+//! F11 does the same to the window for every page (`bars-hidden` in `app.slint`): the bars go, while the find bar and the
+//! docked terminal, rows of their own, stay. A page may go into full screen inside it, and comes back to it.
+//!
 //! The change itself happens behind black, as in Chrome (`fb_win::shroud`): the monitor fades to black over
 //! [`BLACK_MS`] ([`BLACK_LEAVE_MS`] on the way out), the window changes, the black stays [`SETTLE_MS`] while the page draws at its new size, then fades out
 //! over [`LIFT_MS`]. With Windows' animations off there is no fade.
@@ -60,6 +63,11 @@ const CLASS: &[u16] = &[b'F' as u16, b'b' as u16, b'F' as u16, b's' as u16, 0];
 pub(crate) struct FullUi {
     /// The window shows only the page now.
     pub(crate) on: bool,
+    /// The window covers its monitor and has no bars now: for that page, or for F11.
+    pub(crate) wide: bool,
+    /// F11's full screen, as last followed, and whether its banner is still to be shown.
+    f11: bool,
+    greet: bool,
     /// The page the banner was last shown for, and its site: another one gets the banner again.
     told: Option<(String, String)>,
     /// The page last in full screen, kept until the window is back.
@@ -133,11 +141,11 @@ struct Picture {
 }
 
 impl Picture {
-    /// The banner for `words` and the key `Esc`, in `font` at the window's scale.
-    fn draw(words: &str, font: &str, scale: f32) -> Option<Picture> {
+    /// The banner for `words` and the key `key`, in `font` at the window's scale.
+    fn draw(words: &str, key: &str, font: &str, scale: f32) -> Option<Picture> {
         let s = |v: f32| (v * scale).round();
         let mut text: Vec<u16> = words.encode_utf16().collect();
-        let mut key: Vec<u16> = "Esc".encode_utf16().collect();
+        let mut key: Vec<u16> = key.encode_utf16().collect();
         let face: Vec<u16> = font.encode_utf16().chain(Some(0)).collect();
         let flags = DT_SINGLELINE | DT_NOPREFIX;
         // SAFETY: GDI objects made and let go here; the texts live for the calls and their lengths are given; the
@@ -265,6 +273,7 @@ struct Banner {
     owner: isize,
     pic: Picture,
     text: String,
+    key: &'static str,
     scale: f32,
     since: Instant,
     reduced: bool,
@@ -273,15 +282,22 @@ struct Banner {
 }
 
 impl Banner {
-    fn show(owner: isize, site: &str, font: &str, scale: f32, reduced: bool) -> Option<Banner> {
-        let text = words(site);
-        let pic = Picture::draw(&text, font, scale)?;
+    fn show(
+        owner: isize,
+        text: String,
+        key: &'static str,
+        font: &str,
+        scale: f32,
+        reduced: bool,
+    ) -> Option<Banner> {
+        let pic = Picture::draw(&text, key, font, scale)?;
         let hwnd = layered::create_overlay(CLASS, owner, (0, 0, pic.w, pic.h))?;
         let mut b = Banner {
             hwnd,
             owner,
             pic,
             text,
+            key,
             scale,
             since: Instant::now(),
             reduced,
@@ -330,7 +346,7 @@ impl Drop for Banner {
 }
 
 impl Ctl {
-    /// Follows the shell: a page went into or out of full screen.
+    /// Follows the shell: a page went into or out of full screen, or F11 was pressed.
     pub(crate) fn sync_page_full(&mut self, app: &AppWindow) {
         // A question the page asks opens beside the page, where nothing shows now: the full screen ends for it.
         if self.shell.page_full().is_some() && self.shell.view().perm_drawer.open {
@@ -340,13 +356,18 @@ impl Ctl {
             let url = self.shell.page_of(id).map_or("", |p| p.url.as_str());
             (id.to_string(), site_of(url))
         });
-        if page == self.win.full.told {
+        let f11 = self.shell.browser_full();
+        if page == self.win.full.told && f11 == self.win.full.f11 {
             return;
         }
         self.win.full.told.clone_from(&page);
+        // The banner says how to leave F11's full screen once, as it begins.
+        self.win.full.greet = f11 && (!self.win.full.f11 || self.win.full.greet);
+        self.win.full.f11 = f11;
         if let Some((id, _)) = &page {
             self.win.full.page = Some(id.clone());
         }
+        let wide = self.shell.bars_hidden();
         if page.is_none() {
             self.win.full.timer.stop();
             self.win.full.banner = None;
@@ -354,27 +375,26 @@ impl Ctl {
             // Another page took the full screen over.
             self.show_full_banner(app);
         }
-        if page.is_some() == self.win.full.on && !self.win.full.black {
+        if page.is_some() == self.win.full.on && wide == self.win.full.wide && !self.win.full.black
+        {
             return;
         }
         self.hide_tip();
         self.end_tab_slide("full screen");
-        if page.is_some() {
+        if wide {
             self.close_menus();
             self.dl_popup_gone();
         }
-        if self.e2e || crate::glow::reduced_motion() {
+        // A video in F11's full screen moves nothing but the page: the window is there already.
+        let stays = wide == self.win.full.wide && !self.win.full.black;
+        if stays || self.e2e || crate::glow::reduced_motion() {
             self.full_swap(app);
             self.show_full_banner(app);
             return;
         }
         // A change of mind while it is black (or going black) goes on from there.
         self.win.full.black = true;
-        let black = if page.is_some() {
-            BLACK_MS
-        } else {
-            BLACK_LEAVE_MS
-        };
+        let black = if wide { BLACK_MS } else { BLACK_LEAVE_MS };
         fb_win::shroud::raise(self.win.hwnd, black);
         self.full_later(u64::from(black) + BLACK_MARGIN_MS, |c, app| {
             c.full_swap(app);
@@ -405,22 +425,31 @@ impl Ctl {
     /// The window goes into or out of full screen, as the shell says now.
     fn full_swap(&mut self, app: &AppWindow) {
         let on = self.shell.page_full().is_some();
-        if on == self.win.full.on {
-            return;
-        }
+        let wide = self.shell.bars_hidden();
+        let (was_on, was_wide) = (self.win.full.on, self.win.full.wide);
         self.win.full.on = on;
+        self.win.full.wide = wide;
         app.set_page_full(on);
-        if !self.e2e {
-            app.window().set_fullscreen(on);
+        app.set_bars_hidden(wide);
+        if wide != was_wide && !self.e2e {
+            app.window().set_fullscreen(wide);
         }
-        // On the way out the page takes the keys only when nothing else has them by now; typed address text stays.
-        let page_has_keys = on || {
-            let taken = self.keys_taken(app);
-            let was = self.win.full.page.take();
-            was.is_some_and(|id| self.shell.page_keys_after_full(&id, taken))
-        };
-        if self.real_focus && page_has_keys {
-            self.shell.focus_page();
+        if on != was_on {
+            // On the way out the page takes the keys only when nothing else has them by now; typed address text stays.
+            let page_has_keys = on || {
+                let taken = self.keys_taken(app);
+                let was = self.win.full.page.take();
+                was.is_some_and(|id| self.shell.page_keys_after_full(&id, taken))
+            };
+            if self.real_focus && page_has_keys {
+                self.shell.focus_page();
+            }
+        } else if wide && !was_wide && crate::address_held(app) {
+            // The address field had the keys, and is hidden now.
+            app.invoke_blur_address();
+            if self.real_focus {
+                self.shell.focus_page();
+            }
         }
     }
 
@@ -434,15 +463,18 @@ impl Ctl {
         detached || crate::address_held(app) || app.get_find_focused() || app.get_term_focused()
     }
 
-    /// The banner for the page in full screen now, if any.
+    /// The banner for the page in full screen now, if any, or for F11's full screen that just began.
     fn show_full_banner(&mut self, app: &AppWindow) {
-        let Some((_, site)) = self.win.full.told.clone() else {
-            return;
+        let greet = std::mem::take(&mut self.win.full.greet);
+        let (text, key) = match &self.win.full.told {
+            Some((_, site)) => (words(site), "Esc"),
+            None if greet => ("To exit full screen, press".to_string(), "F11"),
+            None => return,
         };
         let font = app.global::<crate::Theme>().get_font_ui().to_string();
         let reduced = !self.e2e && crate::glow::reduced_motion();
         let scale = app.window().scale_factor();
-        self.win.full.banner = Banner::show(self.win.hwnd, &site, &font, scale, reduced);
+        self.win.full.banner = Banner::show(self.win.hwnd, text, key, &font, scale, reduced);
         if self.win.full.banner.is_none() {
             log::warn!("the full screen banner could not show");
             return;
@@ -469,9 +501,12 @@ impl Ctl {
             "page": self.shell.page_full(),
             "on": self.win.full.on,
             "drawn": app.get_page_full(),
+            "f11": self.shell.browser_full(),
+            "bars_hidden": app.get_bars_hidden(),
             "window_mode": app.window().is_fullscreen(),
             "banner": self.win.full.banner.as_ref().map(|b| serde_json::json!({
                 "text": b.text,
+                "key": b.key,
                 "box": [b.at.0, b.at.1, b.pic.w, b.pic.h],
             })),
         })
@@ -523,7 +558,27 @@ mod tests {
     #[test]
     fn the_picture_is_premultiplied_with_clear_corners_letters_and_a_key() {
         for scale in [1.0, 1.5, 2.0] {
-            let p = Picture::draw(&words("example.com"), "Segoe UI", scale).expect("a picture");
+            let p =
+                Picture::draw(&words("example.com"), "Esc", "Segoe UI", scale).expect("a picture");
+            let f11 = Picture::draw("To exit full screen, press", "F11", "Segoe UI", scale)
+                .expect("a picture");
+            assert_eq!(f11.h, p.h);
+            assert!(f11.w > f11.h * 4 && f11.w < p.w);
+            if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
+                // BGRA to RGBA, on the picture's own dark.
+                let px: Vec<u8> = (f11.px.as_chunks::<4>().0.iter())
+                    .flat_map(|c| [c[2], c[1], c[0], c[3]])
+                    .collect();
+                let path = std::path::Path::new(&dir).join(format!("banner-f11-{scale}.png"));
+                let file = std::fs::File::create(path).expect("png file");
+                let mut enc = png::Encoder::new(file, f11.w as u32, f11.h as u32);
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.write_header()
+                    .expect("png header")
+                    .write_image_data(&px)
+                    .expect("png data");
+            }
             assert_eq!(p.px.len(), (p.w * p.h * 4) as usize);
             assert!(p.w > p.h * 4);
             let all = p.px.as_chunks::<4>().0;
