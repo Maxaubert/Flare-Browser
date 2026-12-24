@@ -283,6 +283,36 @@ fn only_the_window_in_front_has_a_blank_view() {
     assert!(fake.view(&Slot::page(&blank)).is_none());
 }
 
+#[test]
+fn no_blank_view_takes_the_place_of_the_page_that_waits_for_the_extensions() {
+    let (s, fake, seen) = installed_shell(true);
+    let mut s = s.with_start_page(own_page());
+    let saved = Session {
+        tabs: vec![SavedTab {
+            url: AppPage::Settings.saved_url().into(),
+            ..SavedTab::default()
+        }],
+        ..Session::default()
+    };
+    s.restore(&saved, None, rect(800));
+    s.tick(quiet());
+    s.tick(quiet());
+    assert!(s.spare().is_none());
+    // The first new tab waits on the blank page, as any first tab, and goes to the address once they are in step.
+    s.new_blank_tab();
+    assert_eq!(visits_of_own(&fake), 0);
+    drain(&mut s, &seen);
+    let calls = fake.calls();
+    let at = |f: &dyn Fn(&Call) -> bool| calls.iter().position(f);
+    let add = at(&|c| matches!(c, Call::AddExtension(_))).expect("the extension is added");
+    let nav = at(&|c| matches!(c, Call::Navigate(_, u) if u == OWN)).expect("then the address");
+    assert!(add < nav);
+    // From then on there is one ahead.
+    let tab = s.active().unwrap().to_string();
+    s.on_event(loaded_in(&tab, OWN));
+    made_blank(&mut s, &seen);
+}
+
 /// With a test's switch there is no view ahead at all.
 #[test]
 fn no_view_is_made_ahead_when_a_test_says_so() {

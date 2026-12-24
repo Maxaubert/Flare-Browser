@@ -172,6 +172,8 @@ impl Shell {
         self.front == self.win_id
             && self.hold_tab.is_none()
             && self.settle_at.is_none()
+            // The first view of the run is a web tab's, which waits for the saved extensions (`first_address`).
+            && !self.exts.must_hold()
             && self.win.hold.is_none()
             && self.win.closing.is_empty()
             && self.win.glance.is_none()
