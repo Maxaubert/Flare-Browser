@@ -138,12 +138,11 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
     // The row's place once the section's entrance is over.
     std::thread::sleep(Duration::from_millis(500));
     let s = run.cmd(json!({"do": "noop"}))?;
-    let s = click_at(&mut run, &s["settings"]["start"]["mode_box"], 0.75)?;
-    check(
-        s["settings"]["start"]["custom"] == true,
-        "a click chooses Custom address",
-        &s,
-    )?;
+    // The click's effect comes a turn after its command: the answer to it may be too early.
+    click_at(&mut run, &s["settings"]["start"]["mode_box"], 0.75)?;
+    run.wait_for("a click to choose Custom address", WAIT, |s| {
+        s["settings"]["start"]["custom"] == true
+    })?;
     std::thread::sleep(Duration::from_millis(400));
     let s = run.cmd(json!({"do": "noop"}))?;
     click_at(&mut run, &s["settings"]["start"]["field_box"], 0.5)?;
@@ -172,12 +171,10 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
     // The new tab icon: the fourth choice is the star (13).
     std::thread::sleep(Duration::from_millis(400));
     let s = run.cmd(json!({"do": "noop"}))?;
-    let s = click_at(&mut run, &s["settings"]["start"]["icon_box"], 0.875)?;
-    check(
-        s["settings"]["start"]["icon"] == 3,
-        "a click chooses the star",
-        &s["settings"]["start"],
-    )?;
+    click_at(&mut run, &s["settings"]["start"]["icon_box"], 0.875)?;
+    run.wait_for("a click to choose the star", WAIT, |s| {
+        s["settings"]["start"]["icon"] == 3
+    })?;
     if let Some(dir) = std::env::var_os("FB_E2E_SHOT_DIR") {
         std::thread::sleep(Duration::from_millis(500));
         let path = std::path::Path::new(&dir).join("newtab-url-settings.png");
