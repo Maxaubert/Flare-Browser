@@ -503,6 +503,18 @@ fn escape_and_the_bars_keys_end_full_screen_but_reload_does_not() {
 }
 
 #[test]
+fn only_a_page_in_view_can_take_the_keys_from_the_address_field() {
+    let (mut s, _fake, _seen) = split();
+    assert!(s.can_take_keys("t3") && s.can_take_keys("t1"), "both panes");
+    assert!(!s.can_take_keys("t2"));
+    // The word of the page left by Ctrl+T comes late.
+    s.on_key(&ctrl(vk::T), false);
+    let new = s.active().unwrap().to_string();
+    assert!(s.can_take_keys(&new));
+    assert!(!s.can_take_keys("t3") && !s.can_take_keys("t1"));
+}
+
+#[test]
 fn a_page_out_of_full_screen_takes_the_keys_only_while_nothing_else_has_them() {
     let (mut s, _fake, _) = three();
     let esc = Key::new(fb_tabs::keymap::vk::ESCAPE, false, false, false);

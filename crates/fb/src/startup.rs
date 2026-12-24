@@ -765,6 +765,7 @@ impl Ctl {
     }
 
     fn window_after_tick(&mut self, e2e: bool) {
+        self.keys_came_unsaid();
         // A toolbar popup that just showed takes the keys (PR 17: it opens hidden until its size is known).
         if self.shell.take_popup_focus() {
             self.apply(vec![UiAct::FocusPopup]);
