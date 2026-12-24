@@ -586,6 +586,10 @@ impl Ctl {
             "field_box": [app.get_start_field_x(), app.get_start_field_y(), app.get_start_field_w(), app.get_start_field_h()],
         });
         state["keys_class"] = serde_json::json!(fb_win::page_key::focused_class());
+        // Which of the app's windows has the keys: the classes of them all are the same.
+        // SAFETY: only reads this thread's focus.
+        let focus = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() } as isize;
+        state["keys_in_main"] = serde_json::json!(focus == self.win.hwnd);
         // The Backgrounds card as the page shows it, and the blurred stills made.
         state["settings"]["backdrop"] = serde_json::json!({
             "search": app.get_search_backdrop(),

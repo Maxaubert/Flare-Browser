@@ -194,6 +194,11 @@ impl Shell {
         vec![self.focus_front()]
     }
 
+    /// The page of `tab` is one the person can click now: the front tab's, another pane of its split, or the link popup.
+    pub fn can_take_keys(&self, tab: &str) -> bool {
+        self.is_visible(tab) || self.shown_tab() == Some(tab)
+    }
+
     /// The full screen of the page `was` ended and the window is back: whether that page takes the keys again (Escape,
     /// its own button). Not when another page shows by now, nor when a bar has the keys or gets them (`taken`: a field
     /// in the window has them), as after Ctrl+T, Ctrl+L or Ctrl+F.

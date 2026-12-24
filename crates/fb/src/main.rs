@@ -760,9 +760,11 @@ impl Ctl {
             }
         }
         // A click on the page takes the keys from the address pill (clicked inline, Escape or a click elsewhere ends
-        // it): the pill narrows again. Only a real focus move; the e2e window never moves the keys.
-        if matches!(e, WebEvent::Focus { has: true, .. })
+        // it): the pill narrows again. Only a real focus move; the e2e window never moves the keys. The word of a page
+        // that is left by now (Ctrl+T out of its full screen) comes late: the new tab's field keeps the keys.
+        if let WebEvent::Focus { tab, has: true } = &e
             && self.real_focus
+            && self.shell.can_take_keys(tab)
             && let Some(app) = self.win.app.upgrade()
             && address_held(&app)
         {
@@ -791,6 +793,29 @@ impl Ctl {
                 windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.win.hwnd as *mut _);
             }
         }
+    }
+
+    /// The window has the keys, but the last word of them was that they went (seen after Ctrl+T out of a page's full
+    /// screen: Windows gives and takes them within each other's messages). The address field then looked and acted as
+    /// one without them for good. Two looks in a row say so, as the word may still be on its way.
+    fn keys_came_unsaid(&mut self) {
+        let Some(app) = self.win.app.upgrade() else {
+            return;
+        };
+        // SAFETY: only reads this thread's focus: none while another program is in front.
+        let has = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() } as isize;
+        if !self.real_focus || !app.get_keys_away() || has != self.win.hwnd {
+            self.win.keys_unsaid = false;
+            return;
+        }
+        if !std::mem::replace(&mut self.win.keys_unsaid, true) {
+            return;
+        }
+        self.win.keys_unsaid = false;
+        log::info!("the window has the keys and was not told: it is now");
+        app.set_keys_away(false);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
     }
 
     /// A mouse button is down over the page area, or was pressed there since the last look (the low bit, which this

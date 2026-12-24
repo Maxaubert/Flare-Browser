@@ -54,6 +54,8 @@ pub(crate) struct WinUi {
     pub(crate) tip_timer: slint::Timer,
     /// The tooltip's own window while one shows (PR 23, [`tip_window`]): above the page's view, so the page stays live.
     pub(crate) tip_window: Option<tip_window::TipWindow>,
+    /// The last look found the keys here though they were said to be away (`Ctl::keys_came_unsaid`).
+    pub(crate) keys_unsaid: bool,
     /// A page in full screen: the window's mode and the banner (`page_full`).
     pub(crate) full: page_full::FullUi,
     /// The link popup's picture on its way out (`glance_fade`), and its steps.
@@ -176,6 +178,7 @@ impl WinUi {
             tip_want: None,
             tip_timer: slint::Timer::default(),
             tip_window: None,
+            keys_unsaid: false,
             full: page_full::FullUi::default(),
             glance_fade: None,
             glance_timer: slint::Timer::default(),
