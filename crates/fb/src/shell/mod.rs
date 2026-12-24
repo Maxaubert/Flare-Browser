@@ -826,6 +826,8 @@ pub struct Shell {
     /// Tabs a page opened (`window.open`): a blank one of them is live, its opener writes into it, so it never shows
     /// the new tab page.
     page_opened: BTreeSet<String>,
+    /// The tab each page opened behind it last: the next one goes after it, in the order of the clicks.
+    last_behind: BTreeMap<String, String>,
     /// A tab a page opens is being made: its view is not hidden at birth.
     opening_by_page: bool,
     /// What a new blank tab opens.
@@ -957,6 +959,7 @@ impl Shell {
             store_tabs: BTreeMap::new(),
             popup_log: Vec::new(),
             page_opened: BTreeSet::new(),
+            last_behind: BTreeMap::new(),
             opening_by_page: false,
             start_page: Default::default(),
             opening_start: false,
@@ -1645,8 +1648,23 @@ impl Shell {
     /// A tab a page opened (a link, `window.open`) beside `tab`, in front: its blank page is live, never the new tab
     /// page. The answer is its id.
     fn new_tab_by_page(&mut self, url: &str, tab: String) -> String {
+        self.open_by_page(url, Place::After(tab), true)
+    }
+
+    /// A tab the page of `tab` opened behind it: after the last one it opened so, while that one still stands
+    /// somewhere after the page in this window, else beside the page.
+    fn new_tab_behind(&mut self, url: &str, tab: String) {
+        let at = |id: &str| self.win.tabs.index_of(id);
+        let last = self.last_behind.get(&tab);
+        let last = last.filter(|l| at(l) > at(&tab)).cloned();
+        let place = Place::After(last.unwrap_or_else(|| tab.clone()));
+        let id = self.open_by_page(url, place, false);
+        self.last_behind.insert(tab, id);
+    }
+
+    fn open_by_page(&mut self, url: &str, place: Place, front: bool) -> String {
         self.opening_by_page = true;
-        let id = self.new_tab(url, Place::After(tab), true);
+        let id = self.new_tab(url, place, front);
         self.opening_by_page = false;
         self.page_opened.insert(id.clone());
         id

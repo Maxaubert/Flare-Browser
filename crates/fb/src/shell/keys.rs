@@ -127,7 +127,11 @@ impl Shell {
             }
         }
         match chord {
-            Chord::NewTab => return self.new_blank_tab(),
+            Chord::NewTab => {
+                // The moment the key is handled: the e2e's `newtab-time` counts from this line's time.
+                log::debug!(target: diag::TARGET, "new tab key");
+                return self.new_blank_tab();
+            }
             Chord::ReopenTab => return self.reopen_closed(),
             Chord::CloseTab => {
                 return match before {

@@ -99,7 +99,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   tab, replaced after an hour, none for 5 minutes after one fails. A change of widget storage drops every spare
   (`spares_stale`): it drew the old text and could save it back.
   Repeats double the wait before the next one (3 s up to 5 min). e2e `newtab-preload`; `newtab-time` (by name)
-  measures, also against an older exe.
+  measures, also against an older exe (`FB_NT_ADDRESS`: at the person's own address; `FB_NT_REST=1`: memory and CPU
+  too).
 - `crates/fb-web`: the engine behind the `WebBackend` trait (WebView2 host, fake backend, URL rules).
 - Page icons: WebView2's `GetFavicon` is always 16 px, so `fb-web/src/favicon.rs` has the engine draw the icon's file at
   up to 64 px. Slint's software renderer scales images by nearest pixel: scale them yourself to the exact device size
@@ -161,7 +162,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   sent somewhere. Read `untouched` wherever `about:blank` stands for "a blank tab". Only `start_waiting` (not
   `ntp_waiting`) holds the old page for it (`hold.rs`). A new blank tab is opened with `new_start_tab`. Its row says
   "New tab" while `PageState::new_tab` (cleared by `moves_to` and `go_to`), with the icon of `StartIcon`. e2e
-  `newtab-url`, `newtab-url-focus` (hidden desktop; flaky when the window's caption flashes there).
+  `newtab-url`, `newtab-url-fast` (opened and closed at key-repeat speed), `newtab-url-focus` (hidden desktop; flaky
+  when the window's caption flashes there).
 - PR 20: small windows. The row folds Forward, then Reload, and moves the tools into the sidebar's top on the smallest
   window; pages use `PageColumn.width`. e2e `layout-small` reads Slint's `LayoutFacts` (`layout` in the state).
 - Tab row motion (look G1): `crates/fb/src/tab_motion.rs` is pure (time is an argument): a closing row is a ghost that keeps its
@@ -186,6 +188,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   seen by a script in the page's own world (`window.open` with our window name), so a page can ask for a popup itself
   after a click. The pinned rule's window name counts only for a pinned tab's view, and a pinned tab's sign-in link (by
   host, path or query) stays in the tab. e2e `glance`, `glance-light`, `glance-pinned` (the menu item is not driven).
+  The same page script asks for the tab of a Ctrl+click or middle click, which opens behind (`NAME_BEHIND`,
+  `Shell::new_tab_behind`): the engine's request does not say how a link was clicked. e2e `links-behind`.
 - `crates/fb-guard` (PR 22): the one capped read (`read_capped`) and Windows device-name check (`is_device_name`)
   for untrusted input; use them, never a new copy. Rule 34's blocking-call scan is `tools/rules/sync_calls.rs`, pulled
   into a crate's `tests/sync_calls.rs` with `#[path]`. Split plan: `docs/arch-split-plan.md` (`main.rs` and `shell/` done; `url.rs`

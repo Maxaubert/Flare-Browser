@@ -185,6 +185,29 @@ const h = document.getElementById('handled'); h.href = o + '/page-c';\
 h.addEventListener('click', (e) => { e.preventDefault(); location.href = o + '/page-a'; });\
 document.getElementById('other').href = o + '/page-c'; document.getElementById('blank').href = o + '/page-c';</script>",
     ),
+    // Links to press with Ctrl and the middle button (`links-behind`). A frame says when it has painted, and of each
+    // click whether something stopped it: `shut` may open no window, `free` may.
+    (
+        "/links",
+        "fb-e2e links",
+        "<style>a{display:inline-block;padding:14px;margin:4px}iframe{display:block;width:300px;height:90px;margin:8px}</style>\
+<a id=\"one\" href=\"/page-a\">one</a><a id=\"two\" href=\"/page-b\">two</a>\
+<a id=\"blank\" target=\"_blank\" href=\"/page-c\">new window</a><a id=\"own\" href=\"/page-c\">the page's own</a>\
+<script>window.fbOwn = 0; for (const k of ['click', 'auxclick']) document.getElementById('own').addEventListener(k, \
+(e) => { e.preventDefault(); window.fbOwn += 1; });\
+window.fbFrames = {shut: [], free: []}; addEventListener('message', (e) => { for (const id of ['shut', 'free']) \
+if (document.getElementById(id).contentWindow === e.source) window.fbFrames[id].push(e.data); });</script>\
+<iframe id=\"shut\" sandbox=\"allow-scripts\" src=\"/links-frame\"></iframe>\
+<iframe id=\"free\" sandbox=\"allow-scripts allow-popups\" src=\"/links-frame\"></iframe>",
+    ),
+    (
+        "/links-frame",
+        "fb-e2e links frame",
+        "<style>body{margin:0}a{display:block;height:90px}</style><a href=\"/page-b\">a link in a frame</a>\
+<script>requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage('painted', '*')));\
+for (const k of ['click', 'auxclick']) addEventListener(k, (e) => { setTimeout(() => \
+parent.postMessage(e.defaultPrevented ? 'stopped' : 'left', '*'), 0); }, true);</script>",
+    ),
     (
         "/video",
         "fb-e2e video",

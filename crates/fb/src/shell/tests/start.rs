@@ -193,6 +193,7 @@ fn links_and_duplicates_are_ordinary_tabs_and_the_default_is_unchanged() {
     s.on_event(WebEvent::NewTab {
         tab: id,
         url: "http://127.0.0.1:1/link".into(),
+        behind: false,
     });
     assert!(!s.is_untouched(s.active().unwrap()));
     s.set_start_page(StartPage::default());

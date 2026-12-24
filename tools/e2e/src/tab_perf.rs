@@ -1,9 +1,9 @@
 //! `tab-perf` (by name only, never in the default run): many tabs opened and closed on the real engine, then the
 //! app's own action lines (`diag`, docs/logging.md) summed up: median, 90th centile and most of each part.
 //!
-//! Environment: `FB_PERF_CYCLES` (40), `FB_PERF_PROFILE` (a profile folder whose look, new tab settings and
-//! extensions are copied, read only), `FB_PERF_OUT` (the log is copied there). Start the runner with
-//! `FB_LOG=info,diag=debug` so every action is logged, not only the slow ones.
+//! Environment: `FB_PERF_CYCLES` (8, about a minute; 40 for steadier numbers, about three), `FB_PERF_PROFILE` (a
+//! profile folder whose look, new tab settings and extensions are copied, read only), `FB_PERF_OUT` (the log is copied
+//! there). Start the runner with `FB_LOG=info,diag=debug` so every action is logged, not only the slow ones.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -55,11 +55,20 @@ pub(crate) fn prepare(profile: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Sets the person's own new tab address in the profile; the rest of a copied `settings.json` stays.
+pub(crate) fn own_address(profile: &Path, address: &str) -> std::io::Result<()> {
+    let file = profile.join("settings.json");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    v["new_tab_address"] = json!({"custom": true, "address": address});
+    std::fs::write(file, v.to_string())
+}
+
 pub fn perf(ctx: &Ctx) -> Result<(), String> {
     let cycles: usize = std::env::var("FB_PERF_CYCLES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(40);
+        .unwrap_or(8);
     let flags = [OsString::from("--e2e-web-ntp")];
     let url = format!("{}/page-a", ctx.base);
     let mut run = Run::start_with(ctx, &url, &flags, prepare)?;

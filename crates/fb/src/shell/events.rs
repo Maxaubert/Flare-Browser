@@ -228,7 +228,7 @@ impl Shell {
         let of_glance = |s: &Shell, tab: &str| s.glance().is_some_and(|(g, _)| g == tab);
         match &e {
             // A new window the popup's page asks for stays in the popup.
-            WebEvent::NewTab { tab, url } if of_glance(self, tab) => {
+            WebEvent::NewTab { tab, url, .. } if of_glance(self, tab) => {
                 let (tab, url) = (tab.clone(), url.clone());
                 self.go_to(&tab, &url);
                 return Vec::new();
@@ -381,9 +381,14 @@ impl Shell {
                     key.repeat,
                 );
             }
-            WebEvent::NewTab { tab, url } => {
+            WebEvent::NewTab { tab, url, behind } => {
                 if let Some(p) = self.pages.get_mut(&tab) {
                     p.opened += 1;
+                }
+                // A link clicked with Ctrl or the middle button is for later: the page stays, with the keys.
+                if behind {
+                    self.new_tab_behind(&url, tab);
+                    return Vec::new();
                 }
                 // The tab opens beside its page, in front, as Chrome does for a click on a `target=_blank` link.
                 // Its page takes the keys once its view exists; the address field lets them go now.

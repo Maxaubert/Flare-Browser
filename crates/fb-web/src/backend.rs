@@ -305,9 +305,11 @@ pub enum WebEvent {
     },
     /// The page asked for a window of its own after the person's click (`target=_blank`, `window.open`): the
     /// app opens `url` as a new tab beside it (spec section 7). A request no click started never gets here.
+    /// `behind`: a link clicked with Ctrl or the middle button ([`crate::glance`]), its tab opens behind the page.
     NewTab {
         tab: String,
         url: String,
+        behind: bool,
     },
     /// The person asked for a link in a popup over the page ([`crate::glance`]): `asked` for Alt+click and the
     /// context menu's item, false for a pinned tab's click on a link to another site. `url` is http or https.
@@ -1038,6 +1040,7 @@ mod tests {
         let n = WebEvent::NewTab {
             tab: "t1".into(),
             url: "https://private.example/?token=abc".into(),
+            behind: false,
         };
         assert_eq!(format!("{n:?}"), "WebEvent::NewTab");
         let f = WebEvent::Favicon {

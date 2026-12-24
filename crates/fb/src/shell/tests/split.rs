@@ -68,6 +68,23 @@ fn split_with_current_shows_both_views_in_their_boxes_and_groups_the_rows() {
 }
 
 #[test]
+fn links_opened_behind_a_pane_go_after_the_group() {
+    let (mut s, fake, _seen) = split();
+    for _ in 0..2 {
+        let acts = s.on_event(WebEvent::NewTab {
+            tab: "t3".into(),
+            url: "http://127.0.0.1:1/later".into(),
+            behind: true,
+        });
+        assert!(acts.is_empty());
+    }
+    assert_eq!(order(&s), ["t2", "t3", "t1", "t4", "t5"]);
+    assert_eq!(s.active(), Some("t3"));
+    assert!(visible(&fake, "t3") && visible(&fake, "t1"));
+    assert!(!visible(&fake, "t4") && !visible(&fake, "t5"));
+}
+
+#[test]
 fn a_third_pane_is_offered_only_where_it_fits() {
     let (mut s, _fake, _seen) = split();
     // Three columns of 800 px would each be under 200.

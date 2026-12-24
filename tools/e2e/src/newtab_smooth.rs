@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::tabs::front_title;
 use crate::{Ctx, Run, frames, shots};
 
 /// Under this share of samples off the commonest colour a frame is empty (the ground, black, one flat picture).
@@ -16,15 +17,19 @@ const FLAT: f64 = 0.004;
 /// The green page's colour.
 const GREEN: [u8; 3] = [0x1f, 0xa0, 0x40];
 
-/// Prints the frames with an empty page area while tabs closed, each with the app's log lines around it. What is wrong,
-/// if there are any.
-fn empty_while_closing(run: &Run, closing: &[frames::Frame]) -> Option<String> {
-    let bare: Vec<&frames::Frame> = closing.iter().filter(|f| f.detail < FLAT).collect();
-    println!("closing: {} frames, {} empty", closing.len(), bare.len());
+/// Prints the frames with an empty page area while tabs `did` ("opened", "closed"), each with the app's log lines
+/// around it. What is wrong, if there are any.
+fn empty_while(run: &Run, did: &str, seen: &[frames::Frame]) -> Option<String> {
+    let bare: Vec<&frames::Frame> = seen.iter().filter(|f| f.detail < FLAT).collect();
+    println!(
+        "while tabs {did}: {} frames, {} empty",
+        seen.len(),
+        bare.len()
+    );
     let log = read_log(run);
     for f in bare.iter().take(4) {
         println!("  empty at {} (frame clock, ms), mean {:?}", f.ms, f.mean);
-        let near: Vec<String> = (closing.iter())
+        let near: Vec<String> = (seen.iter())
             .filter(|n| n.ms.abs_diff(f.ms) <= 100)
             .map(|n| format!("{}:{:.3}", n.ms, n.detail))
             .collect();
@@ -35,38 +40,69 @@ fn empty_while_closing(run: &Run, closing: &[frames::Frame]) -> Option<String> {
     }
     (!bare.is_empty()).then(|| {
         format!(
-            "{} of {} frames had an empty page area while tabs closed",
+            "{} of {} frames had an empty page area while tabs {did}",
             bare.len(),
-            closing.len()
+            seen.len()
         )
     })
 }
 
-/// Rounds of [`close_fast`], and the new tabs of each.
+/// Rounds of [`fast`], and the new tabs of each.
 const ROUNDS: usize = 5;
 const TABS: usize = 8;
 
 /// `newtab-close-fast`: only the closes of a held Ctrl+W, many times over (issue 134: a frame now and then was empty,
 /// on a slow PC only).
 pub fn close_fast(ctx: &Ctx) -> Result<(), String> {
+    fast(ctx, None)
+}
+
+/// `newtab-url-fast`: a held Ctrl+T and a held Ctrl+W with new tabs at the person's own address, whose load is slow.
+/// They are never made ahead and wait for their first paint, so both the opens and the closes are looked at. The
+/// page from before stays up until the new one has painted: that is no fault here, only an empty frame is.
+pub fn url_fast(ctx: &Ctx) -> Result<(), String> {
+    fast(ctx, Some(format!("{}/slow-picture", ctx.base)))
+}
+
+/// Tabs opened and closed at key-repeat speed, the closes recorded; with an `own` new tab address the opens too.
+fn fast(ctx: &Ctx, own: Option<String>) -> Result<(), String> {
     let flags = [
         OsString::from("--e2e-web-ntp"),
         OsString::from("--e2e-motion"),
     ];
-    let mut run = Run::start_with(ctx, &format!("{}/green", ctx.base), &flags, prepare)?;
+    let mut run = Run::start_with(ctx, &format!("{}/green", ctx.base), &flags, |p| {
+        prepare(p)?;
+        own.as_deref()
+            .map_or(Ok(()), |a| crate::tab_perf::own_address(p, a))
+    })?;
     run.wait_for("the first page", Duration::from_secs(60), |s| {
         s["loaded"].as_u64().unwrap_or(0) >= 1
     })?;
     std::thread::sleep(Duration::from_secs(1));
     let mut listed = 0;
-    open(&mut run, 2000, &mut listed)?;
+    // The first page's box: a new tab's own is below the window while it waits.
     let a = area(&mut run)?;
-    let mut closing = Vec::new();
+    open(&mut run, 2000, &mut listed)?;
+    if own.is_some() {
+        run.wait_for(
+            "the own address in the new tab",
+            Duration::from_secs(10),
+            |s| front_title(s, "fb-e2e slow picture"),
+        )?;
+    }
+    let (mut opening, mut closing) = (Vec::new(), Vec::new());
     for _ in 0..ROUNDS {
+        let rec = match own {
+            Some(_) => Some(frames::Recorder::start(run.hwnd()?, a, [0, 0, 0])),
+            None => None,
+        };
         for _ in 0..TABS {
             open(&mut run, 60, &mut listed)?;
         }
         std::thread::sleep(Duration::from_millis(1500));
+        if let Some(rec) = rec {
+            opening.extend(rec.finish()?);
+        }
         let rec = frames::Recorder::start(run.hwnd()?, a, [0, 0, 0]);
         std::thread::sleep(Duration::from_millis(200));
         for _ in 0..TABS {
@@ -76,7 +112,16 @@ pub fn close_fast(ctx: &Ctx) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(1200));
         closing.extend(rec.finish()?);
     }
-    empty_while_closing(&run, &closing).map_or(Ok(()), Err)
+    let wrong: Vec<String> = [("opened", &opening), ("closed", &closing)]
+        .into_iter()
+        .filter(|(_, seen)| !seen.is_empty())
+        .filter_map(|(did, seen)| empty_while(&run, did, seen))
+        .collect();
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(wrong.join("\n"))
+    }
 }
 
 /// The front view's box, once it is shown and its page has had time to paint.
@@ -271,7 +316,7 @@ pub fn smooth(ctx: &Ctx) -> Result<(), String> {
         close(&mut run, 500)?;
     }
     let closing = rec.finish()?;
-    wrong.extend(empty_while_closing(&run, &closing));
+    wrong.extend(empty_while(&run, "closed", &closing));
     // Between tabs that are there, after the list was open over another page's still; then typing at once.
     for _ in 0..3 {
         open(&mut run, 900, &mut listed)?;

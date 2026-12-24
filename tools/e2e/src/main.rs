@@ -23,6 +23,7 @@ mod frames;
 mod glance;
 mod import;
 mod layout;
+mod links;
 mod newtab_preload;
 mod newtab_smooth;
 mod newtab_url;
@@ -230,6 +231,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("glance", glance::dark, Needs::Nothing),
     ("glance-light", glance::light, Needs::Nothing),
     ("glance-pinned", glance::pinned, Needs::Nothing),
+    ("links-behind", links::behind, Needs::Nothing),
     ("page-full", page_full::full, Needs::Nothing),
     ("page-video", page_video::video, Needs::Nothing),
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
@@ -241,6 +243,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ),
     ("sidebar-newtab", tabs::new_tab_row, Needs::Nothing),
     ("newtab-url", newtab_url::set_and_use, Needs::Nothing),
+    ("newtab-url-fast", newtab_smooth::url_fast, Needs::Nothing),
     (
         "newtab-first-paint",
         newtab_url::shows_at_first_paint,

@@ -46,9 +46,15 @@ fn gone(run: &mut Run) -> Result<Value, String> {
     })
 }
 
-/// A click on the element `id` of the page on show, with `modifiers` (1: Alt). It waits for the page's first paint:
-/// the engine drops input to a page that has not painted yet (seen 2026-12-21).
+/// A click on the element `id` of the page on show, with `modifiers` (1: Alt).
 pub(crate) fn click(run: &mut Run, id: &str, modifiers: u32) -> Result<(), String> {
+    press(run, id, "left", modifiers)
+}
+
+/// A press and release of `button` on the element `id` of the page on show, with `modifiers` (1: Alt, 2: Ctrl,
+/// 8: Shift). It waits for the page's first paint: the engine drops input to a page that has not painted yet (seen
+/// 2026-12-21).
+pub(crate) fn press(run: &mut Run, id: &str, button: &str, modifiers: u32) -> Result<(), String> {
     let at = run.script_until(
         false,
         &format!("the element {id}"),
@@ -62,7 +68,7 @@ pub(crate) fn click(run: &mut Run, id: &str, modifiers: u32) -> Result<(), Strin
     for kind in ["mousePressed", "mouseReleased"] {
         run.cdp(
             "Input.dispatchMouseEvent",
-            &json!({"type": kind, "x": at[0], "y": at[1], "button": "left", "clickCount": 1, "modifiers": modifiers}),
+            &json!({"type": kind, "x": at[0], "y": at[1], "button": button, "clickCount": 1, "modifiers": modifiers}),
         )?;
     }
     Ok(())
