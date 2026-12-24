@@ -122,6 +122,7 @@ fn a_page_that_never_says_ready_is_shown_anyway_and_a_close_of_the_old_one_shows
     s.tick(later());
     drain(&mut s, &seen);
     s.tick(later() + Duration::from_secs(1));
+    left(&mut s);
     assert!(fake.probe(&front).is_none());
     assert_eq!(fake.probe(&next).unwrap().bounds, area);
     assert!(fake.probe(&next).unwrap().visible);
@@ -144,6 +145,11 @@ fn a_closed_front_tab_stays_on_screen_until_the_next_one_is_painted() {
     assert!(fake.probe("t3").is_some());
     drain(&mut s, &seen);
     s.tick(later() + Duration::from_millis(super::super::hold::PAINT_MS));
+    // It hides first and is closed later: closed while it showed, the window was black for a frame (issue 134).
+    assert!(!fake.probe("t3").unwrap().visible);
+    s.tick(Instant::now() + Duration::from_millis(super::super::hold::LEAVE_MS - 100));
+    assert!(fake.probe("t3").is_some());
+    s.tick(Instant::now() + Duration::from_millis(super::super::hold::LEAVE_MS));
     assert!(fake.probe("t3").is_none());
     assert!(s.take_switch().is_none());
 }
@@ -170,6 +176,7 @@ fn a_closed_page_is_muted_and_waits_no_longer_than_its_limit() {
     s.tick(Instant::now() + cap);
     drain(&mut s, &seen);
     s.tick(Instant::now() + cap + Duration::from_millis(super::super::hold::SWAP_MS + 50));
+    left(&mut s);
     assert!(fake.probe(&front).is_none());
     assert!(fake.probe(&blank).unwrap().visible);
 }

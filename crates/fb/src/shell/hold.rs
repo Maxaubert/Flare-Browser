@@ -15,7 +15,8 @@
 //! "Has it painted" is asked of the page, not guessed by a time: it answers after two animation frames
 //! ([`PAINTED`]), once while it waits unseen and once in its place. On a busy PC a fixed wait ran out first, and the
 //! window was empty for a frame when the closed page went (issue 134). A page that shows in its place already never
-//! goes away to wait ([`Shell::under_hold`]).
+//! goes away to wait ([`Shell::under_hold`]). The closed page hides first and its view is closed after that
+//! ([`LEAVE_MS`]).
 
 use super::*;
 
@@ -39,6 +40,10 @@ pub(super) const CLOSE_MS: u64 = 2_000;
 /// The same when the next tab slept (ms): its page comes from the network, and the closed one is not to stay up for
 /// all of a slow load. A first guess, not measured.
 const WAKE_MS: u64 = 700;
+
+/// How long a closed tab's view stays hidden before it is closed (ms). Closed while it still showed, the window was
+/// black for a frame 20 ms later on a busy PC, though the next page was in place (issue 134: 9 of 16 runs, 0 of 16 so).
+pub(super) const LEAVE_MS: u64 = 400;
 
 /// Answers once the page has made two frames: the first is on its way to the screen by then. The engine takes calls in
 /// order, so the frames come after the show or the move asked for just before.
@@ -155,10 +160,31 @@ impl Shell {
             && self.win.shown.contains(id)
     }
 
-    /// The views of closed tabs that stayed on the screen are closed.
+    /// The views of closed tabs that stayed on the screen hide, and are closed [`LEAVE_MS`] later.
     pub(super) fn close_lingering(&mut self) {
         for id in std::mem::take(&mut self.win.closing) {
+            log::debug!(target: diag::TARGET, "a closed tab's view hides tab={id}");
+            self.web.set_visible(&id, false);
+            self.win.leaving.push((id, Instant::now()));
+        }
+    }
+
+    /// The hidden views of closed tabs whose time is over are closed.
+    pub(super) fn close_left(&mut self, now: Instant) {
+        // In the order they were hidden.
+        while let Some((_, at)) = self.win.leaving.first()
+            && now.saturating_duration_since(*at) >= Duration::from_millis(LEAVE_MS)
+        {
+            let (id, _) = self.win.leaving.remove(0);
             log::debug!(target: diag::TARGET, "a closed tab's view goes tab={id}");
+            self.web.close(&id);
+        }
+    }
+
+    /// The window goes: the views of its closed tabs are closed now.
+    pub(super) fn close_left_now(&mut self) {
+        self.close_lingering();
+        for (id, _) in std::mem::take(&mut self.win.leaving) {
             self.web.close(&id);
         }
     }

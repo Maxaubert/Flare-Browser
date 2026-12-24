@@ -160,6 +160,11 @@ fn three() -> (Shell, FakeWeb, Seen) {
     (s, fake, seen)
 }
 
+/// The time a closed tab's hidden view waits before it is closed is over.
+fn left(s: &mut Shell) {
+    s.close_left(Instant::now() + Duration::from_millis(super::hold::LEAVE_MS));
+}
+
 fn visible(fake: &FakeWeb, tab: &str) -> bool {
     fake.probe(tab).is_some_and(|p| p.visible)
 }
@@ -215,6 +220,7 @@ fn open_switch_close_keeps_the_order_and_the_front() {
         drain(&mut s, &seen);
         s.tick(Instant::now() + Duration::from_millis(ms));
     }
+    left(&mut s);
     assert!(visible(&fake, "t3"));
     assert!(fake.probe("t2").is_none());
     assert_eq!(fake.controllers(), 2);

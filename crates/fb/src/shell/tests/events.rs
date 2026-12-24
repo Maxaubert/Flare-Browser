@@ -443,6 +443,7 @@ fn a_links_tab_whose_file_was_refused_closes_with_its_view() {
     assert_eq!(order(&s), ["t1"]);
     assert!(visible(&fake, "t1") && file_is_forgotten(&s));
     s.end_hold("the test");
+    left(&mut s);
     assert!(fake.calls().contains(&Call::Close("t2".into())));
 }
 

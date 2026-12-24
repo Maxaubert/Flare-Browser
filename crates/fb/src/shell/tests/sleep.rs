@@ -47,6 +47,7 @@ fn closing_the_only_awake_tab_wakes_the_next_one_before_its_view_goes() {
         drain(&mut s, &seen);
         s.tick(Instant::now() + Duration::from_millis(ms));
     }
+    left(&mut s);
     let calls = fake.calls();
     let open = calls
         .iter()
