@@ -873,6 +873,13 @@ impl Ctl {
                         self.shell.focus_page();
                     }
                 }
+                UiAct::KeysIfFree => {
+                    let taken = (self.win.app.upgrade()).is_some_and(|app| self.keys_taken(&app));
+                    if self.shell.front() == self.win_id && !taken {
+                        let act = self.shell.focus_front();
+                        self.apply(vec![act]);
+                    }
+                }
                 UiAct::FocusHistory => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
@@ -3012,6 +3019,9 @@ impl Ctl {
     fn submit(&mut self, text: &str) {
         if self.shell.submit_address(text) {
             if let Some(app) = self.win.app.upgrade() {
+                // The field falls back to the window's address: the new one, not the page's before (`about:blank`
+                // leaves the keys in the field, which no sync changes then).
+                app.set_url(self.shell.view().address.as_str().into());
                 app.invoke_drop_typed();
             }
             // The page takes the keys; an internal page kept by an Enter on its own name keeps them.

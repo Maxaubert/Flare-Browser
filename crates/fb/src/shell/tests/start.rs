@@ -216,6 +216,43 @@ fn a_page_shows_at_its_first_paint_though_it_still_loads() {
 }
 
 #[test]
+fn the_address_that_comes_is_asked_for_its_first_paint_at_once() {
+    let (mut s, fake, _seen, id) = open_new();
+    let answer = |s: &mut Shell, n: u64, result: Result<String, String>| {
+        s.on_event(WebEvent::Cdp {
+            tab: id.clone(),
+            id: n,
+            result,
+        });
+    };
+    let comes = |s: &mut Shell| {
+        s.on_event(WebEvent::Url {
+            tab: id.clone(),
+            url: HOME.into(),
+        });
+    };
+    answer(
+        &mut s,
+        first_paint_asks(&fake, &id)[0],
+        Err("no web view".into()),
+    );
+    comes(&mut s);
+    // No tick in between.
+    let asked = first_paint_asks(&fake, &id);
+    assert_eq!(asked.len(), 2);
+    // The blank page's answer comes late: it says nothing of this one.
+    answer(&mut s, asked[0], Err("navigated".into()));
+    s.tick(Instant::now());
+    assert!(s.is_held(&id));
+    assert_eq!(first_paint_asks(&fake, &id).len(), 2);
+    answer(&mut s, asked[1], Ok("{}".into()));
+    assert!(!s.is_held(&id));
+    // In its place it is not asked for a first paint again.
+    comes(&mut s);
+    assert_eq!(first_paint_asks(&fake, &id).len(), 2);
+}
+
+#[test]
 fn links_and_duplicates_are_ordinary_tabs_and_the_default_is_unchanged() {
     let (mut s, _fake, seen, id) = open_new();
     drain(&mut s, &seen);

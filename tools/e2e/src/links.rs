@@ -3,6 +3,7 @@
 //!
 //! - Ctrl+click and the middle button: behind, the first one nearest to the page. Ctrl+Shift+click, Shift with the
 //!   middle button and a plain click on a `target=_blank` link: in front.
+//! - A page that only stops the click on its way: behind.
 //! - A page that handles the click itself (`preventDefault`) keeps it: no tab.
 //! - In a sandboxed frame that may open windows: behind. In one that may not, our script leaves the click to the
 //!   engine, which opens the tab where it likes: the click is not lost.
@@ -140,6 +141,10 @@ pub fn behind(ctx: &Ctx) -> Result<(), String> {
     // Ctrl and the middle button go behind on a new-window link too.
     behind_page(&mut run, "blank", "left", CTRL, "/page-c")?;
     behind_page(&mut run, "blank", "middle", 0, "/page-c")?;
+
+    // A card that stops the click on its way, and does nothing with it.
+    behind_page(&mut run, "held", "left", CTRL, "/page-a")?;
+    behind_page(&mut run, "held", "middle", 0, "/page-a")?;
 
     // The page handles these clicks itself.
     let before = ids(&run.cmd(json!({"do": "noop"}))?);

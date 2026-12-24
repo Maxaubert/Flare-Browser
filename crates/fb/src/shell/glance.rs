@@ -306,7 +306,12 @@ impl Shell {
                 .insert(id, (self.win_id, tab.to_string()));
         }
         self.pass_last_behind(tab);
-        self.close_tab_here(tab)
+        // The server answers when it likes: the person may be typing elsewhere by then.
+        let keys = |act| match act {
+            UiAct::FocusPage | UiAct::FocusAddress => UiAct::KeysIfFree,
+            act => act,
+        };
+        self.close_tab_here(tab).into_iter().map(keys).collect()
     }
 
     /// The tab `tab` goes by itself. Was it the last one its page opened behind it, the one before it is that now, so

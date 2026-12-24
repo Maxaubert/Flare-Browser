@@ -58,7 +58,9 @@ const ALT: &str = r#"
 /// A click on a link with Ctrl, or with the middle button (Shift asks for the front: the engine's own way), in any
 /// frame. Last in line, as [`PINNED`]. The window is asked for before the click is stopped: a frame that may open none
 /// (a sandbox without `allow-popups`) gets null, and the click stays the engine's. For a request the host handles
-/// without a window the engine gives a stand-in, not null.
+/// without a window the engine gives a stand-in, not null. A page that stops the click on its way (a menu, a card) without
+/// handling it (`preventDefault`) gets the same: each node on the way looks whether it went no further. Not seen: a link
+/// in a closed shadow root, and a click stopped on its way down or by `stopImmediatePropagation`.
 const BEHIND: &str = r#"
   let asked = 0;
   const behind = (e) => {
@@ -68,6 +70,10 @@ const BEHIND: &str = r#"
     const u = urlOf(a);
     if (u && open(u.href, '__BEHIND__' + (++asked))) stop.call(e);
   };
+  const listen = EventTarget.prototype.addEventListener;
+  const unlisten = EventTarget.prototype.removeEventListener;
+  let way = [];
+  const halted = (e) => { if (e.cancelBubble) behind(e); };
   const wanted = {
     click: (e) => e.button === 0 && e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey,
     auxclick: (e) => e.button === 1 && !e.shiftKey,
@@ -76,7 +82,15 @@ const BEHIND: &str = r#"
     window.addEventListener(kind, (e) => {
       if (!e.isTrusted) return;
       window.removeEventListener(kind, behind);
-      if (wanted[kind](e)) window.addEventListener(kind, behind);
+      for (const [n, k] of way) unlisten.call(n, k, halted);
+      way = [];
+      if (!wanted[kind](e) || !linkOf(e)) return;
+      window.addEventListener(kind, behind);
+      for (const n of e.composedPath()) {
+        if (n === window) continue;
+        listen.call(n, kind, halted);
+        way.push([n, kind]);
+      }
     }, true);
   }
 "#;

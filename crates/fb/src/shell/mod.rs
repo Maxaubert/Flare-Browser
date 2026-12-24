@@ -185,6 +185,9 @@ pub enum UiAct {
     SelectOmni,
     /// The page in front takes the keys.
     FocusPage,
+    /// The tab in front changed by itself, not by the person: its page (or the address field of a blank one) takes the
+    /// keys, but not in a window behind, nor from a field or terminal that has them.
+    KeysIfFree,
     /// The history page's search field takes the keys.
     FocusHistory,
     /// The bookmarks page takes the keys.
@@ -1953,7 +1956,10 @@ impl Shell {
         // The new front tab's page is not painted yet and another view is up: that one stays until it is.
         let unpainted =
             !under && unseen.is_some() && self.active().is_some_and(|a| self.can_wait_unseen(a));
-        let holds = unpainted || (!under && self.active().is_some_and(|a| self.can_hold(a)));
+        // It sleeps, and a closed tab's view is up: that one stays until the view made below has painted.
+        let woken = !under && self.active().is_some_and(|a| self.can_hold_woken(a));
+        let holds =
+            unpainted || woken || (!under && self.active().is_some_and(|a| self.can_hold(a)));
         if let Some(b) = before
             && self.has_view(b)
             && !before_unseen
@@ -2002,6 +2008,11 @@ impl Shell {
         if woke {
             self.win.focus_when_ready = Some(now.clone());
         } else {
+            // A tab opened behind whose view is still being made: its page takes the keys once that exists.
+            let making = |p: &PageState| !p.ready && p.failed.is_none();
+            if self.pages.get(&now).is_some_and(making) && self.focus_front() == UiAct::FocusPage {
+                self.win.focus_when_ready = Some(now.clone());
+            }
             // The front page gets the normal memory target, even while an overlay hides it.
             self.web.set_background(&now, false);
             let area = self.pane_of(&now).unwrap_or(self.win.bounds);
@@ -2019,7 +2030,7 @@ impl Shell {
         } else {
             self.win.air.phase = Phase::Live;
             if holds {
-                self.start_hold(&now, unpainted);
+                self.start_hold(&now, unpainted, woken);
             } else if !woke {
                 // The window draws nothing under a view that shows: shown now, the page tab's pixels would stay
                 // under it, and the next tab to open would flash them (Max, 2026-12-12).
@@ -2187,7 +2198,7 @@ impl Shell {
 
     /// Who takes the keys when the tab in front changed: the address field for a blank page, else the page.
     /// A probe tab waiting on `about:blank` counts as the address it waits to open.
-    fn focus_front(&self) -> UiAct {
+    pub(crate) fn focus_front(&self) -> UiAct {
         if let Some(page) = self.internal_page() {
             return page.focus();
         }

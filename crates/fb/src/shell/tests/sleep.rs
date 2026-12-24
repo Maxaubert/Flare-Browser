@@ -39,8 +39,14 @@ fn closing_the_only_awake_tab_wakes_the_next_one_before_its_view_goes() {
         rect(800),
     );
     drain(&mut s, &seen);
+    answers(&fake);
     assert!(s.is_asleep("t2"));
     s.close_tab("t1");
+    // The closed view goes once the next one is painted.
+    for ms in [200, 500] {
+        drain(&mut s, &seen);
+        s.tick(Instant::now() + Duration::from_millis(ms));
+    }
     let calls = fake.calls();
     let open = calls
         .iter()

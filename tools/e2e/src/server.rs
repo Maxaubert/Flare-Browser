@@ -200,7 +200,9 @@ document.getElementById('other').href = o + '/page-c'; document.getElementById('
         "<style>a{display:inline-block;padding:14px;margin:4px}iframe{display:block;width:300px;height:90px;margin:8px}</style>\
 <a id=\"one\" href=\"/page-a\">one</a><a id=\"two\" href=\"/page-b\">two</a>\
 <a id=\"blank\" target=\"_blank\" href=\"/page-c\">new window</a><a id=\"own\" href=\"/page-c\">the page's own</a>\
-<script>window.fbOwn = 0; for (const k of ['click', 'auxclick']) document.getElementById('own').addEventListener(k, \
+<span id=\"card\"><a id=\"held\" href=\"/page-a\">in a card</a></span>\
+<script>for (const k of ['click', 'auxclick']) document.getElementById('card').addEventListener(k, (e) => e.stopPropagation()); \
+window.fbOwn = 0; for (const k of ['click', 'auxclick']) document.getElementById('own').addEventListener(k, \
 (e) => { e.preventDefault(); window.fbOwn += 1; });\
 window.fbFrames = {shut: [], free: []}; addEventListener('message', (e) => { for (const id of ['shut', 'free']) \
 if (document.getElementById(id).contentWindow === e.source) window.fbFrames[id].push(e.data); });</script>\
@@ -300,6 +302,12 @@ setTimeout(grab, 300); setTimeout(grab, 1500); setTimeout(function () { grab(); 
         "/slow-picture",
         "fb-e2e slow picture",
         "<style>body{margin:0}div{height:200px;background:#c06020}</style><div></div><p>A page with a picture that takes long.</p><img src=\"/shop/slow\">",
+    ),
+    // Its answer comes only after `LATE_MS`.
+    (
+        "/late",
+        LATE_TITLE,
+        "<style>body{margin:0}div{height:200px;background:#2060c0}</style><div></div><p>A page that is served late.</p>",
     ),
     // Two pages filled with one strong colour each (PR 15): a frame that shows anything else in the page area while
     // the centered bar opens (the window's ground, a page from before) is seen at once.
@@ -546,6 +554,13 @@ pub const SHOP_TITLE: &str = "fb-e2e shop";
 /// The value of the shop's password field: it must never show in a snapshot.
 pub const SHOP_SECRET: &str = "hunter2-fb-secret";
 
+/// `/late`'s title.
+pub const LATE_TITLE: &str = "fb-e2e late";
+
+/// How long `/late` takes to answer: with the time to make a view, well under what a closed page waits for a tab that
+/// slept (0.7 s, `WAKE_MS` in `hold.rs`).
+pub const LATE_MS: u64 = 250;
+
 /// How long `/shop/slow` takes to answer.
 pub const SHOP_SLOW_MS: u64 = 1500;
 
@@ -665,6 +680,9 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
     let bare = path.split(['?', '#']).next().unwrap_or("");
     if bare == "/shop/slow" {
         std::thread::sleep(Duration::from_millis(SHOP_SLOW_MS));
+    }
+    if bare == "/late" {
+        std::thread::sleep(Duration::from_millis(LATE_MS));
     }
     match bare {
         "/hang" => {
