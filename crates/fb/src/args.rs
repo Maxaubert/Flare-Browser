@@ -74,6 +74,8 @@ pub struct Args {
     /// `--e2e-web-ntp`: the new tab is the web page under `--e2e` too (a normal run always has it; the older e2e
     /// scenarios of the Slint page keep it off).
     pub e2e_web_ntp: bool,
+    /// `--e2e-no-view-ahead`: under `--e2e`, no blank view is made ahead for the person's own new tab address.
+    pub e2e_no_view_ahead: bool,
     /// `--e2e-motion`: the tab switch effect and the tab rows' motion run under `--e2e` too (they never do otherwise).
     pub e2e_motion: bool,
     /// `--setup`: show the first-run setup page at the start, though the profile has a look saved (not under `--e2e`).
@@ -114,6 +116,8 @@ impl Args {
                 out.setup = true;
             } else if a == "--e2e-motion" {
                 out.e2e_motion = true;
+            } else if a == "--e2e-no-view-ahead" {
+                out.e2e_no_view_ahead = true;
             } else if a == "--e2e-web-ntp" {
                 out.e2e_web_ntp = true;
             } else if a == "--sleep-after-ms" || a == "--discard-after-ms" {

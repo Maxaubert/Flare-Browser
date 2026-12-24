@@ -154,6 +154,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     ("newtab-preload", newtab_preload::preload, Needs::Nothing),
+    (
+        "newtab-own-ahead",
+        newtab_preload::own_ahead,
+        Needs::Nothing,
+    ),
     ("newtab-time", newtab_preload::time, Needs::ByName),
     (
         "newtab-preload-focus",
@@ -567,6 +572,9 @@ impl Run {
             .arg("--user-data-dir")
             .arg(profile.path())
             .args(flags);
+        if std::env::var("FB_E2E_NO_AHEAD").is_ok_and(|v| v == "1") {
+            command.arg("--e2e-no-view-ahead");
+        }
         // No address: the app opens what its session holds.
         if !url.is_empty() {
             command.arg(url);

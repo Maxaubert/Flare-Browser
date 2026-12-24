@@ -164,10 +164,10 @@ fn visits_of_own(fake: &FakeWeb) -> usize {
         .count()
 }
 
-/// A shell with the person's address and the blank view made ahead (`FB_WARM_VIEW`), its first page up.
+/// A shell with the person's address and the blank view made ahead in the front window, its first page up.
 fn warm_shell() -> (Shell, FakeWeb, Seen) {
     let (s, fake, seen) = shell();
-    let mut s = s.with_start_page(own_page()).with_warm_view(true);
+    let mut s = s.with_start_page(own_page());
     s.serve_ntp(Path::new("C:/profile/ntp"));
     s.open("http://127.0.0.1:1/a", rect(800));
     drain(&mut s, &seen);
@@ -244,8 +244,7 @@ fn a_change_of_the_new_tab_page_does_not_give_the_wrong_view() {
     assert!(s.spare().is_none());
     assert!(fake.view(&Slot::page(&blank)).is_none());
 
-    let (s, fake, seen) = web_ntp_shell();
-    let mut s = s.with_warm_view(true);
+    let (mut s, fake, seen) = web_ntp_shell();
     let ours = made(&mut s, &seen);
     answers(&mut s, &seen, &ours);
     s.set_start_page(own_page());
@@ -284,10 +283,11 @@ fn only_the_window_in_front_has_a_blank_view() {
     assert!(fake.view(&Slot::page(&blank)).is_none());
 }
 
-/// Without the switch there is no view ahead at all.
+/// With a test's switch there is no view ahead at all.
 #[test]
-fn the_persons_own_address_is_never_made_ahead() {
+fn no_view_is_made_ahead_when_a_test_says_so() {
     let (mut s, fake, seen) = web_ntp_shell();
+    s = s.with_blank_ahead(false);
     let spare = made(&mut s, &seen);
     s.set_start_page(own_page());
     s.tick(quiet());

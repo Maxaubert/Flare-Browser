@@ -9,9 +9,8 @@
 //! Only our own page is made ahead. The person's own new tab address is not: a hidden site would be visited, and
 //! could play, download or open windows, for a tab nobody opened.
 //!
-//! An experiment, on only with `FB_WARM_VIEW=1` ([`Shell::with_warm_view`]): with the person's own address the spare is
-//! a blank view that was never sent anywhere, in the front window only. Ctrl+T sends it to the address, so a new tab
-//! does not wait for its view to be made.
+//! With that address the spare is a blank view that was never sent anywhere, in the front window only. Ctrl+T sends it
+//! to the address, so a new tab does not wait for its view to be made (about 50 ms).
 
 use super::*;
 
@@ -53,7 +52,7 @@ pub(crate) struct Spare {
     pub(super) tab: String,
     since: Instant,
     warm: Warm,
-    /// A view sent nowhere, for the person's own address (`FB_WARM_VIEW`); else it has our own page.
+    /// A view sent nowhere, for the person's own address; else it has our own page.
     blank: bool,
 }
 
@@ -68,9 +67,10 @@ enum Warm {
 }
 
 impl Shell {
-    /// Whether a blank view is made ahead for the person's own new tab address (`FB_WARM_VIEW`).
-    pub fn with_warm_view(mut self, on: bool) -> Self {
-        self.warm_view = on;
+    /// Whether a blank view is made ahead for the person's own new tab address: always, but for a test's
+    /// `--e2e-no-view-ahead`.
+    pub fn with_blank_ahead(mut self, on: bool) -> Self {
+        self.blank_ahead = on;
         self
     }
 
@@ -160,7 +160,7 @@ impl Shell {
 
     /// New tabs open the person's own address, and the selected window is the one a blank view is worth having in.
     fn blank_wanted(&self) -> bool {
-        self.warm_view
+        self.blank_ahead
             && self.front == self.win_id
             && self.start_page.url().is_some()
             && self.ext.is_none()
@@ -383,18 +383,11 @@ impl Shell {
         diag::begin(diag::Kind::NewTab, &id);
         diag::waits(&id);
         // As `make_view` has it for a new tab at this address, but its view is there.
-        self.pages.insert(
-            id.clone(),
-            PageState {
-                ready: true,
-                url: url.to_string(),
-                loading: true,
-                untouched: true,
-                start_load: true,
-                new_tab: true,
-                ..PageState::default()
-            },
-        );
+        let page = PageState {
+            ready: true,
+            ..PageState::new_start(url)
+        };
+        self.pages.insert(id.clone(), page);
         self.web.set_muted(&id, false);
         // Not `go_to`: that is the person sending the tab somewhere.
         self.web.navigate(&id, url);

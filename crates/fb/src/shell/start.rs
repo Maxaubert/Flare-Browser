@@ -6,6 +6,18 @@ use super::*;
 use crate::start_page::StartPage;
 
 impl PageState {
+    /// A new tab on its way to the person's address `url`.
+    pub(super) fn new_start(url: &str) -> Self {
+        Self {
+            url: url.to_string(),
+            loading: true,
+            untouched: true,
+            start_load: true,
+            new_tab: true,
+            ..Self::default()
+        }
+    }
+
     /// The page is about to be at `url`. A new tab the person has clicked in is one no longer once its page changes; until
     /// then the site itself moved it (a sign-in, a language), and it stays a new tab.
     pub(super) fn moves_to(&mut self, url: &str) {
@@ -39,20 +51,16 @@ impl Shell {
     /// page. The answer is its id.
     pub(super) fn new_start_tab(&mut self, place: Place, front: bool) -> String {
         let custom = self.start_page.url();
-        // The new tab page made ahead becomes the tab (never for the person's own address, which is not preloaded; at
-        // most a blank view waits for it, `FB_WARM_VIEW`).
-        let ahead = if let Some(url) = &custom {
-            if front && self.warm_view {
-                if let Some(id) = self.adopt_blank(&place, url) {
-                    diag::note(&id, "made_ahead=yes-blank");
-                    return id;
-                }
-                "made_ahead=no-blank"
-            } else {
-                "made_ahead=own-address"
-            }
-        } else if !front {
+        // What was made ahead becomes the tab: our own page, or a blank view for the person's address (that address is
+        // never loaded before its tab opens).
+        let ahead = if !front {
             "made_ahead=behind"
+        } else if let Some(url) = &custom {
+            if let Some(id) = self.adopt_blank(&place, url) {
+                diag::note(&id, "made_ahead=yes-blank");
+                return id;
+            }
+            "made_ahead=no-blank"
         } else {
             match self.adopt_spare(&place) {
                 Ok(id) => {
