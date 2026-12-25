@@ -696,6 +696,8 @@ pub struct QuickUi {
     pub attach: quick_attach::Attach,
     /// Escape closed the saved prompts' menu, or one was picked: it stays closed until the field begins anew.
     pub slash_shut: bool,
+    /// The saved prompts' menu is open with a row that Enter fills in, so the text is no command.
+    pub prompt_ready: bool,
     /// The text in the bar's field was sent: the next open starts empty.
     sent_out: bool,
     /// What the agent in each terminal tab does, by the tab's id. Under 0: what came with no terminal tab made yet; it
@@ -733,6 +735,7 @@ impl QuickUi {
             draft_attach: Vec::new(),
             attach: quick_attach::Attach::default(),
             slash_shut: false,
+            prompt_ready: false,
             sent_out: false,
             sessions: HashMap::new(),
             dot_tab: None,
@@ -2308,7 +2311,7 @@ mod tests {
     /// What is attached goes with its text: joined, kept, brought back and gone together (quick-message.md 2.9).
     #[test]
     fn what_is_attached_stays_with_its_text() {
-        let a = |t: &str| Attachment::selection(("T", "https://a.test/"), t).unwrap();
+        let a = |t: &str| Attachment::selection(("T", "https://a.test/"), t, false).unwrap();
         let with = |text: &str, t: &str| Msg {
             attach: vec![a(t)],
             ..Msg::own(text)

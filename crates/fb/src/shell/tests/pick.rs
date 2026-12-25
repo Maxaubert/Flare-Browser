@@ -71,7 +71,10 @@ fn a_page_that_moves_on_or_has_no_picture_ends_the_pick() {
     s.open_quick();
     assert!(s.begin_pick());
     drain(&mut s, &seen);
-    assert!(s.pick_lost(), "nothing to stand still behind");
+    assert!(
+        s.pick_blank() && !s.pick_lost(),
+        "nothing to stand still behind"
+    );
 
     let (mut s, _fake, _seen) = picking();
     let doc = s.attach_doc();
@@ -93,6 +96,29 @@ fn the_browser_s_own_pages_and_a_link_popup_have_nothing_to_pick() {
     assert!(!s.can_pick() && s.attach_doc().is_none());
     s.open_quick();
     assert!(!s.begin_pick() && s.quick() == Omni::Open);
+}
+
+#[test]
+fn the_page_is_live_while_it_scrolls_and_stands_still_again_after() {
+    let (mut s, fake, seen) = picking();
+    assert!(s.pick_scrolling().is_none());
+    s.pick_scroll(Instant::now());
+    drain(&mut s, &seen);
+    assert!(s.picking() && s.pick_scrolling().is_some());
+    assert_eq!(s.phase(), Phase::Live);
+    assert!(visible(&fake, "t3") && !s.pick_lost() && !s.pick_blank());
+    s.pick_settle();
+    drain(&mut s, &seen);
+    assert!(s.picking() && s.phase() == Phase::Still);
+    assert!(!visible(&fake, "t3"));
+    // A second settle, or a scroll with no pick, is nothing.
+    s.pick_settle();
+    s.drop_pick();
+    s.pick_scroll(Instant::now());
+    drain(&mut s, &seen);
+    assert!(!s.picking() && s.phase() == Phase::Live);
+    assert_eq!(s.quick(), Omni::Closed, "dropped: the bar stays closed");
+    assert!(!s.take_pick_back());
 }
 
 #[test]

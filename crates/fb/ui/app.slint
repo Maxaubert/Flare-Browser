@@ -40,13 +40,18 @@ export struct PaneBox {
 }
 
 // Over the page's still while an element of it is picked (docs/quick-message.md 2.9): a line around the element under
-// the pointer with its name by it, and what to do at the foot. A click takes the element.
+// the pointer with its name by it, and what to do at the foot. A click takes the element; the wheel scrolls the page. The
+// arrow keys move a point of their own (`cross`).
 component PickLayer inherits Rectangle {
     // Device pixels from this layer's corner (`w` 0: none).
     in property <PaneBox> target;
     in property <string> label;
+    in property <PaneBox> cross;
+    // Nothing was under the last click.
+    in property <bool> miss;
     callback moved(float, float, bool);
     callback left();
+    callback scrolled(float, float);
     property <bool> on: root.target.w > 0;
     property <length> bx: root.target.x * 1phx;
     property <length> by: root.target.y * 1phx;
@@ -65,6 +70,10 @@ component PickLayer inherits Rectangle {
             }
         }
         clicked => { root.moved(self.mouse-x / self.width, self.mouse-y / self.height, true); }
+        scroll-event(e) => {
+            root.scrolled(e.delta-x / 1px, e.delta-y / 1px);
+            accept
+        }
     }
     // Dark, then the accent: the line is seen on any page.
     if root.on: Rectangle {
@@ -98,6 +107,9 @@ component PickLayer inherits Rectangle {
         background: Theme.side-flat;
         border-width: 1px;
         border-color: Theme.edge-text;
+        accessible-role: text;
+        accessible-label: root.label;
+        accessible-live-region: polite;
         name := Text {
             x: 10px;
             width: parent.width - 20px;
@@ -111,6 +123,19 @@ component PickLayer inherits Rectangle {
             overflow: elide;
         }
     }
+    // The keys' point: a cross, dark under light.
+    for line in root.cross.w > 0 ? [
+        { long: 23px, thick: 5px, over: false, flat: true },
+        { long: 23px, thick: 5px, over: false, flat: false },
+        { long: 19px, thick: 1px, over: true, flat: true },
+        { long: 19px, thick: 1px, over: true, flat: false },
+    ] : []: Rectangle {
+        width: line.flat ? line.long : line.thick;
+        height: line.flat ? line.thick : line.long;
+        x: root.cross.x * 1phx - self.width / 2;
+        y: root.cross.y * 1phx - self.height / 2;
+        background: line.over ? Theme.on-strong : Theme.shadow-omni;
+    }
     hint-box := Rectangle {
         x: (parent.width - self.width) / 2;
         // Out of the way of an element at the foot.
@@ -121,11 +146,17 @@ component PickLayer inherits Rectangle {
         background: Theme.side-flat;
         border-width: 1px;
         border-color: Theme.edge-text;
+        accessible-role: text;
+        accessible-label: hint.text;
+        accessible-live-region: assertive;
         hint := Text {
             x: 16px;
             width: parent.width - 32px;
             height: parent.height;
-            text: root.width < 340px ? "Click an element" : "Click an element. Escape goes back.";
+            text: root.miss ? "Nothing to pick there. Try another place."
+                : root.width < 400px ? "Click a part of the page"
+                : root.width < 680px ? "Click the part of the page to send. Escape goes back."
+                : "Click the part of the page to send, or use the arrow keys and Enter. Escape goes back.";
             font-family: Theme.font-ui;
             font-size: 14px;
             color: Theme.text;
@@ -854,6 +885,9 @@ export component AppWindow inherits Window {
     in property <string> pick-label;
     callback pick-moved(float, float, bool);
     callback pick-left();
+    in property <PaneBox> pick-cross;
+    in property <bool> pick-miss;
+    callback pick-scrolled(float, float);
     in property <PaneBox> pane-ring;
     in property <[PaneBox]> pane-grounds;
     in property <PaneBox> pane-history;
@@ -1569,6 +1603,9 @@ export component AppWindow inherits Window {
                             label: root.pick-label;
                             moved(x, y, click) => { root.pick-moved(x, y, click); }
                             left => { root.pick-left(); }
+                            cross: root.pick-cross;
+                            miss: root.pick-miss;
+                            scrolled(dx, dy) => { root.pick-scrolled(dx, dy); }
                         }
                     }
                     // The splitter between the page and a docked terminal.

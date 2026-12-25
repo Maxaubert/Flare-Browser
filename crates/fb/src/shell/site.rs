@@ -619,9 +619,11 @@ impl Shell {
     }
 
     /// The page's controls: "range" and "pick" (with a place), "ask", "yes" and "cancel".
-    pub fn clear_act(&mut self, op: &str, index: usize) {
+    ///
+    /// True when what pages left behind is cleared now (more than the downloads list).
+    pub fn clear_act(&mut self, op: &str, index: usize) -> bool {
         if self.clear.state == ClearState::Busy {
-            return;
+            return false;
         }
         let asked = std::mem::take(&mut self.clear.confirm);
         match op {
@@ -630,10 +632,14 @@ impl Shell {
                 self.clear.picks[index] = !self.clear.picks[index];
             }
             "ask" => self.clear.confirm = self.clear.any(),
-            "yes" if asked => return self.clear_now(),
+            "yes" if asked => {
+                self.clear_now();
+                return self.clear.picks[..3].contains(&true);
+            }
             _ => {}
         }
         self.clear.state = ClearState::Idle;
+        false
     }
 
     fn clear_now(&mut self) {

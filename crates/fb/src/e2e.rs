@@ -385,11 +385,12 @@ pub enum Cmd {
     /// The settings page's saved prompts, as its box's callback runs (`"text"`), then written at once.
     QuickPrompts(String),
     /// The pointer over the page area while an element is picked (`"x"`, `"y"`: thousandths of it), and a click there with
-    /// `"click"`, through the window's own pointer events.
+    /// `"click"` or a wheel's turn (`"wheel"`: logical pixels, up positive), through the window's own pointer events.
     PickAt {
         x: u32,
         y: u32,
         click: bool,
+        wheel: i32,
     },
     /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
     /// when given, its command field's text, as their callbacks run (PR 28).
@@ -633,7 +634,15 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             let key = v["key"].as_str()?;
             if !matches!(
                 key,
-                "down" | "up" | "home" | "end" | "enter" | "escape" | "backspace"
+                "down"
+                    | "up"
+                    | "home"
+                    | "end"
+                    | "page-up"
+                    | "page-down"
+                    | "enter"
+                    | "escape"
+                    | "backspace"
             ) {
                 return None;
             }
@@ -827,6 +836,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             x: u32::try_from(v["x"].as_u64()?).ok()?,
             y: u32::try_from(v["y"].as_u64()?).ok()?,
             click: v["click"].as_bool().unwrap_or(false),
+            wheel: i32::try_from(v["wheel"].as_i64().unwrap_or(0)).ok()?,
         },
         "term-start" => Cmd::TermStart {
             index: i32::try_from(v["index"].as_i64()?)
@@ -2320,7 +2330,8 @@ mod tests {
                 Cmd::PickAt {
                     x: 500,
                     y: 250,
-                    click: true
+                    click: true,
+                    wheel: 0
                 }
             ))
         );

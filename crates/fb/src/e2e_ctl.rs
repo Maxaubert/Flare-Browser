@@ -859,6 +859,8 @@ impl Ctl {
                     "up" => Key::UpArrow,
                     "home" => Key::Home,
                     "end" => Key::End,
+                    "page-up" => Key::PageUp,
+                    "page-down" => Key::PageDown,
                     "enter" => Key::Return,
                     "backspace" => Key::Backspace,
                     _ => Key::Escape,
@@ -1184,8 +1186,9 @@ impl Ctl {
                 self.flush_prompts();
                 self.sync_prompts_page(true);
             }
-            Cmd::PickAt { x, y, click } => {
-                self.pick_at_e2e(x as f32 / 1000.0, y as f32 / 1000.0, click)
+            Cmd::PickAt { x, y, click, wheel } => {
+                let (x, y) = (x as f32 / 1000.0, y as f32 / 1000.0);
+                self.pick_at_e2e(x, y, click, wheel as f32);
             }
             Cmd::QuickCustom(v) => {
                 // The way first: its choice starts its template over.

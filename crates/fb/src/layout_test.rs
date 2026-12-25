@@ -3333,6 +3333,14 @@ fn quick_attach_pictures() {
                     0,
                 ),
                 ("prompts", "/s", "", false, 3),
+                (
+                    "prompts-chip",
+                    "/s",
+                    "Only the start: The delivery takes between three and five days",
+                    false,
+                    3,
+                ),
+                ("note", "", "note", false, 0),
             ] {
                 let q = crate::QuickWindow::new().expect("quick bar");
                 crate::look::set_all(&q, &l.palette);
@@ -3345,7 +3353,11 @@ fn quick_attach_pictures() {
                 q.set_has_models(true);
                 q.set_can_pick(true);
                 q.set_text(text.into());
-                q.set_attach_label(label.into());
+                if what == "note" {
+                    q.set_attach_note("The page changed, nothing was picked.".into());
+                } else {
+                    q.set_attach_label(label.into());
+                }
                 q.set_attach_element(element);
                 q.set_prompt_rows(slint::ModelRc::new(slint::VecModel::from(vec![
                     row("/summary", "Sum up this page in five short points."),
@@ -3378,6 +3390,8 @@ fn quick_attach_pictures() {
                     let (x, y) = (q.get_menu_x(), q.get_menu_y());
                     assert!(x >= 0.0 && x + q.get_menu_w() <= w, "{name}: {x}");
                     assert!(y >= 0.0 && y + q.get_menu_h() <= h, "{name}: {y}");
+                    let chip = q.get_att_h() > 0.0;
+                    assert!(!chip || y + q.get_menu_h() <= q.get_att_y(), "{name}");
                 }
                 assert_eq!(q.get_pick_cx() > 0.0, size == "wide", "{name}: the button");
             }
@@ -3409,6 +3423,14 @@ fn quick_attach_pictures() {
             });
             save_png(&format!("pick-{tone}-{at}"), &app);
         }
+        app.set_pick_cross(crate::PaneBox {
+            x: 300,
+            y: foot + 30,
+            w: 1,
+            h: 1,
+        });
+        app.set_pick_miss(true);
+        save_png(&format!("pick-{tone}-keys"), &app);
         crate::look::apply_theme(&l.palette, dark, false);
         for (w, h) in [(1100, 760), (560, 560)] {
             let app = h3_settings_window(&t, w, h, 7);
@@ -3427,6 +3449,70 @@ fn quick_attach_pictures() {
         true,
         false,
     );
+}
+
+/// The settings page's saved prompts: the box grows with its text, and the line with the caret stays in the window; a
+/// wrong line is said at a long box's foot too.
+#[test]
+fn the_caret_stays_in_view_in_the_prompts_box() {
+    use slint::platform::{Key, WindowEvent};
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    let app = h3_settings_window(&t, 900, 520, 7);
+    app.set_settings_query("saved prompts".into());
+    app.set_prompts_box(
+        (0..12)
+            .map(|i| format!("p{i}: x\n"))
+            .collect::<String>()
+            .into(),
+    );
+    settle();
+    app.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let shot = |name: &str| save_png(name, &app);
+    shot("prompts-caret-before");
+    let press = |text: slint::SharedString| {
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        settle();
+    };
+    // Into the box by a click: the first place down the page's middle where a letter changes it.
+    let before = app.get_prompts_box();
+    let button = slint::platform::PointerEventButton::Left;
+    let inside = (300u16..500).step_by(16).any(|y| {
+        let position = slint::LogicalPosition::new(600.0, f32::from(y));
+        for e in [
+            WindowEvent::PointerMoved { position },
+            WindowEvent::PointerPressed { position, button },
+            WindowEvent::PointerReleased { position, button },
+        ] {
+            app.window().dispatch_event(e);
+        }
+        press("z".into());
+        app.get_prompts_box() != before
+    });
+    assert!(inside, "the box has the keys");
+    let mut last = app.get_settings_scroll_y();
+    for i in 0..30 {
+        press(Key::DownArrow.into());
+        if i > 12 {
+            press(Key::Return.into());
+        }
+    }
+    let down = app.get_settings_scroll_y();
+    assert!(down < last - 100.0, "{down} after {last}");
+    // Not past the page's end.
+    assert!(app.get_settings_content_h() + down > 200.0);
+    app.set_prompts_note("Line 3 is not saved: there is no text after the colon.".into());
+    shot("prompts-caret-after");
+    last = down;
+    for _ in 0..40 {
+        press(Key::UpArrow.into());
+    }
+    assert!(app.get_settings_scroll_y() > last + 100.0, "and up again");
 }
 
 /// The bar's keys for them: Alt+P picks, Backspace in the empty field takes the chip away, the prompts' menu takes Up,
@@ -3476,7 +3562,8 @@ fn the_quick_bar_s_attach_and_prompt_keys() {
             .dispatch_event(WindowEvent::KeyReleased { text: alt });
         seen
     };
-    assert!(alt_p().is_empty(), "nothing to pick here");
+    // With nothing to pick here too: the bar says so.
+    assert_eq!(alt_p(), ["pick"]);
     q.set_can_pick(true);
     assert_eq!(alt_p(), ["pick"]);
     assert_eq!(q.get_text(), "");
@@ -3507,6 +3594,30 @@ fn the_quick_bar_s_attach_and_prompt_keys() {
     q.set_menu(3);
     assert_eq!(press(Key::Escape.into()), ["closed"], "the bar stays");
     assert_eq!(press(Key::Return.into()), ["submit /"]);
+    // More rows than the menu shows: it opens at its top each time, whatever was scrolled to before.
+    let many: Vec<_> = (0..12).map(|i| row(&format!("/p{i}"))).collect();
+    q.set_prompt_rows(slint::ModelRc::new(slint::VecModel::from(many)));
+    q.invoke_show_prompts(0);
+    settle();
+    let top = q.get_row0_cy() - q.get_menu_y();
+    for _ in 0..11 {
+        press(Key::DownArrow.into());
+    }
+    assert_eq!(q.get_hi(), 11);
+    assert!(q.get_row0_cy() - q.get_menu_y() < top - 60.0, "it scrolled");
+    q.invoke_show_prompts(0);
+    settle();
+    assert_eq!((q.get_hi(), q.get_kb()), (0, true));
+    assert!((q.get_row0_cy() - q.get_menu_y() - top).abs() < 0.5);
+    // No row under the ring: Enter sends the text, and an arrow goes to the first or the last row.
+    q.invoke_show_prompts(-1);
+    assert_eq!(press(Key::Return.into()), ["submit /"]);
+    q.invoke_show_prompts(-1);
+    press(Key::UpArrow.into());
+    assert_eq!(q.get_hi(), 11);
+    q.invoke_show_prompts(-1);
+    press(Key::DownArrow.into());
+    assert_eq!(press(Key::Return.into()), ["prompt 0"]);
     q.invoke_fill("æ b".into(), 4);
     assert_eq!(press("c".into()), ["typed æ bc"], "the caret is at the end");
 }

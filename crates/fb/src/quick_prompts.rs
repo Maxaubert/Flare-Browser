@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use slint::{ModelRc, VecModel};
+use slint::{Model as _, ModelRc, VecModel};
 
 use crate::helper::clean_text;
 use crate::{Ctl, PickRow, quick_prefs, with_win};
@@ -18,6 +18,40 @@ const MENU: i32 = 3;
 
 /// The field of `quick_message` they are kept in.
 pub const FIELD: &str = "prompts";
+/// The commands of the AI tools' own that a prompt whose name only begins so does not take Enter from.
+const COMMANDS: &[&str] = &[
+    "agents",
+    "clear",
+    "compact",
+    "config",
+    "context",
+    "cost",
+    "diff",
+    "doctor",
+    "effort",
+    "exit",
+    "export",
+    "fast",
+    "help",
+    "hooks",
+    "init",
+    "login",
+    "logout",
+    "mcp",
+    "memory",
+    "model",
+    "new",
+    "permissions",
+    "plan",
+    "quit",
+    "resume",
+    "review",
+    "rewind",
+    "skills",
+    "status",
+    "usage",
+];
+
 /// The most prompts kept, and the longest name and text (characters).
 pub const MAX: usize = 50;
 pub const NAME_MAX: usize = 40;
@@ -52,16 +86,18 @@ fn check(name: &str, text: &str, others: &[Prompt]) -> Result<Prompt, Bad> {
     if name.is_empty() {
         return Err(Bad::Name);
     }
-    if text.chars().count() > TEXT_MAX {
-        return Err(Bad::LongText);
-    }
     let lines: Vec<String> = text
         .lines()
-        .map(|l| clean_text(l, TEXT_MAX))
+        .map(|l| clean_text(l, TEXT_MAX + 1))
         .filter(|l| !l.is_empty())
         .collect();
     if lines.is_empty() {
         return Err(Bad::Text);
+    }
+    // Of the text as it is kept: the blanks before a line are not of it.
+    let text = lines.join("\n");
+    if text.chars().count() > TEXT_MAX {
+        return Err(Bad::LongText);
     }
     if others.iter().any(|p| same(&p.name, &name)) {
         return Err(Bad::Twice);
@@ -69,10 +105,7 @@ fn check(name: &str, text: &str, others: &[Prompt]) -> Result<Prompt, Bad> {
     if others.len() >= MAX {
         return Err(Bad::Many);
     }
-    Ok(Prompt {
-        name,
-        text: lines.join("\n"),
-    })
+    Ok(Prompt { name, text })
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -153,22 +186,53 @@ fn say(why: Bad) -> String {
     }
 }
 
+/// The words after `/name` in the field's text `typed`, when it begins with the whole name of `p` ("" for the name alone).
+fn words_after<'a>(p: &Prompt, typed: &'a str) -> Option<&'a str> {
+    let rest = typed.strip_prefix('/')?;
+    let end = (rest.char_indices().map(|(i, _)| i))
+        .chain([rest.len()])
+        .nth(p.name.chars().count())?;
+    let (name, words) = rest.split_at(end);
+    (same(name, &p.name) && (words.is_empty() || words.starts_with(char::is_whitespace)))
+        .then_some(words.trim())
+}
+
 /// The prompts the field's text `typed` names, by their place in the list: `/` alone names all, `/su` the ones whose
-/// names begin with "su" (case ignored). None for any other text, so `/clear` with no such prompt goes to the agent.
+/// names begin with "su" (case ignored; the one of just that name first), `/summary of this` the one whose whole name
+/// the text begins with. None for any other text, so `/clear` with no such prompt goes to the agent.
 pub fn matches(prompts: &[Prompt], typed: &str) -> Vec<usize> {
     let Some(rest) = typed.strip_prefix('/') else {
         return Vec::new();
     };
-    if rest.contains('\n') || rest.chars().count() > NAME_MAX {
-        return Vec::new();
+    let mut found: Vec<usize> = Vec::new();
+    if !rest.contains('\n') && rest.chars().count() <= NAME_MAX {
+        let rest = rest.to_lowercase();
+        found = (0..prompts.len())
+            .filter(|&i| prompts[i].name.to_lowercase().starts_with(&rest))
+            .collect();
+        found.sort_by_key(|&i| prompts[i].name.to_lowercase() != rest);
     }
-    let rest = rest.to_lowercase();
-    prompts
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.name.to_lowercase().starts_with(&rest))
-        .map(|(i, _)| i)
-        .collect()
+    let whole = (0..prompts.len())
+        .filter(|i| !found.contains(i) && words_after(&prompts[*i], typed).is_some())
+        .max_by_key(|&i| prompts[i].name.chars().count());
+    found.extend(whole);
+    found
+}
+
+/// What the prompt `p` puts into the field for `typed`: its text, then the words typed after its name.
+fn filled(p: &Prompt, typed: &str) -> String {
+    match words_after(p, typed) {
+        Some(words) if !words.is_empty() => format!("{} {words}", p.text),
+        _ => p.text.clone(),
+    }
+}
+
+/// Enter sends `typed` as it is, though prompts begin so: it is a command of the AI tool's, and no prompt has just that
+/// name.
+fn is_tool_command(prompts: &[Prompt], typed: &str) -> bool {
+    typed.strip_prefix('/').is_some_and(|c| {
+        COMMANDS.iter().any(|k| same(k, c)) && !prompts.iter().any(|p| same(&p.name, c))
+    })
 }
 
 /// The prompts of the running browser: one list for every window.
@@ -289,17 +353,29 @@ impl Ctl {
             })
             .collect();
         let open = !rows.is_empty() && !self.win.quick.slash_shut;
+        // The first row is what Enter takes, but for a command of the AI tool's: then none, till an arrow is pressed.
+        let hi = if is_tool_command(list, &text) { -1 } else { 0 };
+        let mut taller = false;
         if open {
+            // More or fewer rows are another height with the same menu; a menu that opens or closes is told by itself
+            // (`Ctl::picker_menu`).
+            taller = w.get_menu() == MENU && w.get_prompt_rows().row_count() != rows.len();
             w.set_prompt_rows(ModelRc::new(VecModel::from(rows)));
-            w.set_hi(0);
-            // The first row is what Enter takes: said by the keys' ring.
-            w.set_kb(true);
-            w.set_menu(MENU);
+            w.invoke_show_prompts(hi);
         } else if w.get_menu() == MENU {
             w.set_menu(0);
         }
-        // More or fewer rows: another height, with the same menu.
-        self.quick_window_reshape();
+        self.win.quick.prompt_ready = open && hi == 0;
+        if taller {
+            self.quick_window_reshape();
+        }
+        self.sync_attach();
+    }
+
+    /// Escape closed the prompts' menu: Enter sends the text as it is.
+    pub(crate) fn prompts_shut(&mut self) {
+        self.win.quick.slash_shut = true;
+        self.win.quick.prompt_ready = false;
         self.sync_attach();
     }
 
@@ -308,7 +384,8 @@ impl Ctl {
         let Some(w) = self.win.qwin.component() else {
             return;
         };
-        let found = matches(&self.prompts.list, &w.get_text());
+        let typed = w.get_text();
+        let found = matches(&self.prompts.list, &typed);
         let Some(p) = usize::try_from(i)
             .ok()
             .and_then(|i| found.get(i))
@@ -316,7 +393,8 @@ impl Ctl {
         else {
             return;
         };
-        w.invoke_fill(p.text.as_str().into(), p.text.len() as i32);
+        let text = filled(p, &typed);
+        w.invoke_fill(text.as_str().into(), text.len() as i32);
         self.win.quick.slash_shut = true;
         self.quick_typed();
     }
@@ -365,6 +443,13 @@ mod tests {
         assert!(note.starts_with("Line 51"));
         let long = "x".repeat(TEXT_MAX + 1);
         assert!(from_box(&format!("a: {long}")).0.is_empty());
+        // The box's own indents do not count: a text of the most characters stays, whatever line is edited.
+        let line = "y".repeat(49);
+        let full = vec![line; 40].join("\n") + "z";
+        assert_eq!(full.chars().count(), TEXT_MAX);
+        let p = from_json(&json!({"prompts": [{"name": "full", "text": full}]}));
+        assert_eq!(p.len(), 1);
+        assert_eq!(from_box(&to_box(&p)), (p, String::new()));
         // In the file: skipped, no matter what they are.
         let v = json!({"prompts": [5, {"name": "a"}, {"name": "b", "text": "ok"}, {"name": "", "text": "x"}]});
         assert_eq!(from_json(&v).len(), 1);
@@ -379,10 +464,46 @@ mod tests {
         assert_eq!(matches(&p, "/su"), [0]);
         assert_eq!(matches(&p, "/S"), [0, 1]);
         assert_eq!(matches(&p, "/short"), [1]);
-        for none in ["", "su", " /su", "/clear", "/su\nmore", "/summary of"] {
+        for none in [
+            "",
+            "su",
+            " /su",
+            "/clear",
+            "/su\nmore",
+            "/su of",
+            "/summaryof",
+        ] {
             assert!(matches(&p, none).is_empty(), "{none:?}");
         }
         assert!(matches(&p, &format!("/{}", "s".repeat(60))).is_empty());
         assert!(matches(&[], "/").is_empty());
+    }
+
+    #[test]
+    fn words_after_a_prompt_s_name_go_with_its_text() {
+        let p = list();
+        for typed in ["/summary about the prices", "/SUMMARY  about the prices "] {
+            assert_eq!(matches(&p, typed), [0]);
+            assert_eq!(filled(&p[0], typed), "Sum it up. about the prices");
+        }
+        assert_eq!(matches(&p, "/summary "), [0]);
+        assert_eq!(filled(&p[0], "/summary "), "Sum it up.");
+        assert_eq!(filled(&p[0], "/su"), "Sum it up.");
+        // The longest name counts, one still being typed comes first, and any letters are counted right.
+        let (p, _) = from_box("sum: 1\nsum up: 2\nsum up all: 3\n\u{e6}\u{f8}: 4");
+        assert_eq!(matches(&p, "/sum up this"), [1]);
+        assert_eq!(matches(&p, "/sum up"), [1, 2, 0]);
+        assert_eq!(matches(&p, "/sum"), [0, 1, 2]);
+        assert_eq!(matches(&p, "/\u{c6}\u{d8} x"), [3]);
+        assert_eq!(filled(&p[3], "/\u{e6}\u{f8} x"), "4 x");
+    }
+
+    #[test]
+    fn a_command_of_the_ai_tool_is_not_taken_by_a_longer_name() {
+        let (p, _) = from_box("clear up: Tidy this.\nmodel: Name the model.");
+        assert_eq!(matches(&p, "/clear"), [0]);
+        assert!(is_tool_command(&p, "/clear") && is_tool_command(&p, "/Clear"));
+        assert!(!is_tool_command(&p, "/cle") && !is_tool_command(&p, "/clear up"));
+        assert!(!is_tool_command(&p, "/model"), "a prompt of just that name");
     }
 }

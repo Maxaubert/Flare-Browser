@@ -922,6 +922,14 @@ export component SettingsPage inherits Rectangle {
     // Five start choices in a row need about 110 px each (PR 30 added Antigravity), else they stack.
     property <bool> narrow: body.width < 580px;
 
+    // Scrolls the page so that the `h` high line at `y` (in the window) is in view.
+    function keep-in-view(y: length, h: length) {
+        if (y < list.absolute-position.y + 8px) {
+            list.content-y = min(0px, list.content-y + list.absolute-position.y + 8px - y);
+        } else if (y + h > list.absolute-position.y + list.height - 8px) {
+            list.content-y -= y + h - list.absolute-position.y - list.height + 8px;
+        }
+    }
     list := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1407,7 +1415,23 @@ export component SettingsPage inherits Rectangle {
                             text <=> root.prompts-box;
                             accessible-label: "Saved prompts, one per line";
                             edited => { root.prompts-edited(self.text); }
+                            // The box grows with its text and the page scrolls: the line with the caret stays in view.
+                            cursor-position-changed(p) => {
+                                if (!self.has-focus) {
+                                    return;
+                                }
+                                // With room for what is wrong, said under the box.
+                                root.keep-in-view(self.absolute-position.y + p.y, root.prompts-note != "" ? 60px : 20px);
+                            }
                         }
+                    }
+                    // The line over a long box is out of sight while its foot is typed in: said there too.
+                    if root.prompts-note != "" && prompts-input.preferred-height > 220px: Text {
+                        text: root.prompts-note;
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        color: Theme.danger;
+                        wrap: word-wrap;
                     }
                 }
             }

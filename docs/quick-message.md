@@ -736,31 +736,43 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
 ### 2.9 What goes along: selected text, a picked element, saved prompts (built 2026-12-25; look not approved yet)
 - Selected text: when the bar opens, the text selected on the page shows on a chip over the pill. It goes with the
   message. The x on the chip, or Backspace in the empty field, takes it away. A selection that you removed or sent does
-  not come back by itself. A password field is never read.
+  not come back by itself; the same text does when you select it anew. A password field is never read. The chip begins
+  with "Only the start:" when the text is longer than what goes along.
 - Pick an element: the target button (left of the model) or Alt+P. The bar hides, the page stands still, and a line goes
-  around the element under the pointer, with its name. A click takes it, and the bar is back with its text and its pick.
-  Escape or the bar's key goes back with nothing. Another tab, Ctrl+L or a page that changes ends the pick. A narrow bar
-  has no button; Alt+P works there too. There is nothing to pick on the browser's own pages, a new tab or a link popup.
+  around the element under the pointer, with its name in plain words ("link", "picture", "part of the page"; the AI gets
+  the tag). A click takes it, and the bar is back with its text and its pick. Escape or the bar's key goes back with
+  nothing. A narrow bar has no button; Alt+P works there too.
+- The wheel, Page Up and Page Down scroll the page during a pick. The page is live for that moment and stands still again
+  350 ms after it last moved (`SCROLL_QUIET`), so a click in between is the page's.
+- By the keys: the arrows move a small cross over the page (from its middle) and scroll at its edge, Enter takes what is
+  under it.
+- A pick ends with the bar closed when you go on to something else: another tab, Ctrl+L, a click in the address field, the
+  find bar or the terminal, another window. The bar keeps its text. A pick that fails (the page changed, gave no answer
+  or no picture) opens the bar with the reason in the chip's place for 6 s, but only when this window is in front. On the
+  browser's own pages, a new tab or a link popup Alt+P says that nothing can be picked.
 - One thing goes along at a time: a new pick or selection takes the old one's place, but a selection never takes a picked
   element's place.
 - What is sent: your words first, then a block between the helper's `BEGIN PAGE CONTENT` and `END PAGE CONTENT` lines
   with the page's title and address, the text (at most 4,000 characters, "(cut)" when it was longer) and, for an element,
   its name and a CSS selector (`>>>` is a step into a shadow root). The words are cleaned as the helper cleans a page's,
   and an `@` that begins a word gets a blank after it, so it names no file. After the block comes the path of the
-  element's picture, a PNG in `<profile>\helper\picks`. The newest 20 are kept, and each start empties the folder. The
+  element's picture, a PNG in `<profile>\helper\picks`. The newest 20 are kept. The quit, each start and "Clear browsing
+  data" (history, cookies or cached files, any range) empty the folder. The
   helper's settings file lets Claude Code read that folder without a question.
 - The message is put together only when it is written into the terminal, so a long text of yours is cut and the block
   never is. A message that is held, refused or joined to another keeps what goes with it.
 - A command (a text that starts with `/` or `!`) goes alone. The chip hides while you type one, and
-  is there again for the next words.
+  is there again for the next words. It stays while the saved prompts' list is open.
 - Saved prompts: Settings, Terminal and AI, Quick message. One per line: a name, a colon and the text; a line that starts
   with a blank goes on the prompt above it. At most 50, a name up to 40 characters and a text up to 2,000. The page names
   the first line it cannot save. Kept in `settings.json` as `quick_message.prompts` (`[{"name", "text"}]`).
 - `/` in the empty field lists them, and more letters narrow the list. Up, Down, Enter or a click puts the text into the
-  field, where you can go on typing; the next Enter sends it. Escape closes the list. With no prompt of that name
-  (`/clear`), Enter sends the text to the agent as before.
+  field, where you can go on typing; the next Enter sends it. Words after the name (`/summary about the prices`) go after
+  the prompt's text. Escape closes the list. With no prompt of that name (`/clear`), Enter sends the text to the agent as
+  before. A usual command of the AI tools (`COMMANDS` in `quick_prompts.rs`) is sent too when only a longer name begins
+  so ("clear up"); a prompt of just that name comes first.
 - In the code: `quick_attach.rs`, `shell/pick.rs`, `quick_prompts.rs`, `PickLayer` in `ui/app.slint`. e2e
-  `quick-attach-selection`, `quick-attach-pick`, `quick-prompts`, and `quick-attach-focus` on the hidden desktop.
+  `quick-attach-selection`, `quick-attach-pick`, `quick-attach-again`, `quick-attach-ends`, `quick-prompts`, and `quick-attach-focus` on the hidden desktop.
 - Not built: more than one pick in a message, an element inside a frame (the frame is taken whole), a prompt with blanks to
   fill in.
 

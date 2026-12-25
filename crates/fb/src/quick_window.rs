@@ -275,6 +275,8 @@ pub struct QuickWin {
     pub(crate) size: (f32, f32),
     /// Frames put on the screen in all and since the last open, the last one's cost (ms), and why the last one failed.
     pub presents: u64,
+    /// How often it was sized and drawn again for a menu, a line or the chip (e2e).
+    reshapes: u64,
     presents_open: u64,
     present_ms: f64,
     present_error: Option<String>,
@@ -337,6 +339,7 @@ impl QuickWin {
             at: None,
             size: (0.0, 0.0),
             presents: 0,
+            reshapes: 0,
             presents_open: 0,
             present_ms: 0.0,
             present_error: None,
@@ -755,6 +758,7 @@ impl Ctl {
         if !self.win.qwin.shown {
             return;
         }
+        self.win.qwin.reshapes += 1;
         self.size_quick_window();
         self.present_quick();
         // The size is taken by the window at the loop's next turn: placed and drawn again then.
@@ -1657,6 +1661,7 @@ impl Ctl {
             "at": self.win.qwin.at.map(|r| [r.0, r.1, r.2, r.3]),
             "size": [self.win.qwin.size.0, self.win.qwin.size.1],
             "presents": self.win.qwin.presents,
+            "reshapes": self.win.qwin.reshapes,
             "raised_over": self.win.qwin.raised_over,
             "born_hooked": QUICK_BORN.load(std::sync::atomic::Ordering::Relaxed),
             "z": self.quick_z_order(),
@@ -1993,7 +1998,7 @@ fn wire(w: &QuickWindow, win: WinId) {
     // The saved prompts and what goes with the message (`quick_prompts.rs`, `quick_attach.rs`).
     w.on_typed(move |_| with_win(win, Ctl::quick_typed));
     w.on_prompt_picked(move |i| with_win(win, move |c| c.prompt_picked(i)));
-    w.on_prompts_closed(move || with_win(win, |c| c.win.quick.slash_shut = true));
+    w.on_prompts_closed(move || with_win(win, Ctl::prompts_shut));
     w.on_attach_remove(move || with_win(win, Ctl::attach_remove));
     w.on_pick(move || with_win(win, Ctl::quick_pick_start));
     use slint::winit_030::WinitWindowAccessor;

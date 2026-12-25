@@ -6,6 +6,11 @@
 //! - `quick-attach-pick`: Alt+P hides the bar and holds the page still, the element under the pointer is outlined, a
 //!   click takes it with its text, selector and picture and the bar is back with its text and pick; Escape only goes
 //!   back; the page itself gets no pointer or key.
+//! - `quick-attach-again`: the same text selected anew is attached again, a slow answer of another tab is not, a page
+//!   that was reloaded under the open bar still gives its selection, and a cut text is said to be cut.
+//! - `quick-attach-ends`: the page scrolls while an element is picked, the arrow keys and Enter pick one, a pick left
+//!   for the address field ends with the bar closed, one whose page changes says so, and the pictures go with "Clear
+//!   browsing data" and the quit.
 //! - `quick-attach-focus` (hidden desktop only): the keys leave the bar for the window while an element is picked, so
 //!   Escape works, and are the field's again after it.
 //! - `quick-prompts`: saved prompts by `/name` in the bar, kept in `settings.json`.
@@ -349,6 +354,248 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// Opens the bar and waits for the answer to its question; then closes it, giving the state it had.
+fn asked(run: &mut Run) -> Result<Value, String> {
+    let asks = |s: &Value| attach(s)["asks"].as_u64().unwrap_or(0);
+    let before = asks(&fresh_state(run)?);
+    chord(run, "ctrl+space")?;
+    let s = run.wait_for("the page asked", WAIT, |s| {
+        asks(s) > before && s["quick"]["shown"] == 1.0
+    })?;
+    press(run, "escape")?;
+    run.wait_for("the bar gone", WAIT, quick_closed)?;
+    Ok(s)
+}
+
+/// `quick-attach-again`.
+pub fn again(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    let select = "getSelection().selectAllChildren(document.getElementById('buy')); 1";
+    run.script(false, select)?;
+    chord(&mut run, "ctrl+space")?;
+    shot(ctx, &mut run, "attach-buy", |s| chip(s) == "Buy now")?;
+    // The agent's name over its icon stays clear of the chip.
+    click(&mut run, "hover-agent", 0)?;
+    shot(ctx, &mut run, "attach-tip", |s| {
+        s["quick"]["picker"]["tip_shown"] == true
+    })?;
+    press(&mut run, "backspace")?;
+    press(&mut run, "escape")?;
+    run.wait_for("the bar gone", WAIT, quick_closed)?;
+    let s = asked(&mut run)?;
+    check(chip(&s).is_empty(), "one taken off stays away", &s)?;
+    // Nothing selected, then the same text: the person chose it again, with no open of the bar in between.
+    run.script(false, "getSelection().removeAllRanges(); 1")?;
+    std::thread::sleep(Duration::from_millis(100));
+    run.script(false, select)?;
+    let s = asked(&mut run)?;
+    check(chip(&s) == "Buy now", "the same text selected anew", &s)?;
+
+    // Most of a long text's first part is blanks: what is left is short, and still said to be a part.
+    run.script(
+        false,
+        "(() => { const p = document.createElement('pre'); p.id = 'long'; \
+         p.textContent = ('word' + ' '.repeat(60) + '\\n').repeat(800); document.body.append(p); \
+         getSelection().selectAllChildren(p); return 1; })()",
+    )?;
+    let s = asked(&mut run)?;
+    let a = &attach(&s)["list"][0];
+    check(
+        a["cut"] == true
+            && a["text"].as_str().is_some_and(|t| t.len() < 3000)
+            && chip(&s).starts_with("Only the start: word"),
+        &format!("a cut text is said to be cut ({})", chip(&s)),
+        &s,
+    )?;
+
+    // This page is busy as it is asked; the bar opens on another tab before it answers.
+    run.script(
+        false,
+        "setTimeout(() => { const t = Date.now(); while (Date.now() - t < 2500); }, 50); 1",
+    )?;
+    std::thread::sleep(Duration::from_millis(150));
+    chord(&mut run, "ctrl+space")?;
+    std::thread::sleep(Duration::from_millis(100));
+    press(&mut run, "escape")?;
+    run.cmd(json!({"do": "new-tab"}))?;
+    run.cmd(json!({"do": "address", "text": format!("{}/page-a", ctx.base)}))?;
+    run.wait_for("the other tab", WAIT, |s| front_title(s, "fb-e2e page a"))?;
+    chord(&mut run, "ctrl+space")?;
+    std::thread::sleep(Duration::from_millis(3000));
+    let s = fresh_state(&mut run)?;
+    check(
+        attach(&s)["list"].as_array().is_some_and(Vec::is_empty) && s["quick"]["state"] == "open",
+        "nothing of the other tab",
+        &s,
+    )?;
+    press(&mut run, "escape")?;
+    run.wait_for("the bar gone", WAIT, quick_closed)?;
+    run.cmd(json!({"do": "address", "text": format!("{}/shop/slow", ctx.base)}))?;
+    run.wait_for("the slow page", WAIT, |s| {
+        front_title(s, "fb-e2e shop slow")
+    })?;
+
+    // The bar opens while a reload is on its way: the next open still gets what is selected in the new page.
+    run.key("ctrl+r")?;
+    std::thread::sleep(Duration::from_millis(300));
+    asked(&mut run)?;
+    run.wait_for("the reload is done", WAIT, |s| {
+        s["bar"]["loading"] == false && front_title(s, "fb-e2e shop slow")
+    })?;
+    std::thread::sleep(Duration::from_millis(300));
+    run.script(false, "getSelection().selectAllChildren(document.body); 1")?;
+    let s = asked(&mut run)?;
+    check(
+        chip(&s).starts_with("The slow page"),
+        &format!("the new page's selection ({})", chip(&s)),
+        &s,
+    )?;
+    run.quit()
+}
+
+/// `quick-attach-ends`.
+pub fn ends(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    let ready = |s: &Value| attach(s)["ready"] == true;
+    let back = |s: &Value| s["quick"]["state"] == "open" && attach(s)["picking"] == false;
+    let begin = |run: &mut Run| {
+        chord(run, "alt+p")?;
+        run.wait_for("the page stands still", WAIT, ready)
+    };
+    open_bar(ctx, &mut run, "ends-bar")?;
+    run.cmd(json!({"do": "type-here", "text": "kept"}))?;
+    begin(&mut run)?;
+    // Only what is seen names an element: no script and nothing hidden.
+    let at = run.script(
+        false,
+        "(() => { const r = document.getElementById('card').getBoundingClientRect(); \
+         return [(r.left + r.width - 20) / innerWidth, (r.top + r.height - 10) / innerHeight]; })()",
+    )?;
+    let to = |i: usize| (at[i].as_f64().unwrap_or(0.0) * 1000.0).round() as u64;
+    run.cmd(json!({"do": "pick-at", "x": to(0), "y": to(1)}))?;
+    run.wait_for("the card's name", WAIT, |s| {
+        attach(s)["label"] == "part of the page \"Blue mug\""
+    })?;
+
+    // The wheel scrolls the page, which then stands still again with what is under the pointer outlined.
+    run.cmd(json!({"do": "pick-at", "x": 500, "y": 400, "wheel": -240}))?;
+    let s = run.wait_for("the page scrolled and still again", WAIT, |s| {
+        ready(s)
+            && attach(s)["scrolled"].as_f64().unwrap_or(0.0) > 300.0
+            && attach(s)["box"][2].as_i64().unwrap_or(0) > 0
+    })?;
+    check(s["quick"]["state"] == "closed", "still picking", &s)?;
+    let y = run.script(false, "scrollY")?;
+    check(
+        y.as_f64().is_some_and(|y| (y - 400.0).abs() < 2.0),
+        &format!("as far as in the page ({y})"),
+        &s,
+    )?;
+    press(&mut run, "page-up")?;
+    run.wait_for("back at the top", WAIT, |s| {
+        ready(s) && attach(s)["scrolled"] == 0.0 && attach(s)["box"][2].as_i64().unwrap_or(0) > 0
+    })?;
+
+    // The arrow keys: the point starts in the middle and Enter takes what is there.
+    run.script(
+        false,
+        "document.getElementById('buy').style.cssText += 'position:fixed;margin:0;left:calc(50% - 150px);top:calc(50% + 10px)'; 1",
+    )?;
+    press(&mut run, "escape")?;
+    run.wait_for("the bar back", WAIT, back)?;
+    begin(&mut run)?;
+    press(&mut run, "down")?;
+    let s = run.wait_for("the keys' point", WAIT, |s| attach(s)["cross"][2] == 1)?;
+    let first = attach(&s)["cross"][1].as_i64().unwrap_or(0);
+    press(&mut run, "down")?;
+    press(&mut run, "down")?;
+    let s = run.wait_for("the button under it", WAIT, |s| {
+        attach(s)["label"] == "button \"Buy now\""
+    })?;
+    check(
+        attach(&s)["cross"][1].as_i64().unwrap_or(0) > first,
+        "the point moved",
+        &s,
+    )?;
+    let png = shots_dir(ctx, &run)?.join("pick-keys.png");
+    run.cmd(json!({"do": "snapshot", "path": png.to_string_lossy()}))?;
+    press(&mut run, "enter")?;
+    let s = run.wait_for("the button on the chip", WAIT, |s| {
+        back(s) && chip(s) == "button \"Buy now\"" && attach(s)["list"][0]["picture"].is_string()
+    })?;
+    check(s["quick"]["text"] == "kept", "with the text", &s)?;
+
+    // "Clear browsing data" takes the picture, and the message goes without it.
+    let picks = run.profile().join("helper").join("picks");
+    let pictures = || std::fs::read_dir(&picks).map_or(0, |d| d.flatten().count());
+    check(pictures() == 1, "one picture", &s)?;
+    run.cmd(json!({"do": "clear", "op": "pick", "index": 1}))?;
+    run.cmd(json!({"do": "clear", "op": "ask"}))?;
+    let s = run.cmd(json!({"do": "clear", "op": "yes"}))?;
+    check(
+        attach(&s)["list"][0]["picture"].is_null(),
+        "the picture is forgotten",
+        &s,
+    )?;
+    let gone = std::time::Instant::now();
+    while pictures() > 0 {
+        if gone.elapsed() > WAIT {
+            return Err("the picture is still on the disk".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // The page changes under a pick: the bar is back and says so.
+    begin(&mut run)?;
+    run.script(false, "setTimeout(() => location.reload(), 50); 1")?;
+    let s = shot(ctx, &mut run, "pick-changed", |s| {
+        back(s)
+            && attach(s)["note"]
+                .as_str()
+                .is_some_and(|n| n.contains("page changed"))
+    })?;
+    check(s["quick"]["text"] == "kept", "with the text", &s)?;
+    run.wait_for("the note goes by itself", WAIT, |s| attach(s)["note"] == "")?;
+
+    // The person goes to the address field in the middle of a pick, and the page changes: nothing takes the keys back.
+    begin(&mut run)?;
+    run.cmd(json!({"do": "click-address"}))?;
+    let s = run.wait_for("the pick is over", WAIT, |s| attach(s)["picking"] == false)?;
+    check(quick_closed(&s), "the bar stays closed", &s)?;
+    run.cmd(json!({"do": "type-here", "text": "abc"}))?;
+    run.script(false, "location.reload(); 1")?;
+    std::thread::sleep(Duration::from_millis(1200));
+    let s = fresh_state(&mut run)?;
+    check(
+        quick_closed(&s) && s["ui"]["address_focused"] == true,
+        "the address field keeps the keys",
+        &s,
+    )?;
+    press(&mut run, "escape")?;
+    chord(&mut run, "ctrl+space")?;
+    run.wait_for("the text is kept", WAIT, |s| s["quick"]["text"] == "kept")?;
+
+    // A page of the browser's own: the bar says that there is nothing to pick.
+    press(&mut run, "escape")?;
+    run.wait_for("the bar gone", WAIT, quick_closed)?;
+    run.cmd(json!({"do": "settings"}))?;
+    chord(&mut run, "ctrl+space")?;
+    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    chord(&mut run, "alt+p")?;
+    let s = run.wait_for("why not", WAIT, |s| {
+        attach(s)["note"] == "Nothing can be picked here."
+    })?;
+    check(s["quick"]["state"] == "open", "the bar stays", &s)?;
+
+    // The quit empties the folder too.
+    std::fs::write(picks.join("pick-1000-1.png"), "x").map_err(|e| e.to_string())?;
+    run.quit()?;
+    if pictures() > 0 {
+        return Err("a picture is left after the quit".into());
+    }
+    Ok(())
+}
+
 /// `quick-attach-focus`.
 pub fn focus(ctx: &Ctx) -> Result<(), String> {
     let flags = vec!["--e2e-focus".into()];
@@ -376,6 +623,16 @@ pub fn focus(ctx: &Ctx) -> Result<(), String> {
                 "the keys are the window's, never the page's ({})",
                 s["quick"]["keys_at"]
             ),
+            &s,
+        )?;
+        // The page is live while it scrolls, and never gets the keys.
+        run.cmd(json!({"do": "pick-at", "x": 500, "y": 400, "wheel": -60}))?;
+        let s = run.wait_for("the page scrolled", WAIT, |s| {
+            attach(s)["ready"] == true && attach(s)["box"][2].as_i64().unwrap_or(0) > 0
+        })?;
+        check(
+            s["quick"]["keys_at"] == "Window Class",
+            "the keys are still the window's",
             &s,
         )?;
         // Escape, then the bar's own key as Windows hands it to the window in front.
@@ -472,6 +729,60 @@ pub fn prompts(ctx: &Ctx) -> Result<(), String> {
     check(
         said == "Explain this\nin plain words. Thanks",
         &format!("the caret was after it ({said:?})"),
+        &fresh_state(&mut run)?,
+    )?;
+
+    // Plain letters do not size and draw the bar again.
+    chord(&mut run, "ctrl+space")?;
+    run.wait_for("the bar", WAIT, |s| {
+        s["quick"]["shown"] == 1.0 && s["quick"]["window"]["motion"] == "still"
+    })?;
+    std::thread::sleep(Duration::from_millis(300));
+    let reshapes = |s: &Value| s["quick"]["window"]["reshapes"].as_u64();
+    let before = reshapes(&fresh_state(&mut run)?);
+    for key in ["a", "b", "c", "backspace", "backspace", "backspace"] {
+        press(&mut run, key)?;
+    }
+    let s = fresh_state(&mut run)?;
+    check(
+        before.is_some() && reshapes(&s) == before,
+        &format!("no reshape for letters ({before:?}, {:?})", reshapes(&s)),
+        &s,
+    )?;
+
+    // Many prompts: the list opens at its top though it was scrolled before.
+    let many: String = (0..12).map(|i| format!("p{i}: Text {i}.\n")).collect();
+    let typed = format!("{many}clear up: Tidy this page.");
+    run.cmd(json!({"do": "quick-prompts", "text": typed}))?;
+    run.cmd(json!({"do": "type-here", "text": "/p"}))?;
+    // The window takes the menu's room a moment after it opened.
+    let top = |s: &Value| menu(s) == 3 && s["quick"]["window"]["hit"]["in_menu_row"] == true;
+    run.wait_for("the first row in sight", WAIT, top)?;
+    for _ in 0..11 {
+        press(&mut run, "down")?;
+    }
+    press(&mut run, "enter")?;
+    run.wait_for("the last one", WAIT, |s| s["quick"]["text"] == "Text 11.")?;
+    for _ in 0.."Text 11.".len() {
+        press(&mut run, "backspace")?;
+    }
+    run.cmd(json!({"do": "type-here", "text": "/p"}))?;
+    shot(ctx, &mut run, "prompts-many", top)?;
+    // Words after the name go with the prompt's text.
+    run.cmd(json!({"do": "type-here", "text": "3 and more"}))?;
+    run.wait_for("the menu stays", WAIT, |s| menu(s) == 3)?;
+    press(&mut run, "enter")?;
+    run.wait_for("the text and the words", WAIT, |s| {
+        s["quick"]["text"] == "Text 3. and more"
+    })?;
+    send(&mut run, "", 2)?;
+    // A command of the AI tool's is sent, whatever longer name begins so.
+    chord(&mut run, "ctrl+space")?;
+    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    let said = send(&mut run, "/clear", 3)?;
+    check(
+        said == "/clear",
+        &format!("the command goes as typed ({said:?})"),
         &fresh_state(&mut run)?,
     )?;
     run.quit()

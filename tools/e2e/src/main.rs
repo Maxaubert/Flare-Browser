@@ -318,6 +318,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         quick_attach::focus,
         Needs::HiddenDesktop,
     ),
+    ("quick-attach-again", quick_attach::again, Needs::Nothing),
+    ("quick-attach-ends", quick_attach::ends, Needs::Nothing),
     ("quick-prompts", quick_attach::prompts, Needs::Nothing),
     ("quick-card", quick::card, Needs::Nothing),
     ("quick-card-click", quick::card_click, Needs::Nothing),

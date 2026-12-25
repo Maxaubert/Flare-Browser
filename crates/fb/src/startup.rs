@@ -567,7 +567,7 @@ fn start(
     ctl.borrow_mut().sync();
     ctl.borrow().sync_custom_page(true);
     ctl.borrow().sync_prompts_page(true);
-    quick_attach::clean_at_start(profile);
+    drop(quick_attach::empty_pictures(profile));
     fb_win::diag::step("synced");
 
     // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),

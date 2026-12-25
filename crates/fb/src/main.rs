@@ -3424,6 +3424,7 @@ impl Ctl {
         }
         self.each_window(Ctl::close_window_terminal);
         self.close_terminal();
+        quick_attach::empty_at_quit(&self.profile);
         // The settings asked for reach the file before the process goes (never longer than the limit).
         if !settings_writer::flush_within(settings_writer::CLOSE_WITHIN) {
             log::warn!("quit: a settings save was not done in time (left)");
