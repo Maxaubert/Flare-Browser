@@ -33,6 +33,24 @@ fn chip(s: &Value) -> &str {
     attach(s)["chip"].as_str().unwrap_or_default()
 }
 
+/// The bar's shot `name` once `done` holds and the bar is drawn at its full strength. Taken once more then: the shot
+/// that `done` was read after may be of the open's last step.
+fn shot(
+    ctx: &Ctx,
+    run: &mut Run,
+    name: &str,
+    done: impl Fn(&Value) -> bool,
+) -> Result<Value, String> {
+    let whole = |s: &Value| {
+        s["quick"]["shown"] == 1.0
+            && s["quick"]["window"]["motion"] == "still"
+            && attach(s)["strength"] == 1.0
+            && done(s)
+    };
+    quick_shot_until(ctx, run, name, whole)?;
+    quick_shot_until(ctx, run, name, whole)
+}
+
 /// A run on the page `/pick`, with a stand-in for the AI tool as what a send starts.
 fn start(ctx: &Ctx) -> Result<Run, String> {
     let mut run = Run::start(ctx, &format!("{}/pick", ctx.base))?;
@@ -77,7 +95,7 @@ pub fn selection(ctx: &Ctx) -> Result<(), String> {
     let select = "getSelection().selectAllChildren(document.getElementById('words')); 1";
     run.script(false, select)?;
     chord(&mut run, "ctrl+space")?;
-    let s = quick_shot_until(ctx, &mut run, "attach-selection", |s| {
+    let s = shot(ctx, &mut run, "attach-selection", |s| {
         chip(s).starts_with("The delivery takes") && s["quick"]["shown"] == 1.0
     })?;
     check(
@@ -123,7 +141,7 @@ pub fn selection(ctx: &Ctx) -> Result<(), String> {
         "getSelection().selectAllChildren(document.getElementById('buy')); 1",
     )?;
     chord(&mut run, "ctrl+space")?;
-    let s = quick_shot_until(ctx, &mut run, "attach-again", |s| {
+    let s = shot(ctx, &mut run, "attach-again", |s| {
         chip(s) == "Buy now" && s["quick"]["shown"] == 1.0
     })?;
     // This chip is short: the page beside it, over the bar's middle, keeps its own pointer.
@@ -143,7 +161,7 @@ pub fn selection(ctx: &Ctx) -> Result<(), String> {
         &fresh_state(&mut run)?,
     )?;
     chord(&mut run, "ctrl+space")?;
-    quick_shot_until(ctx, &mut run, "attach-again", |s| {
+    shot(ctx, &mut run, "attach-again", |s| {
         chip(s) == "Buy now" && s["quick"]["shown"] == 1.0
     })?;
     click(&mut run, "attach-x", 0)?;
@@ -215,7 +233,7 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
     )?;
 
     // The button; the element under the pointer is outlined.
-    quick_shot_until(ctx, &mut run, "pick-bar-again", |s| {
+    shot(ctx, &mut run, "pick-bar-again", |s| {
         s["quick"]["shown"] == 1.0
     })?;
     click(&mut run, "pick", 0)?;
@@ -251,8 +269,8 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
         attach(&s)["hover_ms"]
     );
     check(w > 50.0, "the outline has the element's size", &s)?;
-    let shot = shots_dir(ctx, &run)?.join("pick-outline.png");
-    let s = run.cmd(json!({"do": "snapshot", "path": shot.to_string_lossy()}))?;
+    let outline = shots_dir(ctx, &run)?.join("pick-outline.png");
+    let s = run.cmd(json!({"do": "snapshot", "path": outline.to_string_lossy()}))?;
     check(s["snapshot"]["error"].is_null(), "a picture of it", &s)?;
 
     // The click takes it, and the bar is back with its text.
@@ -277,7 +295,7 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
     )?;
     let heard = run.script(false, "window.heard")?;
     check(heard == 0, "the page got no pointer and no key", &s)?;
-    quick_shot_until(ctx, &mut run, "pick-chip", |s| {
+    shot(ctx, &mut run, "pick-chip", |s| {
         s["quick"]["shown"] == 1.0 && s["quick"]["attach"]["chip"] == "button \"Buy now\""
     })?;
     let said = send(&mut run, "", 1)?;
@@ -298,7 +316,7 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
     }
     std::thread::sleep(Duration::from_millis(500));
     chord(&mut run, "ctrl+space")?;
-    quick_shot_until(ctx, &mut run, "pick-bar-blur", |s| {
+    shot(ctx, &mut run, "pick-bar-blur", |s| {
         s["quick"]["shown"] == 1.0 && s["overlay"]["phase"] == "still"
     })?;
     chord(&mut run, "alt+p")?;
@@ -346,7 +364,8 @@ pub fn focus(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the field has the keys", WAIT, |s| {
         s["quick"]["shown"] == 1.0 && s["quick"]["focused"] == true
     })?;
-    for _ in 0..2 {
+    run.cmd(json!({"do": "type-here", "text": "kept"}))?;
+    for key in ["escape", "front-key"] {
         chord(&mut run, "alt+p")?;
         let s = run.wait_for("the page stands still", WAIT, |s| {
             attach(s)["ready"] == true
@@ -359,11 +378,17 @@ pub fn focus(ctx: &Ctx) -> Result<(), String> {
             ),
             &s,
         )?;
-        press(&mut run, "escape")?;
+        // Escape, then the bar's own key as Windows hands it to the window in front.
+        if key == "escape" {
+            press(&mut run, key)?;
+        } else {
+            run.cmd(json!({"do": key}))?;
+        }
         run.wait_for("the field has the keys again", WAIT, |s| {
             s["quick"]["shown"] == 1.0
                 && s["quick"]["focused"] == true
                 && attach(s)["picking"] == false
+                && s["quick"]["text"] == "kept"
         })?;
     }
     run.quit()
@@ -415,7 +440,7 @@ pub fn prompts(ctx: &Ctx) -> Result<(), String> {
     open_bar(ctx, &mut run, "prompts-bar")?;
     let menu = |s: &Value| s["quick"]["picker"]["menu"].as_i64().unwrap_or(-1);
     run.cmd(json!({"do": "type-here", "text": "/s"}))?;
-    let s = quick_shot_until(ctx, &mut run, "prompts-menu", |s| menu(s) == 3)?;
+    let s = shot(ctx, &mut run, "prompts-menu", |s| menu(s) == 3)?;
     check(
         s["quick"]["window"]["hit"]["in_menu_row"] == true,
         "the menu's rows take the pointer",

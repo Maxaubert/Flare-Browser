@@ -848,13 +848,18 @@ impl QuickUi {
     /// What the bar opens with, `left` being the text still in its field: that text unless it was sent, else a refused
     /// one, else nothing.
     pub fn open_text(&mut self, left: &str) -> String {
-        if !std::mem::take(&mut self.sent_out) && !left.trim().is_empty() {
+        let sent = std::mem::take(&mut self.sent_out);
+        if !sent && !left.trim().is_empty() {
             return left.to_string();
         }
-        // What was attached goes with its text.
+        // What was attached goes with its text. After a send only a command left something here: it stays.
         let with = std::mem::take(&mut self.draft_attach);
         let draft = self.draft.take();
-        self.attach.list = if draft.is_some() { with } else { Vec::new() };
+        if draft.is_some() {
+            self.attach.list = with;
+        } else if !sent {
+            self.attach.list.clear();
+        }
         draft.unwrap_or_default()
     }
 
@@ -2329,6 +2334,12 @@ mod tests {
         assert_eq!(q.attach.list.len(), 1, "typed text keeps it");
         q.open_text(" ");
         assert!(q.attach.list.is_empty(), "with nothing typed it goes");
+        // A command went without it: it waits for the next words.
+        q.attach.list = vec![a("x")];
+        q.sent_out = true;
+        assert_eq!(q.open_text("/clear"), "");
+        assert_eq!(q.attach.list.len(), 1);
+        q.attach.list.clear();
         q.keep(&with("one", "y"));
         assert_eq!(q.attached_mut().count(), 1);
         assert_eq!(q.open_text(""), "one");

@@ -751,7 +751,8 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
   helper's settings file lets Claude Code read that folder without a question.
 - The message is put together only when it is written into the terminal, so a long text of yours is cut and the block
   never is. A message that is held, refused or joined to another keeps what goes with it.
-- A command (a text that starts with `/` or `!`) goes alone. The chip hides while you type one.
+- A command (a text that starts with `/` or `!`) goes alone. The chip hides while you type one, and
+  is there again for the next words.
 - Saved prompts: Settings, Terminal and AI, Quick message. One per line: a name, a colon and the text; a line that starts
   with a blank goes on the prompt above it. At most 50, a name up to 40 characters and a text up to 2,000. The page names
   the first line it cannot save. Kept in `settings.json` as `quick_message.prompts` (`[{"name", "text"}]`).

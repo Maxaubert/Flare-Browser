@@ -837,6 +837,8 @@ impl Ctl {
         json!({
             "list": at.list.iter().map(Attachment::json).collect::<Vec<_>>(),
             "chip": w.map(|w| w.get_attach_label().to_string()),
+            // How strong the chip and the bar's content are drawn (1: fully).
+            "strength": w.map(|w| w.get_o_content()),
             "can_pick": w.map(|w| w.get_can_pick()),
             "picking": self.shell.picking(),
             "ready": self.shell.picking() && self.shell.phase() == fb_web::url::Phase::Still,
