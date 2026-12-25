@@ -275,6 +275,14 @@ impl Ctl {
         w.set_max_h(window.1);
         w.set_tab(want.kind == Kind::Tab);
         w.set_wide(want.kind == Kind::Site && app.get_site_menu_wide());
+        // A room's row has its colour.
+        let tool = (self.shell.tool_menu()).filter(|_| want.kind == Kind::Tool);
+        let rooms = tool.map_or(&[][..], crate::toolbar::rooms_of);
+        let dots = rooms.iter().map(|(_, l)| self.win.rooms.colour(l.colour));
+        w.set_rooms_w(crate::toolbar::rooms_width(rooms));
+        w.set_dots(slint::ModelRc::new(slint::VecModel::from(
+            dots.collect::<Vec<_>>(),
+        )));
         let [
             pinned,
             sleep,

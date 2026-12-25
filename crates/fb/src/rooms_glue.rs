@@ -48,6 +48,43 @@ pub struct RoomsUi {
     colours: Option<([[u8; 4]; 2], Vec<Color>)>,
 }
 
+impl RoomsUi {
+    /// The room colour `i` as the window draws it.
+    pub(crate) fn colour(&self, i: u8) -> Color {
+        let all = self.colours.as_ref().map_or(&[][..], |(_, c)| c);
+        all.get(usize::from(i)).copied().unwrap_or_default()
+    }
+}
+
+/// What Remove asks about the room `k`: where its tabs would go, and what else goes.
+fn remove_words(tabs: &fb_tabs::model::TabModel, k: usize) -> String {
+    let rooms = tabs.rooms();
+    let Some(front) = tabs.front_room() else {
+        return String::new();
+    };
+    // As `merge_room` does it: the room in front takes in the next one.
+    let to = if k == front {
+        (k + 1) % rooms.len()
+    } else {
+        front
+    };
+    let Some(to) = rooms.get(to).map(|r| r.label.name.as_str()) else {
+        return String::new();
+    };
+    let mut words = match tabs.room_tabs(k).len() {
+        0 => String::new(),
+        1 => format!("Its tab can move to {to}, or close."),
+        n => format!("Its {n} tabs can move to {to}, or close."),
+    };
+    if rooms.len() == 2 {
+        if !words.is_empty() {
+            words.push(' ');
+        }
+        words += &format!("The window then has no rooms, so the name {to} goes too.");
+    }
+    words
+}
+
 impl Ctl {
     /// The room row, its colours and the settings page's rows follow the shell.
     pub(crate) fn show_rooms(&mut self, app: &AppWindow) {
@@ -65,7 +102,6 @@ impl Ctl {
             g.set_colours(ModelRc::new(VecModel::from(made.clone())));
             ui.colours = Some((grounds, made));
         }
-        let fills = ui.colours.as_ref().map_or(&[][..], |(_, c)| c);
         let tabs = self.shell.tabs();
         let items = (tabs.rooms().iter().enumerate())
             .map(|(k, r)| {
@@ -73,8 +109,10 @@ impl Ctl {
                 RoomItem {
                     id: r.id() as i32,
                     name: r.label.name.as_str().into(),
-                    fill: (fills.get(usize::from(r.label.colour)).copied()).unwrap_or_default(),
+                    fill: ui.colour(r.label.colour),
                     colour: r.label.colour.into(),
+                    tabs: n as i32,
+                    ask: remove_words(tabs, k).into(),
                     line: format!("{n} tab{}", if n == 1 { "" } else { "s" }).into(),
                 }
             })
@@ -87,6 +125,7 @@ impl Ctl {
         // Last: the list scrolls to the front row when this changes.
         g.set_front_id(front.map_or(0, |k| tabs.rooms()[k].id() as i32));
         g.set_can_add(tabs.rooms().len() < fb_tabs::rooms::MAX_ROOMS);
+        g.set_most(fb_tabs::rooms::MAX_ROOMS as i32);
         g.set_private(self.shell.private());
     }
 
@@ -96,8 +135,8 @@ impl Ctl {
         let Some(front) = tabs.front_room() else {
             return;
         };
-        let rooms: Vec<(u32, String)> = (tabs.rooms().iter())
-            .map(|r| (r.id(), r.label.name.clone()))
+        let rooms: Vec<_> = (tabs.rooms().iter())
+            .map(|r| (r.id(), r.label.clone()))
             .collect();
         let tool = Tool::Rooms {
             front: rooms[front].0,
@@ -110,6 +149,35 @@ impl Ctl {
             (x, y + h + 4.0)
         };
         self.open_menu_at(tool, at);
+    }
+
+    /// The list's "Room settings": the settings page, scrolled to the rooms.
+    pub(crate) fn open_room_settings(&mut self) {
+        if let Some(app) = self.win.app.upgrade() {
+            app.set_settings_query("".into());
+        }
+        self.settings_section(crate::settings_nav::TABS);
+        if let Some(app) = self.win.app.upgrade() {
+            app.global::<RoomList>().set_find(-1);
+        }
+    }
+
+    /// New room: on the settings page the new one scrolls into view, and its name takes the keys.
+    pub(crate) fn add_room(&mut self) {
+        let page = self.shell.internal_page() == Some(crate::shell::InternalPage::Settings);
+        if !self.shell.new_room() || !page {
+            return;
+        }
+        let made = self.shell.tabs().rooms().last().map(|r| r.id());
+        if let (Some(id), Some(app)) = (made, self.win.app.upgrade()) {
+            app.global::<RoomList>().set_find(id as i32);
+        }
+    }
+
+    /// Remove's "Close tabs".
+    pub(crate) fn close_room(&mut self, k: usize) {
+        let acts = self.shell.close_room(k);
+        self.apply(acts);
     }
 
     /// A room picked in a menu: it comes to the front, or the menu's tab goes there.
@@ -138,7 +206,7 @@ pub fn wire_rooms(app: &AppWindow, win: WinId) {
     let g = app.global::<RoomList>();
     g.on_add(move || {
         with_win(win, |c| {
-            c.shell.new_room();
+            c.add_room();
             c.sync();
         })
     });
@@ -152,6 +220,7 @@ pub fn wire_rooms(app: &AppWindow, win: WinId) {
         on_room(win, id, move |c, k| c.shell.set_room_colour(k, i));
     });
     g.on_removed(move |id| on_room(win, id, |c, k| c.shell.remove_room(k)));
+    g.on_closed(move |id| on_room(win, id, Ctl::close_room));
 }
 
 #[cfg(test)]
@@ -159,6 +228,32 @@ mod tests {
     use super::*;
     use fb_theme::ansi::contrast_ratio;
     use fb_theme::look::Appearance;
+
+    #[test]
+    fn remove_says_where_the_tabs_go_and_what_else_goes() {
+        use fb_tabs::rooms::Label;
+        use fb_tabs::tabs::Place;
+        let mut m = fb_tabs::model::TabModel::new();
+        m.open(&Place::End, true);
+        m.add_room();
+        for (k, name) in ["Work", "Home"].into_iter().enumerate() {
+            let name = name.into();
+            m.set_label(k, Label { name, colour: 0 });
+        }
+        let gone = "The window then has no rooms, so the name";
+        assert_eq!(remove_words(&m, 1), format!("{gone} Work goes too."));
+        assert_eq!(
+            remove_words(&m, 0),
+            format!("Its tab can move to Home, or close. {gone} Home goes too.")
+        );
+        m.add_room();
+        m.open(&Place::End, true);
+        assert_eq!(
+            remove_words(&m, 0),
+            "Its 2 tabs can move to Home, or close."
+        );
+        assert_eq!(remove_words(&m, 1), "");
+    }
 
     #[test]
     fn every_colour_reads_on_every_theme() {

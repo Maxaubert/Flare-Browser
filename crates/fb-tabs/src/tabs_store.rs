@@ -102,17 +102,17 @@ impl SessionStore {
     }
 
     /// The rooms an older build put aside (module docs) join `s`. The file is written with them before the copy is
-    /// moved to `session.json.v3.used`, so a run that ends in between loses nothing; a copy beside a file that has
-    /// rooms is then an old one and is only moved, else rooms the person removed would come back.
+    /// deleted, so a run that ends in between loses nothing; a copy beside a file that has rooms is then an old one and
+    /// is only deleted, else rooms the person removed would come back. It is not kept: it has the addresses of every
+    /// tab, and "Clear browsing data" would not reach it. A damaged one is left alone.
     fn rooms_back(&self, version: u64, s: &mut Session) {
         let copy = self.beside(&format!(".v{ROOMS_VERSION}"));
         let old = match open_text_capped(&copy, SESSION_FILE_MAX) {
             Opened::Text(raw) => parse_session(&raw),
             Opened::Missing | Opened::Unreadable { .. } => return,
         };
-        if version != ROOMS_VERSION
-            && let Ok(old) = old
-        {
+        let Ok(old) = old else { return };
+        if version != ROOMS_VERSION {
             let mut merged = s.clone();
             if bring_rooms_back(&mut merged, old.session) {
                 if let Err(e) = write_atomic(&self.file, &session_json(&merged)) {
@@ -124,9 +124,8 @@ impl SessionStore {
                 *s = merged;
             }
         }
-        let used = self.beside(&format!(".v{ROOMS_VERSION}.used"));
-        if let Err(e) = std::fs::rename(&copy, &used) {
-            log::warn!("{} could not be moved: {e}", copy.display());
+        if let Err(e) = std::fs::remove_file(&copy) {
+            log::warn!("{} could not be deleted: {e}", copy.display());
         }
     }
 
@@ -383,10 +382,7 @@ mod tests {
     #[test]
     fn rooms_put_aside_by_an_older_build_come_back_once() {
         let d = tempfile::tempdir().unwrap();
-        let (v3, used) = (
-            d.path().join("session.json.v3"),
-            d.path().join("session.json.v3.used"),
-        );
+        let v3 = d.path().join("session.json.v3");
         save_to(d.path(), &with_rooms());
         assert_eq!(store(d.path()).load(), with_rooms());
         assert!(!v3.exists(), "our own version is not copied");
@@ -396,7 +392,8 @@ mod tests {
             ..with_rooms()
         };
         assert_eq!(store(d.path()).load(), back);
-        assert!(!v3.exists() && used.exists());
+        let left: Vec<_> = std::fs::read_dir(d.path()).unwrap().collect();
+        assert_eq!(left.len(), 1, "no copy with the addresses stays: {left:?}");
         // They are in the file already: a run that ends now keeps them.
         assert_eq!(store(d.path()).load(), back);
         // The person removes the rooms: they stay away.
@@ -410,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_ended_before_the_copy_was_moved_does_not_bring_the_rooms_twice() {
+    fn a_run_that_ended_before_the_copy_was_deleted_does_not_bring_the_rooms_twice() {
         let d = tempfile::tempdir().unwrap();
         let v3 = d.path().join("session.json.v3");
         save_to(d.path(), &with_rooms());

@@ -294,6 +294,8 @@ pub enum Cmd {
     RoomName(usize, String),
     RoomColour(usize, u8),
     RoomRemove(usize),
+    /// Remove's "Close tabs".
+    RoomClose(usize),
     /// winit's own window is destroyed: no wake-up of the event loop arrives after this.
     LoseLoopWindow,
     /// The detached window's own close (its title bar's X).
@@ -482,7 +484,7 @@ pub fn chord_parts(text: &str) -> Option<(bool, bool, bool, String)> {
     // A lone "+" splits into empties: not a chord.
     let key = key.filter(|k| !k.is_empty())?;
     let known = key.chars().count() == 1
-        || matches!(key.as_str(), "esc" | "space" | "enter")
+        || matches!(key.as_str(), "esc" | "space" | "enter" | "pgdn" | "pgup")
         || key
             .strip_prefix('f')
             .and_then(|n| n.parse::<u8>().ok())
@@ -791,6 +793,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             Cmd::RoomColour(index("index")?, u8::try_from(v["colour"].as_u64()?).ok()?)
         }
         "room-remove" => Cmd::RoomRemove(index("index")?),
+        "room-close" => Cmd::RoomClose(index("index")?),
         "lose-loop-window" => Cmd::LoseLoopWindow,
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {

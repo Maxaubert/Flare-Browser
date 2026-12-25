@@ -2,11 +2,14 @@
 //!
 //! - `rooms`: with no rooms there is no room row, and the session file is version 2. A new room, then the list's pick
 //!   and the two keys go between them; the pages live on, hidden; the tab menu's "Move to room..." moves a tab; the
-//!   last tab of a room closes and the window stays; Remove brings the tabs back together.
+//!   last tab of a room closes and the window stays; Remove closes a room's tabs with it, or brings them together.
 //! - `rooms-split`: both halves of a split hide with their room and come back where they stood.
 //! - `rooms-restore`: a restart brings every room back, with its name, colour and tabs; only the front tab loads.
-//! - `rooms-windows`: a window with rooms closes and its rooms go to the other window.
-//! - `rooms-helper`: an AI tool's tab numbers are refused once the person went to another room.
+//! - `rooms-windows`: a window with rooms closes and its rooms go to the other window, which says so. The only tab of
+//!   the room in front goes to a window of its own.
+//! - `rooms-helper`: an AI tool's tab numbers are refused once the person went to another room, or removed one, also
+//!   when another tool made a new list.
+//! - `rooms-terminal`: the two keys, typed in the terminal's own window.
 //! - `rooms-keys` (hidden desktop only, `--e2e-focus`): the two keys as Windows hands them to a page that fights for
 //!   every key. With no rooms the page has them.
 //! - `rooms-downgrade`: by name only, with `--old-exe <a release without rooms>`: that release opens the room in front
@@ -169,6 +172,19 @@ pub fn rooms(ctx: &Ctx) -> Result<(), String> {
         ids(s).len() == 1 && !front_title(s, "fb-e2e page a")
     })?;
     check(names(&s) == ["*Work", "Home"], "the rooms stay", &s)?;
+    // A third room closes with its tab; Work stays in front.
+    run.cmd(json!({"do": "room-new"}))?;
+    let s = go(&mut run, 2)?;
+    let gone = active(&s).to_string();
+    go(&mut run, 0)?;
+    run.cmd(json!({"do": "room-close", "index": 2}))?;
+    let s = run.wait_for("two rooms", WAIT, |s| rooms_of(s).len() == 2)?;
+    check(
+        names(&s) == ["*Work", "Home"]
+            && ![in_room(&s, 0), in_room(&s, 1)].concat().contains(&gone),
+        "the third is gone with its tab",
+        &s,
+    )?;
     // Settings, from the list's last row.
     run.cmd(json!({"do": "room-menu"}))?;
     run.wait_for("the rooms' list", WAIT, |s| s["tool_menu"].is_array())?;
@@ -291,6 +307,30 @@ pub fn windows(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "menu", "index": 1}))?;
     run.cmd(json!({"do": "menu-pick", "item": 9}))?;
     run.wait_for("a second window", START, |s| count(s) == 2)?;
+    // The only tab of Home goes alone too: Work stays where it is.
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    go(&mut run, 1)?;
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.cmd(json!({"do": "menu-pick", "item": 9}))?;
+    run.wait_for("a third window", START, |s| count(s) == 3)?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    let s = run.wait_for("a new tab in Home", WAIT, |s| {
+        in_room(s, 1).len() == 1 && pages(s, 1) != ["page-c"]
+    })?;
+    check(
+        names(&s) == ["Work", "*Home"] && pages(&s, 0) == ["page-a"],
+        "the rooms stay",
+        &s,
+    )?;
+    run.cmd(json!({"do": "focus-window", "index": 2}))?;
+    run.wait_for("page c alone", WAIT, |s| front_title(s, "fb-e2e page c"))?;
+    run.cmd(json!({"do": "close-window"}))?;
+    run.wait_for("two windows", WAIT, |s| count(s) == 2)?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    let url = format!("{}/page-c", ctx.base);
+    run.cmd(json!({"do": "address", "text": url}))?;
+    run.wait_for("page c again", WAIT, |s| front_title(s, "fb-e2e page c"))?;
+    go(&mut run, 0)?;
     // The first one, with the rooms, closes.
     run.cmd(json!({"do": "focus-window", "index": 0}))?;
     run.wait_for("the window with the rooms", WAIT, |s| {
@@ -319,14 +359,16 @@ pub fn windows(ctx: &Ctx) -> Result<(), String> {
 pub fn helper(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     two_rooms(ctx, &mut run)?;
-    let list = ask(&mut run, "tabs", json!({}))?.to_string();
+    let list = ask(&mut run, "tabs", json!({"from": 1}))?.to_string();
     if !list.contains("/page-b") || list.contains("/page-c") {
         return Err(format!("the list has the room in front only: {list}"));
     }
     go(&mut run, 1)?;
+    // Another tool's new list does not make the first one's numbers good.
+    ask(&mut run, "tabs", json!({"from": 2}))?;
     for (method, params) in [
-        ("close_tab", json!({"numbers": [1]})),
-        ("switch_tab", json!({"number": 1})),
+        ("close_tab", json!({"numbers": [1], "from": 1})),
+        ("switch_tab", json!({"number": 1, "from": 1})),
     ] {
         let a = ask(&mut run, method, params)?.to_string();
         if !a.contains("switched rooms") {
@@ -335,11 +377,49 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
     }
     let s = run.cmd(json!({"do": "noop"}))?;
     check(front_title(&s, "fb-e2e page c"), "nothing closed", &s)?;
-    ask(&mut run, "tabs", json!({}))?;
-    let a = ask(&mut run, "switch_tab", json!({"number": 1}))?.to_string();
-    if !a.contains("page-c") {
-        return Err(format!("after a new list: {a}"));
+    for from in [2, 1] {
+        if from == 1 {
+            ask(&mut run, "tabs", json!({"from": 1}))?;
+        }
+        let a = ask(&mut run, "switch_tab", json!({"number": 1, "from": from}))?.to_string();
+        if !a.contains("page-c") {
+            return Err(format!("{from} after a new list: {a}"));
+        }
     }
+    // A room behind is removed: its tabs are among these now.
+    run.cmd(json!({"do": "room-new"}))?;
+    run.cmd(json!({"do": "room-remove", "index": 0}))?;
+    let s = run.wait_for("Work's tabs here", WAIT, |s| ids(s).len() == 3)?;
+    check(rooms_of(&s).len() == 2, "two rooms are left", &s)?;
+    let a = ask(&mut run, "close_tab", json!({"numbers": [1], "from": 1}))?.to_string();
+    if !a.contains("switched rooms") {
+        return Err(format!("numbers from before a room was removed: {a}"));
+    }
+    run.quit()
+}
+
+pub fn terminal(ctx: &Ctx) -> Result<(), String> {
+    let mut run = crate::term::start(ctx)?;
+    crate::term::open(&mut run)?;
+    run.cmd(json!({"do": "term-dock", "place": "detach"}))?;
+    run.wait_for("the terminal's own window", WAIT, |s| {
+        !s["term"]["window"].is_null()
+    })?;
+    let chord =
+        |run: &mut Run, key: &str| run.cmd(json!({"do": "chord", "key": key, "in": "detached"}));
+    let before = ids(&run.cmd(json!({"do": "noop"}))?);
+    run.cmd(json!({"do": "room-new"}))?;
+    chord(&mut run, "ctrl+shift+pgdn")?;
+    run.wait_for("the second room", WAIT, |s| {
+        s["rooms"][1]["front"] == true && ids(s) != before
+    })?;
+    chord(&mut run, "ctrl+shift+pgup")?;
+    let s = run.wait_for("the first room", WAIT, |s| s["rooms"][0]["front"] == true)?;
+    check(
+        ids(&s) == before && s["term"]["open"] == true && !s["term"]["window"].is_null(),
+        "with its tabs, and the terminal's window stays",
+        &s,
+    )?;
     run.quit()
 }
 

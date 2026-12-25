@@ -47,7 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
-use crate::rooms::{COLOURS, Label, clean_name};
+use crate::rooms::{COLOURS, Label, clean_name, unlike};
 use crate::sidebar::SidebarMode;
 use crate::split::{Axis, MAX_PANES, Node, Part, WHOLE};
 
@@ -543,7 +543,11 @@ pub fn bring_rooms_back(now: &mut Session, old: Session) -> bool {
         });
     }
     let more = old.others.into_iter().flat_map(|w| w.rooms);
-    rooms.extend(more.filter(|r| !r.front));
+    for mut r in more.filter(|r| !r.front) {
+        let taken: Vec<Label> = rooms.iter().map(|r| r.label.clone()).collect();
+        r.label = unlike(r.label, &taken);
+        rooms.push(r);
+    }
     now.rooms = rooms;
     true
 }

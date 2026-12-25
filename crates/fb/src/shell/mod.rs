@@ -1834,7 +1834,13 @@ impl Shell {
     /// A tab the page of `tab` opened behind it: after the last one it opened so, while that one still stands
     /// somewhere after the page in this window, else beside the page.
     fn new_tab_behind(&mut self, url: &str, tab: String) {
-        let at = |id: &str| self.win.tabs.index_of(id);
+        // The place in its room, which may not be the one in front.
+        let tabs = &self.win.tabs;
+        let room = tabs.room_of(&tab);
+        let at = |id: &str| match room {
+            Some(k) => tabs.room_tabs(k).iter().position(|t| t.id == id),
+            None => tabs.index_of(id),
+        };
         let last = self.last_behind.get(&tab);
         let last = last.filter(|l| at(l) > at(&tab)).cloned();
         let place = Place::After(last.unwrap_or_else(|| tab.clone()));
@@ -2307,9 +2313,9 @@ impl Shell {
             }
             MenuItem::ToRoom => {
                 let front = self.win.tabs.front_room();
-                let rooms: Vec<(u32, String)> = (self.win.tabs.rooms().iter().enumerate())
+                let rooms: Vec<_> = (self.win.tabs.rooms().iter().enumerate())
                     .filter(|(k, _)| Some(*k) != front)
-                    .map(|(_, r)| (r.id(), r.label.name.clone()))
+                    .map(|(_, r)| (r.id(), r.label.clone()))
                     .collect();
                 if !rooms.is_empty() {
                     self.open_tool_menu(crate::toolbar::Tool::TabToRoom { tab: id, rooms });

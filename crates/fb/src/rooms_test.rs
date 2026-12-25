@@ -22,6 +22,8 @@ fn set(app: &AppWindow, p: &Palette, names: &[&str], front: i32) {
             fill: fills[i % 6],
             colour: (i % 6) as i32,
             line: "3 tabs".into(),
+            tabs: 3,
+            ask: "Its 3 tabs can move to Work, or close. The window then has no rooms, so the name Work goes too.".into(),
         })
         .collect();
     g.set_rooms(ModelRc::new(VecModel::from(rooms)));
@@ -184,6 +186,142 @@ fn a_typed_name_is_said_at_each_letter() {
     }
     save("rooms-typed", app.window());
     assert_eq!(*said.borrow(), ["Home ", "Home 2"]);
+}
+
+/// Lets the page's short timers run.
+fn wait_a_bit(app: &AppWindow) {
+    for _ in 0..3 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        slint::platform::update_timers_and_animations();
+        let _ = app.window().take_snapshot();
+    }
+}
+
+/// "Room settings" shows the rooms at once, and a new room scrolls into view with the keys in its name.
+#[test]
+fn the_settings_page_scrolls_to_the_rooms_and_to_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    let p = tone(true);
+    let app = h3_settings_window(&t, 1180, 640, crate::settings_nav::TABS);
+    set(&app, &p, &["Work", "Home", "Garden"], 0);
+    let said = std::rc::Rc::<std::cell::RefCell<Vec<(i32, String)>>>::default();
+    let s = std::rc::Rc::clone(&said);
+    let g = app.global::<RoomList>();
+    g.on_renamed(move |id, name| s.borrow_mut().push((id, name.to_string())));
+    wait_a_bit(&app);
+    assert!(app.get_settings_scroll_y().abs() < SLACK);
+    g.set_find(-1);
+    wait_a_bit(&app);
+    save("rooms-found", app.window());
+    let at_rooms = app.get_settings_scroll_y();
+    assert!(at_rooms < -300.0, "{at_rooms}");
+    assert_eq!(g.get_find(), 0, "once");
+    set(&app, &p, &["Work", "Home", "Garden", "Room 1"], 0);
+    g.set_find(4);
+    wait_a_bit(&app);
+    save("rooms-new", app.window());
+    assert!(app.get_settings_scroll_y() < at_rooms - 50.0);
+    assert_eq!(g.get_find(), 0);
+    let w = app.window();
+    w.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let text: SharedString = "x".into();
+    w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    w.dispatch_event(WindowEvent::KeyReleased { text });
+    assert_eq!(*said.borrow(), [(4, "x".to_string())], "over the old name");
+}
+
+/// Remove asks, in a page of any width; its buttons do what they say.
+#[test]
+fn remove_asks_what_happens_to_the_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    for (tone_name, dark) in TONES {
+        let p = tone(dark);
+        // The window, Remove, and the two answers (as in the pictures).
+        for (size, remove, close) in [
+            ((1280u32, 900u32), (1151.0, 671.0), (598.0, 746.0)),
+            ((560, 900), (493.0, 762.0), (377.0, 814.0)),
+        ] {
+            let app = h3_settings_window(&t, size.0, size.1, crate::settings_nav::TABS);
+            set(&app, &p, &["Kitchen renovation", "Work"], 0);
+            let said = std::rc::Rc::<std::cell::RefCell<Vec<(&str, i32)>>>::default();
+            let g = app.global::<RoomList>();
+            let s = std::rc::Rc::clone(&said);
+            g.on_removed(move |id| s.borrow_mut().push(("moved", id)));
+            let s = std::rc::Rc::clone(&said);
+            g.on_closed(move |id| s.borrow_mut().push(("closed", id)));
+            wait_a_bit(&app);
+            let click = |(x, y): (f32, f32)| {
+                let position = slint::LogicalPosition::new(x, y);
+                let button = PointerEventButton::Left;
+                let w = app.window();
+                w.dispatch_event(WindowEvent::PointerMoved { position });
+                w.dispatch_event(WindowEvent::PointerPressed { position, button });
+                w.dispatch_event(WindowEvent::PointerReleased { position, button });
+                wait_a_bit(&app);
+            };
+            let before = app.get_settings_content_h();
+            click(remove);
+            save(&format!("rooms-ask-{tone_name}-{}", size.0), app.window());
+            assert!(said.borrow().is_empty(), "it asks first");
+            assert!(app.get_settings_content_h() > before + 40.0);
+            click(close);
+            assert_eq!(*said.borrow(), [("closed", 1)], "{size:?}");
+        }
+    }
+}
+
+/// The rooms' list: each row's dot, a check mark at the one in front, and the longest name whole.
+#[test]
+fn the_rooms_list_shows_the_colours() {
+    let label = |name: &str, colour| fb_tabs::rooms::Label {
+        name: name.into(),
+        colour,
+    };
+    let list = crate::toolbar::Tool::Rooms {
+        rooms: vec![
+            (1, label("Kitchen renovation, spring offers 2027 a", 0)),
+            (2, label("Kitchen renovation, spring drawings", 5)),
+            (3, label("Home", 2)),
+        ],
+        front: 2,
+    };
+    for (name, dark) in TONES {
+        let p = tone(dark);
+        let app = window(1, 900, 640, false, 0, false);
+        crate::look::join(&app, &app);
+        let menu = crate::PopupMenu::new().expect("menu");
+        crate::look::join(&menu, &app);
+        let model = |v: Vec<SharedString>| ModelRc::new(VecModel::from(v));
+        let words = crate::toolbar::menu(&list).into_iter();
+        menu.set_items(model(words.map(|(_, w)| w.into()).collect()));
+        let marks = crate::toolbar::glyphs(&list).into_iter();
+        menu.set_glyphs(model(marks.map(Into::into).collect()));
+        let fills = colours(&p);
+        let rooms = crate::toolbar::rooms_of(&list);
+        let dots: Vec<slint::Color> = (rooms.iter())
+            .map(|(_, l)| fills[usize::from(l.colour)])
+            .collect();
+        menu.set_dots(ModelRc::new(VecModel::from(dots)));
+        menu.set_rooms_w(crate::toolbar::rooms_width(rooms));
+        let (w, h) = (menu.get_want_w(), menu.get_want_h());
+        assert!(w > 340.0 && (h - 120.0).abs() < SLACK, "{w}x{h}");
+        let size = slint::PhysicalSize::new(w as u32, h as u32);
+        menu.window().set_size(size);
+        menu.show().expect("shown");
+        save(&format!("rooms-list-{name}"), menu.window());
+        let shot = menu.window().take_snapshot().expect("a picture");
+        for (row, (_, l)) in rooms.iter().enumerate() {
+            let at = (4 + row as u32 * 28 + 14) * shot.width() + 4 + 17;
+            let px = shot.as_slice()[at as usize];
+            let c = fills[usize::from(l.colour)];
+            assert_eq!((px.r, px.g, px.b), (c.red(), c.green(), c.blue()));
+        }
+        // A small window has the last word.
+        menu.set_max_w(300.0);
+        assert!((menu.get_want_w() - 292.0).abs() < SLACK);
+    }
 }
 
 #[test]

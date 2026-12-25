@@ -33,6 +33,31 @@ pub fn clean_name(name: &str) -> Option<String> {
     (!cut.is_empty()).then(|| cut.to_string())
 }
 
+/// `label` for a room beside the ones of `taken`: a name one of them has gets the next free number ("Room 1" is then
+/// "Room 3", "Work" is "Work 2"), and a colour no one has while there is one. Else it stays as it is, its colour too.
+pub(crate) fn unlike(label: Label, taken: &[Label]) -> Label {
+    let has = |name: &str| taken.iter().any(|l| l.name == name);
+    if !has(&label.name) {
+        return label;
+    }
+    let cut = label.name.rsplit_once(' ').filter(|(_, n)| {
+        // Not a year: "Trip 2026" is "Trip 2026 2".
+        n.len() < 3 && n.bytes().all(|b| b.is_ascii_digit())
+    });
+    let base = cut.map_or(label.name.as_str(), |(base, _)| base);
+    // Room for the space and the number.
+    let base: String = base.chars().take(NAME_MAX - 5).collect();
+    let name = (2..)
+        .map(|n| format!("{} {n}", base.trim_end()))
+        .find(|n| !has(n))
+        .unwrap_or_default();
+    let free = (0..COLOURS).find(|c| taken.iter().all(|l| l.colour != *c));
+    Label {
+        name,
+        colour: free.unwrap_or(label.colour),
+    }
+}
+
 /// The tabs of a room that is not in front.
 #[derive(Clone, Debug, Default)]
 pub struct Parked {
@@ -50,7 +75,8 @@ pub struct Room {
 }
 
 impl Room {
-    /// Its number: no other room of the window has or had it.
+    /// Its number: no other room of the window has or had it. The room in front gets a new one when another room's
+    /// tabs join it, so a list made before is known to be old.
     pub fn id(&self) -> u32 {
         self.id
     }
@@ -184,22 +210,28 @@ impl TabModel {
         }
     }
 
-    /// The first "Room N" and the first colour no room has.
-    fn free_label(&self) -> Label {
+    fn labels(&self) -> Vec<Label> {
+        self.rooms.iter().map(|r| r.label.clone()).collect()
+    }
+
+    /// The first "Room N" and the first colour that no room has, nor one of `coming`.
+    fn free_label(&self, coming: &[Label]) -> Label {
+        let taken = [&self.labels(), coming].concat();
         let name = (1..)
             .map(|n| format!("Room {n}"))
-            .find(|n| self.rooms.iter().all(|r| r.label.name != *n))
+            .find(|n| taken.iter().all(|l| l.name != *n))
             .unwrap_or_default();
         let colour = (0..COLOURS)
-            .find(|c| self.rooms.iter().all(|r| r.label.colour != *c))
+            .find(|c| taken.iter().all(|l| l.colour != *c))
             .unwrap_or((self.rooms.len() % usize::from(COLOURS)) as u8);
         Label { name, colour }
     }
 
-    /// The tabs now become the first room, when there are none.
-    fn begin_rooms(&mut self) {
+    /// The tabs now become the first room, when there are none. `coming`: the rooms to be added next, which keep
+    /// their names.
+    fn begin_rooms(&mut self, coming: &[Label]) {
         if self.rooms.is_empty() {
-            let label = self.free_label();
+            let label = self.free_label(coming);
             let room = self.new_room(label, None);
             self.rooms.push(room);
         }
@@ -211,8 +243,8 @@ impl TabModel {
         if self.rooms.len() >= MAX_ROOMS {
             return None;
         }
-        self.begin_rooms();
-        let label = self.free_label();
+        self.begin_rooms(&[]);
+        let label = self.free_label(&[]);
         let room = self.new_room(label, Some(Parked::default()));
         self.rooms.push(room);
         Some(self.rooms.len() - 1)
@@ -281,8 +313,9 @@ impl TabModel {
         let front = if gone < front { front - 1 } else { front };
         if k != gone {
             self.rooms[front].label = room.label;
-            self.rooms[front].id = room.id;
         }
+        self.last_room += 1;
+        self.rooms[front].id = self.last_room;
         let p = room.parked.unwrap_or_default();
         let at = pinned_count(&self.state.tabs);
         let more = pinned_count(&p.state.tabs);
@@ -318,21 +351,29 @@ impl TabModel {
             .collect()
     }
 
-    /// Takes in another window's rooms, none in front.
+    /// Takes in another window's rooms, none in front. Two rooms never have one name after it.
     pub fn adopt_rooms(&mut self, rooms: Vec<TakenRoom>) {
         if rooms.is_empty() {
             return;
         }
-        self.begin_rooms();
-        for r in rooms {
-            let room = self.new_room(r.label, Some(r.set));
+        let coming: Vec<Label> = rooms.iter().map(|r| r.label.clone()).collect();
+        self.begin_rooms(&coming);
+        for (k, r) in rooms.into_iter().enumerate() {
+            let taken = [&self.labels(), &coming[k + 1..]].concat();
+            let label = if self.rooms.iter().any(|o| o.label.name == r.label.name) {
+                unlike(r.label, &taken)
+            } else {
+                r.label
+            };
+            let room = self.new_room(label, Some(r.set));
             self.rooms.push(room);
         }
     }
 
     /// Adds an empty room with this name and colour, not in front (a saved one). The answer is its place.
     pub fn push_room(&mut self, label: Label) -> usize {
-        self.begin_rooms();
+        self.begin_rooms(std::slice::from_ref(&label));
+        let label = unlike(label, &self.labels());
         let room = self.new_room(label, Some(Parked::default()));
         self.rooms.push(room);
         self.rooms.len() - 1
@@ -513,6 +554,74 @@ mod tests {
         let mut nums: Vec<u32> = b.rooms().iter().map(Room::id).collect();
         nums.dedup();
         assert_eq!(nums.len(), 3);
+    }
+
+    /// The names and colours of the rooms.
+    fn labels(m: &TabModel) -> Vec<(&str, u8)> {
+        let rooms = m.rooms().iter();
+        rooms
+            .map(|r| (r.label.name.as_str(), r.label.colour))
+            .collect()
+    }
+
+    #[test]
+    fn rooms_that_come_never_share_a_name() {
+        // A window with no rooms: its own tabs get the name that is free.
+        let mut a = two_rooms();
+        let mut b = TabModel::with_ids(a.id_source());
+        b.open(&Place::End, true);
+        b.adopt_rooms(a.take_rooms());
+        assert_eq!(labels(&b), [("Room 3", 2), ("Room 1", 0), ("Room 2", 1)]);
+        // One with the same default rooms: the ones that come give way.
+        let mut a = two_rooms();
+        a.add_room();
+        a.rooms[2].label = Label {
+            name: "Work".into(),
+            colour: 0,
+        };
+        let mut b = TabModel::with_ids(a.id_source());
+        b.open(&Place::End, true);
+        b.add_room();
+        b.adopt_rooms(a.take_rooms());
+        assert_eq!(
+            labels(&b),
+            [
+                ("Room 1", 0),
+                ("Room 2", 1),
+                ("Room 3", 2),
+                ("Room 4", 3),
+                ("Work", 0)
+            ],
+            "a name of its own keeps its colour"
+        );
+        b.push_room(Label {
+            name: "Work".into(),
+            colour: 0,
+        });
+        assert_eq!(labels(&b)[5], ("Work 2", 4));
+        let one = |name: &str| Label {
+            name: name.into(),
+            colour: 0,
+        };
+        let long = "å".repeat(NAME_MAX);
+        let got = unlike(one(&long), &[one(&long)]).name;
+        assert!(got.ends_with(" 2") && got.chars().count() <= NAME_MAX);
+        assert_eq!(
+            unlike(one("Trip 2026"), &[one("Trip 2026")]).name,
+            "Trip 2026 2"
+        );
+    }
+
+    #[test]
+    fn a_merge_gives_the_front_room_a_new_number() {
+        for gone in [0, 1] {
+            let mut m = two_rooms();
+            m.add_room();
+            let before: Vec<u32> = m.rooms().iter().map(Room::id).collect();
+            assert!(m.merge_room(gone));
+            assert!(!before.contains(&m.rooms()[0].id()));
+            assert_eq!(m.rooms()[1].id(), before[2]);
+        }
     }
 
     #[test]

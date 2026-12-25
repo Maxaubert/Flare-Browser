@@ -57,6 +57,40 @@ impl Shell {
         self.sync_rooms_on();
     }
 
+    /// Removes the room `k` and closes its tabs (Ctrl+Shift+T brings one back). For the room in front the next room comes
+    /// to the front, and the settings page, where this is asked, goes with the person.
+    pub fn close_room(&mut self, k: usize) -> Vec<UiAct> {
+        let rooms = self.win.tabs.rooms();
+        let Some(id) = rooms.get(k).map(fb_tabs::rooms::Room::id) else {
+            return Vec::new();
+        };
+        if self.room_busy() {
+            return Vec::new();
+        }
+        let mut acts = Vec::new();
+        if self.win.tabs.front_room() == Some(k) {
+            let to = (k + 1) % rooms.len();
+            let to_id = rooms[to].id();
+            let settings = (self.active())
+                .filter(|a| self.app_page_of(a) == Some(AppPage::Settings))
+                .map(str::to_string);
+            if let Some(page) = settings {
+                self.move_to_room(&page, to_id);
+            }
+            acts = self.switch_room(to);
+        }
+        let hidden = |k: &usize| self.win.tabs.front_room() != Some(*k);
+        let Some(k) = self.win.tabs.room_at(id).filter(hidden) else {
+            return acts;
+        };
+        let tabs = self.win.tabs.room_tabs(k).iter();
+        for tab in tabs.map(|t| t.id.clone()).collect::<Vec<_>>() {
+            self.close_hidden(&tab);
+        }
+        self.remove_room(k);
+        acts
+    }
+
     /// The front list must not change under a held row, a held gap or a tab carried here.
     fn room_busy(&self) -> bool {
         self.holding() || self.win.incoming.is_some()
@@ -126,7 +160,9 @@ impl Shell {
         if self.win.full.as_deref() == Some(id) {
             self.end_full();
         }
-        if self.win.tabs.len() == 1 {
+        // The new tab is in front before the move, so the move does not change the front.
+        let last = self.win.tabs.len() == 1;
+        if last {
             self.new_start_tab(Place::End, true);
         }
         let before = self.active().map(str::to_string);
@@ -138,7 +174,7 @@ impl Shell {
             self.win.switch = None;
         }
         self.sync_panes();
-        if closed.front_changed {
+        if closed.front_changed || last {
             vec![self.focus_front()]
         } else {
             Vec::new()
@@ -264,6 +300,7 @@ impl Shell {
             }
         }
         self.win.tabs.adopt_rooms(rooms);
+        self.say(Said::RoomsCame);
         self.select(back);
     }
 

@@ -373,6 +373,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("rooms-restore", rooms::restore, Needs::Nothing),
     ("rooms-windows", rooms::windows, Needs::Nothing),
     ("rooms-helper", rooms::helper, Needs::Nothing),
+    ("rooms-terminal", rooms::terminal, Needs::Nothing),
     ("rooms-keys", rooms::keys, Needs::HiddenDesktop),
     ("rooms-downgrade", rooms::downgrade, Needs::ByName),
     ("private-window", private::window, Needs::Nothing),

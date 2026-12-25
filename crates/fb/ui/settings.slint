@@ -329,9 +329,28 @@ component StackRow inherits Rectangle {
     }
 }
 
-// A room on the settings page: its name to type in, its colour, and Remove.
+// A room on the settings page: its name to type in, how many tabs it has, its colour, and Remove, which asks first.
 component RoomRow inherits Rectangle {
     in property <RoomItem> room;
+    // It is to be in view (its top in the window, its height).
+    callback look(length, length);
+    // The room Remove was pressed for: a row can become another room's.
+    property <int> asked;
+    property <bool> asking: root.asked == root.room.id && root.room.ask != "";
+    property <bool> look-due;
+    // A moment later: the page has its new height then.
+    Timer {
+        interval: 16ms;
+        running: root.look-due || RoomList.find == root.room.id;
+        triggered => {
+            root.look-due = false;
+            if (RoomList.find == root.room.id) {
+                RoomList.find = 0;
+                name.focus-in();
+            }
+            root.look(root.absolute-position.y, root.height);
+        }
+    }
     Rectangle {
         x: 18px;
         y: 0px;
@@ -348,19 +367,58 @@ component RoomRow inherits Rectangle {
             name := FloatField {
                 horizontal-stretch: 1;
                 min-width: 80px;
-                placeholder: "Name, " + root.room.line;
+                placeholder: "Name";
                 text: root.room.name;
                 edited(t) => { RoomList.renamed(root.room.id, t); }
                 // An empty name is not kept.
                 changed focused => { if (!self.focused) { self.text = root.room.name; } }
+            }
+            Text {
+                text: root.room.line;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.text-soft;
+                vertical-alignment: center;
             }
             VerticalLayout {
                 alignment: center;
                 TextButton {
                     kind: 2;
                     label: "Remove";
-                    clicked => { RoomList.removed(root.room.id); }
+                    clicked => {
+                        if (root.room.ask == "") {
+                            RoomList.removed(root.room.id);
+                        } else {
+                            root.asked = root.asking ? 0 : root.room.id;
+                            root.look-due = root.asking;
+                        }
+                    }
                 }
+            }
+        }
+        if root.asking: Text {
+            text: root.room.ask;
+            font-family: Theme.font-ui;
+            font-size: 12.5px;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.asking: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            TextButton {
+                label: root.room.tabs == 0 ? "Remove room" : "Move tabs";
+                clicked => { RoomList.removed(root.room.id); }
+            }
+            if root.room.tabs > 0: TextButton {
+                danger: true;
+                label: "Close tabs";
+                clicked => { RoomList.closed(root.room.id); }
+            }
+            TextButton {
+                kind: 2;
+                label: "Cancel";
+                clicked => { root.asked = 0; }
             }
         }
         DotGrid {
@@ -1210,11 +1268,21 @@ export component SettingsPage inherits Rectangle {
             if root.shows(2, SettingsKeys.rooms): GroupTitle { text: root.heading("Tabs", "Rooms"); }
             if root.shows(2, SettingsKeys.rooms): Card {
                 tinted: root.query != "";
-                StackRow {
+                rooms-top := StackRow {
+                    Timer {
+                        interval: 16ms;
+                        running: RoomList.find == -1;
+                        triggered => {
+                            RoomList.find = 0;
+                            // With the group's title over it.
+                            let up = rooms-top.absolute-position.y - list.absolute-position.y - 48px;
+                            list.content-y = min(0px, max(list.height - list.content-height, list.content-y - up));
+                        }
+                    }
                     title: "Rooms";
                     line: RoomList.private ? "A private window has no rooms."
                         : RoomList.rooms.length == 0 ? "A room is a set of tabs, for one project. The window shows one room at a time. Your tabs now become the first room."
-                        : "Ctrl+Shift+Page Down and Page Up go to the next and the previous room. A removed room's tabs join another room.";
+                        : "Ctrl+Shift+Page Down and Page Up go to the next and the previous room." + (RoomList.can-add ? "" : " A window has at most " + RoomList.most + " rooms.");
                     HorizontalLayout {
                         alignment: start;
                         if RoomList.can-add && !RoomList.private: TextButton {
@@ -1223,7 +1291,10 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                 }
-                for r in RoomList.rooms: RoomRow { room: r; }
+                for r in RoomList.rooms: RoomRow {
+                    room: r;
+                    look(y, h) => { root.keep-in-view(y, h); }
+                }
             }
 
             // ---- New tab ----

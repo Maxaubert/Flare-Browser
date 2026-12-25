@@ -113,8 +113,9 @@ fn a_tab_moves_and_the_person_stays() {
         other => panic!("{other:?}"),
     }
     // The last tab goes too: the room has a new one.
-    s.move_to_room("t1", room);
-    s.move_to_room("t2", room);
+    assert!(s.move_to_room("t1", room).is_empty(), "t2 stays in front");
+    let acts = s.move_to_room("t2", room);
+    assert_eq!(acts, [UiAct::FocusAddress], "the new tab has the keys");
     drain(&mut s, &seen);
     assert_eq!(s.tabs().len(), 1);
     assert_eq!(s.tabs().room_tabs(1).len(), 3);
@@ -157,6 +158,81 @@ fn a_page_of_another_room_opens_its_tab_there() {
     assert_eq!(order(&s), ["t1", "t3"]);
     assert_eq!(s.tabs().room_tabs(1).len(), 2);
     assert!(visible(&fake, "t3"));
+}
+
+#[test]
+fn tabs_a_hidden_page_opens_stay_in_their_order() {
+    let (mut s, _, _) = moved();
+    let urls = ["1", "2", "3"].map(|n| format!("http://127.0.0.1:1/{n}"));
+    for url in &urls {
+        s.on_event(WebEvent::NewTab {
+            tab: "t2".into(),
+            url: url.clone(),
+            behind: false,
+            ask: None,
+        });
+    }
+    let list = s.tabs().room_tabs(1).iter().skip(1);
+    let got: Vec<&str> = list
+        .map(|t| s.page_of(&t.id).unwrap().url.as_str())
+        .collect();
+    assert_eq!(got, urls);
+}
+
+#[test]
+fn a_closed_room_goes_with_its_tabs() {
+    // One behind: nothing in front changes, and its tabs can come back.
+    let (mut s, fake, seen) = moved();
+    s.on_event(loaded_in("t2", "http://127.0.0.1:1/b"));
+    assert!(s.close_room(1).is_empty());
+    drain(&mut s, &seen);
+    assert!(!s.tabs().has_rooms());
+    assert_eq!(order(&s), ["t1", "t3"]);
+    assert_eq!(s.active(), Some("t3"));
+    assert!(fake.probe("t2").is_none() && s.page_of("t2").is_none());
+    s.reopen_closed();
+    assert_eq!(s.page().url, "http://127.0.0.1:1/b");
+    // The one in front: the next comes, and the settings page goes with the person.
+    let (mut s, fake, seen) = moved();
+    s.new_room();
+    s.open_page(InternalPage::Settings);
+    let page = s.active().unwrap().to_string();
+    assert!(!s.close_room(0).is_empty());
+    drain(&mut s, &seen);
+    assert_eq!(names(&s), ["Room 2", "Room 3"]);
+    assert_eq!(order(&s), ["t2", page.as_str()]);
+    assert_eq!(s.internal_page(), Some(InternalPage::Settings));
+    assert!(fake.probe("t1").is_none() && fake.probe("t3").is_none());
+    assert!(s.close_room(9).is_empty());
+    assert_eq!(names(&s).len(), 2);
+    // The next room is empty, and the page asked from is a web page.
+    let (mut s, fake, seen) = rooms();
+    s.close_room(0);
+    s.reveal();
+    drain(&mut s, &seen);
+    assert_eq!(s.tabs().len(), 1);
+    assert!(!s.tabs().has_rooms());
+    // As after a plain switch to an empty room.
+    let (mut plain, other, seen) = rooms();
+    plain.switch_room(1);
+    plain.reveal();
+    drain(&mut plain, &seen);
+    let state = |s: &Shell, f: &FakeWeb| {
+        let id = s.active().unwrap();
+        (s.is_visible(id), visible(f, id), s.phase())
+    };
+    assert_eq!(state(&s, &fake), state(&plain, &other));
+    assert!(s.is_visible(s.active().unwrap()));
+}
+
+#[test]
+fn a_removed_room_makes_old_tab_numbers_known() {
+    let (mut s, _, _) = moved();
+    s.new_room();
+    let before = s.front_room_key();
+    s.remove_room(1);
+    assert!(s.tabs().has_rooms());
+    assert_ne!(s.front_room_key(), before);
 }
 
 #[test]
@@ -263,6 +339,7 @@ fn a_closing_window_leaves_its_rooms_to_the_other_one() {
     fake.destroy_window(ONE);
     drain(&mut s, &seen);
     assert_eq!(s.selected(), two);
+    assert_eq!(s.take_said(), Some(Said::RoomsCame));
     assert_eq!(s.active(), Some(other.as_str()));
     assert_eq!(names(&s).len(), 3);
     assert_eq!(s.tabs().room_tabs(1).len(), 2);

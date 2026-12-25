@@ -87,7 +87,7 @@ impl Ctl {
                 return;
             }
             Some((_, MenuAct::RoomSettings)) => {
-                self.settings_section(crate::settings_nav::TABS);
+                self.open_room_settings();
                 return;
             }
             Some((tool, MenuAct::Room(id))) => self.room_picked(&tool, id),

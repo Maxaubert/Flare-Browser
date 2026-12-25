@@ -140,6 +140,8 @@ fn chord_in(w: &slint::Window, (ctrl, shift, alt, name): &(bool, bool, bool, Str
         "esc" => Key::Escape.into(),
         "space" => " ".into(),
         "enter" => Key::Return.into(),
+        "pgdn" => Key::PageDown.into(),
+        "pgup" => Key::PageUp.into(),
         n if n.len() > 1 && n.starts_with('f') => {
             let keys = [
                 Key::F1,
@@ -1068,9 +1070,7 @@ impl Ctl {
                     fb_win::loop_window::post_close(hwnd);
                 }
             }
-            Cmd::RoomNew => {
-                self.shell.new_room();
-            }
+            Cmd::RoomNew => self.add_room(),
             Cmd::RoomMenu => {
                 let f = app.get_layout_facts();
                 self.open_rooms_menu(6.0, f.room_y + 2.0, f.side_right - 12.0, 30.0);
@@ -1081,6 +1081,7 @@ impl Ctl {
             }
             Cmd::RoomColour(k, colour) => self.shell.set_room_colour(k, colour),
             Cmd::RoomRemove(k) => self.shell.remove_room(k),
+            Cmd::RoomClose(k) => self.close_room(k),
             Cmd::CloseAllWindows => fb_win::loop_window::post_close_to_all(),
             Cmd::LoseLoopWindow => fb_win::loop_window::destroy(),
             Cmd::TermCloseWindow => {

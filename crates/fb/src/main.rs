@@ -2208,7 +2208,7 @@ impl Ctl {
             app.set_menu_keep_awake(v.rows.get(i).is_some_and(|r| r.keep_awake));
             app.set_menu_can_split(v.rows.get(i).is_some_and(|r| r.can_split));
             app.set_menu_in_split(v.rows.get(i).is_some_and(|r| r.in_split));
-            app.set_menu_can_move(v.rows.len() > 1);
+            app.set_menu_can_move(self.shell.tabs().all_tabs().count() > 1);
             app.set_menu_web_tab(v.rows.get(i).is_some_and(|r| r.web_tab));
             app.set_menu_has_link(v.rows.get(i).is_some_and(|r| r.has_link));
             app.set_menu_muted(v.rows.get(i).is_some_and(|r| r.muted));

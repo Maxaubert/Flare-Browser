@@ -9,8 +9,11 @@ export struct RoomItem {
     // Its dot, made to read on the theme's grounds, and which of the six it is.
     fill: color,
     colour: int,
-    // "3 tabs", said under its name on the settings page.
+    // "3 tabs", beside its name on the settings page, and how many.
     line: string,
+    tabs: int,
+    // What Remove says before it does it ("": nothing to ask).
+    ask: string,
 }
 
 export global RoomList {
@@ -20,13 +23,19 @@ export global RoomList {
     in property <int> front-id: 0;
     in property <int> front-row: 0;
     in property <bool> can-add: true;
+    // How many rooms "New room" makes at most.
+    in property <int> most;
+    // The settings page scrolls once: to the room with this number, whose name takes the keys (-1: to the rooms; 0: no).
+    in-out property <int> find;
     in property <bool> private;
     in property <[color]> colours;
     in property <[string]> colour-names;
     callback add();
     callback renamed(int, string);
     callback coloured(int, int);
+    // Remove: its tabs join another room, or close.
     callback removed(int);
+    callback closed(int);
 }
 
 export component RoomSwitch inherits Rectangle {

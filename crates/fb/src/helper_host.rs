@@ -296,8 +296,9 @@ pub struct Host {
     navs: HashMap<String, NavMark>,
     /// The actions' clock starts here.
     t0: Instant,
-    /// The window and its room in front when `list_tabs` last numbered the tabs.
-    listed: Option<(crate::shell::WinId, u32)>,
+    /// The window and its room in front when `list_tabs` last numbered the tabs for each session (`from`, 0: one that
+    /// did not say).
+    listed: HashMap<u64, (crate::shell::WinId, u32)>,
     /// Actions done (for the e2e).
     acted: u64,
     /// The glow around the page while Claude works (PR 25, `glow.rs`), and its switch (Settings page,
@@ -341,7 +342,7 @@ impl Host {
             refs: RefStore::default(),
             navs: HashMap::new(),
             t0: Instant::now(),
-            listed: None,
+            listed: HashMap::new(),
             acted: 0,
         }
     }
@@ -662,6 +663,19 @@ fn op_of(method: &str, p: &Value) -> Result<Op, String> {
     })
 }
 
+/// The tab numbers of a list made at `listed` are not the tabs of `now` (each a window and its room in front, 0 with no
+/// rooms): the person went to another room, or removed one. With no rooms in it the numbers go to the window used last,
+/// whichever that is. No list at all counts as old in a window with rooms.
+fn old_numbers(
+    listed: Option<(crate::shell::WinId, u32)>,
+    now: (crate::shell::WinId, u32),
+) -> bool {
+    match listed {
+        Some(at) => at != now && (at.1 != 0 || now.1 != 0),
+        None => now.1 != 0,
+    }
+}
+
 impl Ctl {
     /// Runs `f` on the window whose terminal the request came from (a closed or unnamed one: the window selected).
     pub(crate) fn in_sender<T>(&mut self, params: &Value, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -822,11 +836,12 @@ impl Ctl {
                 Err(e) => helper::answer_err(&e),
             },
             "tabs" => {
-                self.helper.listed = Some(self.shell.front_room_key());
+                let from = params["from"].as_u64().unwrap_or(0);
+                self.helper.listed.insert(from, self.shell.front_room_key());
                 helper::answer_ok(json!({ "tabs": self.helper_tabs() }))
             }
             // The numbers it has are another room's tabs.
-            "switch_tab" | "close_tab" if self.room_since_list() => {
+            "switch_tab" | "close_tab" if self.room_since_list(params) => {
                 helper::answer_err("the person switched rooms: call list_tabs again")
             }
             "page_text" | "screenshot" => {
@@ -999,10 +1014,11 @@ impl Ctl {
         let _ = tx.send(answer);
     }
 
-    /// The person went to another room of the same window since `list_tabs`.
-    fn room_since_list(&self) -> bool {
-        let now = self.shell.front_room_key();
-        (self.helper.listed).is_some_and(|(win, room)| win == now.0 && room != now.1)
+    /// Whether the numbers of the session that asks may be another room's tabs.
+    fn room_since_list(&self, params: &Value) -> bool {
+        let from = params["from"].as_u64().unwrap_or(0);
+        let listed = self.helper.listed.get(&from).copied();
+        old_numbers(listed, self.shell.front_room_key())
     }
 
     /// The tabs as `list_tabs` reads them.
@@ -1564,6 +1580,26 @@ fn shot_answer(png: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_of_another_room_are_old() {
+        use crate::shell::WinId;
+        let at = |win, room| (WinId(win), room);
+        for (listed, now, old) in [
+            (Some(at(1, 0)), at(1, 0), false),
+            (Some(at(1, 0)), at(2, 0), false),
+            (Some(at(1, 1)), at(1, 1), false),
+            (Some(at(1, 1)), at(1, 2), true),
+            // The rooms are gone, or it is another window's room.
+            (Some(at(1, 1)), at(1, 0), true),
+            (Some(at(1, 1)), at(2, 0), true),
+            (Some(at(1, 0)), at(2, 1), true),
+            (None, at(1, 0), false),
+            (None, at(1, 1), true),
+        ] {
+            assert_eq!(old_numbers(listed, now), old, "{listed:?} {now:?}");
+        }
+    }
 
     #[test]
     fn actions_are_on_unless_turned_off() {
