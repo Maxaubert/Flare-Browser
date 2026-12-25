@@ -165,7 +165,11 @@ impl Shell {
     /// The errors the address field counts, with the page's address: the page the person looks at.
     pub fn shown_issues(&self) -> Option<(&str, &Issues)> {
         let p = self.shown_page();
-        let up = self.local_tools && self.internal_page().is_none() && p.issues.total > 0;
+        // They go to the AI tool: a private page offers none.
+        let up = self.local_tools
+            && !self.win.private
+            && self.internal_page().is_none()
+            && p.issues.total > 0;
         up.then_some((p.committed.as_str(), &p.issues))
     }
 }

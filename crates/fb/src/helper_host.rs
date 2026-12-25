@@ -286,6 +286,8 @@ pub struct Host {
     /// The ids of scripts, stills and DevTools calls (from [`HELPER_IDS`] up).
     seq: u64,
     served: u64,
+    /// The last answer the e2e's own request got at once.
+    pub e2e_answer: Option<String>,
     /// The actions under way.
     jobs: Vec<Running>,
     /// The refs of each tab's last snapshot the model saw, with its document.
@@ -332,6 +334,7 @@ impl Host {
             waits: HashMap::new(),
             seq: HELPER_IDS,
             served: 0,
+            e2e_answer: None,
             jobs: Vec::new(),
             refs: RefStore::default(),
             navs: HashMap::new(),
@@ -433,6 +436,7 @@ impl Host {
             "waiting": self.waits.len(),
             "jobs": self.jobs.iter().map(|r| r.job.op()).collect::<Vec<_>>(),
             "acted": self.acted,
+            "answer": self.e2e_answer,
         })
     }
 

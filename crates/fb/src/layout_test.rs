@@ -579,6 +579,34 @@ fn the_new_tab_page_draws_each_background_and_its_tiles() {
     save_png("newtab-empty", &app);
 }
 
+/// A private window says so in the top row and on its blank tab, in dark and light, down to the smallest window: the
+/// top row's checks hold with the chip in it.
+#[test]
+fn a_private_window_shows_its_chip_and_page() {
+    use fb_theme::look::Palette;
+    for (tone, pal, dark) in [
+        ("dark", Palette::dark(), true),
+        ("light", Palette::light(), false),
+    ] {
+        crate::look::apply_theme(&pal, dark, false);
+        for look in 0..3 {
+            for (w, h) in [(1200u32, 700u32), (900, 600), (700, 480), (560, 400)] {
+                let app = window(look, w, h, false, 2, true);
+                crate::look::join(&app, &app);
+                app.set_newtab_open(true);
+                settle();
+                let plain = app.window().take_snapshot().expect("a snapshot");
+                app.set_private_window(true);
+                let name = format!("private-{tone}-{look}-{w}x{h}");
+                save_png(&name, &app);
+                let shot = app.window().take_snapshot().expect("a snapshot");
+                assert_ne!(plain.as_bytes(), shot.as_bytes(), "{name}");
+                check_top_row(&app, &name);
+            }
+        }
+    }
+}
+
 /// Where tile `i` of `n` sits in the window (logical pixels): the page area's origin and the page's own layout rule.
 fn tile_origin(app: &crate::AppWindow, i: usize, n: usize) -> (f32, f32) {
     let s = app.window().scale_factor();

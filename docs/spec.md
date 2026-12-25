@@ -372,7 +372,7 @@ Windows (tab drag step 4):
   theme, history, bookmarks, downloads, extensions and ad blocking are the app's and show in every window.
 - A window's close, or closing its last tab, closes that window only; its tabs join the closed tabs. The last
   window's close quits. Closes asked for within 150 ms that cover every window are a quit, so all are kept.
-- A second launch opens its address in the window used last.
+- A second launch opens its address in the normal window used last.
 - `session.json` version 2 keeps every window (`windows`, each with its tabs and place; the top level repeats the
   window used last for an older build). A file of another version is copied to `session.json.v<N>` before the first
   write; if the copy cannot be made, nothing is written. Nothing is saved while the windows of a restore are still
@@ -389,6 +389,10 @@ Between windows (tab drag step 5):
 - The only tab of a maximised window dropped on another screen is maximised there.
 - The downloads toast shows in the window the download started in; the extensions' dialog and added bubble stay in the
   window the install was asked in.
+
+Private windows (2026-12-25, [private-windows.md](private-windows.md)): Ctrl+Shift+N. Their tabs use the engine's
+InPrivate profile, which ends with the last of them; nothing of them reaches the history, the session, the closed tabs or
+another saved record. Extensions are off, AI tools get nothing of them, and no tab moves between the two kinds.
 
 ## 8. Downloads and find
 

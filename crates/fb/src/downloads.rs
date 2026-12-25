@@ -891,7 +891,10 @@ mod tests {
     #[test]
     fn no_folder_refuses_every_download() {
         let mut d = list(None);
-        assert_eq!(d.begin(1, ("http://a/f.bin", "f.bin"), false, 10, |_| false), None);
+        assert_eq!(
+            d.begin(1, ("http://a/f.bin", "f.bin"), false, 10, |_| false),
+            None
+        );
         assert!(d.items().is_empty());
         assert!(d.take_ops().is_empty());
     }
@@ -1100,7 +1103,10 @@ mod tests {
     fn a_download_that_ends_well_leaves_a_check_until_it_is_looked_at() {
         let mut d = list(Some(r"C:\dl"));
         d.begin(1, ("u", "a"), false, 1, |_| false);
-        assert_eq!((d.starts(), d.finishes(), d.mark(false).done), (1, 0, false));
+        assert_eq!(
+            (d.starts(), d.finishes(), d.mark(false).done),
+            (1, 0, false)
+        );
         d.progress(1, 50, Some(100), DownloadState::Running, 2);
         assert!(!d.mark(false).done);
         d.progress(1, 100, Some(100), DownloadState::Done, 3);

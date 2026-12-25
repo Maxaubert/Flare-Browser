@@ -256,6 +256,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   environment), all copied from Flare with the agent, remote and macOS parts cut. App side: `crates/fb/src/term.rs` (tabs,
   keys, painter frames), `term_glue.rs` (Ctrl+`, dock, detached window, splitter), `dock.rs` (the layout maths),
   `ui/term.slint`. Nothing starts before the first Ctrl+`. The dock is saved in `<profile>\settings.json`.
+- Private windows ([docs/private-windows.md](docs/private-windows.md)): a private tab's id starts with `p`
+  (`fb_win::private::is_private`). Anything new that is saved, or that reads a page for a tool, must ask it first. e2e
+  `private-*`; `private-leaves-nothing` searches the whole profile.
 - Quick message (PR 36, [docs/quick-message.md](docs/quick-message.md)): Ctrl+Space bar `ui/quick.slint` +
   `quick_glue.rs`, in its own window over the live page `quick_window.rs` (gates in `quick_send.rs`, sends via `Panel::send_text`; a tab is live only while the helper MCP
   server that sent `session` from it runs, never on bracketed paste alone); the send dot after Enter `quick_dot.rs` (drawn

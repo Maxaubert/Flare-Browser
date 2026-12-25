@@ -1048,6 +1048,7 @@ impl Ctl {
                     self.select(id);
                 }
             }
+            Cmd::HandOff(url) => self.handed_off(Some(url)),
             Cmd::CloseWindow => {
                 if let Some(hwnd) = hwnd_of(&app) {
                     fb_win::loop_window::post_close(hwnd);
@@ -1241,9 +1242,11 @@ impl Ctl {
                     }
                     // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
                     // send dot).
-                    m @ ("tabs" | "page_text" | "hello" | "page" | "turn") => {
-                        let (tx, _answer) = std::sync::mpsc::channel();
+                    m @ ("tabs" | "page_text" | "hello" | "page" | "turn" | "navigate"
+                    | "open_tab") => {
+                        let (tx, answer) = std::sync::mpsc::channel();
                         self.helper_request(m, &params, tx);
+                        self.helper.e2e_answer = answer.try_recv().ok();
                         Ok(())
                     }
                     _ => {
