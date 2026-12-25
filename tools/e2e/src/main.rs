@@ -606,6 +606,13 @@ impl Run {
         if std::env::var("FB_E2E_NO_AHEAD").is_ok_and(|v| v == "1") {
             command.arg("--e2e-no-view-ahead");
         }
+        // Any scenario with the localhost tools on (`local.rs`), as in a normal run.
+        let local = std::ffi::OsStr::new("--e2e-local-tools");
+        if std::env::var("FB_E2E_LOCAL_TOOLS").is_ok_and(|v| v == "1")
+            && !flags.iter().any(|f| f == local)
+        {
+            command.arg(local);
+        }
         // No address: the app opens what its session holds.
         if !url.is_empty() {
             command.arg(url);

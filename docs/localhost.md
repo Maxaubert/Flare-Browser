@@ -34,6 +34,7 @@ https, at any port. Your home network and names such as `app.localhost` are not 
 - `fb-web/src/runtime_use.rs` is the only place that turns a page's Runtime domain on or off: the page bridge (the
   store's button, the new tab page) uses it too.
 - Under `--e2e` all of it is off but for `--e2e-local-tools` (the runner's own pages are on 127.0.0.1).
+  `FB_E2E_LOCAL_TOOLS=1` runs any scenario with them on.
 
 ## Seen with runtime 159 (2026-12-25)
 - A closed port ends a load with status 0, "unknown", not 12. A page that failed with an empty body (a bare 500) gives 0
