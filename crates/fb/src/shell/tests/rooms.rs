@@ -1,6 +1,8 @@
 //! Tests of `shell/rooms.rs`: rooms on the fake backend.
 
 use super::*;
+use fb_tabs::restore::SavedRoom;
+use fb_tabs::rooms::Label;
 use fb_web::fake::FakeWeb;
 
 const ONE: isize = 11;
@@ -324,6 +326,33 @@ fn the_session_has_every_room_and_brings_them_back_asleep() {
     s.switch_room(1);
     drain(&mut s, &seen);
     assert_eq!(s.page().url, "http://127.0.0.1:1/b");
+}
+
+#[test]
+fn a_merged_list_longer_than_a_room_comes_back_whole() {
+    let urls: Vec<String> = (0..600).map(|i| format!("https://{i}.example/")).collect();
+    let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
+    let mut both = saved(&urls[..300], 0);
+    let room = |label: &str, tabs: &[&str], front| SavedRoom {
+        label: Label {
+            name: label.into(),
+            colour: 1,
+        },
+        front,
+        tabs: saved(tabs, 0).tabs,
+        ..SavedRoom::default()
+    };
+    both.rooms = vec![room("A", &[], true), room("B", &urls[300..], false)];
+    let (mut s, _, seen) = shell();
+    s.restore(&both, None, rect(800));
+    drain(&mut s, &seen);
+    s.remove_room(1);
+    assert_eq!(s.tabs().len(), 600);
+    // As the next start reads it.
+    let text = fb_tabs::restore::session_json(&s.session());
+    let again = fb_tabs::restore::parse_session(&text).unwrap().session;
+    assert_eq!(again.tabs.len(), 600);
+    assert_eq!(again.tabs[599].url, urls[599]);
 }
 
 #[test]
