@@ -240,7 +240,7 @@ fn remove_asks_what_happens_to_the_tabs() {
         let p = tone(dark);
         // The window, Remove, and the two answers (as in the pictures).
         for (size, remove, close) in [
-            ((1280u32, 900u32), (1151.0, 671.0), (598.0, 746.0)),
+            ((1280u32, 900u32), (1180.0, 671.0), (598.0, 746.0)),
             ((560, 900), (493.0, 762.0), (377.0, 814.0)),
         ] {
             let app = h3_settings_window(&t, size.0, size.1, crate::settings_nav::TABS);

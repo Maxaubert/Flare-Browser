@@ -307,11 +307,15 @@ pub fn windows(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "menu", "index": 1}))?;
     run.cmd(json!({"do": "menu-pick", "item": 9}))?;
     run.wait_for("a second window", START, |s| count(s) == 2)?;
-    // The only tab of Home goes alone too: Work stays where it is.
+    // The only tab of Home goes alone too, dragged out: Work stays where it is.
     run.cmd(json!({"do": "focus-window", "index": 0}))?;
     go(&mut run, 1)?;
-    run.cmd(json!({"do": "menu", "index": 0}))?;
-    run.cmd(json!({"do": "menu-pick", "item": 9}))?;
+    run.cmd(json!({"do": "drag-start", "index": 0}))?;
+    run.cmd(json!({"do": "drag-to", "x": -200, "y": 200}))?;
+    run.wait_for("the tab is outside", WAIT, |s| {
+        s["drag"]["over"] == "outside"
+    })?;
+    run.cmd(json!({"do": "drag-drop"}))?;
     run.wait_for("a third window", START, |s| count(s) == 3)?;
     run.cmd(json!({"do": "focus-window", "index": 0}))?;
     let s = run.wait_for("a new tab in Home", WAIT, |s| {
@@ -337,7 +341,9 @@ pub fn windows(ctx: &Ctx) -> Result<(), String> {
         rooms_of(s).len() == 2
     })?;
     run.cmd(json!({"do": "close-window"}))?;
-    run.wait_for("one window", WAIT, |s| count(s) == 1)?;
+    run.wait_for("one window that says what came", WAIT, |s| {
+        count(s) == 1 && s["full"]["banner"]["text"] == "The closed window's rooms are here now"
+    })?;
     run.cmd(json!({"do": "focus-window", "index": 0}))?;
     let s = run.wait_for("its rooms are here", WAIT, |s| rooms_of(s).len() == 3)?;
     check(
