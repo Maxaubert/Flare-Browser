@@ -18,6 +18,9 @@ use crate::{Ctx, Run};
 
 const KEEP: &str =
     "localStorage.setItem('fb', 'x'.repeat(5000)); sessionStorage.setItem('fb', '1'); 1";
+/// A file of 200 kB in the site's cache storage; `window.fbPut` says when it is there.
+const STORE: &str = "caches.open('fb').then(c => c.put('/fb-file', new Response('x'.repeat(200000))))\
+    .then(() => { window.fbPut = 1 }); 1";
 const KEPT: &str =
     "String(localStorage.getItem('fb') === null) + String(sessionStorage.getItem('fb') === null)";
 
@@ -99,9 +102,15 @@ fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     let who = format!("{}/whoami", ctx.base);
     go(&mut run, &who, LOGGED_IN)?;
     run.script(false, KEEP)?;
+    run.script(false, STORE)?;
+    run.script_until(false, "the stored file", "window.fbPut || 0", WAIT, |v| {
+        v == 1
+    })?;
     let s = open_card(&mut run)?;
     check(
-        items(&s)[0].starts_with("127.0.0.1:") && items(&s)[1].starts_with("1 cookie"),
+        items(&s)[0].starts_with("127.0.0.1:")
+            && items(&s)[1].starts_with("1 cookie, ")
+            && items(&s)[1].ends_with(" stored"),
         &format!("the card names the site and its cookie ({:?})", items(&s)),
         &s,
     )?;
@@ -195,14 +204,14 @@ pub fn forget(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-fn clear(run: &mut Run, picks: [bool; 4]) -> Result<(), String> {
+fn clear(run: &mut Run, range: usize, picks: [bool; 4]) -> Result<(), String> {
     let s = run.cmd(json!({"do": "noop"}))?;
     for (i, want) in picks.into_iter().enumerate() {
         if s["clear"]["picks"][i] != want {
             run.cmd(json!({"do": "clear", "op": "pick", "index": i}))?;
         }
     }
-    run.cmd(json!({"do": "clear", "op": "range", "index": 3}))?;
+    run.cmd(json!({"do": "clear", "op": "range", "index": range}))?;
     run.cmd(json!({"do": "clear", "op": "ask"}))?;
     run.wait_for("the question", WAIT, |s| {
         s["clear"]["confirm"] == true && s["clear"]["picks"] == json!(picks)
@@ -222,7 +231,8 @@ pub fn clear_asleep(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "menu-pick", "item": 4}))?;
     run.wait_for("no web view at all", WAIT, |s| s["controllers"] == 0)?;
     shot(ctx, &mut run, "clear-data-light", "snapshot")?;
-    clear(&mut run, [false, true, true, false])?;
+    // The last hour, as the page comes: the cookie is some seconds old.
+    clear(&mut run, 0, [false, true, true, false])?;
     let s = run.wait_for("the clear's view gone", WAIT, |s| s["controllers"] == 0)?;
     check(
         s["tabs"].as_array().is_some_and(|t| t.len() == 2),
@@ -249,12 +259,12 @@ pub fn clear_data(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     shot(ctx, &mut run, "clear-data", "snapshot")?;
-    clear(&mut run, [false, false, true, false])?;
+    clear(&mut run, 3, [false, false, true, false])?;
     run.cmd(json!({"do": "shield-close"}))?;
     run.wait_for("the page", WAIT, |s| front_title(s, LOGGED_IN))?;
     go(&mut run, &format!("{who}?2"), LOGGED_IN)?;
     run.key("ctrl+shift+delete")?;
-    clear(&mut run, [true, true, true, true])?;
+    clear(&mut run, 3, [true, true, true, true])?;
     run.cmd(json!({"do": "shield-close"}))?;
     go(&mut run, &format!("{who}?3"), LOGGED_OUT)?;
     run.key("ctrl+h")?;
