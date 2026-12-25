@@ -348,6 +348,8 @@ pub fn close_asks(ctx: &Ctx) -> Result<(), String> {
     let asked = |s: &Value| {
         s["extensions"]["dialog"]["mode"] == "end-downloads"
             && s["extensions"]["dialog"]["count"] == 1
+            // Drawn with its "Close window" button, not with the words of an earlier card.
+            && s["extensions"]["dialog_yes"][2].as_f64() > Some(60.0)
     };
     // Another private window: this one closes without a question.
     open_private(&mut run, 3)?;

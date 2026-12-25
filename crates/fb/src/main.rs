@@ -1349,7 +1349,15 @@ impl Ctl {
         app.set_extensions_open(v.extensions_open);
         app.set_ext_popup_open(v.ext_popup.is_some());
         let x = self.shell.exts();
+        // The dialog's card is not the list's alone: a private window's close asks in it too.
+        let dialog = (x.generation(), v.ext_dialog.clone());
+        let same_dialog = self.win.dialog_shown.as_ref() == Some(&dialog);
         let key = (x.generation(), v.ext_popup.clone());
+        if !same_dialog {
+            self.win.dialog_shown = Some(dialog);
+            self.show_ext_dialog(app, v.ext_dialog.as_ref());
+        }
+        let x = self.shell.exts();
         if self.win.ext_shown.as_ref() == Some(&key) {
             return;
         }
@@ -1403,7 +1411,6 @@ impl Ctl {
             })
             .collect();
         set_rows(&self.win.ext_button_model, items, |a, b| a.title == b.title);
-        self.show_ext_dialog(app, v.ext_dialog.as_ref());
     }
 
     /// Shows the extensions' dialog over the page (PR 14), or hides it.

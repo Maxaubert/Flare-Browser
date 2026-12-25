@@ -332,6 +332,8 @@ impl Ctl {
         if !self.ending && self.select(id) && self.shell.ask_private_close() {
             // It may be behind, or minimised (closed from the taskbar).
             self.front_window(id);
+            // The card's words first: no caller of this syncs the window.
+            self.sync();
             self.apply(vec![UiAct::FocusDialog]);
             return;
         }

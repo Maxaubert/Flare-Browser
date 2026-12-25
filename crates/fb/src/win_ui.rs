@@ -126,6 +126,8 @@ pub(crate) struct WinUi {
     pub(crate) dock: foot_dock_glue::DockUi,
     /// The extensions' page and buttons as last handed to the window (their generation and popup).
     pub(crate) ext_shown: Option<(u64, Option<String>)>,
+    /// The dialog's card as last shown, with the extensions' generation it was of.
+    pub(crate) dialog_shown: Option<(u64, Option<crate::extensions::DialogView>)>,
     /// The sidebar's slide (PR 11): its width, eased frame by frame, on the clock that starts at `slide_t0`.
     pub(crate) slide: side_slide::SideSlide,
     pub(crate) slide_t0: Instant,
@@ -220,6 +222,7 @@ impl WinUi {
             toolbar: toolbar_glue::ToolbarUi::new(profile),
             dock: foot_dock_glue::DockUi::new(profile),
             ext_shown: None,
+            dialog_shown: None,
             tab_motion: tab_motion::TabMotion::default(),
             drag_ui: crate::drag_glue::DragUi::new(),
             tab_ghosts,
