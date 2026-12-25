@@ -155,12 +155,16 @@ impl Shell {
 
     /// New tabs open our own web page, so one is worth having ahead.
     fn spare_wanted(&self) -> bool {
-        self.web_ntp_active() && self.start_page.url().is_none() && self.ext.is_none()
+        !self.win.private
+            && self.web_ntp_active()
+            && self.start_page.url().is_none()
+            && self.ext.is_none()
     }
 
     /// New tabs open the person's own address, and the selected window is the one a blank view is worth having in.
     fn blank_wanted(&self) -> bool {
         self.blank_ahead
+            && !self.win.private
             && self.front == self.win_id
             && self.start_page.url().is_some()
             && self.ext.is_none()

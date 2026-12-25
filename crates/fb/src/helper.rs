@@ -423,6 +423,11 @@ pub fn hook_note(page: &Value) -> String {
         reminder.push('\n');
         reminder.push_str(QUICK_RULE);
     }
+    if page["private"] == true {
+        return format!(
+            "Flare Browser: the person is in a private window. Its page is not shared.{reminder}"
+        );
+    }
     if let Some(label) = page["internal"].as_str() {
         return format!(
             "Flare Browser: the front tab shows the browser's own {} page, not a web page.{reminder}",

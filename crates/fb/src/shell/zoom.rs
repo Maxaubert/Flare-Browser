@@ -42,7 +42,7 @@ impl Shell {
     /// Ctrl++ and Ctrl+-: the site of the page shown goes a step up or down.
     pub(super) fn zoom_step(&mut self, up: bool) {
         if let Some(site) = self.shown_site() {
-            let now = self.zoom.borrow().of_site(&site);
+            let now = self.zoom_here(&site);
             self.zoom_site(&site, site_zoom::step(now, up), None);
         }
     }
@@ -79,8 +79,7 @@ impl Shell {
 
     /// How much the page shown is zoomed (1.0: not).
     pub fn shown_zoom(&self) -> f64 {
-        let url = self.shown_tab().map_or("", |id| self.zoom_url(id));
-        site_zoom::factor(self.zoom.borrow().of(url))
+        site_zoom::factor(self.shown_tab().map_or(100, |id| self.tab_zoom(id)))
     }
 
     /// The site of the page shown ([`NO_SITE`] for one with none); None: the app draws what shows, and no zoom reaches it.
@@ -105,6 +104,20 @@ impl Shell {
     }
 
     fn zoom_site(&mut self, site: &str, percent: u16, from: Option<&str>) {
+        // A private page's zoom is its tab's alone: the sites' are saved.
+        let private = from
+            .map(str::to_string)
+            .or_else(|| self.shown_tab().map(str::to_string))
+            .filter(|id| is_private(id));
+        if let Some(id) = private {
+            let percent = site_zoom::clamped(percent);
+            self.said = Some((self.win_id, Said::Zoom(percent)));
+            (self.private_zoom).insert(id.clone(), (site.to_string(), percent));
+            if from.is_none() {
+                self.web.set_zoom(&id, site_zoom::factor(percent));
+            }
+            return;
+        }
         let was = self.zoom.borrow().of_site(site);
         let changed = self.zoom.borrow_mut().set(site, percent);
         let now = self.zoom.borrow().of_site(site);
@@ -170,16 +183,39 @@ impl Shell {
     pub(super) fn fit_zoom(&mut self, id: &str) {
         if self.zoom_late.remove(id) {
             self.wheeled.remove(id);
-            let percent = self.zoom.borrow().of(self.zoom_url(id));
+            let percent = self.tab_zoom(id);
             self.web.set_zoom(id, site_zoom::factor(percent));
+        }
+    }
+
+    /// The zoom of the tab `id`'s page: its site's, or in a private window what the person gave it there.
+    fn tab_zoom(&self, id: &str) -> u16 {
+        match self.private_zoom.get(id) {
+            Some((site, percent)) if *site == self.site_of_tab(id) => *percent,
+            _ => self.zoom.borrow().of(self.zoom_url(id)),
+        }
+    }
+
+    /// The zoom of the page shown, which is on `site`.
+    fn zoom_here(&self, site: &str) -> u16 {
+        match self.shown_tab().and_then(|id| self.private_zoom.get(id)) {
+            Some((of, percent)) if of == site => *percent,
+            _ => self.zoom.borrow().of_site(site),
+        }
+    }
+
+    /// The engine gave a private page its site's zoom as it came: it gets the tab's own back.
+    pub(super) fn fit_private_zoom(&mut self, id: &str) {
+        if self.private_zoom.contains_key(id) {
+            self.web.set_zoom(id, site_zoom::factor(self.tab_zoom(id)));
         }
     }
 
     /// The percent the address field's chip shows: only when the page shown is not at the default zoom.
     pub(super) fn zoom_chip(&self) -> Option<u16> {
         let site = self.shown_site()?;
+        let percent = self.zoom_here(&site);
         let zoom = self.zoom.borrow();
-        let percent = zoom.of_site(&site);
         (percent != zoom.base_of(&site)).then_some(percent)
     }
 

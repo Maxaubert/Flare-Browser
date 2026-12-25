@@ -868,6 +868,8 @@ pub struct ControllerProbe {
     pub muted: bool,
     /// The page's zoom as the engine has it, in thousandths (1000 is 100 %).
     pub zoom_milli: u32,
+    /// The engine says the view's profile is an InPrivate one.
+    pub in_private: bool,
 }
 
 /// The colour scheme pages are told the person prefers (`prefers-color-scheme`). The app turns "System" into one of

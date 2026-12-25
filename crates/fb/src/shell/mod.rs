@@ -81,6 +81,7 @@ use fb_web::{
     DownloadControl, FindAsk, FindMatches, LoadedExtension, Nav, Slot, WebBackend, WebEvent,
 };
 use fb_win::diag;
+use fb_win::private::is_private;
 
 use crate::downloads::{DOWNLOADS_TOKEN, Downloads, Mark};
 use crate::extensions::{DialogView, EngineOp, ExtDone, ExtJob, Extensions, Settle};
@@ -105,6 +106,7 @@ mod omni;
 mod perms;
 mod pick;
 mod popup;
+mod private;
 mod quick;
 mod records;
 mod shield;
@@ -179,6 +181,9 @@ pub const TONE_IDS: u64 = 1 << 52;
 /// What the quick bar asks the page for its attachments (`quick_attach.rs`) has ids from here up to [`HELPER_IDS`]
 /// ([`Shell::take_pick`]).
 pub const PICK_IDS: u64 = 1 << 54;
+/// What the browsing helper is told of a page in a private window.
+pub const PRIVATE_PAGE: &str =
+    "The front window is private. Its pages are not shared with AI tools.";
 /// The longest text the quick message bar sends (characters; the rest is cut).
 pub const QUICK_TEXT_MAX: usize = 20_000;
 /// What the window is to do now, beyond showing [`Shell::view`]. Each says who takes the keys.
@@ -233,6 +238,8 @@ pub enum UiAct {
     FocusQuick,
     /// Ctrl+Space with the quick message bar open: it closes (the key toggles it), as by Escape.
     CloseQuick,
+    /// Ctrl+Shift+N: a private window opens.
+    NewPrivateWindow,
     /// The window's last tab was closed while other windows are open: it closes ([`Shell::close_window`]).
     CloseWindow,
     /// A link goes to the clipboard (the tab menu, a tile's menu).
@@ -563,6 +570,8 @@ pub struct SiteMenu {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShellView {
+    /// The window is a private one.
+    pub private: bool,
     pub rows: Vec<RowView>,
     /// The tab in front's place in `rows`.
     pub active: Option<usize>,
@@ -773,6 +782,10 @@ pub struct Shell {
     doc_seq: u64,
     /// Sites whose server certificate the engine refused in this run.
     cert_errors: BTreeSet<String>,
+    /// The same of the private windows, and the zoom of their pages: tab to site and percent. Neither outlives the last
+    /// one.
+    private_cert_errors: BTreeSet<String>,
+    private_zoom: BTreeMap<String, (String, u16)>,
     ext: Option<ExtPlan>,
     ext_state: ExtState,
     /// The tab the extension probe runs in (the first tab).
@@ -840,6 +853,8 @@ pub struct Shell {
     last_win: u32,
     /// The window used last (it takes a second start's address, and is saved first).
     front: WinId,
+    /// The normal window used last ([`Shell::normal_window`]).
+    front_normal: WinId,
     /// The window whose address field the suggestions belong to, and whose page asked the extensions' dialog.
     lib_win: WinId,
     dialog_win: WinId,
@@ -975,6 +990,7 @@ impl Shell {
             ids,
             last_win: MAIN_WINDOW.0,
             front: MAIN_WINDOW,
+            front_normal: MAIN_WINDOW,
             lib_win: MAIN_WINDOW,
             dialog_win: MAIN_WINDOW,
             download_wins: BTreeMap::new(),
@@ -996,6 +1012,8 @@ impl Shell {
             placed: BTreeMap::new(),
             doc_seq: 0,
             cert_errors: BTreeSet::new(),
+            private_cert_errors: BTreeSet::new(),
+            private_zoom: BTreeMap::new(),
             ext: None,
             ext_state: ExtState::default(),
             ext_tab: None,
@@ -1386,7 +1404,8 @@ impl Shell {
     /// The address the tab `id`'s first view opens: `url`, or `about:blank` when it is to wait for the start's
     /// extensions (the address is held until they settle).
     fn first_address<'a>(&mut self, id: &str, url: &'a str) -> &'a str {
-        if !std::mem::take(&mut self.hold_next) || !self.exts.must_hold() {
+        // A private tab waits for no extension, and leaves the hold to the next normal one.
+        if is_private(id) || !std::mem::take(&mut self.hold_next) || !self.exts.must_hold() {
             return url;
         }
         self.hold_tab = Some(id.to_string());
@@ -1629,10 +1648,16 @@ impl Shell {
             _ if page.title.is_empty() => fb_win::names::PRODUCT_TITLE.to_string(),
             _ => page.title.clone(),
         };
+        let window_title = if self.win.private {
+            format!("{window_title} - Private")
+        } else {
+            window_title
+        };
         // A page tab has no history of its own (its page is the browser's): no Back, no Forward.
         let can_back = page.can_back;
         let newtab = internal.is_none() && active.is_some_and(|a| self.newtab_covers(a));
         ShellView {
+            private: self.win.private,
             rows,
             active: active.and_then(|a| self.win.tabs.index_of(a)),
             address: match internal {
@@ -1643,7 +1668,7 @@ impl Shell {
             security: match internal {
                 Some(_) => Security::None,
                 None if page.untouched => Security::None,
-                None => Security::of_page(&page.url, &self.cert_errors),
+                None => Security::of_page(&page.url, self.bad_certs()),
             },
             loading: page.loading && internal.is_none(),
             can_back,
@@ -1671,7 +1696,7 @@ impl Shell {
             },
             downloads_open: self.page_up(InternalPage::Downloads),
             bookmarks_open: self.win.bookmarks_open,
-            downloads_mark: self.downloads.mark(),
+            downloads_mark: self.downloads.mark(self.win.private),
             perm_drawer: {
                 let d = self
                     .perm_tab()
@@ -1690,8 +1715,10 @@ impl Shell {
             clear: self.clear.clone(),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
             shield: {
+                // The switch of a site is saved, so a private window offers none.
                 let site = self.site_page();
-                let mut v = self.shield.view(&site.url, site.blocked);
+                let url = if self.win.private { "" } else { &site.url };
+                let mut v = self.shield.view(url, site.blocked);
                 v.open = self.page_up(InternalPage::Shield);
                 v
             },
@@ -1719,7 +1746,7 @@ impl Shell {
 
     /// The person looked at the downloads (the popup is open): the button's check mark goes.
     pub fn downloads_seen(&mut self) {
-        self.downloads.note_seen();
+        self.downloads.note_seen(self.win.private);
     }
 
     /// Changes whenever what [`Shell::records`] gives changes.
@@ -1886,7 +1913,7 @@ impl Shell {
     pub fn close_tab(&mut self, id: &str) -> Vec<UiAct> {
         if self.win.tabs.index_of(id).is_some()
             && self.win.tabs.len() == 1
-            && !self.parked.is_empty()
+            && self.last_tab_closes_window()
         {
             return vec![UiAct::CloseWindow];
         }
@@ -1980,7 +2007,8 @@ impl Shell {
         if self.win.full.as_deref() == Some(id) {
             self.win.full = None;
         }
-        if let (Some(index), Some(page)) = (index, self.pages.remove(id)) {
+        let page = self.pages.remove(id).filter(|_| !is_private(id));
+        if let (Some(index), Some(page)) = (index, page) {
             // A blank tab is not worth bringing back, nor one the engine may not open again (the list
             // holds only what Ctrl+Shift+T can reopen, in this run and the next).
             if let Some(url) = savable(&self.saved_url(id, &page))

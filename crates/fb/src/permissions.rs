@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use fb_store::{PermissionRow, Read, Write};
 use fb_web::PermissionKind;
+use fb_win::private::is_private;
 
 use crate::library::StoreOp;
 
@@ -185,8 +186,17 @@ impl Permissions {
             origin: origin.to_string(),
             kind,
         };
+        // A private page is let in by the person alone: a saved Allow asks again. A Block holds, and one given there holds
+        // for its tab.
+        let private = is_private(tab);
+        let saved = self.saved.get(&(origin.to_string(), kind)).copied();
+        let saved = if private && self.blocks.contains(&held) {
+            Some(false)
+        } else {
+            saved.filter(|allow| !(private && *allow))
+        };
         if self.loaded
-            && let Some(allow) = self.saved.get(&(origin.to_string(), kind)).copied()
+            && let Some(allow) = saved
         {
             self.settle(held, id, allow, false);
             return;
@@ -226,7 +236,8 @@ impl Permissions {
         };
         let allow = choice != Choice::Block;
         self.settle(held, id, allow, true);
-        if choice == Choice::Once {
+        // Nothing said in a private window is saved, nor answers for another tab.
+        if choice == Choice::Once || is_private(&r.tab) {
             return;
         }
         self.saved.insert((r.origin.clone(), r.kind), allow);
@@ -239,11 +250,11 @@ impl Permissions {
         let same: Vec<Request> = self
             .pending
             .iter()
-            .filter(|q| q.origin == r.origin && q.kind == r.kind)
+            .filter(|q| q.origin == r.origin && q.kind == r.kind && !is_private(&q.tab))
             .cloned()
             .collect();
         self.pending
-            .retain(|q| !(q.origin == r.origin && q.kind == r.kind));
+            .retain(|q| !(q.origin == r.origin && q.kind == r.kind) || is_private(&q.tab));
         for q in same {
             let h = Held {
                 tab: q.tab,
@@ -350,7 +361,7 @@ impl Permissions {
     /// that wait are answered. Gives the tabs whose page holds a grant that was taken away: they are to be loaded
     /// again (the engine keeps what it gave until then, and a camera's stream goes on).
     pub fn set(&mut self, origin: &str, kind: PermissionKind, setting: Setting) -> Vec<String> {
-        let of = |h: &Held| h.origin == origin && h.kind == kind;
+        let of = |h: &Held| h.origin == origin && h.kind == kind && !is_private(&h.tab);
         let key = (origin.to_string(), kind);
         let allow = match setting {
             Setting::Allow => Some(true),
@@ -388,7 +399,7 @@ impl Permissions {
         if let Some(allow) = allow {
             let (waiting, rest): (Vec<Request>, Vec<Request>) = std::mem::take(&mut self.pending)
                 .into_iter()
-                .partition(|q| q.origin == origin && q.kind == kind);
+                .partition(|q| q.origin == origin && q.kind == kind && !is_private(&q.tab));
             self.pending = rest;
             for q in waiting {
                 let held = Held {

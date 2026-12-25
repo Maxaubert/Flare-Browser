@@ -208,6 +208,8 @@ pub struct Item {
     pub speed: f64,
     /// The last measure of the speed: when, and the bytes then.
     sample: Option<(i64, u64)>,
+    /// Of a private window: in memory only, and shown in private windows only.
+    pub private: bool,
 }
 
 impl Item {
@@ -254,6 +256,7 @@ impl Item {
             ended: r.ended,
             speed: 0.0,
             sample: None,
+            private: false,
         }
     }
 }
@@ -286,8 +289,8 @@ pub struct Downloads {
     /// Downloads begun, and ended well, in this run (the popup's toast follows the first).
     starts: u64,
     finishes: u64,
-    /// A download ended well and the popup or the list was not looked at since.
-    unseen_done: bool,
+    /// A download ended well and the popup or the list was not looked at since: a normal one, a private one.
+    unseen_done: [bool; 2],
     /// Rows whose file was not there when Open or Show in folder was pressed (this run only: a file put back
     /// shows again after a restart).
     gone: std::collections::HashSet<i64>,
@@ -320,6 +323,25 @@ impl Downloads {
         &self.items
     }
 
+    /// The downloads a window shows: a private window its own kind's, any other the rest.
+    pub fn items_for(&self, private: bool) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(move |i| i.private == private)
+    }
+
+    /// The engine's ids of the private downloads under way.
+    pub fn private_running(&self) -> Vec<u64> {
+        self.items_for(true).filter_map(|i| i.engine).collect()
+    }
+
+    /// The last private window closed: its downloads leave the list (the files stay).
+    pub fn forget_private(&mut self) {
+        if self.items.iter().any(|i| i.private) {
+            self.items.retain(|i| !i.private);
+            self.changed();
+        }
+        self.unseen_done[1] = false;
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -338,9 +360,6 @@ impl Downloads {
             self.open = open;
             self.changed();
         }
-        if open {
-            self.note_seen();
-        }
     }
 
     /// Downloads begun in this run.
@@ -355,9 +374,8 @@ impl Downloads {
     }
 
     /// The person looked (the popup is open, or the list): the button's check mark goes.
-    pub fn note_seen(&mut self) {
-        if self.unseen_done {
-            self.unseen_done = false;
+    pub fn note_seen(&mut self, private: bool) {
+        if std::mem::take(&mut self.unseen_done[usize::from(private)]) {
             self.changed();
         }
     }
@@ -372,6 +390,9 @@ impl Downloads {
     }
 
     fn put(&mut self, at: usize) {
+        if self.items[at].private {
+            return;
+        }
         let row = self.items[at].row();
         self.ops.push(StoreOp::Write(Write::PutDownload(row)));
     }
@@ -406,13 +427,14 @@ impl Downloads {
         self.changed();
     }
 
-    /// The engine started download `engine` from `url`, proposing the name `proposed`: the file it is saved to,
+    /// The engine started download `engine` from `url`, proposing the name `proposed` (`private`: in a private window,
+    /// so no row of it is written): the file it is saved to,
     /// or None when it is refused (no folder, or no free name). `taken` says whether a file exists on disk.
     pub fn begin(
         &mut self,
         engine: u64,
-        url: &str,
-        proposed: &str,
+        (url, proposed): (&str, &str),
+        private: bool,
         now: i64,
         taken: impl Fn(&Path) -> bool,
     ) -> Option<PathBuf> {
@@ -444,6 +466,7 @@ impl Downloads {
                 ended: 0,
                 speed: 0.0,
                 sample: Some((now, 0)),
+                private,
             },
         );
         self.starts += 1;
@@ -510,7 +533,7 @@ impl Downloads {
             self.put(at);
             if self.items[at].status == Status::Done {
                 self.finishes += 1;
-                self.unseen_done = true;
+                self.unseen_done[usize::from(self.items[at].private)] = true;
             }
         }
         if changed {
@@ -547,8 +570,10 @@ impl Downloads {
         }
         let item = self.items.remove(index);
         self.gone.remove(&item.id);
-        self.ops
-            .push(StoreOp::Write(Write::RemoveDownload(item.id)));
+        if !item.private {
+            self.ops
+                .push(StoreOp::Write(Write::RemoveDownload(item.id)));
+        }
         self.changed();
         true
     }
@@ -559,7 +584,9 @@ impl Downloads {
             .retain(|i| i.status.active() || !(from..to).contains(&i.started));
         let left = &self.items;
         self.gone.retain(|id| left.iter().any(|i| i.id == *id));
-        self.unseen_done &= !self.items.is_empty();
+        if self.items.is_empty() {
+            self.unseen_done = [false; 2];
+        }
         if !self.loaded {
             self.cleared = Some((from, to));
         }
@@ -617,9 +644,11 @@ impl Downloads {
         }
     }
 
-    /// The button's mark.
-    pub fn mark(&self) -> Mark {
-        let active: Vec<&Item> = self.items.iter().filter(|i| i.status.active()).collect();
+    /// The button's mark, in a private window or another.
+    pub fn mark(&self, private: bool) -> Mark {
+        let active: Vec<&Item> = (self.items_for(private))
+            .filter(|i| i.status.active())
+            .collect();
         let fraction = if active.is_empty() || active.iter().any(|i| i.total.is_none()) {
             None
         } else {
@@ -630,7 +659,7 @@ impl Downloads {
         Mark {
             active: active.len(),
             fraction,
-            done: self.unseen_done,
+            done: self.unseen_done[usize::from(private)],
         }
     }
 }
@@ -862,7 +891,7 @@ mod tests {
     #[test]
     fn no_folder_refuses_every_download() {
         let mut d = list(None);
-        assert_eq!(d.begin(1, "http://a/f.bin", "f.bin", 10, |_| false), None);
+        assert_eq!(d.begin(1, ("http://a/f.bin", "f.bin"), false, 10, |_| false), None);
         assert!(d.items().is_empty());
         assert!(d.take_ops().is_empty());
     }
@@ -871,10 +900,10 @@ mod tests {
     fn two_downloads_at_once_never_get_one_name() {
         let mut d = list(Some(r"C:\dl"));
         let a = d
-            .begin(1, "http://a/f.bin", "f.bin", 10, |_| false)
+            .begin(1, ("http://a/f.bin", "f.bin"), false, 10, |_| false)
             .unwrap();
         let b = d
-            .begin(2, "http://a/f.bin", "F.BIN", 11, |_| false)
+            .begin(2, ("http://a/f.bin", "F.BIN"), false, 11, |_| false)
             .unwrap();
         assert_eq!(a, Path::new(r"C:\dl\f.bin"));
         assert_eq!(b, Path::new(r"C:\dl\F (1).BIN"));
@@ -882,7 +911,7 @@ mod tests {
         // Once the first is over, its name is the disk's business again.
         d.progress(1, 5, Some(5), DownloadState::Done, 20);
         let c = d
-            .begin(3, "http://a/f.bin", "f.bin", 30, |_| false)
+            .begin(3, ("http://a/f.bin", "f.bin"), false, 30, |_| false)
             .unwrap();
         assert_eq!(c, Path::new(r"C:\dl\f.bin"));
     }
@@ -890,7 +919,7 @@ mod tests {
     #[test]
     fn a_download_runs_pauses_resumes_and_ends_with_a_write_per_change() {
         let mut d = list(Some(r"C:\dl"));
-        d.begin(7, "http://a/big.iso", "big.iso", 1_000, |_| false);
+        d.begin(7, ("http://a/big.iso", "big.iso"), false, 1_000, |_| false);
         let first = writes(&mut d);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].state, "running");
@@ -943,7 +972,7 @@ mod tests {
     #[test]
     fn a_cancelled_or_failed_download_keeps_its_bytes_and_opens_nothing() {
         let mut d = list(Some(r"C:\dl"));
-        d.begin(1, "http://a/x", "x.bin", 10, |_| false);
+        d.begin(1, ("http://a/x", "x.bin"), false, 10, |_| false);
         d.progress(1, 50, Some(100), DownloadState::Running, 20);
         d.progress(1, 0, None, DownloadState::Cancelled, 30);
         let item = &d.items()[0];
@@ -953,7 +982,7 @@ mod tests {
         );
         assert_eq!(d.open_target(id_at(&d, 0)), None);
         assert_eq!(status_text(item), "Cancelled");
-        d.begin(2, "http://a/y", "y.bin", 40, |_| false);
+        d.begin(2, ("http://a/y", "y.bin"), false, 40, |_| false);
         d.progress(2, 0, None, DownloadState::Failed("network"), 50);
         assert_eq!(d.items()[0].status, Status::Failed("network".into()));
         assert_eq!(status_text(&d.items()[0]), "Failed (network)");
@@ -964,7 +993,7 @@ mod tests {
     fn rows_a_run_before_left_running_load_as_interrupted() {
         let mut d = list(Some(r"C:\dl"));
         // One started in this run before the list came stays first.
-        d.begin(1, "http://a/new", "new.bin", 500, |_| false);
+        d.begin(1, ("http://a/new", "new.bin"), false, 500, |_| false);
         writes(&mut d);
         let row = |id: i64, state: &str| DownloadRow {
             id,
@@ -1003,8 +1032,8 @@ mod tests {
     #[test]
     fn the_quit_writes_the_downloads_under_way_as_interrupted() {
         let mut d = list(Some(r"C:\dl"));
-        d.begin(1, "http://a/a", "a", 1, |_| false);
-        d.begin(2, "http://a/b", "b", 2, |_| false);
+        d.begin(1, ("http://a/a", "a"), false, 1, |_| false);
+        d.begin(2, ("http://a/b", "b"), false, 2, |_| false);
         d.progress(2, 1, Some(1), DownloadState::Done, 3);
         writes(&mut d);
         d.ending(9);
@@ -1044,12 +1073,12 @@ mod tests {
     #[test]
     fn the_mark_counts_what_runs_and_how_far() {
         let mut d = list(Some(r"C:\dl"));
-        assert_eq!(d.mark(), Mark::default());
-        d.begin(1, "u", "a", 1, |_| false);
-        d.begin(2, "u", "b", 1, |_| false);
+        assert_eq!(d.mark(false), Mark::default());
+        d.begin(1, ("u", "a"), false, 1, |_| false);
+        d.begin(2, ("u", "b"), false, 1, |_| false);
         d.progress(1, 25, Some(100), DownloadState::Running, 2);
         assert_eq!(
-            d.mark(),
+            d.mark(false),
             Mark {
                 active: 2,
                 fraction: None,
@@ -1058,7 +1087,7 @@ mod tests {
         );
         d.progress(2, 25, Some(100), DownloadState::Paused, 2);
         assert_eq!(
-            d.mark(),
+            d.mark(false),
             Mark {
                 active: 2,
                 fraction: Some(0.25),
@@ -1070,30 +1099,33 @@ mod tests {
     #[test]
     fn a_download_that_ends_well_leaves_a_check_until_it_is_looked_at() {
         let mut d = list(Some(r"C:\dl"));
-        d.begin(1, "u", "a", 1, |_| false);
-        assert_eq!((d.starts(), d.finishes(), d.mark().done), (1, 0, false));
+        d.begin(1, ("u", "a"), false, 1, |_| false);
+        assert_eq!((d.starts(), d.finishes(), d.mark(false).done), (1, 0, false));
         d.progress(1, 50, Some(100), DownloadState::Running, 2);
-        assert!(!d.mark().done);
+        assert!(!d.mark(false).done);
         d.progress(1, 100, Some(100), DownloadState::Done, 3);
-        assert_eq!((d.finishes(), d.mark().done), (1, true));
+        assert_eq!((d.finishes(), d.mark(false).done), (1, true));
         // Looking clears it; the next one sets it again.
-        d.note_seen();
-        assert!(!d.mark().done);
-        d.begin(2, "u", "b", 4, |_| false);
+        d.note_seen(false);
+        assert!(!d.mark(false).done);
+        d.begin(2, ("u", "b"), false, 4, |_| false);
         d.progress(2, 5, Some(10), DownloadState::Cancelled, 5);
-        assert!(!d.mark().done, "a cancel is no news");
+        assert!(!d.mark(false).done, "a cancel is no news");
         d.progress(2, 5, Some(10), DownloadState::Cancelled, 6);
-        d.begin(3, "u", "c", 7, |_| false);
+        d.begin(3, ("u", "c"), false, 7, |_| false);
         d.progress(3, 10, Some(10), DownloadState::Done, 8);
-        assert!(d.mark().done);
-        d.set_open(true);
-        assert!(!d.mark().done, "the list open is a look");
+        assert!(d.mark(false).done);
+        d.begin(4, ("u", "d"), true, 9, |_| false);
+        d.progress(4, 10, Some(10), DownloadState::Done, 10);
+        d.note_seen(false);
+        assert!(!d.mark(false).done, "a look at the list");
+        assert!(d.mark(true).done, "a private window's own is another");
     }
 
     #[test]
     fn the_popup_says_how_much_how_fast_and_how_long_still() {
         let mut d = list(Some(r"C:\dl"));
-        d.begin(1, "u", "a.bin", 1000, |_| false);
+        d.begin(1, ("u", "a.bin"), false, 1000, |_| false);
         d.progress(1, 0, Some(80_000_000), DownloadState::Running, 1000);
         d.progress(
             1,

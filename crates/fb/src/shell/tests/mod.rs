@@ -18,6 +18,7 @@ mod painted;
 mod perms;
 mod pick;
 mod popup;
+mod private;
 mod quick;
 mod records;
 mod shield;

@@ -181,29 +181,88 @@ impl Ctl {
             }
             return;
         }
-        let Some(id) = self.shell.new_window() else {
+        // A private tab's own window is private too.
+        let Some(id) = self.shell.new_window(self.shell.private()) else {
             log::warn!("no more windows");
             return;
         };
+        let place = self.place_like(&app, corner);
+        let tab = tab.to_string();
+        self.open_window(id, Some(place), Box::new(move |c, id| c.take_tab(&tab, id)));
+    }
+
+    /// The selected window's normal size, for a new one at `corner` (None: where Windows puts it).
+    fn place_like(&self, app: &AppWindow, corner: Option<(i32, i32)>) -> WindowPlace {
+        let scale = app.window().scale_factor();
         let size = app.window().size();
-        let normal = self.win.normal.state(false);
-        let (width, height) = normal.map_or(
+        let (width, height) = self.win.normal.state(false).map_or(
             (
                 (size.width as f32 / scale) as i32,
                 (size.height as f32 / scale) as i32,
             ),
             |s| (s.width, s.height),
         );
-        let place = WindowPlace {
+        WindowPlace {
             width,
             height,
             x: corner.map(|c| c.0),
             y: corner.map(|c| c.1),
             maximised: false,
             scale_pct: (scale * 100.0).round() as u32,
+        }
+    }
+
+    /// Ctrl+Shift+N: a private window with one blank tab, in front.
+    pub(crate) fn open_private_window(&mut self) {
+        if self.ending || self.crash_pending() {
+            return;
+        }
+        let Some(app) = self.win.app.upgrade() else {
+            return;
         };
-        let tab = tab.to_string();
-        self.open_window(id, Some(place), Box::new(move |c, id| c.take_tab(&tab, id)));
+        let Some(id) = self.shell.new_window(true) else {
+            log::warn!("no more windows");
+            return;
+        };
+        let place = self.place_like(&app, None);
+        self.open_window(
+            id,
+            Some(place),
+            Box::new(|c, id| {
+                c.front_window(id);
+                let acts = c.shell.open_private_tab();
+                c.apply(acts);
+            }),
+        );
+    }
+
+    /// Only private windows are open, and an address (or a second start) came from another program: a normal window,
+    /// with the tabs of the one closed last, and the address in front.
+    pub(crate) fn open_normal_window(&mut self, url: Option<String>) {
+        let Some(app) = self.win.app.upgrade() else {
+            return;
+        };
+        let Some(id) = self.shell.new_window(false) else {
+            log::warn!("no more windows");
+            return;
+        };
+        let place = self.place_like(&app, None);
+        self.open_window(
+            id,
+            Some(place),
+            Box::new(move |c, id| {
+                c.front_window(id);
+                if let (Some(saved), Some(app)) = (c.shell.take_held(id), c.win.app.upgrade()) {
+                    c.shell.restore_window(&saved, page_rect(&app));
+                }
+                let acts = match url {
+                    Some(url) => c.shell.open_handed(&url),
+                    None if c.shell.tabs().is_empty() => c.shell.new_blank_tab(),
+                    None => Vec::new(),
+                };
+                c.apply(acts);
+            }),
+        );
     }
 
     /// The new window `id` is there: the tab moves in, the window it leaves goes when that was its last.

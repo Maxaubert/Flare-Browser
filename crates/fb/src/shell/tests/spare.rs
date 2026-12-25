@@ -275,7 +275,7 @@ fn a_blank_view_that_is_not_ready_is_not_used() {
 #[test]
 fn only_the_window_in_front_has_a_blank_view() {
     let (mut s, fake, seen) = warm_shell();
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     let blank = made_blank(&mut s, &seen);
     s.set_front(two);
     s.tick(quiet());
@@ -486,7 +486,7 @@ fn a_spare_goes_nowhere_by_itself() {
 fn a_spare_in_a_window_behind_goes_with_its_window() {
     let (mut s, fake, seen) = web_ntp_shell();
     let spare = made(&mut s, &seen);
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     assert!(s.move_tab("t1", two));
     assert_eq!(s.selected(), two);
     assert!(s.close_window(MAIN_WINDOW));
@@ -496,7 +496,7 @@ fn a_spare_in_a_window_behind_goes_with_its_window() {
 #[test]
 fn closing_a_window_closes_its_spare() {
     let (mut s, fake, seen) = web_ntp_shell();
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     assert!(s.move_tab("t1", two));
     s.set_front(two);
     assert!(s.select(two));

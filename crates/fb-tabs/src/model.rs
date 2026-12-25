@@ -22,12 +22,33 @@ pub struct Closed {
 /// The app's one counter of tab ids. A clone counts on the same number, so no two windows give a tab the same id
 /// (the engine keys its views by it).
 #[derive(Clone, Debug, Default)]
-pub struct Ids(Rc<Cell<u64>>);
+pub struct Ids {
+    last: Rc<Cell<u64>>,
+    private: bool,
+}
 
 impl Ids {
-    fn next(&self) -> String {
-        self.0.set(self.0.get() + 1);
-        format!("t{}", self.0.get())
+    /// The same counter for a private window: its tabs' ids say so (`p12`, `fb_win::private`).
+    pub fn private(&self) -> Self {
+        Self {
+            last: Rc::clone(&self.last),
+            private: true,
+        }
+    }
+
+    pub fn is_private(&self) -> bool {
+        self.private
+    }
+
+    /// The next id: no tab of any window has it.
+    pub fn next_id(&self) -> String {
+        self.last.set(self.last.get() + 1);
+        let first = if self.private {
+            fb_win::private::PREFIX
+        } else {
+            't'
+        };
+        format!("{first}{}", self.last.get())
     }
 }
 
@@ -111,13 +132,13 @@ impl TabModel {
 
     /// Opens a tab at `place`; `front` puts it in front. The answer is its id.
     pub fn open(&mut self, place: &Place, front: bool) -> String {
-        let id = self.ids.next();
+        let id = self.ids.next_id();
         self.open_as(id, place, front)
     }
 
     /// An id for a view made ahead of its tab: no tab has it until [`TabModel::open_as`] gives it one.
     pub fn reserve_id(&self) -> String {
-        self.ids.next()
+        self.ids.next_id()
     }
 
     /// [`TabModel::open`] with an id [`TabModel::reserve_id`] gave.

@@ -10,6 +10,8 @@ pub struct WinId(pub u32);
 pub const MAIN_WINDOW: WinId = WinId(1);
 
 pub(super) struct WinState {
+    /// A private window, from its first moment to its last (`private.rs`).
+    pub(super) private: bool,
     /// The window's HWND (0 until the glue says it): new views are made in it, moved ones put there.
     pub(super) hwnd: isize,
     /// Where the window stands, for the saved session.
@@ -119,6 +121,7 @@ impl WinState {
     /// A window with no tabs; its tab ids come from the app's counter.
     pub(super) fn new(ids: &Ids) -> Self {
         Self {
+            private: ids.is_private(),
             hwnd: 0,
             place: None,
             pages_up: Vec::new(),

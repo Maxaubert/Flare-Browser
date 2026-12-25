@@ -20,7 +20,7 @@ import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { FaceLook } from "faces.slint";
 import { PermissionDrawer } from "permission.slint";
-import { NewTabPage, NewTile, NewThumb } from "newtab.slint";
+import { NewTabPage, NewTile, NewThumb, PrivatePage } from "newtab.slint";
 
 // A gap of split view, in device pixels from the page area's corner; `row` stands between panes side by side.
 export struct GapBox {
@@ -399,6 +399,8 @@ export component AppWindow inherits Window {
     // The restore card after a bad end is up (`crash_glue`); it is drawn in a window of its own (`crash_window.rs`).
     in property <bool> crash-open;
     in property <bool> newtab-open;
+    // The window is a private one: a chip in the top row, and a page of its own for a new tab.
+    in property <bool> private-window;
     in property <int> newtab-background;
     in property <bool> newtab-has-picture;
     in property <image> newtab-picture;
@@ -1359,7 +1361,7 @@ export component AppWindow inherits Window {
                             y: root.pane-newtab.w > 0 ? (root.page-y - root.page-t + root.pane-newtab.y) * 1phx : 0px;
                             width: root.pane-newtab.w > 0 ? root.pane-newtab.w * 1phx : parent.width;
                             height: root.pane-newtab.w > 0 ? root.pane-newtab.h * 1phx : parent.height;
-                            visible: root.newtab-open;
+                            visible: root.newtab-open && !root.private-window;
                             look: root.newtab-background;
                             has-picture: root.newtab-has-picture;
                             picture: root.newtab-picture;
@@ -1370,6 +1372,13 @@ export component AppWindow inherits Window {
                             hide(u, k) => { root.newtab-hide-tile(u, k); }
                             reorder(a, b) => { root.newtab-reorder-tile(a, b); }
                             add(a) => { root.newtab-add-tile(a); }
+                        }
+                        PrivatePage {
+                            x: newtab.x;
+                            y: newtab.y;
+                            width: newtab.width;
+                            height: newtab.height;
+                            visible: root.newtab-open && root.private-window;
                         }
                         history := HistoryPage {
                             x: root.pane-history.w > 0 ? (root.page-x - root.page-l + root.pane-history.x) * 1phx : 0px;
@@ -1811,6 +1820,8 @@ export component AppWindow inherits Window {
                     ? parent.side-pinned
                     : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px) - parent.lead) / Px.snap(28px));
                 height: parent.height;
+                private: root.private-window;
+                private-short: root.width < 860px;
                 dl-active: root.dl-active;
                 dl-fraction: root.dl-fraction;
                 dl-done: root.dl-done;

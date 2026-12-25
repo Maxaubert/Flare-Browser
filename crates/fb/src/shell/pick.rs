@@ -23,7 +23,9 @@ impl Shell {
     /// The page the bar may ask: the one the person looks at, when it is a web page with a view that is ready.
     fn attach_tab(&self) -> Option<&str> {
         let id = self.shown_tab()?;
+        // A private page is not handed to the AI tool.
         let web = self.has_view(id)
+            && !is_private(id)
             && self.app_page_of(id).is_none()
             && !self.newtab_covers(id)
             && !self.blank_pane(id)

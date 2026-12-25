@@ -146,6 +146,10 @@ impl Shell {
         ) else {
             return;
         };
+        // Its answers are saved for the site: a private window has none to give.
+        if self.win.private {
+            return;
+        }
         self.close_menu();
         self.close_bookmark_menu();
         self.end_suggest();

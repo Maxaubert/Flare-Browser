@@ -1442,8 +1442,8 @@ impl Ctl {
     fn download_id(&self, i: usize) -> i64 {
         self.shell
             .downloads()
-            .items()
-            .get(i)
+            .items_for(self.shell.private())
+            .nth(i)
             .map_or(-1, |item| item.id)
     }
 }

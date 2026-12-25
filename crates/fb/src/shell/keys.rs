@@ -132,6 +132,7 @@ impl Shell {
                 | Chord::ZoomOut
                 | Chord::ZoomReset
                 | Chord::FloatVideo
+                | Chord::PrivateWindow
         ) {
             self.end_full();
         }
@@ -166,6 +167,7 @@ impl Shell {
                 return self.new_blank_tab();
             }
             Chord::ReopenTab => return self.reopen_closed(),
+            Chord::PrivateWindow => return vec![UiAct::NewPrivateWindow],
             Chord::CloseTab => {
                 return match before {
                     Some(id) => self.close_tab(&id),

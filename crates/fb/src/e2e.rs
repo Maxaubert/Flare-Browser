@@ -1060,6 +1060,7 @@ fn probe_json(probe: Option<&ControllerProbe>) -> Value {
             "memory_low": p.memory_low,
             "muted": p.muted,
             "zoom": p.zoom_milli,
+            "in_private": p.in_private,
         })
     }))
 }
@@ -1333,7 +1334,8 @@ pub fn find_json(shell: &Shell, ui: &UiFacts) -> Value {
 /// The downloads: the folder, the list's rows and the button's mark.
 pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
     let d = shell.downloads();
-    let mark = d.mark();
+    let private = shell.private();
+    let mark = d.mark(private);
     json!({
         "folder": d.folder().map(|p| p.to_string_lossy().into_owned()),
         "loaded": d.loaded(),
@@ -1343,7 +1345,7 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
         "active": mark.active,
         "fraction": mark.fraction,
         "done_mark": mark.done,
-        "items": d.items().iter().map(|i| json!({
+        "items": d.items_for(private).map(|i| json!({
             "id": i.id,
             "file": i.file(),
             "path": i.path.to_string_lossy(),

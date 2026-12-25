@@ -89,6 +89,7 @@ use crate::url::{
 };
 use crate::walls;
 use fb_win::diag;
+use fb_win::private::is_private;
 
 /// The longest still kept (a PNG of a very large page).
 const STILL_MAX: usize = 48 * 1024 * 1024;
@@ -614,16 +615,17 @@ fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
 }
 
 impl WebHost {
-    /// The environment's one profile, reached through any live view, as the extension calls need it.
+    /// Any live view of the person's own profile, never a private window's.
+    fn normal_view(&self) -> Result<ICoreWebView2, String> {
+        (self.state.views.iter())
+            .filter(|(s, _)| !is_private(&s.owner))
+            .find_map(|(_, v)| v.live.as_ref().map(|l| l.webview.clone()))
+            .ok_or_else(|| "no web view yet".to_string())
+    }
+
+    /// The person's profile, reached through any live view of it, as the extension calls need it.
     fn profile7(&self) -> Result<ICoreWebView2Profile7, String> {
-        let Some(webview) = self
-            .state
-            .views
-            .values()
-            .find_map(|v| v.live.as_ref().map(|l| l.webview.clone()))
-        else {
-            return Err("no web view yet".to_string());
-        };
+        let webview = self.normal_view()?;
         webview
             .cast::<ICoreWebView2_13>()
             // SAFETY: `webview` is a live COM object.
@@ -632,16 +634,9 @@ impl WebHost {
             .map_err(|e| format!("the runtime has no extension support: {}", e.message()))
     }
 
-    /// The profile's cookie manager, reached through any live view.
+    /// The person's cookie manager, reached through any live view of that profile.
     fn cookie_manager(&self) -> Result<ICoreWebView2CookieManager, String> {
-        let Some(webview) = self
-            .state
-            .views
-            .values()
-            .find_map(|v| v.live.as_ref().map(|l| l.webview.clone()))
-        else {
-            return Err("no web view yet".to_string());
-        };
+        let webview = self.normal_view()?;
         webview
             .cast::<ICoreWebView2_2>()
             // SAFETY: `webview` is a live COM object.
@@ -1263,8 +1258,12 @@ impl WebHost {
         ));
         let asked = Instant::now();
         view.asked = Some(asked);
-        // SAFETY: `parent` is the app's own live window on this thread; the handler is a live COM object.
-        let r = unsafe { env.CreateCoreWebView2Controller(parent, &handler) };
+        let r = if is_private(&slot.owner) {
+            ask_private_controller(&env, parent, &handler)
+        } else {
+            // SAFETY: `parent` is the app's own live window on this thread; the handler is a live COM object.
+            unsafe { env.CreateCoreWebView2Controller(parent, &handler) }
+        };
         if slot.is_page() {
             diag::part(&slot.owner, "view_ask", asked.elapsed());
         }
@@ -1287,7 +1286,14 @@ impl WebHost {
             let _ = unsafe { controller.Close() };
             return;
         }
-        match self.configure(slot, &controller) {
+        // Before anything loads in it: a private tab never gets a view of the person's profile, nor the other way round.
+        let private = in_private(&controller);
+        let made = if private.unwrap_or(false) != is_private(&slot.owner) {
+            Err("the engine gave no private view".to_string())
+        } else {
+            self.configure(slot, &controller)
+        };
+        match made {
             Ok(webview) => {
                 // The browser process in its own job, which allows no breakaway: what it starts stays with the app
                 // also while a terminal's shell starts (review of PR 19, 1).
@@ -1498,9 +1504,11 @@ impl WebHost {
                 // loading): Max, 2026-12-14.
                 let _ = s.SetIsStatusBarEnabled(false);
                 // The person's browser: it offers to save a password and fills in saved ones and forms.
+                // Not in a private window, where nothing is kept.
+                let keeps = !is_private(&slot.owner);
                 if let Ok(s4) = s.cast::<ICoreWebView2Settings4>() {
-                    let _ = s4.SetIsPasswordAutosaveEnabled(true);
-                    let _ = s4.SetIsGeneralAutofillEnabled(true);
+                    let _ = s4.SetIsPasswordAutosaveEnabled(keeps);
+                    let _ = s4.SetIsGeneralAutofillEnabled(keeps);
                 }
             }
         }
@@ -2211,6 +2219,34 @@ impl WebHost {
 }
 
 /// A load that ended: a failure noted with where it was going and where from, the title read again, `Loaded`.
+/// Asks for a view of the InPrivate profile, which all private windows share. An engine that has none is an error,
+/// never a normal view.
+fn ask_private_controller(
+    env: &ICoreWebView2Environment,
+    parent: HWND,
+    handler: &ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
+) -> windows::core::Result<()> {
+    let env = env.cast::<ICoreWebView2Environment10>()?;
+    // SAFETY: live COM objects of this thread; `parent` is the app's own live window.
+    unsafe {
+        let options = env.CreateCoreWebView2ControllerOptions()?;
+        options.SetIsInPrivateModeEnabled(true)?;
+        env.CreateCoreWebView2ControllerWithOptions(parent, &options, handler)
+    }
+}
+
+/// Whether the engine says the view's profile is an InPrivate one (None: it does not say).
+fn in_private(controller: &ICoreWebView2Controller) -> Option<bool> {
+    // SAFETY: `controller` is a live COM object; `on` is a valid out value.
+    unsafe {
+        let webview = controller.CoreWebView2().ok()?;
+        let profile = webview.cast::<ICoreWebView2_13>().ok()?.Profile().ok()?;
+        let mut on = BOOL(0);
+        profile.IsInPrivateModeEnabled(&mut on).ok()?;
+        Some(on.as_bool())
+    }
+}
+
 fn hear_nav_completed(webview: &ICoreWebView2, sink: ViewSink, started: MainDocument) {
     let mut token = 0i64;
     let h = NavigationCompletedEventHandler::create(Box::new(move |w, args| {
@@ -3798,6 +3834,7 @@ impl WebBackend for WebHost {
             suspended,
             memory_low,
             zoom_milli: (zoom * 1000.0).round().max(0.0) as u32,
+            in_private: in_private(&l.controller).unwrap_or(false),
         })
     }
 }

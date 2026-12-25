@@ -121,6 +121,8 @@ pub struct FakeView {
     pub zoom: f64,
     /// The radius of its rounded corners (`set_view_corners`); 0: square.
     pub corners: f64,
+    /// Made in the InPrivate profile: its tab is a private one.
+    pub in_private: bool,
 }
 
 /// What a test sees of the fake from outside (the window owns the fake itself).
@@ -138,6 +140,8 @@ pub struct FakeState {
     pub refuse_moves: bool,
     /// When set, `open` answers `Failed` instead of making a view.
     pub fail: Option<(String, bool)>,
+    /// An engine with no InPrivate profile: a private tab's view fails.
+    pub fail_private: bool,
     /// When set, a still answers with this PNG (else None: it could not be taken).
     pub still: Option<Vec<u8>>,
     /// When set, a still is never answered (a page that is hung).
@@ -265,6 +269,16 @@ impl WebBackend for FakeWeb {
             });
             return;
         }
+        let in_private = fb_win::private::is_private(&slot.owner);
+        if in_private && s.fail_private {
+            drop(s);
+            events.send(|tab| WebEvent::Failed {
+                tab,
+                why: "no private view".into(),
+                missing_runtime: false,
+            });
+            return;
+        }
         let page_corners = s.page_corners;
         let zoom = match &s.zoom_rule {
             Some(rule) if slot.is_page() => rule(url),
@@ -286,6 +300,7 @@ impl WebBackend for FakeWeb {
                 muted: false,
                 zoom,
                 corners: if slot.is_page() { page_corners } else { 0.0 },
+                in_private,
             },
         );
         drop(s);
@@ -773,6 +788,7 @@ impl WebBackend for FakeWeb {
             suspended: v.suspended,
             memory_low: slot.is_page() && v.background,
             muted: v.muted,
+            in_private: v.in_private,
             zoom_milli: (v.zoom * 1000.0).round() as u32,
             ..ControllerProbe::default()
         })

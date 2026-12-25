@@ -189,6 +189,10 @@ impl Shell {
     /// what is installed), `{"kind":"click"}` when the person pressed the store's own Add or Remove button. The id
     /// is the one of the tab's address as the shell knows it, never one the page names.
     pub(super) fn on_store_bridge(&mut self, tab: &str, context: i64, payload: &str) -> Vec<UiAct> {
+        // Extensions are off in a private window.
+        if is_private(tab) {
+            return Vec::new();
+        }
         let kind = serde_json::from_str::<serde_json::Value>(payload)
             .ok()
             .and_then(|v| v.get("kind")?.as_str().map(str::to_string))
@@ -363,6 +367,9 @@ impl Shell {
 
     /// A row's Options: its options page opens in a new tab in front.
     pub fn ext_options(&mut self, index: usize) -> Vec<UiAct> {
+        if self.win.private {
+            return Vec::new();
+        }
         let Some(url) = self
             .ext_row(index)
             .and_then(|id| self.exts.options_url(&id))

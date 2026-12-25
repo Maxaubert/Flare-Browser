@@ -26,6 +26,9 @@ impl Shell {
     pub fn set_front(&mut self, id: WinId) {
         if self.state_of(id).is_some() {
             self.front = id;
+            if !self.private_window(id) {
+                self.front_normal = id;
+            }
         }
     }
 
@@ -69,12 +72,16 @@ impl Shell {
         w.is_some_and(|w| w.place.replace(place) != Some(place))
     }
 
-    /// A new window with no tabs, not selected. None: there are as many as a session keeps.
-    pub fn new_window(&mut self) -> Option<WinId> {
+    /// A new window with no tabs, not selected; `private` is for good. None: there are as many as a session keeps.
+    pub fn new_window(&mut self, private: bool) -> Option<WinId> {
         if self.parked.len() + 1 >= MAX_WINDOWS {
             return None;
         }
-        let mut w = WinState::new(&self.ids);
+        let mut w = if private {
+            WinState::new(&self.ids.private())
+        } else {
+            WinState::new(&self.ids)
+        };
         w.ui_scale = self.win.ui_scale;
         w.sidebar = self.win.sidebar;
         self.last_win += 1;
@@ -99,6 +106,7 @@ impl Shell {
                     "tabs": urls,
                     "active": w.tabs.active().and_then(|a| w.tabs.index_of(a)),
                     "front": id == self.front,
+                    "private": w.private,
                 })
             })
             .collect()
@@ -117,6 +125,10 @@ impl Shell {
     pub fn drop_empty_window(&mut self, id: WinId) {
         if self.parked.get(&id).is_some_and(|w| w.tabs.is_empty()) {
             self.parked.remove(&id);
+            // The saved window it was made for still waits for one.
+            for (win, _) in &mut self.unopened {
+                win.take_if(|w| *w == id);
+            }
         }
     }
 
@@ -152,6 +164,8 @@ impl Shell {
         if self.parked.is_empty() || !self.select(id) {
             return false;
         }
+        let closed = self.hold_last_normal();
+        self.end_private_downloads();
         self.clear_across();
         self.win.incoming = None;
         // Its new tab page made ahead goes with it: a view whose window went first is dead.
@@ -181,6 +195,9 @@ impl Shell {
         } else {
             self.parked.keys().next().copied()
         };
+        if let Some(closed) = closed {
+            self.closed = closed;
+        }
         let Some((next, state)) = next.and_then(|n| self.parked.remove(&n).map(|s| (n, s))) else {
             return false;
         };
@@ -197,6 +214,7 @@ impl Shell {
         if self.dialog_win == id {
             self.dialog_win = next;
         }
+        self.forget_private();
         true
     }
 
@@ -218,7 +236,8 @@ impl Shell {
         let Some(hwnd) = self.state_of(dest).map(|w| w.hwnd) else {
             return false;
         };
-        if from == dest || !self.select(from) {
+        // A private tab stays among private windows, and any other out of them.
+        if from == dest || self.private_window(dest) != is_private(id) || !self.select(from) {
             return false;
         }
         // A popup does not move with its tab.

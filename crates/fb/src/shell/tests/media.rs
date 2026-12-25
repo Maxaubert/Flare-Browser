@@ -749,7 +749,7 @@ fn a_closed_or_sleeping_tab_takes_its_card_along() {
 fn each_window_shows_its_own_tab() {
     let (mut s, fake) = pages();
     let one = s.win_id;
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     let t = Instant::now();
     plays(&mut s, &fake, "t1", FILM, t);
     plays(&mut s, &fake, "t2", FILM, t);
@@ -780,7 +780,7 @@ fn each_window_shows_its_own_tab() {
 fn the_key_floats_in_the_window_it_was_pressed_in() {
     let (mut s, fake) = pages();
     let one = s.win_id;
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     let t = Instant::now();
     plays(&mut s, &fake, "t1", FILM, t);
     plays(&mut s, &fake, "t2", FILM, t);

@@ -50,7 +50,7 @@ impl Shell {
     /// Opens a new blank tab: at the person's address when one is set (the tab is then untouched), else the blank
     /// page. The answer is its id.
     pub(super) fn new_start_tab(&mut self, place: Place, front: bool) -> String {
-        let custom = self.start_page.url();
+        let custom = self.start_page.url().filter(|_| !self.win.private);
         // What was made ahead becomes the tab: our own page, or a blank view for the person's address (that address is
         // never loaded before its tab opens).
         let ahead = if !front {

@@ -184,7 +184,8 @@ impl Shell {
         if let Some(b) = self.lib.bookmarks() {
             hosts.extend(b.all().iter().map(|m| crate::page_look::host_of(&m.url)));
         }
-        for w in std::iter::once(&self.win).chain(self.parked.values()) {
+        let windows = std::iter::once(&self.win).chain(self.parked.values());
+        for w in windows.filter(|w| !w.private) {
             for id in w.tabs.ids() {
                 if w.tabs.get(&id).is_some_and(|t| t.pinned)
                     && let Some(p) = self.pages.get(&id)
@@ -321,7 +322,7 @@ impl Shell {
                     .is_ok()
         });
         let path = if ready {
-            self.downloads.begin(id, url, file, now, Path::exists)
+            (self.downloads).begin(id, (url, file), self.win.private, now, Path::exists)
         } else {
             None
         };

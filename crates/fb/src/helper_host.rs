@@ -572,6 +572,11 @@ fn serve(line: &str, token: &str) -> String {
 }
 
 /// The action switch is off: what a refused action says.
+/// What is still answered while a private window is concerned: the terminal's own requests, which tell nothing of a page
+/// (`page` answers with no page then).
+const PRIVATE_ALLOWED: [&str; 7] = [
+    "hello", "turn", "page", "card", "question", "notice", "session",
+];
 const ACTIONS_OFF: &str = "actions are off: the person turned off \"Let AI act in tabs\" on Flare Browser's Settings page (Ctrl+,). Reading still works; ask the person to do this step";
 
 /// A job's error as the answer line.
@@ -669,6 +674,15 @@ impl Ctl {
         let now = Instant::now();
         host.prune(now);
         let actions = host.actions;
+        // A private window in front, or the asking terminal's own window is private: the terminal's own requests go on,
+        // and nothing about a page or a tab does.
+        let private = self.shell.private()
+            || helper::sender_window(params)
+                .is_some_and(|n| self.shell.private_window(crate::shell::WinId(n)));
+        if private && !PRIVATE_ALLOWED.contains(&method) {
+            let _ = tx.send(helper::answer_err(crate::shell::PRIVATE_PAGE));
+            return;
+        }
         let front = self.shell.active().map(str::to_string);
         let internal = self.shell.internal_page().map(|p| p.label());
         let acts = matches!(
@@ -756,6 +770,14 @@ impl Ctl {
                             c.quick_turn_start(tab, prompt, task)
                         })
                     });
+                if private {
+                    let _ = tx.send(helper::answer_ok(json!({
+                        "private": true,
+                        "actions": actions,
+                        "quick": quick,
+                    })));
+                    return;
+                }
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
