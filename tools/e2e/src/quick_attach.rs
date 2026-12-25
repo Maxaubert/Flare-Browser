@@ -477,6 +477,22 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
         attach(s)["label"] == "part of the page \"Blue mug\""
     })?;
 
+    // The pointer leaves the page before a slow answer comes: that outlines nothing.
+    run.script(
+        false,
+        // (A hidden page's timers run late; its messages do not.)
+        "(() => { const c = new MessageChannel(); c.port1.onmessage = () => { \
+         const t = Date.now(); while (Date.now() - t < 1500); }; c.port2.postMessage(0); return 1; })()",
+    )?;
+    std::thread::sleep(Duration::from_millis(50));
+    let asks = |s: &Value| attach(s)["asks"].as_u64().unwrap_or(0);
+    let s = run.cmd(json!({"do": "pick-at", "x": 300, "y": 300}))?;
+    let before = asks(&s);
+    let s = run.cmd(json!({"do": "hover-at", "x": 60, "y": 400}))?;
+    check(attach(&s)["box"][2] == 0, "no outline", &s)?;
+    let s = run.wait_for("the late answer", WAIT, |s| asks(s) > before)?;
+    check(attach(&s)["box"][2] == 0, "no outline after it", &s)?;
+
     // The wheel scrolls the page, which then stands still again with what is under the pointer outlined.
     run.cmd(json!({"do": "pick-at", "x": 500, "y": 400, "wheel": -240}))?;
     let s = run.wait_for("the page scrolled and still again", WAIT, |s| {
@@ -574,6 +590,48 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
     press(&mut run, "escape")?;
     chord(&mut run, "ctrl+space")?;
     run.wait_for("the text is kept", WAIT, |s| s["quick"]["text"] == "kept")?;
+
+    // The same for the terminal, and for another window.
+    press(&mut run, "escape")?;
+    run.wait_for("the bar gone", WAIT, quick_closed)?;
+    run.key("ctrl+`")?;
+    run.wait_for("the terminal docked", WAIT, |s| {
+        s["term"]["focused"] == true
+    })?;
+    run.cmd(json!({"do": "click-page"}))?;
+    run.wait_for("the page has the keys", WAIT, |s| {
+        s["term"]["focused"] == false
+    })?;
+    chord(&mut run, "ctrl+space")?;
+    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    begin(&mut run)?;
+    run.cmd(json!({"do": "term-focus"}))?;
+    let over = |s: &Value| attach(s)["picking"] == false && quick_closed(s);
+    run.wait_for("the pick is over, the bar closed", WAIT, over)?;
+    run.key("ctrl+`")?;
+    run.cmd(json!({"do": "new-tab"}))?;
+    run.cmd(json!({"do": "address", "text": format!("{}/page-a", ctx.base)}))?;
+    run.wait_for("a second tab", WAIT, |s| front_title(s, "fb-e2e page a"))?;
+    run.cmd(json!({"do": "drag-start", "index": 1}))?;
+    run.cmd(json!({"do": "drag-to", "x": -200, "y": 200}))?;
+    run.wait_for("the carry is outside", WAIT, |s| {
+        s["drag"]["over"] == "outside"
+    })?;
+    run.cmd(json!({"do": "drag-drop"}))?;
+    run.wait_for("two windows", WAIT, |s| {
+        s["windows"].as_array().map_or(0, Vec::len) == 2
+    })?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    run.wait_for("the first window", WAIT, |s| front_title(s, TITLE))?;
+    chord(&mut run, "ctrl+space")?;
+    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    begin(&mut run)?;
+    run.cmd(json!({"do": "focus-window", "index": 1}))?;
+    std::thread::sleep(Duration::from_millis(300));
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    run.wait_for("the pick is over in the first window", WAIT, over)?;
+    chord(&mut run, "ctrl+space")?;
+    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
 
     // A page of the browser's own: the bar says that there is nothing to pick.
     press(&mut run, "escape")?;

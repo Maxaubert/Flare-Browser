@@ -770,7 +770,8 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
   field, where you can go on typing; the next Enter sends it. Words after the name (`/summary about the prices`) go after
   the prompt's text. Escape closes the list. With no prompt of that name (`/clear`), Enter sends the text to the agent as
   before. A usual command of the AI tools (`COMMANDS` in `quick_prompts.rs`) is sent too when only a longer name begins
-  so ("clear up"); a prompt of just that name comes first.
+  so ("clear up"). A prompt of just that name comes first, also with words after it (a prompt `model` takes `/model opus`;
+  Escape, then Enter, sends it as typed). A skill's own command that is not in that list is taken by a longer name.
 - In the code: `quick_attach.rs`, `shell/pick.rs`, `quick_prompts.rs`, `PickLayer` in `ui/app.slint`. e2e
   `quick-attach-selection`, `quick-attach-pick`, `quick-attach-again`, `quick-attach-ends`, `quick-prompts`, and `quick-attach-focus` on the hidden desktop.
 - Not built: more than one pick in a message, an element inside a frame (the frame is taken whole), a prompt with blanks to

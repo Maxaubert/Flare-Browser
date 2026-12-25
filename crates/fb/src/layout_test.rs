@@ -3507,7 +3507,11 @@ fn the_caret_stays_in_view_in_the_prompts_box() {
     // Not past the page's end.
     assert!(app.get_settings_content_h() + down > 200.0);
     app.set_prompts_note("Line 3 is not saved: there is no text after the colon.".into());
+    // What is wrong is said under the long box too, in sight with the next letter.
+    press("w".into());
     shot("prompts-caret-after");
+    let down = app.get_settings_scroll_y();
+    assert!(down < last - 100.0);
     last = down;
     for _ in 0..40 {
         press(Key::UpArrow.into());
