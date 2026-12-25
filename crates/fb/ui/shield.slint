@@ -24,6 +24,8 @@ export global ClearData {
     in property <string> note;
     // "range" and "pick" with a place, "ask", "yes" and "cancel".
     callback act(string, int);
+    // The settings search's way here.
+    callback open();
 }
 
 // One row of a group: a title, a line under it, and what it controls at its end. The settings page (PR 24) has them
@@ -120,11 +122,15 @@ export component ShieldPage inherits Rectangle {
     animate shown { duration: Motion.d(150ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
     property <int> shown-n: Math.round(root.shown);
 
-    // Escape closes the page.
+    // Escape closes the page; while "Clear browsing data" asks, only the question.
     keys := FocusScope {
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) {
-                root.close();
+                if (ClearData.confirm) {
+                    ClearData.act("cancel", 0);
+                } else {
+                    root.close();
+                }
                 return accept;
             }
             reject
@@ -217,7 +223,7 @@ export component ShieldPage inherits Rectangle {
                 SwitchRow {
                     divider: true;
                     title: "Cookies";
-                    line: "Signs you out of most sites.";
+                    line: "Signs you out of most sites. Other data that sites store stays: the lock in the address field clears it for one site.";
                     checked: ClearData.cookies;
                     toggled => { ClearData.act("pick", 1); }
                 }

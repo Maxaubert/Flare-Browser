@@ -3,8 +3,10 @@
 //! - `site-card` (dark) and `site-card-light`: a login cookie, local storage and session storage; a click on the lock
 //!   opens the card with their count; Clear asks first; then the server sees no login, the storage is empty, and
 //!   another site's cookie is still there.
-//! - `site-forget`: the site's visits leave the history, another site's stay, and the reload records none.
-//! - `clear-data`: Ctrl+Shift+Delete shows the group; cached files alone keep the login; cookies end it.
+//! - `site-forget`: the site's visits leave the history, another site's stay, and neither the reload nor what the
+//!   page's script does then records any. The tab keeps its Back. The engine's own history goes at the next start.
+//! - `clear-data`: Ctrl+Shift+Delete shows the group; Escape ends its question and not the page; cached files alone
+//!   keep the login; cookies end it.
 //! - `clear-data-asleep`: the same with only the settings tab in front and every web tab asleep.
 
 use std::time::Duration;
@@ -61,7 +63,7 @@ fn open_card(run: &mut Run) -> Result<Value, String> {
     run.cmd(json!({"do": "click-at", "x": x, "y": 18}))?;
     run.wait_for("the counted card", WAIT, |s| {
         items(s)
-            .get(1)
+            .get(2)
             .is_some_and(|t| t.contains("cookie") || t.contains("Cookie"))
     })
 }
@@ -109,8 +111,8 @@ fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     let s = open_card(&mut run)?;
     check(
         items(&s)[0].starts_with("127.0.0.1:")
-            && items(&s)[1].starts_with("1 cookie, ")
-            && items(&s)[1].ends_with(" stored"),
+            && items(&s)[2].starts_with("1 cookie, ")
+            && items(&s)[2].ends_with(" stored"),
         &format!("the card names the site and its cookie ({:?})", items(&s)),
         &s,
     )?;
@@ -149,7 +151,7 @@ fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     run.script_until(false, "empty storage", KEPT, WAIT, |v| v == "truetrue")?;
     let s = open_card(&mut run)?;
     check(
-        items(&s)[1] == "No cookies",
+        items(&s)[2] == "No cookies",
         &format!("nothing left ({:?})", items(&s)),
         &s,
     )?;
@@ -194,14 +196,74 @@ pub fn forget(ctx: &Ctx) -> Result<(), String> {
     open_card(&mut run)?;
     pick(&mut run, "Forget this site")?;
     pick(&mut run, "Forget")?;
-    run.wait_for("signed out", WAIT, |s| {
+    let s = run.wait_for("signed out", WAIT, |s| {
         front_title(s, LOGGED_OUT) && items(s).is_empty()
+    })?;
+    check(s["bar"]["can_back"] == true, "the tab keeps its Back", &s)?;
+    // The page finds the person signed out and moves on by itself.
+    run.script(false, "history.pushState(0, '', '/whoami?signed-out'); 1")?;
+    run.wait_for("the page moved on", WAIT, |s| {
+        s["url"] == format!("{}/whoami?signed-out", ctx.base)
     })?;
     run.key("ctrl+h")?;
     run.wait_for("only the other site's visit", WAIT, |s| {
         of(s, &ctx.base) == 0 && of(s, &ctx.ad_base) == 1
     })?;
-    run.quit()
+    run.cmd(json!({"do": "history-close"}))?;
+    run.wait_for("the page in front", WAIT, |s| front_title(s, LOGGED_OUT))?;
+    run.quit()?;
+    // The engine's own history: every site is in it, and gone after the next start.
+    let left = format!("{}/login", ctx.base);
+    let has = |run: &Run| {
+        engine_history(run.profile()).map(|f| f.windows(left.len()).any(|w| w == left.as_bytes()))
+    };
+    if !has(&run)? {
+        return Err("the engine's own history has no such page, so this checks nothing".into());
+    }
+    let owed = |run: &Run| {
+        let file = run.profile().join(fb_win::names::SETTINGS_FILE);
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        serde_json::from_str::<Value>(&text).unwrap_or_default()["unfinished_clears"].clone()
+    };
+    if owed(&run)[0]["history"] != true {
+        return Err(format!(
+            "the next start is not told to clear it ({})",
+            owed(&run)
+        ));
+    }
+    let profile = run.take_profile()?;
+    let mut run = Run::start_on(ctx, "", &[], profile)?;
+    run.wait_for("the page of the run before", WAIT, |s| {
+        front_title(s, LOGGED_OUT)
+    })?;
+    let t0 = std::time::Instant::now();
+    while owed(&run) != json!([]) {
+        if t0.elapsed() > WAIT {
+            return Err(format!(
+                "the engine's history was not cleared ({})",
+                owed(&run)
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    run.quit()?;
+    if has(&run)? {
+        return Err("the engine's own history still has the site".into());
+    }
+    Ok(())
+}
+
+/// The engine's history file, once the engine let go of it.
+fn engine_history(profile: &std::path::Path) -> Result<Vec<u8>, String> {
+    let path = profile.join("WebView2/EBWebView/Default/History");
+    let t0 = std::time::Instant::now();
+    loop {
+        match std::fs::read(&path) {
+            Ok(b) => return Ok(b),
+            Err(e) if t0.elapsed() > WAIT => return Err(format!("{}: {e}", path.display())),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
 }
 
 fn clear(run: &mut Run, range: usize, picks: [bool; 4]) -> Result<(), String> {
@@ -259,6 +321,13 @@ pub fn clear_data(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     shot(ctx, &mut run, "clear-data", "snapshot")?;
+    run.cmd(json!({"do": "clear", "op": "ask"}))?;
+    run.wait_for("the question", WAIT, |s| s["clear"]["confirm"] == true)?;
+    shot(ctx, &mut run, "clear-data-ask", "snapshot")?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.wait_for("the question gone, the page not", WAIT, |s| {
+        s["clear"]["confirm"] == false && s["internal_page"] == "Shield"
+    })?;
     clear(&mut run, 3, [false, false, true, false])?;
     run.cmd(json!({"do": "shield-close"}))?;
     run.wait_for("the page", WAIT, |s| front_title(s, LOGGED_IN))?;

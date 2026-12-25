@@ -1350,7 +1350,11 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     app.set_settings_look_more(true);
     save_png(&name("look-more"), &app);
     down(&app, "look-more-foot");
-    for (q, n) in [("mica", "find-material"), ("price", "find-price")] {
+    for (q, n) in [
+        ("mica", "find-material"),
+        ("price", "find-price"),
+        ("cookies", "find-clear"),
+    ] {
         let app = h3_settings_window(t, w, h, 1);
         app.set_newtab_web(true);
         app.set_settings_query(q.into());
@@ -3178,6 +3182,22 @@ fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
     menu.set_glyphs(strings(&["open-tab", "unstar", "top", "folder"]));
     menu.window().set_size(slint::PhysicalSize::new(208, 120));
     assert!(save_win(&format!("h5-{tone}-menu-bookmark"), menu.window()) > 1000);
+    // The site card's question with a long name.
+    menu.set_wide(true);
+    menu.set_items(strings(&[
+        "Forget:",
+        "secure.login.accounts.",
+        "shop-of-one-company.example",
+        "Forget",
+        "Cancel",
+        "Data, history, zoom, permissions",
+    ]));
+    menu.set_glyphs(strings(&[
+        "head", "head", "head", "danger", "close", "note",
+    ]));
+    menu.window().set_size(slint::PhysicalSize::new(248, 176));
+    assert!(save_win(&format!("h5-{tone}-menu-site-long"), menu.window()) > 1000);
+    menu.set_wide(false);
     let dock = [
         "left",
         "right",

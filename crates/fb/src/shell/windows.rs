@@ -158,6 +158,7 @@ impl Shell {
         self.drop_spare();
         self.drop_glance();
         self.close_glance_lingering(id);
+        self.clear_leaves(id);
         self.close_menu();
         self.close_ext_popup("its window closed");
         for (index, tab) in self.win.tabs.ids().into_iter().enumerate() {
@@ -188,6 +189,7 @@ impl Shell {
         if self.win.hwnd != 0 {
             self.web.set_parent(self.win.hwnd);
         }
+        self.clear_goes_on(id);
         if self.front == id {
             self.front = next;
         }

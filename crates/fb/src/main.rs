@@ -644,6 +644,7 @@ struct Ctl {
     saved_icons: HashMap<String, Vec<u8>>,
     /// The zooms on their way to `settings.json`.
     zoom_file: settings_writer::Latest,
+    owed_file: settings_writer::Latest,
     /// The marks drawn from `saved_icons`, made as each is first shown, at a row's size in device px.
     saved_marks: std::cell::RefCell<HashMap<(String, u32), Option<MarkIcons>>>,
     /// Coloured tabs (look T1): the two choices, each site's colour (memory only, never on disk), the colours the
@@ -2345,6 +2346,7 @@ impl Ctl {
         self.sync_menu_window();
         self.persist();
         self.save_zoom();
+        self.save_owed();
         self.say_in_full(&app);
         {
             // Only under `--e2e`: apart, so a `sync` time can be read without it.
@@ -2806,6 +2808,17 @@ impl Ctl {
             self.zoom_file.save("the page zoom", value, move |v| {
                 settings_file::update(&file, site_zoom::SETTINGS_KEY, v)
             });
+        }
+    }
+
+    /// Hands a changed list of unfinished clears to the settings' writer.
+    fn save_owed(&mut self) {
+        if let Some(value) = self.shell.take_owed_save() {
+            let file = self.profile.join(names::SETTINGS_FILE);
+            self.owed_file
+                .save("the unfinished clears", value, move |v| {
+                    settings_file::update(&file, shell::OWED_KEY, v)
+                });
         }
     }
 

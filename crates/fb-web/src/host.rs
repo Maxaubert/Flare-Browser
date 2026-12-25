@@ -3699,6 +3699,10 @@ impl WebBackend for WebHost {
             ),
             (what.cookies, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES),
             (what.cache, COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE),
+            (
+                what.downloads,
+                COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY,
+            ),
         ]
         .into_iter()
         .filter(|(on, _)| *on)

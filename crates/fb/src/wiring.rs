@@ -711,6 +711,12 @@ fn wire_shield(app: &AppWindow, win: WinId) {
             c.sync();
         })
     });
+    app.global::<ClearData>().on_open(move || {
+        with_win(win, |c| {
+            let acts = c.shell.open_clear();
+            c.apply(acts);
+        })
+    });
     app.on_shield_refresh(move || {
         with_win(win, |c| {
             c.shell.shield_refresh();

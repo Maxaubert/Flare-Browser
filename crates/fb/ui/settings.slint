@@ -9,7 +9,7 @@ import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
 import { PageHead, Ink, PageColumn, Icon, TextButton, Field, Card, GroupTitle, MoreRow } from "page.slint";
-import { SwitchRow } from "shield.slint";
+import { SwitchRow, ClearData } from "shield.slint";
 import { Segmented, FloatField, Slider } from "controls.slint";
 import { WallpaperPicker, NewThumb } from "newtab.slint";
 import { Accordion } from "accordion.slint";
@@ -54,6 +54,7 @@ export global SettingsKeys {
     out property <string> term-start: "new terminal tabs start with shell codex antigravity agy custom command antigravity helper tool tabs already open";
     out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt";
     out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
+    out property <string> clear-data: "clear browsing data delete history cookies cache cached files downloads list last hour day week all time private ctrl+shift+delete";
     out property <string> files: "profile files settings.json session.json browser.db saved profile folder window size place history bookmarks downloads sleep window.json saved in the profile folder";
 }
 
@@ -834,6 +835,8 @@ export component SettingsPage inherits Rectangle {
         || (root.query == "" && root.section == 3 && root.newtab-note != ""));
     property <bool> g-newtab: root.n-above-reset || root.n-reset || root.n-prices || root.n-shop;
     property <bool> g-bars: root.shows(4, SettingsKeys.bg-search) || root.shows(4, SettingsKeys.bg-quick);
+    // Drawn by the Privacy and Shield page: a search shows the way there.
+    property <bool> clear-shown: root.query != "" && SettingsFind.hit(SettingsKeys.clear-data, root.query);
     property <bool> g-ai: root.shows(7, SettingsKeys.ai-actions) || root.shows(7, SettingsKeys.ai-glow);
     // The boxes the e2e reads are made always and shown (or kept at no height) by these.
     property <bool> toolbar-shown: root.shows(1, SettingsKeys.toolbar);
@@ -843,7 +846,7 @@ export component SettingsPage inherits Rectangle {
     property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
     property <bool> g-advanced: root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
     property <bool> any-match: root.start-shows || root.g-theme || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
-        || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.shows(4, SettingsKeys.downloads);
+        || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.clear-shown || root.shows(4, SettingsKeys.downloads);
     // The heading of a group: with a search on, it names its section too.
     pure function heading(section-name: string, text: string) -> string {
         return root.query == "" ? text : section-name + ": " + text;
@@ -1319,6 +1322,20 @@ export component SettingsPage inherits Rectangle {
                 StackRow {
                     title: "Saved in your Downloads folder";
                     line: "Ctrl+J lists them.";
+                }
+            }
+
+            // ---- Privacy and Shield ----
+            if root.clear-shown: GroupTitle { text: root.heading("Privacy and Shield", "Clear browsing data"); }
+            if root.clear-shown: Card {
+                tinted: true;
+                Row {
+                    title: "Clear browsing data";
+                    line: "History, cookies, cached files, the downloads list. Ctrl+Shift+Delete opens it.";
+                    TextButton {
+                        label: "Open";
+                        clicked => { ClearData.open(); }
+                    }
                 }
             }
 

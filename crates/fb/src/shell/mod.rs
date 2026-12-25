@@ -133,7 +133,7 @@ use popup::POPUP_GAP;
 use popup::{MIN_POPUP_ZOOM, POPUP_SETTLE, POPUP_SIZED_WAIT, POPUP_WAIT};
 pub use popup::{POPUP_H, POPUP_W, PopupFit, popup_place, popup_rect, waiting_box};
 pub use records::FindBar;
-pub use site::{ClearForm, ClearState, SITE_IDS};
+pub use site::{ClearForm, ClearState, OWED_KEY, SITE_IDS};
 use site::{SitePanel, SiteStep};
 use sleep::ScrollRead;
 #[cfg(test)]
@@ -294,9 +294,10 @@ pub struct PageState {
     /// Changes when a navigation begins, a new document commits or the page's process ends (unique across the
     /// window): the browsing helper's refs and load waits are tied to it (review of PR 24, 1 and 2).
     pub doc_gen: u64,
-    /// The site was forgotten and its page loads again: the next good load after this navigation is no visit, also
-    /// when it ends at another address (a sign-in page).
-    pub quiet_load: Option<u64>,
+    /// Where the navigation that began last goes (`url` and `committed` change only once it commits).
+    pub heading: String,
+    /// The site was forgotten and its page loads again: what it does by itself is no visit.
+    pub quiet: Option<site::Quiet>,
 }
 
 impl PageState {
@@ -903,13 +904,19 @@ pub struct Shell {
     linked: BTreeSet<String>,
     /// The radius of the pages' corners (`set_page_corners`).
     page_corners: f64,
-    /// The site card's calls so far, the clear under way and the site whose last one failed (`site.rs`).
+    /// The site card's calls so far, the clears under way and the sites whose last one failed with no card to say so (`site.rs`).
     site_seq: u64,
-    site_job: Option<site::SiteJob>,
-    site_failed: Option<String>,
+    site_jobs: Vec<site::SiteJob>,
+    site_failed: BTreeSet<String>,
     /// "Clear browsing data", and the engine's part under way.
     clear: ClearForm,
     clear_job: Option<site::ClearJob>,
+    /// The last clear ended while no settings tab was open.
+    clear_unseen: bool,
+    /// What the engine still has to clear, whether the first view is to do so, and whether the list is to be saved.
+    owed: Vec<site::Owed>,
+    owed_due: bool,
+    owed_changed: bool,
 }
 
 /// The pages' bridges together: the new tab page's and the Chrome Web Store's.
@@ -1030,10 +1037,14 @@ impl Shell {
             linked: BTreeSet::new(),
             page_corners: 0.0,
             site_seq: 0,
-            site_job: None,
-            site_failed: None,
+            site_jobs: Vec::new(),
+            site_failed: BTreeSet::new(),
             clear: ClearForm::default(),
             clear_job: None,
+            clear_unseen: false,
+            owed: Vec::new(),
+            owed_due: false,
+            owed_changed: false,
             ntp_inbox: Vec::new(),
         }
     }
@@ -1442,7 +1453,8 @@ impl Shell {
             blocked: 0,
             blocked_kept: None,
             doc_gen: 0,
-            quiet_load: None,
+            heading: String::new(),
+            quiet: None,
         };
         self.active()
             .and_then(|a| self.pages.get(a))

@@ -15,6 +15,13 @@ const SITE_LIMIT: Duration = Duration::from_secs(15);
 const CLEAR_LIMIT: Duration = Duration::from_secs(120);
 /// What a site keeps beside its cookies (all but the HTTP cache, which no engine call clears by site).
 const STORAGE: &str = "file_systems,indexeddb,local_storage,websql,service_workers,cache_storage";
+/// How long after its reload landed a forgotten site's page writes no visits: its script may still send it on (a sign-in
+/// page). And the longest the reload itself is waited for. In ms.
+const QUIET_MS: i64 = 10_000;
+const QUIET_LOAD_MS: i64 = 30_000;
+/// The width of a name's row in the card, in letters of the usual width (a wide one counts two), and its most rows.
+const NAME_ROW: usize = 28;
+const NAME_ROWS: usize = 3;
 /// The ranges of "Clear browsing data" in minutes (0: all time), in the order of the page's control.
 const RANGES: [i64; 4] = [60, 24 * 60, 7 * 24 * 60, 0];
 
@@ -24,6 +31,8 @@ pub(super) struct SitePanel {
     pub(super) origin: String,
     pub(super) step: SiteStep,
     facts: Facts,
+    /// The site's last clear left something, and this card is the one that says so.
+    failed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +59,63 @@ impl SitePanel {
             origin,
             step,
             facts: Facts::default(),
+            failed: false,
         }
+    }
+}
+
+/// A forgotten site's open page loads again: what it does by itself is no visit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quiet {
+    site: Site,
+    /// The navigation before the reload, and the reload's own.
+    before: u64,
+    reload: Option<u64>,
+    /// Since the reload was asked for, or landed, or the person first saw the tab after it (the shell's clock).
+    since: i64,
+    landed: bool,
+}
+
+impl Quiet {
+    fn new(site: Site, before: u64, now: i64) -> Self {
+        Self {
+            site,
+            before,
+            reload: None,
+            since: now,
+            landed: false,
+        }
+    }
+
+    /// The navigation `nav` began towards `url`.
+    pub(super) fn began(&mut self, nav: u64, url: &str) {
+        if self.reload.is_none() && nav != self.before && self.site.holds(url) {
+            self.reload = Some(nav);
+        }
+    }
+
+    /// The navigation `nav` ended, well or not.
+    pub(super) fn ended(&mut self, nav: u64, now: i64) {
+        if !self.landed && nav != self.before && self.reload.is_none_or(|r| r == nav) {
+            self.landed = true;
+            self.since = now;
+        }
+    }
+
+    /// A page at `url` is no visit: the reload itself, wherever it lands, or the site's own steps soon after. In a tab
+    /// the person has not seen since, every step is the page's own.
+    pub(super) fn covers(&self, url: &str, nav: Option<u64>, now: i64, seen: bool) -> bool {
+        (self.site.holds(url) || (nav.is_some() && nav == self.reload)) && !self.over(now, seen)
+    }
+
+    pub(super) fn over(&self, now: i64, seen: bool) -> bool {
+        let limit = if self.landed { QUIET_MS } else { QUIET_LOAD_MS };
+        seen && !(0..limit).contains(&(now - self.since))
+    }
+
+    /// The person sees the tab from now on.
+    pub(super) fn seen(&mut self, now: i64) {
+        self.since = now;
     }
 }
 
@@ -119,7 +184,7 @@ impl ClearForm {
             _ if !self.any() => "Nothing is picked.",
             ClearState::Done => "Cleared.",
             ClearState::Failed => "Some data could not be cleared.",
-            ClearState::Idle => "",
+            ClearState::Idle => "Ctrl+Shift+Delete opens this.",
         }
     }
 }
@@ -128,10 +193,54 @@ impl ClearForm {
 #[derive(Debug)]
 pub(super) struct ClearJob {
     view: String,
+    /// The window the view is in.
+    win: WinId,
     id: u64,
     what: ClearWhat,
     range_s: Option<(f64, f64)>,
     since: Instant,
+}
+
+/// The key in `settings.json` of the clears the engine still has to do.
+pub const OWED_KEY: &str = "unfinished_clears";
+const MOST_OWED: usize = 16;
+
+/// Something the engine still has to clear, also when the browser ends first: the next start does it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Owed {
+    /// The call under way (0: none).
+    id: u64,
+    what: ClearWhat,
+    from_s: f64,
+    to_s: f64,
+}
+
+impl Owed {
+    fn from_value(v: &serde_json::Value) -> Option<Self> {
+        let on = |key: &str| v[key].as_bool().unwrap_or(false);
+        let at = |key: &str| v[key].as_f64().filter(|t| *t >= 0.0);
+        let what = ClearWhat {
+            history: on("history"),
+            cookies: on("cookies"),
+            cache: on("cache"),
+            downloads: on("downloads"),
+        };
+        let (from_s, to_s) = (at("from")?, at("to")?);
+        (what != ClearWhat::default() && from_s < to_s).then_some(Self {
+            id: 0,
+            what,
+            from_s,
+            to_s,
+        })
+    }
+
+    fn to_value(&self) -> serde_json::Value {
+        let w = self.what;
+        serde_json::json!({
+            "history": w.history, "cookies": w.cookies, "cache": w.cache, "downloads": w.downloads,
+            "from": self.from_s, "to": self.to_s,
+        })
+    }
 }
 
 impl Shell {
@@ -159,61 +268,111 @@ impl Shell {
         self.close_bookmark_menu();
         self.end_suggest();
         self.menu_opens();
-        let id = self.site_id();
-        let sizes: Vec<(u64, &String)> =
-            site.origins().iter().map(|o| (self.site_id(), o)).collect();
         let mut panel = SitePanel::new(origin, SiteStep::Card);
-        panel.facts.waiting = sizes.iter().map(|(i, _)| *i).chain([id]).collect();
+        // A failure nobody was told of (the card was closed) is said once.
+        let told = self.site_failed.len();
+        self.site_failed.retain(|o| !site.holds(o));
+        panel.failed = self.site_failed.len() < told;
         self.win.site_menu = Some(panel);
-        self.web.site_cookies(id, site.hosts(), false);
-        for (id, origin) in sizes {
-            let params = serde_json::json!({ "origin": origin }).to_string();
-            self.web.cdp(&tab, id, "Storage.getUsageAndQuota", &params);
-        }
+        self.count_site(&site, &tab);
         self.follow_overlay(Instant::now());
     }
 
-    /// The card's rows: the words, the mark, and what a pick does. A row that confirms is always above the row that
-    /// led to it, so a double click never confirms.
+    /// Asks the engine, through `tab`, what `site` keeps, for the open card.
+    fn count_site(&mut self, site: &Site, tab: &str) {
+        let id = self.site_id();
+        let sizes: Vec<(u64, &String)> =
+            site.origins().iter().map(|o| (self.site_id(), o)).collect();
+        let Some(panel) = &mut self.win.site_menu else {
+            return;
+        };
+        panel.facts = Facts {
+            waiting: sizes.iter().map(|(i, _)| *i).chain([id]).collect(),
+            ..Facts::default()
+        };
+        self.web.site_cookies(id, site.hosts(), false);
+        for (id, origin) in sizes {
+            let params = serde_json::json!({ "origin": origin }).to_string();
+            self.web.cdp(tab, id, "Storage.getUsageAndQuota", &params);
+        }
+    }
+
+    /// The data of the site at `origin` is on its way out.
+    fn site_busy(&self, origin: &str) -> bool {
+        self.site_jobs.iter().any(|j| j.site.holds(origin))
+    }
+
+    /// The card's rows: the words, the mark, and what a pick does. The question's own two rows are always above the row
+    /// that led to it, and the question is never shorter than the card: a double click's second press lands on a row
+    /// that does nothing, not on an answer and not on the page behind.
     fn card_rows(&self, panel: &SitePanel) -> Vec<(String, &'static str, Option<Act>)> {
         let label = Site::of(&panel.origin).map_or(String::new(), |s| s.label().to_string());
+        let names: Vec<_> = (name_rows(&label).into_iter())
+            .map(|t| (t, "head", None))
+            .collect();
         let note = |t: &str| (t.to_string(), "note", None);
         match panel.step {
             SiteStep::Permission(_) => Vec::new(),
-            SiteStep::AskClear => vec![
-                (format!("Clear data of {label}?"), "head", None),
-                note("Signs you out, then reloads"),
-                ("Clear data".into(), "check", Some(Act::Start)),
-                ("Cancel".into(), "close", Some(Act::Cancel)),
-            ],
-            SiteStep::AskForget => vec![
-                (format!("Forget {label}?"), "head", None),
-                note("Data, history, zoom, permissions"),
-                note("Signs you out, then reloads"),
-                ("Forget".into(), "check", Some(Act::Start)),
-                ("Cancel".into(), "close", Some(Act::Cancel)),
-            ],
+            SiteStep::AskClear | SiteStep::AskForget => {
+                let (ask, yes, notes) = if panel.step == SiteStep::AskClear {
+                    let notes = [
+                        "Signs you out, then reloads",
+                        "Keeps history and zoom",
+                        "Keeps permission answers",
+                    ];
+                    ("Clear data of", "Clear data", notes)
+                } else {
+                    let notes = [
+                        "Data, history, zoom, permissions",
+                        "Signs you out, then reloads",
+                        "Keeps bookmarks and downloads",
+                    ];
+                    ("Forget", "Forget", notes)
+                };
+                let whole = format!("{ask} {label}?");
+                let mut rows = if letters(&whole) <= NAME_ROW {
+                    vec![(whole, "head", None)]
+                } else {
+                    let mut rows = vec![(format!("{ask}:"), "head", None)];
+                    rows.extend(names);
+                    rows
+                };
+                rows.push((yes.into(), "danger", Some(Act::Start)));
+                rows.push(("Cancel".into(), "close", Some(Act::Cancel)));
+                rows.extend(notes.map(note));
+                let card = SitePanel::new(panel.origin.clone(), SiteStep::Card);
+                while rows.len() < self.card_rows(&card).len() + usize::from(panel.failed) {
+                    rows.push(note(""));
+                }
+                rows
+            }
             SiteStep::Card => {
-                let busy = self.site_job.is_some();
+                let busy = self.site_busy(&panel.origin);
                 let facts = if busy {
                     "Clearing...".to_string()
-                } else if self.site_failed.as_ref() == Some(&panel.origin) {
-                    "Some data could not be cleared".to_string()
                 } else {
                     facts_line(&panel.facts)
                 };
                 let blocked =
                     (self.shown_tab().and_then(|t| self.pages.get(t))).map_or(0, |p| p.blocked);
                 let shield = self.shield.view(&panel.origin, blocked);
-                let mut rows = vec![
-                    (label, "head", None),
-                    note(&facts),
-                    note(&match (shield.on && shield.site_on, blocked) {
-                        (false, _) => "Ad blocking is off here".to_string(),
-                        (true, 1) => "1 request blocked".to_string(),
-                        (true, n) => format!("{n} requests blocked"),
-                    }),
-                ];
+                let mut rows = names;
+                rows.push(note(
+                    match Security::of_page(&panel.origin, &self.cert_errors) {
+                        Security::Secure => "Connection is secure",
+                        Security::Broken => "Not secure: bad certificate",
+                        _ => "Not secure: not encrypted",
+                    },
+                ));
+                rows.push(note(&facts));
+                if panel.failed && !busy {
+                    rows.push(note("Some data could not be cleared"));
+                }
+                rows.push(note(&match (shield.on && shield.site_on, blocked) {
+                    (false, _) => "Ad blocking is off here".to_string(),
+                    (true, 1) => "1 request blocked".to_string(),
+                    (true, n) => format!("{n} requests blocked"),
+                }));
                 rows.extend(self.site_permissions().iter().map(|i| note(&i.label())));
                 if !busy {
                     rows.push((
@@ -221,7 +380,7 @@ impl Shell {
                         "reload",
                         Some(Act::AskClear),
                     ));
-                    rows.push(("Forget this site".into(), "close", Some(Act::AskForget)));
+                    rows.push(("Forget this site".into(), "trash", Some(Act::AskForget)));
                 }
                 rows
             }
@@ -263,14 +422,17 @@ impl Shell {
     }
 
     fn start_site_job(&mut self, origin: &str, forget: bool) {
-        let (Some(site), Some(tab), None) = (
+        let (Some(site), Some(tab), false) = (
             Site::of(origin),
             self.shown_tab().map(String::from),
-            &self.site_job,
+            self.site_busy(origin),
         ) else {
             return;
         };
-        self.site_failed = None;
+        self.site_failed.retain(|o| !site.holds(o));
+        if let Some(p) = &mut self.win.site_menu {
+            p.failed = false;
+        }
         // A tab's own storage goes with a script in it: no engine call reaches it.
         let open: Vec<String> = (self.pages.iter())
             .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id))
@@ -290,8 +452,11 @@ impl Shell {
             .iter()
             .map(|o| (self.site_id(), o.clone()))
             .collect();
+        if forget {
+            self.owe_history();
+        }
         // The job is there before the first answer.
-        self.site_job = Some(SiteJob {
+        self.site_jobs.push(SiteJob {
             waiting: stores.iter().map(|(i, _)| *i).chain([id]).collect(),
             site: site.clone(),
             origin: origin.to_string(),
@@ -334,28 +499,24 @@ impl Shell {
     }
 
     fn job_answered<T>(&mut self, id: u64, result: &Result<T, String>) -> bool {
-        let Some(job) = &mut self.site_job else {
+        let Some(at) = (self.site_jobs.iter_mut()).position(|j| j.waiting.remove(&id)) else {
             return false;
         };
-        if !job.waiting.remove(&id) {
-            return false;
-        }
+        let job = &mut self.site_jobs[at];
         if let Err(why) = result {
             log::warn!("a site's data could not all be cleared: {why}");
             job.failed = true;
         }
         if job.waiting.is_empty() {
-            self.finish_site_job();
+            let job = self.site_jobs.remove(at);
+            self.finish_site_job(&job);
         }
         true
     }
 
     /// The engine is done with the site, or did not answer in time: the app's own records of it go, and its open pages
     /// load again.
-    fn finish_site_job(&mut self) {
-        let Some(job) = self.site_job.take() else {
-            return;
-        };
+    fn finish_site_job(&mut self, job: &SiteJob) {
         let site = &job.site;
         if job.forget {
             self.lib.forget_site(site);
@@ -367,47 +528,93 @@ impl Shell {
         let open: Vec<String> = (self.pages.iter())
             .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id))
             // On its way to another site: it is left alone.
-            .filter(|(_, p)| !p.loading || site.holds(&p.url))
+            .filter(|(_, p)| {
+                site.holds(&p.url) && (!p.loading || p.heading.is_empty() || site.holds(&p.heading))
+            })
             .map(|(id, _)| id.clone())
             .collect();
+        let now = (self.clock)();
         for id in open {
             if job.forget
                 && let Some(p) = self.pages.get_mut(&id)
             {
-                p.quiet_load = Some(p.nav);
+                p.quiet = Some(Quiet::new(site.clone(), p.nav, now));
             }
             self.web.go(&id, Nav::Reload);
         }
-        if job.failed {
-            self.site_failed = Some(job.origin);
-            return;
-        }
         let back = self.win_id;
+        let mut told = false;
         for id in self.windows() {
-            if self.select(id)
-                && (self.win.site_menu.as_ref())
+            if !self.select(id)
+                || !(self.win.site_menu.as_ref())
                     .is_some_and(|p| p.step == SiteStep::Card && site.holds(&p.origin))
             {
+                continue;
+            }
+            if !job.failed {
                 self.close_site_menu();
+                continue;
+            }
+            told = true;
+            if let Some(p) = &mut self.win.site_menu {
+                p.failed = true;
+            }
+            if let Some(tab) = self.shown_tab().map(String::from) {
+                self.count_site(site, &tab);
             }
         }
         self.select(back);
+        if job.failed && !told {
+            self.site_failed.insert(job.origin.clone());
+        }
+    }
+
+    /// The tab `id` shows in some window: the person can act in it.
+    pub(super) fn on_screen(&self, id: &str) -> bool {
+        self.win.shown.contains(id) || self.parked.values().any(|w| w.shown.contains(id))
     }
 
     // ---- clear browsing data ----
 
     /// Ctrl+Shift+Delete: the settings tab at "Clear browsing data".
-    pub(super) fn open_clear(&mut self) -> Vec<UiAct> {
+    pub fn open_clear(&mut self) -> Vec<UiAct> {
         self.clear.confirm = false;
         let mut acts = self.open_page(InternalPage::Shield);
         acts.push(UiAct::ShowClear);
         acts
     }
 
-    /// The page came up: as new, unless a clear runs.
+    /// The settings tab opens anew: so does the form, unless a clear runs or ended with no settings tab to say so.
     pub(super) fn reset_clear(&mut self) {
-        if self.clear.state != ClearState::Busy {
+        let unseen = std::mem::take(&mut self.clear_unseen);
+        if self.clear.state != ClearState::Busy && !unseen {
             self.clear = ClearForm::default();
+        }
+    }
+
+    /// A settings tab is open in some window.
+    pub(super) fn settings_tab_open(&self) -> bool {
+        let has = |w: &WinState| w.app_tabs.id_of(AppPage::Settings).is_some();
+        has(&self.win) || self.parked.values().any(has)
+    }
+
+    /// The window `id` closes, and with it the view of the clear under way: another view goes on from the start in the
+    /// window that stays ([`Shell::clear_goes_on`]).
+    pub(super) fn clear_leaves(&mut self, id: WinId) {
+        if let Some(job) = self.clear_job.as_ref().filter(|j| j.win == id) {
+            self.web.close(&job.view);
+        }
+    }
+
+    pub(super) fn clear_goes_on(&mut self, closed: WinId) {
+        if (self.clear_job.as_ref()).is_some_and(|j| j.win == closed)
+            && let Some(job) = self.clear_job.take()
+        {
+            self.run_clear(job.what, job.range_s);
+            let id = self.clear_job.as_ref().map_or(0, |j| j.id);
+            if let Some(o) = self.owed.iter_mut().find(|o| o.id == job.id) {
+                o.id = id;
+            }
         }
     }
 
@@ -455,18 +662,32 @@ impl Shell {
             history,
             cookies,
             cache,
+            downloads,
         };
         if what == ClearWhat::default() {
             self.clear.state = ClearState::Done;
             return;
         }
         self.clear.state = ClearState::Busy;
+        let range_s = from.map(|f| (f as f64 / 1000.0, to as f64 / 1000.0));
+        self.run_clear(what, range_s);
+        self.owed.push(Owed {
+            id: self.clear_job.as_ref().map_or(0, |j| j.id),
+            what,
+            from_s: range_s.map_or(0.0, |r| r.0),
+            to_s: now as f64 / 1000.0,
+        });
+        self.owed_changed = true;
+    }
+
+    fn run_clear(&mut self, what: ClearWhat, range_s: Option<(f64, f64)>) {
         let view = self.win.tabs.reserve_id();
         self.clear_job = Some(ClearJob {
             view: view.clone(),
+            win: self.win_id,
             id: self.site_id(),
             what,
-            range_s: from.map(|f| (f as f64 / 1000.0, to as f64 / 1000.0)),
+            range_s,
             since: Instant::now(),
         });
         // No address: the view is sent nowhere.
@@ -475,6 +696,11 @@ impl Shell {
 
     /// The events of the clear's own view, and its answer. True: `e` was one.
     pub(super) fn clear_event(&mut self, e: &WebEvent) -> bool {
+        match e {
+            WebEvent::Ready { tab } if std::mem::take(&mut self.owed_due) => self.pay_owed(tab),
+            WebEvent::DataCleared { id, result } if self.owed_came(*id, result) => return true,
+            _ => {}
+        }
         let Some(job) = &self.clear_job else {
             return false;
         };
@@ -499,24 +725,97 @@ impl Shell {
     fn end_clear(&mut self, ok: bool) {
         if let Some(job) = self.clear_job.take() {
             self.web.close(&job.view);
+            // The person is told how it went, so it is not tried again.
+            self.owed.retain(|o| o.id != job.id);
+            self.owed_changed = true;
         }
         self.clear.state = if ok {
             ClearState::Done
         } else {
             ClearState::Failed
         };
+        self.clear_unseen = !self.settings_tab_open();
+    }
+
+    // ---- what the engine still has to clear ----
+
+    /// The clears a run before this one left, as saved. Before the first view.
+    pub fn with_owed(mut self, saved: &serde_json::Value) -> Self {
+        let list = saved.as_array().map_or(&[][..], Vec::as_slice);
+        self.owed = list
+            .iter()
+            .take(MOST_OWED)
+            .filter_map(Owed::from_value)
+            .collect();
+        self.owed_due = !self.owed.is_empty();
+        self
+    }
+
+    /// The list to save, when it changed.
+    pub fn take_owed_save(&mut self) -> Option<serde_json::Value> {
+        std::mem::take(&mut self.owed_changed)
+            .then(|| self.owed.iter().map(Owed::to_value).collect())
+    }
+
+    /// The engine keeps a history of its own, which nothing of the app reads. It clears that for all sites only, and
+    /// every open tab then loses its Back. So a forgotten site's goes at the next start, when no tab has one.
+    fn owe_history(&mut self) {
+        let what = ClearWhat {
+            history: true,
+            ..ClearWhat::default()
+        };
+        self.owed
+            .retain(|o| o.id != 0 || o.what != what || o.from_s != 0.0);
+        self.owed.push(Owed {
+            id: 0,
+            what,
+            from_s: 0.0,
+            to_s: (self.clock)() as f64 / 1000.0,
+        });
+        self.owed_changed = true;
+    }
+
+    /// The first view of the run, `tab`, is there.
+    fn pay_owed(&mut self, tab: &str) {
+        for i in 0..self.owed.len() {
+            let id = self.site_id();
+            let o = &mut self.owed[i];
+            o.id = id;
+            self.web
+                .clear_data(tab, id, o.what, Some((o.from_s, o.to_s)));
+        }
+    }
+
+    /// The answer to one of [`Shell::pay_owed`]. One that failed is tried again at the next start.
+    fn owed_came(&mut self, id: u64, result: &Result<(), String>) -> bool {
+        if (self.clear_job.as_ref()).is_some_and(|j| j.id == id) {
+            return false;
+        }
+        let Some(at) = self.owed.iter().position(|o| o.id == id) else {
+            return false;
+        };
+        match result {
+            Ok(()) => {
+                self.owed.remove(at);
+                self.owed_changed = true;
+            }
+            Err(why) => {
+                log::warn!("a clear left by the run before failed: {why}");
+                self.owed[at].id = 0;
+            }
+        }
+        true
     }
 
     /// An engine that does not answer is given up on. True when something changed.
     pub(super) fn site_tick(&mut self, now: Instant) -> bool {
         let late = |since: Instant, limit| now.saturating_duration_since(since) >= limit;
         let mut changed = false;
-        if let Some(job) = &mut self.site_job
-            && late(job.since, SITE_LIMIT)
-        {
+        while let Some(at) = (self.site_jobs.iter()).position(|j| late(j.since, SITE_LIMIT)) {
             log::warn!("a site's data: the engine did not answer in time");
+            let mut job = self.site_jobs.remove(at);
             job.failed = true;
-            self.finish_site_job();
+            self.finish_site_job(&job);
             changed = true;
         }
         if (self.clear_job.as_ref()).is_some_and(|j| late(j.since, CLEAR_LIMIT)) {
@@ -526,6 +825,46 @@ impl Shell {
         }
         changed
     }
+}
+
+/// The width of `text` in letters of the usual width.
+fn letters(text: &str) -> usize {
+    text.chars()
+        .map(|c| {
+            if matches!(c, 'm' | 'w' | 'M' | 'W') {
+                2
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
+/// A site's name in rows of the card, whole: which site it is stands at the end, and a row is cut there. Broken after a
+/// dot where it can be. A name of more rows than [`NAME_ROWS`] loses its beginning.
+fn name_rows(label: &str) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut rest: Vec<char> = label.chars().collect();
+    // From the end, so that the rows kept are the ones that say which site it is.
+    while letters(&rest.iter().collect::<String>()) > NAME_ROW {
+        if rows.len() + 1 == NAME_ROWS {
+            while letters(&rest.iter().collect::<String>()) >= NAME_ROW {
+                rest.remove(0);
+            }
+            rest.insert(0, '\u{2026}');
+            break;
+        }
+        let mut from = rest.len();
+        while from > 0 && letters(&rest[from - 1..].iter().collect::<String>()) <= NAME_ROW {
+            from -= 1;
+        }
+        let at = (from..rest.len())
+            .find(|i| *i > 0 && rest[i - 1] == '.')
+            .unwrap_or(from);
+        rows.insert(0, rest.split_off(at).into_iter().collect());
+    }
+    rows.insert(0, rest.into_iter().collect());
+    rows
 }
 
 fn facts_line(f: &Facts) -> String {

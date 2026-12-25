@@ -181,6 +181,8 @@ pub struct ClearWhat {
     pub cookies: bool,
     /// The files kept from pages.
     pub cache: bool,
+    /// The engine's own list of downloads (the app keeps its own in `browser.db`). The files stay.
+    pub downloads: bool,
 }
 
 /// A move through the page's history.

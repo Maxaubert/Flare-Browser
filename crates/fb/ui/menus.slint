@@ -8,6 +8,7 @@ import { Glyphs } from "glyphs.slint";
 component MenuIcon inherits Path {
     in property <string> icon;
     in property <bool> lit;
+    in property <bool> danger;
     x: 10px - self.stroke-width / 2;
     y: (28px - 13px) / 2 - self.stroke-width / 2;
     width: 13px + self.stroke-width;
@@ -16,7 +17,7 @@ component MenuIcon inherits Path {
     viewbox-height: 24;
     commands: root.icon;
     fill: transparent;
-    stroke: root.lit ? Theme.text : Theme.text-soft;
+    stroke: root.danger ? Theme.danger : root.lit ? Theme.text : Theme.text-soft;
     stroke-width: 1.7 * 13px / 24;
     stroke-line-cap: round;
     stroke-line-join: round;
@@ -76,6 +77,7 @@ global MenuGlyph {
             : name == "check" ? Glyphs.check
             : name == "reload" ? Glyphs.reload
             : name == "close" ? Glyphs.menu-close
+            : name == "trash" || name == "danger" ? Glyphs.trash
             : "";
     }
 }
@@ -262,6 +264,7 @@ export component PopupMenu inherits Window {
                 MenuIcon {
                     icon: MenuGlyph.of(parent.mark);
                     lit: ita.has-hover;
+                    danger: parent.mark == "danger";
                 }
                 Text {
                     x: parent.words ? 10px : 32px;
@@ -271,7 +274,7 @@ export component PopupMenu inherits Window {
                     font-family: Theme.font-ui;
                     font-size: root.wide ? 13px : 12px;
                     font-weight: parent.mark == "head" ? 600 : 400;
-                    color: parent.mark == "note" ? (root.wide ? Theme.text-soft : Theme.dim) : parent.mark == "head" || ita.has-hover ? Theme.text : Theme.text-soft;
+                    color: parent.mark == "danger" ? Theme.danger : parent.mark == "note" ? (root.wide ? Theme.text-soft : Theme.dim) : parent.mark == "head" || ita.has-hover ? Theme.text : Theme.text-soft;
                     vertical-alignment: center;
                     overflow: elide;
                 }
