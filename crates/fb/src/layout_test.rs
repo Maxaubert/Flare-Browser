@@ -1715,8 +1715,8 @@ fn the_default_browser_row_has_its_button_only_when_registered() {
             crate::default_glue::show(&app, Some(Status::Registered));
             save_png(&format!("default-{tone}-{w}x{h}-search"), &app);
             assert!(app.get_default_open_w() > 0.0 && app.get_settings_content_h() < tall[1]);
-            app.set_settings_query("wallpaper".into());
-            settle();
+            app.set_settings_query("backups".into());
+            save_png(&format!("default-{tone}-{w}x{h}-files"), &app);
             assert_eq!(app.get_default_open_w(), 0.0, "another search hides it");
         }
     }
