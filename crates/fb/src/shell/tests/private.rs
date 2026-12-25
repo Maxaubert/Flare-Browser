@@ -384,6 +384,48 @@ fn the_stores_button_there_says_why_it_installs_nothing() {
     assert!(!fake.calls().iter().any(asked));
 }
 
+/// The rows' controls do nothing there, and work again in the normal window (so the test can fail).
+#[test]
+fn an_extensions_row_there_changes_nothing() {
+    let (mut s, fake, seen) = installed_shell(true);
+    s.open(A, rect(800));
+    drain(&mut s, &seen);
+    let w = s.new_window(true).expect("a window");
+    assert!(s.select(w));
+    s.place(rect(800));
+    s.open_private_tab();
+    drain(&mut s, &seen);
+    let row = |s: &Shell| {
+        let e = &s.exts().registry().entries[0];
+        (e.enabled, e.pinned)
+    };
+    let engine = |fake: &FakeWeb| {
+        (fake.calls().iter())
+            .filter(|c| matches!(c, Call::RemoveExtension(_) | Call::EnableExtension(..)))
+            .count()
+    };
+    // The start's own jobs.
+    s.take_ext_jobs();
+    let (was, calls) = (row(&s), engine(&fake));
+    s.ext_toggle(0);
+    s.ext_pin(0);
+    s.ext_remove(0);
+    assert!(s.ext_options(0).is_empty());
+    drain(&mut s, &seen);
+    assert_eq!(s.tabs().len(), 1, "no options page");
+    assert_eq!(s.exts().registry().entries.len(), 1);
+    assert_eq!((row(&s), engine(&fake)), (was, calls));
+    assert!(s.take_ext_jobs().is_empty());
+    assert!(s.select(MAIN_WINDOW));
+    let tabs = s.tabs().len();
+    assert_eq!(s.ext_options(0), [UiAct::FocusPage]);
+    assert_eq!(s.tabs().len(), tabs + 1);
+    s.ext_pin(0);
+    s.ext_toggle(0);
+    assert_ne!(row(&s), was);
+    assert!(engine(&fake) > calls);
+}
+
 #[test]
 fn the_ad_blocking_page_there_names_the_site_and_its_count() {
     let (mut s, _, _, _) = with_private(None);
