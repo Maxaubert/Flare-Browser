@@ -484,8 +484,20 @@ impl Ctl {
                     "kind": i.kind, "tone": i.tone, "tip": i.tip.to_string(),
                 })).collect::<Vec<_>>(),
                 "menu": self.site_menu_json(),
+                "lock": [app.get_lock_x(), app.get_lock_w()],
                 // What the app last told the engine: how many so far, the kind and yes or no.
                 "answered": [n, last.map(|(k, _)| k.word()), last.map(|(_, a)| a)],
+            });
+        }
+        {
+            let c = app.global::<ClearData>();
+            state["clear"] = serde_json::json!({
+                "range": c.get_range(),
+                "picks": [c.get_history(), c.get_cookies(), c.get_cache(), c.get_downloads()],
+                "confirm": c.get_confirm(),
+                "note": c.get_note().to_string(),
+                // The group's top in the page's view (0 or less than the view: it shows).
+                "top": app.get_shield_clear_top(),
             });
         }
         state["zoom"] = serde_json::json!({
@@ -1369,6 +1381,7 @@ impl Ctl {
             }
             Cmd::FullEdge(on) => self.full_edge(on),
             Cmd::FullBannerClick => self.full_banner_click(),
+            Cmd::Clear(op, i) => app.global::<ClearData>().invoke_act(op.into(), i as i32),
             Cmd::ZoomDefault(i) => app
                 .global::<SettingsSections>()
                 .invoke_zoom_picked(i as i32),

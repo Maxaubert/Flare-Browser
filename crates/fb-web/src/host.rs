@@ -41,14 +41,14 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
     BytesReceivedChangedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
-    CapturePreviewCompletedHandler, ContainsFullScreenElementChangedEventHandler,
-    ContextMenuRequestedEventHandler, CoreWebView2EnvironmentOptions,
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    CustomItemSelectedEventHandler, DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
-    ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
-    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
-    FindStartCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
-    GetFaviconCompletedHandler, HistoryChangedEventHandler,
+    CapturePreviewCompletedHandler, ClearBrowsingDataCompletedHandler,
+    ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler,
+    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, CustomItemSelectedEventHandler,
+    DocumentTitleChangedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler,
+    FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler,
+    FindMatchCountChangedEventHandler, FindStartCompletedHandler, FocusChangedEventHandler,
+    GetCookiesCompletedHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
@@ -73,10 +73,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 
 use crate::backend::{
-    ColorScheme, ControllerProbe, CookieImport, CookieSameSite, DownloadControl, DownloadState,
-    ExtChange, FindAsk, FindMatches, ImportCookie, KeyFilter, KeyPress, LoadedExtension, Nav,
-    NoteKind, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot, ViewSink, WebBackend,
-    WebEvent, WebNote, ZoomRule,
+    ClearWhat, ColorScheme, ControllerProbe, CookieImport, CookieSameSite, DownloadControl,
+    DownloadState, ExtChange, FindAsk, FindMatches, ImportCookie, KeyFilter, KeyPress,
+    LoadedExtension, Nav, NoteKind, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot,
+    ViewSink, WebBackend, WebEvent, WebNote, ZoomRule,
 };
 use crate::bridge::DocBridge;
 use crate::filter::{DocScripts, MainDocument, filter_requests, watch_requests};
@@ -3646,6 +3646,100 @@ impl WebBackend for WebHost {
         }
     }
 
+    fn site_cookies(&mut self, id: u64, hosts: &[String], remove: bool) {
+        let sink = self.sink.clone();
+        let hosts = hosts.to_vec();
+        let fail = |e: windows::core::Error| format!("the site's cookies: {}", e.message());
+        let asked = self.cookie_manager().and_then(|manager| {
+            let held = manager.clone();
+            read_cookies(&manager, move |list| {
+                let found = list.and_then(|l| cookies_of(l, &hosts));
+                let answer = |result: windows::core::Result<usize>| {
+                    sink(WebEvent::SiteCookies {
+                        id,
+                        result: result.map_err(fail),
+                    });
+                };
+                let cookies = match found {
+                    Ok(c) if remove && !c.is_empty() => c,
+                    other => return answer(other.map(|c| c.len())),
+                };
+                let had = cookies.len();
+                for c in &cookies {
+                    // SAFETY: live COM objects of this thread.
+                    if let Err(e) = unsafe { held.DeleteCookie(c) } {
+                        return answer(Err(e));
+                    }
+                }
+                let again = Arc::clone(&sink);
+                wait_gone(held, hosts, GONE_READS, move |left| {
+                    let result = match left {
+                        Ok(0) => Ok(had),
+                        Ok(left) => Err(format!("{left} cookies stayed")),
+                        Err(e) => Err(fail(e)),
+                    };
+                    again(WebEvent::SiteCookies { id, result });
+                });
+            })
+            .map_err(fail)
+        });
+        if let Err(why) = asked {
+            (self.sink)(WebEvent::SiteCookies {
+                id,
+                result: Err(why),
+            });
+        }
+    }
+
+    fn clear_data(&mut self, tab: &str, id: u64, what: ClearWhat, range: Option<(f64, f64)>) {
+        let kinds = [
+            (
+                what.history,
+                COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY,
+            ),
+            (what.cookies, COREWEBVIEW2_BROWSING_DATA_KINDS_COOKIES),
+            (what.cache, COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .fold(0, |all, (_, k)| all | k.0);
+        let sink = Arc::clone(&self.sink);
+        let asked = self
+            .live(&Slot::page(tab))
+            .ok_or_else(|| "no web view yet".to_string())
+            .and_then(|l| {
+                l.webview
+                    .cast::<ICoreWebView2_13>()
+                    // SAFETY: `webview` is a live COM object.
+                    .and_then(|w| unsafe { w.Profile() })
+                    .and_then(|p| p.cast::<ICoreWebView2Profile2>())
+                    .and_then(|p| {
+                        let h = ClearBrowsingDataCompletedHandler::create(Box::new(move |r| {
+                            let result = r.map_err(|e| format!("the engine: {}", e.message()));
+                            sink(WebEvent::DataCleared { id, result });
+                            Ok(())
+                        }));
+                        let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds);
+                        // SAFETY: `p` and the handler are live COM objects.
+                        unsafe {
+                            match range {
+                                Some((from, to)) => {
+                                    p.ClearBrowsingDataInTimeRange(kinds, from, to, &h)
+                                }
+                                None => p.ClearBrowsingData(kinds, &h),
+                            }
+                        }
+                    })
+                    .map_err(|e| format!("the engine cannot clear data: {}", e.message()))
+            });
+        if let Err(why) = asked {
+            (self.sink)(WebEvent::DataCleared {
+                id,
+                result: Err(why),
+            });
+        }
+    }
+
     fn probe_view(&self, slot: &Slot) -> Option<ControllerProbe> {
         let l = self.live(slot)?;
         let mut r = RECT::default();
@@ -3690,6 +3784,71 @@ impl WebBackend for WebHost {
             zoom_milli: (zoom * 1000.0).round().max(0.0) as u32,
         })
     }
+}
+
+/// How often the cookies are read again after a removal. `DeleteCookie` only sends it on its way, and the next read or
+/// two may still see the cookie (seen on runtime 159); each read is a trip to the browser's process and back.
+const GONE_READS: u32 = 40;
+
+/// Reads until no cookie is sent to `hosts`, at most `reads` times: how many are left.
+fn wait_gone(
+    manager: ICoreWebView2CookieManager,
+    hosts: Vec<String>,
+    reads: u32,
+    done: impl FnOnce(windows::core::Result<usize>) + 'static,
+) {
+    // The callback goes with the read when that fails at once, so it is kept here too.
+    let done = Rc::new(Cell::new(Some(Box::new(done) as Box<dyn FnOnce(_)>)));
+    let held = (manager.clone(), Rc::clone(&done));
+    let asked = read_cookies(&manager, move |list| {
+        let (manager, done) = held;
+        let Some(done) = done.take() else { return };
+        match list.and_then(|l| cookies_of(l, &hosts)) {
+            Ok(left) if !left.is_empty() && reads > 1 => wait_gone(manager, hosts, reads - 1, done),
+            other => done(other.map(|l| l.len())),
+        }
+    });
+    if let Err(e) = asked
+        && let Some(done) = done.take()
+    {
+        done(Err(e));
+    }
+}
+
+/// Asks for every cookie of the profile. With an address instead of none the engine would leave out the cookies of
+/// other paths.
+fn read_cookies(
+    manager: &ICoreWebView2CookieManager,
+    done: impl FnOnce(windows::core::Result<Option<ICoreWebView2CookieList>>) + 'static,
+) -> windows::core::Result<()> {
+    let h = GetCookiesCompletedHandler::create(Box::new(move |err, list| {
+        done(err.map(|()| list));
+        Ok(())
+    }));
+    // SAFETY: live COM objects; a null address asks for every cookie.
+    unsafe { manager.GetCookies(PCWSTR::null(), &h) }
+}
+
+/// The cookies of the list that are sent to one of `hosts`. Only their domains are read.
+fn cookies_of(
+    list: Option<ICoreWebView2CookieList>,
+    hosts: &[String],
+) -> windows::core::Result<Vec<ICoreWebView2Cookie>> {
+    let Some(list) = list else {
+        return Ok(Vec::new());
+    };
+    let (mut count, mut found) = (0u32, Vec::new());
+    // SAFETY: live COM objects; `count` is a local that outlives the call.
+    unsafe {
+        list.Count(&mut count)?;
+        for i in 0..count {
+            let cookie = list.GetValueAtIndex(i)?;
+            if crate::site::cookie_reaches(&get_string(|p| cookie.Domain(p)), hosts) {
+                found.push(cookie);
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// How many cookies of the list have an expiry.

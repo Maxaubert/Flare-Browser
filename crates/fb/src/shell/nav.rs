@@ -485,7 +485,10 @@ impl Shell {
             InternalPage::History => self.lib.open_history(),
             InternalPage::Bookmarks => self.win.bookmarks_open = true,
             InternalPage::Downloads => self.downloads.set_open(true),
-            InternalPage::Shield => self.shield.set_open(true),
+            InternalPage::Shield => {
+                self.shield.set_open(true);
+                self.reset_clear();
+            }
             InternalPage::Extensions => self.exts.set_open(true),
             InternalPage::Settings => self.win.settings_open = true,
             InternalPage::Setup => self.win.setup_open = true,

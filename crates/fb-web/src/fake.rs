@@ -9,9 +9,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::backend::{
-    ControllerProbe, CookieImport, DownloadControl, ExtChange, FindAsk, ImportCookie, KeyFilter,
-    LoadedExtension, Nav, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot, ViewSink,
-    WebBackend, WebEvent, ZoomRule,
+    ClearWhat, ControllerProbe, CookieImport, DownloadControl, ExtChange, FindAsk, ImportCookie,
+    KeyFilter, LoadedExtension, Nav, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot,
+    ViewSink, WebBackend, WebEvent, ZoomRule,
 };
 use crate::url::PhysRect;
 
@@ -70,6 +70,10 @@ pub enum Call {
     RemoveExtension(String),
     /// `import_cookies`: the id and the cookies.
     ImportCookies(u64, Vec<ImportCookie>),
+    /// `site_cookies`: the id, the hosts and whether they go.
+    SiteCookies(u64, Vec<String>, bool),
+    /// `clear_data`: the view, the id, what and the range in seconds.
+    ClearData(String, u64, ClearWhat, Option<(f64, f64)>),
     Zoom(String, f64),
     /// A DevTools Protocol call: tab, id, method and params.
     Cdp(String, u64, String, String),
@@ -158,6 +162,12 @@ pub struct FakeState {
     pub cookies_refused: Vec<usize>,
     /// When set, `import_cookies` is never answered.
     pub cookies_silent: bool,
+    /// What `site_cookies` answers when a view exists (None: a count of 0).
+    pub site_cookies: Option<Result<usize, String>>,
+    /// Why `clear_data` fails (None: it does not).
+    pub clear_error: Option<String>,
+    /// When set, `site_cookies` and `clear_data` are never answered.
+    pub clear_silent: bool,
     /// The last `set_page_look` (None: never asked), as the host keeps it for views made later.
     pub look: Option<PageLook>,
     /// The zoom rule the window handed over: a page takes it as it opens and as it goes somewhere.
@@ -710,6 +720,40 @@ impl WebBackend for FakeWeb {
         };
         if let Some(result) = answer {
             (self.sink)(WebEvent::CookiesImported { id, result });
+        }
+    }
+
+    fn site_cookies(&mut self, id: u64, hosts: &[String], remove: bool) {
+        let answer = {
+            let mut s = self.state.borrow_mut();
+            s.calls.push(Call::SiteCookies(id, hosts.to_vec(), remove));
+            if s.clear_silent {
+                None
+            } else if s.views.is_empty() {
+                Some(Err("no web view yet".to_string()))
+            } else {
+                Some(s.site_cookies.clone().unwrap_or(Ok(0)))
+            }
+        };
+        if let Some(result) = answer {
+            (self.sink)(WebEvent::SiteCookies { id, result });
+        }
+    }
+
+    fn clear_data(&mut self, tab: &str, id: u64, what: ClearWhat, range: Option<(f64, f64)>) {
+        let answer = {
+            let mut s = self.state.borrow_mut();
+            s.calls.push(Call::ClearData(tab.into(), id, what, range));
+            if s.clear_silent {
+                None
+            } else if !s.views.contains_key(&Slot::page(tab)) {
+                Some(Err("no web view yet".to_string()))
+            } else {
+                Some(s.clear_error.clone().map_or(Ok(()), Err))
+            }
+        };
+        if let Some(result) = answer {
+            (self.sink)(WebEvent::DataCleared { id, result });
         }
     }
 

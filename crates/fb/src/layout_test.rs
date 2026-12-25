@@ -1374,6 +1374,21 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
         "uBlock Origin authors".into(),
     ])));
     save_png(&name("s5-shield"), &app);
+    let clear = app.global::<crate::ClearData>();
+    clear.set_history(true);
+    clear.set_cache(true);
+    clear.set_can(true);
+    app.invoke_shield_show_clear();
+    save_png(&name("s5-clear"), &app);
+    clear.set_range(3);
+    clear.set_confirm(true);
+    clear.set_note("This cannot be undone.".into());
+    save_png(&name("s5-clear-ask"), &app);
+    assert!(
+        app.get_shield_clear_top() < 300.0,
+        "the key shows the group ({})",
+        app.get_shield_clear_top()
+    );
     app.set_settings_credits_open(true);
     save_png(&name("s5-shield-credits"), &app);
     // The credits' wrapped height is worked out from their length: seen on the narrowest page too.
@@ -1384,6 +1399,14 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     narrow.set_shield_notice(app.get_shield_notice());
     narrow.set_shield_credits(app.get_shield_credits());
     narrow.set_shield_lists(app.get_shield_lists());
+    let clear = narrow.global::<crate::ClearData>();
+    clear.set_history(true);
+    clear.set_can(true);
+    clear.set_confirm(true);
+    clear.set_note("This cannot be undone.".into());
+    narrow.invoke_shield_show_clear();
+    save_png(&name("s5-clear-narrow"), &narrow);
+    narrow.invoke_shield_scroll_to_end();
     narrow.set_settings_credits_open(true);
     save_png(&name("s5-shield-credits-narrow"), &narrow);
     let app = h3_settings_window(t, w, h, 0);

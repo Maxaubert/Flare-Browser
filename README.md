@@ -18,6 +18,8 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
   window that is open.
 - **Bookmarks and history:** Ctrl+D to bookmark, a bookmarks page with folders (Ctrl+Shift+O), and a searchable
   history page (Ctrl+H).
+- **Your data:** click the lock to see what a site keeps, clear it or forget the site; Ctrl+Shift+Delete clears
+  history, cookies, cached files and the downloads list for a time you pick.
 - **Downloads and find:** a downloads list (Ctrl+J) and find in page (Ctrl+F, F3).
 - **Ad and tracker blocking:** built in (adblock-rust), with a shield page to turn it off per site. Filter lists
   are fetched at run time.

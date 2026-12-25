@@ -651,9 +651,31 @@ impl Library {
         true
     }
 
+    /// Forgets the pages of `site`: their visits, and what waits to be written of them.
+    pub fn forget_site(&mut self, site: &fb_web::site::Site) {
+        self.changed();
+        for s in self.steps.values_mut() {
+            s.pending.take_if(|(url, ..)| site.holds(url));
+        }
+        self.titles.retain(|url, _| !site.holds(url));
+        self.tiles.retain(|e| !site.holds(&e.url));
+        self.shop_rows.retain(|(url, _)| !site.holds(url));
+        self.write(vec![Write::DeleteSite(site.origins().to_vec())]);
+        self.refresh_history();
+        self.ask_remaining();
+    }
+
+    /// A delete takes the steps that wait too: they are of the last second.
+    fn drop_steps(&mut self) {
+        for s in self.steps.values_mut() {
+            s.pending = None;
+        }
+    }
+
     /// Deletes the visits in `from..to` (ms since the Unix epoch).
     pub fn delete_range(&mut self, from: i64, to: i64) {
         self.changed();
+        self.drop_steps();
         self.write(vec![Write::DeleteRange { from, to }]);
         self.refresh_history();
         self.ask_remaining();
@@ -675,6 +697,7 @@ impl Library {
 
     /// Deletes all history.
     pub fn clear_history(&mut self) {
+        self.drop_steps();
         self.changed();
         if let Some(h) = &mut self.history {
             h.entries.clear();

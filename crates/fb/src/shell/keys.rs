@@ -131,6 +131,7 @@ impl Shell {
                 | Chord::History
                 | Chord::Bookmarks
                 | Chord::Downloads
+                | Chord::ClearData
                 | Chord::Settings => {
                     self.close_glance();
                 }
@@ -167,6 +168,7 @@ impl Shell {
             Chord::Downloads => return self.toggle_downloads(),
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
             Chord::Settings => return self.toggle_settings(),
+            Chord::ClearData => return self.open_clear(),
             Chord::QuickMessage => return self.open_quick(),
             Chord::ZoomIn | Chord::ZoomOut => self.zoom_step(chord == Chord::ZoomIn),
             Chord::ZoomReset => self.zoom_reset(),

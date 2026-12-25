@@ -1002,6 +1002,11 @@ impl Ctl {
                         app.invoke_focus_shield();
                     }
                 }
+                UiAct::ShowClear => {
+                    if let Some(app) = self.win.app.upgrade() {
+                        app.invoke_shield_show_clear();
+                    }
+                }
                 UiAct::FocusExtensions => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
@@ -1205,6 +1210,7 @@ impl Ctl {
         {
             app.set_site_menu_x(self.win.site_menu_at.0);
             app.set_site_menu_y(self.win.site_menu_at.1);
+            app.set_site_menu_wide(v.site_menu.as_ref().is_some_and(|m| m.wide));
             app.set_site_menu_glyphs(slint::ModelRc::new(slint::VecModel::from(glyphs)));
             app.set_site_menu_items(slint::ModelRc::new(slint::VecModel::from(items)));
         }
@@ -1293,6 +1299,15 @@ impl Ctl {
         app.set_shield_site(s.site.as_str().into());
         app.set_shield_site_on(s.site_on);
         app.set_shield_all_on(s.on);
+        let clear = app.global::<ClearData>();
+        clear.set_range(v.clear.range as i32);
+        clear.set_history(v.clear.picks[0]);
+        clear.set_cookies(v.clear.picks[1]);
+        clear.set_cache(v.clear.picks[2]);
+        clear.set_downloads(v.clear.picks[3]);
+        clear.set_can(v.clear.any() && v.clear.state != shell::ClearState::Busy);
+        clear.set_confirm(v.clear.confirm);
+        clear.set_note(v.clear.note().into());
         let line = shield::lists_line(&s.status, library::now_ms());
         if line != self.win.shield_lists {
             app.set_shield_lists(line.as_str().into());

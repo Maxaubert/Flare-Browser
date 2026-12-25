@@ -18,6 +18,7 @@ mod popup;
 mod quick;
 mod records;
 mod shield;
+mod site;
 mod sleep;
 mod spare;
 mod split;

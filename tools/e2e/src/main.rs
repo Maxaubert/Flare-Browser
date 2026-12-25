@@ -44,6 +44,7 @@ mod server;
 mod session;
 mod settings_cog;
 mod shots;
+mod site_data;
 mod sleep;
 mod split;
 mod store;
@@ -255,6 +256,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
     ("page-full-keys", page_full::keys, Needs::HiddenDesktop),
     ("permission-icon", permission_icon::dark, Needs::Nothing),
+    ("site-card", site_data::card, Needs::Nothing),
+    ("site-card-light", site_data::card_light, Needs::Nothing),
+    ("site-forget", site_data::forget, Needs::Nothing),
+    ("clear-data", site_data::clear_data, Needs::Nothing),
+    ("clear-data-asleep", site_data::clear_asleep, Needs::Nothing),
     (
         "permission-icon-light",
         permission_icon::light,

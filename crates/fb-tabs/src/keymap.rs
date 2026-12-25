@@ -87,6 +87,8 @@ pub enum Chord {
     /// Ctrl+Space by default, or the key set on the settings page: the quick message bar opens over the page. A focused
     /// terminal keeps the key (Ctrl+Space types NUL there).
     QuickMessage,
+    /// Ctrl+Shift+Delete: "Clear browsing data" in Settings.
+    ClearData,
     /// Ctrl++ (the numpad's too): the page's site a step larger.
     ZoomIn,
     /// Ctrl+-.
@@ -274,6 +276,7 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
         vk::H if c && !s && !a => Chord::History,
         // Ctrl+Shift+O: the bookmarks, which live at the top of the history page (look K4).
         vk::O if c && s && !a => Chord::Bookmarks,
+        vk::DELETE if c && s && !a => Chord::ClearData,
         vk::F if c && !s && !a => Chord::Find,
         vk::J if c && !s && !a => Chord::Downloads,
         vk::OEM_COMMA if c && !s && !a => Chord::Settings,
@@ -319,6 +322,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::Terminal
             | Chord::Settings
             | Chord::QuickMessage
+            | Chord::ClearData
             | Chord::ZoomReset
             | Chord::FullScreen
     )
@@ -347,6 +351,7 @@ impl Chord {
             Chord::Terminal => "the terminal",
             Chord::Settings => "the settings",
             Chord::QuickMessage => "the quick message bar",
+            Chord::ClearData => "clearing browsing data",
             Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => "the page's zoom",
             Chord::FullScreen => "full screen",
         }

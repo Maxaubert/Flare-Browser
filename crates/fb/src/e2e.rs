@@ -66,6 +66,8 @@ pub enum Cmd {
     /// A click on the zoom chip; the choice at a place of Settings' "Page zoom".
     ZoomChip,
     ZoomDefault(usize),
+    /// A control of "Clear browsing data": its word and place ([`crate::shell::Shell::clear_act`]).
+    Clear(String, usize),
     /// In F11's full screen: the pointer is at the window's top edge, or no more; a click on the banner it brings.
     FullEdge(bool),
     FullBannerClick,
@@ -476,6 +478,7 @@ pub fn parse_key(text: &str) -> Option<Key> {
             "esc" => k.vk = vk::ESCAPE,
             "enter" => k.vk = vk::RETURN,
             "space" => k.vk = vk::SPACE,
+            "delete" => k.vk = vk::DELETE,
             "`" | "backtick" => k.vk = vk::OEM_3,
             "comma" => k.vk = vk::OEM_COMMA,
             "plus" => k.vk = vk::OEM_PLUS,
@@ -660,6 +663,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "zoom-chip" => Cmd::ZoomChip,
         "full-edge" => Cmd::FullEdge(v["on"].as_bool()?),
         "full-banner-click" => Cmd::FullBannerClick,
+        "clear" => Cmd::Clear(
+            v["op"].as_str()?.to_string(),
+            v["index"].as_u64().unwrap_or(0) as usize,
+        ),
         "zoom-default" => Cmd::ZoomDefault(index("index")?),
         "extensions" => Cmd::Extensions,
         "ext-close" => Cmd::ExtClose,
@@ -1979,6 +1986,11 @@ mod tests {
             let text = format!(r#"{{"id":7,"do":"{word}"}}"#);
             assert_eq!(parse_cmd(&text), Some((7, cmd)));
         }
+        assert_eq!(
+            parse_cmd(r#"{"id":7,"do":"clear","op":"pick","index":2}"#),
+            Some((7, Cmd::Clear("pick".into(), 2)))
+        );
+        assert!(parse_key("ctrl+shift+delete").is_some_and(|k| k.vk == vk::DELETE));
     }
 
     #[test]

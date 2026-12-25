@@ -61,6 +61,8 @@ pub enum Write {
     DeleteUrl(String),
     /// Every visit in `from..to` (ms since the Unix epoch, `to` not included).
     DeleteRange { from: i64, to: i64 },
+    /// Every visit of the addresses at these origins (`https://a.example`, `http://a.example:8080`).
+    DeleteSite(Vec<String>),
     /// All history, then a vacuum so the file shrinks.
     ClearHistory,
     /// A bookmark or a folder, new or changed (by its id).
@@ -71,6 +73,8 @@ pub enum Write {
     PutDownload(DownloadRow),
     /// A download's row (the file stays).
     RemoveDownload(i64),
+    /// The rows of the downloads started in `from..to` that have ended (the files stay).
+    ClearDownloads { from: i64, to: i64 },
     /// A site's answer for a kind of permission, new or changed (by its origin and kind).
     PutPermission(PermissionRow),
     /// A site's answer, forgotten: the origin and the kind's word.

@@ -402,6 +402,29 @@ impl Permissions {
         reload
     }
 
+    /// The site with these origins is forgotten: its saved answers and grants go, and a question of it is denied.
+    pub fn forget(&mut self, origins: &[String]) {
+        let of = |o: &String| origins.contains(o);
+        let gone: Vec<(String, PermissionKind)> =
+            (self.saved.keys().filter(|(o, _)| of(o)).cloned()).collect();
+        for key in gone {
+            self.saved.remove(&key);
+            self.ops.push(StoreOp::Write(Write::RemovePermission {
+                origin: key.0,
+                kind: key.1.word().to_string(),
+            }));
+        }
+        let answers = &mut self.answers;
+        self.pending.retain(|q| {
+            if of(&q.origin) {
+                answers.push((q.id, false));
+            }
+            !of(&q.origin)
+        });
+        self.grants.retain(|g| !of(&g.origin));
+        self.blocks.retain(|g| !of(&g.origin));
+    }
+
     /// Does any tab hold a camera or microphone grant? Only then is the consent store read (once a second).
     pub fn holds_live(&self) -> bool {
         self.grants.iter().any(|g| is_live(g.kind))
