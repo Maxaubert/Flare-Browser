@@ -2246,7 +2246,8 @@ split into app-wide and per window, no visible change), 4 (`feat/windows-tear-of
 (`feat/drag-polish`, drag between windows, drop motion, leftovers) are built.
 
 Step 4: the quick message's turn, card, question and notice go to the window whose terminal the session runs in
-(each window numbers its terminal tabs apart). Known limits: the browsing helper's tools act on the window used last;
+(each window numbers its terminal tabs apart; since 2026-12-25 the window in front also says it when an agent of another
+one waits, quick-message.md 2.4). Known limits: the browsing helper's tools act on the window used last;
 `fb-ram` and an upgrade
 run from an older build (`--old-exe`) were not run for it.
 

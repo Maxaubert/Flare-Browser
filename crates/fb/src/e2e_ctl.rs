@@ -13,6 +13,7 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "new_tab_y": f.new_tab_y,
         "agents_y": f.agents_y,
         "agents_h": f.agents_h,
+        "agents_scroll": f.agents_scroll,
         "foot_y": f.foot_y,
         "field_x": f.field_x,
         "field_w": f.field_w,

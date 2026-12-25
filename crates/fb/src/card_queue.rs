@@ -32,17 +32,16 @@ impl CardQueue {
             }
             return self.show(card, None);
         };
-        let own_question = |c: &CardModel| c.from == Some(from) && c.kind == CardKind::Question;
-        if card.kind == CardKind::Notice
-            && card.blocking
-            && self.shown.iter().chain(&self.waiting).any(own_question)
-        {
+        if self.asked_already(&card) {
             return false;
         }
         self.waiting.retain(|c| c.from != Some(from));
         match self.shown.as_ref().map(|c| c.from) {
-            // None on show, one the person caused, or an older one of the same agent.
-            None | Some(None) => self.show(card, None),
+            // None on show, or one the person caused with nothing behind it. (With a card behind it, that one's turn
+            // comes first: a question it covers must not end up behind a later reply.)
+            None => self.show(card, None),
+            Some(None) if self.waiting.is_empty() => self.show(card, None),
+            // An older one of the same agent.
             Some(f) if f == Some(from) => self.show(card, None),
             Some(_) => {
                 // The agents that wait for the person go before the replies.
@@ -59,6 +58,15 @@ impl CardQueue {
                 false
             }
         }
+    }
+
+    /// `card` is a notice that its tab waits for the person, and that tab's question, here already, says it better.
+    pub fn asked_already(&self, card: &CardModel) -> bool {
+        let own = |c: &CardModel| c.from == card.from && c.kind == CardKind::Question;
+        card.kind == CardKind::Notice
+            && card.blocking
+            && card.from.is_some()
+            && self.shown.iter().chain(&self.waiting).any(own)
     }
 
     fn show(&mut self, card: CardModel, from_queue_at: Option<Instant>) -> bool {
@@ -88,8 +96,8 @@ impl CardQueue {
         shown
     }
 
-    /// A click may close the card on show (`page`: a click on the page, else on the card).
-    pub fn may_close(&self, page: bool, now: Instant) -> bool {
+    /// A click counts for the card on show (`page`: a click on the page, else on the card or one of its buttons).
+    pub fn may_click(&self, page: bool, now: Instant) -> bool {
         let wait = if page {
             PAGE_CLICK_AFTER
         } else {
@@ -160,12 +168,12 @@ mod tests {
         assert_eq!((shown(&q), q.more()), (Some(2), 0));
         // It came by itself: a click made for the last card leaves it.
         let soon = t0 + Duration::from_millis(600);
-        assert!(!q.may_close(true, soon) && q.may_close(false, soon));
-        assert!(!q.may_close(false, t0));
-        assert!(q.may_close(true, t0 + Duration::from_secs(2)));
+        assert!(!q.may_click(true, soon) && q.may_click(false, soon));
+        assert!(!q.may_click(false, t0));
+        assert!(q.may_click(true, t0 + Duration::from_secs(2)));
         q.close(t0);
         assert!(q.shown.is_none());
-        assert!(q.push(reply(1, "Third")) && q.may_close(true, t0));
+        assert!(q.push(reply(1, "Third")) && q.may_click(true, t0));
     }
 
     #[test]
@@ -214,6 +222,26 @@ mod tests {
         assert_eq!(q.more(), 1);
         q.close(Instant::now());
         assert_eq!(shown(&q), Some(1));
+    }
+
+    /// Review of PR 190: agent 2's reply took the refusal's place and hid agent 1's question behind it.
+    #[test]
+    fn a_reply_does_not_pass_the_question_a_refusal_covers() {
+        let mut q = CardQueue::default();
+        q.push(question(1));
+        q.push(refusal());
+        assert!(!q.push(reply(2, "Later")));
+        assert_eq!((shown(&q), q.more()), (None, 2));
+        q.close(Instant::now());
+        assert_eq!(shown(&q), Some(1));
+        q.close(Instant::now());
+        assert_eq!(shown(&q), Some(2));
+        // The covered agent's own newer card, or one with nothing behind the refusal, shows at once.
+        let mut q = CardQueue::default();
+        q.push(question(1));
+        q.push(refusal());
+        assert!(q.push(reply(1, "Answered")));
+        assert_eq!((shown(&q), q.more()), (Some(1), 0));
     }
 
     #[test]

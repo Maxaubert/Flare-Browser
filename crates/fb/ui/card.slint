@@ -388,6 +388,8 @@ export component CardWindow inherits Window {
     // Whose card it is and how many wait behind it ("" for one agent and no other card): a line at the card's foot
     // (not under the full reply, whose field sits there).
     in property <string> foot-note;
+    // Whose card it is ("" for one agent and no other card): the full reply says it at its head and in its field.
+    in property <string> agent-name;
     property <length> foot-h: root.foot-note == "" || root.mode == 1 ? 0px : 24px;
     // The host of the table link under the pointer ("" for none), shown at the card's top left.
     in-out property <string> link-hint;
@@ -574,6 +576,15 @@ export component CardWindow inherits Window {
                         vertical-alignment: center;
                         overflow: elide;
                     }
+                    if root.agent-name != "": Text {
+                        max-width: 150px;
+                        text: root.agent-name;
+                        font-family: Theme.font-ui;
+                        font-size: 12px;
+                        color: Theme.dim;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
                 body := Flickable {
                     vertical-stretch: 1;
@@ -636,6 +647,7 @@ export component CardWindow inherits Window {
                 }
                 reply-field := ReplyField {
                     text <=> root.reply;
+                    placeholder: "Reply to " + (root.agent-name != "" ? root.agent-name : "Claude");
                     send(t) => { root.send-reply(t); }
                 }
             }

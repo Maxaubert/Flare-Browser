@@ -111,6 +111,26 @@ pub(crate) fn take_card_next() -> bool {
     CARD_NEXT.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The replies typed and not sent, each kept for the agent it was written to: the field of the next agent's card must
+/// not hold it, or an Enter would send it there.
+#[derive(Default)]
+struct ReplyDrafts {
+    /// Whose card the field is on now.
+    on: Option<u64>,
+    kept: std::collections::HashMap<Option<u64>, String>,
+}
+
+impl ReplyDrafts {
+    /// The field goes to the card of tab `to`, `typed` being its text: what it holds there.
+    fn turn_to(&mut self, to: Option<u64>, typed: &str) -> String {
+        if !typed.is_empty() {
+            self.kept.insert(self.on, typed.to_string());
+        }
+        self.on = to;
+        self.kept.remove(&to).unwrap_or_default()
+    }
+}
+
 /// How the card shows a reply: its gist, or the whole of it (Read all).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -144,6 +164,7 @@ pub struct CardUi {
     key_timer: slint::Timer,
     /// The box it takes on the screen (device px: x, y, w, h); under the e2e the box it would take.
     placed: Option<(i32, i32, i32, i32)>,
+    drafts: ReplyDrafts,
     /// Its logical size as last set.
     size: (f32, f32),
     /// Where its window was put last (device px), with its rise in the motion.
@@ -186,6 +207,7 @@ impl CardUi {
             other_open: false,
             key_timer: slint::Timer::default(),
             placed: None,
+            drafts: ReplyDrafts::default(),
             size: (0.0, 0.0),
             at: None,
             stamps: crate::quick_stamps::Stamps::new("quick card"),
@@ -499,10 +521,14 @@ impl Ctl {
                 left_button();
             }
             fill(w, &card);
-            // A reply typed and not sent stays in its field.
+            // A reply typed and not sent stays its own agent's.
+            let reply = self.win.card.drafts.turn_to(card.from, &w.get_reply());
+            w.set_reply(reply.into());
             w.invoke_to_top();
         }
-        w.set_foot_note(self.card_foot(card.from).into());
+        let who = self.card_agent(card.from);
+        w.set_foot_note(card_foot(&who, self.win.quick.queue.more()).into());
+        w.set_agent_name(who.into());
         w.set_mode(slint_mode(card.kind, self.win.card.mode));
         w.set_picked(self.win.card.picked.map_or(0, |n| n as i32));
         w.set_other_open(self.win.card.other_open);
@@ -897,22 +923,18 @@ impl Ctl {
         self.write_state();
     }
 
-    /// The line under a card with more than one agent about: whose it is, and how many cards wait behind it.
-    fn card_foot(&self, from: Option<u64>) -> String {
-        let more = match self.win.quick.queue.more() {
-            0 => String::new(),
-            n => format!("{n} more waiting"),
-        };
-        let name = from
-            .filter(|_| self.agents.rows.len() > 1 || !more.is_empty())
+    /// Whose card it is, with more than one agent about ("" else).
+    fn card_agent(&self, from: Option<u64>) -> String {
+        from.filter(|_| self.agents.rows.len() > 1 || self.win.quick.queue.more() > 0)
             .and_then(|t| self.win.quick.sessions.get(&t))
             .map(crate::agents::Session::title)
-            .unwrap_or_default();
-        [name, more]
-            .into_iter()
-            .filter(|p| !p.is_empty())
-            .collect::<Vec<_>>()
-            .join(" \u{b7} ")
+            .unwrap_or_default()
+    }
+
+    /// A click on one of the card's buttons or links is meant for it (else for the card before it, whose place it took
+    /// a moment ago).
+    fn card_takes_click(&self) -> bool {
+        self.win.quick.queue.may_click(false, Instant::now())
     }
 
     /// The card goes (a click on it, Escape, a click in the main window, a full card that lost the keys).
@@ -980,7 +1002,7 @@ impl Ctl {
     /// does; nor a question while its Other field is open (a click by the field would lose what is typed in it).
     fn card_clicked(&mut self) {
         let free = self.win.card.mode != Mode::Full && !self.win.card.other_open;
-        if self.win.card.shown && free && self.win.quick.queue.may_close(false, Instant::now()) {
+        if self.win.card.shown && free && self.win.quick.queue.may_click(false, Instant::now()) {
             self.close_card(true);
         }
     }
@@ -997,6 +1019,9 @@ impl Ctl {
     /// A link in a card: its address opens in the tab in front (only a web page, checked again here: a reference link
     /// in a body is not checked by `card_body`), and the card stays.
     fn card_link(&mut self, url: &str) {
+        if !self.card_takes_click() {
+            return;
+        }
         let Some(url) = card_body::link_target(url) else {
             log::info!("a card's link was not opened: it is not a web page");
             return;
@@ -1033,7 +1058,7 @@ impl Ctl {
     /// A click in the main window (the page or the chrome): a gist or notice goes; a question stays until answered.
     pub(crate) fn card_page_clicked(&mut self) {
         let closes = self.win.card.shown
-            && self.win.quick.queue.may_close(true, Instant::now())
+            && self.win.quick.queue.may_click(true, Instant::now())
             && self
                 .win
                 .quick
@@ -1065,6 +1090,9 @@ impl Ctl {
 
     /// Read all: the whole reply, with the reply field, which takes the keys.
     fn card_read_all(&mut self) {
+        if !self.card_takes_click() {
+            return;
+        }
         let Some(body) = self
             .win
             .quick
@@ -1094,6 +1122,9 @@ impl Ctl {
         let Some(action) = self.win.quick.queue.shown.as_ref().and_then(|c| c.action) else {
             return;
         };
+        if !self.card_takes_click() {
+            return;
+        }
         self.card_action(action);
     }
 
@@ -1127,7 +1158,7 @@ impl Ctl {
         let Some(card) = self.win.quick.queue.shown.clone() else {
             return;
         };
-        if self.win.card.picked.is_some() || !pickable(&card) {
+        if self.win.card.picked.is_some() || !pickable(&card) || !self.card_takes_click() {
             return;
         }
         let known = card.questions[0].options.iter().any(|o| o.n == n);
@@ -1170,6 +1201,7 @@ impl Ctl {
     /// Other: its field opens and takes the keys.
     fn card_other_chosen(&mut self) {
         let can = self.win.quick.queue.shown.as_ref().is_some_and(pickable)
+            && self.card_takes_click()
             && self.win.card.picked.is_none();
         if !can {
             return;
@@ -1273,6 +1305,7 @@ impl Ctl {
             "blocks": w.map(|w| slint::Model::row_count(&w.get_blocks())),
             "reply": w.map(|w| w.get_reply().to_string()),
             "foot_note": w.map(|w| w.get_foot_note().to_string()),
+            "agent_name": w.map(|w| w.get_agent_name().to_string()),
             "field_focused": w.map(CardWindow::get_field_focused),
             "timing": self.win.card.stamps.json(),
             // The motion under way ("in", "out" or "still"), the window's alpha while it moves, the time set.
@@ -1405,6 +1438,15 @@ impl Ctl {
     }
 }
 
+/// The line under a card: whose it is, and how many cards wait behind it.
+fn card_foot(who: &str, waiting: usize) -> String {
+    match (who, waiting) {
+        (w, 0) => w.to_string(),
+        ("", n) => format!("{n} more waiting"),
+        (w, n) => format!("{w} \u{b7} {n} more waiting"),
+    }
+}
+
 /// A card's text into the window (a new card).
 fn fill(w: &CardWindow, card: &CardModel) {
     w.set_mood(slint_mood(card.mood));
@@ -1530,6 +1572,29 @@ mod tests {
     use super::*;
     use crate::quick_glue::{CardAction, Question, QuestionOption};
 
+    /// Review of PR 190: a reply half typed to one agent showed in the next agent's card.
+    #[test]
+    fn a_half_typed_reply_stays_with_its_agent() {
+        let mut d = ReplyDrafts::default();
+        assert_eq!(d.turn_to(Some(1), ""), "");
+        assert_eq!(d.turn_to(Some(2), "for one"), "");
+        // A refusal's card between, and a text for the second agent.
+        assert_eq!(d.turn_to(None, "for two"), "");
+        assert_eq!(d.turn_to(Some(1), ""), "for one");
+        // A newer card of the same agent keeps it; once sent it is gone.
+        assert_eq!(d.turn_to(Some(1), "for one, more"), "for one, more");
+        assert_eq!(d.turn_to(Some(2), ""), "for two");
+        assert_eq!(d.turn_to(Some(1), ""), "");
+    }
+
+    #[test]
+    fn the_foot_says_whose_card_and_how_many_wait() {
+        assert_eq!(card_foot("", 0), "");
+        assert_eq!(card_foot("Claude 2", 0), "Claude 2");
+        assert_eq!(card_foot("", 2), "2 more waiting");
+        assert_eq!(card_foot("Claude", 1), "Claude \u{b7} 1 more waiting");
+    }
+
     fn question(n: usize, multi: bool) -> CardModel {
         CardModel {
             kind: CardKind::Question,
@@ -1538,6 +1603,7 @@ mod tests {
             verdict: String::new(),
             start_name: "Claude".into(),
             from: None,
+            to: None,
             blocking: false,
             table: Vec::new(),
             body: None,

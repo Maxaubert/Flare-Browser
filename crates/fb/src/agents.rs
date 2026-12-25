@@ -287,13 +287,14 @@ pub fn time_text(d: Duration) -> String {
     }
 }
 
-/// A row's two lines: the task over the name, the state and the time; with no task, the name over the other two.
+/// A row's two lines: the task over the state, the time and the name; with no task, the name over the other two. The
+/// state is first: a narrow row cuts the line's end, and a long name must not take the state with it.
 pub fn lines(title: &str, task: &str, state: State, since: Duration) -> (String, String) {
     let tail = format!("{} \u{b7} {}", state.word(), time_text(since));
     if task.is_empty() {
         (title.to_string(), tail)
     } else {
-        (task.to_string(), format!("{title} \u{b7} {tail}"))
+        (task.to_string(), format!("{tail} \u{b7} {title}"))
     }
 }
 
@@ -474,7 +475,7 @@ mod tests {
             lines("Claude 2", "Fix the tests", State::NeedsYou, secs(240)),
             (
                 "Fix the tests".into(),
-                "Claude 2 \u{b7} Needs you \u{b7} 4 min".into()
+                "Needs you \u{b7} 4 min \u{b7} Claude 2".into()
             )
         );
         assert_eq!(

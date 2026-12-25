@@ -300,6 +300,10 @@ impl Ctl {
         self.end_cover("closed");
         self.end_tab_slide("closed");
         self.close_menus();
+        let panel = self.win.term.panel.as_ref();
+        let terms: Vec<u64> = panel
+            .map(|p| p.tabs.iter().map(|t| t.id).collect())
+            .unwrap_or_default();
         self.close_window_terminal();
         fb_win::front_key::unregister(self.win.hwnd);
         // The views go (or are gone, moved away) before their window.
@@ -323,7 +327,10 @@ impl Ctl {
         }
         // Hiding a window leaves what it owns on the screen (a card, the search bar and its dim).
         fb_win::owned::hide_owned(closed_hwnd);
-        // Its agents leave the others' lists.
+        // Its agents leave the others' lists, and what they asked goes from the others' cards.
+        for t in terms {
+            self.drop_blocking(t);
+        }
         self.sync_agents(true);
         if id != MAIN_WINDOW {
             slint::Timer::single_shot(LET_GO_AFTER, move || {

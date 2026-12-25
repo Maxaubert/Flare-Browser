@@ -821,6 +821,13 @@ component AgentLine inherits Rectangle {
     in property <bool> collapsed;
     callback open();
     callback tip(string, length, length, length, length);
+    // It waits for the person since now; the pointer came or left.
+    callback asks();
+    callback hovered(bool);
+    property <bool> needs: root.agent.needs;
+    changed needs => {
+        if (self.needs) { root.asks(); }
+    }
 
     card := Rectangle {
         x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
@@ -903,6 +910,7 @@ component AgentLine inherits Rectangle {
                 if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
             }
             changed has-hover => {
+                root.hovered(self.has-hover);
                 if (self.has-hover) {
                     root.tip(root.agent.line1 + "\n" + root.agent.line2, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
                 } else {
@@ -981,6 +989,19 @@ export component Sidebar inherits Rectangle {
     property <int> agents-shown: max(1, min(4, min(root.agents.length, floor(body.height * 0.4 / root.agent-slot))));
     out property <length> agents-h: root.agents.length == 0 ? 0px : root.agents-shown * root.agent-slot + 9px;
     out property <length> agents-y: agents-box.absolute-position.y;
+    // How far the agents are scrolled, for the tests.
+    out property <length> agents-scroll: -agent-list.content-y;
+    // The agent row under the pointer (-1: none): nothing scrolls under it.
+    property <int> agent-hov: -1;
+    // Row `i` waits for the person since now: it scrolls into sight.
+    function agent-in-sight(i: int) {
+        if (root.agent-hov >= 0) { return; }
+        if (i * root.agent-slot < -agent-list.content-y) {
+            agent-list.content-y = -i * root.agent-slot;
+        } else if ((i + 1) * root.agent-slot > agent-list.height - agent-list.content-y) {
+            agent-list.content-y = agent-list.height - (i + 1) * root.agent-slot;
+        }
+    }
     out property <length> foot-y: dock.absolute-position.y;
 
     // Under the top, the tab list (its new tab row at its end) takes the whole body; the foot is under it. No
@@ -1264,6 +1285,14 @@ export component Sidebar inherits Rectangle {
                         agent: a;
                         collapsed: root.collapsed;
                         open => { root.agent-open(a.id); }
+                        asks => { root.agent-in-sight(i); }
+                        hovered(on) => {
+                            if (on) {
+                                root.agent-hov = i;
+                            } else if (root.agent-hov == i) {
+                                root.agent-hov = -1;
+                            }
+                        }
                         tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                     }
                 }
@@ -1275,6 +1304,17 @@ export component Sidebar inherits Rectangle {
                     height: max(12px, agent-list.height * agent-list.height / agent-list.content-height);
                     border-radius: 2px;
                     background: Theme.text.with-alpha(0.3);
+                }
+                // Where in the whole list the ones are that wait for the person, on the same track: seen also when their
+                // rows are not.
+                for a[i] in root.agents: Rectangle {
+                    visible: a.needs && agent-list.content-height > agent-list.height + 1px;
+                    x: parent.width - self.width - 1px;
+                    y: agent-list.y + (i + 0.5) / root.agents.length * agent-list.height - self.height / 2;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.accent-line();
                 }
             }
         }

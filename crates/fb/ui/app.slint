@@ -68,6 +68,8 @@ export struct LayoutFacts {
     // The agent list's top and height (0: no agents), and the foot dock's top.
     agents-y: length,
     agents-h: length,
+    // How far they are scrolled.
+    agents-scroll: length,
     foot-y: length,
     field-x: length,
     field-w: length,
@@ -614,6 +616,7 @@ export component AppWindow inherits Window {
         new-tab-y: side.new-tab-y,
         agents-y: side.agents-y,
         agents-h: side.agents-h,
+        agents-scroll: side.agents-scroll,
         foot-y: side.foot-y,
         field-x: bar.field-x,
         field-w: bar.field-w,

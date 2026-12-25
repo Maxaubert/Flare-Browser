@@ -4,7 +4,12 @@
 //! - `agents-list`: a hook's request changes its own tab's row only; Done stays Done; Gone keeps its name; the click.
 //! - `agents-hookless`: Codex's stand-in is only ever Running, then Gone.
 //! - `agents-queue`: a second agent's question waits behind the first one's; replies and refusals reach the right tab.
-//! - `agents-windows`: an agent of the second window is in the first one's list, and the click goes there.
+//! - `agents-refused`: a reply that its agent cannot take goes to no other agent, and its card's button goes to that
+//!   agent's tab; a double click on a card's button counts once.
+//! - `agents-restart`: a restart from the bar with a third agent in front: a reply to the closing agent is refused,
+//!   and the person stays in the tab they went to; a send there meanwhile gives the restart up.
+//! - `agents-windows`: an agent of the second window is in the first one's list, the first window says it when it asks,
+//!   and the click goes there; when it ends unseen its row says so.
 
 use std::time::Duration;
 
@@ -18,14 +23,18 @@ use crate::tabs::{WAIT, check, open_tab, start};
 use crate::{Ctx, Run, check_park};
 
 const BOOT: Duration = Duration::from_secs(60);
+/// A card that came out of the queue takes clicks after this (`CARD_CLICK_AFTER` and a bit).
+const CARD_CLICK: Duration = Duration::from_millis(600);
 
-/// Claude's stand-in of `quick-send`, which also ends on a line with "quit" in it.
+/// Claude's stand-in of `quick-send`, which also ends on a line with "quit" in it (bracketed paste off, as
+/// Claude Code leaves it).
 fn claude(ctx: &Ctx) -> String {
     let line = lines(ctx);
     assert_eq!(line.matches("{ n++; ").count(), 1, "the stand-in's line");
     line.replace(
         "{ n++; ",
-        "{ n++; if (b.includes('qu' + 'it')) process.exit(0); ",
+        "{ n++; if (b.includes('qu' + 'it')) { \
+         process.stdout.write(String.fromCharCode(27) + '[?2004l'); process.exit(0); } ",
     )
 }
 
@@ -312,7 +321,7 @@ pub fn queue(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "type-here", "text": "fb-agents never"}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     let s = run.wait_for("the refusal", WAIT, |s| {
-        quick_closed(s) && card_title(s) == "Claude is waiting for you"
+        quick_closed(s) && card_title(s) == "Claude 2 is waiting for you"
     })?;
     check(
         s["quick"]["sent"] == json!([]) && s["quick"]["queue"][0]["title"] == "Second one?",
@@ -325,7 +334,12 @@ pub fn queue(ctx: &Ctx) -> Result<(), String> {
     helper(&mut run, "question", json!({"term": b, "phase": "done"}))?;
     let short =
         |t: &str, tab: u64| json!({"term": tab, "mood": "happy", "title": t, "verdict": "v"});
-    helper(&mut run, "card", short("Reply A", a))?;
+    let s = helper(&mut run, "card", short("Reply A", a))?;
+    check(
+        s["card"]["agent_name"] == "Claude",
+        "the full card will name its agent",
+        &s,
+    )?;
     let mut full = short("Reply B", b);
     full["body"] = json!("All of it.");
     helper(&mut run, "card", full)?;
@@ -339,6 +353,7 @@ pub fn queue(ctx: &Ctx) -> Result<(), String> {
     )?;
     // Its reply field writes to its own agent, though the first one's tab is in front.
     run.cmd(json!({"do": "agent-click", "term": a}))?;
+    std::thread::sleep(CARD_CLICK);
     run.cmd(json!({"do": "card-press", "what": "read-all"}))?;
     let s = run.cmd(json!({"do": "card-press", "what": "reply", "text": REPLY}))?;
     check(
@@ -361,6 +376,218 @@ pub fn queue(ctx: &Ctx) -> Result<(), String> {
     })?;
     check(got(&s, 1).is_none(), "the first agent got nothing", &s)?;
     run.quit()
+}
+
+/// The id of the terminal tab in front, by its place in the panel.
+fn active(s: &Value) -> Option<u64> {
+    s["term"]["panel"]["active"].as_u64()
+}
+
+fn reply_card(run: &mut Run, tab: u64, title: &str) -> Result<Value, String> {
+    helper(
+        run,
+        "card",
+        json!({"term": tab, "mood": "happy", "title": title, "verdict": "v", "body": "All of it."}),
+    )
+}
+
+/// A reply typed in the full card on show.
+fn reply(run: &mut Run, text: &str) -> Result<Value, String> {
+    run.cmd(json!({"do": "card-press", "what": "read-all"}))?;
+    run.cmd(json!({"do": "card-press", "what": "reply", "text": text}))
+}
+
+pub fn refused(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, a, b) = two_agents(ctx)?;
+    // Both ask: a double click on the button is for the first one's card only.
+    for t in [a, b] {
+        helper(
+            &mut run,
+            "notice",
+            json!({"kind": "permission_prompt", "message": "May I?", "term": t}),
+        )?;
+    }
+    run.cmd(json!({"do": "card-press", "what": "act"}))?;
+    let s = run.cmd(json!({"do": "card-press", "what": "act"}))?;
+    check(
+        active(&s) == Some(0) && s["quick"]["card"]["from"] == b && s["card"]["shown"] == true,
+        &format!(
+            "the second click left the second card ({})",
+            s["quick"]["card"]
+        ),
+        &s,
+    )?;
+    run.wait_for("the first tab's input box", WAIT, |s| {
+        s["term"]["panel"]["tabs"][0]["loading"].is_null()
+            && crate::term::has_row(s, "stand-in ready")
+    })?;
+    // The first agent waits, the second one's tab in front: a reply to the first is refused, naming it, and the button
+    // goes to it.
+    helper(&mut run, "turn", json!({"phase": "stop", "term": b}))?;
+    reply_card(&mut run, a, "Reply A")?;
+    run.cmd(json!({"do": "agent-click", "term": b}))?;
+    let s = reply(&mut run, "fb-agents not now")?;
+    check(
+        card_title(&s) == "Claude is waiting for you"
+            && s["quick"]["card"]["to"] == a
+            && s["quick"]["sent"] == json!([])
+            && active(&s) == Some(1),
+        &format!(
+            "refused for the first agent ({}, sent {}, held {}, {})",
+            s["quick"]["card"], s["quick"]["sent"], s["quick"]["held"], s["agents"]
+        ),
+        &s,
+    )?;
+    let s = run.cmd(json!({"do": "card-press", "what": "act"}))?;
+    check(active(&s) == Some(0), "its button goes to that agent", &s)?;
+    // It ends; the second one, ready, is in front. A reply to the first starts nothing and reaches nobody.
+    helper(&mut run, "turn", json!({"phase": "stop", "term": a}))?;
+    reply_card(&mut run, a, "Reply A again")?;
+    run.cmd(json!({"do": "type-here", "text": "quit"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.cmd(json!({"do": "agent-click", "term": b}))?;
+    run.wait_for("the first agent gone", WAIT, |s| is(s, a, "Gone"))?;
+    let s = reply(&mut run, "fb-agents too late")?;
+    let action = &s["quick"]["card"]["action"];
+    check(
+        card_title(&s) == "Claude is not running" && *action == "Open terminal",
+        &format!("no Start for a reply ({})", s["quick"]["card"]),
+        &s,
+    )?;
+    let s = run.cmd(json!({"do": "card-press", "what": "act"}))?;
+    check(active(&s) == Some(0), "the button goes to its tab", &s)?;
+    std::thread::sleep(Duration::from_millis(1000));
+    run.cmd(json!({"do": "agent-click", "term": b}))?;
+    let s = run.wait_for("the second tab's screen", WAIT, |s| {
+        active(s) == Some(1) && crate::term::has_row(s, "stand-in ready")
+    })?;
+    check(
+        got(&s, 1).is_none() && s["quick"]["sent"] == json!([]) && s["quick"]["held"].is_null(),
+        "the second agent got nothing",
+        &s,
+    )?;
+    // The bar kept it.
+    run.cmd(json!({"do": "term-hide"}))?;
+    let s = open_bar(ctx, &mut run, "agents-refused-bar")?;
+    check(
+        s["quick"]["text"] == "fb-agents too late",
+        &format!("the bar opens with the reply ({})", s["quick"]["text"]),
+        &s,
+    )?;
+    run.quit()
+}
+
+/// The bar opens on the tab in front, and a text goes with Codex picked: a restart, while its slow start runs.
+fn restart_with_codex(ctx: &Ctx, run: &mut Run, text: &str) -> Result<(u64, u64), String> {
+    // A terminal with the keys keeps Ctrl+Space.
+    run.cmd(json!({"do": "term-hide"}))?;
+    open_bar(ctx, run, "agents-restart")?;
+    chord(run, "alt+a")?;
+    run.cmd(json!({"do": "press", "key": "down"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("Codex picked", WAIT, |s| {
+        s["quick"]["picker"]["agent"] == "codex" && s["quick"]["picker"]["menu"] == 0
+    })?;
+    run.cmd(json!({"do": "type-here", "text": text}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("the restart", WAIT, |s| !s["quick"]["restart"].is_null())?;
+    let id = |k: &str| s["quick"]["restart"][k].as_u64().ok_or("no restart tab");
+    Ok((id("old")?, id("new")?))
+}
+
+pub fn restart(ctx: &Ctx) -> Result<(), String> {
+    const TASK: &str = "fb-agents for the new one";
+    let (mut run, a, b) = two_agents(ctx)?;
+    // Codex's stand-in takes its time to start.
+    let script = shots_dir(ctx, &run)?.join("fb-agents-slow.js");
+    let slow = format!("setTimeout(() => {{ {ECHO_AGENT} }}, 5000);\n");
+    std::fs::write(&script, slow).map_err(|e| format!("{}: {e}", script.display()))?;
+    let command = format!("node '{}'", script.to_string_lossy().replace('\\', "/"));
+    run.cmd(json!({"do": "quick-agent-cmd", "agent": "codex", "command": command}))?;
+    reply_card(&mut run, b, "Reply B")?;
+    let (old, new) = restart_with_codex(ctx, &mut run, TASK)?;
+    check(
+        old == b,
+        "the second agent's tab restarts",
+        &run.state().unwrap_or_default(),
+    )?;
+    // A reply to the one that is about to close is not written there.
+    let s = reply(&mut run, "fb-agents to the closing one")?;
+    check(
+        card_title(&s) == "Claude 2 is closing" && s["quick"]["sent"] == json!([]),
+        &format!("refused, not lost ({})", s["quick"]["card"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "card-press", "what": "close"}))?;
+    // The person goes to the first agent: the restart's end leaves them there.
+    let s = run.cmd(json!({"do": "agent-click", "term": a}))?;
+    check(
+        active(&s) == Some(0) && !s["quick"]["restart"].is_null(),
+        "the first agent in front, the restart under way",
+        &s,
+    )?;
+    let s = run.wait_for("the restart's end", BOOT, |s| {
+        s["quick"]["restart"].is_null()
+    })?;
+    check(
+        active(&s) == Some(0)
+            && s["quick"]["sent"] == json!([TASK])
+            && row(&s, b).is_null()
+            && !row(&s, a).is_null(),
+        &format!("still the first agent's tab ({})", s["agents"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "agent-click", "term": new}))?;
+    run.wait_for("Codex read the text", WAIT, |s| {
+        got(s, 1).is_some_and(|r| r.contains(TASK))
+    })?;
+    // Again, from the first agent's tab; and a text to Codex's tab while the new one starts gives the restart up: the
+    // first agent stays.
+    run.cmd(json!({"do": "agent-click", "term": a}))?;
+    let (old, third) = restart_with_codex(ctx, &mut run, "fb-agents left behind")?;
+    check(
+        old == a,
+        "the first agent's tab restarts",
+        &run.state().unwrap_or_default(),
+    )?;
+    run.cmd(json!({"do": "agent-click", "term": new}))?;
+    let (old, fourth) = restart_from_claude(ctx, &mut run)?;
+    let s = run.wait_for("the first agent's row again", WAIT, |s| {
+        !row(s, a).is_null()
+    })?;
+    check(
+        old == new
+            && fourth != third
+            && row(&s, third).is_null()
+            && s["quick"]["held"] == "fb-agents another way"
+            && card_title(&s) == "Codex did not get your message",
+        &format!(
+            "the first restart was given up ({}, {})",
+            s["agents"], s["quick"]
+        ),
+        &s,
+    )?;
+    run.quit()
+}
+
+/// The bar opens on Codex's tab, and a text goes with Claude picked (the terminal's start command: a stand-in).
+fn restart_from_claude(ctx: &Ctx, run: &mut Run) -> Result<(u64, u64), String> {
+    run.cmd(json!({"do": "term-hide"}))?;
+    open_bar(ctx, run, "agents-restart-back")?;
+    chord(run, "alt+a")?;
+    run.cmd(json!({"do": "press", "key": "home"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("Claude picked", WAIT, |s| {
+        s["quick"]["picker"]["agent"] == "claude" && s["quick"]["picker"]["menu"] == 0
+    })?;
+    let before = run.state().unwrap_or_default()["quick"]["restart"].clone();
+    run.cmd(json!({"do": "type-here", "text": "fb-agents another way"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = run.wait_for("the other restart", WAIT, |s| {
+        !s["quick"]["restart"].is_null() && s["quick"]["restart"] != before
+    })?;
+    let id = |k: &str| s["quick"]["restart"][k].as_u64().ok_or("no restart tab");
+    Ok((id("old")?, id("new")?))
 }
 
 pub fn windows(ctx: &Ctx) -> Result<(), String> {
@@ -395,16 +622,45 @@ pub fn windows(ctx: &Ctx) -> Result<(), String> {
         &format!("in the first window's list too ({})", s["agents"]),
         &s,
     )?;
-    let s = run.cmd(json!({"do": "agent-click", "term": id}))?;
+    // It asks: the window in front says so, once, and the answer takes the card away.
+    let asked = |s: &Value| card_title(s) == "Claude needs you" && s["card"]["shown"] == true;
+    let s = question(&mut run, id, "Blue or green?")?;
     check(
-        s["term"]["made"] == false,
+        asked(&s)
+            && s["quick"]["card"]["verdict"] == "Blue or green?"
+            && s["quick"]["card"]["from"] == id
+            && s["quick"]["queue"] == json!([]),
+        &format!("the first window says who asks ({})", s["quick"]["card"]),
+        &s,
+    )?;
+    let s = helper(&mut run, "question", json!({"term": id, "phase": "done"}))?;
+    check(s["card"]["shown"] == false, "answered: no card", &s)?;
+    question(&mut run, id, "Blue or green, again?")?;
+    let s = run.cmd(json!({"do": "card-press", "what": "act"}))?;
+    check(
+        s["term"]["made"] == false && s["card"]["shown"] == false,
         "no terminal in the first window",
         &s,
     )?;
     run.cmd(json!({"do": "focus-window", "index": 1}))?;
-    run.wait_for("the second window's panel", WAIT, |s| {
+    let s = run.wait_for("the second window's panel", WAIT, |s| {
         s["term"]["open"] == true
     })?;
+    check(
+        s["quick"]["card"].is_null(),
+        "its question went with the click",
+        &s,
+    )?;
+    // It ends while its panel is open, but the person is in the first window: the row says so until they look.
+    run.cmd(json!({"do": "type-here", "text": "quit"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    run.wait_for("the agent gone", WAIT, |s| is(s, id, "Gone"))?;
+    std::thread::sleep(Duration::from_millis(800));
+    let s = run.state().unwrap_or_default();
+    check(is(&s, id, "Gone"), "it still says so", &s)?;
+    run.cmd(json!({"do": "focus-window", "index": 1}))?;
+    run.wait_for("its row gone once seen", WAIT, |s| agents(s).is_empty())?;
     // Its window closes: the row goes.
     run.cmd(json!({"do": "close-window"}))?;
     let s = run.wait_for("one window, no agents", BOOT, |s| {

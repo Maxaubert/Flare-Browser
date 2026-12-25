@@ -463,14 +463,21 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   so a card only fills it and shows it: winit makes a window's HWND a moment after its first show, which made the
   first card wait for the next 50 ms tick for its styles.
 - Question: as described in 2.3.
-- Several cards (`card_queue.rs`, 2026-12-25): a question and "Claude needs you" wait their turn behind a card that
-  is still open, and show when it closes. A new reply takes the place of an older reply. A refusal of a send shows
-  at once; a question it covers comes back after it. An agent's question leaves (shown or waiting) when it is
-  answered, when that agent's turn starts or stops, when it ends, and when its row is clicked. For 1.5 s after a
-  card came out of the queue a click on the page does not close it, and for 0.5 s a click on the card does not
-  either: that click was meant for the card before it. The queue holds 20 cards.
+- Several cards (`card_queue.rs`, 2026-12-25): a question and "Claude needs you" wait their turn behind a card that is
+  still open, and show when it closes. A new reply takes the place of an older reply. A refusal of a send shows at once;
+  a question it covers comes back after it, before any newer reply. An agent's question leaves (shown or waiting) when
+  it is answered, when that agent's turn starts or stops, when it ends, and when its row is clicked. For 1.5 s after a
+  card came out of the queue a click on the page does not close it, and for 0.5 s a click on the card, its button or a
+  link does nothing: that click was meant for the card before it. The queue holds 20 cards.
+- Two browser windows: each has its own queue, and a card shows in its agent's window. When that window is not the one
+  used last, a question or "Claude needs you" also shows a short notice there ("Claude 2 needs you", with the question
+  and "Open terminal"). Both go when it is answered. A reply does not show in the other window: it can wait.
+- A refused text keeps the tab it was for. The card names that agent, and its button goes to that tab, whatever tab is
+  in front. A refused reply has no "Start": a new session does not know the conversation. The bar opens with the text.
+- A half-typed reply stays with its agent: the next agent's card has its own field.
 - With several agents, or with cards waiting, a foot line says whose card it is and how many wait ("Claude 2 · 1
-  more waiting"). A card's reply, picks and "Open terminal" go to its own agent's tab. The full card has no foot line.
+  more waiting"). A card's reply, picks and "Open terminal" go to its own agent's tab. The full card has no foot
+  line: it says the agent's name at its head and in its reply field ("Reply to Claude 2").
 - The window gets the main window's `Theme`, `Px.scale` and `Motion.reduce` on every change.
 - Faces: the four SVGs from `docs/mockups/faces/final`, rendered by Slint (PNG at 1x, 2x, 3x made by a script if the
   build's Slint has no SVG support). The excited face's sparkles are separate small images animated in Slint (scale
@@ -689,15 +696,22 @@ selects what you have there", and "for the engine picker I want only the icon to
   `plan` and `start_prelude`).
 
 ### 2.8 The agents in the sidebar (built 2026-12-25; look not approved yet)
-- What you see: under the tabs, one row for each AI tool in a terminal tab, from every browser window. The first line
-  is its task (the first line of your last longer prompt; its name before that), the second its name, its state and
-  how long. With no agent the list takes no room. The rail shows the icons, with a dot on one that needs you.
-- States: Claude has Ready, Working, Needs you and Done from its hooks. Codex, Antigravity and the custom agent have
-  no hooks, so they are only Running, or Needs you while they show a question at their start. Gone: the program ended
-  while its tab stays; the row goes when you look at that tab with the panel open, or when the tab closes.
+- What you see: under the tabs, one row for each AI tool in a terminal tab, from every browser window. The first line is
+  its task (the first line of your last longer prompt; its name before that), the second its state, how long, and its
+  name (last, so a long name is what a narrow row cuts). With no agent the list takes no room. The rail shows the icons,
+  with a dot on one that needs you.
+- States: Claude has Ready, Working, Needs you and Done from its hooks. Codex, Antigravity and the custom agent have no
+  hooks, so they are only Running, or Needs you while they show a question at their start. Gone: the program ended while
+  its tab stays; the row goes when you look at that tab with the panel open and its window in front, or when the tab
+  closes.
 - A click on a row brings its window forward with its terminal tab in front in the open panel. It never shuts the
   panel.
 - The list takes at most 4 rows and at most 40 % of the tab list's room, one row at least, and scrolls beyond that.
+  The rows keep their order. One that starts to need you scrolls into sight (not while the pointer is on the list), and
+  an accent dot on the scrollbar marks each one that needs you.
+- A restart from the bar with another tab in front: its end leaves you in that tab. A text to the tab that is about to
+  close is refused. A text that must wait in another tab, or a restart from there, gives the first restart up: the old
+  agent stays, and a card says the new one did not get its message.
 - One session per terminal tab (`agents.rs` `Session`): turn, wait, the bar's sends. One agent's stop no longer ends
   another one's wait or bar turn. The bar still writes to the front tab of its window. A request that names a tab
   that is not there changes nothing; one with no tab counts for the front tab.
@@ -706,8 +720,9 @@ selects what you have there", and "for the engine picker I want only the icon to
 - The task stays in memory and in the list. It is not written to the log or to a file.
 - Code: `agents.rs` (states and words, pure), `agents_glue.rs` (the list, the click), `card_queue.rs`, `AgentLine` in
   `ui/sidebar.slint`. Tests: `agents_test.rs` (room, click, pictures); e2e `agents-list`, `agents-hookless`,
-  `agents-queue`, `agents-windows`.
-- Not built: a taskbar flash, and finding a `codex` or `agy` that was typed by hand (only agents that the bar or
+  `agents-queue`, `agents-refused`, `agents-restart`, `agents-windows`.
+- Not built: a key to go to an agent (the rows are for the mouse and screen readers; which key is Max's choice), a
+  taskbar flash, and finding a `codex` or `agy` that was typed by hand (only agents that the bar or
   "New terminal tabs start with" started are known; a hand-typed `claude` is found by its helper session).
 
 ## 3. Plan (one PR, in this order)

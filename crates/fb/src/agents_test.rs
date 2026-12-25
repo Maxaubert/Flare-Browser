@@ -26,18 +26,25 @@ fn some(n: usize) -> Vec<AgentRow> {
             1,
             0,
             "Find a usb-c cable under 200 kr",
-            "Claude \u{b7} Working \u{b7} 4 min",
+            "Working \u{b7} 4 min \u{b7} Claude",
             false,
         ),
         agent(
             1_000_001,
             0,
             "Rewrite the report's introduction",
-            "Claude 2 \u{b7} Needs you \u{b7} now",
+            "Needs you \u{b7} now \u{b7} Claude 2",
             true,
         ),
         agent(2_000_001, 1, "Codex", "Running \u{b7} 12 min", false),
-        agent(3_000_001, 3, "Echo", "Gone \u{b7} 1 h", false),
+        // A long name takes the line's end, never the state.
+        agent(
+            3_000_001,
+            3,
+            "Sort the photos of the summer",
+            "Gone \u{b7} 1 h \u{b7} My very own home-made assistant",
+            false,
+        ),
         agent(4_000_001, 2, "Antigravity", "Running \u{b7} now", false),
         agent(5_000_001, 0, "Claude 3", "Ready \u{b7} now", false),
     ];
@@ -137,6 +144,43 @@ fn a_click_on_a_row_opens_its_agent() {
     }
 }
 
+/// Review of PR 190: with more agents than rows, one that asked could be out of sight. It scrolls into sight, up or
+/// down, but not under the pointer.
+#[test]
+fn an_agent_that_asks_comes_into_sight() {
+    use slint::Model;
+    let app = window(1, 560, 400, false, 0, false);
+    app.global::<Motion>().set_reduce(true);
+    let rows = std::rc::Rc::new(slint::VecModel::from(some(6)));
+    app.set_agents(slint::ModelRc::from(std::rc::Rc::clone(&rows)));
+    let asks = |i: usize, needs: bool| {
+        rows.set_row_data(
+            i,
+            AgentRow {
+                needs,
+                ..rows.row_data(i).unwrap()
+            },
+        );
+        let _ = app.window().take_snapshot();
+        slint::platform::update_timers_and_animations();
+        app.get_layout_facts().agents_scroll
+    };
+    assert!(asks(1, false).abs() < SLACK);
+    let room = app.get_layout_facts().agents_h - 9.0;
+    assert!(room < 46.0 * 4.0, "a small window shows few: {room}");
+    let at = asks(4, true);
+    assert!((at - (5.0 * 46.0 - room)).abs() < SLACK, "down to it: {at}");
+    let at = asks(4, false);
+    assert!((at - (5.0 * 46.0 - room)).abs() < SLACK, "it stays: {at}");
+    assert!(asks(0, true).abs() < SLACK, "up to the first");
+    // The pointer on a row: nothing moves under it.
+    let f = app.get_layout_facts();
+    let position = slint::LogicalPosition::new(22.0, f.agents_y + 20.0);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    assert!(asks(5, true).abs() < SLACK, "not under the pointer");
+}
+
 #[test]
 fn the_agents_draw() {
     for (tone, pal, dark) in [
@@ -177,6 +221,14 @@ fn the_agents_draw() {
         assert!((80.0..200.0).contains(&h), "a short card: {h}");
         card.window().set_size(slint::LogicalSize::new(340.0, h));
         save(&format!("agents-card-{tone}"), card.window());
+        // The full reply says whose it is, at its head and in its field.
+        card.set_foot_note("Claude 2".into());
+        card.set_agent_name("Claude 2".into());
+        card.set_heading("Kjell is cheapest, at 189 kr with the cable in stock in town".into());
+        card.set_mode(1);
+        card.window()
+            .set_size(slint::LogicalSize::new(420.0, 180.0));
+        save(&format!("agents-full-{tone}"), card.window());
     }
     crate::look::apply_theme(
         &fb_theme::look::Appearance::Dark.resolve().palette,

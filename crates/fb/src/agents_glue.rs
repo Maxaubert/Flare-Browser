@@ -84,10 +84,12 @@ fn note_numbers(ui: &WinUi, all: &mut Numbers) {
     }
 }
 
-/// The rows of one window's terminal tabs. `gone`: the tabs whose agent ended just now.
+/// The rows of one window's terminal tabs. `gone`: the tabs whose agent ended just now. `looked`: the person has this
+/// window in front.
 fn look_at(
     id: WinId,
     ui: &mut WinUi,
+    looked: bool,
     numbers: &mut Numbers,
     gone: &mut Vec<(WinId, u64)>,
     now: Instant,
@@ -99,7 +101,7 @@ fn look_at(
     let seen = panel
         .active_tab()
         .map(|t| t.id)
-        .filter(|_| ui.term.dock.open);
+        .filter(|_| looked && ui.term.dock.open);
     let custom = &ui.picker.prefs.custom;
     let mut rows = Vec::new();
     for (tab, agent, facts) in panel.agent_facts() {
@@ -163,9 +165,23 @@ impl Ctl {
         self.parked
             .values()
             .for_each(|ui| note_numbers(ui, &mut numbers));
-        rows.extend(look_at(here, &mut self.win, &mut numbers, &mut gone, now));
+        let front = self.shell.front();
+        let looks = |id: WinId, ui: &WinUi| {
+            // A parked window is never Windows' front one: under the e2e the one used last counts.
+            id == front && (self.e2e || crate::quick_dot::in_front(ui.hwnd))
+        };
+        let looked = looks(here, &self.win);
+        rows.extend(look_at(
+            here,
+            &mut self.win,
+            looked,
+            &mut numbers,
+            &mut gone,
+            now,
+        ));
         for (id, ui) in &mut self.parked {
-            rows.extend(look_at(*id, ui, &mut numbers, &mut gone, now));
+            let looked = looks(*id, ui);
+            rows.extend(look_at(*id, ui, looked, &mut numbers, &mut gone, now));
         }
         rows.sort_by_key(|r| r.tab);
         for (window, tab) in gone {
