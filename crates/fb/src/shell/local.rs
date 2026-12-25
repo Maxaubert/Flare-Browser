@@ -95,6 +95,11 @@ impl Shell {
             }
             return;
         }
+        // A page's link gets no load that looks typed.
+        if !p.own.is(&p.heading) {
+            p.wait = None;
+            return;
+        }
         self.local_seq += 1;
         p.wait = Wait::new(&p.heading, self.local_seq, how, now);
         if p.wait.is_some() {
@@ -137,6 +142,7 @@ impl Shell {
             Tried::Load => {
                 log::info!("a local server is there: its page loads");
                 let url = w.url.clone();
+                p.own.send(&url);
                 self.web.navigate(id, &url);
                 true
             }

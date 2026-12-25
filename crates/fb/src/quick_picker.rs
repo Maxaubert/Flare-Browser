@@ -279,7 +279,28 @@ impl Ctl {
     /// started there or the tab's start line names, while it starts, or after while its process runs
     /// (`term::agent_live`). None: no tab, an ended one, or a shell only.
     pub(crate) fn quick_running(&self) -> Option<Running> {
-        let t = self.win.term.panel.as_ref()?.active_tab()?;
+        self.running_in(self.win.term.panel.as_ref()?.active_tab()?)
+    }
+
+    /// The terminal tab with an agent in it that a text of the app's own goes to: the one in front, else the one made
+    /// last. One that is away for a moment counts too (Claude Code starts its helper again on `/mcp`).
+    pub(crate) fn quick_agent_tab(&self) -> Option<u64> {
+        let panel = self.win.term.panel.as_ref()?;
+        let old = self.win.quick.restart_old();
+        let has = |t: &&crate::term::TermTab| {
+            let seen = self.win.quick.sessions.get(&t.id);
+            Some(t.id) != old
+                && !t.ended()
+                && (self.running_in(t).is_some()
+                    || seen.is_some_and(|s| s.agent.is_some() && !s.gone()))
+        };
+        (panel.active_tab().filter(has))
+            .or_else(|| panel.tabs.iter().rev().find(has))
+            .map(|t| t.id)
+    }
+
+    /// What runs in the terminal tab `t`.
+    fn running_in(&self, t: &crate::term::TermTab) -> Option<Running> {
         if t.ended() {
             return None;
         }

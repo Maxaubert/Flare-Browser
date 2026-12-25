@@ -10,6 +10,11 @@
 //!   serves both.
 //! - `local-sleep`: a watched page sleeps as any other.
 //! - `local-send`: a click on the count sends the errors to the agent once.
+//! - `local-send-server`: with a server in the terminal the agent starts in a tab of its own, the server gets nothing
+//!   typed, its row goes back to it, and a next click goes to the agent that runs. The card's button types nothing into
+//!   the server either.
+//! - `local-send-fails`: an agent that does not come leaves the terminal as it was, and a card says so.
+//! - `local-link`: a page's link to a server that is not there is no wait.
 
 use std::ffi::OsString;
 use std::io::Read;
@@ -144,7 +149,7 @@ fn chip_with(ctx: &Ctx, look: &str, flags: &[&str]) -> Result<(), String> {
     let url = format!("{}/clean", ctx.base);
     let port = ctx.base.rsplit(':').next().unwrap_or_default();
     echo(&mut run, &url)?;
-    let want = format!("Open 127.0.0.1:{port}");
+    let want = format!("127.0.0.1:{port}/clean");
     let s = run.wait_for("the offer", WAIT, |s| local(s)["offer"] == want.as_str())?;
     check(
         s["term"]["focused"] == true,
@@ -152,6 +157,15 @@ fn chip_with(ctx: &Ctx, look: &str, flags: &[&str]) -> Result<(), String> {
         &s,
     )?;
     shot(ctx, &mut run, &format!("local-chip-{look}"))?;
+    // Its tooltip has the whole address.
+    let at = |i: usize| s["local"]["offer_box"][i].as_f64().unwrap_or(0.0);
+    let (x, y) = ((at(0) + 20.0) as i64, (at(1) + at(3) / 2.0) as i64);
+    run.cmd(json!({"do": "hover-at", "x": x, "y": y}))?;
+    let tip = format!("Open {url} beside the page");
+    run.wait_for("the offer's tooltip", WAIT, |s| {
+        s["extensions"]["tip"]["want"] == tip.as_str()
+            || s["extensions"]["tip"]["shown"] == tip.as_str()
+    })?;
     run.cmd(json!({"do": "term-offer"}))?;
     let s = run.wait_for("the page beside", WAIT, |s| {
         s["split"]["panes"].as_array().map_or(0, Vec::len) == 2
@@ -169,10 +183,10 @@ fn chip_with(ctx: &Ctx, look: &str, flags: &[&str]) -> Result<(), String> {
     shot(ctx, &mut run, &format!("local-chip-open-{look}"))?;
     // Another one, refused: it does not come back.
     let other = format!("http://localhost:{}/", closed_port()?);
-    let label = format!(
-        "Open {}",
-        other.trim_start_matches("http://").trim_end_matches('/')
-    );
+    let label = other
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
     echo(&mut run, &other)?;
     run.wait_for("the other offer", WAIT, |s| {
         local(s)["offer"] == label.as_str()
@@ -337,6 +351,20 @@ fn errors_in(ctx: &Ctx, look: &str) -> Result<(), String> {
     // A click in the page adds one.
     run.script(false, "setTimeout(() => console.error('late'), 0); 1")?;
     run.wait_for("a later one", WAIT, |s| local(s)["label"] == "4")?;
+    // A flood, with a text too long to read in it: every one counts.
+    run.script(
+        false,
+        "for (let i = 0; i < 3000; i++) { console.log('x'.repeat(2000)); console.error('e' + i); } \
+         setTimeout(() => console.error('y'.repeat(300000)), 4000); 1",
+    )?;
+    let t = Instant::now();
+    run.wait_for("the flood's count", WAIT, |s| local(s)["label"] == "99+")?;
+    println!("    99+ after {:?}", t.elapsed());
+    // The rest of a flood is told with the next error.
+    run.wait_for("every error of a flood", WAIT, |s| {
+        local(s)["total"] == 3005 && local(s)["label"] == "99+"
+    })?;
+    println!("    3000 errors and logs counted after {:?}", t.elapsed());
     let clean = |s: &Value| local(s)["total"] == 0 && local(s)["label"] == "";
     for (url, title) in [
         (format!("{}/clean", ctx.base), CLEAN),
@@ -420,7 +448,142 @@ fn store_answers(run: &mut Run, page: &str, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A page's link to a server that is not there.
+pub fn link(ctx: &Ctx) -> Result<(), String> {
+    let page = format!("{}/boot", ctx.ad_base);
+    let mut run = start(ctx, &page, "dark")?;
+    run.wait_for("the page", START, |s| front_title(s, "fb-e2e boot"))?;
+    let url = format!("http://localhost:{}/reset?all=1", closed_port()?);
+    let nothing = |run: &mut Run, what: &str| {
+        std::thread::sleep(Duration::from_secs(4));
+        let s = run.cmd(json!({"do": "noop"}))?;
+        check(local(&s)["waiting"][0].is_null(), what, &s)
+    };
+    run.script(false, &format!("location.href = '{url}'; 1"))?;
+    run.wait_for("the failed page", WAIT, |s| {
+        s["url"] == url.as_str() && s["bar"]["loading"] == false
+    })?;
+    nothing(&mut run, "a page's link is no wait")?;
+    run.cmd(json!({"do": "chord", "key": "f5"}))?;
+    nothing(&mut run, "nor its reload")?;
+    // The person's own Enter there.
+    run.cmd(json!({"do": "address", "text": url}))?;
+    run.wait_for("the person's own address waits", WAIT, |s| {
+        local(s)["waiting"][0].is_string()
+    })?;
+    run.quit()
+}
+
 // ---- the send ----
+
+/// The page with errors and, in the terminal, a server that says what is typed into it. Gives its terminal tab.
+fn with_server(ctx: &Ctx) -> Result<Run, String> {
+    let mut run = start(ctx, &format!("{}/broken", ctx.base), "dark")?;
+    run.wait_for("the three errors", START, three)?;
+    std::thread::sleep(Duration::from_secs(2));
+    crate::term::open(&mut run)?;
+    let server = "node -e \"process.stdin.on('data', () => console.log('was' + ' typed')); \
+                  console.log('server' + ' up')\"";
+    crate::term::run_line(&mut run, server, "server up")?;
+    Ok(run)
+}
+
+/// The terminal has the keys while it shows, Ctrl+Space too.
+fn hide_terminal(run: &mut Run) -> Result<(), String> {
+    run.key("ctrl+`")?;
+    run.wait_for("the panel hidden", WAIT, |s| s["term"]["open"] == false)?;
+    Ok(())
+}
+
+fn term_tabs(s: &Value) -> &[Value] {
+    let tabs = s["term"]["panel"]["tabs"].as_array();
+    tabs.map_or(&[], Vec::as_slice)
+}
+
+/// The row of the terminal with no agent: a click brings the server back, and nothing was typed into it.
+fn back_to_server(run: &mut Run) -> Result<(), String> {
+    let s = run.wait_for("the server's row", WAIT, |s| s["terminals"][0].is_u64())?;
+    run.cmd(json!({"do": "agent-click", "term": s["terminals"][0]}))?;
+    let s = run.wait_for("the server in front", WAIT, |s| {
+        crate::term::has_row(s, "server up")
+    })?;
+    let typed = |s: &Value| {
+        crate::term::screen(s)
+            .iter()
+            .any(|r| r.contains("was typed"))
+    };
+    check(!typed(&s), "nothing was typed into the server", &s)
+}
+
+fn sent_is(s: &Value, n: usize) -> bool {
+    s["quick"]["sent"].as_array().map_or(0, Vec::len) == n && s["quick"]["held"].is_null()
+}
+
+pub fn send_server(ctx: &Ctx) -> Result<(), String> {
+    let mut run = with_server(ctx)?;
+    run.cmd(json!({"do": "term-start", "index": 4, "command": crate::quick::lines(ctx)}))?;
+    run.cmd(json!({"do": "issues-send"}))?;
+    let s = run.wait_for("the agent in a tab of its own", WAIT, |s| {
+        term_tabs(s).len() == 2 && s["quick"]["held"].is_string()
+    })?;
+    check(s["card"]["shown"] != true, "no card", &s)?;
+    run.wait_for("the errors sent", Duration::from_secs(40), |s| {
+        sent_is(s, 1)
+    })?;
+    shot(ctx, &mut run, "local-send-server")?;
+    back_to_server(&mut run)?;
+    // The guard against a double click.
+    std::thread::sleep(Duration::from_secs(2));
+    run.cmd(json!({"do": "issues-send"}))?;
+    let s = run.wait_for("sent to the agent behind", WAIT, |s| sent_is(s, 2))?;
+    check(term_tabs(&s).len() == 2, "no third tab", &s)?;
+    std::thread::sleep(Duration::from_secs(1));
+    back_to_server(&mut run)?;
+    run.quit()?;
+    // The bar's own text with the server in front: refused, and the card's button starts beside it.
+    let mut run = with_server(ctx)?;
+    run.cmd(json!({"do": "term-start", "index": 4, "command": crate::quick::lines(ctx)}))?;
+    hide_terminal(&mut run)?;
+    crate::quick::open_bar(ctx, &mut run, "local-send-bar")?;
+    run.cmd(json!({"do": "type-here", "text": "hello there"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("the card", WAIT, |s| {
+        s["quick"]["card"]["action"] == "Start Claude" && s["card"]["shown"] == true
+    })?;
+    std::thread::sleep(Duration::from_millis(600));
+    run.cmd(json!({"do": "card-press", "what": "act"}))?;
+    let s = run.wait_for("the text sent", Duration::from_secs(40), |s| sent_is(s, 1))?;
+    check(term_tabs(&s).len() == 2, "a tab of its own", &s)?;
+    back_to_server(&mut run)?;
+    run.quit()
+}
+
+pub fn send_fails(ctx: &Ctx) -> Result<(), String> {
+    let mut run = with_server(ctx)?;
+    run.cmd(json!({"do": "term-start", "index": 4, "command": "echo no-agent"}))?;
+    run.cmd(json!({"do": "issues-send"}))?;
+    run.wait_for("the agent's tab", WAIT, |s| term_tabs(s).len() == 2)?;
+    // Another click while it waits says so.
+    std::thread::sleep(Duration::from_millis(2100));
+    run.cmd(json!({"do": "issues-send"}))?;
+    run.wait_for("the card that it waits", WAIT, |s| {
+        s["card"]["shown"] == true && s["quick"]["card"]["title"] == "Claude is starting"
+    })?;
+    let s = run.wait_for("the card that it failed", Duration::from_secs(30), |s| {
+        s["quick"]["card"]["title"] == "Claude did not start"
+    })?;
+    check(
+        term_tabs(&s).len() == 1 && sent_is(&s, 0) && crate::term::has_row(&s, "server up"),
+        "the server is in front again, alone",
+        &s,
+    )?;
+    shot(ctx, &mut run, "local-send-fails")?;
+    hide_terminal(&mut run)?;
+    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    let s = run.wait_for("the bar", WAIT, |s| s["quick"]["state"] == "open")?;
+    check(s["quick"]["text"] == "", "the bar opens empty", &s)?;
+    run.quit()
+}
 
 pub fn send(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, &format!("{}/broken", ctx.base), "dark")?;

@@ -3,7 +3,7 @@
 //! ([`crate::url::is_local_url`]), and only while its document is there: each new document begins with
 //! [`IssueNews::Cleared`]. No other site ever runs with the domains on for this.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::core::BOOL;
 
 use crate::backend::{IssueKind, IssueNews, PageIssue, ViewSink, WebEvent};
-use crate::bridge::{call, get_string, hear};
+use crate::bridge::{call, get_string, hear_start};
 use crate::runtime_use::RuntimeUse;
 use crate::url::is_local_url;
 
@@ -23,9 +23,13 @@ const URL_MAX: usize = 300;
 const PER_SECOND: u32 = 50;
 /// The errors of one document that are counted one by one; after them they are counted in lots.
 const ONE_BY_ONE: u32 = 200;
-/// The engine keeps what a page logs while the domain is on: it is told to let go after this many calls.
+/// No more of one event is read (UTF-16 characters): a page may log a text of any size.
+const EVENT_MAX: usize = 64 * 1024;
+/// The engine keeps what a page logs and throws while the domain is on: it is told to let go after this many.
 const RELEASE_EVERY: u32 = 100;
 const CONSOLE_CALL: &str = "Runtime.consoleAPICalled";
+const EXCEPTION: &str = "Runtime.exceptionThrown";
+const LOG_ENTRY: &str = "Log.entryAdded";
 
 fn cut(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
@@ -67,12 +71,31 @@ fn shown(v: &Value) -> String {
     }
 }
 
+/// The event may be an error, by its text alone: most are plain logs, and those are not read.
+fn may_be_error(name: &str, json: &str) -> bool {
+    match name {
+        CONSOLE_CALL => json.contains(r#""type":"error""#) || json.contains(r#""type":"assert""#),
+        LOG_ENTRY => json.contains(r#""level":"error""#) && !json.contains("403 (Blocked)"),
+        _ => true,
+    }
+}
+
+/// An error whose event is too long to be read.
+fn too_long(name: &str) -> PageIssue {
+    PageIssue {
+        kind: if name == EXCEPTION {
+            IssueKind::Exception
+        } else {
+            IssueKind::Console
+        },
+        text: "An error with a very long text".to_string(),
+        url: String::new(),
+        line: 0,
+    }
+}
+
 /// A `Runtime.consoleAPICalled` event: the error it is, if it is one.
 fn console(json: &str) -> Option<PageIssue> {
-    // Most calls are plain logs, some of them big: they are not read.
-    if !json.contains(r#""type":"error""#) && !json.contains(r#""type":"assert""#) {
-        return None;
-    }
     let v: Value = serde_json::from_str(json).ok()?;
     let kind = v["type"].as_str()?;
     if !matches!(kind, "error" | "assert") {
@@ -117,9 +140,6 @@ fn exception(json: &str) -> Option<PageIssue> {
 /// A `Log.entryAdded` event: a request that failed, or an error of the engine's own (a refused script). Not a missing
 /// `favicon.ico` (every page is asked for one), nor what the ad blocker stopped.
 fn log_entry(json: &str) -> Option<PageIssue> {
-    if !json.contains(r#""level":"error""#) {
-        return None;
-    }
     let v: Value = serde_json::from_str(json).ok()?;
     let e = &v["entry"];
     if e["level"] != "error" {
@@ -163,6 +183,14 @@ enum Say {
 }
 
 impl Pace {
+    /// One more error would be told in full now: only then is it worth reading.
+    fn full(&self, now: Instant) -> bool {
+        self.in_second < PER_SECOND
+            || self
+                .second
+                .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1))
+    }
+
     fn one_more(&mut self, now: Instant) -> Say {
         self.all = self.all.saturating_add(1);
         let over = |t: Instant| now.saturating_duration_since(t) >= Duration::from_secs(1);
@@ -215,44 +243,65 @@ pub(crate) fn watch(webview: &ICoreWebView2, runtime: Rc<RuntimeUse>, sink: View
         // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
         let _ = unsafe { webview.add_ContentLoading(&h, &mut token) };
     }
-    let say = Rc::new(RefCell::new(move |i: PageIssue| {
-        let mut p = pace.get();
-        let news = p.one_more(Instant::now());
+    // In a flood the errors over the limit are counted unread.
+    let say = Rc::new(move |read: &dyn Fn() -> Option<PageIssue>| {
+        let (now, mut p) = (Instant::now(), pace.get());
+        let i = if p.full(now) {
+            let Some(i) = read() else { return };
+            Some(i)
+        } else {
+            None
+        };
+        let news = p.one_more(now);
         pace.set(p);
         let send = |news: IssueNews| sink.send(|tab| WebEvent::Issue { tab, news });
-        match news {
-            Say::Full(more) => {
+        match (news, i) {
+            (Say::Full(more), Some(i)) => {
                 if more > 0 {
                     send(IssueNews::More(more));
                 }
                 send(IssueNews::Add(i));
             }
-            Say::Count(n) => send(IssueNews::More(n)),
-            Say::Nothing => {}
+            (Say::Full(more), None) => send(IssueNews::More(more + 1)),
+            (Say::Count(n), _) => send(IssueNews::More(n)),
+            (Say::Nothing, _) => {}
         }
-    }));
-    let events: [(&str, Read); 3] = [
+    });
+    let events: [(&'static str, Read); 3] = [
         (CONSOLE_CALL, console),
-        ("Runtime.exceptionThrown", exception),
-        ("Log.entryAdded", log_entry),
+        (EXCEPTION, exception),
+        (LOG_ENTRY, log_entry),
     ];
+    // What the page logged and threw since the engine let go of it: both are kept in the same group.
+    let kept = Rc::new(Cell::new(0u32));
     for (name, read) in events {
-        let (runtime, say, logged) = (Rc::clone(&runtime), Rc::clone(&say), Cell::new(0u32));
-        hear(webview, name, move |w, json| {
+        let (runtime, say, kept) = (Rc::clone(&runtime), Rc::clone(&say), Rc::clone(&kept));
+        hear_start(webview, name, EVENT_MAX, move |w, json, end| {
             // The bridge has the domain on for pages of its own: those are not watched.
             if !runtime.watching() {
                 return;
             }
-            if name == CONSOLE_CALL {
-                logged.set(logged.get() + 1);
-                if logged.get() >= RELEASE_EVERY {
-                    logged.set(0);
+            if name != LOG_ENTRY {
+                kept.set(kept.get() + 1);
+                if kept.get() >= RELEASE_EVERY {
+                    kept.set(0);
                     let group = r#"{"objectGroup":"console"}"#;
                     call(w, "Runtime.releaseObjectGroup", group, |_| {});
                 }
             }
-            if let Some(i) = read(&json) {
-                (say.borrow_mut())(i);
+            // The names are in the order of the alphabet: a call's `type` is its last.
+            let told = match end.as_deref() {
+                Some(end) if name == CONSOLE_CALL => end,
+                _ => json.as_str(),
+            };
+            if may_be_error(name, told) {
+                say(&|| {
+                    if end.is_some() {
+                        Some(too_long(name))
+                    } else {
+                        read(&json)
+                    }
+                });
             }
         });
     }
@@ -296,6 +345,17 @@ mod tests {
             None
         );
         assert_eq!(e("warning", ""), None);
+        // What is read at all, by the text alone.
+        assert!(may_be_error(CONSOLE_CALL, r#"{"type":"error","args":[]}"#));
+        assert!(!may_be_error(
+            CONSOLE_CALL,
+            r#"{"type":"log","args":[{"type":"object","subtype":"error"}]}"#
+        ));
+        assert!(may_be_error(EXCEPTION, "{}"));
+        assert!(!may_be_error(
+            LOG_ENTRY,
+            r#"{"entry":{"level":"error","text":"a status of 403 (Blocked)"}}"#
+        ));
         assert_eq!(parts(console("nope")), None);
     }
 
@@ -377,7 +437,8 @@ mod tests {
         let t = Instant::now();
         let mut p = Pace::default();
         let (mut full, mut told, mut events) = (0, 0, 0);
-        for _ in 0..10_000 {
+        for n in 0..10_000 {
+            assert_eq!(p.full(t), n < PER_SECOND, "read only what is sent");
             match p.one_more(t) {
                 Say::Full(n) => {
                     full += 1;
@@ -395,6 +456,7 @@ mod tests {
         assert!(told > 10_000 - PER_SECOND, "{told}");
         assert!(events < 500, "{events}");
         // The next second tells the rest with its first one.
+        assert!(p.full(t + Duration::from_secs(1)));
         let Say::Full(rest) = p.one_more(t + Duration::from_secs(1)) else {
             panic!("the next second is sent in full");
         };

@@ -151,13 +151,16 @@ impl Shell {
             return;
         }
         // Sent somewhere: the tab is like any other, and where it lands is a visit, the new tab's own address too.
-        if let Some(p) = self.pages.get_mut(id)
-            && p.start_load
-        {
-            p.untouched = false;
-            p.start_load = false;
-            p.new_tab = false;
-            p.visited.clear();
+        if let Some(p) = self.pages.get_mut(id) {
+            // A server's answer on its way does not take the tab back.
+            p.wait = None;
+            p.own.send(url);
+            if p.start_load {
+                p.untouched = false;
+                p.start_load = false;
+                p.new_tab = false;
+                p.visited.clear();
+            }
         }
         if self.hold_tab.as_deref() == Some(id)
             && let Some(held) = &mut self.held_url
@@ -419,6 +422,7 @@ impl Shell {
                 self.touch(&id);
                 if let Some(p) = self.pages.get_mut(&id) {
                     p.quiet = None;
+                    p.wait = None;
                 }
                 self.web.go(&id, nav);
             }
@@ -648,7 +652,9 @@ impl Shell {
         }
         if self.page_is_gone(id) {
             self.remake_view(id);
-        } else if self.pages.contains_key(id) {
+        } else if let Some(p) = self.pages.get_mut(id) {
+            let url = p.committed.clone();
+            p.own.reload(&url);
             self.web.go(id, Nav::Reload);
         }
     }

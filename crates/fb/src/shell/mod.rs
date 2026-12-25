@@ -302,6 +302,8 @@ pub struct PageState {
     /// The errors of its page, one this PC serves itself, and the wait for the server of such a page (`local.rs`).
     pub issues: crate::local_page::Issues,
     pub wait: Option<crate::local_page::Wait>,
+    /// The local address the person or the app sent it to: the only one it waits for.
+    pub own: crate::local_page::Own,
 }
 
 impl PageState {
@@ -1330,6 +1332,7 @@ impl Shell {
         p.ready = false;
         p.failed = None;
         let url = p.url.clone();
+        p.own.send(&url);
         let area = self.pane_of(id).unwrap_or(self.win.bounds);
         self.placed.insert(id.to_string(), area);
         let first = self.first_address(id, &url);
@@ -1377,6 +1380,11 @@ impl Shell {
                 }
             },
         );
+        if !self.opening_by_page
+            && let Some(p) = self.pages.get_mut(id)
+        {
+            p.own.send(url);
+        }
         let visible = front && self.win.air.phase == Phase::Live;
         let area = self.pane_of(id).unwrap_or(self.win.bounds);
         self.placed.insert(id.to_string(), area);
@@ -1468,6 +1476,7 @@ impl Shell {
             quiet: None,
             issues: crate::local_page::Issues::NONE,
             wait: None,
+            own: crate::local_page::Own::NONE,
         };
         self.active()
             .and_then(|a| self.pages.get(a))

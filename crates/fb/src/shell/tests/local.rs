@@ -185,6 +185,50 @@ fn the_engine_s_own_tries_keep_the_wait_and_a_file_ends_it() {
     assert_eq!(wait_of(&s, &id), None);
 }
 
+/// Review of PR 192: the address a page chose was loaded again as if the person had typed it.
+#[test]
+fn a_page_s_link_to_a_server_that_is_not_there_never_waits() {
+    let reset = "http://localhost:5173/reset";
+    let (mut s, fake, seen, id) = local("https://example.com/");
+    loading(&mut s, &id, "https://example.com/", 1);
+    loaded(&mut s, &id, "https://example.com/", 1, "ok");
+    failed(&mut s, &id, reset, 2, "12");
+    assert_eq!(wait_of(&s, &id), None);
+    // Nor by the person's reload of the failed page, nor in a tab the page opened.
+    s.go(Nav::Reload);
+    failed(&mut s, &id, reset, 3, "12");
+    assert_eq!(wait_of(&s, &id), None);
+    let opened = s.new_tab_by_page(reset, id.clone());
+    drain(&mut s, &seen);
+    failed(&mut s, &opened, reset, 1, "12");
+    assert_eq!(wait_of(&s, &opened), None);
+    // The person's own Enter there is waited for.
+    s.go_to(&id, reset);
+    failed(&mut s, &id, reset, 4, "12");
+    assert!(wait_of(&s, &id).is_some());
+    assert_eq!(navigations(&fake), [reset]);
+}
+
+/// Review of PR 192: an answer that came between the person's Enter and the engine's word of it took the tab back.
+#[test]
+fn a_server_s_answer_does_not_take_back_a_tab_sent_elsewhere() {
+    for back in [false, true] {
+        let (mut s, fake, _seen, id) = local(APP);
+        failed(&mut s, &id, APP, 1, "12");
+        let at = Instant::now() + Duration::from_secs(2);
+        let probe = s.take_local_probes(at).remove(0);
+        if back {
+            s.go(Nav::Back);
+        } else {
+            s.go_to(&id, "https://example.com/");
+        }
+        s.local_answer(&id, probe.seq, true, at);
+        let sent = navigations(&fake);
+        assert!(!sent.contains(&APP.to_string()), "{sent:?}");
+        assert_eq!(wait_of(&s, &id), None);
+    }
+}
+
 #[test]
 fn a_redirect_on_the_way_keeps_the_wait() {
     let (mut s, _fake, _seen, id) = local(APP);

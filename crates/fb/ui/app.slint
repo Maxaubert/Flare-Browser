@@ -723,6 +723,7 @@ export component AppWindow inherits Window {
     in property <string> term-status;
     // The local address the terminal shows, offered in its header, and the offer's box.
     in property <string> term-offer;
+    in property <string> term-offer-tip;
     callback term-offer-answer(bool);
     out property <length> term-offer-x: term.offer-x;
     out property <length> term-offer-y: term.offer-y;
@@ -1484,6 +1485,7 @@ export component AppWindow inherits Window {
                         find-readout: root.term-find-readout;
                         status: root.term-status;
                         offer: root.term-offer;
+                        offer-tip: root.term-offer-tip;
                         offer-answer(open) => { root.term-offer-answer(open); }
                         loading: root.term-loading;
                         key(t, c, s, a) => { return root.term-key(t, c, s, a); }

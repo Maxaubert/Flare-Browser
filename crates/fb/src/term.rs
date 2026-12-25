@@ -1527,6 +1527,12 @@ impl Panel {
         self.send_key_to(id, key)
     }
 
+    /// A program runs in the shell of the tab in front (a dev server). Looks at the system's processes: not each frame.
+    pub fn front_runs(&self) -> bool {
+        self.active_tab()
+            .is_some_and(|t| !t.ended() && fb_win::proc_watch::has_child(t.pid()))
+    }
+
     /// Types `start` into the tab in front's shell, which waits behind its loading cover again (the card's "Start
     /// Claude"). False when there is no live tab.
     pub fn start_in_front(&mut self, start: StartCmd) -> bool {

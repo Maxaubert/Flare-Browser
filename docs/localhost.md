@@ -5,19 +5,26 @@ https, at any port. Your home network and names such as `app.localhost` are not 
 
 ## What you see
 - **The offer.** The terminal shows a local address: "Open localhost:5173" and an x come at the start of the panel's
-  header. A click opens the page beside the one in front, and the keys stay in the terminal. A tab that has the page
+  header, with the path and the query when there are any. In a narrow panel the word "Open" goes first; the tooltip has
+  the whole address. A click opens the page beside the one in front, and the keys stay in the terminal. A tab that has the page
   comes there instead, a blank tab in front takes it, and with no room for a second pane it is a tab in front. The offer
   is away while its page shows. After a click it comes back once the address left the screen and is printed again. The x
   hides that address for good in this terminal.
 - **The wait.** A local page that does not load as its server is not there: the tab is called "Waiting for
   localhost:5173". The port is tried each second for a minute, then every 5 seconds, and the page loads once something
-  listens. A server that takes the connection and gives no page is asked less and less, at most every 10 seconds. The
-  wait ends with a good load, another address, a stop, a download, a crash, level 2 sleep or the tab's end. A server that
+  listens. A server that gives no page, or ends at each load and starts again, is asked less and less: the pause after a
+  failed load of ours doubles up to 10 seconds and stays so while the wait lasts. Only an address that you or the app
+  chose is waited for: typed, offered, a bookmark, a restored tab, or your reload of a page that loaded. A page's link,
+  form or new tab to a server that is not there gets the engine's own tries and no more, as a load of the wait looks
+  like a typed one to the server. The wait ends with a good load, another address, a stop, a download, a crash, level 2 sleep or the tab's end. A server that
   stops while its page is open changes nothing until the page is loaded again.
 - **The errors.** A red count in the address field, left of the permission icons: failed `console.error` and
   `console.assert` calls, uncaught exceptions and failed requests of the page in front. Not warnings, a missing
   `favicon.ico`, what the ad blocker stopped, or an extension's errors. A click sends them to the AI in the terminal at
-  once (the picked one starts when none runs). The next click on the same page counts after 2 seconds. In a narrow field
+  once: the one in the tab in front, else one in another terminal tab of the window. When none runs, the picked one
+  starts in a terminal tab of its own, in front; a server or a shell that was there goes on, gets nothing typed, and is
+  the "Terminal" row under the agents ([quick-message.md](quick-message.md) 2.8). When the agent does not come, its tab
+  closes again and a card says so. The next click on the same page counts after 2 seconds. In a narrow field
   the zoom and the icons go before the count does.
 
 ## How it works
@@ -30,7 +37,9 @@ https, at any port. Your home network and names such as `app.localhost` are not 
   each, nothing sent.
 - `fb-web/src/page_watch.rs` hears `Runtime.consoleAPICalled`, `Runtime.exceptionThrown` and `Log.entryAdded`, only in a
   tab's page at a local address. `ContentLoading` starts each document's count. At most 50 errors a second are sent in
-  full, the rest are only counted, and at most 50 different ones are kept. Error texts and addresses are never logged.
+  full, the rest are only counted (and not read), and at most 50 different ones are kept. No more than 64 K characters
+  of one event are read; an error longer than that counts with no text of its own. The engine still builds each event's
+  text and the first part is copied on the UI thread: that cannot be left out. Error texts and addresses are never logged.
 - `fb-web/src/runtime_use.rs` is the only place that turns a page's Runtime domain on or off: the page bridge (the
   store's button, the new tab page) uses it too.
 - Under `--e2e` all of it is off but for `--e2e-local-tools` (the runner's own pages are on 127.0.0.1).
@@ -48,7 +57,12 @@ https, at any port. Your home network and names such as `app.localhost` are not 
 ## Not done
 - A helper tool with which the AI reads the errors by itself (`page_errors` in the design). The click is the only way.
 - Errors in frames of another site and in workers.
-- A failed form post is asked for again as a plain load of the same address.
+- The wait is said by the tab's name only: the page area keeps the engine's error page, so with the sidebar hidden
+  nothing says that the page loads by itself. A mark in the address field needs a look first.
+- No keys for the offer and the count: like the address field's other icons they are for the mouse and screen readers.
+  Which keys is Max's choice.
+- The bar (Ctrl+Space) still writes to the terminal tab in front only.
 
 Tests: units beside the code, `shell/tests/local.rs`; e2e `local-chip`, `local-chip-light`, `local-chip-focus` (hidden
-desktop), `local-wait`, `local-errors`, `local-errors-light`, `local-bridge`, `local-send`, `local-sleep`.
+desktop), `local-wait`, `local-errors`, `local-errors-light`, `local-bridge`, `local-send`, `local-send-server`,
+`local-send-fails`, `local-link`, `local-sleep`.

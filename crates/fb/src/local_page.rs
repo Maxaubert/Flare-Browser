@@ -48,6 +48,35 @@ impl Offers {
     }
 }
 
+/// The most of an address the offer's words show; its tooltip has more of it.
+const OFFER_MAX: usize = 60;
+const OFFER_TIP_MAX: usize = 300;
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max - 1).collect();
+    out.push('\u{2026}');
+    out
+}
+
+/// What the offer of `url` says, and its tooltip: the path and the query too, as a click asks for them.
+pub fn offer_words(url: &str) -> Option<(String, String)> {
+    let label = local_origin(url)?.label();
+    let u = plain(url)?;
+    let mut words = label;
+    if u.path() != "/" || u.query().is_some() {
+        words.push_str(u.path());
+        if let Some(q) = u.query() {
+            words.push('?');
+            words.push_str(q);
+        }
+    }
+    let tip = format!("Open {} beside the page", cut(u.as_str(), OFFER_TIP_MAX));
+    Some((cut(&words, OFFER_MAX), tip))
+}
+
 // ---- the wait for a server ----
 
 /// The port is tried this often in the wait's first minute, then every [`SLOW`].
@@ -66,7 +95,11 @@ pub struct Wait {
     pub seq: u64,
     since: Instant,
     next: Instant,
+    /// The pause after a load of ours that failed. It only grows: a server that ends at each load and starts again is
+    /// down between two of them.
     gap: Duration,
+    /// No load of ours before this.
+    rest: Instant,
     asked: bool,
     /// The address was loaded again: a new failure means that the server is there and is not ready.
     tried: bool,
@@ -100,6 +133,7 @@ impl Wait {
             since: now,
             next: if doubt { now } else { now + FAST },
             gap: FAST,
+            rest: now,
             asked: false,
             tried: false,
             doubt,
@@ -113,6 +147,7 @@ impl Wait {
         let ours = std::mem::take(&mut self.tried);
         if ours {
             self.gap = (self.gap * 2).min(GAP_MAX);
+            self.rest = now + self.gap;
         }
         match how {
             Failed::NoServer => {
@@ -152,6 +187,10 @@ impl Wait {
         if std::mem::take(&mut self.doubt) && up {
             return Tried::End;
         }
+        if up && now < self.rest {
+            self.next = self.rest;
+            return Tried::Again;
+        }
         if up {
             self.tried = true;
             // Its load says when to look next; this only counts when no word of it comes.
@@ -159,10 +198,66 @@ impl Wait {
             return Tried::Load;
         }
         self.known = true;
-        self.gap = FAST;
         let slow = now.saturating_duration_since(self.since) >= FAST_FOR;
         self.next = now + if slow { SLOW } else { FAST };
         Tried::Again
+    }
+}
+
+/// The local address of a tab that the person or the app chose, not a page (docs/localhost.md): only that one is waited
+/// for. A load of the wait looks like a typed one to the server, so a page must not get one by its link.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Own {
+    /// The tab was sent there, and no navigation there was seen yet.
+    sent: Option<String>,
+    at: Option<String>,
+    /// The page in front loaded well.
+    good: bool,
+}
+
+impl Own {
+    pub const NONE: Own = Own {
+        sent: None,
+        at: None,
+        good: false,
+    };
+
+    /// The person or the app sends the tab to `url`.
+    pub fn send(&mut self, url: &str) {
+        self.sent = local_origin(url).is_some().then(|| url.to_string());
+    }
+
+    /// The person loads the page at `url` again: theirs too, if they saw it.
+    pub fn reload(&mut self, url: &str) {
+        if self.good {
+            self.send(url);
+        }
+    }
+
+    /// A navigation to `url` began (`new`), or is redirected there from `from`.
+    pub fn began(&mut self, url: &str, new: bool, from: &str) {
+        if new {
+            if self.sent.as_deref().is_some_and(|s| same_address(s, url)) {
+                self.at = self.sent.take();
+            }
+        } else if self.is(from) && local_origin(from) == local_origin(url) {
+            self.at = Some(url.to_string());
+        }
+    }
+
+    /// The page itself changed its address (`history.pushState`).
+    pub fn moved(&mut self, from: &str, to: &str) {
+        if self.is(from) {
+            self.at = Some(to.to_string());
+        }
+    }
+
+    pub fn ended(&mut self, ok: bool) {
+        self.good = ok;
+    }
+
+    pub fn is(&self, url: &str) -> bool {
+        self.at.as_deref().is_some_and(|a| same_address(a, url))
     }
 }
 
@@ -190,18 +285,22 @@ pub fn failed_as(status: &str) -> Failed {
     }
 }
 
-/// The two addresses name one page: the same but for the `#fragment`. An address with no path is any page of its server.
+fn plain(u: &str) -> Option<url::Url> {
+    let mut u = url::Url::parse(u).ok()?;
+    u.set_fragment(None);
+    Some(u)
+}
+
+/// The same address but for the `#fragment`.
+fn same_address(a: &str, b: &str) -> bool {
+    plain(a).is_some_and(|a| plain(b) == Some(a))
+}
+
+/// The two addresses name one page. An address with no path is any page of its server.
 pub fn same_page(printed: &str, open: &str) -> bool {
-    let plain = |u: &str| {
-        let mut u = url::Url::parse(u).ok()?;
-        u.set_fragment(None);
-        Some(u)
-    };
-    let (Some(p), Some(o)) = (plain(printed), plain(open)) else {
-        return false;
-    };
-    p == o
-        || (p.path() == "/" && p.query().is_none() && local_origin(printed) == local_origin(open))
+    same_address(printed, open)
+        || (plain(printed).is_some_and(|p| p.path() == "/" && p.query().is_none())
+            && local_origin(printed) == local_origin(open))
 }
 
 // ---- the errors of a page ----
@@ -360,6 +459,86 @@ mod tests {
             assert_eq!(w.answered(true, now), Tried::Load);
             assert!(w.failed_again(Failed::NoServer, now));
         }
+    }
+
+    /// Review of PR 192: the port seen down between two loads set the pause back to a second.
+    #[test]
+    fn a_server_that_ends_at_each_load_is_loaded_less_and_less() {
+        for how in [Failed::NoServer, Failed::Unsaid] {
+            let t = Instant::now();
+            let s = Duration::from_secs;
+            let mut w = Wait::new("http://localhost:5173/", 1, Failed::NoServer, t).unwrap();
+            let (mut now, mut loads) = (t, Vec::new());
+            // Down for 500 ms after each load, looked at 10 times a second.
+            let mut down_until = t + s(1);
+            while now < t + s(60) {
+                now += Duration::from_millis(100);
+                if w.due(now) && w.answered(now >= down_until, now) == Tried::Load {
+                    loads.push(now);
+                    down_until = now + Duration::from_millis(500);
+                    assert!(w.failed_again(how, now));
+                }
+            }
+            let gaps: Vec<u64> = loads.windows(2).map(|p| (p[1] - p[0]).as_secs()).collect();
+            assert!(gaps.len() >= 6, "{how:?}: {gaps:?}");
+            for (g, least) in gaps.iter().zip([2, 4, 8, 10, 10, 10]) {
+                assert!((least..=least + 1).contains(g), "{how:?}: {gaps:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_address_the_person_chose_is_their_own() {
+        let (a, b) = (
+            "http://localhost:5173/",
+            "http://localhost:5173/reset?all=1",
+        );
+        let mut o = Own::NONE;
+        o.began(a, true, "");
+        assert!(!o.is(a), "a page's own");
+        o.send("http://localhost:5173");
+        // The page before it went on once more in between.
+        o.began("https://example.com/", true, "");
+        assert!(!o.is(a));
+        o.began(a, true, "https://example.com/");
+        assert!(o.is(a) && o.is("http://localhost:5173/#top"));
+        // Its server sends it on; a page's link does not count, and the page's own step does.
+        o.began("http://localhost:5173/login", false, a);
+        assert!(o.is("http://localhost:5173/login") && !o.is(a));
+        o.began(b, true, "http://localhost:5173/login");
+        assert!(!o.is(b));
+        o.moved("http://localhost:5173/login", "http://localhost:5173/home");
+        assert!(o.is("http://localhost:5173/home"));
+        // A site sends it here: not the address the person chose.
+        let mut o = Own::NONE;
+        o.send("https://example.com/");
+        o.began("https://example.com/", true, "");
+        o.began(b, false, "https://example.com/");
+        assert!(!o.is(b));
+        // The person loads a page again that they saw, or one that never came.
+        o.reload(b);
+        o.began(b, true, b);
+        assert!(!o.is(b));
+        o.ended(true);
+        o.reload(b);
+        o.began(b, true, b);
+        assert!(o.is(b));
+    }
+
+    #[test]
+    fn the_offer_says_all_a_click_asks_for() {
+        let words = |u: &str| offer_words(u).unwrap();
+        assert_eq!(words("http://localhost:5173/").0, "localhost:5173");
+        let (w, tip) = words("http://localhost:8080/api/reset?all=1#x");
+        assert_eq!(w, "localhost:8080/api/reset?all=1");
+        assert_eq!(
+            tip,
+            "Open http://localhost:8080/api/reset?all=1 beside the page"
+        );
+        let (w, tip) = words(&format!("http://localhost:1/{}", "a".repeat(900)));
+        assert_eq!(w.chars().count(), OFFER_MAX);
+        assert!(tip.chars().count() < OFFER_TIP_MAX + 30);
+        assert!(offer_words("https://example.com/").is_none());
     }
 
     #[test]

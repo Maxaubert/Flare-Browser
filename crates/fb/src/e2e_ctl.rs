@@ -667,6 +667,7 @@ impl Ctl {
         state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
         state["agents"] = self.agents_json();
+        state["terminals"] = self.plain_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
         state["page_keys"] = serde_json::json!({
             "heard": fb_web::host::heard_keys().iter().map(|(k, taken)| serde_json::json!({

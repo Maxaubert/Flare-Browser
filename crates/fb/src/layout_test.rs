@@ -460,9 +460,9 @@ fn the_error_count_keeps_clear_of_the_rest_of_the_field() {
 #[test]
 fn the_terminals_offer_fits_a_narrow_panel() {
     for (panel, words) in [
-        (220.0, "Open localhost:65535"),
-        (150.0, "Open 127.0.0.1:65535"),
-        (900.0, "Open localhost:80"),
+        (220.0, "localhost:65535"),
+        (150.0, "127.0.0.1:65535"),
+        (900.0, "localhost:80"),
     ] {
         let app = window(0, 1200, 700, false, 0, true);
         app.set_term_docked(true);

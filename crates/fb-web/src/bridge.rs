@@ -43,6 +43,30 @@ pub(crate) fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>
     }
 }
 
+/// How much of a long text's end is read with its start.
+const END_READ: usize = 64;
+
+/// [`get_string`], but no more than the first `max` characters (UTF-16) are copied; and when more came, the text's last
+/// ones ([`END_READ`]).
+fn get_start(
+    max: usize,
+    f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>,
+) -> (String, Option<String>) {
+    let mut p = PWSTR::null();
+    if f(&mut p).is_err() || p.is_null() {
+        return (String::new(), None);
+    }
+    // SAFETY: the string is ours until `take_pwstr` frees it, and ends with a NUL.
+    let all = unsafe { p.as_wide() };
+    let end = (all.len() > max)
+        .then(|| String::from_utf16_lossy(&all[all.len().saturating_sub(END_READ)..]));
+    if end.is_some() {
+        // SAFETY: `max` is a place inside the string; `all` is not used any more.
+        unsafe { *p.0.add(max) = 0 };
+    }
+    (webview2_com::take_pwstr(p), end)
+}
+
 /// Calls the DevTools method `method` with `params`; `then` gets the answer's JSON (None: it failed).
 pub(crate) fn call(
     webview: &ICoreWebView2,
@@ -79,6 +103,16 @@ pub(crate) fn hear(
     name: &'static str,
     got: impl Fn(&ICoreWebView2, String) + 'static,
 ) {
+    hear_start(webview, name, usize::MAX, move |w, json, _| got(w, json));
+}
+
+/// [`hear`], with no more than the first `max` characters of an event's parameters, and their end when more came.
+pub(crate) fn hear_start(
+    webview: &ICoreWebView2,
+    name: &'static str,
+    max: usize,
+    got: impl Fn(&ICoreWebView2, String, Option<String>) + 'static,
+) {
     let wide_name = wide(name);
     // SAFETY: a live view; `wide_name` is NUL-terminated and outlives the call.
     let receiver = unsafe { webview.GetDevToolsProtocolEventReceiver(PCWSTR(wide_name.as_ptr())) };
@@ -89,7 +123,8 @@ pub(crate) fn hear(
     let h = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |w, args| {
         if let (Some(w), Some(args)) = (w, args) {
             // SAFETY: `args` is the live argument of this callback.
-            got(&w, get_string(|p| unsafe { args.ParameterObjectAsJson(p) }));
+            let (json, end) = get_start(max, |p| unsafe { args.ParameterObjectAsJson(p) });
+            got(&w, json, end);
         }
         Ok(())
     }));
@@ -250,6 +285,21 @@ pub(crate) fn reply(webview: &ICoreWebView2, context: i64, js: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_text_is_read_to_its_limit() {
+        let read = |max| {
+            get_start(max, |p| {
+                // SAFETY: a valid out value; the string is freed by its reader.
+                unsafe { *p = webview2_com::pwstr_from_str("abcdef") };
+                Ok(())
+            })
+        };
+        assert_eq!(read(3), ("abc".to_string(), Some("abcdef".to_string())));
+        for max in [6, 7, usize::MAX] {
+            assert_eq!(read(max), ("abcdef".to_string(), None), "{max}");
+        }
+    }
 
     #[test]
     fn only_a_call_of_our_binding_is_heard() {

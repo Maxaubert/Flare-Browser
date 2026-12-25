@@ -3,8 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use fb_web::url::local_origin;
-
 use crate::quick_glue::Sent;
 use crate::{AppWindow, Ctl, with_app, with_win};
 
@@ -38,23 +36,23 @@ impl Ctl {
         }
     }
 
-    /// The words of the terminal's offer ("" for none: it goes while its page is on the screen).
-    pub(crate) fn term_offer_label(&self) -> String {
+    /// The address the terminal offers, in short, and its tooltip (empty for none: it goes while its page is on the
+    /// screen).
+    pub(crate) fn term_offer_words(&self) -> (String, String) {
         if !self.shell.local_tools() {
-            return String::new();
+            return Default::default();
         }
         (self.win.term.panel.as_ref())
             .and_then(|p| p.offer())
             .filter(|u| !self.shell.local_shown(u))
-            .and_then(local_origin)
-            .map(|o| format!("Open {}", o.label()))
+            .and_then(crate::local_page::offer_words)
             .unwrap_or_default()
     }
 
     /// The offer was clicked: its page opens and the keys stay in the terminal. Or its x (`open` false).
     pub(crate) fn term_offer(&mut self, open: bool) {
         // Only what is on show is answered (a click queued behind another one).
-        if self.term_offer_label().is_empty() {
+        if self.term_offer_words().0.is_empty() {
             return;
         }
         let taken = self.win.term.panel.as_mut();
@@ -71,19 +69,22 @@ impl Ctl {
 
     /// The offer, in the window the panel is in.
     pub(crate) fn show_offer(&self) {
-        let label = self.term_offer_label();
+        let (words, tip) = self.term_offer_words();
         match self.win.term.window.as_ref() {
-            Some(w) => w.set_offer(label.into()),
+            Some(w) => {
+                w.set_offer(words.into());
+                w.set_offer_tip(tip.into());
+            }
             None => {
                 if let Some(app) = self.win.app.upgrade() {
-                    app.set_term_offer(label.into());
+                    app.set_term_offer(words.into());
+                    app.set_term_offer_tip(tip.into());
                 }
             }
         }
     }
 
-    /// A click on the count: the errors go to the agent in the terminal. One that runs is never restarted (whatever
-    /// the quick bar's pick is); with none the picked one starts, as from the bar.
+    /// A click on the count: the errors go to this window's agent ([`Ctl::quick_send_page`]).
     pub(crate) fn issues_send(&mut self) {
         let Some((url, issues)) = self.shell.shown_issues() else {
             return;
@@ -97,30 +98,11 @@ impl Ctl {
         }
         self.local.clicked = Some((now, url));
         log::info!("the page's errors go to the agent");
-        self.quick_send_from_page(&text);
+        if self.quick_send_page(&text) != Sent::Refused {
+            let busy = self.quick_dot_busy();
+            self.quick_dot_sent(!busy);
+        }
         self.sync();
-    }
-
-    /// A text of the app's own to the agent. A refused one says why on its card and is not kept as the bar's draft: the
-    /// person's own unsent text stays there.
-    pub(crate) fn quick_send_from_page(&mut self, text: &str) {
-        // A text waits for its session already: a second one would take its place.
-        if self.win.quick.holding() {
-            log::info!("the page's errors were not sent: another text waits");
-            return;
-        }
-        let draft = self.win.quick.draft.clone();
-        let sent = match self.quick_running() {
-            Some(_) => self.quick_send_to_front(text),
-            None => self.quick_send(text),
-        };
-        match sent {
-            Sent::Refused => self.win.quick.draft = draft,
-            Sent::Now { .. } | Sent::Held => {
-                let busy = self.quick_dot_busy();
-                self.quick_dot_sent(!busy);
-            }
-        }
     }
 
     pub(crate) fn local_json(&self, app: &AppWindow) -> serde_json::Value {

@@ -247,6 +247,10 @@ impl Shell {
                 // A blank window to write into has no place in the popup: its page stays.
                 if !url.eq_ignore_ascii_case(START_PAGE) {
                     self.go_to(&tab, &url);
+                    // The page chose it.
+                    if let Some(p) = self.pages.get_mut(&tab) {
+                        p.own = Default::default();
+                    }
                 }
                 return Vec::new();
             }
@@ -710,6 +714,7 @@ impl Shell {
                 if p.nav != nav && p.wait.as_ref().is_some_and(|w| w.url != url) {
                     p.wait = None;
                 }
+                p.own.began(&url, p.nav != nav, &p.heading);
                 p.nav = nav;
                 if let Some(q) = &mut p.quiet {
                     q.began(nav, &url);
@@ -734,6 +739,7 @@ impl Shell {
                 // it, the document keeps its count.
                 p.restore_blocked();
                 p.moves_to(&url);
+                p.own.moved(&p.committed, &url);
                 p.committed.clone_from(&url);
                 // A step inside the page is a visit: the engine says no `Loaded` for `history.pushState` (single-page
                 // sites such as YouTube or GitHub), and the page's next title is then the new address's (audit
@@ -793,8 +799,11 @@ impl Shell {
                 if !ok {
                     log::debug!("a load failed: status={status} nav={nav}");
                 }
-                if ok && nav == p.nav {
-                    p.wait = None;
+                if nav == p.nav {
+                    p.own.ended(ok);
+                    if ok {
+                        p.wait = None;
+                    }
                 }
                 if p.start_load {
                     p.start_done.get_or_insert_with(Instant::now);
