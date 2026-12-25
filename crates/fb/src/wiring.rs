@@ -904,6 +904,8 @@ fn wire_settings(app: &AppWindow, win: WinId) {
     app.on_newtab_count_picked(move |i| with_win(win, move |c| c.set_newtab_count(i)));
     app.global::<DefaultBrowser>()
         .on_open(move || with_win(win, |c| c.open_default_settings()));
+    app.global::<DefaultBrowser>()
+        .on_open_profile(move || with_win(win, |c| c.open_profile_folder()));
     app.on_start_mode_picked(move |i| with_win(win, move |c| c.set_start_mode(i)));
     app.on_start_icon_picked(move |i| with_win(win, move |c| c.set_start_icon(i)));
     app.on_start_address_edited(move |_| with_win(win, |c| c.set_start_address()));

@@ -395,7 +395,7 @@ Between windows (tab drag step 5):
 Default browser and backups (2026-12-25, [installer.md](installer.md), look not approved yet): Settings > Advanced says
 whether this is the default browser and opens Windows' own page for the choice. Only the setup program registers it.
 `<profile>\backups` keeps seven daily copies of `browser.db`, `session.json` and `settings.json`, and a delete of
-history reaches them.
+history reaches them, in the next run when this one ends first.
 
 Rooms (2026-12-25, [rooms.md](rooms.md)): a window's tabs can be in named sets, one shown at a time. With no rooms nothing
 changes. `session.json` is version 3 only while a window has rooms, and an older version still opens the room in front.

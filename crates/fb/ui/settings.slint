@@ -26,7 +26,11 @@ export global SettingsFind {
 export global DefaultBrowser {
     in property <string> line;
     in property <bool> can-open;
+    // Windows' settings did not open.
+    in property <bool> failed;
     callback open();
+    // Profile files > Open folder.
+    callback open-profile();
 }
 
 // What each searchable row answers to, besides its title: the words a person may type.
@@ -65,8 +69,8 @@ export global SettingsKeys {
     out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt open a private window incognito ctrl+shift+n";
     out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
     out property <string> clear-data: "clear browsing data delete history cookies cache cached files downloads list last hour day week all time private ctrl+shift+delete";
-    out property <string> default-browser: "default browser windows web links http https open settings install";
-    out property <string> files: "profile files backup backups copy copies restore every day settings.json session.json browser.db saved profile folder window size place history bookmarks downloads sleep window.json saved in the profile folder";
+    out property <string> default-browser: "make set use as my the default main standard browser change choose windows web links http https open settings install";
+    out property <string> files: "profile files backup backups copy copies restore every day settings.json session.json browser.db saved profile open folder put back window size place history bookmarks downloads sleep window.json saved in the profile folder";
 }
 
 // The sections of the settings page, in the list's order.
@@ -1704,6 +1708,7 @@ export component SettingsPage inherits Rectangle {
                         Row {
                             title: "Default browser";
                             line: DefaultBrowser.line;
+                            line-error: DefaultBrowser.failed;
                             default-button := Rectangle {
                                 width: DefaultBrowser.can-open ? open-default.width : 0px;
                                 height: 28px;
@@ -1835,7 +1840,14 @@ export component SettingsPage inherits Rectangle {
                 Card {
                     StackRow {
                         title: "Saved in the profile folder";
-                        line: "settings.json (settings), session.json (tabs), window.json (window), browser.db (history, bookmarks, downloads). Every day the browser copies all but window.json to the backups folder, and keeps the copies of seven days.";
+                        line: "settings.json (settings), session.json (tabs), window.json (window), browser.db (history, bookmarks, downloads). Every day the browser copies all but window.json to the backups folder, and keeps the copies of seven days. To put one back: close the browser, delete browser.db-wal and browser.db-shm if they are there, and copy the day's files over these. Bookmarks you remove stay in the copies until those go.";
+                        HorizontalLayout {
+                            alignment: start;
+                            TextButton {
+                                label: "Open folder";
+                                clicked => { DefaultBrowser.open-profile(); }
+                            }
+                        }
                     }
                 }
             }

@@ -53,7 +53,18 @@ pub fn default_row(ctx: &Ctx) -> Result<(), String> {
             })?;
         }
     }
-    let s = run.state().ok_or("no state")?;
+    // Windows' settings did not open: the row says where to go, until the next press.
+    run.cmd(json!({"do": "default-state", "state": "registered", "failed": true}))?;
+    let s = run.cmd(json!({"do": "still-hold", "ms": 0}))?;
+    let r = row(&s);
+    check(
+        r["failed"] == true
+            && r["line"]
+                .as_str()
+                .is_some_and(|l| l.contains("Default apps")),
+        &format!("the row after a failure: {r}"),
+        &s,
+    )?;
     check_park(&s)?;
     run.quit()
 }
@@ -144,6 +155,11 @@ pub fn daily(ctx: &Ctx) -> Result<(), String> {
     if names(&root(&run)).len() != 1 || before != (read("browser.db")?, read("session.json")?) {
         return Err("a second backup the same day changed something".into());
     }
+    let file = run.profile().join("browser.db");
+    run.cmd(json!({"do": "open-profile"}))?;
+    run.wait_for("the profile folder asked for", WAIT, |s| {
+        s["launched"] == json!([format!("show {}", file.to_string_lossy())])
+    })?;
     run.quit()
 }
 

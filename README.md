@@ -42,8 +42,9 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
 - **Now playing:** a tab that plays sound gets a card in the sidebar, with play, pause and skip where the page's player
   can be reached. Alt+V floats the video
   in a small window over the others, and puts it back.
-- **Backups:** history, bookmarks, tabs and settings are copied every day and kept for seven days. What you delete is
-  deleted in the copies too ([docs/installer.md](docs/installer.md)).
+- **Backups:** history, bookmarks, tabs and settings are copied every day and kept for seven days. History,
+  downloads and sites you delete are deleted in the copies too; bookmarks you remove stay in them
+  ([docs/installer.md](docs/installer.md)).
 - **Settings:** one page behind the cog in the title bar (Ctrl+,), with General, Terminal, Extensions, Ad
   blocking and Toolbar sections.
 

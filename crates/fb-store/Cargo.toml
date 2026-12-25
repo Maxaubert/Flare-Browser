@@ -10,6 +10,7 @@ description = "The SQLite store of Flare Browser: history, bookmarks and the add
 fb-guard = { path = "../fb-guard" }
 rusqlite.workspace = true
 log.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

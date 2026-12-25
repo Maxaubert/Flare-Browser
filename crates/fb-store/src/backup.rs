@@ -3,25 +3,23 @@
 //! was found damaged. There is no restore button: the files are put back by hand.
 //!
 //! All of it runs on the store's own thread, in the queue's order, so a copy and a delete never cross. What the
-//! person deletes is deleted in every copy too ([`forget`]); the bookmarks in them stay.
+//! person deletes is deleted in every copy too (`forget.rs`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
-
-use crate::{Write, downloads, history, permissions};
+use rusqlite::Connection;
 
 /// The daily folders kept.
 pub const KEEP_DAILY: usize = 7;
 /// The copies from before a migration kept.
 pub const KEEP_BEFORE: usize = 3;
 /// The largest file beside the database that is copied.
-const FILE_MAX: u64 = 64 * 1024 * 1024;
-const DB: &str = "browser.db";
-const SESSION: &str = "session.json";
-const SETTINGS: &str = "settings.json";
-const TMP: &str = "tmp";
+pub(crate) const FILE_MAX: u64 = 64 * 1024 * 1024;
+pub(crate) const DB: &str = "browser.db";
+pub(crate) const SESSION: &str = "session.json";
+pub(crate) const SETTINGS: &str = "settings.json";
+pub(crate) const TMP: &str = "tmp";
 
 /// The UTC day of `now_ms` (ms since the Unix epoch) as `YYYY-MM-DD`.
 pub fn day_name(now_ms: i64) -> String {
@@ -55,7 +53,7 @@ fn before_day(name: &str) -> Option<&str> {
 }
 
 /// The folders in `root`, by name.
-fn folders(root: &Path) -> Vec<String> {
+pub(crate) fn folders(root: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
@@ -67,7 +65,7 @@ fn folders(root: &Path) -> Vec<String> {
 }
 
 /// Removes what a copy that never ended left.
-fn drop_unfinished(root: &Path) {
+pub(crate) fn drop_unfinished(root: &Path) {
     for name in folders(root) {
         if Path::new(&name).extension().is_some_and(|e| e == TMP)
             && let Err(e) = fs::remove_dir_all(root.join(&name))
@@ -75,6 +73,16 @@ fn drop_unfinished(root: &Path) {
             log::warn!("an unfinished backup could not be removed: {e}");
         }
     }
+}
+
+/// Writes what `conn` holds to the new file `to`, and nothing else: with this setting, which the new file takes, SQLite
+/// leaves nothing of the rows it moves in the free space.
+pub(crate) fn write_whole(conn: &Connection, to: &str) -> rusqlite::Result<()> {
+    let overwrite = |on: bool| conn.pragma_update(None, "secure_delete", on);
+    overwrite(true)?;
+    let written = conn.execute("VACUUM INTO ?1", [to]);
+    overwrite(false)?;
+    written.map(|_| ())
 }
 
 /// Makes the folder `name` in `root` with a copy of `conn` and of `files`: whole, or not at all.
@@ -86,8 +94,7 @@ fn copy(conn: &Connection, root: &Path, name: &str, files: &[PathBuf]) -> Result
         let db = tmp.join(DB);
         let db = db.to_str().ok_or("the folder's name is not Unicode")?;
         // One whole file, with the rows still in the write-ahead log.
-        conn.execute("VACUUM INTO ?1", [db])
-            .map_err(|e| e.to_string())?;
+        write_whole(conn, db).map_err(|e| e.to_string())?;
         for file in files {
             let Some(to) = file.file_name() else { continue };
             // Opened to share, unlike a file copy: the app may put a new file in its place meanwhile.
@@ -150,13 +157,18 @@ fn prune(root: &Path) {
     }
 }
 
+/// The name of the copy `day` once it is kept apart for good.
+pub(crate) fn damaged_name(day: &str) -> String {
+    format!("damaged-{day}")
+}
+
 /// The live file was damaged and a new, empty one takes its place: the newest daily copy is kept apart for good, so
 /// the copies of the new file never push it out.
 pub fn keep_after_damage(root: &Path) {
     let Some(day) = folders(root).into_iter().filter(|n| is_day(n)).max() else {
         return;
     };
-    let kept = root.join(format!("damaged-{day}"));
+    let kept = root.join(damaged_name(&day));
     if kept.exists() {
         return;
     }
@@ -166,107 +178,6 @@ pub fn keep_after_damage(root: &Path) {
     }
 }
 
-/// Whether `w` deletes what the person did not want kept.
-fn deletes(w: &Write) -> bool {
-    match w {
-        Write::DeleteUrl(_)
-        | Write::DeleteRange { .. }
-        | Write::DeleteSite(_)
-        | Write::ClearHistory
-        | Write::RemoveDownload(_)
-        | Write::ClearDownloads { .. }
-        | Write::RemovePermission { .. } => true,
-        Write::Visit { .. }
-        | Write::Title { .. }
-        | Write::ImportVisits(_)
-        | Write::PutBookmark(_)
-        // A bookmark removed by a slip is what a backup is for.
-        | Write::RemoveBookmark(_)
-        | Write::PutDownload(_)
-        | Write::PutPermission(_) => false,
-    }
-}
-
-/// Does the delete `w` in every copy. A copy that cannot be changed is removed, never left as it was.
-pub fn forget(root: &Path, w: &Write) {
-    if !deletes(w) {
-        return;
-    }
-    drop_unfinished(root);
-    for name in folders(root) {
-        let dir = root.join(name);
-        let db = dir.join(DB);
-        if db.exists()
-            && let Err(e) = forget_in(&db, w)
-        {
-            log::warn!("a delete did not reach a backup, which is removed: {e}");
-            remove(&db);
-        }
-        match w {
-            // The open and the closed tabs.
-            Write::ClearHistory => remove(&dir.join(SESSION)),
-            // The tabs, and what the settings keep per site.
-            Write::DeleteSite(origins) => {
-                for file in [SESSION, SETTINGS] {
-                    let file = dir.join(file);
-                    if file.exists() && names_any(&file, origins) {
-                        remove(&file);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The delete in one copy, as [`crate::Store::apply`] does it. The copy keeps its version: it is never migrated.
-fn forget_in(db: &Path, w: &Write) -> rusqlite::Result<()> {
-    let conn = Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    // The deletes below name the visits themselves. With the keys on, a clear goes row by row: seconds for each copy.
-    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
-    let has = |table: &str| {
-        conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
-            [table],
-            |r| r.get::<_, bool>(0),
-        )
-    };
-    match w {
-        Write::DeleteUrl(url) => history::delete_url(&conn, url),
-        Write::DeleteRange { from, to } => history::delete_range(&conn, *from, *to),
-        Write::DeleteSite(origins) => history::delete_site(&conn, origins),
-        Write::ClearHistory => history::clear(&conn),
-        // An older copy has no such table.
-        Write::RemoveDownload(id) if has("downloads")? => downloads::remove(&conn, *id),
-        Write::ClearDownloads { from, to } if has("downloads")? => {
-            downloads::clear_range(&conn, *from, *to)
-        }
-        Write::RemovePermission { origin, kind } if has("permissions")? => {
-            permissions::remove(&conn, origin, kind)
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Whether the file holds one of `origins`, or cannot be read to know.
-fn names_any(file: &Path, origins: &[String]) -> bool {
-    let text = fs::File::open(file)
-        .ok()
-        .and_then(|f| fb_guard::read_capped_string(f, FILE_MAX).ok());
-    text.is_none_or(|t| origins.iter().any(|o| !o.is_empty() && t.contains(o)))
-}
-
-fn remove(file: &Path) {
-    if let Err(e) = fs::remove_file(file)
-        && e.kind() != std::io::ErrorKind::NotFound
-    {
-        log::warn!("{} could not be removed: {e}", file.display());
-    }
-}
-
 #[cfg(test)]
 #[path = "backup_test.rs"]
-mod tests;
+pub(crate) mod tests;

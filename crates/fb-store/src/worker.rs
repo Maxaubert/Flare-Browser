@@ -5,11 +5,13 @@
 //!
 //! A suggestion question that a newer one has already followed in the queue is skipped (its reply is never
 //! called): each keystroke asks one, and only the newest answer is shown.
+//!
+//! What a delete leaves to do in the backups waits until no job does, one backup at a time.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -202,7 +204,16 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
     let mut queue: VecDeque<Job> = VecDeque::new();
     loop {
         if queue.is_empty() {
-            match rx.recv() {
+            let next = match rx.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    if store.as_ref().is_some_and(Store::forget_step) {
+                        continue;
+                    }
+                    rx.recv().map_err(|_| TryRecvError::Disconnected)
+                }
+                next => next,
+            };
+            match next {
                 Ok(job) => queue.push_back(job),
                 Err(_) => break,
             }
@@ -213,7 +224,7 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
             continue;
         };
         match job {
-            Job::Write(w) => match store.as_ref().map(|s| s.apply(&w)) {
+            Job::Write(w) => match store.as_ref().map(|s| s.apply_first(&w)) {
                 Some(Ok(())) => {}
                 Some(Err(e)) => {
                     failed.fetch_add(1, Ordering::Relaxed);
@@ -251,7 +262,9 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
         }
     }
     let t0 = Instant::now();
-    drop(store);
+    if let Some(s) = store {
+        s.close();
+    }
     log::debug!("the store closed in {:?}", t0.elapsed());
 }
 

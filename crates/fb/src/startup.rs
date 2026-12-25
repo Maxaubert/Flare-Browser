@@ -546,6 +546,7 @@ fn start(
         db,
         launched: Vec::new(),
         default_browser: None,
+        default_failed: false,
         snapshot: serde_json::Value::Null,
         adblock: None,
         ntp: ntp_glue::NtpGlue::new(profile, e2e),

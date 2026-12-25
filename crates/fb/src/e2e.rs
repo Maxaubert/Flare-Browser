@@ -286,8 +286,10 @@ pub enum Cmd {
     CloseAllWindows,
     /// The day's backup, done when the command is.
     BackupNow,
-    /// What Windows would say of the default browser.
-    DefaultState(fb_win::default_browser::Status),
+    /// Settings > Advanced > Profile files > Open folder.
+    OpenProfile,
+    /// What Windows would say of the default browser, and whether its settings did not open.
+    DefaultState(fb_win::default_browser::Status, bool),
     /// Settings > Tabs > New room.
     RoomNew,
     /// The room row is pressed: its list opens.
@@ -790,7 +792,11 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "focus-window" => Cmd::FocusWindow(index("index")?),
         "close-all-windows" => Cmd::CloseAllWindows,
         "backup-now" => Cmd::BackupNow,
-        "default-state" => Cmd::DefaultState(crate::default_glue::from_word(v["state"].as_str()?)?),
+        "open-profile" => Cmd::OpenProfile,
+        "default-state" => Cmd::DefaultState(
+            crate::default_glue::from_word(v["state"].as_str()?)?,
+            v["failed"] == true,
+        ),
         "room-new" => Cmd::RoomNew,
         "room-menu" => Cmd::RoomMenu,
         "tool-pick" => Cmd::ToolPick(index("item")?),
@@ -1943,6 +1949,7 @@ mod tests {
             ("term-focus", Cmd::TermFocus),
             ("term-close-window", Cmd::TermCloseWindow),
             ("backup-now", Cmd::BackupNow),
+            ("open-profile", Cmd::OpenProfile),
             ("close-window", Cmd::CloseWindow),
             ("close-all-windows", Cmd::CloseAllWindows),
             ("lose-loop-window", Cmd::LoseLoopWindow),

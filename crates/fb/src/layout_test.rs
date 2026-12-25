@@ -1700,7 +1700,7 @@ fn the_default_browser_row_has_its_button_only_when_registered() {
                 ("registered", Status::Registered),
                 ("default", Status::Default),
             ] {
-                crate::default_glue::show(&app, Some(status));
+                crate::default_glue::show(&app, Some(status), false);
                 save_png(&format!("default-{tone}-{w}x{h}-{name}"), &app);
                 let (x, wide) = (app.get_default_open_x(), app.get_default_open_w());
                 assert_eq!(wide > 0.0, status == Status::Registered, "{name}");
@@ -1711,10 +1711,22 @@ fn the_default_browser_row_has_its_button_only_when_registered() {
                 );
                 tall.push(app.get_settings_content_h());
             }
-            app.set_settings_query("default browser".into());
-            crate::default_glue::show(&app, Some(Status::Registered));
-            save_png(&format!("default-{tone}-{w}x{h}-search"), &app);
-            assert!(app.get_default_open_w() > 0.0 && app.get_settings_content_h() < tall[1]);
+            crate::default_glue::show(&app, Some(Status::Registered), true);
+            save_png(&format!("default-{tone}-{w}x{h}-failed"), &app);
+            crate::default_glue::show(&app, Some(Status::Registered), false);
+            for query in [
+                "make default browser",
+                "set as default",
+                "change my browser",
+                "default browser",
+            ] {
+                app.set_settings_query(query.into());
+                save_png(&format!("default-{tone}-{w}x{h}-search"), &app);
+                assert!(
+                    app.get_default_open_w() > 0.0 && app.get_settings_content_h() < tall[1],
+                    "{query}"
+                );
+            }
             app.set_settings_query("backups".into());
             save_png(&format!("default-{tone}-{w}x{h}-files"), &app);
             assert_eq!(app.get_default_open_w(), 0.0, "another search hides it");

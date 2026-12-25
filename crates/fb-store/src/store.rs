@@ -7,10 +7,12 @@
 //! file of a newer version is refused and left alone: its version is read before anything is set, and the
 //! store is then not open for this run.
 
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
+use crate::forget::Owed;
 use crate::schema::{SchemaError, migrate};
 use crate::{Answer, Read, Write, backup, bookmarks, downloads, history, permissions, rank};
 
@@ -48,6 +50,10 @@ impl std::fmt::Display for OpenError {
 pub struct Store {
     conn: Connection,
     path: Option<PathBuf>,
+    /// What the backups still have to delete; None: a store in memory.
+    owed: RefCell<Option<Owed>>,
+    /// The file did not shrink after a clear: tried once more when the backups have.
+    unshrunk: Cell<bool>,
 }
 
 impl Store {
@@ -85,6 +91,8 @@ impl Store {
         let mut s = Self {
             conn,
             path: Some(path.to_path_buf()),
+            owed: RefCell::new(backups_beside(path).map(Owed::load)),
+            unshrunk: Cell::new(false),
         };
         s.prepare()?;
         Ok(s)
@@ -93,7 +101,12 @@ impl Store {
     /// A store in memory (tests).
     pub fn in_memory() -> Result<Self, OpenError> {
         let conn = Connection::open_in_memory().map_err(|e| OpenError::Failed(e.to_string()))?;
-        let mut s = Self { conn, path: None };
+        let mut s = Self {
+            conn,
+            path: None,
+            owed: RefCell::new(None),
+            unshrunk: Cell::new(false),
+        };
         s.prepare()?;
         Ok(s)
     }
@@ -181,11 +194,47 @@ impl Store {
 
     /// Applies one write. A delete is done in the backups too.
     pub fn apply(&self, w: &Write) -> rusqlite::Result<()> {
-        self.apply_live(w)?;
-        if let Some(root) = self.backups() {
-            backup::forget(&root, w);
+        let done = self.apply_first(w);
+        while self.forget_step() {}
+        done
+    }
+
+    /// Applies one write to the live file. What a delete leaves to do in the backups is for [`Store::forget_step`]; it
+    /// is done there also when the live file refused it.
+    pub(crate) fn apply_first(&self, w: &Write) -> rusqlite::Result<()> {
+        if let Some(owed) = &mut *self.owed.borrow_mut() {
+            owed.add(w);
         }
-        Ok(())
+        self.apply_live(w)
+    }
+
+    /// Does what one backup still has to delete. False: there is nothing left to do now.
+    pub(crate) fn forget_step(&self) -> bool {
+        if (self.owed.borrow_mut().as_mut()).is_some_and(Owed::step) {
+            return true;
+        }
+        if self.unshrunk.take() {
+            self.shrink();
+        }
+        false
+    }
+
+    /// Closes the live file, then does what the backups still have to delete.
+    pub(crate) fn close(self) {
+        let owed = self.owed.take();
+        drop(self);
+        if let Some(mut owed) = owed {
+            while owed.step() {}
+        }
+    }
+
+    /// The rows are gone when this runs: a file that stays large is no failed clear.
+    fn shrink(&self) -> bool {
+        let done = history::shrink(&self.conn);
+        if let Err(e) = &done {
+            log::warn!("browser.db did not shrink after its history went: {e}");
+        }
+        done.is_ok()
     }
 
     fn apply_live(&self, w: &Write) -> rusqlite::Result<()> {
@@ -198,7 +247,11 @@ impl Store {
             Write::DeleteUrl(url) => history::delete_url(&self.conn, url),
             Write::DeleteRange { from, to } => history::delete_range(&self.conn, *from, *to),
             Write::DeleteSite(origins) => history::delete_site(&self.conn, origins),
-            Write::ClearHistory => history::clear(&self.conn),
+            Write::ClearHistory => {
+                history::clear(&self.conn)?;
+                self.unshrunk.set(!self.shrink());
+                Ok(())
+            }
             Write::PutBookmark(b) => bookmarks::put(&self.conn, b),
             Write::RemoveBookmark(id) => bookmarks::remove(&self.conn, *id),
             Write::PutDownload(d) => downloads::put(&self.conn, d),
@@ -209,6 +262,19 @@ impl Store {
                 permissions::remove(&self.conn, origin, kind)
             }
         }
+    }
+
+    /// Runs `f` in a step of its own, in which SQLite refuses a vacuum.
+    #[cfg(test)]
+    pub(crate) fn hold_open(&self, f: impl FnOnce(&Self)) {
+        self.conn.execute_batch("SAVEPOINT held").unwrap();
+        f(self);
+        self.conn.execute_batch("RELEASE held").unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unshrunk(&self) -> bool {
+        self.unshrunk.get()
     }
 
     /// Answers one read.

@@ -1075,7 +1075,11 @@ impl Ctl {
                 self.backup_daily();
                 self.db.flush(std::time::Duration::from_secs(10));
             }
-            Cmd::DefaultState(status) => self.set_default_browser(status),
+            Cmd::OpenProfile => self.open_profile_folder(),
+            Cmd::DefaultState(status, failed) => {
+                self.set_default_browser(status);
+                self.set_default_failed(failed);
+            }
             Cmd::RoomNew => self.add_room(),
             Cmd::RoomMenu => {
                 let f = app.get_layout_facts();

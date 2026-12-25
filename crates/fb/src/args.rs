@@ -34,7 +34,7 @@
 //!
 //! `--open-url <address>` is what the setup program registers for web links (docs/installer.md). Everything after it is
 //! the address, never a flag: a link comes from any program, and one with a quote in it would otherwise end its own
-//! argument and add flags. Only a web address opens.
+//! argument and add flags. Only a web address opens. A second launch hands it over as one argument ([`whole_link`]).
 //!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
@@ -97,16 +97,11 @@ impl Args {
     /// Parses the arguments after the program name.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
         let mut out = Args::default();
-        let mut it = args.into_iter().peekable();
+        let mut it = whole_link(args).into_iter().peekable();
         while let Some(a) = it.next() {
-            if a == "--open-url" {
+            if let Some(link) = a.strip_prefix(OPEN_URL) {
                 // As text, an address with a space in it would be a web search.
-                let rest = it
-                    .by_ref()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .replace(' ', "%20");
-                out.url = Some(rest).filter(|u| fb_store::web_address(u));
+                out.url = Some(link.replace(' ', "%20")).filter(|u| fb_store::web_address(u));
             } else if a == "--e2e" {
                 out.e2e = true;
             } else if a == "--ext-popup" {
@@ -193,6 +188,30 @@ impl Args {
         }
         out
     }
+}
+
+/// A link and its flag as one argument.
+const OPEN_URL: &str = "--open-url=";
+
+/// `args` with all that follows `--open-url` in the one argument `--open-url=<address>`: however many words a link has,
+/// a hand-off that splits a long list never cuts it.
+pub fn whole_link(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let first = match a.strip_prefix(OPEN_URL) {
+            Some(link) => Some(link.to_string()),
+            None if a == "--open-url" => None,
+            None => {
+                out.push(a);
+                continue;
+            }
+        };
+        let words: Vec<String> = first.into_iter().chain(it).collect();
+        out.push(format!("{OPEN_URL}{}", words.join(" ")));
+        break;
+    }
+    out
 }
 
 impl Args {
@@ -648,6 +667,29 @@ mod tests {
         );
         let a = parse(&["--open-url", "https://a.example/a b"]);
         assert_eq!(a.url.as_deref(), Some("https://a.example/a%20b"));
+    }
+
+    /// The parts a second launch sends, each read alone as the running browser does.
+    #[test]
+    fn a_link_of_many_words_is_handed_over_whole() {
+        let words: Vec<String> = (0..600).map(|n| format!("--w{n}")).collect();
+        let mut args = vec!["app.exe".to_string(), "--open-url".into()];
+        args.push("https://a.example/".into());
+        args.extend(words.iter().cloned());
+        let direct = Args::parse(args.iter().skip(1).cloned()).url;
+        assert!(direct.as_ref().is_some_and(|u| u.ends_with("%20--w599")));
+        let sent = fb_win::single_instance::split_handoff(&fb_win::single_instance::Handoff {
+            cwd: String::new(),
+            args: whole_link(args.clone()),
+        });
+        let [one] = sent.as_slice() else {
+            panic!("{} parts", sent.len());
+        };
+        assert_eq!(Args::parse(one.args.iter().skip(1).cloned()).url, direct);
+        // Joined twice is joined once, and other arguments stay as they are.
+        assert_eq!(whole_link(one.args.clone()), one.args);
+        let plain = vec!["--e2e".to_string(), "a b".into()];
+        assert_eq!(whole_link(plain.clone()), plain);
     }
 
     #[test]

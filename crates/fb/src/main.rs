@@ -339,7 +339,7 @@ fn hand_off(
         cwd: std::env::current_dir()
             .map(|d| d.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        args: std::env::args().collect(),
+        args: args::whole_link(std::env::args()),
     };
     // Split once: a retry sends only the parts not yet sent (review of PR 19, 8).
     let parts = single_instance::split_handoff(&h);
@@ -703,6 +703,8 @@ struct Ctl {
     launched: Vec<String>,
     /// Whether this is Windows' default browser (`default_glue`; None: not asked yet).
     default_browser: Option<fb_win::default_browser::Status>,
+    /// Windows' settings did not open when they were asked for.
+    default_failed: bool,
     /// The e2e's last snapshot: its file, size and colours, or its error (PR 12).
     snapshot: serde_json::Value,
     /// The ad blocker's thread (None until it started, or when it could not).

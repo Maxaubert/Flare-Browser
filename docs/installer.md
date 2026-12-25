@@ -60,27 +60,32 @@ In `<profile>\backups`, made by the store's thread (`fb-store/src/backup.rs`):
 They hold no cookies, logins, passwords or extensions. They are on the same disk: they help against a bug or a damaged
 file, not against a lost disk.
 
-What you delete is deleted in the copies too:
+What you delete is deleted in the copies too (`fb-store/src/forget.rs`):
 
 - history (an address, a time, a site, all), downloads taken off the list, and a site's permissions;
-- "Forget this site" also removes the copies of `session.json` and `settings.json` that name the site;
+- the zoom of a site that neither the history nor the bookmarks of the copy hold any more, in its `settings.json`;
+- "Forget this site" also takes the site's zoom, and removes each copy of `session.json` or `settings.json` that still
+  names the site (another port or a longer host is another site);
 - clearing all history also removes the copies of `session.json` (the tabs).
 
-Bookmarks stay in the copies, also ones you remove. A copy that cannot be changed is removed. If the browser is ended
-by force in the middle of a delete, a copy can keep old rows.
+Bookmarks stay in the copies, also ones you remove. A database copy that cannot be changed is removed.
 
-Cost, measured 2026-12-25 with ten copies in place (`the_cost_of_ten_copies`):
+The live file loses it at once. The copies follow one at a time, when the store has nothing else to do. Until then
+`backups\owed.json` holds what each copy still has to delete, so it is done in the next run when the browser or Windows
+ends first. A copy that held something of it is written anew, so nothing of it stays readable in the file's free space.
+
+Cost, measured 2026-12-25 with ten copies in place (`the_cost_of_ten_copies`), all ten together:
 
 | `browser.db` | Daily copy | Delete an address | A time | A site | All |
 |---|---|---|---|---|---|
-| 12 MB | 0.05 s | 0.05 s | 0.3 s | 0.4 s | 0.2 s |
-| 101 MB | 0.3 s | 0.3 s | 0.6 s | 2.6 s | 0.8 s |
+| 12 MB | 0.06 s | 0.6 s | 0.9 s | 1.0 s | 0.2 s |
+| 101 MB | 0.3 s | 3.8 s | 4.0 s | 6.3 s | 0.9 s |
 
-The window does not wait for it. Suggestions do.
+The window does not wait for it. A suggestion or a write waits for one copy at most: about 0.6 s at 101 MB.
 
 ### Put a backup back
 
-There is no button for it. By hand:
+There is no button for it. Settings > Advanced > Profile files opens the folder. By hand:
 
 1. Close the browser.
 2. In the profile folder, delete `browser.db-wal` and `browser.db-shm` if they are there.

@@ -1,16 +1,18 @@
+use rusqlite::OpenFlags;
+
 use super::*;
 use crate::schema::{MIGRATIONS, VERSION, migrate_with, version};
-use crate::{Answer, Bookmark, DownloadRow, PermissionRow, Read, Store};
+use crate::{Answer, Bookmark, DownloadRow, PermissionRow, Read, Store, Write, history};
 
-const A: &str = "https://a.example/one";
-const B: &str = "https://b.example/two";
+pub(crate) const A: &str = "https://a.example/one";
+pub(crate) const B: &str = "https://b.example/two";
 
-struct Place {
-    dir: tempfile::TempDir,
+pub(crate) struct Place {
+    pub(crate) dir: tempfile::TempDir,
 }
 
 impl Place {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let p = Self {
             dir: tempfile::tempdir().unwrap(),
         };
@@ -18,22 +20,22 @@ impl Place {
         fs::write(p.file(SETTINGS), "{}").unwrap();
         p
     }
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
-    fn root(&self) -> PathBuf {
+    pub(crate) fn root(&self) -> PathBuf {
         self.file("backups")
     }
-    fn open(&self) -> Store {
+    pub(crate) fn open(&self) -> Store {
         Store::open(&self.file(DB)).unwrap()
     }
-    fn backup(&self, s: &Store, day: &str) -> bool {
+    pub(crate) fn backup(&self, s: &Store, day: &str) -> bool {
         s.backup(day, &[self.file(SESSION), self.file(SETTINGS)])
             .unwrap()
     }
 }
 
-fn visit(s: &Store, url: &str, time: i64) {
+pub(crate) fn visit(s: &Store, url: &str, time: i64) {
     s.apply(&Write::Visit {
         url: url.into(),
         title: "t".into(),
@@ -42,7 +44,7 @@ fn visit(s: &Store, url: &str, time: i64) {
     .unwrap();
 }
 
-fn bookmark(s: &Store) {
+pub(crate) fn bookmark(s: &Store) {
     s.apply(&Write::PutBookmark(Bookmark {
         id: 1,
         parent: None,
@@ -54,7 +56,7 @@ fn bookmark(s: &Store) {
     .unwrap();
 }
 
-fn count(db: &Path, table: &str) -> i64 {
+pub(crate) fn count(db: &Path, table: &str) -> i64 {
     Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .unwrap()
         .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
@@ -62,7 +64,7 @@ fn count(db: &Path, table: &str) -> i64 {
 }
 
 /// The files of a folder, sorted: a log or a journal left behind shows here.
-fn names(dir: &Path) -> Vec<String> {
+pub(crate) fn names(dir: &Path) -> Vec<String> {
     let mut all: Vec<String> = fs::read_dir(dir)
         .map(|d| {
             d.map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -348,7 +350,9 @@ fn the_cost_of_ten_copies() {
         }
         let timed = |w: Write| {
             let t = std::time::Instant::now();
-            forget(&p.root(), &w);
+            let mut owed = crate::forget::Owed::load(p.root());
+            owed.add(&w);
+            while owed.step() {}
             t.elapsed()
         };
         let url = timed(Write::DeleteUrl(
