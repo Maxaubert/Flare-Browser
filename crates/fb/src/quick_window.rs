@@ -507,6 +507,7 @@ impl Ctl {
         self.quick_follow_iconic();
         self.open_waiting();
         self.quick_tone_tick();
+        self.attach_tick();
         // The page area changed with no move or resize of the main window (the sidebar's slide, the terminal panel or
         // the find bar, a page gone fullscreen): the open bar follows it. A motion's steps place it anyway.
         if self.win.qwin.shown
@@ -706,6 +707,10 @@ impl Ctl {
                         w.get_note_h(),
                     ),
                     22.0,
+                ),
+                (
+                    (w.get_att_x(), w.get_att_y(), w.get_att_w(), w.get_att_h()),
+                    26.0,
                 ),
             ] {
                 if b.2 > 0.0 && b.3 > 0.0 {
@@ -1059,8 +1064,12 @@ impl Ctl {
             // The main window's own focus leaves its controls (the address field, find, a page of ours): the bar's
             // field is in another window, and at the close the page takes the keys unless a control took them since.
             app.invoke_blur_address();
+            // Back from an element of the page: the text, the agent and the menus are as they were left.
+            let back = self.shell.take_pick_back();
             // The pick for this open (the last one, else what runs) and its menus' rows.
-            self.picker_open();
+            if !back {
+                self.picker_open();
+            }
             if let Some(w) = self.win.qwin.window.as_ref() {
                 crate::look::join(w, &app);
                 w.set_sent(false);
@@ -1069,8 +1078,19 @@ impl Ctl {
                 w.set_pinch(0.0);
                 w.set_said(0.0);
                 w.set_open(true);
-                w.set_text(self.win.quick.open_text(&w.get_text()).into());
-                w.invoke_show_bar();
+                if back {
+                    // The pointer left with the click on the page, out of this hidden window's sight.
+                    w.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerExited);
+                    w.invoke_refocus();
+                } else {
+                    w.set_text(self.win.quick.open_text(&w.get_text()).into());
+                    w.invoke_show_bar();
+                }
+            }
+            self.quick_typed();
+            if !back {
+                self.attach_opened();
             }
             self.size_quick_window();
             // A bar still going comes back from how far it is.
@@ -1684,8 +1704,15 @@ impl Ctl {
         // The open menu's first row and the restart line's Undo (null when not shown).
         let row0 = (w.get_menu_h() > 0.0).then(|| (px(w.get_row0_cx()), px(w.get_row0_cy())));
         let undo = (w.get_note_h() > 0.0).then(|| (px(w.get_undo_cx()), px(w.get_undo_cy())));
+        // The attachment chip's middle.
+        let att = (w.get_att_h() > 0.0).then(|| {
+            (
+                px(w.get_att_x() + w.get_att_w() / 2.0),
+                px(w.get_att_y() + w.get_att_h() / 2.0),
+            )
+        });
         // SAFETY: a region made here and deleted here; plain queries on our own window.
-        let (has, in_above, in_mid, in_row0, in_undo, rbox) = unsafe {
+        let (has, in_above, in_mid, in_row0, in_undo, in_att, rbox) = unsafe {
             let rgn = CreateRectRgn(0, 0, 0, 0);
             // ERROR (0): no shape set, the whole window takes the pointer.
             let has = !rgn.is_null() && GetWindowRgn(h as HWND, rgn) != 0;
@@ -1701,13 +1728,22 @@ impl Ctl {
                 test(cx, mid),
                 row0.map(|p| test(p.0, p.1)),
                 undo.map(|p| test(p.0, p.1)),
+                att.map(|p| test(p.0, p.1)),
             );
             if !rgn.is_null() {
                 DeleteObject(rgn);
             }
             let mut b: RECT = std::mem::zeroed();
             GetWindowRgnBox(h as HWND, &raw mut b);
-            (has, r.0, r.1, r.2, r.3, [b.left, b.top, b.right, b.bottom])
+            (
+                has,
+                r.0,
+                r.1,
+                r.2,
+                r.3,
+                r.4,
+                [b.left, b.top, b.right, b.bottom],
+            )
         };
         let is_bar_at = |y: i32| {
             self.win.qwin.at.map(|at| {
@@ -1729,6 +1765,7 @@ impl Ctl {
             "in_pill": in_mid,
             "in_menu_row": in_row0,
             "in_undo": in_undo,
+            "in_att": in_att,
             "from_point_above_is_bar": from_point,
             "from_point_mid_is_bar": from_point_mid,
         })
@@ -1953,6 +1990,12 @@ fn wire(w: &QuickWindow, win: WinId) {
     w.on_model_picked(move |i| with_win(win, move |c| c.picker_model(i)));
     w.on_undo(move || with_win(win, Ctl::picker_undo));
     w.on_menu_changed(move |m| with_win(win, move |c| c.picker_menu(m)));
+    // The saved prompts and what goes with the message (`quick_prompts.rs`, `quick_attach.rs`).
+    w.on_typed(move |_| with_win(win, Ctl::quick_typed));
+    w.on_prompt_picked(move |i| with_win(win, move |c| c.prompt_picked(i)));
+    w.on_prompts_closed(move || with_win(win, |c| c.win.quick.slash_shut = true));
+    w.on_attach_remove(move || with_win(win, Ctl::attach_remove));
+    w.on_pick(move || with_win(win, Ctl::quick_pick_start));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
     w.window().on_winit_window_event(move |_, ev| {

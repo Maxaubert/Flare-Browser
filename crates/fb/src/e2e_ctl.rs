@@ -573,6 +573,7 @@ impl Ctl {
         });
         state["term"] = self.term_json(&app);
         // PR 28: the settings frame's section, the terminal's key and start, the cog's and the nav's boxes.
+        state["settings"]["prompts"] = self.prompts.json();
         state["settings"]["any"] = serde_json::json!(app.get_settings_any());
         state["settings"]["section"] = serde_json::json!(app.get_settings_current());
         state["settings"]["sub"] = serde_json::json!(app.get_settings_sub());
@@ -1178,6 +1179,14 @@ impl Ctl {
                 }
             }
             Cmd::QuickClick { what, n } => self.quick_click_e2e(&what, n),
+            Cmd::QuickPrompts(text) => {
+                self.prompts_edited(&text);
+                self.flush_prompts();
+                self.sync_prompts_page(true);
+            }
+            Cmd::PickAt { x, y, click } => {
+                self.pick_at_e2e(x as f32 / 1000.0, y as f32 / 1000.0, click)
+            }
             Cmd::QuickCustom(v) => {
                 // The way first: its choice starts its template over.
                 if let Some(how) = v["how"].as_i64().and_then(|i| i32::try_from(i).ok()) {

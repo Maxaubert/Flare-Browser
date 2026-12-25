@@ -66,12 +66,14 @@ mod permissions;
 mod png_image;
 mod popup_frame;
 mod quick_agent;
+mod quick_attach;
 mod quick_dot;
 mod quick_glow;
 mod quick_glue;
 mod quick_key_glue;
 mod quick_picker;
 mod quick_prefs;
+mod quick_prompts;
 mod quick_ring;
 mod quick_send;
 mod quick_stamps;
@@ -695,6 +697,8 @@ struct Ctl {
     /// pipe server, jobs, refs and glow model, next to the glow's windows and timer it drives (audit 2026-12-07,
     /// finding 33: it was a field of the terminal's UI state).
     helper: helper_host::Host,
+    /// The quick message bar's saved prompts, the same in every window.
+    prompts: quick_prompts::Prompts,
     /// The extensions' thread (None when it could not start).
     ext_worker: Option<ext_worker::ExtWorker>,
     /// Each extension icon file, decoded once.
@@ -809,6 +813,7 @@ impl Ctl {
         self.helper_drain();
         // The quick bar's page colour reads, as their answers come.
         self.quick_tone_drain();
+        self.attach_drain();
         self.apply(acts);
     }
 

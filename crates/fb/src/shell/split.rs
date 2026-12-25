@@ -282,6 +282,7 @@ impl Shell {
         self.lib.end_suggest();
         self.win.omni = Omni::Closed;
         self.win.quick = Omni::Closed;
+        self.win.pick = None;
         self.win.bookmark_menu = None;
         self.win.tool_menu = None;
         self.win.site_menu = None;

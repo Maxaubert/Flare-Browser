@@ -457,6 +457,7 @@ fn make_window(id: WinId, place: Option<WindowPlace>, then: Then) {
             app.window().set_maximized(true);
         }
         wire_window(&app, id);
+        app.set_prompts_box(c.prompts.shown().into());
         let weak = app.as_weak();
         WINDOWS.with(|w| w.borrow_mut().insert(id.0, app));
         await_hwnd(weak, id, place, then, 0);

@@ -38,6 +38,7 @@ mod permission_icon;
 mod popup_size;
 mod popup_window;
 mod quick;
+mod quick_attach;
 mod quick_flicker;
 mod quick_keys;
 mod quit;
@@ -306,6 +307,18 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("agents-windows", agents::windows, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-pick", quick::pick, Needs::Nothing),
+    (
+        "quick-attach-selection",
+        quick_attach::selection,
+        Needs::Nothing,
+    ),
+    ("quick-attach-pick", quick_attach::pick, Needs::Nothing),
+    (
+        "quick-attach-focus",
+        quick_attach::focus,
+        Needs::HiddenDesktop,
+    ),
+    ("quick-prompts", quick_attach::prompts, Needs::Nothing),
     ("quick-card", quick::card, Needs::Nothing),
     ("quick-card-click", quick::card_click, Needs::Nothing),
     (

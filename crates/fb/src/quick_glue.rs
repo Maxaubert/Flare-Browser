@@ -15,6 +15,7 @@ use std::time::Instant;
 use crate::agents::{Session, Wait};
 use crate::card_queue::CardQueue;
 use crate::quick_agent::Running;
+use crate::quick_attach::{self, Attachment};
 use crate::quick_send::{self, Refusal, SessionFacts, Verdict};
 use crate::shell::{self, UiAct};
 use crate::term::StartCmd;
@@ -571,6 +572,8 @@ pub(crate) struct Prelude {
 struct Msg {
     text: String,
     own: String,
+    /// What goes along from a page, kept apart from the words until the write: a cut never cuts its fence.
+    attach: Vec<Attachment>,
 }
 
 impl Msg {
@@ -579,6 +582,7 @@ impl Msg {
         Msg {
             text: text.to_string(),
             own: text.to_string(),
+            attach: Vec::new(),
         }
     }
 
@@ -587,6 +591,7 @@ impl Msg {
         Msg {
             text: text.to_string(),
             own: String::new(),
+            attach: Vec::new(),
         }
     }
 
@@ -594,9 +599,15 @@ impl Msg {
         self.own.is_empty()
     }
 
-    /// This one, then `next`, as one.
+    /// This one, then `next`, as one. A command (`/clear`) never comes before the words that something of a page goes
+    /// with: the agent would take it all as that command's.
     fn then(&self, next: &Msg) -> Msg {
+        let command = |m: &Msg| m.attach.is_empty() && quick_attach::is_command(&m.text);
+        if command(self) && !next.attach.is_empty() {
+            return next.then(self);
+        }
         Msg {
+            attach: self.attach.iter().chain(&next.attach).cloned().collect(),
             text: join_held(&self.text, &next.text),
             own: match (self.own.is_empty(), next.own.is_empty()) {
                 (true, _) => next.own.clone(),
@@ -679,6 +690,12 @@ pub struct QuickUi {
     /// A text that was not sent and is no longer in the bar's field (a held one refused later, a reply from the card):
     /// the bar opens with it.
     pub(crate) draft: Option<String>,
+    /// What went with that text.
+    draft_attach: Vec<Attachment>,
+    /// What goes with the text in the bar's field.
+    pub attach: quick_attach::Attach,
+    /// Escape closed the saved prompts' menu, or one was picked: it stays closed until the field begins anew.
+    pub slash_shut: bool,
     /// The text in the bar's field was sent: the next open starts empty.
     sent_out: bool,
     /// What the agent in each terminal tab does, by the tab's id. Under 0: what came with no terminal tab made yet; it
@@ -713,6 +730,9 @@ impl QuickUi {
             refused: None,
             page_start: None,
             draft: None,
+            draft_attach: Vec::new(),
+            attach: quick_attach::Attach::default(),
+            slash_shut: false,
             sent_out: false,
             sessions: HashMap::new(),
             dot_tab: None,
@@ -831,13 +851,28 @@ impl QuickUi {
         if !std::mem::take(&mut self.sent_out) && !left.trim().is_empty() {
             return left.to_string();
         }
-        self.draft.take().unwrap_or_default()
+        // What was attached goes with its text.
+        let with = std::mem::take(&mut self.draft_attach);
+        let draft = self.draft.take();
+        self.attach.list = if draft.is_some() { with } else { Vec::new() };
+        draft.unwrap_or_default()
+    }
+
+    /// Everything attached to a text that has not gone yet.
+    pub fn attached_mut(&mut self) -> impl Iterator<Item = &mut Attachment> {
+        let waiting = (self.held.iter_mut().map(|h| &mut h.msg))
+            .chain(self.refused.iter_mut().map(|r| &mut r.1))
+            .chain(self.after_prelude.iter_mut().map(|a| &mut a.1));
+        (self.attach.list.iter_mut())
+            .chain(&mut self.draft_attach)
+            .chain(waiting.flat_map(|m| &mut m.attach))
     }
 
     /// `msg` was not sent: the bar keeps what the person wrote of it, and their earlier text when that is nothing.
     fn keep(&mut self, msg: &Msg) {
         if !msg.of_page() {
             self.draft = Some(msg.own.clone());
+            self.draft_attach.clone_from(&msg.attach);
         }
     }
 
@@ -846,7 +881,10 @@ impl QuickUi {
         if self.draft.as_deref() == Some(text) {
             self.draft = None;
         }
-        self.sent_out |= left.trim() == text.trim();
+        if left.trim() == text.trim() {
+            self.sent_out = true;
+            self.attach.spend();
+        }
     }
 
     /// The restart's old tab: hidden behind the new one, it is no agent of the list.
@@ -986,7 +1024,13 @@ impl Ctl {
         let mut sent = None;
         for act in acts {
             match act {
-                UiAct::QuickSend(t) => sent = Some(self.quick_send(&t)),
+                UiAct::QuickSend(t) => {
+                    let mut msg = Msg::own(&t);
+                    if !quick_attach::is_command(&t) {
+                        msg.attach.clone_from(&self.win.quick.attach.list);
+                    }
+                    sent = Some(self.quick_send_msg(&msg));
+                }
                 a => rest.push(a),
             }
         }
@@ -996,7 +1040,12 @@ impl Ctl {
             self.quick_window_out(pinch, queued);
         }
         match sent {
-            Some(Sent::Now { .. } | Sent::Held) => self.win.quick.sent_out = true,
+            Some(Sent::Now { .. } | Sent::Held) => {
+                self.win.quick.sent_out = true;
+                if !quick_attach::is_command(text) {
+                    self.win.quick.attach.spend();
+                }
+            }
             // It is in the field still.
             Some(Sent::Refused) => self.win.quick.draft = None,
             None => {}
@@ -1125,8 +1174,11 @@ impl Ctl {
     /// (`/model opus`), or only the text. Then through the gates: written now, held while a session starts (one is
     /// started hidden when there is none), or refused with a card.
     pub(crate) fn quick_send(&mut self, text: &str) -> Sent {
+        self.quick_send_msg(&Msg::own(text))
+    }
+
+    fn quick_send_msg(&mut self, msg: &Msg) -> Sent {
         use crate::quick_agent::Plan;
-        let msg = &Msg::own(text);
         let running = self.quick_running();
         let plan = match crate::quick_agent::plan(
             &self.win.picker.pick,
@@ -1635,7 +1687,7 @@ impl Ctl {
             *first = first.then(msg);
             return true;
         }
-        let text = msg.text.as_str();
+        let text = &quick_attach::compose(&msg.text, &msg.attach);
         // An Enter still due from a send a moment ago goes first, so the two texts stay apart.
         self.quick_flush_enter();
         let Some(id) = self
@@ -2199,6 +2251,7 @@ impl Ctl {
         v["keys_at"] = serde_json::json!(fb_win::page_key::focused_class());
         v["timing"] = self.win.quick.stamps.json();
         v["window"] = self.quick_window_json();
+        v["attach"] = self.attach_json();
         v
     }
 }
@@ -2245,6 +2298,50 @@ mod tests {
         q.draft = Some("again".into());
         q.went("again", "again");
         assert_eq!(q.open_text("again"), "");
+    }
+
+    /// What is attached goes with its text: joined, kept, brought back and gone together (quick-message.md 2.9).
+    #[test]
+    fn what_is_attached_stays_with_its_text() {
+        let a = |t: &str| Attachment::selection(("T", "https://a.test/"), t).unwrap();
+        let with = |text: &str, t: &str| Msg {
+            attach: vec![a(t)],
+            ..Msg::own(text)
+        };
+        let both = with("one", "x").then(&with("two", "y"));
+        assert_eq!(both.text, "one\n\ntwo");
+        assert_eq!(both.attach, [a("x"), a("y")]);
+        // A command never leads words that carry something of a page.
+        assert_eq!(
+            Msg::own("/clear").then(&with("two", "y")).text,
+            "two\n\n/clear"
+        );
+        assert_eq!(Msg::own("/a").then(&Msg::own("b")).text, "/a\n\nb");
+        // The words are cut, never what is attached.
+        let long = with(&"w".repeat(shell::QUICK_TEXT_MAX), "x").then(&Msg::own("more"));
+        assert_eq!(long.text.chars().count(), shell::QUICK_TEXT_MAX);
+        let said = quick_attach::compose(&long.text, &long.attach);
+        assert!(said.ends_with(crate::helper::END));
+
+        let mut q = QuickUi::new();
+        q.attach.list = vec![a("x")];
+        assert_eq!(q.open_text("typed"), "typed");
+        assert_eq!(q.attach.list.len(), 1, "typed text keeps it");
+        q.open_text(" ");
+        assert!(q.attach.list.is_empty(), "with nothing typed it goes");
+        q.keep(&with("one", "y"));
+        assert_eq!(q.attached_mut().count(), 1);
+        assert_eq!(q.open_text(""), "one");
+        assert_eq!(q.attach.list, [a("y")]);
+        // The card's button sent it after all.
+        q.went("one", "one");
+        assert_eq!(q.open_text("one"), "");
+        assert!(q.attach.list.is_empty());
+        // The page's errors carry nothing and take nothing.
+        q.keep(&with("mine", "y"));
+        q.keep(&Msg::page("errors"));
+        assert_eq!(q.open_text(""), "mine");
+        assert_eq!(q.attach.list.len(), 1);
     }
 
     /// Review of PR 52: a line held for the old agent (Claude's `/model opus`) never reaches the new one, and the new

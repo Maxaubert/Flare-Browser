@@ -3298,3 +3298,215 @@ fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
     menu.window().set_size(slint::PhysicalSize::new(208, h));
     assert!(save_win(&format!("h5-{tone}-menu-tools"), menu.window()) > 1000);
 }
+
+/// The quick message bar's attachment chip, its target button and the saved prompts' menu (docs/quick-message.md 2.9),
+/// the outline on the page and the settings page's box, dark and light, wide and narrow.
+#[test]
+fn quick_attach_pictures() {
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    let row = |name: &str, hint: &str| crate::PickRow {
+        name: name.into(),
+        on: false,
+        dim: false,
+        hint: hint.into(),
+    };
+    for (tone, dark) in [("dark", true), ("light", false)] {
+        let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(dark));
+        let l = t.look();
+        for (size, width) in [("wide", 608u32), ("narrow", 330), ("tiny", 250)] {
+            for (what, text, label, element, menu) in [
+                ("empty", "", "", false, 0),
+                (
+                    "selection",
+                    "What does this mean?",
+                    "The delivery takes between three and five working days, or more",
+                    false,
+                    0,
+                ),
+                ("element", "", "button \"Buy now\"", true, 0),
+                (
+                    "lines",
+                    "one\ntwo\nthree\nfour",
+                    "button \"Buy now\"",
+                    true,
+                    0,
+                ),
+                ("prompts", "/s", "", false, 3),
+            ] {
+                let q = crate::QuickWindow::new().expect("quick bar");
+                crate::look::set_all(&q, &l.palette);
+                q.set_open(true);
+                q.set_o_wide(1.0);
+                q.set_o_tall(1.0);
+                q.set_o_fill(1.0);
+                q.set_o_content(1.0);
+                q.set_o_ring(1.0);
+                q.set_has_models(true);
+                q.set_can_pick(true);
+                q.set_text(text.into());
+                q.set_attach_label(label.into());
+                q.set_attach_element(element);
+                q.set_prompt_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+                    row("/summary", "Sum up this page in five short points."),
+                    row(
+                        "/simple",
+                        "Explain this in plain words, for a person new to it.",
+                    ),
+                    row("/a name that is a good deal longer", "And its text"),
+                ])));
+                q.set_kb(true);
+                q.set_menu(menu);
+                let h = q.get_tallest() + q.get_extra_h();
+                q.window()
+                    .set_size(slint::PhysicalSize::new(width, h.ceil() as u32));
+                q.show().expect("shown");
+                settle();
+                let name = format!("attach-{tone}-{size}-{what}");
+                assert!(save_win(&name, q.window()) > 100);
+                // Everything is inside the window, the chip over the pill.
+                let (w, h) = (width as f32, h + SLACK);
+                if label.is_empty() {
+                    assert_eq!((q.get_att_w(), q.get_att_h()), (0.0, 0.0));
+                } else {
+                    let (x, y) = (q.get_att_x(), q.get_att_y());
+                    assert!(x >= 0.0 && x + q.get_att_w() <= w, "{name}: {x}");
+                    assert!(y >= 0.0, "{name}: the chip's top is at {y}");
+                    assert!(y + q.get_att_h() <= q.get_full_y(), "{name}");
+                }
+                if menu != 0 {
+                    let (x, y) = (q.get_menu_x(), q.get_menu_y());
+                    assert!(x >= 0.0 && x + q.get_menu_w() <= w, "{name}: {x}");
+                    assert!(y >= 0.0 && y + q.get_menu_h() <= h, "{name}: {y}");
+                }
+                assert_eq!(q.get_pick_cx() > 0.0, size == "wide", "{name}: the button");
+            }
+        }
+        // The outline on the page, under the window's top and at its foot.
+        let app = window(1, 1100, 700, false, 2, true);
+        crate::look::set_all(&app, &l.palette);
+        let mut still = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
+            u32::try_from(app.get_page_w()).unwrap(),
+            u32::try_from(app.get_page_h()).unwrap(),
+        );
+        let ground = if dark { 40 } else { 250 };
+        still
+            .make_mut_slice()
+            .fill(slint::Rgba8Pixel::new(ground, ground, ground, 255));
+        app.set_still(slint::Image::from_rgba8(still));
+        app.set_has_still(true);
+        app.set_show_still(true);
+        app.set_picking(true);
+        save_png(&format!("pick-{tone}-none"), &app);
+        app.set_pick_label("button \"Buy now\"".into());
+        let foot = app.get_page_h() - 60;
+        for (at, y, h) in [("middle", 200, 60), ("top", 0, 40), ("foot", foot, 60)] {
+            app.set_pick_box(crate::PaneBox {
+                x: 120,
+                y,
+                w: 240,
+                h,
+            });
+            save_png(&format!("pick-{tone}-{at}"), &app);
+        }
+        crate::look::apply_theme(&l.palette, dark, false);
+        for (w, h) in [(1100, 760), (560, 560)] {
+            let app = h3_settings_window(&t, w, h, 7);
+            app.set_settings_query("saved prompts".into());
+            save_png(&format!("prompts-{tone}-{w}-empty"), &app);
+            app.set_prompts_box(
+                "summary: Sum up this page in five short points.\nfix: Fix this, then:\n  run the tests"
+                    .into(),
+            );
+            app.set_prompts_note("Line 3 is not saved: there is no text after the colon.".into());
+            save_png(&format!("prompts-{tone}-{w}"), &app);
+        }
+    }
+    crate::look::apply_theme(
+        &fb_theme::look::Appearance::Dark.resolve().palette,
+        true,
+        false,
+    );
+}
+
+/// The bar's keys for them: Alt+P picks, Backspace in the empty field takes the chip away, the prompts' menu takes Up,
+/// Down, Enter and Escape and leaves the rest to the field.
+#[test]
+fn the_quick_bar_s_attach_and_prompt_keys() {
+    use slint::platform::{Key, WindowEvent};
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let q = crate::QuickWindow::new().expect("quick bar");
+    q.window().set_size(slint::PhysicalSize::new(608, 400));
+    q.set_open(true);
+    q.set_o_wide(1.0);
+    q.set_o_tall(1.0);
+    q.set_o_fill(1.0);
+    q.set_o_content(1.0);
+    q.show().expect("shown");
+    q.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    q.invoke_show_bar();
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let note = |what: &'static str| {
+        let log = std::rc::Rc::clone(&log);
+        move || log.borrow_mut().push(what.into())
+    };
+    q.on_pick(note("pick"));
+    q.on_attach_remove(note("remove"));
+    q.on_escape(note("escape"));
+    q.on_prompts_closed(note("closed"));
+    let l = std::rc::Rc::clone(&log);
+    q.on_prompt_picked(move |i| l.borrow_mut().push(format!("prompt {i}")));
+    let l = std::rc::Rc::clone(&log);
+    q.on_typed(move |t| l.borrow_mut().push(format!("typed {t}")));
+    let l = std::rc::Rc::clone(&log);
+    q.on_submit(move |t| l.borrow_mut().push(format!("submit {t}")));
+    let press = |text: slint::SharedString| {
+        q.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        q.window().dispatch_event(WindowEvent::KeyReleased { text });
+        std::mem::take(&mut *log.borrow_mut())
+    };
+    let alt_p = || {
+        let alt = slint::SharedString::from(Key::Alt);
+        q.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: alt.clone() });
+        let seen = press("p".into());
+        q.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: alt });
+        seen
+    };
+    assert!(alt_p().is_empty(), "nothing to pick here");
+    q.set_can_pick(true);
+    assert_eq!(alt_p(), ["pick"]);
+    assert_eq!(q.get_text(), "");
+    assert!(press(Key::Backspace.into()).is_empty(), "no chip");
+    q.set_attach_label("x".into());
+    assert_eq!(press("a".into()), ["typed a"]);
+    assert_eq!(press(Key::Backspace.into()), ["typed "], "the text first");
+    assert_eq!(press(Key::Backspace.into()), ["remove"]);
+    // The prompts' menu.
+    let row = |name: &str| crate::PickRow {
+        name: name.into(),
+        on: false,
+        dim: false,
+        hint: "x".into(),
+    };
+    q.set_prompt_rows(slint::ModelRc::new(slint::VecModel::from(vec![
+        row("/one"),
+        row("/two"),
+    ])));
+    press("/".into());
+    q.set_menu(3);
+    press(Key::DownArrow.into());
+    assert_eq!(q.get_hi(), 1);
+    press(Key::Home.into());
+    assert_eq!(q.get_hi(), 1, "Home is the field's");
+    assert_eq!(press(Key::Return.into()), ["prompt 1"]);
+    assert_eq!(q.get_menu(), 0);
+    q.set_menu(3);
+    assert_eq!(press(Key::Escape.into()), ["closed"], "the bar stays");
+    assert_eq!(press(Key::Return.into()), ["submit /"]);
+    q.invoke_fill("æ b".into(), 4);
+    assert_eq!(press("c".into()), ["typed æ bc"], "the caret is at the end");
+}

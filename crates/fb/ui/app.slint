@@ -38,6 +38,103 @@ export struct PaneBox {
     w: int,
     h: int,
 }
+
+// Over the page's still while an element of it is picked (docs/quick-message.md 2.9): a line around the element under
+// the pointer with its name by it, and what to do at the foot. A click takes the element.
+component PickLayer inherits Rectangle {
+    // Device pixels from this layer's corner (`w` 0: none).
+    in property <PaneBox> target;
+    in property <string> label;
+    callback moved(float, float, bool);
+    callback left();
+    property <bool> on: root.target.w > 0;
+    property <length> bx: root.target.x * 1phx;
+    property <length> by: root.target.y * 1phx;
+    property <length> bh: root.target.h * 1phx;
+    clip: true;
+    ta := TouchArea {
+        mouse-cursor: crosshair;
+        changed has-hover => {
+            if (!self.has-hover) {
+                root.left();
+            }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.move) {
+                root.moved(self.mouse-x / self.width, self.mouse-y / self.height, false);
+            }
+        }
+        clicked => { root.moved(self.mouse-x / self.width, self.mouse-y / self.height, true); }
+    }
+    // Dark, then the accent: the line is seen on any page.
+    if root.on: Rectangle {
+        x: root.bx - 1px;
+        y: root.by - 1px;
+        width: root.target.w * 1phx + 2px;
+        height: root.bh + 2px;
+        border-width: 4px;
+        border-radius: 3px;
+        border-color: Theme.shadow-omni;
+    }
+    if root.on: Rectangle {
+        x: root.bx;
+        y: root.by;
+        width: root.target.w * 1phx;
+        height: root.bh;
+        border-width: 2px;
+        border-radius: 2px;
+        border-color: Theme.accent;
+        background: Theme.accent.with-alpha(0.12);
+    }
+    // The name over the box, under it at the page's top, inside it when neither has room.
+    if root.on && root.label != "": Rectangle {
+        x: max(4px, min(root.bx, root.width - self.width - 4px));
+        y: root.by >= 32px ? root.by - 30px
+            : root.by + root.bh + 32px <= root.height ? root.by + root.bh + 4px
+            : root.by + 6px;
+        width: min(name.preferred-width + 20px, min(420px, root.width - 8px));
+        height: 26px;
+        border-radius: 6px;
+        background: Theme.side-flat;
+        border-width: 1px;
+        border-color: Theme.edge-text;
+        name := Text {
+            x: 10px;
+            width: parent.width - 20px;
+            height: parent.height;
+            text: root.label;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    hint-box := Rectangle {
+        x: (parent.width - self.width) / 2;
+        // Out of the way of an element at the foot.
+        y: root.on && root.by + root.bh > root.height - 70px && root.by > 70px ? 20px : parent.height - self.height - 26px;
+        width: min(hint.preferred-width + 32px, parent.width - 8px);
+        height: 36px;
+        border-radius: 18px;
+        background: Theme.side-flat;
+        border-width: 1px;
+        border-color: Theme.edge-text;
+        hint := Text {
+            x: 16px;
+            width: parent.width - 32px;
+            height: parent.height;
+            text: root.width < 340px ? "Click an element" : "Click an element. Escape goes back.";
+            font-family: Theme.font-ui;
+            font-size: 14px;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
 export { TabRow, GhostRow, BookmarkItem, SuggestRow, HistRow, DownloadItem, ExtButtonItem, ExtRowItem, ToolbarItem }
 export { TermWindow } from "term.slint";
 export { OmniWindow } from "omni.slint";
@@ -456,6 +553,10 @@ export component AppWindow inherits Window {
     in property <string> custom-example;
     in property <string> custom-note;
     callback custom-edited(string, string);
+    // The quick message bar's saved prompts, one per line (`quick_prompts.rs`), and what is wrong with them.
+    in-out property <string> prompts-box;
+    in property <string> prompts-note;
+    callback prompts-edited(string);
     callback custom-how-picked(int);
     // The Appearance card (General): see SettingsPage.
     in property <int> appearance: 0;
@@ -746,6 +847,13 @@ export component AppWindow inherits Window {
     // Split view: the focused pane's box (the ring goes around it), every pane's ground, and the boxes of the
     // browser's own pages that are panes.
     in property <bool> panes-on;
+    // An element of the page is being picked for the quick message (`quick_attach.rs`): the box around the one under
+    // the pointer and its name; the pointer over the page area (shares of it), a click there, and the pointer gone.
+    in property <bool> picking;
+    in property <PaneBox> pick-box;
+    in property <string> pick-label;
+    callback pick-moved(float, float, bool);
+    callback pick-left();
     in property <PaneBox> pane-ring;
     in property <[PaneBox]> pane-grounds;
     in property <PaneBox> pane-history;
@@ -1360,6 +1468,9 @@ export component AppWindow inherits Window {
                             custom-example: root.custom-example;
                             custom-note: root.custom-note;
                             custom-edited(f, t) => { root.custom-edited(f, t); }
+                            prompts-box <=> root.prompts-box;
+                            prompts-note: root.prompts-note;
+                            prompts-edited(t) => { root.prompts-edited(t); }
                             custom-how-picked(i) => { root.custom-how-picked(i); }
                             appearance: root.appearance;
                             appearance-note: root.appearance-note;
@@ -1448,6 +1559,16 @@ export component AppWindow inherits Window {
                             width: parent.width;
                             height: parent.height;
                             clicked => { root.suggest-dismissed(); }
+                        }
+                        if root.picking && root.show-still && root.has-still: PickLayer {
+                            x: (root.page-x - root.page-l) * 1phx;
+                            y: (root.page-y - root.page-t) * 1phx;
+                            width: root.page-w * 1phx;
+                            height: root.page-h * 1phx;
+                            target: root.pick-box;
+                            label: root.pick-label;
+                            moved(x, y, click) => { root.pick-moved(x, y, click); }
+                            left => { root.pick-left(); }
                         }
                     }
                     // The splitter between the page and a docked terminal.

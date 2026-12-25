@@ -390,6 +390,14 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
                 a.invoke_glance_dismiss();
                 return true;
             }
+            // Escape while an element of the page is picked: back to the quick message bar.
+            if vk == keymap::vk::ESCAPE
+                && !(ctrl || shift || alt)
+                && weak.upgrade().is_some_and(|a| a.get_picking())
+            {
+                with_win(win, Ctl::quick_pick_back);
+                return true;
+            }
             let key = Key::new(vk, ctrl, shift, alt);
             if !Shell::takes_key(&key) {
                 return false;
@@ -897,6 +905,13 @@ fn wire_settings(app: &AppWindow, win: WinId) {
         with_win(win, move |c| c.set_custom_field(&f, &t))
     });
     app.on_custom_how_picked(move |i| with_win(win, move |c| c.set_custom_how(i)));
+    // Its saved prompts, and an element picked on the page (`quick_prompts.rs`, `quick_attach.rs`).
+    app.on_prompts_edited(move |t| {
+        let t = t.to_string();
+        with_win(win, move |c| c.prompts_edited(&t))
+    });
+    app.on_pick_moved(move |x, y, click| with_win(win, move |c| c.quick_pick_at(x, y, click)));
+    app.on_pick_left(move || with_win(win, Ctl::quick_pick_left));
 }
 
 /// The extensions button's, page's and buttons' callbacks.
