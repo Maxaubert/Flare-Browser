@@ -294,6 +294,9 @@ fn in_full_screen_escape_is_left_to_the_popups_page() {
         on: true,
     });
     assert!(!s.glance_keys.get());
+    // Alt+V does nothing here, not even end it.
+    s.on_key(&Key::new(vk::V, false, false, true), false);
+    assert_eq!(s.page_full(), Some(g.as_str()));
     s.on_event(WebEvent::FullScreen { tab: g, on: false });
     assert!(s.glance_keys.get());
 }

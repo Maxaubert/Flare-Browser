@@ -224,6 +224,21 @@ mod tests {
         assert_eq!(parse(&threw.to_string()), None);
     }
 
+    /// An answer has a fixed size: yes or no, and an error of the list.
+    #[test]
+    fn the_script_answers_in_a_few_words() {
+        for part in [
+            "paused: !!v.paused",
+            "muted: !!quiet(v)",
+            "floating: !!pip(v)",
+            "KNOWN.includes(s) ? s : 'other'",
+        ] {
+            assert!(SCRIPT.contains(part), "{part}");
+        }
+        let p = params(Verb::Read, 7);
+        assert!(ERRORS.iter().all(|e| p.contains(e)));
+    }
+
     #[test]
     fn the_script_leaves_nothing_on_window() {
         assert!(!SCRIPT.contains("window") && !SCRIPT.contains("globalThis"));
