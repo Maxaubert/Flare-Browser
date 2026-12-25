@@ -11,16 +11,22 @@
 //!   upgrade keeps the old file, and going back to an older build never loses what the newer one wrote. Each
 //!   such start copies again: the copy is then always the newest of that layout. A copy that cannot be made
 //!   stops all saves of the run.
+//! - Versions 2 and 3 (rooms) are both this build's. A build from before rooms opens the room in front of a version 3
+//!   file, keeps the file as `session.json.v3` and saves version 2 over it. So a version 2 file beside such a copy
+//!   means the person is back from an older build: the copy's other rooms come back, once
+//!   ([`SessionStore::rooms_back`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use fb_win::atomic::{Opened, open_text_capped, set_aside};
+use fb_win::atomic::{Opened, open_text_capped, set_aside, write_atomic};
 use fb_win::debounce::Debounced;
 
 pub use crate::restore::SESSION_FILE_MAX;
-use crate::restore::{SESSION_VERSION, Session, parse_session, session_json};
+use crate::restore::{
+    ROOMS_VERSION, SESSION_VERSION, Session, bring_rooms_back, parse_session, session_json,
+};
 
 /// How long a save waits for more changes before it is written.
 pub const SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -68,10 +74,14 @@ impl SessionStore {
             }
             Opened::Text(raw) => match parse_session(&raw) {
                 Ok(l) => {
-                    if l.version != SESSION_VERSION {
+                    if ![SESSION_VERSION, ROOMS_VERSION].contains(&l.version) {
                         self.keep_copy(l.version);
                     }
-                    l.session
+                    let mut session = l.session;
+                    if !self.is_read_only() {
+                        self.rooms_back(l.version, &mut session);
+                    }
+                    session
                 }
                 Err(why) => {
                     if let Opened::Unreadable { moved_aside: false } =
@@ -82,6 +92,41 @@ impl SessionStore {
                     Session::default()
                 }
             },
+        }
+    }
+
+    fn beside(&self, end: &str) -> PathBuf {
+        let mut name = self.file.as_os_str().to_owned();
+        name.push(end);
+        PathBuf::from(name)
+    }
+
+    /// The rooms an older build put aside (module docs) join `s`. The file is written with them before the copy is
+    /// moved to `session.json.v3.used`, so a run that ends in between loses nothing; a copy beside a file that has
+    /// rooms is then an old one and is only moved, else rooms the person removed would come back.
+    fn rooms_back(&self, version: u64, s: &mut Session) {
+        let copy = self.beside(&format!(".v{ROOMS_VERSION}"));
+        let old = match open_text_capped(&copy, SESSION_FILE_MAX) {
+            Opened::Text(raw) => parse_session(&raw),
+            Opened::Missing | Opened::Unreadable { .. } => return,
+        };
+        if version != ROOMS_VERSION
+            && let Ok(old) = old
+        {
+            let mut merged = s.clone();
+            if bring_rooms_back(&mut merged, old.session) {
+                if let Err(e) = write_atomic(&self.file, &session_json(&merged)) {
+                    // Tried again at the next start.
+                    log::warn!("the rooms of an older session could not be brought back: {e}");
+                    return;
+                }
+                log::info!("the rooms an older build put aside are back");
+                *s = merged;
+            }
+        }
+        let used = self.beside(&format!(".v{ROOMS_VERSION}.used"));
+        if let Err(e) = std::fs::rename(&copy, &used) {
+            log::warn!("{} could not be moved: {e}", copy.display());
         }
     }
 
@@ -294,6 +339,111 @@ mod tests {
         .unwrap();
         assert_eq!(store(d.path()).load().tabs.len(), 1);
         assert!(!d.path().join("session.json.bad").exists());
+    }
+
+    use crate::restore::SavedRoom;
+    use crate::rooms::Label;
+
+    fn room(name: &str, urls: &[&str]) -> SavedRoom {
+        let tab = |u: &&str| SavedTab {
+            url: (*u).into(),
+            ..SavedTab::default()
+        };
+        SavedRoom {
+            label: Label {
+                name: name.into(),
+                colour: 1,
+            },
+            front: urls.is_empty(),
+            tabs: urls.iter().map(tab).collect(),
+            ..SavedRoom::default()
+        }
+    }
+
+    fn with_rooms() -> Session {
+        Session {
+            rooms: vec![room("Work", &[]), room("Home", &["https://h/"])],
+            ..one("https://a/")
+        }
+    }
+
+    /// What a build from before rooms does with the file: copies it, then saves its own version 2 with `url` open.
+    fn older_build(dir: &Path, url: &str) {
+        let f = dir.join("session.json");
+        std::fs::copy(&f, dir.join("session.json.v3")).unwrap();
+        std::fs::write(&f, session_json(&one(url))).unwrap();
+    }
+
+    fn save_to(dir: &Path, s: &Session) {
+        let st = store(dir);
+        st.save(s);
+        st.flush();
+    }
+
+    #[test]
+    fn rooms_put_aside_by_an_older_build_come_back_once() {
+        let d = tempfile::tempdir().unwrap();
+        let (v3, used) = (
+            d.path().join("session.json.v3"),
+            d.path().join("session.json.v3.used"),
+        );
+        save_to(d.path(), &with_rooms());
+        assert_eq!(store(d.path()).load(), with_rooms());
+        assert!(!v3.exists(), "our own version is not copied");
+        older_build(d.path(), "https://new/");
+        let back = Session {
+            tabs: one("https://new/").tabs,
+            ..with_rooms()
+        };
+        assert_eq!(store(d.path()).load(), back);
+        assert!(!v3.exists() && used.exists());
+        // They are in the file already: a run that ends now keeps them.
+        assert_eq!(store(d.path()).load(), back);
+        // The person removes the rooms: they stay away.
+        save_to(d.path(), &one("https://b/"));
+        assert_eq!(store(d.path()).load(), one("https://b/"));
+        // Away and back a second time.
+        save_to(d.path(), &with_rooms());
+        older_build(d.path(), "https://two/");
+        assert_eq!(store(d.path()).load().rooms, with_rooms().rooms);
+        assert!(!v3.exists());
+    }
+
+    #[test]
+    fn a_run_that_ended_before_the_copy_was_moved_does_not_bring_the_rooms_twice() {
+        let d = tempfile::tempdir().unwrap();
+        let v3 = d.path().join("session.json.v3");
+        save_to(d.path(), &with_rooms());
+        std::fs::copy(d.path().join("session.json"), &v3).unwrap();
+        assert_eq!(store(d.path()).load(), with_rooms());
+        assert!(!v3.exists());
+        save_to(d.path(), &one("https://b/"));
+        assert!(store(d.path()).load().rooms.is_empty());
+    }
+
+    #[test]
+    fn the_rooms_of_every_window_come_back_and_a_bad_copy_costs_nothing() {
+        use crate::restore::SavedWindow;
+        let d = tempfile::tempdir().unwrap();
+        let mut s = one("https://a/");
+        s.others = vec![SavedWindow {
+            tabs: one("https://o/").tabs,
+            rooms: with_rooms().rooms,
+            ..SavedWindow::default()
+        }];
+        save_to(d.path(), &s);
+        older_build(d.path(), "https://a/");
+        let back = store(d.path()).load();
+        assert_eq!(back.rooms.len(), 2);
+        assert!(back.rooms[0].front);
+        assert_eq!(back.rooms[1], with_rooms().rooms[1]);
+        // Damage in the copy.
+        let d = tempfile::tempdir().unwrap();
+        save_to(d.path(), &one("https://a/"));
+        std::fs::write(d.path().join("session.json.v3"), "{\"version\":3,").unwrap();
+        let st = store(d.path());
+        assert_eq!(st.load(), one("https://a/"));
+        assert!(!st.is_read_only());
     }
 
     // Windows-only: the lock is a share_mode(0) handle; Unix has no mandatory locks.

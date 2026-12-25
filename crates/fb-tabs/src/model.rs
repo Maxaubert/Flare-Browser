@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::rooms::Room;
 use crate::split::{Limits, MAX_PANES, Node, Rect, Refusal, Spot};
 use crate::tab_mru::{Walk, start_walk, step_walk, sync_mru, touch_mru, walk_holds, walk_target};
 use crate::tabs::{self, PageTab, Place, TabState};
@@ -54,13 +55,17 @@ impl Ids {
 
 #[derive(Debug, Default)]
 pub struct TabModel {
-    state: TabState,
-    mru: Vec<String>,
-    walk: Option<Walk>,
+    pub(crate) state: TabState,
+    pub(crate) mru: Vec<String>,
+    pub(crate) walk: Option<Walk>,
     ids: Ids,
     /// The split views. Each has 2 to [`MAX_PANES`] tabs; a tab is in one at most, is never pinned, and the
     /// tabs of one split stand next to each other in the list.
-    splits: Vec<Node<String>>,
+    pub(crate) splits: Vec<Node<String>>,
+    /// The window's rooms (`rooms.rs`); the fields above are the one in front. Empty: it has none.
+    pub(crate) rooms: Vec<Room>,
+    /// The number of the last room made.
+    pub(crate) last_room: u32,
 }
 
 impl TabModel {
@@ -143,6 +148,14 @@ impl TabModel {
 
     /// [`TabModel::open`] with an id [`TabModel::reserve_id`] gave.
     pub fn open_as(&mut self, id: String, place: &Place, front: bool) -> String {
+        // Beside a tab of a room that is not in front: in that room, which stays behind.
+        if let Place::After(opener) = place
+            && self.is_hidden(opener)
+        {
+            let opener = opener.clone();
+            self.in_room_of(&opener, |m| m.open_as(id.clone(), place, front));
+            return id;
+        }
         // A tab opened beside a member of a split goes after the whole group.
         let after_group = match place {
             Place::After(opener) => self
@@ -165,7 +178,7 @@ impl TabModel {
     /// Takes in a tab that another window's model gave up ([`TabModel::close`]), at the end of its group; its id
     /// stays. `front` puts it in front. False when the id is in the list already.
     pub fn insert(&mut self, id: &str, pinned: bool, front: bool) -> bool {
-        if self.index_of(id).is_some() {
+        if self.get_any(id).is_some() {
             return false;
         }
         self.state = tabs::add_tab(&self.state, id, &Place::End, front);
@@ -179,8 +192,15 @@ impl TabModel {
     /// Closes a tab. None when it is unknown. A pane of a split in front hands over to the pane used last (the
     /// split ends when one tab is left). Else closing the tab in front hands over to the tab used last before it
     /// (pick 9.4E-mru, as Firefox does); with none used before (a restore that has not settled), the right
-    /// neighbour, else the left (`tabs::close_tab`).
+    /// neighbour, else the left (`tabs::close_tab`). A tab of a room that is not in front closes there.
     pub fn close(&mut self, id: &str) -> Option<Closed> {
+        if self.is_hidden(id) {
+            self.in_room_of(id, |m| m.close(id));
+            return Some(Closed {
+                front: self.state.active_id.clone(),
+                front_changed: false,
+            });
+        }
         self.index_of(id)?;
         let before = self.state.active_id.clone();
         let used_last = (before.as_deref() == Some(id))
@@ -581,7 +601,7 @@ impl TabModel {
 
     /// After every change: a walk that no longer matches the list ends, and outside a walk the tab in front
     /// leads the used list.
-    fn after_change(&mut self) {
+    pub(crate) fn after_change(&mut self) {
         let ids = self.ids();
         let active = self.state.active_id.clone();
         if let Some(w) = &self.walk
@@ -817,8 +837,32 @@ mod tests {
         add(m, target, added, Spot::Beside(Side::Right)).unwrap();
     }
 
-    /// The model's rules for splits, after any change.
+    /// The model's rules for splits and rooms, after any change.
     fn check(m: &TabModel) {
+        check_front(m);
+        if m.has_rooms() {
+            assert!(m.rooms().len() > 1);
+            assert_eq!(m.rooms().iter().filter(|r| r.is_front()).count(), 1);
+        }
+        let mut ids = m.all_ids();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), m.all_ids().len(), "a tab in two rooms");
+        for p in m.rooms().iter().filter_map(|r| r.parked.clone()) {
+            assert_eq!(p.state.active_id.is_none(), p.state.tabs.is_empty());
+            assert_eq!(p.mru.len(), p.state.tabs.len());
+            check_front(&TabModel {
+                state: p.state,
+                mru: p.mru,
+                splits: p.splits,
+                ..TabModel::default()
+            });
+        }
+    }
+
+    fn check_front(m: &TabModel) {
+        let pinned = m.tabs().iter().filter(|t| t.pinned).count();
+        assert_eq!(pinned, m.pinned_count(), "pinned tabs first");
         let mut seen: Vec<String> = Vec::new();
         for (k, s) in m.splits.iter().enumerate() {
             crate::split::assert_in_form(s);
@@ -1039,7 +1083,36 @@ mod tests {
         };
         let sides = [Side::Left, Side::Right, Side::Top, Side::Bottom];
         let mut most = 0;
-        for _ in 0..5000 {
+        for _ in 0..8000 {
+            if m.is_empty() {
+                m.open(&Place::End, true);
+            }
+            let (all, rooms) = (m.all_ids().len(), m.rooms().len());
+            match roll(24) {
+                0 if rooms < 4 => {
+                    m.add_room();
+                }
+                1 | 2 => {
+                    m.swap_room(roll(rooms));
+                }
+                3..=5 if rooms > 0 => {
+                    let any = m.all_ids();
+                    m.move_to_room(&any[roll(any.len())], roll(rooms));
+                }
+                6 => {
+                    m.merge_room(roll(rooms + 1));
+                }
+                7 if rooms > 0 => {
+                    let any = m.all_ids();
+                    m.bring_here(&any[roll(any.len())]);
+                }
+                _ => {}
+            }
+            assert_eq!(m.all_ids().len(), all, "rooms never lose a tab");
+            check(&m);
+            if m.is_empty() {
+                continue;
+            }
             let ids = m.ids();
             let a = ids[roll(ids.len())].clone();
             let b = ids[roll(ids.len())].clone();

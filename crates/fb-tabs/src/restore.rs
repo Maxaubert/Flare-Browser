@@ -24,6 +24,15 @@
 //! for the app. The top-level `tabs`, `active`, `sidebar` and `splits` repeat the front window (without icons), so
 //! a version 1 build opens that window.
 //!
+//! Version 3 is version 2 with rooms (`rooms.rs`), written only while some window has them. The window's `tabs` are
+//! those of its room in front, so a build that knows no rooms opens that one (and keeps the whole file as
+//! `session.json.v3`, see `tabs_store.rs`). Its `rooms` name them all, in order:
+//!
+//! ```json
+//! "rooms":[{"name":"Work","colour":2,"front":true},
+//!          {"name":"Home","colour":0,"tabs":[{"url":"https://a/"}],"active":0}]
+//! ```
+//!
 //! A file with no `version` is version 0, the first draft: `tabs` was a list of plain addresses (or of
 //! objects with a `url` only) and `active` the place of the tab in front. It is read and migrated.
 //!
@@ -38,11 +47,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
+use crate::rooms::{COLOURS, Label, clean_name};
 use crate::sidebar::SidebarMode;
 use crate::split::{Axis, MAX_PANES, Node, Part, WHOLE};
 
-/// The layout this build writes.
+/// The layout this build writes while no window has rooms.
 pub const SESSION_VERSION: u64 = 2;
+/// The layout this build writes while a window has rooms.
+pub const ROOMS_VERSION: u64 = 3;
+/// Most rooms read for a window: a sanity cap on a damaged file, far above what the app makes.
+const MAX_ROOMS_READ: usize = 400;
 /// Most windows a saved session keeps.
 pub const MAX_WINDOWS: usize = 32;
 /// The most `session.json` may hold: 500 tabs of the longest address and title and 25 closed ones fit several
@@ -127,6 +141,17 @@ pub struct WindowPlace {
     pub scale_pct: u32,
 }
 
+/// One room of a window that has some.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedRoom {
+    pub label: Label,
+    /// The room in front: its tabs are the window's, and the lists here are empty.
+    pub front: bool,
+    pub tabs: Vec<SavedTab>,
+    pub active: usize,
+    pub splits: Vec<Node<usize>>,
+}
+
 /// One window of the session beside the front one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedWindow {
@@ -135,6 +160,8 @@ pub struct SavedWindow {
     pub sidebar: SidebarMode,
     pub splits: Vec<Node<usize>>,
     pub place: Option<WindowPlace>,
+    /// Its rooms: none, or two and more with one in front.
+    pub rooms: Vec<SavedRoom>,
 }
 
 /// The whole saved session: the front window's fields, what is app-wide, and the other windows.
@@ -151,6 +178,8 @@ pub struct Session {
     pub splits: Vec<Node<usize>>,
     /// Where the front window stood.
     pub place: Option<WindowPlace>,
+    /// The front window's rooms: none, or two and more with one in front.
+    pub rooms: Vec<SavedRoom>,
     /// The other windows.
     pub others: Vec<SavedWindow>,
 }
@@ -437,11 +466,95 @@ fn read_place(v: Option<&Value>) -> Option<WindowPlace> {
     })
 }
 
+/// One entry of `rooms`. None: not shaped right.
+fn read_room(v: &Value) -> Option<SavedRoom> {
+    let o = v.as_object()?;
+    let front = o.get("front").and_then(Value::as_bool) == Some(true);
+    let (tabs, active, places) = read_tabs(o).ok()?;
+    let name = o.get("name").and_then(Value::as_str).and_then(clean_name);
+    if name.is_none() && !front && tabs.is_empty() {
+        return None;
+    }
+    let colour = o.get("colour").and_then(Value::as_u64).unwrap_or(0) % u64::from(COLOURS);
+    Some(SavedRoom {
+        label: Label {
+            name: name.unwrap_or_else(|| "Room".into()),
+            colour: colour as u8,
+        },
+        front,
+        splits: read_splits(o, &tabs, &places),
+        tabs,
+        active,
+    })
+}
+
+/// A window's rooms. A bad one is left out alone and no tab of another is lost by it: a second one marked in front is
+/// not, and with none in front the window's own tabs get a room.
+fn read_rooms(o: &Map<String, Value>) -> Vec<SavedRoom> {
+    let list = o.get("rooms").and_then(Value::as_array);
+    let mut rooms: Vec<SavedRoom> = (list.into_iter().flatten())
+        .take(MAX_ROOMS_READ)
+        .filter_map(read_room)
+        .collect();
+    let mut found = false;
+    rooms.retain_mut(|r| {
+        // One with tabs of its own is not the window's.
+        r.front = r.front && !found && r.tabs.is_empty();
+        found |= r.front;
+        true
+    });
+    if !found && !rooms.is_empty() {
+        let front = SavedRoom {
+            label: Label {
+                name: "Room".into(),
+                colour: 0,
+            },
+            front: true,
+            ..SavedRoom::default()
+        };
+        rooms.insert(0, front);
+    }
+    if rooms.len() < 2 {
+        rooms.clear();
+    }
+    rooms
+}
+
+/// The hidden rooms of `rooms` that have tabs.
+pub fn has_hidden_tabs(rooms: &[SavedRoom]) -> bool {
+    rooms.iter().any(|r| !r.tabs.is_empty())
+}
+
+/// The rooms of the kept copy `old` come back into `now`, whose windows have none: an older build saved over them. Its
+/// front window gets the hidden rooms of all the copy's windows, and the name of the copy's front room.
+pub fn bring_rooms_back(now: &mut Session, old: Session) -> bool {
+    if old.rooms.is_empty() && old.others.iter().all(|w| w.rooms.is_empty()) {
+        return false;
+    }
+    let mut rooms = old.rooms;
+    if rooms.is_empty() {
+        rooms.push(SavedRoom {
+            label: Label {
+                name: "Room".into(),
+                colour: 0,
+            },
+            front: true,
+            ..SavedRoom::default()
+        });
+    }
+    let more = old.others.into_iter().flat_map(|w| w.rooms);
+    rooms.extend(more.filter(|r| !r.front));
+    now.rooms = rooms;
+    true
+}
+
 /// One entry of `windows`. None: not shaped right, or no tab of it can be used.
 fn read_window(v: &Value) -> Option<SavedWindow> {
     let o = v.as_object()?;
     let w = read_v1(o).ok()?;
-    (!w.tabs.is_empty()).then_some(SavedWindow {
+    let rooms = read_rooms(o);
+    (!w.tabs.is_empty() || has_hidden_tabs(&rooms)).then_some(SavedWindow {
+        rooms,
         tabs: w.tabs,
         active: w.active,
         sidebar: w.sidebar,
@@ -479,6 +592,7 @@ fn read_v2(o: &Map<String, Value>) -> Result<Session, String> {
         sidebar: first.sidebar,
         splits: first.splits,
         place: first.place,
+        rooms: first.rooms,
         others: windows.into_iter().map(|(_, w)| w).collect(),
         closed: read_closed(o),
     })
@@ -517,6 +631,25 @@ fn open_tab_json(t: &SavedTab) -> Value {
         v["tint"] = json!(tint.to_word());
     }
     v
+}
+
+/// A window's rooms as written: the one in front has its name and colour only.
+fn rooms_json(rooms: &[SavedRoom], tab: fn(&SavedTab) -> Value) -> Value {
+    (rooms.iter())
+        .map(|r| {
+            let mut v = json!({"name": r.label.name, "colour": r.label.colour});
+            if r.front {
+                v["front"] = json!(true);
+                return v;
+            }
+            v["tabs"] = r.tabs.iter().map(tab).collect();
+            v["active"] = json!(r.active);
+            if !r.splits.is_empty() {
+                v["splits"] = r.splits.iter().map(split_json).collect();
+            }
+            v
+        })
+        .collect()
 }
 
 /// One window's keys, written into `v`.
@@ -558,23 +691,27 @@ fn render(s: &Session, open: fn(&SavedTab) -> Value) -> String {
         })
         .collect();
     let front = (&s.tabs[..], s.active, s.sidebar, &s.splits[..]);
-    let others = s
-        .others
-        .iter()
-        .map(|w| ((&w.tabs[..], w.active, w.sidebar, &w.splits[..]), w.place));
-    let windows: Vec<Value> = std::iter::once((front, s.place))
+    let others = s.others.iter().map(|w| {
+        let own = (&w.tabs[..], w.active, w.sidebar, &w.splits[..]);
+        (own, w.place, &w.rooms[..])
+    });
+    let any_rooms = !s.rooms.is_empty() || s.others.iter().any(|w| !w.rooms.is_empty());
+    let windows: Vec<Value> = std::iter::once((front, s.place, &s.rooms[..]))
         .chain(others)
-        .map(|(w, place)| {
+        .map(|(w, place, rooms)| {
             let mut v = json!({});
             window_json(&mut v, w, open);
             if let Some(p) = place {
                 v["place"] = place_json(&p);
             }
+            if !rooms.is_empty() {
+                v["rooms"] = rooms_json(rooms, open);
+            }
             v
         })
         .collect();
     let mut v = json!({
-        "version": SESSION_VERSION,
+        "version": if any_rooms { ROOMS_VERSION } else { SESSION_VERSION },
         "closed": closed,
         "windows": windows,
         "front": 0,
@@ -1024,8 +1161,107 @@ mod tests {
             sidebar: SidebarMode::Expanded,
             splits: Vec::new(),
             place: None,
+            rooms: Vec::new(),
         }];
         s
+    }
+
+    fn room(name: &str, front: bool, tabs: Vec<SavedTab>) -> SavedRoom {
+        SavedRoom {
+            label: Label {
+                name: name.into(),
+                colour: 2,
+            },
+            front,
+            tabs,
+            ..SavedRoom::default()
+        }
+    }
+
+    fn with_rooms() -> Session {
+        let mut s = two_windows();
+        let mut home = room(
+            "Home",
+            false,
+            vec![
+                tab("https://h1/", "One", true),
+                tab("https://h2/", "Two", false),
+                tab("https://h3/", "Three", false),
+            ],
+        );
+        home.active = 2;
+        home.splits = vec![Node::Branch {
+            axis: Axis::Row,
+            parts: [1, 2]
+                .map(|i| Part {
+                    size: WHOLE / 2,
+                    node: Node::Pane(i),
+                })
+                .into(),
+        }];
+        s.rooms = vec![
+            home,
+            room("Work", true, Vec::new()),
+            room("Empty", false, Vec::new()),
+        ];
+        s
+    }
+
+    #[test]
+    fn rooms_round_trip_as_version_3_and_an_older_reader_gets_the_front_one() {
+        let s = with_rooms();
+        let text = session_json(&s);
+        let back = parse_session(&text).unwrap();
+        assert_eq!(back.version, 3);
+        assert_eq!(back.session, s);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        // What a build with no rooms reads: the windows' own tabs, and the top level.
+        assert_eq!(v["windows"][0]["tabs"].as_array().unwrap().len(), 3);
+        assert_eq!(v["tabs"].as_array().unwrap().len(), 3);
+        assert!(v["windows"][1].get("rooms").is_none());
+        // Rooms in another window alone are version 3 too.
+        let mut s = two_windows();
+        s.others[0].rooms = with_rooms().rooms;
+        assert_eq!(parse_session(&session_json(&s)).unwrap().version, 3);
+        assert_eq!(parse_session(&session_json(&s)).unwrap().session, s);
+    }
+
+    #[test]
+    fn a_bad_room_is_left_out_alone_and_no_tab_is_lost() {
+        let read = |rooms: &str| {
+            let raw =
+                format!(r#"{{"version":3,"windows":[{{"tabs":["https://f/"],"rooms":{rooms}}}]}}"#);
+            let s = parse_session(&raw).unwrap().session;
+            assert_eq!(s.tabs.len(), 1, "{rooms}");
+            let front = s.rooms.iter().filter(|r| r.front).count();
+            assert_eq!(front, usize::from(!s.rooms.is_empty()), "{rooms}");
+            s.rooms
+        };
+        let r = read(
+            r#"[5,{"tabs":"x"},{},{"name":"A","colour":99,"front":true},{"name":"B","tabs":["https://b/","",3],"active":7}]"#,
+        );
+        assert_eq!(r.len(), 2);
+        assert_eq!((r[0].label.name.as_str(), r[0].label.colour), ("A", 3));
+        assert_eq!((r[1].tabs.len(), r[1].active), (1, 0));
+        // None in front, or one in front with tabs of its own: every tab stays.
+        assert_eq!(read(r#"[{"name":"B","tabs":["https://b/"]}]"#).len(), 2);
+        let r = read(
+            r#"[{"name":"A","front":true,"tabs":["https://a/"]},{"name":"B","front":true},{"name":"C","front":true}]"#,
+        );
+        assert_eq!(r.iter().map(|r| r.tabs.len()).sum::<usize>(), 1);
+        assert_eq!(r.len(), 3);
+        for none in ["7", "[]", r#"[{"name":"A","front":true}]"#] {
+            assert!(read(none).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_window_whose_front_tabs_are_bad_stays_for_its_rooms() {
+        let raw = r#"{"version":3,"windows":[{"tabs":[1],"rooms":[{"name":"A","front":true},
+            {"name":"B","tabs":["https://b/"]}]}]}"#;
+        let s = parse_session(raw).unwrap().session;
+        assert!(s.tabs.is_empty());
+        assert_eq!(s.rooms[1].tabs[0].url, "https://b/");
     }
 
     #[test]
@@ -1043,6 +1279,15 @@ mod tests {
         assert_eq!(old.tabs, s.tabs);
         assert_eq!((old.active, old.sidebar), (s.active, s.sidebar));
         assert_eq!(old.closed, s.closed);
+    }
+
+    /// Without rooms the file is, byte for byte, what builds from before them write and read.
+    #[test]
+    fn without_rooms_the_file_is_as_it_always_was() {
+        let one = r#"{"version":2,"closed":[{"url":"https://c.example/","title":"C","pinned":false,"index":2}],"windows":[{"tabs":[{"url":"https://p.example/","title":"Pinned","pinned":true},{"url":"http://127.0.0.1:9/a","title":"A \"quoted\" title","pinned":false},{"url":"about:blank","title":"","pinned":false}],"active":1,"sidebar":"collapsed"}],"front":0,"tabs":[{"url":"https://p.example/","title":"Pinned","pinned":true},{"url":"http://127.0.0.1:9/a","title":"A \"quoted\" title","pinned":false},{"url":"about:blank","title":"","pinned":false}],"active":1,"sidebar":"collapsed"}"#;
+        let two = r#"{"version":2,"closed":[{"url":"https://c.example/","title":"C","pinned":false,"index":2}],"windows":[{"tabs":[{"url":"https://p.example/","title":"Pinned","pinned":true},{"url":"http://127.0.0.1:9/a","title":"A \"quoted\" title","pinned":false},{"url":"about:blank","title":"","pinned":false}],"active":1,"sidebar":"collapsed","place":{"width":900,"height":700,"maximised":false,"scale":150,"x":-20,"y":30}},{"tabs":[{"url":"https://w2.example/","title":"Second","pinned":false},{"url":"https://w3.example/","title":"Third","pinned":false}],"active":1,"sidebar":"expanded"}],"front":0,"tabs":[{"url":"https://p.example/","title":"Pinned","pinned":true},{"url":"http://127.0.0.1:9/a","title":"A \"quoted\" title","pinned":false},{"url":"about:blank","title":"","pinned":false}],"active":1,"sidebar":"collapsed"}"#;
+        assert_eq!(session_json(&sample()), one);
+        assert_eq!(session_json(&two_windows()), two);
     }
 
     #[test]
