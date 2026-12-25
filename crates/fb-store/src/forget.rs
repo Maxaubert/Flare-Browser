@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde_json::{Value, json};
 
 use crate::backup::{
@@ -41,6 +41,11 @@ fn to_value(w: &Write) -> Option<Value> {
         | Write::PutDownload(_)
         | Write::PutPermission(_) => return None,
     })
+}
+
+/// Whether `w` takes something out that the person wants gone.
+pub(crate) fn deletes(w: &Write) -> bool {
+    to_value(w).is_some() || matches!(w, Write::RemoveBookmark(_))
 }
 
 fn from_value(v: &Value) -> Option<Write> {
@@ -188,14 +193,24 @@ impl Owed {
     }
 }
 
-/// Does `writes` in the copy at `dir`. A file that cannot be changed is removed, never left as it was. `again`: this was
-/// begun before. False: something is still to do.
+/// Whether a copy could not be changed only because the disk is full. It keeps its bookmarks and owes the delete until
+/// there is room again.
+fn no_room(e: &rusqlite::Error) -> bool {
+    e.sqlite_error_code() == Some(ErrorCode::DiskFull)
+}
+
+/// Does `writes` in the copy at `dir`. A file that cannot be changed is removed, never left as it was (but see
+/// [`no_room`]). `again`: this was begun before. False: something is still to do.
 fn forget_copy(dir: &Path, writes: &[&Write], again: bool) -> bool {
     let db = dir.join(DB);
     let mut done = true;
     if db.exists() {
         let changed = match forget_in(&db, writes) {
             Ok(changed) => changed,
+            Err(e) if no_room(&e) => {
+                log::warn!("a delete waits for room on the disk to reach a backup: {e}");
+                return false;
+            }
             Err(e) => {
                 log::warn!("a delete did not reach a backup, which is removed: {e}");
                 done = remove(&db) && remove(&dir.join(format!("{DB}-journal")));

@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use super::*;
 use crate::backup::tests::{A, B, Place, bookmark, count, names as files, visit};
-use crate::{Db, DownloadRow, PermissionRow, Read};
+use crate::{Db, DownloadRow, PermissionRow, Read, Store};
 
 const DAY: &str = "2026-12-24";
 const SITE: &str = "https://a.example";
@@ -18,10 +20,28 @@ fn download(state: &str) -> Write {
     })
 }
 
-/// Whether the copy's file still has `what` anywhere in it, as rows or in its free space.
-fn holds(p: &Place, what: &str) -> bool {
-    let bytes = fs::read(p.root().join(DAY).join(DB)).unwrap();
+/// Whether the file has `what` anywhere in it, as rows or in its free space.
+fn has(file: &Path, what: &str) -> bool {
+    let bytes = fs::read(file).unwrap();
     bytes.windows(what.len()).any(|w| w == what.as_bytes())
+}
+
+/// [`has`] for the copy's file.
+fn holds(p: &Place, what: &str) -> bool {
+    has(&p.root().join(DAY).join(DB), what)
+}
+
+/// [`has`] for the live file and its log.
+fn live(p: &Place, what: &str) -> bool {
+    has(&p.file(DB), what) || has(&p.file("browser.db-wal"), what)
+}
+
+fn title(s: &Store, url: &str, title: &str) {
+    s.apply(&Write::Title {
+        url: url.into(),
+        title: title.into(),
+    })
+    .unwrap();
 }
 
 fn zooms(file: &Path) -> Vec<String> {
@@ -48,6 +68,8 @@ fn a_clear_whose_file_cannot_shrink_still_reaches_the_copies() {
         assert!(s.unshrunk(), "the vacuum ran: the test proves nothing");
     });
     while s.forget_step() {}
+    assert!(s.unshrunk(), "that waits for a quiet moment");
+    s.shrink_left();
     assert!(!s.unshrunk(), "tried again");
     assert_eq!(count(&p.file(DB), "urls"), 0);
     assert_eq!(count(&day.join(DB), "urls"), 0);
@@ -65,6 +87,8 @@ fn what_an_ended_run_left_is_done_in_the_next_and_not_in_a_newer_copy() {
     p.backup(&s, "2026-12-23");
     // The live file has the delete, one copy too, and the run ends.
     s.apply_first(&Write::DeleteUrl(A.into())).unwrap();
+    // The log of the live file, then one copy.
+    assert!(s.forget_step());
     assert!(s.forget_step());
     drop(s);
     assert!(p.root().join(OWED).exists());
@@ -143,9 +167,33 @@ fn every_delete_comes_back_from_the_file_as_it_was() {
     assert!(from_value(&json!({ "other": 1 })).is_none());
 }
 
-/// The store's thread: a job sent behind a delete is not held up by ten copies, and a close does what is left.
+/// A quit waits for no copy past its time: the next run goes on with them.
 #[test]
-fn the_copies_wait_for_the_jobs_and_a_close_does_them() {
+fn a_close_with_no_time_left_leaves_the_copies_to_the_next_run() {
+    let p = Place::new();
+    let s = p.open();
+    visit(&s, A, 1);
+    p.backup(&s, "2026-12-23");
+    p.backup(&s, DAY);
+    s.apply_first(&Write::DeleteUrl(A.into())).unwrap();
+    s.close(Duration::ZERO);
+    assert!(p.root().join(OWED).exists());
+    assert_eq!(count(&p.root().join(DAY).join(DB), "urls"), 1);
+    // The live file is done.
+    assert!(!has(&p.file(DB), "a.example"));
+    assert!(!p.file("browser.db-wal").exists());
+
+    let s = p.open();
+    while s.forget_step() {}
+    assert!(!p.root().join(OWED).exists());
+    for day in ["2026-12-23", DAY] {
+        assert_eq!(count(&p.root().join(day).join(DB), "urls"), 0);
+    }
+}
+
+/// The store's thread: a job sent behind a delete is not held up by the copies, and a close goes on with them.
+#[test]
+fn the_copies_wait_for_the_jobs() {
     let p = Place::new();
     let s = p.open();
     visit(&s, A, 1);
@@ -160,8 +208,12 @@ fn the_copies_wait_for_the_jobs_and_a_close_does_them() {
         Read::Bookmarks,
         Box::new(move |_| seen.send(owed.exists()).unwrap()),
     );
-    db.close();
     assert!(was.recv().unwrap(), "the read came before the copies");
+    let t = std::time::Instant::now();
+    while p.root().join(OWED).exists() && t.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    db.close();
     assert!(!p.root().join(OWED).exists());
     assert_eq!(count(&p.root().join(DAY).join(DB), "urls"), 0);
 }
@@ -228,6 +280,146 @@ fn nothing_deleted_is_left_in_the_copy_s_free_space() {
         assert!(!holds(&p, what), "{what}");
     }
     assert!(holds(&p, "alone.example/page-8"));
+}
+
+/// The live file and its log, read as bytes: neither the addresses and titles nor the older titles stay, also not where
+/// rows were moved as the tables grew.
+#[test]
+fn nothing_deleted_is_left_in_the_live_file_or_its_log() {
+    let p = Place::new();
+    let s = p.open();
+    let pages: Vec<String> = (0..4000)
+        // Not in order: the pages of the tables are split again and again.
+        .map(|i| (i * 1999) % 4000)
+        .map(|n| {
+            format!(
+                "https://{:05}.example/{}",
+                n,
+                if n % 5 == 0 { "gone" } else { "kept" }
+            )
+        })
+        .collect();
+    for (i, url) in pages.iter().enumerate() {
+        let name = url.rsplit('/').next().unwrap();
+        s.apply_first(&Write::Visit {
+            url: url.clone(),
+            title: format!("{name} title"),
+            time: i as i64,
+        })
+        .unwrap();
+        if i % 3 == 0 {
+            title(&s, url, &format!("{name} title, much longer than before"));
+        }
+    }
+    p.backup(&s, DAY);
+    assert!(live(&p, "gone") && holds(&p, "gone"));
+    for url in pages.iter().filter(|u| u.ends_with("gone")) {
+        s.apply_first(&Write::DeleteUrl(url.clone())).unwrap();
+    }
+    assert!(
+        has(&p.file("browser.db-wal"), "gone"),
+        "the test proves nothing"
+    );
+    assert!(s.forget_step());
+    assert!(!live(&p, "gone"), "gone before any copy is looked at");
+    while s.forget_step() {}
+    assert!(!holds(&p, "gone"));
+    assert!(live(&p, "kept title") && holds(&p, "kept title"));
+
+    let site = "https://site.example";
+    visit(&s, &format!("{site}/a"), 90_001);
+    visit(&s, "https://range.example/a", 90_002);
+    bookmark(&s);
+    s.apply(&download("done")).unwrap();
+    s.apply(&Write::PutPermission(PermissionRow {
+        origin: "https://asked.example".into(),
+        kind: "camera".into(),
+        allow: true,
+    }))
+    .unwrap();
+    for (what, w) in [
+        ("site.example", Write::DeleteSite(vec![site.into()])),
+        (
+            "range.example",
+            Write::DeleteRange {
+                from: 90_002,
+                to: 90_003,
+            },
+        ),
+        ("secret-file", Write::RemoveDownload(7)),
+        (
+            "asked.example",
+            Write::RemovePermission {
+                origin: "https://asked.example".into(),
+                kind: "camera".into(),
+            },
+        ),
+        ("a.example/one", Write::RemoveBookmark(1)),
+        ("kept", Write::ClearHistory),
+    ] {
+        assert!(live(&p, what), "{what} was never there");
+        s.apply(&w).unwrap();
+        assert!(!live(&p, what), "{what}");
+    }
+}
+
+/// A file as an older version leaves it: with rows it deleted still in its free space.
+fn older_file(p: &Place) {
+    drop(p.open());
+    let conn = Connection::open(p.file(DB)).unwrap();
+    conn.execute_batch("PRAGMA secure_delete = OFF; PRAGMA application_id = 0;")
+        .unwrap();
+    history::add_lower(&conn).unwrap();
+    for i in 0..200 {
+        history::record_visit(&conn, &format!("https://old.example/{i}"), "t", i).unwrap();
+    }
+    history::record_visit(&conn, B, "t", 900).unwrap();
+    history::delete_range(&conn, 0, 200).unwrap();
+}
+
+#[test]
+fn a_file_of_an_older_version_is_written_anew_once() {
+    let p = Place::new();
+    older_file(&p);
+    assert!(has(&p.file(DB), "old.example"), "the test proves nothing");
+    let s = p.open();
+    assert!(s.unshrunk());
+    s.shrink_left();
+    assert!(!live(&p, "old.example") && live(&p, "b.example"));
+    drop(s);
+    let s = p.open();
+    assert!(!s.unshrunk(), "once");
+    assert_eq!(count(&p.file(DB), "urls"), 1);
+    // A copy put back by hand is as clean.
+    p.backup(&s, DAY);
+    drop(s);
+    fs::copy(p.root().join(DAY).join(DB), p.file(DB)).unwrap();
+    assert!(!p.open().unshrunk());
+}
+
+/// By itself, on the store's thread, when no job comes.
+#[test]
+fn a_quiet_store_writes_an_older_file_anew() {
+    let p = Place::new();
+    older_file(&p);
+    let db = Db::open(p.file(DB));
+    let t = std::time::Instant::now();
+    while has(&p.file(DB), "old.example") && t.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!has(&p.file(DB), "old.example"));
+    db.write(Write::DeleteUrl(B.into()));
+    db.close();
+    assert_eq!(db.failed_writes(), 0);
+    assert_eq!(count(&p.file(DB), "urls"), 0);
+}
+
+#[test]
+fn only_a_full_disk_lets_a_copy_wait() {
+    let of = |code| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+    assert!(no_room(&of(rusqlite::ffi::SQLITE_FULL)));
+    assert!(!no_room(&of(rusqlite::ffi::SQLITE_CORRUPT)));
+    assert!(!no_room(&of(rusqlite::ffi::SQLITE_IOERR)));
 }
 
 #[test]
@@ -309,4 +501,72 @@ fn a_settings_copy_that_cannot_be_read_goes_with_the_history() {
     p.backup(&s, DAY);
     s.apply(&Write::ClearHistory).unwrap();
     assert_eq!(files(&p.root().join(DAY)), [DB]);
+}
+
+/// By hand: `cargo test -p fb-store --release -- --ignored --nocapture the_cost_in`.
+#[test]
+#[ignore = "a measurement"]
+fn the_cost_in_the_live_file() {
+    use std::time::Instant;
+    let url = |i: i64| format!("https://site{}.example/a/path/of/some/length/{i}", i % 900);
+    for rows in [60_000i64, 460_000] {
+        let p = Place::new();
+        // As an older version left it.
+        drop(p.open());
+        let conn = Connection::open(p.file(DB)).unwrap();
+        history::add_lower(&conn).unwrap();
+        history::atomic(&conn, |c| {
+            for i in 0..rows {
+                history::record_visit(c, &url(i), "A page title of a usual length", i)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        conn.pragma_update(None, "application_id", 0).unwrap();
+        drop(conn);
+        let mb = fs::metadata(p.file(DB)).unwrap().len() >> 20;
+        let s = p.open();
+        assert!(s.unshrunk());
+        let t = Instant::now();
+        s.shrink_left();
+        println!("{mb} MB, written anew once: {:?}", t.elapsed());
+        let timed = |name: &str, w: &[Write]| {
+            let t = Instant::now();
+            for w in w {
+                s.apply_first(w).unwrap();
+            }
+            let first = t.elapsed();
+            while s.forget_step() {}
+            println!(
+                "{mb} MB, {name} ({}): {first:?}, then {:?}",
+                w.len(),
+                t.elapsed() - first
+            );
+        };
+        let visits: Vec<Write> = (0..1000)
+            .map(|i| Write::Visit {
+                url: url(rows + i * 37),
+                title: "A new page".into(),
+                time: rows + i,
+            })
+            .collect();
+        timed("visits, the first", &visits);
+        timed("visits", &visits);
+        timed("address, the first", &[Write::DeleteUrl(url(5))]);
+        timed("address", &[Write::DeleteUrl(url(105))]);
+        let ten: Vec<Write> = (200..210).map(|i| Write::DeleteUrl(url(i))).collect();
+        timed("addresses", &ten);
+        timed(
+            "a time",
+            &[Write::DeleteRange {
+                from: rows - 2000,
+                to: rows,
+            }],
+        );
+        timed(
+            "a site",
+            &[Write::DeleteSite(vec!["https://site7.example".into()])],
+        );
+        timed("all", &[Write::ClearHistory]);
+    }
 }

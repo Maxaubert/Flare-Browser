@@ -388,7 +388,8 @@ pub(crate) fn delete_range(conn: &Connection, from: i64, to: i64) -> rusqlite::R
     })
 }
 
-/// Deletes all history. The file keeps its size until [`shrink`].
+/// Deletes all history. The file keeps its size until [`shrink`]. With the foreign keys on this goes row by row, which
+/// takes seconds on a large file: the caller turns them off.
 pub(crate) fn clear(conn: &Connection) -> rusqlite::Result<()> {
     atomic(conn, |tx| {
         tx.execute("DELETE FROM visits", [])?;

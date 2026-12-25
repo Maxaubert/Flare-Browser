@@ -8,6 +8,8 @@ description = "The SQLite store of Flare Browser: history, bookmarks and the add
 
 [dependencies]
 fb-guard = { path = "../fb-guard" }
+# The room left on the drive, asked before a backup.
+fb-win = { path = "../fb-win" }
 rusqlite.workspace = true
 log.workspace = true
 serde_json.workspace = true

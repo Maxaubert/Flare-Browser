@@ -53,12 +53,16 @@ In `<profile>\backups`, made by the store's thread (`fb-store/src/backup.rs`):
 
 | Folder | What | Kept |
 |---|---|---|
-| `2026-12-24` | `browser.db`, `session.json` and `settings.json`, once per UTC day: 30 s after the start, then looked at each hour | 7 |
+| `2026-12-24` | `browser.db`, `session.json` and `settings.json`, once per UTC day: 30 s after the start, then looked at each hour | 7, fewer on a nearly full disk |
 | `before-v3-2026-12-24` | `browser.db` before a new version changes its tables | 3 |
 | `damaged-2026-12-23` | the last daily copy from before `browser.db` was found damaged | for good |
 
 They hold no cookies, logins, passwords or extensions. They are on the same disk: they help against a bug or a damaged
 file, not against a lost disk.
+
+Before a copy the browser asks for the room on the drive: the size of the copy and 256 MB for everything else. When there
+is less, the oldest daily copies go until there is enough, but never the newest one. If that does not help, no copy is
+made, and the next hour tries again.
 
 What you delete is deleted in the copies too (`fb-store/src/forget.rs`):
 
@@ -68,20 +72,42 @@ What you delete is deleted in the copies too (`fb-store/src/forget.rs`):
   names the site (another port or a longer host is another site);
 - clearing all history also removes the copies of `session.json` (the tabs).
 
-Bookmarks stay in the copies, also ones you remove. A database copy that cannot be changed is removed.
+Bookmarks stay in the copies, also ones you remove. A database copy that cannot be changed is removed; when only the
+disk is full it stays, and the delete is tried again at the next one or in the next run.
 
-The live file loses it at once. The copies follow one at a time, when the store has nothing else to do. Until then
-`backups\owed.json` holds what each copy still has to delete, so it is done in the next run when the browser or Windows
-ends first. A copy that held something of it is written anew, so nothing of it stays readable in the file's free space.
+A version of the browser from before the backups knows nothing of them: what you delete in it stays in the copies made
+before, and its bytes can stay in the free space of `browser.db`. To be rid of the copies, close the browser and delete
+the `backups` folder by hand.
 
-Cost, measured 2026-12-25 with ten copies in place (`the_cost_of_ten_copies`), all ten together:
+The live file loses it at once, and nothing of it stays readable in the file or its log (`browser.db-wal`): SQLite
+overwrites what it deletes, and the log is cut as soon as no job waits. A `browser.db` from an older version can still
+hold rows deleted long ago in its free space, so it is written anew once, when the store had nothing to do for five
+seconds (`Store::shrink_left`). A quit in just that moment waits for it.
+
+The copies follow one at a time, when the store has nothing else to do. Until then `backups\owed.json` holds what each
+copy still has to delete. A quit goes on with it for 0.2 s at most (and ends the copy it is at); the next run does the
+rest. A copy that held something of it is written anew, so nothing of it stays readable in the file's free space.
+
+Cost in the live file, measured 2026-12-25 (`the_cost_in_the_live_file`), before and after the overwriting:
+
+| `browser.db` | A visit | Delete an address | A time | A site | All | Written anew, once |
+|---|---|---|---|---|---|---|
+| 14 MB, before | 0.2 ms | 0.3 ms | 87 ms | 30 ms | 0.7 s | |
+| 14 MB, after | 0.2 ms | 2 ms | 40 ms | 33 ms | 0.07 s | 0.1 s |
+| 120 MB, before | 0.2 ms | 0.3 ms | 66 ms | 0.3 s | 6.7 s | |
+| 120 MB, after | 0.2 ms | 3 ms | 70 ms | 0.4 s | 0.5 s | 0.8 s |
+
+"All" is faster because it no longer goes row by row for the foreign keys.
+
+Cost with ten copies in place (`the_cost_of_ten_copies`), all ten together:
 
 | `browser.db` | Daily copy | Delete an address | A time | A site | All |
 |---|---|---|---|---|---|
 | 12 MB | 0.06 s | 0.6 s | 0.9 s | 1.0 s | 0.2 s |
 | 101 MB | 0.3 s | 3.8 s | 4.0 s | 6.3 s | 0.9 s |
 
-The window does not wait for it. A suggestion or a write waits for one copy at most: about 0.6 s at 101 MB.
+The window does not wait for it, but for a quit: at most 0.2 s and the copy it is at. A suggestion or a write waits for
+one copy at most: about 0.6 s at 101 MB.
 
 ### Put a backup back
 

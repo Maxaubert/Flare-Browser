@@ -14,6 +14,8 @@ use rusqlite::Connection;
 pub const KEEP_DAILY: usize = 7;
 /// The copies from before a migration kept.
 pub const KEEP_BEFORE: usize = 3;
+/// The room a backup leaves on the drive for everything else.
+pub const RESERVE: u64 = 256 * 1024 * 1024;
 /// The largest file beside the database that is copied.
 pub(crate) const FILE_MAX: u64 = 64 * 1024 * 1024;
 pub(crate) const DB: &str = "browser.db";
@@ -76,13 +78,65 @@ pub(crate) fn drop_unfinished(root: &Path) {
 }
 
 /// Writes what `conn` holds to the new file `to`, and nothing else: with this setting, which the new file takes, SQLite
-/// leaves nothing of the rows it moves in the free space.
+/// leaves nothing of the rows it moves in the free space. The live file has it always.
 pub(crate) fn write_whole(conn: &Connection, to: &str) -> rusqlite::Result<()> {
-    let overwrite = |on: bool| conn.pragma_update(None, "secure_delete", on);
-    overwrite(true)?;
-    let written = conn.execute("VACUUM INTO ?1", [to]);
-    overwrite(false)?;
-    written.map(|_| ())
+    conn.pragma_update(None, "secure_delete", true)?;
+    conn.execute("VACUUM INTO ?1", [to]).map(|_| ())
+}
+
+/// The bytes of the rows `conn` holds, those still in the write-ahead log too.
+pub(crate) fn size_of(conn: &Connection) -> rusqlite::Result<u64> {
+    let ask = |name: &str| conn.pragma_query_value(None, name, |r| r.get::<_, i64>(0));
+    let pages = ask("page_count")? - ask("freelist_count")?;
+    Ok(u64::try_from(pages.saturating_mul(ask("page_size")?)).unwrap_or(0))
+}
+
+/// The room left on the drive of `root` (the folder may not be there yet).
+pub(crate) fn room(root: &Path) -> Option<u64> {
+    fb_win::disk::free_space(root.parent()?)
+}
+
+/// Looks for the room of one more copy, as `free` tells it, and [`RESERVE`]. When there is too little, the oldest daily
+/// copies go first, one by one and never the newest: a full disk must not stay full of old copies.
+fn make_room(
+    conn: &Connection,
+    root: &Path,
+    files: &[PathBuf],
+    free: &dyn Fn() -> Option<u64>,
+) -> Result<(), String> {
+    let beside: u64 = (files.iter())
+        .filter_map(|f| fs::metadata(f).ok())
+        .map(|m| m.len())
+        .sum();
+    let need = size_of(conn).map_err(|e| e.to_string())? + beside + RESERVE;
+    // A drive that does not say has room.
+    let enough = || free().is_none_or(|n| n >= need);
+    if enough() {
+        return Ok(());
+    }
+    // What a copy that never ended left holds room too.
+    drop_unfinished(root);
+    let mut days: Vec<String> = folders(root).into_iter().filter(|n| is_day(n)).collect();
+    days.sort();
+    days.pop();
+    for name in days {
+        if enough() {
+            return Ok(());
+        }
+        log::warn!("the disk is nearly full: the old backup {name} goes");
+        remove_copy(root, &name);
+    }
+    if enough() {
+        Ok(())
+    } else {
+        Err("the disk is nearly full".into())
+    }
+}
+
+fn remove_copy(root: &Path, name: &str) {
+    if let Err(e) = fs::remove_dir_all(root.join(name)) {
+        log::warn!("the old backup {name} could not be removed: {e}");
+    }
 }
 
 /// Makes the folder `name` in `root` with a copy of `conn` and of `files`: whole, or not at all.
@@ -113,30 +167,40 @@ fn copy(conn: &Connection, root: &Path, name: &str, files: &[PathBuf]) -> Result
     made
 }
 
-/// The day's copy. False: there is one already, and nothing is done.
-pub fn daily(conn: &Connection, root: &Path, day: &str, files: &[PathBuf]) -> Result<bool, String> {
+/// The day's copy. False: there is one already, and nothing is done. `free`: the room on the drive ([`room`]).
+pub(crate) fn daily(
+    conn: &Connection,
+    root: &Path,
+    day: &str,
+    files: &[PathBuf],
+    free: &dyn Fn() -> Option<u64>,
+) -> Result<bool, String> {
     if !is_day(day) {
         return Err(format!("not a day: {day}"));
     }
     if root.join(day).exists() {
         return Ok(false);
     }
+    make_room(conn, root, files, free)?;
+    // The old ones go after it: a copy that fails never costs a good one.
     copy(conn, root, day, files)?;
     prune(root);
     Ok(true)
 }
 
 /// A copy of the file as version `from` left it, before its tables are changed. One of the same name is kept.
-pub fn before_migration(
+pub(crate) fn before_migration(
     conn: &Connection,
     root: &Path,
     from: i64,
     day: &str,
+    free: &dyn Fn() -> Option<u64>,
 ) -> Result<(), String> {
     let name = format!("before-v{from}-{day}");
     if root.join(&name).exists() {
         return Ok(());
     }
+    make_room(conn, root, &[], free)?;
     copy(conn, root, &name, &[])?;
     prune(root);
     Ok(())
@@ -151,9 +215,7 @@ fn prune(root: &Path) {
     before.sort_by(|a, b| (before_day(a), a).cmp(&(before_day(b), b)));
     let old = days[..days.len().saturating_sub(KEEP_DAILY)].iter();
     for name in old.chain(&before[..before.len().saturating_sub(KEEP_BEFORE)]) {
-        if let Err(e) = fs::remove_dir_all(root.join(name)) {
-            log::warn!("the old backup {name} could not be removed: {e}");
-        }
+        remove_copy(root, name);
     }
 }
 

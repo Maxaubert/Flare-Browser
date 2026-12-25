@@ -2,6 +2,10 @@
 //! NORMAL` (a commit is safe from a crash of the app; only a power loss may lose the last ones), foreign keys
 //! on (a folder's removal takes its pages), and reads through a memory map of the file.
 //!
+//! What is deleted is overwritten in the file (`secure_delete`), and the write-ahead log, which has the rows as they
+//! were, is folded in and cut as soon as no job waits. A file older than this still holds what was deleted before: it is
+//! written anew once ([`Store::shrink_left`]), and says so in its header ([`CLEAN`]).
+//!
 //! A file that is not a database, or fails SQLite's quick check at the open, is set aside as `browser.db.bad`
 //! (or `browser.db.bad2` and on, an older one is kept) and a new one is made, so the browser keeps working. A
 //! file of a newer version is refused and left alone: its version is read before anything is set, and the
@@ -9,15 +13,19 @@
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
-use crate::forget::Owed;
+use crate::forget::{Owed, deletes};
 use crate::schema::{SchemaError, migrate};
 use crate::{Answer, Read, Write, backup, bookmarks, downloads, history, permissions, rank};
 
 /// The backups' folder, beside the file.
 const BACKUPS: &str = "backups";
+/// The `application_id` of a file whose free space never held a deleted row, as all of it was written with
+/// `secure_delete` on. SQLite keeps the number through a vacuum and into the copies, and an older version ignores it.
+const CLEAN: i32 = 0x4642_5344;
 
 /// The most bookmarks read at the start.
 pub const BOOKMARKS_MAX: usize = 100_000;
@@ -52,8 +60,10 @@ pub struct Store {
     path: Option<PathBuf>,
     /// What the backups still have to delete; None: a store in memory.
     owed: RefCell<Option<Owed>>,
-    /// The file did not shrink after a clear: tried once more when the backups have.
+    /// The file is to be written anew: it is not [`CLEAN`], or did not shrink after a clear. Tried once in a run.
     unshrunk: Cell<bool>,
+    /// The write-ahead log still has the rows a delete took out.
+    uncut: Cell<bool>,
 }
 
 impl Store {
@@ -93,6 +103,7 @@ impl Store {
             path: Some(path.to_path_buf()),
             owed: RefCell::new(backups_beside(path).map(Owed::load)),
             unshrunk: Cell::new(false),
+            uncut: Cell::new(false),
         };
         s.prepare()?;
         Ok(s)
@@ -106,6 +117,7 @@ impl Store {
             path: None,
             owed: RefCell::new(None),
             unshrunk: Cell::new(false),
+            uncut: Cell::new(false),
         };
         s.prepare()?;
         Ok(s)
@@ -113,7 +125,7 @@ impl Store {
 
     fn prepare(&mut self) -> Result<(), OpenError> {
         self.conn
-            .busy_timeout(std::time::Duration::from_secs(2))
+            .busy_timeout(Duration::from_secs(2))
             .map_err(classify)?;
         history::add_lower(&self.conn).map_err(classify)?;
         // The version first: a newer build's file is left exactly as it is (no pragma that writes runs on it).
@@ -133,7 +145,8 @@ impl Store {
             .execute_batch(
                 // Reads map the file (the system's file cache, not the app's own memory), so a search over a
                 // large history reads pages without copying each into SQLite's small page cache.
-                "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA mmap_size = 268435456;",
+                "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA mmap_size = 268435456;
+                 PRAGMA secure_delete = ON;",
             )
             .map_err(classify)?;
         // Damage is found before a migration reads the tables (a damaged page would fail it, not set it aside).
@@ -144,16 +157,37 @@ impl Store {
             && (1..crate::schema::VERSION).contains(&at)
         {
             let day = backup::day_name(now_ms());
-            if let Err(e) = backup::before_migration(&self.conn, &root, at, &day) {
+            if let Err(e) =
+                backup::before_migration(&self.conn, &root, at, &day, &|| backup::room(&root))
+            {
                 // Each step is a transaction of its own, so the file is safe without the copy.
                 log::warn!("no copy of browser.db before its migration: {e}");
             }
         }
         match migrate(&mut self.conn) {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                if at == 0 {
+                    // Made just now.
+                    self.mark_clean().map_err(classify)?;
+                }
+                let id: i32 = self
+                    .conn
+                    .query_row("PRAGMA application_id", [], |r| r.get(0))
+                    .map_err(classify)?;
+                self.unshrunk.set(id != CLEAN);
+                if self.path.is_some() {
+                    // A run that was ended may have left deleted rows in it.
+                    self.cut_log();
+                }
+                Ok(())
+            }
             Err(SchemaError::Newer(v)) => Err(OpenError::Newer(v)),
             Err(SchemaError::Sql(e)) => Err(OpenError::Failed(e)),
         }
+    }
+
+    fn mark_clean(&self) -> rusqlite::Result<()> {
+        self.conn.pragma_update(None, "application_id", CLEAN)
     }
 
     /// SQLite's quick check: a page damaged inside a table is found now, not by a read that fails later on
@@ -187,7 +221,7 @@ impl Store {
     /// Makes the day's backup, with `files` beside the database ([`backup::daily`]).
     pub fn backup(&self, day: &str, files: &[PathBuf]) -> Result<bool, String> {
         match self.backups() {
-            Some(root) => backup::daily(&self.conn, &root, day, files),
+            Some(root) => backup::daily(&self.conn, &root, day, files, &|| backup::room(&root)),
             None => Ok(false),
         }
     }
@@ -196,6 +230,7 @@ impl Store {
     pub fn apply(&self, w: &Write) -> rusqlite::Result<()> {
         let done = self.apply_first(w);
         while self.forget_step() {}
+        self.shrink_left();
         done
     }
 
@@ -205,32 +240,79 @@ impl Store {
         if let Some(owed) = &mut *self.owed.borrow_mut() {
             owed.add(w);
         }
+        if deletes(w) {
+            self.uncut.set(true);
+        }
         self.apply_live(w)
     }
 
-    /// Does what one backup still has to delete. False: there is nothing left to do now.
+    /// Does one thing a delete still has to do: the live file's log first, then one backup. False: there is nothing left
+    /// to do now.
     pub(crate) fn forget_step(&self) -> bool {
-        if (self.owed.borrow_mut().as_mut()).is_some_and(Owed::step) {
+        if self.uncut.take() {
+            self.cut_log();
             return true;
         }
-        if self.unshrunk.take() {
-            self.shrink();
-        }
-        false
+        (self.owed.borrow_mut().as_mut()).is_some_and(Owed::step)
     }
 
-    /// Closes the live file, then does what the backups still have to delete.
-    pub(crate) fn close(self) {
+    /// Whether [`Store::shrink_left`] has something to do.
+    pub(crate) fn unshrunk(&self) -> bool {
+        self.unshrunk.get()
+    }
+
+    /// Writes the live file anew when that is still to do. It holds the queue for as long as it takes (docs/installer.md),
+    /// so the store's thread waits for a quiet moment. What fails is tried again in the next run.
+    pub(crate) fn shrink_left(&self) {
+        if !self.unshrunk.take() {
+            return;
+        }
+        // The new file, and the log it goes through.
+        let size = backup::size_of(&self.conn).unwrap_or(0);
+        let free = self
+            .path()
+            .and_then(Path::parent)
+            .and_then(fb_win::disk::free_space);
+        if free.is_some_and(|n| n < 2 * size + backup::RESERVE) {
+            log::warn!("browser.db is not written anew: the disk is nearly full");
+            return;
+        }
+        let t0 = Instant::now();
+        if self.shrink() {
+            log::info!("browser.db was written anew in {:?}", t0.elapsed());
+        }
+    }
+
+    /// Folds the write-ahead log into the file and cuts it.
+    fn cut_log(&self) {
+        // Its answer is a row: busy, log pages, pages moved.
+        let busy = (self.conn).query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            r.get::<_, bool>(0)
+        });
+        match busy {
+            Ok(false) => {}
+            // The close cuts it.
+            Ok(true) => {
+                log::warn!("the log of browser.db was not cut after a delete: it is in use")
+            }
+            Err(e) => log::warn!("the log of browser.db was not cut after a delete: {e}"),
+        }
+    }
+
+    /// Closes the live file, then goes on with what the backups still have to delete for `within` (looked at between two
+    /// copies). A quit waits for this; `owed.json` has the rest, for the next run.
+    pub(crate) fn close(self, within: Duration) {
+        let until = Instant::now() + within;
         let owed = self.owed.take();
         drop(self);
         if let Some(mut owed) = owed {
-            while owed.step() {}
+            while Instant::now() < until && owed.step() {}
         }
     }
 
     /// The rows are gone when this runs: a file that stays large is no failed clear.
     fn shrink(&self) -> bool {
-        let done = history::shrink(&self.conn);
+        let done = history::shrink(&self.conn).and_then(|()| self.mark_clean());
         if let Err(e) = &done {
             log::warn!("browser.db did not shrink after its history went: {e}");
         }
@@ -248,7 +330,11 @@ impl Store {
             Write::DeleteRange { from, to } => history::delete_range(&self.conn, *from, *to),
             Write::DeleteSite(origins) => history::delete_site(&self.conn, origins),
             Write::ClearHistory => {
-                history::clear(&self.conn)?;
+                // No other table points at these two (see `history::clear`).
+                self.conn.pragma_update(None, "foreign_keys", false)?;
+                let cleared = history::clear(&self.conn);
+                self.conn.pragma_update(None, "foreign_keys", true)?;
+                cleared?;
                 self.unshrunk.set(!self.shrink());
                 Ok(())
             }
@@ -270,11 +356,6 @@ impl Store {
         self.conn.execute_batch("SAVEPOINT held").unwrap();
         f(self);
         self.conn.execute_batch("RELEASE held").unwrap();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn unshrunk(&self) -> bool {
-        self.unshrunk.get()
     }
 
     /// Answers one read.

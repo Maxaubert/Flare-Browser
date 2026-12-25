@@ -318,6 +318,62 @@ fn damage_keeps_the_last_good_copy() {
     assert_eq!(count(&kept, "visits"), 1);
 }
 
+/// The room on the drive while `days` holds more than one copy, and when it holds one or none.
+fn full_until(root: &Path, left: usize, then: u64) -> impl Fn() -> Option<u64> {
+    move || {
+        let days = folders(root).iter().filter(|n| is_day(n)).count();
+        Some(if days > left { 1000 } else { then })
+    }
+}
+
+fn five_days(p: &Place) -> Connection {
+    let s = p.open();
+    visit(&s, A, 1);
+    for d in 10..15 {
+        assert!(p.backup(&s, &format!("2026-12-{d}")));
+    }
+    fs::create_dir_all(p.root().join("before-v3-2026-01-02")).unwrap();
+    fs::create_dir_all(p.root().join("damaged-2026-01-01")).unwrap();
+    drop(s);
+    Connection::open(p.file(DB)).unwrap()
+}
+
+#[test]
+fn a_nearly_full_disk_takes_no_copy_and_keeps_only_the_newest() {
+    let p = Place::new();
+    let conn = five_days(&p);
+    fs::create_dir_all(p.root().join("2026-12-15.tmp")).unwrap();
+    let files = [p.file(SESSION)];
+    // One byte short of the reserve and the copy.
+    let need = size_of(&conn).unwrap() + fs::metadata(&files[0]).unwrap().len() + RESERVE;
+    let short = || Some(need - 1);
+    assert!(daily(&conn, &p.root(), "2026-12-24", &files, &short).is_err());
+    let left = ["2026-12-14", "before-v3-2026-01-02", "damaged-2026-01-01"];
+    assert_eq!(names(&p.root()), left);
+    let none = || Some(RESERVE);
+    assert!(before_migration(&conn, &p.root(), 2, "2026-12-24", &none).is_err());
+    assert_eq!(names(&p.root()), left);
+    assert_eq!(count(&p.root().join(left[0]).join(DB), "visits"), 1);
+    // Just enough, and a drive that does not say.
+    assert!(daily(&conn, &p.root(), "2026-12-24", &files, &|| Some(need)).unwrap());
+    assert!(daily(&conn, &p.root(), "2026-12-25", &files, &|| None).unwrap());
+    assert_eq!(names(&p.root()).len(), 5);
+}
+
+#[test]
+fn only_as_many_old_days_go_as_the_new_copy_needs() {
+    let p = Place::new();
+    let conn = five_days(&p);
+    let root = p.root();
+    let free = full_until(&root, 3, u64::MAX);
+    assert!(daily(&conn, &root, "2026-12-24", &[], &free).unwrap());
+    let days: Vec<String> = names(&root).into_iter().filter(|n| is_day(n)).collect();
+    assert_eq!(
+        days,
+        ["2026-12-12", "2026-12-13", "2026-12-14", "2026-12-24"]
+    );
+}
+
 /// By hand: `cargo test -p fb-store --release -- --ignored --nocapture the_cost`.
 #[test]
 #[ignore = "a measurement"]

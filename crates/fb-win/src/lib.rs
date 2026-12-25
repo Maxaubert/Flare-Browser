@@ -17,6 +17,7 @@ pub mod detached;
 pub mod diag;
 #[cfg(windows)]
 pub mod dim_window;
+pub mod disk;
 pub mod dwm;
 pub mod file_dialog;
 pub mod front_key;
