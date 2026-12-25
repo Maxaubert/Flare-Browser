@@ -424,6 +424,20 @@ impl Ctl {
             .is_some_and(|p| !p.tabs.is_empty())
     }
 
+    /// The terminal in sight with the keys, open already or not: a button or a row that goes to it. A page in full
+    /// screen covers a docked panel, so that ends (F11's leaves the panel in sight, and stays).
+    pub(crate) fn terminal_to_front(&mut self) {
+        if matches!(self.win.term.dock.place, Place::Docked(_)) && self.shell.end_full() {
+            self.sync();
+            self.full_leaves_for_terminal();
+        }
+        if self.win.term.panel.is_some() && self.win.term.dock.open {
+            self.focus_terminal();
+        } else {
+            self.show_terminal();
+        }
+    }
+
     pub(crate) fn show_terminal(&mut self) {
         let Some(app) = self.win.app.upgrade() else {
             return;

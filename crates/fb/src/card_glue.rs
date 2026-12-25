@@ -1145,9 +1145,8 @@ impl Ctl {
         let shown = self.win.quick.cards;
         let from = self.win.quick.queue.shown.as_ref().and_then(|c| c.from);
         match self.quick_reply(from, &text) {
-            // A refused send put its own card in this one's place: the bar opens with the text.
-            Sent::Refused => self.win.quick.draft = Some(text.clone()),
             Sent::Now { .. } | Sent::Held if self.win.quick.cards == shown => self.close_card(true),
+            // A refused send put its own card in this one's place: the bar keeps the text.
             _ => {}
         }
         self.write_state();

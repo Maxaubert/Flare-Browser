@@ -218,6 +218,8 @@ export component QuickBar inherits Rectangle {
     in property <int> agent-icon;
     in property <string> agent-letter;
     in property <string> agent-name: "Claude";
+    // Who the field writes to ("Claude 2").
+    in property <string> to-name: "Claude";
     in property <string> model-name: "Default";
     in property <bool> has-models;
     in property <bool> model-changed;
@@ -283,6 +285,8 @@ export component QuickBar inherits Rectangle {
     out property <length> chip-cy: pill.y + chip.y + chip.height / 2;
     out property <length> row0-cx: menu-box.x + menu-box.width / 2;
     out property <length> row0-cy: menu-box.y + 4px + QuickLook.row-h / 2 + menu-list.content-y;
+    out property <length> send-cx: pill.x + send.x + send.width / 2;
+    out property <length> send-cy: pill.y + content.y + send.y + send.height / 2;
     out property <length> undo-cx: note.x + undo.x + undo.width / 2;
     out property <length> undo-cy: note.y + note.height / 2;
     out property <bool> tip-shown: tip.opacity > 0.5;
@@ -341,6 +345,14 @@ export component QuickBar inherits Rectangle {
             menu-list.content-y = -root.hi * QuickLook.row-h;
         } else if ((root.hi + 1) * QuickLook.row-h > -menu-list.content-y + menu-list.height) {
             menu-list.content-y = menu-list.height - (root.hi + 1) * QuickLook.row-h;
+        }
+    }
+    // The send button does what Enter does: with a prompt's row under the keys, that prompt is put in the field.
+    function send-now() {
+        if (root.menu == 3 && root.hi >= 0) {
+            root.pick-row(root.hi);
+        } else {
+            root.submit(input.text);
         }
     }
     function pick-row(i: int) {
@@ -605,7 +617,7 @@ export component QuickBar inherits Rectangle {
                         single-line: false;
                         wrap: word-wrap;
                         accessible-role: text-input;
-                        accessible-label: "Message " + root.agent-name;
+                        accessible-label: "Message " + root.to-name;
                         cursor-position-changed(p) => {
                             // The line with the cursor stays in view (more than 4 lines scroll).
                             if (p.y + root.scroll < 0px) {
@@ -619,7 +631,7 @@ export component QuickBar inherits Rectangle {
                 if input.text == "": Text {
                     width: parent.width;
                     height: QuickLook.line-h;
-                    text: "Message " + root.agent-name + "...";
+                    text: "Message " + root.to-name + "...";
                     font-family: Theme.font-ui;
                     font-size: 15px;
                     color: Theme.dim;
@@ -710,7 +722,7 @@ export component QuickBar inherits Rectangle {
                 background: self.on ? transparent : Theme.hover;
                 accessible-role: button;
                 accessible-label: "Send";
-                accessible-action-default => { root.submit(input.text); }
+                accessible-action-default => { root.send-now(); }
                 if send.on: Image {
                     width: 32px;
                     height: 32px;
@@ -733,7 +745,7 @@ export component QuickBar inherits Rectangle {
                 TouchArea {
                     enabled: root.open && send.on;
                     mouse-cursor: pointer;
-                    clicked => { root.submit(input.text); }
+                    clicked => { root.send-now(); }
                 }
             }
         }
@@ -1086,6 +1098,8 @@ export component QuickWindow inherits Window {
     in property <int> agent-icon;
     in property <string> agent-letter;
     in property <string> agent-name: "Claude";
+    // Who the field writes to ("Claude 2").
+    in property <string> to-name: "Claude";
     in property <string> model-name: "Default";
     in property <bool> has-models;
     in property <bool> model-changed;
@@ -1121,6 +1135,8 @@ export component QuickWindow inherits Window {
     out property <length> chip-cy: bar.chip-cy;
     out property <length> row0-cx: bar.row0-cx;
     out property <length> row0-cy: bar.row0-cy;
+    out property <length> send-cx: bar.send-cx;
+    out property <length> send-cy: bar.send-cy;
     out property <length> undo-cx: bar.undo-cx;
     out property <length> undo-cy: bar.undo-cy;
     out property <bool> tip-shown: bar.tip-shown;
@@ -1131,6 +1147,7 @@ export component QuickWindow inherits Window {
         agent-icon: root.agent-icon;
         agent-letter: root.agent-letter;
         agent-name: root.agent-name;
+        to-name: root.to-name;
         model-name: root.model-name;
         has-models: root.has-models;
         model-changed: root.model-changed;

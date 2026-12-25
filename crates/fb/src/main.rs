@@ -1589,7 +1589,8 @@ impl Ctl {
     /// for its still, gone at once otherwise. A guard left behind would leave the page dead to clicks, so it is
     /// looked at on every sync and every 50 ms.
     fn sync_click_guard(&mut self, app: &AppWindow) {
-        if !click_guard::wanted(self.shell.phase()) {
+        let scrolls = self.shell.pick_scrolling().is_some();
+        if !click_guard::wanted(self.shell.phase(), scrolls) {
             if self.win.click_guard.take().is_some() {
                 self.write_state();
             }

@@ -73,6 +73,11 @@ pub enum Cmd {
     Clear(String, usize),
     /// In F11's full screen: the pointer is at the window's top edge, or no more; a click on the banner it brings.
     FullEdge(bool),
+    /// A click on the page area's click guard at `x`, `y` (thousandths of it), as Windows delivers one.
+    GuardClick {
+        x: u32,
+        y: u32,
+    },
     FullBannerClick,
     /// Text typed into the address field, then Enter.
     Address(String),
@@ -666,6 +671,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
                     | "enter"
                     | "escape"
                     | "backspace"
+                    | "f11"
             ) {
                 return None;
             }
@@ -869,7 +875,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             what: v["what"]
                 .as_str()
                 .filter(|w| {
-                    let all = "agent chip row undo hover-agent pick attach-x hover-pick";
+                    let all = "agent chip row undo hover-agent pick attach-x hover-pick send";
                     all.split(' ').any(|k| k == *w)
                 })?
                 .to_string(),
@@ -877,6 +883,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "quick-custom" => Cmd::QuickCustom(v.clone()),
         "quick-prompts" => Cmd::QuickPrompts(v["text"].as_str()?.to_string()),
+        "guard-click" => Cmd::GuardClick {
+            x: u32::try_from(v["x"].as_u64()?).ok()?,
+            y: u32::try_from(v["y"].as_u64()?).ok()?,
+        },
         "pick-at" => Cmd::PickAt {
             x: u32::try_from(v["x"].as_u64()?).ok()?,
             y: u32::try_from(v["y"].as_u64()?).ok()?,
@@ -2360,7 +2370,7 @@ mod tests {
             ))
         );
         assert_eq!(
-            parse_cmd(r#"{"id":4,"do":"quick-click","what":"send"}"#),
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"sent"}"#),
             None
         );
         assert_eq!(

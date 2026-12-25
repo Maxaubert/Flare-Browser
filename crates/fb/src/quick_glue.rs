@@ -307,8 +307,10 @@ impl CardModel {
 
     /// What the window in front shows for this card of an agent in another window ("Claude 2" is `who`): that it waits,
     /// with the button that goes there.
-    fn afar(&self, who: &str) -> Self {
+    /// `hush`: its window is private and the one in front is not, so what it asks stays there.
+    fn afar(&self, who: &str, hush: bool) -> Self {
         let said = match self.kind {
+            _ if hush => "",
             CardKind::Question => &self.title,
             _ => &self.verdict,
         };
@@ -599,11 +601,12 @@ impl Msg {
         self.own.is_empty()
     }
 
-    /// This one, then `next`, as one. A command (`/clear`) never comes before the words that something of a page goes
-    /// with: the agent would take it all as that command's.
+    /// This one, then `next`, as one. A command (`/clear`, `!ls`) never comes before something of a page (its errors, or
+    /// what goes with the words): the agent would take it all as that command's.
     fn then(&self, next: &Msg) -> Msg {
-        let command = |m: &Msg| m.attach.is_empty() && quick_attach::is_command(&m.text);
-        if command(self) && !next.attach.is_empty() {
+        let of_a_page = |m: &Msg| m.of_page() || !m.attach.is_empty();
+        let command = |m: &Msg| !of_a_page(m) && quick_attach::is_command(&m.text);
+        if command(self) && of_a_page(next) {
             return next.then(self);
         }
         Msg {
@@ -687,11 +690,9 @@ pub struct QuickUi {
     refused: Option<(Option<u64>, Msg)>,
     /// The tab a page's errors started an agent in, and the tab in front before: it goes when the agent does not come.
     page_start: Option<(u64, u64)>,
-    /// A text that was not sent and is no longer in the bar's field (a held one refused later, a reply from the card):
-    /// the bar opens with it.
-    pub(crate) draft: Option<String>,
-    /// What went with that text.
-    draft_attach: Vec<Attachment>,
+    /// The texts that were not sent and are not in the bar's field (a held one refused later, a reply from the card), each
+    /// with what went with it: the bar opens with the last one, and with the one before it once that is gone.
+    drafts: Vec<(String, Vec<Attachment>)>,
     /// What goes with the text in the bar's field.
     pub attach: quick_attach::Attach,
     /// Escape closed the saved prompts' menu, or one was picked: it stays closed until the field begins anew.
@@ -731,8 +732,7 @@ impl QuickUi {
             held: None,
             refused: None,
             page_start: None,
-            draft: None,
-            draft_attach: Vec::new(),
+            drafts: Vec::new(),
             attach: quick_attach::Attach::default(),
             slash_shut: false,
             prompt_ready: false,
@@ -848,22 +848,22 @@ impl QuickUi {
         self.session(tab).quiet(Instant::now());
     }
 
-    /// What the bar opens with, `left` being the text still in its field: that text unless it was sent, else a refused
-    /// one, else nothing.
+    /// What the bar opens with, `left` being the text still in its field: that text unless it was sent, else the
+    /// last refused one, else nothing.
     pub fn open_text(&mut self, left: &str) -> String {
         let sent = std::mem::take(&mut self.sent_out);
         if !sent && !left.trim().is_empty() {
             return left.to_string();
         }
         // What was attached goes with its text. After a send only a command left something here: it stays.
-        let with = std::mem::take(&mut self.draft_attach);
-        let draft = self.draft.take();
-        if draft.is_some() {
+        if let Some((text, with)) = self.drafts.pop() {
             self.attach.list = with;
-        } else if !sent {
+            return text;
+        }
+        if !sent {
             self.attach.list.clear();
         }
-        draft.unwrap_or_default()
+        String::new()
     }
 
     /// Everything attached to a text that has not gone yet.
@@ -872,23 +872,26 @@ impl QuickUi {
             .chain(self.refused.iter_mut().map(|r| &mut r.1))
             .chain(self.after_prelude.iter_mut().map(|a| &mut a.1));
         (self.attach.list.iter_mut())
-            .chain(&mut self.draft_attach)
+            .chain(self.drafts.iter_mut().flat_map(|d| &mut d.1))
             .chain(waiting.flat_map(|m| &mut m.attach))
     }
 
-    /// `msg` was not sent: the bar keeps what the person wrote of it, and their earlier text when that is nothing.
+    /// `msg` was not sent: the bar keeps what the person wrote of it, beside the texts it keeps already.
     fn keep(&mut self, msg: &Msg) {
         if !msg.of_page() {
-            self.draft = Some(msg.own.clone());
-            self.draft_attach.clone_from(&msg.attach);
+            self.drop_draft(&msg.own);
+            self.drafts.push((msg.own.clone(), msg.attach.clone()));
         }
+    }
+
+    /// The kept text `text` is in the field, or went: it is no draft any more. The others stay.
+    fn drop_draft(&mut self, text: &str) {
+        self.drafts.retain(|d| d.0 != text);
     }
 
     /// `text`, refused before, went after all (the card's "Start"): it is no draft any more, nor in the field (`left`).
     fn went(&mut self, text: &str, left: &str) {
-        if self.draft.as_deref() == Some(text) {
-            self.draft = None;
-        }
+        self.drop_draft(text);
         if left.trim() == text.trim() {
             self.sent_out = true;
             self.attach.spend();
@@ -898,6 +901,19 @@ impl QuickUi {
     /// The restart's old tab: hidden behind the new one, it is no agent of the list.
     pub fn restart_old(&self) -> Option<u64> {
         self.restart.as_ref().map(|r| r.old)
+    }
+
+    /// The numbers the agents of this window have, by their names. A restart's old agent is on its way out: the new one
+    /// takes its number.
+    pub(crate) fn note_numbers(&self, all: &mut Vec<(String, u32)>) {
+        let old = self.restart_old();
+        for (_, s) in self.sessions.iter().filter(|(tab, _)| Some(**tab) != old) {
+            if let Some((_, name)) = s.agent.as_ref()
+                && s.number > 0
+            {
+                all.push((name.clone(), s.number));
+            }
+        }
     }
 
     /// A text waits for its session.
@@ -1030,6 +1046,7 @@ impl Ctl {
         let acts = self.shell.submit_quick(text, self.omni_fade());
         let mut rest = Vec::new();
         let mut sent = None;
+        let mut said = String::new();
         for act in acts {
             match act {
                 UiAct::QuickSend(t) => {
@@ -1038,6 +1055,7 @@ impl Ctl {
                         msg.attach.clone_from(&self.win.quick.attach.list);
                     }
                     sent = Some(self.quick_send_msg(&msg));
+                    said = t;
                 }
                 a => rest.push(a),
             }
@@ -1055,7 +1073,7 @@ impl Ctl {
                 }
             }
             // It is in the field still.
-            Some(Sent::Refused) => self.win.quick.draft = None,
+            Some(Sent::Refused) => self.win.quick.drop_draft(&said),
             None => {}
         }
         if matches!(sent, Some(Sent::Now { .. } | Sent::Held)) {
@@ -1217,6 +1235,7 @@ impl Ctl {
     /// The pick cannot be started: a card says why.
     fn quick_no_plan(&mut self, why: crate::quick_agent::NoPlan, msg: &Msg) -> Sent {
         use crate::quick_agent::NoPlan;
+        self.win.quick.keep(msg);
         match why {
             NoPlan::CustomUndefined => {
                 log::info!("a quick message was not sent: the custom agent is not set up");
@@ -1244,6 +1263,14 @@ impl Ctl {
             return Sent::Refused;
         }
         if let Some(t) = self.quick_agent_tab() {
+            // A text of the person's waits behind a line typed first: joined, a command of theirs would take the
+            // page's words for its own.
+            if (self.win.quick.after_prelude.as_ref()).is_some_and(|(to, _)| *to == t) {
+                log::info!("the page's errors were not sent: a text for the agent is on its way");
+                let who = self.agent_name(Some(t));
+                self.show_card(CardModel::page_waits(&who, false));
+                return Sent::Refused;
+            }
             return self.quick_send_gated(Some(t), &msg, None);
         }
         let custom = &self.win.picker.prefs.custom;
@@ -1955,7 +1982,8 @@ impl Ctl {
             .map(Session::title)
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| card.start_name.clone());
-        let afar = card.afar(&who);
+        let hush = self.shell.private_window(here) && !self.shell.private_window(front);
+        let afar = card.afar(&who, hush);
         if self.select(front) {
             self.show_card(afar);
             self.select(here);
@@ -2157,11 +2185,7 @@ impl Ctl {
             CardAction::OpenTerminal if about.is_some() => {
                 self.open_agent(about.unwrap_or(0));
             }
-            CardAction::OpenTerminal => {
-                if !(self.win.term.panel.is_some() && self.win.term.dock.open) {
-                    self.toggle_terminal();
-                }
-            }
+            CardAction::OpenTerminal => self.terminal_to_front(),
             CardAction::StartClaude => {
                 let refused = self.win.quick.refused.take();
                 // The tab the text was for, in front again. Closed since: a new one, never the tab in front.
@@ -2296,16 +2320,48 @@ mod tests {
         assert_eq!(q.open_text("next"), "next");
         // Held, then refused: back, unless something else was typed; then it comes after that.
         q.sent_out = true;
-        q.draft = Some("held".into());
+        q.keep(&Msg::own("held"));
         assert_eq!(q.open_text("held"), "held");
-        q.draft = Some("held".into());
+        q.keep(&Msg::own("held"));
         assert_eq!(q.open_text("typed since"), "typed since");
         assert_eq!(q.open_text(""), "held");
         assert_eq!(q.open_text(""), "");
         // Sent by the card's button after all.
-        q.draft = Some("again".into());
+        q.keep(&Msg::own("again"));
         q.went("again", "again");
         assert_eq!(q.open_text("again"), "");
+    }
+
+    /// Audit 2026-12-25: the second text that was not sent took the place of the first, whose card said it was kept.
+    #[test]
+    fn every_text_that_was_not_sent_is_kept() {
+        let mut q = QuickUi::new();
+        q.keep(&Msg::own("the reply"));
+        // Half a message was in the field; its send is refused too, and it stays in the field.
+        assert_eq!(q.open_text("half"), "half");
+        q.keep(&Msg::own("half"));
+        q.drop_draft("half");
+        assert_eq!(q.open_text("half"), "half");
+        assert_eq!(q.open_text(""), "the reply");
+        assert_eq!(q.open_text(""), "");
+        // Two replies: the last one first, each once, with what went with it.
+        let a = Attachment::selection(("T", "https://a.test/"), "x", false).unwrap();
+        for m in [
+            &Msg {
+                attach: vec![a.clone()],
+                ..Msg::own("one")
+            },
+            &Msg::own("two"),
+            &Msg::own("two"),
+        ] {
+            q.keep(m);
+        }
+        assert_eq!(q.attached_mut().count(), 1);
+        assert_eq!(q.open_text(""), "two");
+        assert!(q.attach.list.is_empty());
+        assert_eq!(q.open_text(""), "one");
+        assert_eq!(q.attach.list, [a]);
+        assert_eq!(q.open_text(""), "");
     }
 
     /// What is attached goes with its text: joined, kept, brought back and gone together (quick-message.md 2.9).
@@ -2325,6 +2381,12 @@ mod tests {
             "two\n\n/clear"
         );
         assert_eq!(Msg::own("/a").then(&Msg::own("b")).text, "/a\n\nb");
+        // Nor a page's errors.
+        for c in ["/clear", "!ls"] {
+            let both = Msg::own(c).then(&Msg::page("The page shows 3 errors"));
+            assert_eq!(both.text, format!("The page shows 3 errors\n\n{c}"));
+            assert_eq!(both.own, c);
+        }
         // The words are cut, never what is attached.
         let long = with(&"w".repeat(shell::QUICK_TEXT_MAX), "x").then(&Msg::own("more"));
         assert_eq!(long.text.chars().count(), shell::QUICK_TEXT_MAX);
@@ -2415,7 +2477,7 @@ mod tests {
     #[test]
     fn a_page_s_errors_never_become_the_bar_s_text() {
         let mut q = QuickUi::new();
-        q.draft = Some("mine".into());
+        q.keep(&Msg::own("mine"));
         let page = Msg::page("The page shows 3 errors");
         q.keep(&page);
         assert_eq!(q.open_text(""), "mine");
@@ -2486,7 +2548,16 @@ mod tests {
         let mut q = QuickUi::new();
         let mut card = q.question(2, &asks()).unwrap().unwrap();
         card.from = Some(2);
-        let c = card.afar("Claude 2");
+        let hushed = card.afar("Claude 2", true);
+        assert_eq!(
+            (hushed.title.as_str(), hushed.verdict.as_str()),
+            (
+                "Claude 2 needs you",
+                "A prompt in the terminal waits for your answer."
+            )
+        );
+        assert_eq!((hushed.body, hushed.from), (None, Some(2)));
+        let c = card.afar("Claude 2", false);
         assert_eq!(
             (c.title.as_str(), c.verdict.as_str()),
             ("Claude 2 needs you", "Which?")
@@ -2496,6 +2567,32 @@ mod tests {
             (CardKind::Notice, Some(2), true)
         );
         assert_eq!(c.action, Some(CardAction::OpenTerminal));
+    }
+
+    /// Audit 2026-12-25: Codex was "Codex 2" for good after a change of its model.
+    #[test]
+    fn a_restarted_agent_takes_the_old_one_s_number() {
+        let mut q = QuickUi::new();
+        for (tab, number) in [(1, 1), (2, 2)] {
+            let s = q.session(tab);
+            s.agent = Some((crate::quick_agent::Agent::Codex, "Codex".into()));
+            s.number = number;
+        }
+        let taken = |q: &QuickUi| {
+            let mut all = Vec::new();
+            q.note_numbers(&mut all);
+            let mut all: Vec<u32> = all.into_iter().map(|(_, n)| n).collect();
+            all.sort_unstable();
+            all
+        };
+        assert_eq!(taken(&q), [1, 2]);
+        q.restart = Some(Restart {
+            old: 1,
+            new: 3,
+            name: "Codex".into(),
+        });
+        assert_eq!(taken(&q), [2]);
+        assert_eq!(crate::agents::free_number(&taken(&q)), 1);
     }
 
     #[test]

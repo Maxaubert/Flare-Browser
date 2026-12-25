@@ -337,7 +337,8 @@ export component AppWindow inherits Window {
     preferred-width: 1180px;
     preferred-height: 780px;
     min-width: 560px;
-    min-height: 400px;
+    // The rail keeps two rows of its tab list over a room, an agent and the foot dock.
+    min-height: 416px;
 
     // The page's title, as the taskbar shows it.
     in property <string> window-title: "Flare Browser";
@@ -767,6 +768,9 @@ export component AppWindow inherits Window {
     in property <length> bmenu-fact-view-h;
     // The AI agents of every window's terminal tabs (`agents_glue.rs`), and a click on one (its terminal tab's id).
     in property <[AgentRow]> agents;
+    // This window (the rows of another one say so), and its terminal tab in front ("" none).
+    in property <int> win-id;
+    in property <string> agent-front;
     callback agent-open(string);
     // The tab that plays (`shell/media.rs`), and a button of its card (`MediaAct::of_index`).
     in property <NowCard> now-card;
@@ -1250,6 +1254,8 @@ export component AppWindow inherits Window {
                     settings => { root.settings-clicked(); }
                     settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }
                     agents: root.agents;
+                    win-id: root.win-id;
+                    agent-front: root.agent-front;
                     agent-open(id) => { root.agent-open(id); }
                     now-card: root.now-card;
                     media(i) => { root.media(i); }

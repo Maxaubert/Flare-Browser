@@ -87,6 +87,8 @@ pub(crate) struct FullUi {
     page: Option<String>,
     banner: Option<Banner>,
     timer: slint::Timer,
+    /// The full screen ends for the terminal, which takes the keys once the window is back.
+    for_terminal: bool,
     /// The screen is black, or on its way there, for a change of the window.
     black: bool,
     /// The next step of that: the window's change, then the black's way out.
@@ -536,6 +538,12 @@ impl Ctl {
         );
     }
 
+    /// The full screen that just ended did so for the docked terminal: it is out of sight until the window is back, and
+    /// takes the keys then.
+    pub(crate) fn full_leaves_for_terminal(&mut self) {
+        self.win.full.for_terminal = self.win.full.on;
+    }
+
     /// The window goes into or out of full screen, as the shell says now.
     fn full_swap(&mut self, app: &AppWindow) {
         let on = self.shell.page_full().is_some();
@@ -548,7 +556,10 @@ impl Ctl {
         if wide != was_wide && !self.e2e {
             app.window().set_fullscreen(wide);
         }
-        if on != was_on {
+        if std::mem::take(&mut self.win.full.for_terminal) && was_on && !on {
+            self.win.full.page = None;
+            self.focus_terminal();
+        } else if on != was_on {
             // On the way out the page takes the keys only when nothing else has them by now; typed address text stays.
             let page_has_keys = on || {
                 let taken = self.keys_taken(app);
@@ -619,7 +630,10 @@ impl Ctl {
             return;
         }
         // SAFETY: a plain query.
-        let front = unsafe { GetForegroundWindow() } as isize == self.win.hwnd;
+        let front = unsafe { GetForegroundWindow() } as isize;
+        // The window's own bars are windows too, in front while they are open.
+        let front = front == self.win.hwnd
+            || [self.win.owin.hwnd, self.win.qwin.hwnd].contains(&Some(front));
         let at = pointer_in(self.win.hwnd).filter(|_| front);
         let banner = self.win.full.banner.as_ref();
         let foot = banner

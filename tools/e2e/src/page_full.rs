@@ -10,9 +10,9 @@ use crate::omni::shot_path;
 use crate::tabs::{WAIT, check, front_title, start_with_settings, tabs};
 use crate::{Ctx, Run, shots};
 
-const TITLE: &str = "fb-e2e full screen";
+pub(crate) const TITLE: &str = "fb-e2e full screen";
 
-fn enter(run: &mut Run) -> Result<Value, String> {
+pub(crate) fn enter(run: &mut Run) -> Result<Value, String> {
     run.script(false, "window.fbAsk = null, 0")?;
     // The engine grants it only to a page that has the focus, which the parked window never has.
     run.cdp("Page.bringToFront", &json!({}))?;

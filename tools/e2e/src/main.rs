@@ -314,6 +314,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("agents-refused", agents::refused, Needs::Nothing),
     ("agents-restart", agents::restart, Needs::Nothing),
     ("agents-windows", agents::windows, Needs::Nothing),
+    ("agents-private", agents::private, Needs::Nothing),
+    ("agents-full", agents::full, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-pick", quick::pick, Needs::Nothing),
     (
@@ -329,6 +331,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ),
     ("quick-attach-again", quick_attach::again, Needs::Nothing),
     ("quick-attach-ends", quick_attach::ends, Needs::Nothing),
+    (
+        "quick-attach-scroll-click",
+        quick_attach::scroll_click,
+        Needs::Nothing,
+    ),
     ("quick-prompts", quick_attach::prompts, Needs::Nothing),
     ("quick-card", quick::card, Needs::Nothing),
     ("quick-card-click", quick::card_click, Needs::Nothing),

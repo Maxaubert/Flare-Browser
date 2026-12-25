@@ -31,7 +31,8 @@ https, at any port. Your home network and names such as `app.localhost` are not 
 
 ## How it works
 - `local_page.rs` holds the rules with no window or engine: `Offers`, `Wait`, `Issues`, and `message` (what the AI gets:
-  at most 10 different errors, each quoted and cut to 200 characters, between the marks every page text has, then "And N
+  at most 10 different errors, each quoted and cut to 200 characters, between the marks every page text has (the page's whole
+  address too: the sentence before them names only the server, and an `@` in any of it names no file), then "And N
   more."). `shell/local.rs` is the shell's part, `local_glue.rs` the window's.
 - The offer reads the link marks of the last painted frame (`Emulator::last_links`), so it costs no scan of its own, and
   an address that scrolls past between two frames is missed.

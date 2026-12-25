@@ -326,3 +326,30 @@ fn closing_the_centered_bar_over_f11_does_not_ask_for_the_hidden_field() {
     let acts = s.close_omni(true);
     assert!(!acts.contains(&UiAct::FocusAddress), "{acts:?}");
 }
+
+/// Audit 2026-12-25: a zoom key closed the centered bar and the quick message bar.
+#[test]
+fn a_zoom_key_in_a_bar_changes_the_page_behind_it_and_leaves_the_bar() {
+    for quick in [false, true] {
+        let (mut s, fake, seen) = three_sites();
+        if quick {
+            s.open_quick();
+        } else {
+            s.open_omni();
+        }
+        drain(&mut s, &seen);
+        for (key, want) in [
+            (vk::OEM_PLUS, 110),
+            (vk::OEM_MINUS, 100),
+            (vk::OEM_MINUS, 90),
+            (u32::from(b'0'), 100),
+        ] {
+            assert!(s.on_key(&ctrl(key), false).is_empty(), "the keys stay");
+            assert_eq!(percent(&fake, "t3"), want);
+            assert_eq!(
+                (s.quick() == Omni::Open, s.omni() == Omni::Open),
+                (quick, !quick)
+            );
+        }
+    }
+}

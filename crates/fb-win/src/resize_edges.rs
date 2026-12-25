@@ -8,7 +8,7 @@
 //! `WM_NCHITTEST` with `HTLEFT`..`HTBOTTOMRIGHT` inside a band along the window's edge and passes
 //! everything else on, so the title-bar drag, the window buttons, the tab strip and the terminal are
 //! untouched. `DefWindowProc` then supplies the resize cursors and the sizing loop, and
-//! `WM_GETMINMAXINFO` (winit, from Slint's `min-width`/`min-height`, 560 x 400 as Prism Terminal)
+//! `WM_GETMINMAXINFO` (winit, from Slint's `min-width`/`min-height`, 560 x 416)
 //! keeps the minimum.
 //!
 //! The sizes are Prism Terminal's Electron frameless zones: an edge band of `round(5 * dpi / 96)`
@@ -706,9 +706,9 @@ mod tests {
 
     #[test]
     fn a_size_below_the_minimum_is_held_to_it() {
-        assert_eq!(clamp_size(100, 100, (560, 400)), (560, 400));
-        assert_eq!(clamp_size(1000, 100, (560, 400)), (1000, 400));
-        assert_eq!(clamp_size(1000, 640, (560, 400)), (1000, 640));
+        assert_eq!(clamp_size(100, 100, (560, 416)), (560, 416));
+        assert_eq!(clamp_size(1000, 100, (560, 416)), (1000, 416));
+        assert_eq!(clamp_size(1000, 640, (560, 416)), (1000, 640));
     }
 
     unsafe extern "system" fn min_300_200(

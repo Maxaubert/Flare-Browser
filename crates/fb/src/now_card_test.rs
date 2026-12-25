@@ -72,6 +72,25 @@ fn the_card_keeps_clear_of_the_rest() {
     }
 }
 
+/// Audit 2026-12-25: the smallest window's rail had room for one tab and a half beside a room and an agent.
+#[test]
+fn the_smallest_rail_keeps_two_tab_rows() {
+    let (w, h) = fb_win::window_state::MIN_WINDOW;
+    let p = fb_theme::look::Palette::dark();
+    for look in 0..3 {
+        let app = window(look, w as u32, h as u32, true, 0, false);
+        app.global::<Motion>().set_reduce(true);
+        crate::rooms_test::set(&app, &p, &["Work", "Home"], 0);
+        for n in [1, 6] {
+            set(&app, some(n));
+            app.set_now_card(card());
+            let f = app.get_layout_facts();
+            assert!(f.agents_h >= 36.0, "look {look}, {n}: the agent stays");
+            assert!(f.tab_list_h >= 64.0, "look {look}, {n}: {}", f.tab_list_h);
+        }
+    }
+}
+
 #[test]
 fn the_cards_buttons() {
     let clicks = |collapsed: bool, c: NowCard, at: &[(f32, f32)]| {

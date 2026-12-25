@@ -359,7 +359,8 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
   key path in the bar's own window (the field forwards the app's chords, `QuickBar.key`, `window_chord` in
   `main.rs`, so Ctrl+L, Ctrl+T and the rest also act from it). The bar keeps a text that was not sent
   (2026-12-23, it opened empty before): it opens with it, all selected, so typing starts a new one. A text refused
-  later (a session that did not start) and a refused reply from the card come back there too; a sent one is gone.
+  later (a session that did not start) and a refused reply from the card come back there too; a sent one is gone. More
+  than one of them: the last one first, then the one before it.
 - Esc or a click outside closes it. Empty Enter does nothing. Shift+Enter is a new line (the bar grows to 4 lines,
   then scrolls). The bar keeps no history in this PR.
 
@@ -713,7 +714,12 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
 - A terminal tab with no agent, beside another tab, has a row too: "Terminal", "No agent". It is the only way back to a
   dev server that runs there.
 - A click on a row brings its window forward with its terminal tab in front in the open panel. It never shuts the
-  panel.
+  panel. A page in full screen ends for a docked panel; F11's full screen stays. "Open terminal" on a card does the same.
+- The row of the terminal tab in front has the tab list's marker, and an open quick message bar names that agent
+  ("Message Claude 2..."). A row of another window has a small window at its right end, and says "In another window" in
+  its tooltip. In the rail, one that needs you has a line around it too.
+- An agent of a private window: a normal window shows its name, state and time only, and its card there says only that it
+  needs you.
 - The list takes at most 4 rows and at most 40 % of the tab list's room, one row at least, and scrolls beyond that.
   The rows keep their order. One that starts to need you scrolls into sight (not while the pointer is on the list), and
   an accent dot on the scrollbar marks each one that needs you.
@@ -728,7 +734,7 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
 - The task stays in memory and in the list. It is not written to the log or to a file.
 - Code: `agents.rs` (states and words, pure), `agents_glue.rs` (the list, the click), `card_queue.rs`, `AgentLine` in
   `ui/sidebar.slint`. Tests: `agents_test.rs` (room, click, pictures); e2e `agents-list`, `agents-hookless`,
-  `agents-queue`, `agents-refused`, `agents-restart`, `agents-windows`.
+  `agents-queue`, `agents-refused`, `agents-restart`, `agents-windows`, `agents-private`, `agents-full`.
 - Not built: a key to go to an agent (the rows are for the mouse and screen readers; which key is Max's choice), a
   taskbar flash, and finding a `codex` or `agy` that was typed by hand (only agents that the bar or
   "New terminal tabs start with" started are known; a hand-typed `claude` is found by its helper session).
@@ -743,7 +749,8 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
   the tag). A click takes it, and the bar is back with its text and its pick. Escape or the bar's key goes back with
   nothing. A narrow bar has no button; Alt+P works there too.
 - The wheel, Page Up and Page Down scroll the page during a pick. The page is live for that moment and stands still again
-  350 ms after it last moved (`SCROLL_QUIET`), so a click in between is the page's.
+  350 ms after it last moved (`SCROLL_QUIET`). The click guard is over it for that moment: the page gets no click, and
+  the element there is taken as soon as the page stands still.
 - By the keys: the arrows move a small cross over the page (from its middle) and scroll at its edge, Enter takes what is
   under it.
 - A pick ends with the bar closed when you go on to something else: another tab, Ctrl+L, a click in the address field, the
@@ -765,7 +772,8 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
   is there again for the next words. It stays while the saved prompts' list is open.
 - Saved prompts: Settings, Terminal and AI, Quick message. One per line: a name, a colon and the text; a line that starts
   with a blank goes on the prompt above it. At most 50, a name up to 40 characters and a text up to 2,000. The page names
-  the first line it cannot save. Kept in `settings.json` as `quick_message.prompts` (`[{"name", "text"}]`).
+  the first line that is no prompt; until it is one, the whole text of the box is kept beside the list (`prompts_draft`),
+  so nothing typed is lost. Kept in `settings.json` as `quick_message.prompts` (`[{"name", "text"}]`).
 - `/` in the empty field lists them, and more letters narrow the list. Up, Down, Enter or a click puts the text into the
   field, where you can go on typing; the next Enter sends it. Words after the name (`/summary about the prices`) go after
   the prompt's text. Escape closes the list. With no prompt of that name (`/clear`), Enter sends the text to the agent as
@@ -773,7 +781,8 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
   so ("clear up"). A prompt of just that name comes first, also with words after it (a prompt `model` takes `/model opus`;
   Escape, then Enter, sends it as typed). A skill's own command that is not in that list is taken by a longer name.
 - In the code: `quick_attach.rs`, `shell/pick.rs`, `quick_prompts.rs`, `PickLayer` in `ui/app.slint`. e2e
-  `quick-attach-selection`, `quick-attach-pick`, `quick-attach-again`, `quick-attach-ends`, `quick-prompts`, and `quick-attach-focus` on the hidden desktop.
+  `quick-attach-selection`, `quick-attach-pick`, `quick-attach-again`, `quick-attach-ends`,
+  `quick-attach-scroll-click`, `quick-prompts`, and `quick-attach-focus` on the hidden desktop.
 - Not built: more than one pick in a message, an element inside a frame (the frame is taken whole), a prompt with blanks to
   fill in.
 

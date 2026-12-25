@@ -2,7 +2,8 @@
 //! tabs, the same in every window's sidebar, and the click that goes to an agent.
 //!
 //! The rows are looked at on each terminal's tick, and at once after a hook's request, a closed tab or a closed window.
-//! They are one Slint model that all windows draw. The task line is the person's own words: never in a log or a file.
+//! They are one Slint model that all windows draw, and a second one for the private windows: only that one has the task of
+//! an agent in a private window. The task line is the person's own words: never in a log or a file.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -33,41 +34,61 @@ pub(crate) struct Row {
     hooks: bool,
     line1: String,
     line2: String,
+    /// Its window is private: these are its lines in a normal window, without the task.
+    far: Option<(String, String)>,
 }
 
 /// The app's agent list.
 #[derive(Default)]
 pub(crate) struct AgentList {
     pub(crate) rows: Vec<Row>,
+    /// What a normal window draws, and what a private one draws.
     model: Rc<slint::VecModel<AgentRow>>,
+    private: Rc<slint::VecModel<AgentRow>>,
     looked: Option<Instant>,
 }
 
 impl AgentList {
-    /// The list in window `app`: one model for all of them.
-    pub(crate) fn show_in(&self, app: &AppWindow) {
-        app.set_agents(slint::ModelRc::from(Rc::clone(&self.model)));
+    /// The list in window `id` (`app`), a private one or not.
+    pub(crate) fn show_in(&self, app: &AppWindow, id: WinId, private: bool) {
+        let model = if private { &self.private } else { &self.model };
+        app.set_agents(slint::ModelRc::from(Rc::clone(model)));
+        app.set_win_id(id.0 as i32);
     }
 
-    /// The model takes the rows, only the ones that changed (a click under way stays on its row).
+    /// The models take the rows, only the ones that changed (a click under way stays on its row).
     fn draw(&self) {
-        for (i, r) in self.rows.iter().enumerate() {
-            let new = AgentRow {
-                id: r.tab.to_string().into(),
-                icon: r.agent.unwrap_or(Agent::Custom).index(),
-                letter: r.letter.as_str().into(),
-                line1: r.line1.as_str().into(),
-                line2: r.line2.as_str().into(),
-                needs: r.state == State::NeedsYou,
-            };
-            match self.model.row_data(i) {
-                None => self.model.push(new),
-                Some(old) if old != new => self.model.set_row_data(i, new),
-                Some(_) => {}
+        for (model, private) in [(&self.model, false), (&self.private, true)] {
+            for (i, r) in self.rows.iter().enumerate() {
+                let new = r.drawn(private);
+                match model.row_data(i) {
+                    None => model.push(new),
+                    Some(old) if old != new => model.set_row_data(i, new),
+                    Some(_) => {}
+                }
+            }
+            while model.row_count() > self.rows.len() {
+                model.remove(model.row_count() - 1);
             }
         }
-        while self.model.row_count() > self.rows.len() {
-            self.model.remove(self.model.row_count() - 1);
+    }
+}
+
+impl Row {
+    /// The row as a window draws it, a `private` one or not.
+    fn drawn(&self, private: bool) -> AgentRow {
+        let (line1, line2) = match self.far.as_ref().filter(|_| !private) {
+            Some((a, b)) => (a, b),
+            None => (&self.line1, &self.line2),
+        };
+        AgentRow {
+            id: self.tab.to_string().into(),
+            window: self.window.0 as i32,
+            icon: self.agent.unwrap_or(Agent::Custom).index(),
+            letter: self.letter.as_str().into(),
+            line1: line1.as_str().into(),
+            line2: line2.as_str().into(),
+            needs: self.state == State::NeedsYou,
         }
     }
 }
@@ -75,20 +96,10 @@ impl AgentList {
 /// The numbers taken, by the agents' names.
 type Numbers = Vec<(String, u32)>;
 
-fn note_numbers(ui: &WinUi, all: &mut Numbers) {
-    for s in ui.quick.sessions.values() {
-        if let Some((_, name)) = s.agent.as_ref()
-            && s.number > 0
-        {
-            all.push((name.clone(), s.number));
-        }
-    }
-}
-
 /// The rows of one window's terminal tabs. `gone`: the tabs whose agent ended just now. `looked`: the person has this
-/// window in front.
+/// window in front. `private`: it is a private one.
 fn look_at(
-    id: WinId,
+    (id, private): (WinId, bool),
     ui: &mut WinUi,
     looked: bool,
     numbers: &mut Numbers,
@@ -141,6 +152,7 @@ fn look_at(
         let (state, since) = s.shows(&facts, now);
         let title = s.title();
         let (line1, line2) = agents::lines(&title, &s.task, state, since);
+        let far = private.then(|| agents::lines(&title, "", state, since));
         rows.push(Row {
             tab,
             window: id,
@@ -152,6 +164,7 @@ fn look_at(
             hooks: facts.hooked,
             line1,
             line2,
+            far,
         });
     }
     // With one tab there is nothing to go to.
@@ -171,6 +184,7 @@ fn look_at(
                 format!("Terminal {n}")
             },
             line2: "No agent".into(),
+            far: None,
         }));
     }
     rows
@@ -187,10 +201,10 @@ impl Ctl {
         self.agents.looked = Some(now);
         let (mut numbers, mut gone, mut rows) = (Vec::new(), Vec::new(), Vec::new());
         let here = self.win_id;
-        note_numbers(&self.win, &mut numbers);
+        self.win.quick.note_numbers(&mut numbers);
         self.parked
             .values()
-            .for_each(|ui| note_numbers(ui, &mut numbers));
+            .for_each(|ui| ui.quick.note_numbers(&mut numbers));
         let front = self.shell.front();
         let looks = |id: WinId, ui: &WinUi| {
             // A parked window is never Windows' front one: under the e2e the one used last counts.
@@ -198,7 +212,7 @@ impl Ctl {
         };
         let looked = looks(here, &self.win);
         rows.extend(look_at(
-            here,
+            (here, self.shell.private_window(here)),
             &mut self.win,
             looked,
             &mut numbers,
@@ -207,7 +221,8 @@ impl Ctl {
         ));
         for (id, ui) in &mut self.parked {
             let looked = looks(*id, ui);
-            rows.extend(look_at(*id, ui, looked, &mut numbers, &mut gone, now));
+            let of = (*id, self.shell.private_window(*id));
+            rows.extend(look_at(of, ui, looked, &mut numbers, &mut gone, now));
         }
         rows.sort_by_key(|r| r.tab);
         for (window, tab) in gone {
@@ -221,6 +236,22 @@ impl Ctl {
             self.agents.rows = rows;
             self.agents.draw();
             self.write_state();
+        }
+        self.show_front_agents();
+    }
+
+    /// Each window marks the row of its own terminal tab in front, and an open quick message bar names that agent.
+    fn show_front_agents(&mut self) {
+        for ui in std::iter::once(&self.win).chain(self.parked.values()) {
+            if let Some(app) = ui.app.upgrade() {
+                let front = ui.term.panel.as_ref().and_then(|p| p.active_tab());
+                app.set_agent_front(front.map(|t| t.id.to_string()).unwrap_or_default().into());
+            }
+        }
+        if self.win.qwin.shown
+            && let Some(w) = self.win.qwin.component()
+        {
+            w.set_to_name(self.quick_to_name().into());
         }
     }
 
@@ -263,11 +294,7 @@ impl Ctl {
         {
             panel.pick(i);
         }
-        if self.win.term.dock.open {
-            self.focus_terminal();
-        } else {
-            self.show_terminal();
-        }
+        self.terminal_to_front();
         if self.win.qwin.shown {
             self.sync_picker();
         }
@@ -281,14 +308,17 @@ impl Ctl {
         rows.filter(|r| r.agent.is_none()).map(|r| r.tab).collect()
     }
 
-    /// The e2e state's `agents`.
+    /// The e2e state's `agents` (`shown`: the two lines this window draws).
     pub(crate) fn agents_json(&self) -> serde_json::Value {
+        let private = self.shell.private_window(self.win_id);
         self.agents
             .rows
             .iter()
             .filter_map(|r| r.agent.map(|a| (r, a)))
             .map(|(r, agent)| {
+                let drawn = r.drawn(private);
                 serde_json::json!({
+                    "shown": [drawn.line1.as_str(), drawn.line2.as_str()],
                     "id": r.tab,
                     "window": r.window.0,
                     "agent": agent.word(),
@@ -311,4 +341,44 @@ pub(crate) fn wire_agents(app: &AppWindow, win: WinId) {
             with_win(win, move |c| c.open_agent(id));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Audit 2026-12-25: the task typed in a private window stood in every normal window's sidebar.
+    #[test]
+    fn a_private_window_s_task_is_drawn_in_private_windows_only() {
+        let lines = |task: &str| agents::lines("Claude", task, State::NeedsYou, Duration::ZERO);
+        let (line1, line2) = lines("My secret plan");
+        let row = |far| Row {
+            tab: 7,
+            window: WinId(2),
+            agent: Some(Agent::Claude),
+            letter: String::new(),
+            name: "Claude".into(),
+            task: "My secret plan".into(),
+            state: State::NeedsYou,
+            hooks: true,
+            line1: line1.clone(),
+            line2: line2.clone(),
+            far,
+        };
+        let list = AgentList {
+            rows: vec![row(Some(lines(""))), row(None)],
+            ..AgentList::default()
+        };
+        list.draw();
+        let first = |m: &slint::VecModel<AgentRow>, i| m.row_data(i).unwrap().line1;
+        assert_eq!(first(&list.model, 0), "Claude");
+        assert_eq!(
+            list.model.row_data(0).unwrap().line2,
+            "Needs you \u{b7} now"
+        );
+        assert_eq!(first(&list.private, 0), "My secret plan");
+        assert_eq!(first(&list.model, 1), "My secret plan");
+        let r = list.model.row_data(0).unwrap();
+        assert_eq!((r.window, r.needs), (2, true));
+    }
 }

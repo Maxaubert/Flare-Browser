@@ -12,7 +12,7 @@ use crate::{AppWindow, Motion, RoomItem, RoomList, TabRow};
 
 const SLACK: f32 = 1.5;
 
-fn set(app: &AppWindow, p: &Palette, names: &[&str], front: i32) {
+pub(crate) fn set(app: &AppWindow, p: &Palette, names: &[&str], front: i32) {
     let fills = colours(p);
     let g = app.global::<RoomList>();
     let rooms: Vec<RoomItem> = (names.iter().enumerate())

@@ -26,6 +26,8 @@ forgotten. The look is not approved by Max yet.
 - AI tools get nothing of it: while a private window is in front (or the tool runs in a private window's terminal), the
   helper answers only the terminal's own requests, and the prompt's note says that the page is private. An element of a
   private page cannot be picked for the quick message, and a local page's errors are not offered to it.
+- An AI tool in a private window's terminal is in every window's list. What you wrote to it and what it asks show in
+  private windows only: a normal one has its name, its state and the time.
 - An address from another program opens in a normal window. If none is open, one is made, with the tabs of the last one
   that was closed. A quit then keeps those tabs too.
 

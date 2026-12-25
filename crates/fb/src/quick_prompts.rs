@@ -18,6 +18,8 @@ const MENU: i32 = 3;
 
 /// The field of `quick_message` they are kept in.
 pub const FIELD: &str = "prompts";
+/// The field of the box's whole text, while a line of it is no prompt yet.
+const DRAFT: &str = "prompts_draft";
 /// The commands of the AI tools' own that a prompt whose name only begins so does not take Enter from.
 const COMMANDS: &[&str] = &[
     "agents",
@@ -56,6 +58,8 @@ const COMMANDS: &[&str] = &[
 pub const MAX: usize = 50;
 pub const NAME_MAX: usize = 40;
 pub const TEXT_MAX: usize = 2000;
+/// The most of the box's text kept while a line of it is no prompt (characters).
+const DRAFT_MAX: usize = 2 * MAX * (NAME_MAX + TEXT_MAX);
 
 /// One saved prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +136,16 @@ pub fn to_json(prompts: &[Prompt]) -> Value {
         .collect()
 }
 
+/// The box's text kept in `quick` while a line of it was no prompt, and what is wrong with it.
+fn draft_of(quick: &Value) -> (Option<String>, String) {
+    let text = quick[DRAFT].as_str().unwrap_or_default();
+    let text: String = text.chars().take(DRAFT_MAX).collect();
+    match from_box(&text).1 {
+        note if note.is_empty() => (None, note),
+        note => (Some(text), note),
+    }
+}
+
 /// The settings page's box for `prompts`.
 pub fn to_box(prompts: &[Prompt]) -> String {
     prompts
@@ -167,7 +181,7 @@ pub fn from_box(text: &str) -> (Vec<Prompt>, String) {
         match check(&name, &text, &out) {
             Ok(p) => out.push(p),
             Err(why) if note.is_empty() => {
-                note = format!("Line {line} is not saved: {}", say(why));
+                note = format!("Line {line} is not in use yet: {}", say(why));
             }
             Err(_) => {}
         }
@@ -239,6 +253,8 @@ fn is_tool_command(prompts: &[Prompt], typed: &str) -> bool {
 pub struct Prompts {
     file: PathBuf,
     pub list: Vec<Prompt>,
+    /// The box as it was typed, while a line of it is no prompt: kept, so that line is not lost.
+    draft: Option<String>,
     /// What is wrong with a line of the settings page's box, and with the last save.
     note: String,
     save_note: String,
@@ -249,11 +265,13 @@ pub struct Prompts {
 impl Prompts {
     pub fn new(profile: &Path) -> Self {
         let file = profile.join(fb_win::names::SETTINGS_FILE);
-        let list = from_json(&crate::settings_file::read(&file).get(quick_prefs::SETTINGS_KEY));
+        let quick = crate::settings_file::read(&file).get(quick_prefs::SETTINGS_KEY);
+        let (draft, note) = draft_of(&quick);
         Self {
             file,
-            list,
-            note: String::new(),
+            list: from_json(&quick),
+            draft,
+            note,
             save_note: String::new(),
             save: slint::Timer::default(),
             unsaved: false,
@@ -262,7 +280,20 @@ impl Prompts {
 
     /// The settings page's box.
     pub fn shown(&self) -> String {
-        to_box(&self.list)
+        self.draft.clone().unwrap_or_else(|| to_box(&self.list))
+    }
+
+    /// The box now holds `text`: its good lines are the prompts.
+    fn typed(&mut self, text: &str) {
+        (self.list, self.note) = from_box(text);
+        self.draft = (!self.note.is_empty()).then(|| text.chars().take(DRAFT_MAX).collect());
+        self.unsaved = true;
+    }
+
+    /// What is written: each field with its value.
+    fn to_save(&self) -> [(&'static str, Value); 2] {
+        // The whole text first: a write cut short loses nothing.
+        [(DRAFT, json!(self.draft)), (FIELD, to_json(&self.list))]
     }
 
     fn said(&self) -> &str {
@@ -284,8 +315,7 @@ impl Ctl {
     /// keystroke.
     pub(crate) fn prompts_edited(&mut self, text: &str) {
         let win = self.win_id;
-        (self.prompts.list, self.prompts.note) = from_box(text);
-        self.prompts.unsaved = true;
+        self.prompts.typed(text);
         self.prompts
             .save
             .start(slint::TimerMode::SingleShot, SAVE_WAIT, move || {
@@ -300,11 +330,15 @@ impl Ctl {
         if !std::mem::take(&mut self.prompts.unsaved) {
             return;
         }
-        let (file, list) = (self.prompts.file.clone(), to_json(&self.prompts.list));
+        let (file, fields) = (self.prompts.file.clone(), self.prompts.to_save());
         self.prompts.save_note.clear();
         crate::settings_writer::later(
             "the saved prompts",
-            move || quick_prefs::save_field(&file, FIELD, list),
+            move || {
+                fields
+                    .into_iter()
+                    .try_for_each(|(field, v)| quick_prefs::save_field(&file, field, v))
+            },
             |c, e| {
                 c.prompts.save_note = format!("Not saved: {e}");
                 c.sync_prompts_page(false);
@@ -433,7 +467,7 @@ mod tests {
         );
         assert_eq!(
             note,
-            "Line 3 is not saved: it needs a name and a colon first."
+            "Line 3 is not in use yet: it needs a name and a colon first."
         );
         assert!(from_box("ONE: 2\none: 1").1.contains("that name"));
         assert!(from_box("one:").1.contains("no text"));
@@ -455,6 +489,45 @@ mod tests {
         assert_eq!(from_json(&v).len(), 1);
         assert!(from_json(&json!({"prompts": "x"})).is_empty());
         assert!(from_json(&Value::Null).is_empty());
+    }
+
+    /// Audit 2026-12-25: a prompt that an edit made too long for a moment was gone from the file.
+    #[test]
+    fn a_line_that_is_no_prompt_is_kept_as_it_was_typed() {
+        let dir = std::env::temp_dir().join(format!("fb-prompts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Prompts::new(&dir);
+        let save = |p: &Prompts| {
+            for (field, v) in p.to_save() {
+                quick_prefs::save_field(&p.file, field, v).unwrap();
+            }
+            Prompts::new(&dir)
+        };
+        p.typed("one: 1\ntwo: 2");
+        let again = save(&p);
+        assert_eq!(again.shown(), "one: 1\ntwo: 2");
+        assert_eq!((again.list.len(), again.said()), (2, ""));
+        // The first grows too long: only the second is in use, and nothing typed is lost. (Another window's box and the
+        // next start show the same.)
+        let text = format!("one: {}\ntwo: 2", "x".repeat(TEXT_MAX + 1));
+        p.typed(&text);
+        assert_eq!(p.shown(), text);
+        let mut again = save(&p);
+        assert_eq!(again.shown(), text);
+        assert_eq!(
+            again.list,
+            [Prompt {
+                name: "two".into(),
+                text: "2".into()
+            }]
+        );
+        assert!(again.said().starts_with("Line 1 is not in use yet"));
+        // Right again: the kept text goes.
+        again.typed("one: 1\ntwo: 2");
+        let last = save(&again);
+        assert_eq!((last.list.len(), last.said()), (2, ""));
+        assert!(last.draft.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

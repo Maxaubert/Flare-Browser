@@ -640,7 +640,10 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
         .to_string();
     println!("{text}");
     for part in [
-        "/broken\" shows 3 errors. ",
+        "The page on 127.0.0.1:",
+        " shows 3 errors. ",
+        "\npage: \"http://127.0.0.1:",
+        "/broken\"\n",
         "console: \"a console error 7\"",
         "uncaught: \"Uncaught Error: the first error\"",
         "request failed: ",

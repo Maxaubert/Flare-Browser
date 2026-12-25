@@ -805,8 +805,9 @@ component SideRow inherits Rectangle {
 
 // An AI agent of a terminal tab, of any window (`agents_glue.rs`).
 export struct AgentRow {
-    // Its terminal tab.
+    // Its terminal tab, and that tab's window.
     id: string,
+    window: int,
     // 0 Claude, 1 Codex, 2 Antigravity, 3 the custom agent's letter.
     icon: int,
     letter: string,
@@ -818,10 +819,15 @@ export struct AgentRow {
 }
 
 // An agent's row: its icon and two lines, or the icon alone in the rail (both lines are its tooltip then). An accent
-// dot on the icon says it needs the person, beside the words.
+// dot on the icon says it needs the person, beside the words; in the rail, with no words, a line around the row too.
 component AgentLine inherits Rectangle {
     in property <AgentRow> agent;
     in property <bool> collapsed;
+    // Its terminal tab is the one in front in this window: the tab list's marker.
+    in property <bool> front;
+    // Its terminal tab is another window's.
+    in property <bool> elsewhere;
+    property <string> where: root.elsewhere ? "In another window" : "";
     callback open();
     callback tip(string, length, length, length, length);
     // It waits for the person since now; the pointer came or left.
@@ -842,10 +848,26 @@ component AgentLine inherits Rectangle {
         width: root.collapsed ? 32px : parent.width - 12px;
         height: parent.height - 2px;
         border-radius: Theme.radius-row;
-        background: ta.pressed ? Theme.wash-2e : ta.has-hover ? Theme.wash-12 : transparent;
+        background: root.front ? Theme.text.with-alpha(root.collapsed ? 0.14 : 0.09) : transparent;
+        border-width: root.collapsed && root.agent.needs ? 2px : 0px;
+        border-color: Theme.accent-line();
         accessible-role: button;
-        accessible-label: root.agent.line1 + ", " + root.agent.line2;
+        accessible-label: root.agent.line1 + ", " + root.agent.line2 + (root.elsewhere ? ", " + root.where : "");
+        accessible-item-selected: root.front;
         accessible-action-default => { root.open(); }
+        // The pointer's light, over the marker too.
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: ta.pressed ? Theme.wash-2e : ta.has-hover ? Theme.wash-12 : transparent;
+        }
+        if root.collapsed && root.front: Rectangle {
+            x: root.agent.needs ? 3px : 1px;
+            y: (parent.height - self.height) / 2;
+            width: 2px;
+            height: 14px;
+            border-radius: 1px;
+            background: Theme.accent;
+        }
         icon := Rectangle {
             x: root.collapsed ? (parent.width - self.width) / 2 : 7px;
             y: (parent.height - self.height) / 2;
@@ -890,7 +912,7 @@ component AgentLine inherits Rectangle {
         if !root.collapsed: Text {
             x: 32px;
             y: 5px;
-            width: max(0px, parent.width - 32px - 8px);
+            width: max(0px, parent.width - 32px - 8px - (root.elsewhere ? 20px : 0px));
             height: 17px;
             text: root.agent.line1;
             font-family: Theme.font-ui;
@@ -912,6 +934,19 @@ component AgentLine inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
+        // A small window: the click goes to another one.
+        if !root.collapsed && root.elsewhere: Path {
+            x: parent.width - 8px - 14px;
+            y: 6px;
+            width: 14px;
+            height: 14px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Glyphs.window;
+            fill: transparent;
+            stroke: Theme.icon;
+            stroke-width: 1.2px;
+        }
         ta := TouchArea {
             clicked => { root.open(); }
             pointer-event(e) => {
@@ -920,7 +955,7 @@ component AgentLine inherits Rectangle {
             changed has-hover => {
                 root.hovered(self.has-hover);
                 if (self.has-hover) {
-                    root.tip(root.agent.line1 + "\n" + root.agent.line2, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+                    root.tip(root.agent.line1 + "\n" + root.agent.line2 + (root.elsewhere ? "\n" + root.where : ""), card.absolute-position.x, card.absolute-position.y, card.width, card.height);
                 } else {
                     root.tip("", 0px, 0px, 0px, 0px);
                 }
@@ -1200,6 +1235,8 @@ export component Sidebar inherits Rectangle {
     // The AI agents, between the tab list and the foot: at most 4 rows and 40 % of the room there (one row at least);
     // the rest scrolls. No room at all with no agents.
     in property <[AgentRow]> agents;
+    in property <int> win-id;
+    in property <string> agent-front;
     callback agent-open(string);
     property <length> agent-slot: root.collapsed ? 36px : 46px;
     property <int> agents-shown: max(1, min(4, min(root.agents.length, floor((body.height - root.now-h) * 0.4 / root.agent-slot))));
@@ -1548,6 +1585,8 @@ export component Sidebar inherits Rectangle {
                         width: parent.width;
                         height: root.agent-slot;
                         agent: a;
+                        front: a.id == root.agent-front;
+                        elsewhere: a.window != root.win-id;
                         room: agent-list.height;
                         collapsed: root.collapsed;
                         open => { root.agent-open(a.id); }

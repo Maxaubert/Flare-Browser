@@ -11,6 +11,8 @@
 //! - `quick-attach-ends`: the page scrolls while an element is picked, the arrow keys and Enter pick one, a pick left
 //!   for the address field ends with the bar closed, one whose page changes says so, and the pictures go with "Clear
 //!   browsing data" and the quit.
+//! - `quick-attach-scroll-click`: a click right after the wheel, while the page is live for the scroll, takes the element
+//!   there and never reaches the page.
 //! - `quick-attach-focus` (hidden desktop only): the keys leave the bar for the window while an element is picked, so
 //!   Escape works, and are the field's again after it.
 //! - `quick-prompts`: saved prompts by `/name` in the bar, kept in `settings.json`.
@@ -834,14 +836,60 @@ pub fn prompts(ctx: &Ctx) -> Result<(), String> {
         s["quick"]["text"] == "Text 3. and more"
     })?;
     send(&mut run, "", 2)?;
-    // A command of the AI tool's is sent, whatever longer name begins so.
+    // The send button does what Enter does, also after the agent menu was opened and shut over the list.
     chord(&mut run, "ctrl+space")?;
     run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    run.cmd(json!({"do": "type-here", "text": "/p3"}))?;
+    run.wait_for("the menu for /p3", WAIT, |s| menu(s) == 3)?;
+    chord(&mut run, "alt+a")?;
+    run.wait_for("the agent menu", WAIT, |s| menu(s) == 1)?;
+    press(&mut run, "escape")?;
+    run.wait_for("the prompts' menu is back", WAIT, |s| menu(s) == 3)?;
+    run.cmd(json!({"do": "quick-click", "what": "send"}))?;
+    let s = run.wait_for("the prompt in the field by the button", WAIT, |s| {
+        s["quick"]["text"] == "Text 3."
+    })?;
+    check(sent(&s).len() == 2, "it is not sent yet", &s)?;
+    for _ in 0.."Text 3.".len() {
+        press(&mut run, "backspace")?;
+    }
+    // A command of the AI tool's is sent, whatever longer name begins so.
     let said = send(&mut run, "/clear", 3)?;
     check(
         said == "/clear",
         &format!("the command goes as typed ({said:?})"),
         &fresh_state(&mut run)?,
     )?;
+    run.quit()
+}
+
+/// `quick-attach-scroll-click`.
+pub fn scroll_click(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    // A click while the page scrolls takes the element there, and the page (live for the scroll) never gets it.
+    let mid = run.script(
+        false,
+        "(() => { document.getElementById('buy').style.cssText += 'position:fixed;margin:0;left:calc(50% - 150px);top:calc(50% + 10px)'; window.hits = 0; for (const n of ['pointerdown', 'mousedown', 'click']) addEventListener(n, () => hits++, true); \
+         const r = document.getElementById('buy').getBoundingClientRect(); \
+         return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight]; })()",
+    )?;
+    let share = |i: usize| (mid[i].as_f64().unwrap_or(0.0) * 1000.0) as u32;
+    open_bar(ctx, &mut run, "scroll-click-bar")?;
+    chord(&mut run, "alt+p")?;
+    run.wait_for("the page stands still", WAIT, |s| {
+        attach(s)["ready"] == true
+    })?;
+    run.cmd(json!({"do": "pick-at", "x": 500, "y": 200, "wheel": -240}))?;
+    let s = run.wait_for("the guard over the live page", WAIT, |s| {
+        s["overlay"]["click_guard"]["hit"] == true && s["overlay"]["phase"] == "live"
+    })?;
+    check(attach(&s)["picking"] == true, "the pick goes on", &s)?;
+    run.cmd(json!({"do": "guard-click", "x": share(0), "y": share(1)}))?;
+    let s = run.wait_for("the clicked button on the chip", WAIT, |s| {
+        s["quick"]["state"] == "open" && chip(s) == "button \"Buy now\""
+    })?;
+    check(s["overlay"]["click_guard"].is_null(), "no guard stays", &s)?;
+    let hits = run.script(false, "hits")?;
+    check(hits == 0, &format!("the page got no click ({hits})"), &s)?;
     run.quit()
 }

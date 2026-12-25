@@ -10,6 +10,9 @@
 //!   and the person stays in the tab they went to; a send there meanwhile gives the restart up.
 //! - `agents-windows`: an agent of the second window is in the first one's list, the first window says it when it asks,
 //!   and the click goes there; when it ends unseen its row says so.
+//! - `agents-private`: an agent of a private window is in a normal window's list and card without its words.
+//! - `agents-full`: a card's button and a row's click bring the docked terminal, with the keys, out of a page's full
+//!   screen.
 
 use std::time::Duration;
 
@@ -214,6 +217,20 @@ pub fn list(ctx: &Ctx) -> Result<(), String> {
             &s,
         )?;
     }
+    // The list marks the tab in front and the open bar names its agent, also when another one comes to the front.
+    let marked = |s: &Value, id: u64| s["agent_front"].as_str() == Some(id.to_string().as_str());
+    let to = |s: &Value, name: &str| s["quick"]["picker"]["to_name"] == name;
+    run.key("ctrl+space")?;
+    run.wait_for("the bar writes to Claude", WAIT, |s| {
+        marked(s, a) && to(s, "Claude")
+    })?;
+    run.cmd(json!({"do": "agent-click", "term": b}))?;
+    run.wait_for("the bar writes to Claude 2", WAIT, |s| {
+        marked(s, b) && to(s, "Claude 2")
+    })?;
+    run.key("ctrl+space")?;
+    run.wait_for("the bar closed", WAIT, quick_closed)?;
+    run.cmd(json!({"do": "agent-click", "term": a}))?;
     // It ends while the other tab is in front: Gone, with its name and task, until its tab is looked at.
     run.cmd(json!({"do": "type-here", "text": "quit"}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
@@ -671,5 +688,71 @@ pub fn windows(ctx: &Ctx) -> Result<(), String> {
         "no room taken",
         &s,
     )?;
+    run.quit()
+}
+
+/// `agents-private`.
+pub fn private(ctx: &Ctx) -> Result<(), String> {
+    const TASK: &str = "fb-agents private words";
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    std::thread::sleep(Duration::from_secs(2));
+    crate::private::open_private(&mut run, 2)?;
+    let id = add_window_agent(ctx, &mut run)?;
+    let s = helper(
+        &mut run,
+        "page",
+        json!({"turn": "start", "term": id, "prompt": "x", "task": TASK}),
+    )?;
+    check(
+        row(&s, id)["shown"][0] == TASK,
+        &format!("its own window has the task ({})", s["agents"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    let s = question(&mut run, id, TASK)?;
+    let shown = &row(&s, id)["shown"];
+    check(
+        shown[0] == "Claude"
+            && shown[1]
+                .as_str()
+                .is_some_and(|l| l.starts_with("Needs you")),
+        &format!("the normal window has its name and state only ({shown})"),
+        &s,
+    )?;
+    let card = &s["quick"]["card"];
+    check(
+        card_title(&s) == "Claude needs you"
+            && card["from"] == id
+            && !card.to_string().contains(TASK),
+        &format!("and the card not its words ({card})"),
+        &s,
+    )?;
+    shot(ctx, &mut run, "agents-private")?;
+    run.quit()
+}
+
+/// `agents-full`.
+pub fn full(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/full", crate::page_full::TITLE)?;
+    let id = add_window_agent(ctx, &mut run)?;
+    let back = |s: &Value| {
+        s["full"]["on"] == false && s["term"]["open"] == true && s["ui"]["page_rect"][1] != 0
+    };
+    // The panel is open under the page.
+    crate::page_full::enter(&mut run)?;
+    question(&mut run, id, "Blue or green?")?;
+    run.cmd(json!({"do": "card-press", "what": "act"}))?;
+    run.wait_for("the terminal by the card's button", WAIT, back)?;
+    // The panel is closed.
+    run.cmd(json!({"do": "term-hide"}))?;
+    crate::page_full::enter(&mut run)?;
+    run.cmd(json!({"do": "agent-click", "term": id}))?;
+    run.wait_for("the terminal by the row", WAIT, back)?;
+    // It has the keys: the stand-in ends on this.
+    run.cmd(json!({"do": "type-here", "text": "quit"}))?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    run.wait_for("the typed line reached the agent", WAIT, |s| {
+        agents(s).is_empty() || is(s, id, "Gone")
+    })?;
     run.quit()
 }

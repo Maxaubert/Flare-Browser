@@ -12,7 +12,7 @@ use crate::debounce::Debounced;
 use serde_json::Value;
 
 /// The smallest the window may be, and the floor a remembered size is held to.
-pub const MIN_WINDOW: (i32, i32) = (560, 400);
+pub const MIN_WINDOW: (i32, i32) = (560, 416);
 /// The size of a window with no usable state.
 pub const DEFAULT_WINDOW: (i32, i32) = (1180, 780);
 
@@ -48,7 +48,7 @@ fn fallback() -> WindowState {
 }
 
 /// Safe to open a window with. Width and height (logical) must be finite numbers, rounded and at least
-/// 560 x 400. A broken or foreign file gives 1180 x 780 with no position. x and y (device pixels) are
+/// 560 x 416. A broken or foreign file gives 1180 x 780 with no position. x and y (device pixels) are
 /// kept only when both are numbers AND enough of the window's top row (logical size times scale, in device
 /// pixels) is on some work area to grab it ([`title_row_reachable`]). `scale` is a number above 0, clamped to 0.5..=4.0, else 1.0.
 pub fn parse_window_state(raw: &str, areas: &[Area]) -> WindowState {
@@ -371,9 +371,9 @@ mod tests {
     }
 
     #[test]
-    fn window_state_never_opens_below_560_by_400() {
+    fn window_state_never_opens_below_560_by_416() {
         let s = parse_window_state(r#"{"width":10,"height":10}"#, &ONE);
-        assert_eq!((s.width, s.height), (560, 400));
+        assert_eq!((s.width, s.height), MIN_WINDOW);
     }
 
     #[test]

@@ -38,7 +38,7 @@ fn focus(run: &mut Run, index: usize) -> Result<(), String> {
 }
 
 /// Ctrl+Shift+N: the new window, which the state then describes (the last of `n`), with its blank tab ready.
-fn open_private(run: &mut Run, n: usize) -> Result<Value, String> {
+pub(crate) fn open_private(run: &mut Run, n: usize) -> Result<Value, String> {
     run.key("ctrl+shift+n")?;
     run.wait_for("a private window", BOOT, |s| {
         windows(s).len() == n && windows(s)[n - 1]["private"] == true

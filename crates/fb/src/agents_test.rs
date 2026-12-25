@@ -12,6 +12,7 @@ const SLACK: f32 = 1.5;
 fn agent(id: u64, icon: i32, line1: &str, line2: &str, needs: bool) -> AgentRow {
     AgentRow {
         id: id.to_string().into(),
+        window: i32::from(id == 2_000_001),
         icon,
         letter: "E".into(),
         line1: line1.into(),
@@ -196,9 +197,22 @@ fn the_agents_draw() {
             let app = window(1, w, h, collapsed, 0, false);
             app.global::<Motion>().set_reduce(true);
             crate::look::join(&app, &app);
+            // As `split_glue.rs` sets it.
+            app.global::<crate::Theme>().set_light(!dark);
             set(&app, some(6));
+            app.set_agent_front("1".into());
             save(&format!("agents-{size}-{tone}"), app.window());
+            app.set_agent_front("1000001".into());
+            save(&format!("agents-{size}-asks-{tone}"), app.window());
         }
+        // The line around a row that waits, in the rail, is seen on the sidebar.
+        let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
+        let app = window(1, 560, 400, true, 0, false);
+        crate::look::join(&app, &app);
+        let t = app.global::<crate::Theme>();
+        t.set_light(!dark);
+        let k = crate::foot_dock::contrast(rgb(t.invoke_accent_line()), rgb(t.get_side()));
+        assert!(k >= 3.0, "{tone}: {k}");
         // The card's foot line, under a short notice.
         let app = AppWindow::new().expect("the window");
         let card = crate::CardWindow::new().expect("the card");
@@ -212,7 +226,7 @@ fn the_agents_draw() {
         card.set_action("Open terminal".into());
         let bare = card.get_want_h();
         card.set_foot_note("Claude 2 \u{b7} 1 more waiting".into());
-        assert!((card.get_want_h() - bare - 24.0).abs() < 0.1);
+        assert!((card.get_want_h() - bare - 32.0).abs() < 0.1);
         // Its width first (the words wrap to it), then the height it wants.
         card.window()
             .set_size(slint::LogicalSize::new(340.0, 200.0));
@@ -221,6 +235,13 @@ fn the_agents_draw() {
         assert!((80.0..200.0).contains(&h), "a short card: {h}");
         card.window().set_size(slint::LogicalSize::new(340.0, h));
         save(&format!("agents-card-{tone}"), card.window());
+        // Under a question the line starts where the question does.
+        card.set_mode(2);
+        card.set_heading("Which one do you want?".into());
+        card.set_question_header("Cable".into());
+        card.window()
+            .set_size(slint::LogicalSize::new(340.0, card.get_want_h()));
+        save(&format!("agents-card-asks-{tone}"), card.window());
         // The full reply says whose it is, at its head and in its field.
         card.set_foot_note("Claude 2".into());
         card.set_agent_name("Claude 2".into());

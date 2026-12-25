@@ -336,6 +336,18 @@ impl Ctl {
         self.sync_picker();
     }
 
+    /// Who the bar's field says it writes to: the agent in the terminal tab in front by its number ("Claude 2") when it
+    /// is the pick, else the pick.
+    pub(crate) fn quick_to_name(&self) -> String {
+        let pick = &self.win.picker.pick;
+        let title = (self.quick_running().filter(|r| r.agent == pick.agent))
+            .and_then(|_| self.win.term.panel.as_ref()?.active_tab())
+            .and_then(|t| self.win.quick.sessions.get(&t.id))
+            .map(crate::agents::Session::title)
+            .filter(|t| !t.is_empty());
+        title.unwrap_or_else(|| pick.agent.name(&self.win.picker.prefs.custom))
+    }
+
     /// The bar's window shows the pick: the icon, the names, the chip, the restart line and the menus' rows.
     pub(crate) fn sync_picker(&mut self) {
         let running = self.quick_running();
@@ -390,6 +402,7 @@ impl Ctl {
         w.set_agent_icon(pick.agent.index());
         w.set_agent_letter(custom.shown_letter().into());
         w.set_agent_name(pick.agent.name(custom).into());
+        w.set_to_name(self.quick_to_name().into());
         w.set_model_name(p.model_name(pick.agent, &pick.model).into());
         w.set_has_models(!models.is_empty());
         w.set_model_changed(quick_agent::model_changes(pick, running.as_ref()));
@@ -460,6 +473,14 @@ impl Ctl {
     pub(crate) fn picker_menu(&mut self, m: i32) {
         self.win.picker.menu = m;
         self.quick_window_reshape();
+        // The agent menu shut over a prompt's name: its list comes back, so Enter takes the prompt again.
+        if m == 0
+            && self.shell.quick() == crate::shell::Omni::Open
+            && !self.win.quick.slash_shut
+            && (self.win.qwin.component()).is_some_and(|w| w.get_text().starts_with('/'))
+        {
+            self.quick_typed();
+        }
         self.write_state();
     }
 
@@ -647,6 +668,7 @@ impl Ctl {
             "chip" => (w.get_chip_cx(), w.get_chip_cy()),
             "row" => (w.get_row0_cx(), w.get_row0_cy() + row_h * n as f32),
             "pick" | "hover-pick" => (w.get_pick_cx(), w.get_pick_cy()),
+            "send" => (w.get_send_cx(), w.get_send_cy()),
             "attach-x" => (w.get_att_x_cx(), w.get_att_y() + w.get_att_h() / 2.0),
             _ => (w.get_undo_cx(), w.get_undo_cy()),
         };
@@ -684,6 +706,7 @@ impl Ctl {
             "hi": w.map(crate::QuickWindow::get_hi),
             "kb": w.map(crate::QuickWindow::get_kb),
             "shown_name": w.map(|w| w.get_agent_name().to_string()),
+            "to_name": w.map(|w| w.get_to_name().to_string()),
             "shown_model": w.map(|w| w.get_model_name().to_string()),
             "shown_pending": w.map(crate::QuickWindow::get_pending),
             "has_models": w.map(crate::QuickWindow::get_has_models),
