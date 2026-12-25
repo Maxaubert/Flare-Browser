@@ -77,6 +77,7 @@ global MenuGlyph {
             : name == "reload" ? Glyphs.reload
             : name == "close" ? Glyphs.menu-close
             : name == "trash" || name == "danger" ? Glyphs.trash
+            : name == "warn" ? Glyphs.alert
             : "";
     }
 }
@@ -264,9 +265,11 @@ export component PopupMenu inherits Window {
             height: parent.height - 8px;
             content-height: root.items.length * 28px;
             for item[i] in root.items: Rectangle {
-                // A head or a note (a permission icon's menu) says something: it is not picked.
+                // A head, a note (a permission icon's menu) or a warning (the site card) says something: it is not picked.
                 property <string> mark: i < root.glyphs.length ? root.glyphs[i] : "";
-                property <bool> words: self.mark == "head" || self.mark == "note";
+                property <bool> words: self.mark == "head" || self.mark == "note" || self.mark == "warn";
+                // What the site card can do stands out from what it says.
+                property <bool> act: root.wide && !self.words;
                 property <bool> front: self.mark == "room-front";
                 property <bool> room: self.mark == "room" || self.front;
                 x: 4px;
@@ -281,8 +284,8 @@ export component PopupMenu inherits Window {
                 accessible-action-default => { if (!self.words) { root.picked(i); } }
                 MenuIcon {
                     icon: MenuGlyph.of(parent.mark);
-                    lit: ita.has-hover;
-                    danger: parent.mark == "danger";
+                    lit: ita.has-hover || parent.act;
+                    danger: parent.mark == "danger" || parent.mark == "warn";
                 }
                 if self.room: Rectangle {
                     x: 11px;
@@ -298,16 +301,25 @@ export component PopupMenu inherits Window {
                     lit: true;
                 }
                 Text {
-                    x: parent.words ? 10px : 32px;
+                    x: parent.words && parent.mark != "warn" ? 10px : 32px;
                     width: parent.width - self.x - (parent.front ? 30px : 8px);
                     height: parent.height;
                     text: item;
                     font-family: Theme.font-ui;
                     font-size: root.wide ? 13px : 12px;
-                    font-weight: parent.mark == "head" || parent.front ? 600 : 400;
-                    color: parent.mark == "danger" ? Theme.danger : parent.mark == "note" ? (root.wide ? Theme.text-soft : Theme.dim) : parent.mark == "head" || ita.has-hover ? Theme.text : Theme.text-soft;
+                    font-weight: parent.mark == "head" || parent.mark == "warn" || parent.front ? 600 : 400;
+                    color: parent.mark == "danger" || parent.mark == "warn" ? Theme.danger : parent.mark == "note" ? (root.wide ? Theme.text-soft : Theme.dim) : parent.mark == "head" || parent.act || ita.has-hover ? Theme.text : Theme.text-soft;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+                // The site card's facts end here, and what it can do begins.
+                Rectangle {
+                    visible: root.wide && parent.mark == "reload";
+                    x: 6px;
+                    y: 0px;
+                    width: parent.width - 12px;
+                    height: Px.hair();
+                    background: Theme.divider;
                 }
                 ita := TouchArea {
                     enabled: !parent.words;

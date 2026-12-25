@@ -13,7 +13,8 @@ as it always did. The look is not approved by Max yet.
   removed room that leaves one room ends the rooms, and the question says that the other name goes too. An empty room
   goes at once when two or more are left after it.
 - A row above the tab list names the room in front. A click opens the list of rooms, each with its colour, and "Room
-  settings". In the narrow sidebar the row is the room's dot, with its name in the tooltip.
+  settings". In the narrow sidebar the row is a box with an edge in the room's colour and a mark in it: the
+  number its name ends in ("Room 7"), else its first letter. The name is in the tooltip.
 - Ctrl+Shift+Page Down and Page Up go to the next and the previous room, from a page and from the terminal too, docked or
   in its own window (the room's page then has the keys). In a browser with no rooms the page and the terminal get these keys. A key the person set for the terminal or the quick
   message bar goes first.

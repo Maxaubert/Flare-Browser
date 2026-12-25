@@ -19,6 +19,7 @@ pub(crate) fn set(app: &AppWindow, p: &Palette, names: &[&str], front: i32) {
         .map(|(i, n)| RoomItem {
             id: i as i32 + 1,
             name: (*n).into(),
+            mark: crate::rooms_glue::mark(n).into(),
             fill: fills[i % 6],
             colour: (i % 6) as i32,
             line: "3 tabs".into(),
@@ -73,6 +74,36 @@ fn the_room_row_sits_between_the_top_and_the_tabs() {
                 }
             }
         }
+    }
+}
+
+/// Room 1 and Room 7 have one colour: the rail tells them apart by the mark.
+#[test]
+fn the_rail_tells_rooms_of_one_colour_apart() {
+    let names = [
+        "Room 1", "Room 2", "Room 3", "Room 4", "Room 5", "Room 6", "Room 7",
+    ];
+    for (name, dark) in TONES {
+        let p = tone(dark);
+        let shot = |front: i32| {
+            let app = window(1, 560, 400, true, 0, false);
+            crate::look::join(&app, &app);
+            app.global::<Motion>().set_reduce(true);
+            set(&app, &p, &names, front);
+            save(&format!("rooms-rail-{name}-{front}"), app.window());
+            app.window().take_snapshot().expect("a picture")
+        };
+        assert_ne!(shot(0).as_bytes(), shot(6).as_bytes(), "{name}");
+    }
+    let mark = crate::rooms_glue::mark;
+    for (name, says) in [
+        ("Room 12", "12"),
+        ("work", "W"),
+        ("\u{e5}rsoppgj\u{f8}r 2027", "\u{c5}"),
+        ("7", "7"),
+        ("", ""),
+    ] {
+        assert_eq!(mark(name), says);
     }
 }
 

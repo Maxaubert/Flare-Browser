@@ -22,6 +22,24 @@ pub(crate) const DB: &str = "browser.db";
 pub(crate) const SESSION: &str = "session.json";
 pub(crate) const SETTINGS: &str = "settings.json";
 pub(crate) const TMP: &str = "tmp";
+/// How a copy is put back, in the folder itself: the first step closes the browser, and its settings page with it.
+pub const HELP: &str = "How to restore.txt";
+const HELP_TEXT: &str = "How to put a backup back\r\n\
+\r\n\
+1. Close every window of the browser.\r\n\
+2. In this folder, open the folder of the day you want. Its name is the date.\r\n\
+3. Copy its files.\r\n\
+4. Go up one folder from this one: that is the profile folder.\r\n\
+5. Delete browser.db-wal and browser.db-shm there, if you see them.\r\n\
+6. Paste the copied files there, and let Windows replace the old ones.\r\n\
+7. Start the browser.\r\n\
+\r\n\
+What the files hold:\r\n\
+browser.db: history, bookmarks and the downloads list\r\n\
+session.json: the open tabs\r\n\
+settings.json: the settings\r\n\
+\r\n\
+To put back only one of them, copy only that file. Step 5 is for browser.db.\r\n";
 
 /// The UTC day of `now_ms` (ms since the Unix epoch) as `YYYY-MM-DD`.
 pub fn day_name(now_ms: i64) -> String {
@@ -133,6 +151,17 @@ fn make_room(
     }
 }
 
+/// Puts [`HELP`] beside the copies, when it is not there as it should be.
+fn write_help(root: &Path) {
+    let file = root.join(HELP);
+    if fs::read(&file).is_ok_and(|b| b == HELP_TEXT.as_bytes()) {
+        return;
+    }
+    if let Err(e) = fs::write(&file, HELP_TEXT) {
+        log::warn!("the steps to put a backup back could not be written: {e}");
+    }
+}
+
 fn remove_copy(root: &Path, name: &str) {
     if let Err(e) = fs::remove_dir_all(root.join(name)) {
         log::warn!("the old backup {name} could not be removed: {e}");
@@ -179,11 +208,13 @@ pub(crate) fn daily(
         return Err(format!("not a day: {day}"));
     }
     if root.join(day).exists() {
+        write_help(root);
         return Ok(false);
     }
     make_room(conn, root, files, free)?;
     // The old ones go after it: a copy that fails never costs a good one.
     copy(conn, root, day, files)?;
+    write_help(root);
     prune(root);
     Ok(true)
 }
@@ -202,6 +233,7 @@ pub(crate) fn before_migration(
     }
     make_room(conn, root, &[], free)?;
     copy(conn, root, &name, &[])?;
+    write_help(root);
     prune(root);
     Ok(())
 }

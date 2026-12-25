@@ -378,7 +378,12 @@ fn the_last_private_window_asks_before_it_ends_a_download() {
     assert!(!s.ask_private_close());
     assert!(s.select(private));
     assert!(s.ask_private_close());
-    assert_eq!(s.view().ext_dialog, Some(DialogView::EndDownloads(1)));
+    let Some(DialogView::EndDownloads(files)) = s.view().ext_dialog else {
+        panic!("no question");
+    };
+    assert_eq!(files, s.downloads().private_files());
+    assert_eq!(files.len(), 1);
+    assert!(crate::extensions::end_downloads_text(&files).contains(&files[0]));
     assert!(s.overlay_open());
     // Keep open.
     assert!(!s.ext_dialog(false).contains(&UiAct::CloseWindow));
@@ -395,6 +400,53 @@ fn the_last_private_window_asks_before_it_ends_a_download() {
     assert!(s.select(private));
     assert!(!s.close_asked() && !s.overlay_open());
     assert!(!s.ask_private_close());
+}
+
+#[test]
+fn the_close_question_names_one_file_and_counts_more() {
+    use crate::extensions::end_downloads_text;
+    let names = |v: &[&str]| v.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(end_downloads_text(&names(&["report.pdf"])).starts_with("\"report.pdf\" is still"));
+    assert!(end_downloads_text(&names(&["a", "b"])).starts_with("2 files are still"));
+    // A long name keeps its beginning and its kind.
+    let long = format!("holiday{}.zip", "x".repeat(200));
+    let text = end_downloads_text(&[long]);
+    let name = text.split('"').nth(1).unwrap();
+    assert_eq!(name.chars().count(), 40);
+    assert!(name.starts_with("holiday") && name.ends_with(".zip"));
+}
+
+/// What "Clear browsing data" clears is the normal windows', so a private window's page clears nothing and changes
+/// nothing there.
+#[test]
+fn a_private_window_clears_no_normal_data() {
+    let (mut s, fake, seen, private) = with_private(None);
+    s.open_clear();
+    let form = s.view().clear;
+    for (op, i) in [("pick", 1), ("range", 3), ("ask", 0), ("yes", 0)] {
+        assert!(!s.clear_act(op, i), "{op}");
+        assert_eq!(s.view().clear, form, "{op}");
+    }
+    drain(&mut s, &seen);
+    assert!(s.take_store_ops().is_empty());
+    let clears = |f: &FakeWeb| {
+        (f.calls().iter())
+            .filter(|c| matches!(c, Call::ClearData(..)))
+            .count()
+    };
+    assert_eq!(clears(&fake), 0);
+    // A question in the normal window stays as it is while the private one opens its page.
+    assert!(s.select(MAIN_WINDOW));
+    s.open_clear();
+    s.clear_act("ask", 0);
+    assert!(s.select(private));
+    s.open_clear();
+    s.clear_act("cancel", 0);
+    assert!(s.select(MAIN_WINDOW));
+    assert!(s.view().clear.confirm);
+    s.clear_act("yes", 0);
+    drain(&mut s, &seen);
+    assert_eq!(clears(&fake), 1);
 }
 
 #[test]

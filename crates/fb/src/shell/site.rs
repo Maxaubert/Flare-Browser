@@ -24,6 +24,7 @@ const NAME_ROW: usize = 28;
 const NAME_ROWS: usize = 3;
 /// The ranges of "Clear browsing data" in minutes (0: all time), in the order of the page's control.
 const RANGES: [i64; 4] = [60, 24 * 60, 7 * 24 * 60, 0];
+const RANGE_WORDS: [&str; 4] = ["the last hour", "the last day", "the last week", "all time"];
 
 /// The menu open under the address field: whose, which, and what the card knows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,16 +189,31 @@ impl ClearForm {
         self.picks.contains(&true)
     }
 
-    /// The line beside the button.
-    pub fn note(&self) -> &'static str {
+    /// The line beside the button. The question names what goes and from when: in a small window neither is in sight.
+    pub fn note(&self) -> String {
         match self.state {
-            _ if self.confirm => "This cannot be undone.",
+            _ if self.confirm => return self.question(),
             ClearState::Busy => "Clearing...",
             _ if !self.any() => "Nothing is picked.",
             ClearState::Done => "Cleared.",
             ClearState::Failed => "Some data could not be cleared.",
             ClearState::Idle => "Ctrl+Shift+Delete opens this.",
         }
+        .into()
+    }
+
+    fn question(&self) -> String {
+        let names = ["history", "cookies", "cached files", "the downloads list"];
+        let picked: Vec<&str> = (names.iter().zip(self.picks))
+            .filter_map(|(n, on)| on.then_some(*n))
+            .collect();
+        let what = match picked.as_slice() {
+            [] => return String::new(),
+            [one] => (*one).to_string(),
+            [most @ .., last] => format!("{} and {last}", most.join(", ")),
+        };
+        let when = RANGE_WORDS[self.range.min(RANGES.len() - 1)];
+        format!("Delete {what} from {when}? This cannot be undone.")
     }
 }
 
@@ -331,6 +347,7 @@ impl Shell {
             .map(|t| (t, "head", None))
             .collect();
         let note = |t: &str| (t.to_string(), "note", None);
+        let warn = |t: &str| (t.to_string(), "warn", None);
         match panel.step {
             SiteStep::Permission(_) => Vec::new(),
             SiteStep::AskClear | SiteStep::AskForget => {
@@ -389,13 +406,11 @@ impl Shell {
                     (self.shown_tab().and_then(|t| self.pages.get(t))).map_or(0, |p| p.blocked);
                 let shield = self.shield.view(&panel.origin, blocked);
                 let mut rows = names;
-                rows.push(note(
-                    match Security::of_page(&panel.origin, self.bad_certs()) {
-                        Security::Secure => "Connection is secure",
-                        Security::Broken => "Not secure: bad certificate",
-                        _ => "Not secure: not encrypted",
-                    },
-                ));
+                rows.push(match Security::of_page(&panel.origin, self.bad_certs()) {
+                    Security::Secure => note("Connection is secure"),
+                    Security::Broken => warn("Not secure: bad certificate"),
+                    _ => warn("Not secure: not encrypted"),
+                });
                 rows.push(note(&facts));
                 if panel.failed && !busy {
                     rows.push(note("Some data could not be cleared"));
@@ -661,7 +676,9 @@ impl Shell {
 
     /// Ctrl+Shift+Delete: the settings tab at "Clear browsing data".
     pub fn open_clear(&mut self) -> Vec<UiAct> {
-        self.clear.confirm = false;
+        if !self.win.private {
+            self.clear.confirm = false;
+        }
         let mut acts = self.open_page(InternalPage::Shield);
         acts.push(UiAct::ShowClear);
         acts
@@ -675,9 +692,9 @@ impl Shell {
         }
     }
 
-    /// A settings tab is open in some window.
+    /// A settings tab is open in some normal window (a private one says nothing of a clear).
     pub(super) fn settings_tab_open(&self) -> bool {
-        let has = |w: &WinState| w.app_tabs.id_of(AppPage::Settings).is_some();
+        let has = |w: &WinState| !w.private && w.app_tabs.id_of(AppPage::Settings).is_some();
         has(&self.win) || self.parked.values().any(has)
     }
 
@@ -703,9 +720,10 @@ impl Shell {
 
     /// The page's controls: "range" and "pick" (with a place), "ask", "yes" and "cancel".
     ///
-    /// True when what pages left behind is cleared now (more than the downloads list).
+    /// True when what pages left behind is cleared now (more than the downloads list). A private window's page has none
+    /// of them: what they clear is the normal windows'.
     pub fn clear_act(&mut self, op: &str, index: usize) -> bool {
-        if self.clear.state == ClearState::Busy {
+        if self.win.private || self.clear.state == ClearState::Busy {
             return false;
         }
         let asked = std::mem::take(&mut self.clear.confirm);
@@ -770,7 +788,7 @@ impl Shell {
     }
 
     fn run_clear(&mut self, what: ClearWhat, range_s: Option<(f64, f64)>) {
-        // The person's own profile, from a private window too.
+        // The person's own profile, also when only a private window is left to go on in.
         let view = self.ids.next_id();
         self.clear_job = Some(ClearJob {
             view: view.clone(),

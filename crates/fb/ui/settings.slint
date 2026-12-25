@@ -1705,11 +1705,22 @@ export component SettingsPage inherits Rectangle {
                     padding-bottom: 10px;
                     Card {
                         tinted: root.query != "";
-                        Row {
-                            title: "Default browser";
-                            line: DefaultBrowser.line;
-                            line-error: DefaultBrowser.failed;
+                        // Placed by hand: on a narrow page the button goes under the text, and it is one button.
+                        Rectangle {
+                            property <bool> under: root.narrow && DefaultBrowser.can-open;
+                            height: 32px + (self.under ? default-head.height + 12px + 28px : max(28px, default-head.height));
+                            default-head := RowHead {
+                                x: 18px;
+                                y: parent.under ? 16px : (parent.height - self.height) / 2;
+                                width: parent.width - 34px - (parent.under || !DefaultBrowser.can-open ? 0px : default-button.width + 16px);
+                                height: self.preferred-height;
+                                title: "Default browser";
+                                line: DefaultBrowser.line;
+                                line-error: DefaultBrowser.failed;
+                            }
                             default-button := Rectangle {
+                                x: parent.under ? 18px : parent.width - 16px - self.width;
+                                y: parent.under ? parent.height - 16px - self.height : (parent.height - self.height) / 2;
                                 width: DefaultBrowser.can-open ? open-default.width : 0px;
                                 height: 28px;
                                 open-default := TextButton {
@@ -1840,7 +1851,7 @@ export component SettingsPage inherits Rectangle {
                 Card {
                     StackRow {
                         title: "Saved in the profile folder";
-                        line: "settings.json (settings), session.json (tabs), window.json (window), browser.db (history, bookmarks, downloads). Every day the browser copies all but window.json to the backups folder, and keeps the copies of seven days. To put one back: close the browser, delete browser.db-wal and browser.db-shm if they are there, and copy the day's files over these. Bookmarks you remove stay in the copies until those go.";
+                        line: "Your settings, tabs, history, bookmarks and downloads list.";
                         HorizontalLayout {
                             alignment: start;
                             TextButton {
@@ -1848,6 +1859,11 @@ export component SettingsPage inherits Rectangle {
                                 clicked => { DefaultBrowser.open-profile(); }
                             }
                         }
+                    }
+                    StackRow {
+                        divider: true;
+                        title: "Backups";
+                        line: "Copied every day into the backups folder there, and kept for seven days. To put a copy back, follow the steps in the file \"How to restore\" in that folder. Bookmarks you remove stay in the copies until those go.";
                     }
                 }
             }

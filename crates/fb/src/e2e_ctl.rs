@@ -677,6 +677,9 @@ impl Ctl {
         state["agents"] = self.agents_json();
         state["agent_front"] = serde_json::json!(app.get_agent_front().as_str());
         state["media"] = self.shell.media_json();
+        if !state["media"]["card"].is_null() {
+            state["media"]["card"]["icon"] = app.get_now_card().has_icon.into();
+        }
         state["terminals"] = self.plain_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
         state["page_keys"] = serde_json::json!({

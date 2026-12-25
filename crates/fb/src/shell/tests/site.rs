@@ -498,12 +498,18 @@ fn the_card_says_how_the_connection_is() {
     let (mut s, _, _) = at_site();
     goes(&mut s, "t3", "http://plain.example/");
     s.open_site_card();
+    let mark = |s: &Shell| s.view().site_menu.expect("a card").glyphs[1];
     assert_eq!(rows(&s)[1], "Not secure: not encrypted");
+    assert_eq!(mark(&s), "warn");
     goes(&mut s, "t3", "https://bad.example/");
     s.cert_errors
         .insert(crate::shell::site_of("https://bad.example/"));
     s.open_site_card();
     assert_eq!(rows(&s)[1], "Not secure: bad certificate");
+    assert_eq!(mark(&s), "warn");
+    goes(&mut s, "t3", "https://good.example/");
+    s.open_site_card();
+    assert_eq!(mark(&s), "note");
 }
 
 #[test]
@@ -754,6 +760,44 @@ fn all_time_takes_the_closed_tabs_and_the_downloads_list_goes_from_the_engine_to
             .any(|c| matches!(c, Call::ClearData(_, _, what, None) if *what == list))
     );
     assert!(matches!(writes(&mut s)[..], [Write::ClearDownloads { .. }]));
+}
+
+#[test]
+fn the_question_names_what_goes_and_from_when() {
+    let ask = |range, picks| {
+        ClearForm {
+            range,
+            picks,
+            confirm: true,
+            ..ClearForm::default()
+        }
+        .note()
+    };
+    let end = "This cannot be undone.";
+    for (range, picks, says) in [
+        (
+            0,
+            [true, false, true, false],
+            "Delete history and cached files from the last hour?",
+        ),
+        (
+            1,
+            [false, true, false, false],
+            "Delete cookies from the last day?",
+        ),
+        (
+            2,
+            [false, false, false, true],
+            "Delete the downloads list from the last week?",
+        ),
+        (
+            3,
+            [true; 4],
+            "Delete history, cookies, cached files and the downloads list from all time?",
+        ),
+    ] {
+        assert_eq!(ask(range, picks), format!("{says} {end}"));
+    }
 }
 
 #[test]

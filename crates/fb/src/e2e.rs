@@ -1098,7 +1098,9 @@ fn dialog_json(d: Option<&crate::extensions::DialogView>) -> Value {
             json!({"mode": "remove", "id": id, "name": name})
         }
         Some(DialogView::Failed(why)) => json!({"mode": "failed", "error": why}),
-        Some(DialogView::EndDownloads(n)) => json!({"mode": "end-downloads", "count": n}),
+        Some(DialogView::EndDownloads(files)) => {
+            json!({"mode": "end-downloads", "count": files.len()})
+        }
     }
 }
 

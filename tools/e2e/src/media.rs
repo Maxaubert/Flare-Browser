@@ -22,7 +22,7 @@ use windows_sys::core::BOOL;
 
 use crate::pages::shots_dir;
 use crate::tabs::{WAIT, check, front_title, open_tab, start, start_with_settings, tabs};
-use crate::{Ctx, Run, check_park};
+use crate::{Ctx, Run, check_park, rooms};
 
 /// The tab menu's Mute.
 const MUTE: i32 = 12;
@@ -170,6 +170,24 @@ fn card_in(ctx: &Ctx, tone: &str) -> Result<(), String> {
         &format!("the song's card ({c})"),
         &s,
     )?;
+    // The site's icon stays on the card while another room is in front.
+    run.script(
+        false,
+        "const l = document.createElement('link'); l.rel = 'icon'; l.href = '/icon.png'; document.head.append(l); 1",
+    )?;
+    run.wait_for("the site's icon on the card", WAIT, |s| {
+        card_of(s)["icon"] == true
+    })?;
+    run.cmd(json!({"do": "room-new"}))?;
+    let s = rooms::go(&mut run, 1)?;
+    check(
+        card_of(&s)["title"] == SONG && card_of(&s)["icon"] == true,
+        &format!("the card keeps its icon ({})", card_of(&s)),
+        &s,
+    )?;
+    let path = shots_dir(ctx, &run)?.join(format!("media-card-room-{tone}.png"));
+    run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
+    rooms::go(&mut run, 0)?;
     // Its buttons work on the page, which is behind by now.
     run.cmd(json!({"do": "pick", "index": 0}))?;
     press(&mut run, TOGGLE)?;

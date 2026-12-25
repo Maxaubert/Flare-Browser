@@ -105,6 +105,38 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     )?;
     go(&mut run, &other, LOGGED_IN)?;
     shot(ctx, &mut run, "private-page")?;
+    // In F11 the page leaves a line at the top, and the banner says that the window is private.
+    run.key("f11")?;
+    let s = run.wait_for("the full screen", WAIT, |s| {
+        s["full"]["bars_hidden"] == true && !s["full"]["banner"].is_null()
+    })?;
+    let top = s["ui"]["page_rect"][1].as_i64().unwrap_or(0);
+    check(
+        (3..=12).contains(&top) && s["probe"]["bounds"] == s["ui"]["page_rect"],
+        &format!("the page is under the line ({top})"),
+        &s,
+    )?;
+    check(
+        (s["full"]["banner"]["text"].as_str()).is_some_and(|t| t.starts_with("Private window")),
+        &format!("the banner ({})", s["full"]["banner"]),
+        &s,
+    )?;
+    shot(ctx, &mut run, "private-f11")?;
+    run.key("f11")?;
+    run.wait_for("the bars again", WAIT, |s| {
+        s["full"]["bars_hidden"] == false
+    })?;
+    // What "Clear browsing data" clears is the normal windows': here it asks nothing.
+    run.key("ctrl+shift+delete")?;
+    run.wait_for("the settings", WAIT, |s| s["internal_page"] == "Shield")?;
+    run.cmd(json!({"do": "clear", "op": "ask"}))?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(s["clear"]["confirm"] == false, "no question here", &s)?;
+    shot(ctx, &mut run, "private-clear")?;
+    run.cmd(json!({"do": "shield-close"}))?;
+    run.wait_for("the page again", WAIT, |s| {
+        s["url"] == other && front_title(s, LOGGED_IN)
+    })?;
     // A private tab let go over the normal window stays where it is.
     run.cmd(json!({"do": "drag-start", "index": 0}))?;
     run.cmd(json!({"do": "drag-to", "x": 20, "y": 44, "window": 0}))?;

@@ -906,7 +906,7 @@ component AgentLine inherits Rectangle {
                 border-radius: 5.5px;
                 background: Theme.accent-line();
                 border-width: 1.5px;
-                border-color: Theme.side;
+                border-color: Theme.frame(Theme.side);
             }
         }
         if !root.collapsed: Text {
@@ -1361,7 +1361,7 @@ export component Sidebar inherits Rectangle {
     changed room-id => {
         list.content-y = min(0px, max(list.height - list.content-height, (list.height - 32px) / 2 - RoomList.front-row * 32px));
     }
-    background: Theme.side;
+    background: Theme.frame(Theme.side);
     // While it slides (PR 11) the full layout is cut at the sidebar's edge.
     clip: true;
 

@@ -8,6 +8,9 @@ A click on the lock in the address field opens a card (the native menu window, 2
 - **Clear data and reload**: cookies and site storage go, then every open page of the site loads again;
 - **Forget this site**: the same, and its history, closed tabs, zoom and permission answers go too.
 
+"Not secure" (no encryption, or a bad certificate) is in the danger colour with a mark, and a line stands between what the
+card says and what it can do.
+
 Both ask first. The question's two answers are above the rows that lead to it, and the question is never shorter than
 the card: a double click's second press lands on a row that does nothing. While it runs the site's card says
 "Clearing..." (another site's card works as ever); it closes when all is gone, or stays, counts again and says "Some
@@ -51,7 +54,9 @@ Settings, Privacy and Shield, or Ctrl+Shift+Delete. A range (last hour, day, wee
 | Cached files | on | the engine's HTTP cache |
 | Downloads list | off | rows of ended downloads, and the engine's own list; the files stay |
 
-Clear asks once more in the same row, and Cancel takes the button's place. Any change ends the question.
+Clear asks once more under the switches, and the question names what goes and from when ("Delete history and cached files
+from the last hour?"). It scrolls into view. Any change ends the question. A private window does not offer the group
+([private-windows.md](private-windows.md)).
 The engine's part (`WebBackend::clear_data`, `ICoreWebView2Profile2`) runs through a hidden view of its own, which
 is never a tab: all web tabs may be asleep. When its window closes, another view starts over in the window that stays.
 When the browser ends first, the next start does it (`unfinished_clears`), up to the time of the question. After 120 s

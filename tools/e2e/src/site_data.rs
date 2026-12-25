@@ -36,9 +36,12 @@ fn start(ctx: &Ctx, appearance: &str) -> Result<Run, String> {
 }
 
 fn go(run: &mut Run, url: &str, title: &str) -> Result<(), String> {
+    let loads = |s: &Value| s["loaded"].as_u64().unwrap_or(0);
+    let before = loads(&run.cmd(json!({"do": "noop"}))?);
     run.cmd(json!({"do": "address", "text": url}))?;
     run.wait_for(&format!("{url}: {title}"), WAIT, |s| {
-        front_title(s, title) && s["url"] == url
+        // Loaded to its end: only then it is a visit, and the page before can have the same title.
+        front_title(s, title) && s["url"] == url && loads(s) > before
     })?;
     Ok(())
 }

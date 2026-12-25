@@ -1347,7 +1347,7 @@ impl Ctl {
         clear.set_downloads(v.clear.picks[3]);
         clear.set_can(v.clear.any() && v.clear.state != shell::ClearState::Busy);
         clear.set_confirm(v.clear.confirm);
-        clear.set_note(v.clear.note().into());
+        clear.set_note(v.clear.note().as_str().into());
         let line = shield::lists_line(&s.status, library::now_ms());
         if line != self.win.shield_lists {
             app.set_shield_lists(line.as_str().into());
@@ -1461,9 +1461,9 @@ impl Ctl {
                 app.set_ext_dialog_mode(3);
                 app.set_ext_dialog_error(why.as_str().into());
             }
-            DialogView::EndDownloads(n) => {
+            DialogView::EndDownloads(files) => {
                 app.set_ext_dialog_mode(4);
-                app.set_ext_dialog_error(extensions::end_downloads_text(*n).into());
+                app.set_ext_dialog_error(extensions::end_downloads_text(files).into());
             }
         }
         let icon = icon_path
@@ -3038,16 +3038,15 @@ impl Ctl {
     /// The now playing card, with its tab's icon.
     fn show_now_playing(&mut self, app: &AppWindow, v: &ShellView) {
         let card = v.now_playing.as_ref().map(|n| {
-            let row = v.rows.iter().find(|r| r.id == n.tab);
-            let (icon, has_icon) = row
-                .map(|r| self.row(r))
-                .map_or_else(Default::default, |r| (r.icon, r.has_icon));
+            // Not from the rows: the tab may be in another room.
+            let url = (self.shell.page_of(&n.tab)).map_or(String::new(), |p| p.url.clone());
+            let icon = self.tab_icon(&n.tab, &url, &n.title);
             NowCard {
                 shown: true,
                 title: n.title.as_str().into(),
                 site: n.site.as_str().into(),
-                icon,
-                has_icon,
+                has_icon: icon.is_some(),
+                icon: icon.unwrap_or_default(),
                 playing: n.playing,
                 controls: n.controls,
                 skip: n.skip,
@@ -3068,9 +3067,12 @@ impl Ctl {
         }
     }
 
-    /// One sidebar row as Slint draws it, its icon decoded once per change.
-    fn row(&mut self, r: &RowView) -> TabRow {
-        let icon = if r.has_favicon {
+    /// The icon of the tab `id` (at `url`) as its row shows it, decoded once per change.
+    fn tab_icon(&mut self, id: &str, url: &str, title: &str) -> Option<slint::Image> {
+        let favicon_gen = (self.shell.page_of(id))
+            .filter(|p| p.favicon.is_some())
+            .map(|p| p.favicon_gen);
+        let icon = if let Some(favicon_gen) = favicon_gen {
             let scale = self
                 .win
                 .app
@@ -3079,16 +3081,16 @@ impl Ctl {
             let px = icon_px(MARK_ROW, scale);
             let cached = self
                 .icons
-                .get(&r.id)
-                .filter(|(g, at, _)| *g == r.favicon_gen && *at == px);
+                .get(id)
+                .filter(|(g, at, _)| *g == favicon_gen && *at == px);
             match cached {
                 Some((_, _, img)) => img.clone(),
                 None => {
-                    let page = self.shell.page_of(&r.id);
+                    let page = self.shell.page_of(id);
                     let bytes = page.and_then(|p| p.favicon.as_deref());
                     let img = bytes.and_then(|b| icon_image(b, px));
                     // A private page's icon and colour are its row's alone: neither is kept for its site.
-                    let bytes = bytes.filter(|_| !fb_win::private::is_private(&r.id));
+                    let bytes = bytes.filter(|_| !fb_win::private::is_private(id));
 
                     // The icon is its site's: the site of the address it was seen on (the tab may be on another
                     // by now), kept small. The same icon again changes nothing, so the rows are not rebuilt.
@@ -3129,7 +3131,7 @@ impl Ctl {
                         }
                     }
                     self.icons
-                        .insert(r.id.clone(), (r.favicon_gen, px, img.clone()));
+                        .insert(id.to_string(), (favicon_gen, px, img.clone()));
                     img
                 }
             }
@@ -3137,11 +3139,16 @@ impl Ctl {
             None
         };
         // A new tab at the person's address has the icon kept for its site until the page has said its own.
-        let icon = icon.or_else(|| {
-            (self.shell.takes_kept_icon(&r.id))
-                .then(|| self.site_mark(&r.url, &r.title, MARK_ROW).icon)
+        icon.or_else(|| {
+            (self.shell.takes_kept_icon(id))
+                .then(|| self.site_mark(url, title, MARK_ROW).icon)
                 .flatten()
-        });
+        })
+    }
+
+    /// One sidebar row as Slint draws it.
+    fn row(&mut self, r: &RowView) -> TabRow {
+        let icon = self.tab_icon(&r.id, &r.url, &r.title);
         // The page's own colour (9.1E) and the hover card's lines (9.8A): the title, the site, the ads blocked.
         let host = page_look::host_of(&r.url);
         let key = if host.is_empty() {

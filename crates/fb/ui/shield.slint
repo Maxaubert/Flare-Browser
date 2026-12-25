@@ -97,7 +97,8 @@ export component ShieldPage inherits Rectangle {
     in property <string> site;
     in property <bool> site-on;
     in property <bool> all-on;
-    // A private window: a site's switch is saved, so it only shows here.
+    // A private window: a site's switch is saved, so it only shows here; what "Clear browsing data" clears is the normal
+    // windows', so it is not offered.
     in property <bool> private;
     // The lists' state in one line, and the About section's lines.
     in property <string> lists-line;
@@ -128,7 +129,7 @@ export component ShieldPage inherits Rectangle {
     keys := FocusScope {
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) {
-                if (ClearData.confirm) {
+                if (ClearData.confirm && !root.private) {
                     ClearData.act("cancel", 0);
                 } else {
                     root.close();
@@ -157,6 +158,15 @@ export component ShieldPage inherits Rectangle {
         list.content-y = max(min(0px, list.height - list.content-height), -clear-title.y);
     }
     out property <length> clear-top: clear-title.y + list.content-y;
+    // The question makes the group taller, once it is laid out: its buttons stay in view.
+    property <length> asks-foot: ClearData.confirm && !root.private ? lists-title.y : 0px;
+    changed asks-foot => {
+        if (self.asks-foot > 0px) {
+            list.content-y = min(list.content-y, list.height - self.asks-foot - 14px);
+        }
+    }
+    // How far the group's foot is under the page's (below 0: in view).
+    out property <length> clear-foot: lists-title.y + list.content-y - list.height;
 
     // The badge's version line is drawn in the palette's ink: dark ink on a light ground, light on a dark one.
     property <bool> dark-ground: Theme.ground-solid.to-hsv().value < 0.5;
@@ -207,7 +217,20 @@ export component ShieldPage inherits Rectangle {
                 }
             }
             clear-title := GroupTitle { text: "Clear browsing data"; }
-            Card {
+            if root.private: Card {
+                VerticalLayout {
+                    padding: 16px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    Wrapped {
+                        room: body.width - 36px;
+                        text: "Private pages are forgotten when all private windows close. To clear your normal history, cookies and cached files, open this page in a normal window.";
+                        font-size: 13px;
+                        color: Theme.text;
+                    }
+                }
+            }
+            if !root.private: Card {
                 VerticalLayout {
                     padding: 14px;
                     Segmented {
@@ -252,40 +275,50 @@ export component ShieldPage inherits Rectangle {
                         height: Px.hair();
                         background: Ink.line;
                     }
-                    HorizontalLayout {
+                    VerticalLayout {
                         padding: 14px;
                         padding-left: 18px;
-                        spacing: 8px;
-                        Text {
-                            horizontal-stretch: 1;
-                            min-height: 28px;
+                        spacing: 10px;
+                        // The question is a sentence of its own, over its buttons.
+                        if ClearData.confirm: Wrapped {
+                            room: body.width - 32px;
                             text: ClearData.note;
-                            font-family: Theme.font-ui;
                             font-size: 13px;
-                            color: ClearData.confirm ? Theme.text : Theme.text-soft;
-                            vertical-alignment: center;
-                            wrap: word-wrap;
+                            color: Theme.text;
                         }
-                        // Cancel takes the button's place, so a double click deletes nothing.
-                        if ClearData.confirm: TextButton {
-                            label: "Delete";
-                            danger: true;
-                            clicked => { ClearData.act("yes", 0); }
-                        }
-                        if ClearData.confirm: TextButton {
-                            label: "Cancel";
-                            kind: 2;
-                            clicked => { ClearData.act("cancel", 0); }
-                        }
-                        if !ClearData.confirm && ClearData.can: TextButton {
-                            label: "Clear...";
-                            danger: true;
-                            clicked => { ClearData.act("ask", 0); }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-height: 28px;
+                                text: ClearData.confirm ? "" : ClearData.note;
+                                font-family: Theme.font-ui;
+                                font-size: 13px;
+                                color: Theme.text-soft;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            // The question takes the button's place, or Cancel does: a double click deletes nothing.
+                            if ClearData.confirm: TextButton {
+                                label: "Delete";
+                                danger: true;
+                                clicked => { ClearData.act("yes", 0); }
+                            }
+                            if ClearData.confirm: TextButton {
+                                label: "Cancel";
+                                kind: 2;
+                                clicked => { ClearData.act("cancel", 0); }
+                            }
+                            if !ClearData.confirm && ClearData.can: TextButton {
+                                label: "Clear...";
+                                danger: true;
+                                clicked => { ClearData.act("ask", 0); }
+                            }
                         }
                     }
                 }
             }
-            GroupTitle { text: "Filter lists"; }
+            lists-title := GroupTitle { text: "Filter lists"; }
             Card {
                 HorizontalLayout {
                     padding: 16px;

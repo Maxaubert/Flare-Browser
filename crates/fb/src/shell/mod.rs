@@ -542,8 +542,6 @@ pub struct RowView {
     pub loading: bool,
     /// The carry's offset of this row along the sidebar (logical pixels).
     pub offset: f32,
-    pub favicon_gen: u64,
-    pub has_favicon: bool,
     /// How deep it sleeps ([`Level::number`]).
     pub sleep: i32,
     /// The person keeps it awake.
@@ -1651,8 +1649,6 @@ impl Shell {
                     } else {
                         self.win.drag.offset(&t.id, i) as f32
                     },
-                    favicon_gen: page.map_or(0, |p| p.favicon_gen),
-                    has_favicon: page.is_some_and(|p| p.favicon.is_some()),
                     sleep: self.sleep_level(&t.id).number(),
                     keep_awake: self.keep_awake.contains(&t.id),
                     can_sleep: self.can_sleep_now(&t.id),
@@ -1761,9 +1757,7 @@ impl Shell {
             setup_open: self.win.setup_open,
             ext_popup: self.win.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
             ext_dialog: if self.win.close_ask {
-                Some(DialogView::EndDownloads(
-                    self.downloads.private_running().len(),
-                ))
+                Some(DialogView::EndDownloads(self.downloads.private_files()))
             } else {
                 (self.exts.dialog()).filter(|_| self.dialog_win == self.win_id)
             },

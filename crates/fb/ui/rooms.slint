@@ -6,6 +6,8 @@ import { Glyphs } from "glyphs.slint";
 export struct RoomItem {
     id: int,
     name: string,
+    // Its letter or number, for the narrow sidebar.
+    mark: string,
     // Its dot, made to read on the theme's grounds, and which of the six it is.
     fill: color,
     colour: int,
@@ -45,6 +47,7 @@ export component RoomSwitch inherits Rectangle {
     callback tip(string, length, length, length, length);
     property <bool> on: RoomList.front >= 0 && RoomList.front < RoomList.rooms.length;
     property <string> name: root.on ? RoomList.rooms[RoomList.front].name : "";
+    property <color> fill: root.on ? RoomList.rooms[RoomList.front].fill : transparent;
     height: root.on ? 36px : 0px;
     visible: root.on;
     clip: true;
@@ -56,18 +59,30 @@ export component RoomSwitch inherits Rectangle {
         border-radius: Theme.radius-row;
         // An outline, not a fill: the front tab's row under it has the fill.
         background: ta.pressed ? Theme.wash-2e : ta.has-hover ? Theme.wash-12 : transparent;
-        border-width: Px.hair();
-        border-color: Theme.wash-2e;
+        // The narrow sidebar has no room for the dot beside the mark: the edge has the colour.
+        border-width: root.collapsed ? Px.snap(2px) : Px.hair();
+        border-color: root.collapsed ? root.fill : Theme.wash-2e;
         accessible-role: button;
         accessible-label: "Room: " + root.name + ". Go to another room";
         accessible-action-default => { root.open(); }
-        Rectangle {
-            x: root.collapsed ? (parent.width - self.width) / 2 : 10px;
+        if !root.collapsed: Rectangle {
+            x: 10px;
             y: (parent.height - self.height) / 2;
             width: 12px;
             height: 12px;
             border-radius: 6px;
-            background: root.on ? RoomList.rooms[RoomList.front].fill : transparent;
+            background: root.fill;
+        }
+        if root.collapsed: Text {
+            width: parent.width;
+            height: parent.height;
+            text: root.on ? RoomList.rooms[RoomList.front].mark : "";
+            font-family: Theme.font-ui;
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
         if !root.collapsed: Text {
             x: 32px;

@@ -424,6 +424,8 @@ impl Ctl {
             let oldest = self.parked.keys().copied().chain([self.win_id]).min();
             if let Some(id) = oldest
                 && self.select(id)
+                // One the shell knows is still being opened: it is selected as soon as it is there.
+                && !self.shell.windows().contains(&self.e2e_window)
             {
                 self.e2e_window = id;
             }

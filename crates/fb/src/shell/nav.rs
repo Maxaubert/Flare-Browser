@@ -656,7 +656,7 @@ impl Shell {
         self.end_suggest();
         if AppPage::of(page) == AppPage::Settings {
             self.last_section = page;
-            if !self.settings_tab_open() {
+            if !self.win.private && !self.settings_tab_open() {
                 self.reset_clear();
             }
         }

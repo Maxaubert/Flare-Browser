@@ -286,8 +286,9 @@ fn a_favicon_is_kept_per_tab_and_counted() {
         png: Some(vec![1, 2, 3]),
     });
     let v = s.view();
-    assert!(v.rows[1].has_favicon && !v.rows[0].has_favicon);
-    assert_eq!(v.rows[1].favicon_gen, 1);
+    let icon = |i: usize| s.page_of(&v.rows[i].id).unwrap().favicon.is_some();
+    assert!(icon(1) && !icon(0));
+    assert_eq!(s.page_of(&v.rows[1].id).unwrap().favicon_gen, 1);
     // A closed tab's late event is dropped.
     s.close_tab("t2");
     s.on_event(WebEvent::Favicon {

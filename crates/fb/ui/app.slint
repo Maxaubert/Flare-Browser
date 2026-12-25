@@ -405,8 +405,10 @@ export component AppWindow inherits Window {
     // The restore card after a bad end is up (`crash_glue`); it is drawn in a window of its own (`crash_window.rs`).
     in property <bool> crash-open;
     in property <bool> newtab-open;
-    // The window is a private one: a chip in the top row, and a page of its own for a new tab.
+    // The window is a private one: a violet frame, a chip in the top row (in F11, a line along the top edge), and a page
+    // of its own for a new tab.
     in property <bool> private-window;
+    changed private-window => { Theme.private = root.private-window; }
     in property <int> newtab-background;
     in property <bool> newtab-has-picture;
     in property <image> newtab-picture;
@@ -507,6 +509,7 @@ export component AppWindow inherits Window {
     out property <length> lock-x: bar.lock-x;
     out property <length> lock-w: bar.lock-w;
     out property <length> shield-clear-top: shield.clear-top;
+    out property <length> shield-clear-foot: shield.clear-foot;
     callback site-menu-dismissed();
     out property <length> perm-x: bar.perm-x;
     out property <length> perm-w: bar.perm-w;
@@ -1037,6 +1040,8 @@ export component AppWindow inherits Window {
     out property <length> suggest-w: min(max(bar.field-w, 280px), root.width - 8px);
     out property <length> suggest-x: max(4px, min(bar.field-x, root.width - root.suggest-w - 4px));
     out property <length> suggest-y: Theme.bar-height - 2px;
+    // A private window's chip has no room for its word.
+    out property <bool> private-short: top-row.chip-short;
     out property <string> draft: bar.draft;
     out property <int> draft-anchor: bar.sel-anchor;
     out property <int> draft-cursor: bar.sel-cursor;
@@ -1210,7 +1215,10 @@ export component AppWindow inherits Window {
     changed page-x => { root.page-moved(); }
     changed page-y => { root.page-moved(); }
     changed scale => { Px.scale = root.scale; }
-    init => { Px.scale = root.scale; }
+    init => {
+        Px.scale = root.scale;
+        Theme.private = root.private-window;
+    }
 
     // The app's chords, wherever the keys are in the window (the page's own keys come through its hook).
     keys := FocusScope {
@@ -1296,6 +1304,12 @@ export component AppWindow inherits Window {
                     Rectangle {
                         height: root.row-across || root.bars-hidden ? 0px : Theme.bar-height;
                     }
+                    // A private window in F11: a row of its own, as the page's view covers what lies over it. Not over a
+                    // page's own full screen (a film).
+                    Rectangle {
+                        height: root.private-window && root.bars-hidden && !root.page-full ? Px.snap(4px) : 0px;
+                        background: Theme.violet;
+                    }
                     // Always made (its field keeps the text), shown as a row only while open.
                     find-row := FindBar {
                         height: root.find-open && !root.page-full ? Px.snap(36px) : 0px;
@@ -1311,7 +1325,7 @@ export component AppWindow inherits Window {
                     }
                     content := Rectangle {
                     // Pick 15.5E: the frame's ground shows around the page card.
-                    background: root.card ? Theme.side : transparent;
+                    background: root.card ? Theme.frame(Theme.side) : transparent;
                     changed width => { root.content-moved(); }
                     changed height => { root.content-moved(); }
                     page := Rectangle {
@@ -1323,7 +1337,7 @@ export component AppWindow inherits Window {
                         width: root.dock-shown ? root.page-box-w : max(0px, parent.width - root.card-m);
                         height: root.dock-shown ? root.page-box-h : max(0px, parent.height - root.card-m);
                         // In a split the side's colour shows between the panes; each pane has its own ground.
-                        background: root.panes-on ? Theme.side : Theme.ground;
+                        background: root.panes-on ? Theme.frame(Theme.side) : Theme.ground;
                         border-radius: root.card && !root.term-docked && !root.bars-hidden ? 8px : 0px;
                         clip: root.card && !root.term-docked && !root.bars-hidden;
                         // Split view: the panes' grounds, and the focused pane's ring in the room around it.
@@ -1724,7 +1738,7 @@ export component AppWindow inherits Window {
             width: root.row-across ? root.width : max(0px, root.width - side.width);
             height: Theme.bar-height;
             visible: !root.bars-hidden;
-            background: root.card ? Theme.side : Theme.title;
+            background: Theme.frame(root.card ? Theme.side : Theme.title);
             // A row too narrow for the tools and a usable field (the smallest window with the sidebar open,
             // audit 2026-12-06, 31): the tools move to the sidebar's top. They come
             // back to the row only once it holds them with every pinned button the sidebar's top showed, beside
@@ -1737,6 +1751,14 @@ export component AppWindow inherits Window {
             property <bool> tools-in-side: !root.row-across && side.width >= Px.snap(166px)
                 && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px) - self.lead
                     - self.side-pinned * Px.snap(28px) < 0px;
+            // A private window's sign keeps its word where the whole nav and a field of 120 px stay beside it (as
+            // `fwd-fits`; Classic: also in the sidebar's top). Worked out from the word's own width, never from what
+            // the chip shows now.
+            property <length> chip-word: tools.bare-w + tools.private-long-w;
+            property <bool> chip-short: root.row-across
+                ? self.width - buttons.width - self.chip-word - nav.full-w - Px.snap(32px) - Px.snap(20px) - Px.snap(120px) < 0px
+                : self.width - buttons.width - self.chip-word - Px.snap(8px) - Px.snap(224px) - self.lead < 0px
+                    && side.width - Px.snap(40px) < self.chip-word;
             property <length> row-tools-w: self.tools-in-side ? 0px : tools.width;
             // Pick 17E and 15.6A: the address is a pill centered over the page (the window less the sidebar), as wide as
             // the room on both sides of the middle allows, and no wider than its wish: a quiet width, and the whole room
@@ -1856,7 +1878,7 @@ export component AppWindow inherits Window {
                     : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px) - parent.lead) / Px.snap(28px));
                 height: parent.height;
                 private: root.private-window;
-                private-short: root.width < 860px;
+                private-short: parent.chip-short;
                 dl-active: root.dl-active;
                 dl-fraction: root.dl-fraction;
                 dl-done: root.dl-done;

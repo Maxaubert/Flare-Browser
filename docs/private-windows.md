@@ -1,9 +1,17 @@
 # Private windows
 
 Ctrl+Shift+N, or "New private window" in a tab's right click menu, opens a private window (Settings > Keyboard names
-the key). It looks as any other window, with a **Private** chip in the top row (a glyph alone
-in a window narrower than 860 px), its title ends with " - Private", and a new tab there is a short page that says what is
-forgotten. The look is not approved by Max yet.
+the key). A new tab there is a short page that says what is forgotten, and the window's title ends with " - Private".
+
+What says that it is private (2026-12-25, after an audit: one faint chip was easy to miss):
+
+- the top row and the sidebar lean to violet in every theme (`Theme.frame`);
+- a solid violet **Private** chip in the top row. It keeps its word at every window size with the usual tools; only with
+  so many tools that the address field would get under 120 px is it a glyph alone (`chip-short` in `app.slint`);
+- in F11 (no bars) a violet line of 4 px along the top edge, for as long as it lasts, and F11's banners begin with
+  "Private window". A page's own full screen (a film) has no line.
+
+The look is not approved by Max yet.
 
 ## What it does
 
@@ -12,6 +20,8 @@ forgotten. The look is not approved by Max yet.
 - Not written down: history, page icons and colours, the session, the closed tabs (Ctrl+Shift+T does nothing there), a
   site's zoom, permission answers, the ad blocker's switch for a site (shown, but only a normal window changes it), the
   download list. A private tab behind is paused as any other, but its view is never closed: its page would be lost.
+- "Clear browsing data" is not offered there: what it clears is the normal windows' history, cookies and cached files.
+  The page says so, and that private pages go when all private windows close.
 - Kept on purpose: the files that were downloaded, and bookmarks the person adds with Ctrl+D.
 - A new tab is blank: no widgets, no tiles, no start address. The address bar still suggests from the normal
   history and the bookmarks. It keeps nothing new.

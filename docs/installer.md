@@ -111,7 +111,8 @@ one copy at most: about 0.6 s at 101 MB.
 
 ### Put a backup back
 
-There is no button for it. Settings > Advanced > Profile files opens the folder. By hand:
+There is no button for it. Settings > Advanced > Profile files opens the profile folder. The same steps are in
+`backups\How to restore.txt`, written with the copies (the first step closes the browser, and its settings with it). By hand:
 
 1. Close the browser.
 2. In the profile folder, delete `browser.db-wal` and `browser.db-shm` if they are there.
