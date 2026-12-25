@@ -122,11 +122,19 @@ mod tests {
         assert!(SETTINGS_URI.ends_with(&format!("registeredAppUser={name}")));
     }
 
+    /// The real question, read only: nothing here makes this browser the default.
+    #[test]
+    fn windows_answers_for_https_on_a_worker() {
+        let answer = std::thread::spawn(https_progid).join().unwrap();
+        println!("https opens with {answer:?}");
+        assert_eq!(status_from(false, answer.as_deref()), Status::NotInstalled);
+    }
+
     /// Under the tests' own key only, removed at the end.
     #[test]
     fn registered_is_read_under_a_test_root() {
         use windows_sys::Win32::System::Registry::{
-            HKEY_CURRENT_USER, REG_SZ, RegDeleteTreeW, RegSetKeyValueW,
+            HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyW, RegDeleteTreeW, RegSetKeyValueW,
         };
         fn wide(s: &str) -> Vec<u16> {
             s.encode_utf16().chain([0]).collect()
@@ -135,8 +143,13 @@ mod tests {
         impl Drop for Gone {
             fn drop(&mut self) {
                 let key = wide(&self.0);
-                // SAFETY: a NUL-terminated name of a key this test made.
-                unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) };
+                let tests = wide(names::E2E_REG_PREFIX.trim_end_matches('\\'));
+                // SAFETY: NUL-terminated names of keys of the tests; the second call fails while another test has a
+                // key in there.
+                unsafe {
+                    RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr());
+                    RegDeleteKeyW(HKEY_CURRENT_USER, tests.as_ptr());
+                }
             }
         }
         let root = format!("{}default-{}", names::E2E_REG_PREFIX, std::process::id());
