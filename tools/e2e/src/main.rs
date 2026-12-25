@@ -26,6 +26,7 @@ mod import;
 mod layout;
 mod links;
 mod local;
+mod media;
 mod newtab_preload;
 mod newtab_smooth;
 mod newtab_url;
@@ -255,6 +256,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("full-browser", zoom::browser, Needs::Nothing),
     ("page-full", page_full::full, Needs::Nothing),
     ("page-video", page_video::video, Needs::Nothing),
+    ("media-none", media::none, Needs::Nothing),
+    ("media-card", media::card, Needs::Nothing),
+    ("media-card-light", media::card_light, Needs::Nothing),
+    ("media-float-dry", media::float_dry, Needs::Nothing),
+    ("media-float", media::float, Needs::HiddenDesktop),
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
     ("page-full-keys", page_full::keys, Needs::HiddenDesktop),
     ("permission-icon", permission_icon::dark, Needs::Nothing),

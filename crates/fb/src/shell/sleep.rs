@@ -72,7 +72,8 @@ impl Shell {
         Some(TabFacts {
             front: self.active() == Some(id),
             shown: self.is_visible(id),
-            audio: self.audio.contains(id),
+            // A floating video plays on in its own window, silent or paused too.
+            audio: self.audio.contains(id) || self.floats(id),
             downloading: self.downloading(id),
             keep_awake: self.keep_awake.contains(id),
             pinned: t.pinned,
@@ -257,6 +258,7 @@ impl Shell {
         self.suspended.remove(id);
         self.scroll.remove(id);
         self.audio.remove(id);
+        self.forget_media(id);
         if let Some(p) = self.pages.get_mut(id) {
             p.back_to_committed();
             // Its next load comes back to a page already in the history: not a visit.
@@ -314,6 +316,7 @@ impl Shell {
         self.suspended.remove(id);
         self.keep_awake.remove(id);
         self.audio.remove(id);
+        self.forget_media(id);
         self.scroll.remove(id);
         self.restore.remove(id);
         self.scroll_reads.retain(|_, r| r.tab != id);

@@ -97,6 +97,8 @@ pub enum Chord {
     ZoomReset,
     /// F11: the window covers its monitor with no bars, or comes back.
     FullScreen,
+    /// Alt+V: the video floats over other windows, or goes back into its page.
+    FloatVideo,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -300,6 +302,7 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
         vk::OEM_MINUS | vk::SUBTRACT if c && !s && !a => Chord::ZoomOut,
         vk::KEY_0 | vk::NUMPAD0 if c && !s && !a => Chord::ZoomReset,
         vk::F11 if !c && !s && !a => Chord::FullScreen,
+        vk::V if a && !c && !s => Chord::FloatVideo,
         _ => return None,
     };
     Some(chord)
@@ -325,6 +328,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::ClearData
             | Chord::ZoomReset
             | Chord::FullScreen
+            | Chord::FloatVideo
     )
 }
 
@@ -354,6 +358,7 @@ impl Chord {
             Chord::ClearData => "clearing browsing data",
             Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => "the page's zoom",
             Chord::FullScreen => "full screen",
+            Chord::FloatVideo => "floating the video",
         }
     }
 }
@@ -439,7 +444,9 @@ fn check_settable(k: &Key) -> Result<(), KeyRefusal> {
     if vk_name(k.vk).is_none() {
         return Err(KeyRefusal::Unnamed);
     }
-    if let Some(c) = fixed_chord(k) {
+    // Alt+V came later than the settable keys: a person who has it as one of them keeps it (the table reads theirs
+    // first), and the card's button floats the video.
+    if let Some(c) = fixed_chord(k).filter(|c| *c != Chord::FloatVideo) {
         return Err(KeyRefusal::Browser(c));
     }
     Ok(())
@@ -696,6 +703,19 @@ mod tests {
         }
         assert!(repeats(Chord::ZoomIn) && repeats(Chord::ZoomOut));
         assert!(!repeats(Chord::ZoomReset) && !repeats(Chord::FullScreen));
+    }
+
+    #[test]
+    fn alt_v_floats_the_video_unless_the_person_set_it() {
+        let k = Key::new(vk::V, false, false, true);
+        assert_eq!(chord_of(&k), Some(Chord::FloatVideo));
+        assert!(!repeats(Chord::FloatVideo));
+        // Paste and AltGr are not it.
+        for k in [ctrl(vk::V), Key::new(vk::V, true, false, true)] {
+            assert_eq!(chord_of(&k), None);
+        }
+        assert_eq!(check_terminal_key(&k), Ok(()));
+        assert_eq!(chord_with(&k, k, DEFAULT_QUICK_KEY), Some(Chord::Terminal));
     }
 
     #[test]

@@ -141,6 +141,8 @@ impl Shell {
                 Chord::CloseTab => return self.close_glance(),
                 // The find bar searches the front tab, which is covered.
                 Chord::Find | Chord::FindNext | Chord::FindPrevious => return Vec::new(),
+                // The popup is over the page and its video.
+                Chord::FloatVideo => return Vec::new(),
                 // Another page, or the field: the popup ends first.
                 Chord::NewTab
                 | Chord::ReopenTab
@@ -189,6 +191,7 @@ impl Shell {
             Chord::QuickMessage => return self.open_quick(),
             Chord::ZoomIn | Chord::ZoomOut => self.zoom_step(chord == Chord::ZoomIn),
             Chord::ZoomReset => self.zoom_reset(),
+            Chord::FloatVideo => self.float_key(),
             Chord::FullScreen => {}
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {

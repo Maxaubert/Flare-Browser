@@ -280,7 +280,10 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for
   bookmarks when there are some. An emptied field shows that list again; typed text lists matching open tabs, then
   matching history and bookmarks (Max, 2026-12-11: "I just see an empty search bar when I open it").
-- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Shift+O, Ctrl+Shift+Delete.
+- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Shift+O, Ctrl+Shift+Delete, Alt+V.
+- Now playing (full text in [now-playing.md](now-playing.md)): a tab that makes sound gets a card above the dock with
+  play, pause and skip. Alt+V or its button floats the video in a small window over the others, and puts it back. A tab
+  whose video floats never sleeps by itself.
 - The site card (2026-12-25, [site-card.md](site-card.md)): a click on the address field's lock shows the site's cookies,
   stored size, blocked requests and permissions, with "Clear data and reload" and "Forget this site". "Clear browsing
   data" for every site is in Settings, Privacy and Shield (Ctrl+Shift+Delete). Each asks before it deletes.

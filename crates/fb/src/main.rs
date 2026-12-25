@@ -103,7 +103,10 @@ mod frame_cost_test;
 #[cfg(test)]
 mod layout_test;
 mod look_demo;
+mod media_script;
 mod menu_window;
+#[cfg(test)]
+mod now_card_test;
 #[cfg(test)]
 mod rc_text;
 mod settings_file;
@@ -2342,6 +2345,7 @@ impl Ctl {
         self.sync_quick_window();
         self.sync_omni_window();
         self.stamp_bar();
+        self.show_now_playing(&app, &v);
         app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
         self.show_find_and_downloads(&app, &v);
         self.show_shield(&app, &v);
@@ -2991,6 +2995,38 @@ impl Ctl {
     }
 
     /// One sidebar row as Slint draws it, its icon decoded once per change.
+    /// The now playing card, with its tab's icon.
+    fn show_now_playing(&mut self, app: &AppWindow, v: &ShellView) {
+        let card = v.now_playing.as_ref().map(|n| {
+            let row = v.rows.iter().find(|r| r.id == n.tab);
+            let (icon, has_icon) = row
+                .map(|r| self.row(r))
+                .map_or_else(Default::default, |r| (r.icon, r.has_icon));
+            NowCard {
+                shown: true,
+                title: n.title.as_str().into(),
+                site: n.site.as_str().into(),
+                icon,
+                has_icon,
+                playing: n.playing,
+                controls: n.controls,
+                skip: n.skip,
+                can_float: n.can_float,
+                floating: n.floating,
+            }
+        });
+        app.set_now_card(card.unwrap_or_default());
+    }
+
+    /// A button of the now playing card (`shell::MediaAct::of_index`).
+    pub(crate) fn media_action(&mut self, i: i32) {
+        if let Some(act) = shell::MediaAct::of_index(i) {
+            self.hide_tip();
+            let acts = self.shell.media_act(act);
+            self.apply(acts);
+        }
+    }
+
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = if r.has_favicon {
             let scale = self

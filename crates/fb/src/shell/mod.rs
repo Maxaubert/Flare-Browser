@@ -98,6 +98,7 @@ mod glance;
 mod hold;
 mod keys;
 mod local;
+mod media;
 mod nav;
 mod ntp;
 mod omni;
@@ -122,6 +123,7 @@ pub use drag::{DestFrame, DragShown, Landing, Over};
 pub use ext::{EXT_TIMEOUT, EXT_TIMEOUT_ERROR, ExtPlan, ExtState, extension_url};
 pub use glance::GlanceShown;
 use keys::page_vk;
+pub use media::{MediaAct, NowPlaying};
 #[cfg(test)]
 use nav::icon_site_matches;
 pub use nav::{from_records, recordable, restorable, savable, tab_title};
@@ -619,6 +621,8 @@ pub struct ShellView {
     pub split: Option<SplitShown>,
     /// The link popup, once the page under it is covered.
     pub glance: Option<GlanceShown>,
+    /// The now playing card of the sidebar.
+    pub now_playing: Option<NowPlaying>,
 }
 
 /// The Chrome Web Store as the shell uses it (PR 11): its home page, and which pages count as its detail pages.
@@ -818,6 +822,14 @@ pub struct Shell {
     keep_awake: BTreeSet<String>,
     /// Tabs whose page plays sound.
     audio: BTreeSet<String>,
+    /// What plays, the questions to pages about it, their count in the run, the order tabs began to play in, whether a
+    /// video really floats, and the tab whose video would have (`media.rs`).
+    media: BTreeMap<String, media::Media>,
+    media_asks: BTreeMap<u64, media::MediaAsk>,
+    media_count: u64,
+    media_order: u64,
+    float_real: bool,
+    float_wanted: Option<String>,
     /// Tabs the person silenced (the tab menu), for this run.
     muted: BTreeSet<String>,
     /// The counter every window's tab ids come from.
@@ -1014,6 +1026,12 @@ impl Shell {
             suspended: BTreeSet::new(),
             keep_awake: BTreeSet::new(),
             audio: BTreeSet::new(),
+            media: BTreeMap::new(),
+            media_asks: BTreeMap::new(),
+            media_count: 0,
+            media_order: 0,
+            float_real: true,
+            float_wanted: None,
             muted: BTreeSet::new(),
             download_tabs: BTreeMap::new(),
             scroll: BTreeMap::new(),
@@ -1687,6 +1705,7 @@ impl Shell {
             quick: self.win.quick == Omni::Open,
             split: self.split_shown(),
             glance: self.glance_shown(),
+            now_playing: self.now_playing(),
         }
     }
 

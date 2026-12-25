@@ -10,6 +10,7 @@ mod ext;
 mod glance;
 mod keys;
 mod local;
+mod media;
 mod nav;
 mod ntp;
 mod omni;

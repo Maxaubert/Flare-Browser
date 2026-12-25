@@ -82,6 +82,8 @@ pub enum Cmd {
     Close(usize),
     /// The new tab button.
     NewTab,
+    /// A button of the now playing card, by its number (`shell::MediaAct::of_index`).
+    Media(i32),
     /// The page of the pane `tab` takes the keys (split view): the engine's own focus event.
     PaneFocus(String),
     /// A left press at a point of the window (client pixels), as the split's pane click.
@@ -589,6 +591,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "pick" => Cmd::Pick(index("index")?),
         "close" => Cmd::Close(index("index")?),
         "new-tab" => Cmd::NewTab,
+        "media" => Cmd::Media(i32::try_from(index("action")?).ok()?),
         "pane-focus" => Cmd::PaneFocus(v["tab"].as_str()?.to_string()),
         "pane-click" => Cmd::PaneClick(
             i32::try_from(v["x"].as_i64()?).ok()?,

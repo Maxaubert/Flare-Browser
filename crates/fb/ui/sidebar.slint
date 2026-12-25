@@ -118,6 +118,8 @@ export component SideButton inherits Rectangle {
     in property <float> stroke-units: 2.4;
     in property <string> label;
     in property <bool> filled: false;
+    // Drawn in the text's colour at rest too.
+    in property <bool> strong: false;
     callback clicked();
     // The pointer came onto the button or left it (for its tooltip).
     callback hovered(bool);
@@ -138,8 +140,8 @@ export component SideButton inherits Rectangle {
         viewbox-width: 24;
         viewbox-height: 24;
         commands: root.path;
-        fill: root.filled ? (ta.has-hover ? Theme.text : Theme.icon) : transparent;
-        stroke: ta.has-hover ? Theme.text : Theme.icon;
+        fill: root.filled ? (ta.has-hover || root.strong ? Theme.text : Theme.icon) : transparent;
+        stroke: ta.has-hover || root.strong ? Theme.text : Theme.icon;
         stroke-width: root.stroke-units * root.glyph / 24;
         stroke-line-cap: round;
         stroke-line-join: round;
@@ -921,6 +923,131 @@ component AgentLine inherits Rectangle {
     }
 }
 
+// The tab that plays (`shell/media.rs`): its row's icon, its title and site, and what its buttons can do.
+export struct NowCard {
+    shown: bool,
+    title: string,
+    site: string,
+    icon: image,
+    has-icon: bool,
+    playing: bool,
+    // The page's player can be reached; without it the card only goes to the tab.
+    controls: bool,
+    skip: bool,
+    can-float: bool,
+    floating: bool,
+}
+
+// The now playing card: the tab's icon, title and site (a click goes to the tab), and the player's buttons under them. In
+// the rail it is one button: play or pause, or the way to the tab.
+component NowPlayingCard inherits Rectangle {
+    in property <NowCard> now;
+    in property <bool> collapsed;
+    // 0 play or pause, 1 back, 2 forward, 3 to the tab, 4 float or put back.
+    callback media(int);
+    callback tip(string, length, length, length, length);
+    property <string> play-label: root.now.playing ? "Pause" : "Play";
+    property <string> float-label: root.now.floating ? "Put the video back" : "Float the video";
+
+    card := Rectangle {
+        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
+        y: 2px;
+        width: root.collapsed ? 32px : parent.width - 12px;
+        height: parent.height - 4px;
+        border-radius: Theme.radius-row;
+        background: Theme.wash-12;
+        clip: true;
+        if root.collapsed: SideButton {
+            size: 32px;
+            glyph: 18px;
+            strong: true;
+            stroke-units: 1.9;
+            path: !root.now.controls ? Glyphs.volume : root.now.playing ? Glyphs.pause : Glyphs.play;
+            filled: root.now.controls && !root.now.playing;
+            label: (root.now.controls ? root.play-label : "Go to the tab") + ": " + root.now.title;
+            clicked => { root.media(root.now.controls ? 0 : 3); }
+            hovered(on) => {
+                root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+            }
+        }
+        if !root.collapsed: name := Rectangle {
+            y: 0px;
+            width: parent.width;
+            height: 44px;
+            border-radius: Theme.radius-row;
+            background: name-ta.pressed ? Theme.wash-2e : name-ta.has-hover ? Theme.wash-12 : transparent;
+            accessible-role: button;
+            accessible-label: "Go to the tab that plays: " + root.now.title + ", " + root.now.site;
+            accessible-action-default => { root.media(3); }
+            PageIcon {
+                x: 8px;
+                y: (parent.height - self.height) / 2;
+                icon: root.now.icon;
+                has-icon: root.now.has-icon;
+            }
+            Text {
+                x: 32px;
+                y: 5px;
+                width: max(0px, parent.width - 32px - 8px);
+                height: 17px;
+                text: root.now.title;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: 32px;
+                y: 22px;
+                width: max(0px, parent.width - 32px - 8px);
+                height: 16px;
+                text: root.now.site;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.text-soft;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            name-ta := TouchArea {
+                clicked => { root.media(3); }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+                }
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.tip(root.now.title + "\n" + root.now.site, name.absolute-position.x, name.absolute-position.y, name.width, name.height);
+                    } else {
+                        root.tip("", 0px, 0px, 0px, 0px);
+                    }
+                }
+            }
+        }
+        for b[i] in [
+            { act: 1, path: Glyphs.chevrons-left, label: "Back 10 seconds", on: root.now.skip, x: 26px },
+            { act: 0, path: root.now.playing ? Glyphs.pause : Glyphs.play, label: root.play-label, on: true, x: 61px },
+            { act: 2, path: Glyphs.chevrons-right, label: "Forward 10 seconds", on: root.now.skip, x: 96px },
+            { act: 4, path: Glyphs.float-video, label: root.float-label, on: root.now.can-float, x: card.width - 35px },
+        ]: SideButton {
+            visible: !root.collapsed && root.now.controls && b.on;
+            x: b.x;
+            y: 44px;
+            size: 30px;
+            glyph: 18px;
+            strong: true;
+            stroke-units: 1.9;
+            path: b.path;
+            label: b.label;
+            filled: b.act == 0 && !root.now.playing;
+            background: self.over ? Theme.hover-hi : b.act == 4 && root.now.floating ? Theme.wash-2e : transparent;
+            clicked => { root.media(b.act); }
+            hovered(on) => {
+                root.tip(on ? b.label + (b.act == 4 ? " (Alt+V)" : "") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+            }
+        }
+    }
+}
+
 export component Sidebar inherits Rectangle {
     in property <[TabRow]> rows;
     // Tab row motion (G1): the rows that are not in the list now, and how far the list's end is from its slots.
@@ -986,7 +1113,7 @@ export component Sidebar inherits Rectangle {
     in property <[AgentRow]> agents;
     callback agent-open(string);
     property <length> agent-slot: root.collapsed ? 36px : 46px;
-    property <int> agents-shown: max(1, min(4, min(root.agents.length, floor(body.height * 0.4 / root.agent-slot))));
+    property <int> agents-shown: max(1, min(4, min(root.agents.length, floor((body.height - root.now-h) * 0.4 / root.agent-slot))));
     out property <length> agents-h: root.agents.length == 0 ? 0px : root.agents-shown * root.agent-slot + 9px;
     out property <length> agents-y: agents-box.absolute-position.y;
     // How far the agents are scrolled, for the tests.
@@ -1003,6 +1130,15 @@ export component Sidebar inherits Rectangle {
         }
     }
     out property <length> foot-y: dock.absolute-position.y;
+
+    // The now playing card, between the agents and the foot. It gives way when under two tab rows (and one agent) would
+    // be left: Alt+V works without it.
+    in property <NowCard> now-card;
+    callback media(int);
+    property <length> now-slot: root.collapsed ? 36px : root.now-card.controls ? 82px : 48px;
+    property <length> now-room: body.height - (root.agents.length > 0 ? root.agent-slot + 9px : 0px);
+    out property <length> now-h: root.now-card.shown && root.now-room - root.now-slot >= 64px ? root.now-slot : 0px;
+    out property <length> now-y: now-box.absolute-position.y;
 
     // Under the top, the tab list (its new tab row at its end) takes the whole body; the foot is under it. No
     // bookmarks block here (Max, 2026-12-15, round H1): bookmarks live in the address bar's list and the pages.
@@ -1096,7 +1232,7 @@ export component Sidebar inherits Rectangle {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
-                height: max(0px, body.height - root.agents-h);
+                height: max(0px, body.height - root.now-h - root.agents-h);
                 // An opening row's negative tail is left out: the scroll to the end (`changed row-count`) runs once, while
                 // that row still grows, and must land where the list ends when it is done.
                 content-height: max(self.height, root.rows.length * 32px + max(0px, root.tab-tail) + 32px + 4px);
@@ -1258,9 +1394,21 @@ export component Sidebar inherits Rectangle {
                     }
                 }
             }
+            now-box := NowPlayingCard {
+                x: 0px;
+                y: body.height - root.now-h;
+                width: parent.width;
+                height: root.now-h;
+                visible: root.now-h > 0px;
+                clip: true;
+                now: root.now-card;
+                collapsed: root.collapsed;
+                media(i) => { root.media(i); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
             agents-box := Rectangle {
                 x: 0px;
-                y: body.height - root.agents-h;
+                y: body.height - root.now-h - root.agents-h;
                 width: parent.width;
                 height: root.agents-h;
                 visible: root.agents.length > 0;

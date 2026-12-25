@@ -240,6 +240,27 @@ const v = document.createElement('video'); v.muted = true; v.srcObject = c.captu
 const at = document.getElementById('at');\
 (location.search === '?shadow' ? at.attachShadow({mode: 'open'}) : at).append(v);</script>",
     ),
+    // A sound a person can hardly hear, long enough to skip in, made in the page. `film()` adds a video with
+    // such a sound, live, so nothing to skip in.
+    (
+        "/media",
+        "fb-e2e media",
+        "<h1>a page with sound</h1><div id=\"at\"></div><script>\
+const n = 8000 * 60, b = new DataView(new ArrayBuffer(44 + n * 2));\
+const s = (o, t) => { for (let i = 0; i < t.length; i++) b.setUint8(o + i, t.charCodeAt(i)); };\
+s(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); s(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true);\
+b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true);\
+b.setUint16(34, 16, true); s(36, 'data'); b.setUint32(40, n * 2, true);\
+for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.round(65 * Math.sin(i / 8000 * 440 * 6.2832)), true);\
+const a = document.createElement('audio'); a.id = 'a'; a.src = URL.createObjectURL(new Blob([b.buffer], {type: 'audio/wav'}));\
+document.getElementById('at').append(a);\
+const film = async () => { const c = document.createElement('canvas'); c.width = 320; c.height = 180; const g = c.getContext('2d'); let i = 0;\
+setInterval(() => { g.fillStyle = 'hsl(' + (i += 40) + ' 80% 50%)'; g.fillRect(0, 0, 320, 180); }, 100);\
+const x = new AudioContext(), o = x.createOscillator(), q = x.createGain(), d = x.createMediaStreamDestination();\
+q.gain.value = 0.002; o.connect(q).connect(d); o.start(); const v = document.createElement('video'); v.id = 'v';\
+v.srcObject = new MediaStream([...c.captureStream().getTracks(), ...d.stream.getTracks()]);\
+document.getElementById('at').append(v); await v.play(); };</script>",
+    ),
     (
         "/full",
         "fb-e2e full screen",

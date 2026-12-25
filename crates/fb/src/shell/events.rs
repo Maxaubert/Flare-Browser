@@ -188,6 +188,9 @@ impl Shell {
         self.thumbs.drain(&ids, &used);
         let back = self.win_id;
         let mut changed = self.sleep_tick(now);
+        if self.media_tick(now) {
+            changed = true;
+        }
         if self.capture_tick(now) {
             changed = true;
         }
@@ -349,7 +352,9 @@ impl Shell {
             WebEvent::SiteCookies { id, result } => self.site_cookies_came(id, result),
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Cdp { id, result, .. } if id >= OWN_SCRIPTS => {
-                self.painted(id, result.is_ok());
+                if !self.media_answer(id, &result) {
+                    self.painted(id, result.is_ok());
+                }
             }
             WebEvent::Script { id, result } | WebEvent::Cdp { id, result, .. } => {
                 self.keep_answer(id, result)
@@ -362,6 +367,7 @@ impl Shell {
                     && !self.is_visible(&tab)
                     && self.sleeper.suspend_was_asked(&tab)
                 {
+                    self.forget_media(&tab);
                     self.suspended.insert(tab);
                 } else {
                     if !ok {
@@ -642,6 +648,7 @@ impl Shell {
                 WebEvent::Gone { .. } => {
                     self.woke_from_level_1(&tab);
                     self.audio.remove(&tab);
+                    self.forget_media(&tab);
                 }
                 _ => {}
             }
