@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::schema::{SchemaError, migrate};
-use crate::{Answer, Read, Write, bookmarks, downloads, history, permissions, rank};
+use crate::{Answer, Read, Write, backup, bookmarks, downloads, history, permissions, rank};
+
+/// The backups' folder, beside the file.
+const BACKUPS: &str = "backups";
 
 /// The most bookmarks read at the start.
 pub const BOOKMARKS_MAX: usize = 100_000;
@@ -61,6 +64,9 @@ impl Store {
                     .map_err(|e| OpenError::Failed(format!("the damaged file: {e}")))?;
                 for side in ["db-wal", "db-shm"] {
                     let _ = std::fs::remove_file(path.with_extension(side));
+                }
+                if let Some(root) = backups_beside(path) {
+                    backup::keep_after_damage(&root);
                 }
                 Self::open_once(path)
             }
@@ -121,6 +127,15 @@ impl Store {
         if self.path.is_some() {
             self.check()?;
         }
+        if let Some(root) = self.backups()
+            && (1..crate::schema::VERSION).contains(&at)
+        {
+            let day = backup::day_name(now_ms());
+            if let Err(e) = backup::before_migration(&self.conn, &root, at, &day) {
+                // Each step is a transaction of its own, so the file is safe without the copy.
+                log::warn!("no copy of browser.db before its migration: {e}");
+            }
+        }
         match migrate(&mut self.conn) {
             Ok(_) => Ok(()),
             Err(SchemaError::Newer(v)) => Err(OpenError::Newer(v)),
@@ -151,8 +166,29 @@ impl Store {
         self.path.as_deref()
     }
 
-    /// Applies one write.
+    /// The folder of the backups, when there is a file.
+    fn backups(&self) -> Option<PathBuf> {
+        backups_beside(self.path.as_deref()?)
+    }
+
+    /// Makes the day's backup, with `files` beside the database ([`backup::daily`]).
+    pub fn backup(&self, day: &str, files: &[PathBuf]) -> Result<bool, String> {
+        match self.backups() {
+            Some(root) => backup::daily(&self.conn, &root, day, files),
+            None => Ok(false),
+        }
+    }
+
+    /// Applies one write. A delete is done in the backups too.
     pub fn apply(&self, w: &Write) -> rusqlite::Result<()> {
+        self.apply_live(w)?;
+        if let Some(root) = self.backups() {
+            backup::forget(&root, w);
+        }
+        Ok(())
+    }
+
+    fn apply_live(&self, w: &Write) -> rusqlite::Result<()> {
         match w {
             Write::Visit { url, title, time } => {
                 history::record_visit(&self.conn, url, title, *time)
@@ -204,6 +240,16 @@ fn classify(e: rusqlite::Error) -> OpenError {
         }
         _ => OpenError::Failed(e.to_string()),
     }
+}
+
+fn backups_beside(path: &Path) -> Option<PathBuf> {
+    Some(path.parent()?.join(BACKUPS))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Where a damaged file goes: `browser.db.bad`, or the first free of `browser.db.bad2` and on, so an older

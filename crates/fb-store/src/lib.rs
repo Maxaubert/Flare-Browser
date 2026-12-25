@@ -8,6 +8,7 @@
 //!   state, so the downloads list comes back after a restart.
 //! - [`Bookmarks`]: the bookmark tree in memory (folders one level deep). The app keeps this copy, so the star
 //!   and the sidebar never wait on the file; each change gives the [`Write`]s that put it on disk.
+//! - [`backup`]: the copies of the file in `<profile>\backups`.
 //! - [`Db`]: the worker thread that owns the store. Every write and every read goes through it, in order, so
 //!   the window (and a page load) never waits on the file: a write is queued, a read answers through a call
 //!   back.
@@ -15,6 +16,7 @@
 //! Text is capped when it goes in ([`URL_MAX`], [`TITLE_MAX`]) and again when it comes out, so a damaged file
 //! can never make a read allocate more than the caps.
 
+pub mod backup;
 mod bookmarks;
 mod downloads;
 mod history;

@@ -22,6 +22,11 @@ pub type Reply = Box<dyn FnOnce(Answer) + Send>;
 enum Job {
     Write(Write),
     Read(Read, Reply),
+    /// The day's backup, with these files beside the database.
+    Backup {
+        day: String,
+        files: Vec<PathBuf>,
+    },
     /// Answers once every job sent before it is done.
     Flush(Sender<()>),
     /// Keeps the thread busy for a while (tests: a page load must not wait on a busy store).
@@ -104,6 +109,12 @@ impl Db {
         if !self.send(Job::Read(r, reply)) {
             log::debug!("the store is closed: a read was dropped");
         }
+    }
+
+    /// Queues the backup of `day` ([`crate::backup::day_name`]): nothing is done when the day has one, or when the store
+    /// is not open.
+    pub fn backup(&self, day: String, files: Vec<PathBuf>) {
+        self.send(Job::Backup { day, files });
     }
 
     /// Waits until every job sent before is done, for up to `within`. False when it was not.
@@ -222,6 +233,15 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
                     Some(s) => s.answer(&r),
                     None => Answer::Failed(why.clone()),
                 });
+            }
+            Job::Backup { day, files } => {
+                let t0 = Instant::now();
+                match store.as_ref().map(|s| s.backup(&day, &files)) {
+                    Some(Ok(true)) => log::info!("the backup of {day}: {:?}", t0.elapsed()),
+                    // The next look tries again.
+                    Some(Err(e)) => log::warn!("no backup: {e}"),
+                    Some(Ok(false)) | None => {}
+                }
             }
             Job::Flush(done) => {
                 let _ = done.send(());
