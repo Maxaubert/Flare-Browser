@@ -19,6 +19,8 @@ pub mod glance;
 #[cfg(windows)]
 pub mod host;
 #[cfg(windows)]
+mod lent;
+#[cfg(windows)]
 mod page_watch;
 #[cfg(windows)]
 mod page_zoom;

@@ -1066,9 +1066,12 @@ impl Ctl {
                     self.select(id);
                 }
             }
-            Cmd::HandOff(urls) => {
+            Cmd::HandOff(urls, close) => {
                 for url in urls {
                     self.handed_off(Some(url));
+                }
+                if close && let Some(hwnd) = hwnd_of(&app) {
+                    fb_win::loop_window::post_close(hwnd);
                 }
             }
             Cmd::CloseWindow => {

@@ -303,6 +303,26 @@ impl TermTab {
         self.ai.iter().any(fb_win::proc_watch::ProcWatch::alive)
     }
 
+    /// Claude Code was started in this tab and its helper has not said so: it still connects, or it waits for the person
+    /// (a sign-in, the folder's trust). The shell's child is the app's own launcher, `claude.exe`, whoever typed the
+    /// line. A snapshot of every process: not on every frame.
+    pub fn claude_comes(&self) -> bool {
+        !self.ended()
+            && self.loading.is_none()
+            && !self.hooked()
+            && is_claude(&fb_win::proc_watch::children(self.pid()))
+    }
+
+    /// The person typed into it.
+    pub fn typed_in(&self) -> bool {
+        self.touched
+    }
+
+    /// A program runs in the tab's shell (not one of the prompt's own helpers).
+    pub fn runs(&self) -> bool {
+        !self.ended() && agent_child(&fb_win::proc_watch::children(self.pid()), None).is_some()
+    }
+
     /// The agent's process, and all that was learned of it, are forgotten (it ended, or another start begins).
     fn forget_agent_proc(&mut self) {
         self.agent_proc = None;
@@ -968,6 +988,12 @@ pub fn agent_child(kids: &[(u32, String)], program: Option<&str>) -> Option<u32>
                 .find(|(_, n)| !PROMPT_HELPERS.contains(&stem(n).as_str()))
         })
         .map(|(pid, _)| *pid)
+}
+
+/// One of a shell's children is Claude Code.
+fn is_claude(kids: &[(u32, String)]) -> bool {
+    kids.iter()
+        .any(|(_, n)| crate::quick_agent::program_stem(n) == "claude")
 }
 
 /// The terminal panel: its tabs, the one in front, the painter, and the pointer's selection.
@@ -2119,6 +2145,9 @@ mod tests {
             None
         );
         assert_eq!(agent_child(&[], Some("codex")), None);
+        assert!(is_claude(&kids(&[(1, "git.exe"), (2, "Claude.exe")])));
+        // A server started after it ended in the same shell is not it.
+        assert!(!is_claude(&kids(&[(2, "node.exe"), (3, "claude-x.exe")])));
     }
 
     fn osc8(uri: &str) -> LinkTarget {

@@ -299,6 +299,17 @@ impl Ctl {
             .map(|t| t.id)
     }
 
+    /// The terminal tab where Claude Code was started and is not connected yet ([`crate::term::TermTab::claude_comes`]):
+    /// the one in front, else the one made last.
+    pub(crate) fn quick_coming_tab(&self) -> Option<u64> {
+        let panel = self.win.term.panel.as_ref()?;
+        let old = self.win.quick.restart_old();
+        let comes = |t: &&crate::term::TermTab| Some(t.id) != old && t.claude_comes();
+        (panel.active_tab().filter(comes))
+            .or_else(|| panel.tabs.iter().rev().find(comes))
+            .map(|t| t.id)
+    }
+
     /// What runs in the terminal tab `t`.
     fn running_in(&self, t: &crate::term::TermTab) -> Option<Running> {
         if t.ended() {

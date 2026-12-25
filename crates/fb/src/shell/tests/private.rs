@@ -103,9 +103,20 @@ fn nothing_of_it_reaches_the_records_or_the_session() {
 #[test]
 fn the_last_normal_window_closed_beside_it_comes_back() {
     let (mut s, _, _, _) = with_private(None);
+    assert_eq!(s.held_place(), None);
+    let place = fb_tabs::restore::WindowPlace {
+        width: 900,
+        height: 700,
+        x: Some(40),
+        y: Some(30),
+        maximised: true,
+        scale_pct: 150,
+    };
+    s.set_window_place(MAIN_WINDOW, place);
     let before = s.session();
     assert!(s.close_window(MAIN_WINDOW));
     assert_eq!(s.normal_window(), None);
+    assert_eq!(s.held_place(), Some(place), "it comes back where it was");
     let now = s.session();
     assert_eq!(now.tabs, before.tabs, "a quit now keeps its tabs");
     assert!(now.closed.is_empty(), "not twice");
@@ -113,6 +124,7 @@ fn the_last_normal_window_closed_beside_it_comes_back() {
     let next = s.new_window(false).expect("a window");
     let held = s.take_held(next).expect("the held window");
     assert!(s.take_held(next).is_none(), "one window takes them");
+    assert_eq!(s.held_place(), None);
     assert!(s.select(next));
     s.place(rect(800));
     s.restore_window(&held, rect(800));
@@ -368,16 +380,17 @@ fn a_site_forgotten_elsewhere_changes_nothing_there() {
 fn the_last_private_window_asks_before_it_ends_a_download() {
     let dir = tempfile::tempdir().unwrap();
     let (mut s, _, _, private) = with_private(Some(dir.path().to_path_buf()));
-    assert!(!s.ask_private_close(), "nothing comes in");
+    let none = BTreeSet::new();
+    assert!(!s.ask_private_close(&none), "nothing comes in");
     download(&mut s, "p2", 7);
     // Not while another private window stays, nor in a normal one.
     let other = s.new_window(true).expect("a window");
-    assert!(!s.ask_private_close());
+    assert!(!s.ask_private_close(&none));
     s.drop_empty_window(other);
     assert!(s.select(MAIN_WINDOW));
-    assert!(!s.ask_private_close());
+    assert!(!s.ask_private_close(&none));
     assert!(s.select(private));
-    assert!(s.ask_private_close());
+    assert!(s.ask_private_close(&none));
     let Some(DialogView::EndDownloads(files)) = s.view().ext_dialog else {
         panic!("no question");
     };
@@ -389,17 +402,33 @@ fn the_last_private_window_asks_before_it_ends_a_download() {
     assert!(!s.ext_dialog(false).contains(&UiAct::CloseWindow));
     assert!(s.view().ext_dialog.is_none() && !s.overlay_open());
     // Close: the next ask goes through.
-    assert!(s.ask_private_close());
+    assert!(s.ask_private_close(&none));
     assert_eq!(s.ext_dialog(true), [UiAct::CloseWindow]);
-    assert!(!s.ask_private_close());
+    assert!(!s.ask_private_close(&none));
     // The file came in while it asked: nothing to ask, and the window stays.
-    assert!(s.ask_private_close());
+    assert!(s.ask_private_close(&none));
     assert!(s.select(MAIN_WINDOW));
     ended(&mut s, 7, DownloadState::Done);
     assert_eq!(s.selected(), MAIN_WINDOW);
     assert!(s.select(private));
     assert!(!s.close_asked() && !s.overlay_open());
-    assert!(!s.ask_private_close());
+    assert!(!s.ask_private_close(&none));
+}
+
+/// "Close all windows": every window is asked, one right after the other.
+#[test]
+fn the_last_of_several_private_windows_closed_at_once_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _, _, private) = with_private(Some(dir.path().to_path_buf()));
+    download(&mut s, "p2", 7);
+    let other = s.new_window(true).expect("a window");
+    let mut closing = BTreeSet::from([MAIN_WINDOW]);
+    assert!(s.select(private));
+    assert!(!s.ask_private_close(&closing), "the other one stays");
+    closing.insert(private);
+    assert!(s.select(other));
+    assert!(s.ask_private_close(&closing));
+    assert!(s.close_asked());
 }
 
 #[test]

@@ -26,7 +26,9 @@ https, at any port. Your home network and names such as `app.localhost` are not 
   once: the one in the tab in front, else one in another terminal tab of the window. When none runs, the picked one
   starts in a terminal tab of its own, in front; a server or a shell that was there goes on, gets nothing typed, and is
   the "Terminal" row under the agents ([quick-message.md](quick-message.md) 2.8). When the agent does not come, its tab
-  closes again and a card says so. The next click on the same page counts after 2 seconds. In a narrow field
+  closes again and a card says so. One that runs but does not connect in 15 s (it may ask you to sign in, or to trust the
+  folder) keeps its tab, and so does a tab you typed into: the card then goes to it. Claude Code that was just started, or
+  waits like that, gets the errors once it is connected; no second one starts. The next click on the same page counts after 2 seconds. In a narrow field
   the zoom and the icons go before the count does.
 
 ## How it works
@@ -68,4 +70,4 @@ https, at any port. Your home network and names such as `app.localhost` are not 
 
 Tests: units beside the code, `shell/tests/local.rs`; e2e `local-chip`, `local-chip-light`, `local-chip-focus` (hidden
 desktop), `local-wait`, `local-errors`, `local-errors-light`, `local-bridge`, `local-send`, `local-send-server`,
-`local-send-fails`, `local-link`, `local-sleep`.
+`local-send-fails`, `local-send-waits`, `local-send-coming`, `local-link`, `local-sleep`.

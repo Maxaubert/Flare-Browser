@@ -9,9 +9,10 @@
 //! - `private-extensions`: an extension marks a page in the normal window and not in a private one.
 //! - `private-close-asks`: the tab menu's row opens one; closing the last one with a download under way asks first;
 //!   "Keep open" keeps the file coming in, "Close window" ends it. Two private windows, or no download: no question.
+//!   All windows closed at once: the last private one asks.
 //! - `private-popup`: a page's popup is private too, and ads are blocked in both.
 //! - `private-handoff`: an address from another program goes to a normal window; with only a private one open, a normal
-//!   window is made for it and has the closed one's tabs again.
+//!   window is made for it and has the closed one's tabs and size again. The private one closed meanwhile ends nothing.
 //! - `private-helper`: an AI tool gets nothing of a private window's page or tabs.
 
 use std::path::{Path, PathBuf};
@@ -413,7 +414,19 @@ pub fn close_asks(ctx: &Ctx) -> Result<(), String> {
     check(rows(&s) == 0, "the download is in no list", &s)?;
     // Nothing comes in: no question.
     open_private(&mut run, 2)?;
-    close(&mut run, 1)?;
+    // All windows closed at once: the last private one asks and stays, with the download.
+    run.cmd(json!({"do": "address", "text": format!("{}/slow.bin", ctx.base)}))?;
+    run.wait_for("the slow download again", WAIT, running)?;
+    open_private(&mut run, 3)?;
+    run.cmd(json!({"do": "close-all-windows"}))?;
+    let s = run.wait_for("the question in the one that is left", WAIT, |s| {
+        windows(s).len() == 1 && asked(s)
+    })?;
+    check(windows(&s)[0]["private"] == true, "a private one", &s)?;
+    run.cmd(json!({"do": "dialog-click", "yes": false}))?;
+    run.wait_for("its download goes on", WAIT, |s| {
+        s["extensions"]["dialog"].is_null() && running(s)
+    })?;
     run.quit()
 }
 
@@ -467,6 +480,11 @@ pub fn handoff(ctx: &Ctx) -> Result<(), String> {
     check(windows(&s).len() == 2, "no new window", &s)?;
     // The normal window goes, the private one stays: it is the only one, and takes no address.
     focus(&mut run, 0)?;
+    crate::layout::resize(&mut run, 940.0, 640.0)?;
+    let size = |s: &Value| s["ui"]["window"].clone();
+    let was = size(&run.cmd(json!({"do": "noop"}))?);
+    // Its place is noted on a tick.
+    std::thread::sleep(Duration::from_secs(1));
     run.cmd(json!({"do": "close-window"}))?;
     run.wait_for("the private window alone", WAIT, |s| {
         windows(s).len() == 1 && windows(s)[0]["private"] == true
@@ -474,6 +492,7 @@ pub fn handoff(ctx: &Ctx) -> Result<(), String> {
     focus(&mut run, 0)?;
     let s = run.wait_for("its tab", WAIT, |s| active(s).starts_with('p'))?;
     let private = windows(&s)[0]["tabs"].clone();
+    crate::layout::resize(&mut run, 760.0, 560.0)?;
     let c = format!("{}/nav-1", ctx.base);
     let d = format!("{}/nav-2", ctx.base);
     // Two at once, the second while the window is still being made.
@@ -493,6 +512,25 @@ pub fn handoff(ctx: &Ctx) -> Result<(), String> {
         front_title(s, "fb-e2e nav 2")
     })?;
     check_park(&s)?;
+    check(
+        size(&s) == was,
+        &format!("it has its own size again ({} {was})", size(&s)),
+        &s,
+    )?;
+    // Once more, and the private window's close comes while the normal one is being made.
+    run.cmd(json!({"do": "close-window"}))?;
+    run.wait_for("the private window alone again", WAIT, |s| {
+        windows(s).len() == 1 && windows(s)[0]["private"] == true
+    })?;
+    focus(&mut run, 0)?;
+    run.wait_for("its tab again", WAIT, |s| active(s).starts_with('p'))?;
+    let e = format!("{}/page-a?last", ctx.base);
+    run.cmd(json!({"do": "hand-off", "url": e, "close": true}))?;
+    run.wait_for("the normal window alone, with the address", BOOT, |s| {
+        windows(s).len() == 1
+            && normal(s).len() == 1
+            && normal(s)[0]["tabs"] == json!([a, b, c, d, e])
+    })?;
     run.quit()
 }
 

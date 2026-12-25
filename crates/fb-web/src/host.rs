@@ -80,6 +80,7 @@ use crate::backend::{
 };
 use crate::bridge::DocBridge;
 use crate::filter::{DocScripts, MainDocument, filter_requests, watch_requests};
+use crate::lent::{LentClicks, pressed_since};
 use crate::page_zoom::PageZoom;
 use crate::runtime_use::RuntimeUse;
 use crate::url::{
@@ -486,6 +487,8 @@ pub struct WebHost {
     /// The tabs whose page asks for a popup on a plain click on a link to another site (`set_link_glance`), each with
     /// its script's id once the engine has said it. Kept across a tab's views.
     link_glance: LinkGlance,
+    /// The clicks the app lent to a page ([`crate::lent`]).
+    lent: LentClicks,
     /// The zoom each page starts with (`set_zoom_rule`).
     zoom_rule: Rc<RefCell<Option<ZoomRule>>>,
 }
@@ -612,12 +615,44 @@ fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
 }
 
 impl WebHost {
-    /// Any live view of the person's own profile, never a private window's.
-    fn normal_view(&self) -> Result<ICoreWebView2, String> {
+    /// [`WebBackend::cdp`], with `then` run as the answer comes.
+    fn cdp_then(
+        &mut self,
+        tab: &str,
+        id: u64,
+        (method, params): (&str, &str),
+        then: impl FnOnce() + 'static,
+    ) {
+        let (sink, name) = (Arc::clone(&self.sink), tab.to_string());
+        let answer = move |result| {
+            sink(WebEvent::Cdp {
+                tab: name,
+                id,
+                result,
+            });
+        };
+        let Some(l) = self.awake(&Slot::page(tab)) else {
+            return answer(Err("no web view".to_string()));
+        };
+        let told = answer.clone();
+        let asked = devtools(&l.webview, method, params, move |r| {
+            then();
+            told(r);
+        });
+        if let Err(e) = asked {
+            answer(Err(e.message()));
+        }
+    }
+
+    /// The live views of the person's own profile, never a private window's.
+    fn normal_views(&self) -> impl Iterator<Item = &ICoreWebView2> {
         (self.state.views.iter())
             .filter(|(s, _)| !is_private(&s.owner))
-            .find_map(|(_, v)| v.live.as_ref().map(|l| l.webview.clone()))
-            .ok_or_else(|| NO_NORMAL_VIEW.to_string())
+            .filter_map(|(_, v)| v.live.as_ref().map(|l| &l.webview))
+    }
+
+    fn normal_view(&self) -> Result<ICoreWebView2, String> {
+        (self.normal_views().next().cloned()).ok_or_else(|| NO_NORMAL_VIEW.to_string())
     }
 
     /// The person's profile, reached through any live view of it, as the extension calls need it.
@@ -803,6 +838,7 @@ impl WebHost {
             site: Rc::default(),
             look: Cell::new(PageLook::default()),
             link_glance: LinkGlance::default(),
+            lent: LentClicks::default(),
             zoom_rule: Rc::default(),
         }
     }
@@ -1575,6 +1611,7 @@ impl WebHost {
             ViewSink::new(&self.sink, slot),
             app_links.clone(),
             glance,
+            (self.lent.clone(), slot.owner.clone()),
             slot.is_page().then(|| self.window_asks.clone()),
         );
         // A view about to become a page's window ([`WindowAsk`]) takes its scripts another way for its first page.
@@ -2468,6 +2505,7 @@ fn take_new_windows(
     events: ViewSink,
     links: AppLinks,
     glance: Option<(LinkGlance, String)>,
+    (lent, owner): (LentClicks, String),
     asks: Option<WindowAsks>,
 ) {
     let h = NewWindowRequestedEventHandler::create(Box::new(move |w, args| {
@@ -2491,6 +2529,8 @@ fn take_new_windows(
                 name,
             )
         };
+        // The click the app lent for a float opens no window.
+        let user = user && !lent.is_lent(&owner, Instant::now(), pressed_since);
         // The link popup's own request ([`crate::glance`]): no window, no tab.
         // The pinned rule's name counts only while the tab is pinned: a frame that names it elsewhere gets what any
         // other request for a window gets.
@@ -2611,17 +2651,28 @@ fn evaluate(
     js: &str,
     done: impl FnOnce(Result<String, String>) + 'static,
 ) -> windows::core::Result<()> {
+    let params = crate::scripts::evaluate_params(js);
+    devtools(webview, "Runtime.evaluate", &params, |r| {
+        done(r.map(|json| crate::scripts::evaluated(&json)));
+    })
+}
+
+/// Calls a DevTools method of the view; `done` gets the answer.
+fn devtools(
+    webview: &ICoreWebView2,
+    method: &str,
+    params: &str,
+    done: impl FnOnce(Result<String, String>) + 'static,
+) -> windows::core::Result<()> {
     let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
         done(match err {
-            Ok(()) => Ok(crate::scripts::evaluated(&json)),
-            Err(e) => Err(e.message()),
+            Ok(()) => Ok(json),
+            Err(e) if json.is_empty() => Err(e.message()),
+            Err(e) => Err(format!("{} {json}", e.message())),
         });
         Ok(())
     }));
-    let (m, p) = (
-        wide("Runtime.evaluate"),
-        wide(&crate::scripts::evaluate_params(js)),
-    );
+    let (m, p) = (wide(method), wide(params));
     // SAFETY: a live view and handler; both strings are NUL-terminated and outlive the call.
     unsafe { webview.CallDevToolsProtocolMethod(PCWSTR(m.as_ptr()), PCWSTR(p.as_ptr()), &h) }
 }
@@ -3433,43 +3484,17 @@ impl WebBackend for WebHost {
     }
 
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
-        let name = tab.to_string();
-        let Some(l) = self.awake(&Slot::page(tab)) else {
-            (self.sink)(WebEvent::Cdp {
-                tab: name,
-                id,
-                result: Err("no web view".to_string()),
-            });
-            return;
-        };
-        let (sink, held_tab) = (Arc::clone(&self.sink), name.clone());
-        let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, json| {
-            let result = match err {
-                Ok(()) => Ok(json),
-                Err(e) if json.is_empty() => Err(e.message()),
-                Err(e) => Err(format!("{} {json}", e.message())),
-            };
-            sink(WebEvent::Cdp {
-                tab: held_tab.clone(),
-                id,
-                result,
-            });
-            Ok(())
-        }));
-        let (m, p) = (wide(method), wide(params));
-        // SAFETY: `webview` and the handler are live COM objects; both strings are NUL-terminated and
-        // outlive the call.
-        let r = unsafe {
-            l.webview
-                .CallDevToolsProtocolMethod(PCWSTR(m.as_ptr()), PCWSTR(p.as_ptr()), &h)
-        };
-        if let Err(e) = r {
-            (self.sink)(WebEvent::Cdp {
-                tab: name,
-                id,
-                result: Err(e.message()),
-            });
-        }
+        self.cdp_then(tab, id, (method, params), || ());
+    }
+
+    fn cdp_click(&mut self, tab: &str, id: u64, method: &str, params: &str) {
+        // Presses from before do not count.
+        pressed_since();
+        self.lent.lend(tab);
+        let (lent, name) = (self.lent.clone(), tab.to_string());
+        self.cdp_then(tab, id, (method, params), move || {
+            lent.answered(&name, Instant::now());
+        });
     }
 
     fn set_view_zoom(&mut self, slot: &Slot, factor: f64) {
@@ -3673,6 +3698,8 @@ impl WebBackend for WebHost {
         let sink = self.sink.clone();
         let hosts = hosts.to_vec();
         let fail = |e: windows::core::Error| format!("the site's cookies: {}", e.message());
+        // One that is awake: a paused page may leave a DevTools call without an answer.
+        let view = self.normal_views().find(|w| !is_suspended(w)).cloned();
         let asked = self.cookie_manager().and_then(|manager| {
             let held = manager.clone();
             read_cookies(&manager, move |list| {
@@ -3695,14 +3722,21 @@ impl WebBackend for WebHost {
                     }
                 }
                 let again = Arc::clone(&sink);
-                wait_gone(held, hosts, GONE_READS, move |left| {
-                    let result = match left {
-                        Ok(0) => Ok(had),
-                        Ok(left) => Err(format!("{left} cookies stayed")),
-                        Err(e) => Err(fail(e)),
-                    };
-                    again(WebEvent::SiteCookies { id, result });
-                });
+                let reach = hosts.clone();
+                let check = move || {
+                    wait_gone(held, hosts, GONE_READS, move |left| {
+                        let result = match left {
+                            Ok(0) => Ok(had),
+                            Ok(left) => Err(format!("{left} cookies stayed")),
+                            Err(e) => Err(fail(e)),
+                        };
+                        again(WebEvent::SiteCookies { id, result });
+                    });
+                };
+                match view {
+                    Some(view) => delete_partitioned(&view, reach, check),
+                    None => check(),
+                }
             })
             .map_err(fail)
         });
@@ -3811,6 +3845,44 @@ impl WebBackend for WebHost {
             zoom_milli: (zoom * 1000.0).round().max(0.0) as u32,
             in_private: in_private(&l.controller).unwrap_or(false),
         })
+    }
+}
+
+/// Runs its closure once the last holder let it go.
+struct AtEnd<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> Drop for AtEnd<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
+    }
+}
+
+/// Removes the partitioned cookies sent to `hosts` through DevTools: `DeleteCookie` does not match them, its cookie
+/// has no partition. `then` runs once every removal was answered, or none could be asked for.
+fn delete_partitioned(view: &ICoreWebView2, hosts: Vec<String>, then: impl FnOnce() + 'static) {
+    let (page, end) = (view.clone(), Rc::new(AtEnd(Some(then))));
+    let asked = devtools(view, "Storage.getCookies", "{}", move |r| {
+        let answer = r.unwrap_or_else(|e| {
+            log::warn!("the partitioned cookies could not be read: {e}");
+            String::new()
+        });
+        for params in crate::site::partitioned_deletes(&answer, &hosts) {
+            let end = Rc::clone(&end);
+            let asked = devtools(&page, "Network.deleteCookies", &params, move |r| {
+                if let Err(e) = r {
+                    log::warn!("a partitioned cookie: {e}");
+                }
+                drop(end);
+            });
+            if let Err(e) = asked {
+                log::warn!("a partitioned cookie: {}", e.message());
+            }
+        }
+    });
+    if let Err(e) = asked {
+        log::warn!("the partitioned cookies: {}", e.message());
     }
 }
 

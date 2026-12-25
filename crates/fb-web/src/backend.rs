@@ -1022,6 +1022,9 @@ pub trait WebBackend {
     /// caller's `id`, posted from the browser's completion and never waited for. A tab with no view
     /// answers at once with an error.
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str);
+    /// [`WebBackend::cdp`] for a call that counts as the person's click in the page (`userGesture`). A window that the
+    /// page asks for with that click is refused, as one asked for with no click.
+    fn cdp_click(&mut self, tab: &str, id: u64, method: &str, params: &str);
     /// Sets the browser's own zoom of the tab's page.
     fn set_zoom(&mut self, tab: &str, factor: f64) {
         self.set_view_zoom(&Slot::page(tab), factor);

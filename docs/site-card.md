@@ -24,7 +24,9 @@ with a port, `localhost` and an address of numbers.
 
 **How:** cookies through the engine's cookie manager (`WebBackend::site_cookies`). `DeleteCookie` only sends the removal
 on its way: the next read can still show the cookie (seen on runtime 159), so the host reads again, at most 40 times,
-before it says a cookie stayed. Storage with DevTools `Storage.clearDataForOrigin` for each origin; `sessionStorage`
+before it says a cookie stayed. A cookie with a partition (kept apart for each site around the page) is not matched by
+`DeleteCookie`; those go through DevTools: `Storage.getCookies`, then `Network.deleteCookies` with the cookie's
+`partitionKey`. Storage with DevTools `Storage.clearDataForOrigin` for each origin; `sessionStorage`
 with a script in each open tab. The engine has 15 s, then the pages load again and the card says it failed.
 Every open page of the site loads again, in all windows and rooms: with more than one the question says how many. A tab on
 its way to another site is not loaded again, unless its old page is still there when that load ends, or after 15 s: it

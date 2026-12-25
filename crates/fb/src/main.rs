@@ -642,6 +642,8 @@ struct Ctl {
     handing: Vec<String>,
     /// The closes asked for and not yet done (`win_glue`).
     closing: std::collections::BTreeSet<WinId>,
+    /// They are every window there is, and wait for one that is being made.
+    close_waits: bool,
     syncing_all: bool,
     /// The window the e2e's commands act on and its state describes.
     e2e_window: WinId,

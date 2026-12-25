@@ -824,7 +824,9 @@ impl Ctl {
             return;
         }
         let size = card_size(w.get_mode(), w.get_want_h(), page);
-        if size != self.win.card.size {
+        // A size asked for while the window still has the card before may be lost: it is asked for until it is there.
+        let has = w.window().size().height as f32;
+        if size != self.win.card.size || (has - size.1 * scale).abs() > 2.0 {
             self.win.card.size = size;
             w.window()
                 .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(

@@ -509,6 +509,7 @@ fn start(
         opening: 0,
         handing: Vec::new(),
         closing: std::collections::BTreeSet::new(),
+        close_waits: false,
         syncing_all: false,
         e2e_window: MAIN_WINDOW,
         win_id: MAIN_WINDOW,

@@ -150,6 +150,8 @@ pub struct FakeState {
     pub page_scripts: Option<PageScripts>,
     /// The page bridge the window handed over (PR 14).
     pub bridge: Option<PageBridge>,
+    /// The `cdp_click` calls, by id (each is in `calls` as a [`Call::Cdp`] too).
+    pub clicks: Vec<u64>,
     /// Answers a DevTools call at once with this (else the call stays unanswered, like a hung page).
     pub cdp: Option<CdpResponder>,
     /// Answers `add_extension` at once with this when a view exists (else the call stays unanswered). With no
@@ -577,6 +579,11 @@ impl WebBackend for FakeWeb {
                 result,
             });
         }
+    }
+
+    fn cdp_click(&mut self, tab: &str, id: u64, method: &str, params: &str) {
+        self.state.borrow_mut().clicks.push(id);
+        self.cdp(tab, id, method, params);
     }
 
     fn set_view_zoom(&mut self, slot: &Slot, factor: f64) {

@@ -30,7 +30,7 @@ The look is not approved by Max yet.
 - A saved Block of a site holds. A saved Allow asks again. "Allow always" is not offered. An answer holds for that
   tab only, and the address field's permission icon changes it for that tab.
 - A download still running ends with the last private window, so closing that window asks first ("Close window" or "Keep
-  open"). The question goes away if the file is done meanwhile. Private downloads show in private windows only. A normal
+  open"). With all windows closed at once the last private one asks and stays. The question goes away if the file is done meanwhile. Private downloads show in private windows only. A normal
   download shows in a private window only while no normal window is open, and only if it began in this run.
 - A tab cannot be moved or dragged between a private and a normal window; the drag's label says so. "Move to new window" makes another private one.
 - AI tools get nothing of it: while a private window is in front (or the tool runs in a private window's terminal), the
@@ -38,8 +38,8 @@ The look is not approved by Max yet.
   private page cannot be picked for the quick message, and a local page's errors are not offered to it.
 - An AI tool in a private window's terminal is in every window's list. What you wrote to it and what it asks show in
   private windows only: a normal one has its name, its state and the time.
-- An address from another program opens in a normal window. If none is open, one is made, with the tabs of the last one
-  that was closed. A quit then keeps those tabs too.
+- An address from another program opens in a normal window. If none is open, one is made, with the tabs, the size and
+  the place of the last one that was closed. A quit then keeps those tabs too.
 
 It does not hide anything from the network, the sites or an employer, and what the person types into the terminal
 panel of a private window goes into the shell's own history.

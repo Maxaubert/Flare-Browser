@@ -1,7 +1,7 @@
 //! Private windows (`docs/private-windows.md`): what the shell keeps out of the records, and what ends with the last
 //! one. A private window's tabs are known by their ids (`fb_win::private`).
 
-use fb_tabs::restore::SavedWindow;
+use fb_tabs::restore::{SavedWindow, WindowPlace};
 
 use super::*;
 use crate::downloads::Shown;
@@ -93,16 +93,24 @@ impl Shell {
         Some(saved.clone())
     }
 
+    /// Where the window was that [`Shell::take_held`] gives next.
+    pub fn held_place(&self) -> Option<WindowPlace> {
+        let (_, saved) = self.unopened.iter().find(|(win, _)| win.is_none())?;
+        saved.place
+    }
+
     /// The selected window is the last private one.
     fn last_private(&self) -> bool {
         self.win.private && !self.parked.values().any(|w| w.private)
     }
 
-    /// The selected window's close was asked for. True: its downloads would end with it, so the person is asked first
-    /// (the dialog's card), and it stays until the answer.
-    pub fn ask_private_close(&mut self) -> bool {
+    /// The selected window's close was asked for, and that of the windows in `closing` a moment before. True: its
+    /// downloads would end with it, so the person is asked first (the dialog's card), and it stays until the answer.
+    pub fn ask_private_close(&mut self, closing: &BTreeSet<WinId>) -> bool {
+        let last = self.win.private
+            && !(self.parked.iter()).any(|(id, w)| w.private && !closing.contains(id));
         if std::mem::take(&mut self.win.close_sure)
-            || !self.last_private()
+            || !last
             || self.downloads.private_running().is_empty()
         {
             return false;

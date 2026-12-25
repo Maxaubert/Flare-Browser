@@ -14,11 +14,11 @@ use std::time::Instant;
 
 use crate::agents::{Session, Wait};
 use crate::card_queue::CardQueue;
-use crate::quick_agent::Running;
+use crate::quick_agent::{Agent, Running};
 use crate::quick_attach::{self, Attachment};
 use crate::quick_send::{self, Refusal, SessionFacts, Verdict};
 use crate::shell::{self, UiAct};
-use crate::term::StartCmd;
+use crate::term::{StartCmd, TermTab};
 use crate::{AppWindow, Ctl, with_win};
 
 /// The texts written the e2e state keeps.
@@ -261,6 +261,17 @@ impl CardModel {
         };
         let action = open.then_some(CardAction::OpenTerminal);
         Self::notice(Mood::Sad, &title, &format!("{said} {LOST}"), action)
+    }
+
+    /// The errors of a page waited for the agent `who`, which runs in its tab and is not connected.
+    fn page_not_ready(who: &str) -> Self {
+        Self::notice(
+            Mood::Sad,
+            &format!("{who} is not ready"),
+            "It runs, but it is not connected yet. It may wait for you in its terminal, to sign in for example. The \
+             page's errors were not sent.",
+            Some(CardAction::OpenTerminal),
+        )
     }
 
     /// The errors of a page while a text waits for `who` already: `same`: these errors.
@@ -1273,6 +1284,16 @@ impl Ctl {
             }
             return self.quick_send_gated(Some(t), &msg, None);
         }
+        // One that was just started, or waits at its sign-in, gets them once it is connected: not a second one.
+        if let Some(t) = self.quick_coming_tab() {
+            log::info!("the page's errors wait for the agent that starts in terminal tab {t}");
+            let to = To {
+                tab: Some(t),
+                reply: false,
+            };
+            self.quick_hold(to, &msg, None);
+            return Sent::Held;
+        }
         let custom = &self.win.picker.prefs.custom;
         if let Err(e) = crate::quick_agent::plan(&self.win.picker.pick, None, custom) {
             return self.quick_no_plan(e, &msg);
@@ -1301,8 +1322,15 @@ impl Ctl {
             .filter(|t| !t.is_empty())
             .unwrap_or_else(|| {
                 let p = &self.win.picker;
-                p.pick.agent.name(&p.prefs.custom)
+                let comes = self.term_tab(tab).is_some_and(TermTab::claude_comes);
+                let agent = if comes { Agent::Claude } else { p.pick.agent };
+                agent.name(&p.prefs.custom)
             })
+    }
+
+    fn term_tab(&self, id: Option<u64>) -> Option<&TermTab> {
+        let panel = self.win.term.panel.as_ref()?;
+        panel.tabs.iter().find(|t| Some(t.id) == id)
     }
 
     /// A card's reply to the agent in terminal tab `tab` (`None`: to the bar's own agent, as [`Ctl::quick_send`]). Never
@@ -1920,10 +1948,20 @@ impl Ctl {
         log::info!("a quick message was not sent: {why:?}");
         if text.of_page() {
             let who = self.agent_name(to.tab);
-            let gone = why != Refusal::Waiting && self.quick_page_start_undo(to.tab);
+            let started =
+                to.tab.is_some() && self.win.quick.page_start.map(|(new, _)| new) == to.tab;
+            // It runs and is not ready: it may ask the person something first.
+            let up = why != Refusal::Waiting
+                && (self.term_tab(to.tab))
+                    .is_some_and(|t| (started && t.runs()) || t.claude_comes());
+            let gone = why != Refusal::Waiting && !up && self.quick_page_start_undo(to.tab);
             (self.win.quick.refused, self.win.quick.page_start) = (None, None);
             let open = !gone && self.agent_at(to.tab).1;
-            let mut card = CardModel::page_refused(why, &who, open);
+            let mut card = if up {
+                CardModel::page_not_ready(&who)
+            } else {
+                CardModel::page_refused(why, &who, open)
+            };
             card.to = to.tab.filter(|_| open);
             self.show_card(card);
             return;
@@ -1954,12 +1992,13 @@ impl Ctl {
     }
 
     /// The agent that a page's errors started in tab `tab` did not come: the tab closes, and the one that was in front is
-    /// there again. False when it is another tab, or that one is gone.
+    /// there again. False when it is another tab or one the person typed into, or that one is gone.
     fn quick_page_start_undo(&mut self, tab: Option<u64>) -> bool {
         let Some((new, was)) = self.win.quick.page_start.take() else {
             return false;
         };
-        if Some(new) != tab || !self.agent_at(Some(was)).1 {
+        let used = self.term_tab(tab).is_some_and(TermTab::typed_in);
+        if Some(new) != tab || used || !self.agent_at(Some(was)).1 {
             return false;
         }
         let front = front_after(self.front_tab(), new, was);
@@ -2492,6 +2531,9 @@ mod tests {
             assert!(c.verdict.ends_with("errors were not sent."));
             assert_eq!(c.action, Some(CardAction::OpenTerminal));
         }
+        let c = CardModel::page_not_ready("Claude");
+        assert!(c.verdict.ends_with("errors were not sent.") && !c.verdict.contains("failed"));
+        assert_eq!(c.action, Some(CardAction::OpenTerminal));
         let room = CardModel::made_room("Claude", false, false);
         assert!(!room.verdict.contains("keeps"), "{}", room.verdict);
     }

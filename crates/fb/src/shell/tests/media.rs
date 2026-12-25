@@ -420,13 +420,16 @@ fn a_page_without_a_video_gets_no_click() {
     s.on_key(&alt_v(), false);
     say(&mut s, &fake, "t3", NOTHING);
     say(&mut s, &fake, "t1", FILM);
-    let clicked: Vec<String> = (fake.calls().into_iter())
+    let clicked: Vec<(String, u64)> = (fake.calls().into_iter())
         .filter_map(|c| match c {
-            Call::Cdp(tab, _, _, p) if p.contains("\"userGesture\":true") => Some(tab),
+            Call::Cdp(tab, id, _, p) if p.contains("\"userGesture\":true") => Some((tab, id)),
             _ => None,
         })
         .collect();
-    assert_eq!(clicked, ["t1"]);
+    assert_eq!(clicked.len(), 1);
+    assert_eq!(clicked[0].0, "t1");
+    // The engine is told that the click is lent, of this call only.
+    assert_eq!(fake.state.borrow().clicks, [clicked[0].1]);
 }
 
 #[test]
