@@ -155,6 +155,7 @@ fn said(s: Said) -> String {
         Said::Bookmark(true) => "Bookmark added".into(),
         Said::Bookmark(false) => "Bookmark removed".into(),
         Said::CannotFloat => "No video here can float".into(),
+        Said::WindowLimit => "No more windows can open".into(),
     }
 }
 
@@ -596,7 +597,7 @@ impl Ctl {
         };
         let hidden = self.win.full.wide && !self.win.full.black;
         let no_chip = matches!(s, Said::Zoom(_)) && !app.get_zoom_fits();
-        let always = s == Said::CannotFloat;
+        let always = matches!(s, Said::CannotFloat | Said::WindowLimit);
         let named = self.win.full.told.is_some()
             && (self.win.full.banner.as_ref()).is_some_and(|b| b.kind == Kind::Leave);
         if !(hidden || no_chip || always) || named {

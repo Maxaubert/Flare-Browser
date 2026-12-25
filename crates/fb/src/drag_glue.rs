@@ -85,6 +85,9 @@ fn between(a: Boxed, b: Boxed, t: f32) -> Boxed {
     (at(a.0, b.0), at(a.1, b.1), at(a.2, b.2), at(a.3, b.3))
 }
 
+/// The chip's words over a window of the other kind.
+const REFUSED: &str = "Stays: private and normal do not mix";
+
 impl Ctl {
     fn scale_now(&self) -> f32 {
         self.win
@@ -519,9 +522,11 @@ impl Ctl {
     }
 
     fn sync_chip(&mut self, d: &DragShown, look: &Look, scale: f32) {
-        // Outside the window the chip is a small window: that is what a release makes.
-        let window = d.over == Over::Outside;
-        let key = (d.id.clone(), d.title.clone(), window);
+        // Outside the window the chip is a small window: that is what a release makes. Over a window the tab cannot go to
+        // it says so.
+        let window = d.over == Over::Outside && !d.refused;
+        let title = if d.refused { REFUSED } else { d.title.as_str() };
+        let key = (d.id.clone(), title.to_string(), window);
         if self.win.drag_ui.chip_key.as_ref() != Some(&key) {
             let icon = self.drag_icon(&d.id, (16.0 * scale).round() as u32);
             let art = if window {
@@ -529,7 +534,7 @@ impl Ctl {
             } else {
                 drag_overlay::chip_art
             };
-            self.win.drag_ui.chip_art = Some(art(&d.title, icon.as_ref(), look, scale));
+            self.win.drag_ui.chip_art = Some(art(title, icon.as_ref(), look, scale));
             self.win.drag_ui.chip_key = Some(key);
             self.win.drag_ui.chip.hide();
         }
@@ -554,6 +559,7 @@ impl Ctl {
         serde_json::json!({
             "held": self.shell.holding(),
             "incoming": shown.as_ref().is_some_and(|d| d.foreign),
+            "refused": shown.as_ref().is_some_and(|d| d.refused),
             "over": shown.as_ref().map(|d| match d.over {
                 Over::Sidebar => "sidebar",
                 Over::Page => "page",

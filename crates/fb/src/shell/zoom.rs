@@ -11,15 +11,28 @@ pub enum Said {
     Bookmark(bool),
     /// No video could float: nothing in the bars says that, so it is always said.
     CannotFloat,
+    /// No window more can open: always said too.
+    WindowLimit,
+}
+
+/// The site of `url` ([`NO_SITE`] for one with none).
+fn site_of(url: &str) -> String {
+    site_zoom::site(url).unwrap_or_else(|| NO_SITE.into())
 }
 
 impl Shell {
     /// The zooms as saved. Before the first view.
     pub fn with_zoom(mut self, zoom: SiteZoom) -> Self {
         *self.zoom.borrow_mut() = zoom;
-        let rule = Rc::clone(&self.zoom);
-        self.web.set_zoom_rule(Rc::new(move |url: &str| {
-            site_zoom::factor(rule.try_borrow().map_or(100, |z| z.of(url)))
+        let (rule, private) = (Rc::clone(&self.zoom), Rc::clone(&self.private_zoom));
+        self.web.set_zoom_rule(Rc::new(move |tab: &str, url: &str| {
+            // A private page's own zoom, on the site it was given on.
+            let own = private.try_borrow().ok().and_then(|p| {
+                let (site, percent) = p.get(tab)?;
+                (*site == site_of(url)).then_some(*percent)
+            });
+            let percent = own.or_else(|| Some(rule.try_borrow().ok()?.of(url)));
+            site_zoom::factor(percent.unwrap_or(100))
         }));
         self
     }
@@ -77,6 +90,11 @@ impl Shell {
         self.said.take_if(|(win, _)| *win == here).map(|(_, s)| s)
     }
 
+    /// The selected window is to say `what` over its page.
+    pub fn say(&mut self, what: Said) {
+        self.said = Some((self.win_id, what));
+    }
+
     /// How much the page shown is zoomed (1.0: not).
     pub fn shown_zoom(&self) -> f64 {
         site_zoom::factor(self.shown_tab().map_or(100, |id| self.tab_zoom(id)))
@@ -92,12 +110,12 @@ impl Shell {
     }
 
     fn site_of_tab(&self, id: &str) -> String {
-        site_zoom::site(self.zoom_url(id)).unwrap_or_else(|| NO_SITE.into())
+        site_of(self.zoom_url(id))
     }
 
     /// The person zoomed the page of `tab` in the engine: the wheel, or a key the page let be.
     pub(super) fn on_zoom(&mut self, tab: &str, url: &str, percent: u16) {
-        let site = site_zoom::site(url).unwrap_or_else(|| NO_SITE.into());
+        let site = site_of(url);
         self.wheeled.insert(tab.to_string());
         // Not sent back to its own page: a fast wheel would be pulled back.
         self.zoom_site(&site, percent, Some(tab));
@@ -112,7 +130,7 @@ impl Shell {
         if let Some(id) = private {
             let percent = site_zoom::clamped(percent);
             self.said = Some((self.win_id, Said::Zoom(percent)));
-            (self.private_zoom).insert(id.clone(), (site.to_string(), percent));
+            (self.private_zoom.borrow_mut()).insert(id.clone(), (site.to_string(), percent));
             if from.is_none() {
                 self.web.set_zoom(&id, site_zoom::factor(percent));
             }
@@ -190,7 +208,7 @@ impl Shell {
 
     /// The zoom of the tab `id`'s page: its site's, or in a private window what the person gave it there.
     fn tab_zoom(&self, id: &str) -> u16 {
-        match self.private_zoom.get(id) {
+        match self.private_zoom.borrow().get(id) {
             Some((site, percent)) if *site == self.site_of_tab(id) => *percent,
             _ => self.zoom.borrow().of(self.zoom_url(id)),
         }
@@ -198,16 +216,10 @@ impl Shell {
 
     /// The zoom of the page shown, which is on `site`.
     fn zoom_here(&self, site: &str) -> u16 {
-        match self.shown_tab().and_then(|id| self.private_zoom.get(id)) {
+        let own = self.private_zoom.borrow();
+        match self.shown_tab().and_then(|id| own.get(id)) {
             Some((of, percent)) if of == site => *percent,
             _ => self.zoom.borrow().of_site(site),
-        }
-    }
-
-    /// The engine gave a private page its site's zoom as it came: it gets the tab's own back.
-    pub(super) fn fit_private_zoom(&mut self, id: &str) {
-        if self.private_zoom.contains_key(id) {
-            self.web.set_zoom(id, site_zoom::factor(self.tab_zoom(id)));
         }
     }
 

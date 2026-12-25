@@ -352,7 +352,7 @@ impl Shell {
             SiteStep::Card => {
                 let busy = self.site_busy(&panel.origin);
                 let facts = if self.win.private {
-                    "Private: forgotten when closed".to_string()
+                    "Kept until private windows close".to_string()
                 } else if busy {
                     "Clearing...".to_string()
                 } else {

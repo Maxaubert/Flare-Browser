@@ -374,6 +374,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     ("private-extensions", private::extensions, Needs::Nothing),
+    ("private-close-asks", private::close_asks, Needs::Nothing),
     ("private-popup", private::popup, Needs::Nothing),
     ("private-handoff", private::handoff, Needs::Nothing),
     ("private-helper", private::helper, Needs::Nothing),

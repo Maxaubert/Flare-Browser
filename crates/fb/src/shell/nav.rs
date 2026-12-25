@@ -513,7 +513,7 @@ impl Shell {
             InternalPage::Bookmarks => self.win.bookmarks_open = true,
             InternalPage::Downloads => {
                 self.downloads.set_open(true);
-                self.downloads.note_seen(self.win.private);
+                self.downloads.note_seen(self.downloads_here());
             }
             InternalPage::Shield => {
                 self.shield.set_open(true);

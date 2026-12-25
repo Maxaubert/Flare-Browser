@@ -60,6 +60,9 @@ export component ExtensionsPage inherits Rectangle {
     in-out property <string> field;
     // Install by store id is on (a normal run; an e2e run only with its local store).
     in property <bool> store-on;
+    // A private window: the list shows, and is changed in a normal one.
+    in property <bool> private;
+    property <bool> gets: root.store-on && !root.private;
     callback get-extensions();
     property <string> placeholder: root.store-on ? "A Chrome Web Store link, or the full path of a folder, .crx or .zip file" : "The full path of a folder, .crx or .zip file";
     callback install(string);
@@ -126,9 +129,9 @@ export component ExtensionsPage inherits Rectangle {
                 tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
                 // Always here (0 wide while the store is off), so the e2e can find its box.
                 get-box := Rectangle {
-                    width: root.store-on && !root.narrow ? get-btn.width : 0px;
+                    width: root.gets && !root.narrow ? get-btn.width : 0px;
                     height: get-btn.height;
-                    visible: root.store-on && !root.narrow;
+                    visible: root.gets && !root.narrow;
                     get-btn := TextButton {
                         kind: 1;
                         icon: Glyphs.link-out;
@@ -138,12 +141,12 @@ export component ExtensionsPage inherits Rectangle {
                 }
             }
             HorizontalLayout {
-                visible: root.narrow && root.store-on;
-                height: root.narrow && root.store-on ? self.preferred-height : 0px;
-                padding-top: root.narrow && root.store-on ? 12px : 0px;
+                visible: root.narrow && root.gets;
+                height: root.narrow && root.gets ? self.preferred-height : 0px;
+                padding-top: root.narrow && root.gets ? 12px : 0px;
                 alignment: start;
                 get-below := Rectangle {
-                    width: root.narrow && root.store-on ? get-btn2.width : 0px;
+                    width: root.narrow && root.gets ? get-btn2.width : 0px;
                     height: get-btn2.height;
                     get-btn2 := TextButton {
                         kind: 1;
@@ -155,6 +158,8 @@ export component ExtensionsPage inherits Rectangle {
             }
             Rectangle { height: 22px; }
             HorizontalLayout {
+                visible: !root.private;
+                height: root.private ? 0px : self.preferred-height;
                 spacing: 8px;
                 input := Field {
                     horizontal-stretch: 1;
@@ -173,20 +178,21 @@ export component ExtensionsPage inherits Rectangle {
                     }
                 }
             }
-            Rectangle { height: 8px; }
+            Rectangle { height: root.private ? 0px : 8px; }
             Text {
-                text: root.message != "" ? root.message
+                text: root.private ? "Extensions are off in private windows. Open Settings in a normal window to add or change them."
+                    : root.message != "" ? root.message
                     : root.store-on ? "Or paste a store link, or the path of a folder, .crx or .zip file."
                     : "A folder needs a manifest.json.";
                 font-family: Theme.font-ui;
                 font-size: 12px;
-                color: root.message-error ? Ink.danger : Theme.dim;
+                color: root.message-error && !root.private ? Ink.danger : Theme.dim;
                 wrap: word-wrap;
             }
             if root.rows.length == 0: EmptyState {
                 glyph: Glyphs.puzzle;
                 title: "No extensions yet";
-                line: root.store-on ? "Get one from the store, or install a file above." : "Paste a path above to install one.";
+                line: root.private ? "" : root.store-on ? "Get one from the store, or install a file above." : "Paste a path above to install one.";
             }
             if root.rows.length > 0: GroupTitle { text: "Installed"; }
             if root.rows.length > 0: Card {
@@ -287,7 +293,7 @@ export component ExtensionsPage inherits Rectangle {
                                     color: Theme.dim;
                                     wrap: word-wrap;
                                 }
-                                if !root.rows-narrow: HorizontalLayout {
+                                if !root.private && !root.rows-narrow: HorizontalLayout {
                                     padding-top: 6px;
                                     spacing: 6px;
                                     alignment: start;
@@ -306,7 +312,7 @@ export component ExtensionsPage inherits Rectangle {
                                     }
                                 }
                                 // Narrow: one under the other, each as wide as its label.
-                                if root.rows-narrow: VerticalLayout {
+                                if !root.private && root.rows-narrow: VerticalLayout {
                                     padding-top: 6px;
                                     spacing: 4px;
                                     if row.has-action: HorizontalLayout {
@@ -338,6 +344,7 @@ export component ExtensionsPage inherits Rectangle {
                                 padding-top: 2px;
                                 sw := Switch {
                                     checked: row.enabled;
+                                    enabled: !root.private;
                                     label: row.enabled ? "Turn " + row.name + " off" : "Turn " + row.name + " on";
                                     toggled => { root.toggle(i); }
                                     tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }

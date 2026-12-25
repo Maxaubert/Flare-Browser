@@ -79,6 +79,9 @@ impl Shell {
             pinned: t.pinned,
             busy: self.busy(id, page, true),
             viewless: !self.has_view(id),
+            // What a private tab holds (its form, its place) has nowhere to be kept, and its view may be the last that keeps
+            // the private windows signed in.
+            stays: is_private(id),
         })
     }
 
@@ -238,9 +241,6 @@ impl Shell {
                 self.web.suspend(id);
                 false
             }
-            // What a private tab holds (its form, its place) has nowhere to be kept, and its view may be the last that keeps
-            // the private windows signed in.
-            Step::Discard if is_private(id) => false,
             Step::Discard => self.discard(id, xy),
         }
     }

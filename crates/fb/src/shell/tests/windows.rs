@@ -234,7 +234,7 @@ fn a_window_not_restored_yet_keeps_its_tabs_in_the_session() {
 fn a_download_toasts_in_the_window_it_started_in() {
     let (mut s, _fake, _seen, two) = two_windows();
     assert!(s.select(two));
-    s.download_wins.insert(7, two);
+    s.download_wins.insert(7, (two, false));
     assert!(s.select(MAIN_WINDOW));
     s.download_moved(7, true, true);
     assert_eq!(s.toasts(), 0);

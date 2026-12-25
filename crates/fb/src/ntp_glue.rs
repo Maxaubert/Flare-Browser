@@ -1013,7 +1013,7 @@ impl Ctl {
                 let items: Vec<Value> = self
                     .shell
                     .downloads()
-                    .items_for(false)
+                    .items_for(crate::downloads::Shown::Normal)
                     .take(12)
                     .map(|i| {
                         let size = i.total.unwrap_or(i.received);

@@ -454,7 +454,7 @@ impl Shell {
                 if let Some(p) = self.pages.get_mut(&tab) {
                     p.wait = None;
                 }
-                self.begin_download(id, &file, &url);
+                self.begin_download(id, &tab, &file, &url);
                 // The page stays where it was, so the bar shows its address again, and its count.
                 self.back_to_committed(&tab);
                 self.keep_blocked_count(&tab);
@@ -898,7 +898,6 @@ impl Shell {
                         self.win.find.matches = None;
                         self.start_find(&tab);
                     }
-                    self.fit_private_zoom(&tab);
                 }
                 if failed {
                     let how = crate::local_page::failed_as(&status);

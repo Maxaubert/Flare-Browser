@@ -75,8 +75,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 use crate::backend::{
     ClearWhat, ColorScheme, ControllerProbe, CookieImport, CookieSameSite, DownloadControl,
     DownloadState, ExtChange, FindAsk, FindMatches, ImportCookie, KeyFilter, KeyPress,
-    LoadedExtension, Nav, NoteKind, PageBridge, PageLook, PageScripts, RequestFilter, Sink, Slot,
-    ViewSink, WebBackend, WebEvent, WebNote, ZoomRule,
+    LoadedExtension, NO_NORMAL_VIEW, Nav, NoteKind, PageBridge, PageLook, PageScripts,
+    RequestFilter, Sink, Slot, ViewSink, WebBackend, WebEvent, WebNote, ZoomRule,
 };
 use crate::bridge::DocBridge;
 use crate::filter::{DocScripts, MainDocument, filter_requests, watch_requests};
@@ -620,7 +620,7 @@ impl WebHost {
         (self.state.views.iter())
             .filter(|(s, _)| !is_private(&s.owner))
             .find_map(|(_, v)| v.live.as_ref().map(|l| l.webview.clone()))
-            .ok_or_else(|| "no web view yet".to_string())
+            .ok_or_else(|| NO_NORMAL_VIEW.to_string())
     }
 
     /// The person's profile, reached through any live view of it, as the extension calls need it.
@@ -1326,7 +1326,7 @@ impl WebHost {
                     view.page_zoom = Some(PageZoom::hear(
                         &live.controller,
                         &live.webview,
-                        Rc::clone(&self.zoom_rule),
+                        (&slot.owner, Rc::clone(&self.zoom_rule)),
                         ViewSink::new(&self.sink, slot),
                     ));
                 }

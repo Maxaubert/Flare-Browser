@@ -226,6 +226,8 @@ impl Ctl {
         };
         let Some(id) = self.shell.new_window(true) else {
             log::warn!("no more windows");
+            self.shell.say(shell::Said::WindowLimit);
+            self.sync();
             return;
         };
         let place = self.place_like(&app, None);
@@ -327,6 +329,12 @@ impl Ctl {
 
     /// The window `id`'s close was asked for (its button, Alt+F4, its last tab).
     pub(crate) fn ask_close(&mut self, id: WinId) {
+        if !self.ending && self.select(id) && self.shell.ask_private_close() {
+            // It may be behind, or minimised (closed from the taskbar).
+            self.front_window(id);
+            self.apply(vec![UiAct::FocusDialog]);
+            return;
+        }
         if self.parked.is_empty() {
             self.shut_down();
             return;

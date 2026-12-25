@@ -1258,16 +1258,18 @@ impl Ctl {
         app.set_perm_letter(v.perm_drawer.letter.as_str().into());
         app.set_perm_text(v.perm_drawer.text.as_str().into());
         app.set_perm_more(i32::try_from(v.perm_drawer.more).unwrap_or(i32::MAX));
+        app.set_perm_once_only(v.perm_drawer.once_only);
         self.show_site_permissions(app, v);
         app.set_private_window(v.private);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
-        if self.win.downloads_shown == Some(d.generation()) {
+        let which = self.shell.downloads_here();
+        if self.win.downloads_shown == Some((d.generation(), which)) {
             return;
         }
-        self.win.downloads_shown = Some(d.generation());
+        self.win.downloads_shown = Some((d.generation(), which));
         let rows: Vec<DownloadItem> = d
-            .items_for(v.private)
+            .items_for(which)
             .map(|i| DownloadItem {
                 id: i.id.to_string().as_str().into(),
                 file: i.file().as_str().into(),
@@ -1440,6 +1442,10 @@ impl Ctl {
             DialogView::Failed(why) => {
                 app.set_ext_dialog_mode(3);
                 app.set_ext_dialog_error(why.as_str().into());
+            }
+            DialogView::EndDownloads(n) => {
+                app.set_ext_dialog_mode(4);
+                app.set_ext_dialog_error(extensions::end_downloads_text(*n).into());
             }
         }
         let icon = icon_path

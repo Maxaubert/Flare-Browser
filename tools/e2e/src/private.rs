@@ -1,11 +1,14 @@
 //! Private windows (docs/private-windows.md), against the real engine.
 //!
 //! - `private-window`: Ctrl+Shift+N opens a private window on its own page; its views are InPrivate ones; a login in
-//!   either kind of window is not known in the other; a tab dragged from one to the other stays; a login ends with the
+//!   either kind of window is not known in the other; a tab dragged from one to the other stays, and the drag says so;
+//!   a login ends with the
 //!   last private window, and that window's tab does not come back.
 //! - `private-leaves-nothing`: what a private window does (pages, storage, a cache, a download, a zoom, a window open
 //!   at the quit) is in no file of the profile. The same in the normal window is, so the search can find it.
 //! - `private-extensions`: an extension marks a page in the normal window and not in a private one.
+//! - `private-close-asks`: the tab menu's row opens one; closing the last one with a download under way asks first;
+//!   "Keep open" keeps the file coming in, "Close window" ends it. Two private windows, or no download: no question.
 //! - `private-popup`: a page's popup is private too, and ads are blocked in both.
 //! - `private-handoff`: an address from another program goes to a normal window; with only a private one open, a normal
 //!   window is made for it and has the closed one's tabs again.
@@ -105,6 +108,12 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     // A private tab let go over the normal window stays where it is.
     run.cmd(json!({"do": "drag-start", "index": 0}))?;
     run.cmd(json!({"do": "drag-to", "x": 20, "y": 44, "window": 0}))?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(
+        s["drag"]["refused"] == true && s["drag"]["incoming"] == false,
+        "the drag says that the tab stays",
+        &s,
+    )?;
     run.cmd(json!({"do": "drag-drop"}))?;
     std::thread::sleep(Duration::from_millis(500));
     let s = run.cmd(json!({"do": "noop"}))?;
@@ -314,6 +323,63 @@ pub fn extensions(ctx: &Ctx) -> Result<(), String> {
     run.script_until(false, "the mark after a reload", &mark, WAIT, |v| {
         v == "ran"
     })?;
+    run.quit()
+}
+
+pub fn close_asks(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/boot", "fb-e2e boot")?;
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    // The row "New private window".
+    run.cmd(json!({"do": "menu-pick", "item": 13}))?;
+    run.wait_for("a private window", BOOT, |s| {
+        windows(s).len() == 2 && windows(s)[1]["private"] == true
+    })?;
+    focus(&mut run, 1)?;
+    run.wait_for("its blank tab", BOOT, |s| {
+        ids(s).len() == 1 && active(s).starts_with('p') && tabs(s)[0]["probe"]["in_private"] == true
+    })?;
+    let running = |s: &Value| {
+        rows(s) == 1
+            && s["downloads"]["items"][0]["state"] == "running"
+            && s["downloads"]["items"][0]["received"].as_u64().unwrap_or(0) > 0
+    };
+    run.cmd(json!({"do": "address", "text": format!("{}/slow.bin", ctx.base)}))?;
+    run.wait_for("the slow download", WAIT, running)?;
+    let asked = |s: &Value| {
+        s["extensions"]["dialog"]["mode"] == "end-downloads"
+            && s["extensions"]["dialog"]["count"] == 1
+    };
+    // Another private window: this one closes without a question.
+    open_private(&mut run, 3)?;
+    run.cmd(json!({"do": "close-window"}))?;
+    run.wait_for("the second private window gone", WAIT, |s| {
+        windows(s).len() == 2
+    })?;
+    focus(&mut run, 1)?;
+    run.wait_for("the first private window", WAIT, running)?;
+    // The last one asks, and stays.
+    run.cmd(json!({"do": "close-window"}))?;
+    let s = run.wait_for("the question", WAIT, asked)?;
+    check(windows(&s).len() == 2, "the window is still there", &s)?;
+    check_park(&s)?;
+    shot(ctx, &mut run, "private-close")?;
+    run.cmd(json!({"do": "dialog-click", "yes": false}))?;
+    let s = run.wait_for("no question", WAIT, |s| s["extensions"]["dialog"].is_null())?;
+    check(
+        windows(&s).len() == 2 && running(&s),
+        "the window and its download stay",
+        &s,
+    )?;
+    run.cmd(json!({"do": "close-window"}))?;
+    run.wait_for("the question again", WAIT, asked)?;
+    run.cmd(json!({"do": "dialog-click", "yes": true}))?;
+    run.wait_for("the window is gone", WAIT, |s| windows(s).len() == 1)?;
+    focus(&mut run, 0)?;
+    let s = run.wait_for("the normal window", WAIT, |s| active(s) == "t1")?;
+    check(rows(&s) == 0, "the download is in no list", &s)?;
+    // Nothing comes in: no question.
+    open_private(&mut run, 2)?;
+    close(&mut run, 1)?;
     run.quit()
 }
 

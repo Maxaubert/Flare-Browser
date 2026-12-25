@@ -125,8 +125,8 @@ export component PopupMenu inherits Window {
     in property <length> max-h: 800px;
     out property <length> want-w: root.tab ? 188px : min(root.wide ? 248px : 208px, root.max-w - 8px);
     // The tab menu's rows (counted here: a layout's preferred height does not follow its `if` rows before it is
-    // drawn): five always, and the ones the flags add. 28 px a row, the line and the padding 17 px.
-    property <int> tab-count: 5 + (root.web-tab ? 2 : 0) + (root.has-link ? 1 : 0) + (root.can-sleep ? 1 : 0)
+    // drawn): six always, and the ones the flags add. 28 px a row, the line and the padding 17 px.
+    property <int> tab-count: 6 + (root.web-tab ? 2 : 0) + (root.has-link ? 1 : 0) + (root.can-sleep ? 1 : 0)
         + (root.can-split ? 1 : 0) + (root.in-split ? 2 : 0) + (root.can-move ? 1 : 0);
     property <length> tab-h: root.tab-count * 28px + 17px;
     out property <length> want-h: root.tab ? min(root.tab-h, max(36px, root.max-h - 8px)) : MenuFit.panel-h(root.items.length, root.max-h);
@@ -134,7 +134,7 @@ export component PopupMenu inherits Window {
     out property <length> rows-view-h: root.want-h - 8px;
     // The tab menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep,
     // 6 split with current tab, 7 remove from split, 8 separate all, 9 move to new window, 10 duplicate, 11 copy link,
-    // 12 mute or unmute.
+    // 12 mute or unmute, 13 new private window.
     callback tab-picked(int);
     callback picked(int);
 
@@ -168,6 +168,11 @@ export component PopupMenu inherits Window {
                     label: "New tab";
                     icon: Glyphs.plus-sidebar;
                     picked => { root.tab-picked(0); }
+                }
+                MenuItem {
+                    label: "New private window";
+                    icon: Glyphs.private;
+                    picked => { root.tab-picked(13); }
                 }
                 MenuItem {
                     label: "Reload";

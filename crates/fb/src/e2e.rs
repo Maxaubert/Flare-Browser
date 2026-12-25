@@ -1053,6 +1053,7 @@ fn dialog_json(d: Option<&crate::extensions::DialogView>) -> Value {
             json!({"mode": "remove", "id": id, "name": name})
         }
         Some(DialogView::Failed(why)) => json!({"mode": "failed", "error": why}),
+        Some(DialogView::EndDownloads(n)) => json!({"mode": "end-downloads", "count": n}),
     }
 }
 
@@ -1343,8 +1344,8 @@ pub fn find_json(shell: &Shell, ui: &UiFacts) -> Value {
 /// The downloads: the folder, the list's rows and the button's mark.
 pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
     let d = shell.downloads();
-    let private = shell.private();
-    let mark = d.mark(private);
+    let which = shell.downloads_here();
+    let mark = d.mark(which);
     json!({
         "folder": d.folder().map(|p| p.to_string_lossy().into_owned()),
         "loaded": d.loaded(),
@@ -1354,7 +1355,7 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
         "active": mark.active,
         "fraction": mark.fraction,
         "done_mark": mark.done,
-        "items": d.items_for(private).map(|i| json!({
+        "items": d.items_for(which).map(|i| json!({
             "id": i.id,
             "file": i.file(),
             "path": i.path.to_string_lossy(),
@@ -1434,7 +1435,7 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
             "replaces": p.replaces,
             "icon": p.icon.as_ref().map(|i| i.to_string_lossy().into_owned()),
         })),
-        "dialog": dialog_json(x.dialog().as_ref()),
+        "dialog": dialog_json(if shell.close_asked() { shell.view().ext_dialog } else { x.dialog() }.as_ref()),
         "dialog_drawn": ui.dialog_drawn,
         "dialog_focused": ui.dialog_focused,
         "dialog_yes": ui.dialog_yes,

@@ -189,6 +189,27 @@ impl Status {
     }
 }
 
+/// Which downloads a window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Normal,
+    /// A private window's own kind.
+    Private,
+    /// A private window with no normal one open: the normal downloads of this run too, or nobody could see or stop one.
+    Alone,
+}
+
+impl Shown {
+    /// The places in [`Downloads::unseen_done`].
+    fn kinds(self) -> &'static [usize] {
+        match self {
+            Shown::Normal => &[0],
+            Shown::Private => &[1],
+            Shown::Alone => &[0, 1],
+        }
+    }
+}
+
 /// One download in the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -210,6 +231,8 @@ pub struct Item {
     sample: Option<(i64, u64)>,
     /// Of a private window: in memory only, and shown in private windows only.
     pub private: bool,
+    /// Begun in this run.
+    fresh: bool,
 }
 
 impl Item {
@@ -257,6 +280,7 @@ impl Item {
             speed: 0.0,
             sample: None,
             private: false,
+            fresh: false,
         }
     }
 }
@@ -323,14 +347,20 @@ impl Downloads {
         &self.items
     }
 
-    /// The downloads a window shows: a private window its own kind's, any other the rest.
-    pub fn items_for(&self, private: bool) -> impl Iterator<Item = &Item> {
-        self.items.iter().filter(move |i| i.private == private)
+    /// The downloads a window shows.
+    pub fn items_for(&self, shown: Shown) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(move |i| match shown {
+            Shown::Normal => !i.private,
+            Shown::Private => i.private,
+            Shown::Alone => i.private || i.fresh,
+        })
     }
 
     /// The engine's ids of the private downloads under way.
     pub fn private_running(&self) -> Vec<u64> {
-        self.items_for(true).filter_map(|i| i.engine).collect()
+        (self.items_for(Shown::Private))
+            .filter_map(|i| i.engine)
+            .collect()
     }
 
     /// The last private window closed: its downloads leave the list (the files stay).
@@ -374,10 +404,17 @@ impl Downloads {
     }
 
     /// The person looked (the popup is open, or the list): the button's check mark goes.
-    pub fn note_seen(&mut self, private: bool) {
-        if std::mem::take(&mut self.unseen_done[usize::from(private)]) {
+    pub fn note_seen(&mut self, shown: Shown) {
+        if self.unseen(shown) {
+            for kind in shown.kinds() {
+                self.unseen_done[*kind] = false;
+            }
             self.changed();
         }
+    }
+
+    fn unseen(&self, shown: Shown) -> bool {
+        shown.kinds().iter().any(|k| self.unseen_done[*k])
     }
 
     /// What the store is to do now (taken, so each is sent once).
@@ -467,6 +504,7 @@ impl Downloads {
                 speed: 0.0,
                 sample: Some((now, 0)),
                 private,
+                fresh: true,
             },
         );
         self.starts += 1;
@@ -644,9 +682,9 @@ impl Downloads {
         }
     }
 
-    /// The button's mark, in a private window or another.
-    pub fn mark(&self, private: bool) -> Mark {
-        let active: Vec<&Item> = (self.items_for(private))
+    /// The button's mark.
+    pub fn mark(&self, shown: Shown) -> Mark {
+        let active: Vec<&Item> = (self.items_for(shown))
             .filter(|i| i.status.active())
             .collect();
         let fraction = if active.is_empty() || active.iter().any(|i| i.total.is_none()) {
@@ -659,7 +697,7 @@ impl Downloads {
         Mark {
             active: active.len(),
             fraction,
-            done: self.unseen_done[usize::from(private)],
+            done: self.unseen(shown),
         }
     }
 }
@@ -1076,12 +1114,12 @@ mod tests {
     #[test]
     fn the_mark_counts_what_runs_and_how_far() {
         let mut d = list(Some(r"C:\dl"));
-        assert_eq!(d.mark(false), Mark::default());
+        assert_eq!(d.mark(Shown::Normal), Mark::default());
         d.begin(1, ("u", "a"), false, 1, |_| false);
         d.begin(2, ("u", "b"), false, 1, |_| false);
         d.progress(1, 25, Some(100), DownloadState::Running, 2);
         assert_eq!(
-            d.mark(false),
+            d.mark(Shown::Normal),
             Mark {
                 active: 2,
                 fraction: None,
@@ -1090,7 +1128,7 @@ mod tests {
         );
         d.progress(2, 25, Some(100), DownloadState::Paused, 2);
         assert_eq!(
-            d.mark(false),
+            d.mark(Shown::Normal),
             Mark {
                 active: 2,
                 fraction: Some(0.25),
@@ -1104,28 +1142,31 @@ mod tests {
         let mut d = list(Some(r"C:\dl"));
         d.begin(1, ("u", "a"), false, 1, |_| false);
         assert_eq!(
-            (d.starts(), d.finishes(), d.mark(false).done),
+            (d.starts(), d.finishes(), d.mark(Shown::Normal).done),
             (1, 0, false)
         );
         d.progress(1, 50, Some(100), DownloadState::Running, 2);
-        assert!(!d.mark(false).done);
+        assert!(!d.mark(Shown::Normal).done);
         d.progress(1, 100, Some(100), DownloadState::Done, 3);
-        assert_eq!((d.finishes(), d.mark(false).done), (1, true));
+        assert_eq!((d.finishes(), d.mark(Shown::Normal).done), (1, true));
         // Looking clears it; the next one sets it again.
-        d.note_seen(false);
-        assert!(!d.mark(false).done);
+        d.note_seen(Shown::Normal);
+        assert!(!d.mark(Shown::Normal).done);
         d.begin(2, ("u", "b"), false, 4, |_| false);
         d.progress(2, 5, Some(10), DownloadState::Cancelled, 5);
-        assert!(!d.mark(false).done, "a cancel is no news");
+        assert!(!d.mark(Shown::Normal).done, "a cancel is no news");
         d.progress(2, 5, Some(10), DownloadState::Cancelled, 6);
         d.begin(3, ("u", "c"), false, 7, |_| false);
         d.progress(3, 10, Some(10), DownloadState::Done, 8);
-        assert!(d.mark(false).done);
+        assert!(d.mark(Shown::Normal).done);
         d.begin(4, ("u", "d"), true, 9, |_| false);
         d.progress(4, 10, Some(10), DownloadState::Done, 10);
-        d.note_seen(false);
-        assert!(!d.mark(false).done, "a look at the list");
-        assert!(d.mark(true).done, "a private window's own is another");
+        d.note_seen(Shown::Normal);
+        assert!(!d.mark(Shown::Normal).done, "a look at the list");
+        assert!(
+            d.mark(Shown::Private).done,
+            "a private window's own is another"
+        );
     }
 
     #[test]

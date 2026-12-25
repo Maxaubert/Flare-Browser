@@ -314,6 +314,37 @@ fn the_permission_drawer_and_icons_draw() {
             .collect::<Vec<_>>(),
     )));
     save_png("permission-drawer", &app);
+    app.set_private_window(true);
+    app.set_perm_once_only(true);
+    save_png("permission-drawer-private", &app);
+}
+
+/// The question before the last private window closes with a download under way, in a wide and a small window.
+#[test]
+fn the_question_before_a_private_window_closes_draws() {
+    use fb_theme::look::Palette;
+    for (tone, pal, dark) in [
+        ("dark", Palette::dark(), true),
+        ("light", Palette::light(), false),
+    ] {
+        crate::look::apply_theme(&pal, dark, false);
+        for (w, h) in [(1100u32, 700u32), (560, 400)] {
+            let app = window(1, w, h, false, 0, true);
+            crate::look::join(&app, &app);
+            app.set_private_window(true);
+            app.set_ext_dialog_mode(4);
+            app.set_ext_dialog_error(crate::extensions::end_downloads_text(2).into());
+            app.set_ext_dialog_open(true);
+            save_png(&format!("private-close-{tone}-{w}x{h}"), &app);
+            assert!(app.get_ext_dialog_yes_w() > 60.0 && app.get_ext_dialog_no_w() > 60.0);
+            let right = app.get_ext_dialog_no_x() + app.get_ext_dialog_no_w();
+            assert!(right <= w as f32, "{tone} {w}x{h}");
+            // Two lines of words at least: the card is taller than with one.
+            let tall = app.get_layout_facts().card_h;
+            app.set_ext_dialog_error("One line.".into());
+            assert!(tall > app.get_layout_facts().card_h + 10.0, "{tall}");
+        }
+    }
 }
 
 /// All four permission icons never take the address's text away: a narrow field shows fewer.
@@ -1484,6 +1515,9 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
         "uBlock Origin authors".into(),
     ])));
     save_png(&name("s5-shield"), &app);
+    app.set_private_window(true);
+    save_png(&name("s5-shield-private"), &app);
+    app.set_private_window(false);
     let clear = app.global::<crate::ClearData>();
     clear.set_history(true);
     clear.set_cache(true);
@@ -1537,6 +1571,11 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
         },
     ])));
     save_png(&name("s6-extensions"), &app);
+    let rows = app.get_layout_facts().ext_switch_right;
+    app.set_private_window(true);
+    app.set_ext_store_on(true);
+    save_png(&name("s6-extensions-private"), &app);
+    assert_eq!(app.get_layout_facts().ext_switch_right, rows);
 }
 
 /// Round H3: the settings page inside the real window, every section, as pictures (the harness that looks at it).
@@ -2111,8 +2150,8 @@ fn h5_every_theme_pictures() {
         menu.set_can_move(true);
         menu.set_web_tab(true);
         menu.set_has_link(true);
-        assert_eq!((menu.get_want_w(), menu.get_want_h()), (188.0, 325.0));
-        menu.window().set_size(slint::PhysicalSize::new(188, 325));
+        assert_eq!((menu.get_want_w(), menu.get_want_h()), (188.0, 353.0));
+        menu.window().set_size(slint::PhysicalSize::new(188, 353));
         menu.show().expect("shown");
         assert!(save_win(&format!("h5-{tone}-menu"), menu.window()) > 1000);
         menu_pictures(&menu, tone);
@@ -3248,8 +3287,8 @@ fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
         menu.set_can_move(on(3));
         menu.set_web_tab(on(4));
         menu.set_has_link(on(5));
-        // New tab, Reload, Pin, Keep awake and Close always; 28 px a row, the line and the padding 17 px.
-        let rows = 5
+        // New tab, New private window, Reload, Pin, Keep awake and Close always; 28 px a row, the line and the padding 17 px.
+        let rows = 6
             + [0, 1, 3, 5].into_iter().filter(|b| on(*b)).count()
             + if on(2) { 2 } else { 0 }
             + if on(4) { 2 } else { 0 };

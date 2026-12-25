@@ -729,6 +729,8 @@ pub enum MenuItem {
     CopyLink,
     /// Silences the tab, or gives it its sound back.
     Mute,
+    /// A new private window, as Ctrl+Shift+N.
+    PrivateWindow,
 }
 
 impl MenuItem {
@@ -747,6 +749,7 @@ impl MenuItem {
             10 => Some(MenuItem::Duplicate),
             11 => Some(MenuItem::CopyLink),
             12 => Some(MenuItem::Mute),
+            13 => Some(MenuItem::PrivateWindow),
             _ => None,
         }
     }
@@ -785,7 +788,7 @@ pub struct Shell {
     /// The same of the private windows, and the zoom of their pages: tab to site and percent. Neither outlives the last
     /// one.
     private_cert_errors: BTreeSet<String>,
-    private_zoom: BTreeMap<String, (String, u16)>,
+    private_zoom: Rc<std::cell::RefCell<BTreeMap<String, (String, u16)>>>,
     ext: Option<ExtPlan>,
     ext_state: ExtState,
     /// The tab the extension probe runs in (the first tab).
@@ -859,7 +862,7 @@ pub struct Shell {
     lib_win: WinId,
     dialog_win: WinId,
     /// The window each download under way started in (its toast shows there).
-    download_wins: BTreeMap<u64, WinId>,
+    download_wins: BTreeMap<u64, (WinId, bool)>,
     /// Saved windows not restored yet, with the window made for each: the session keeps them until they are back.
     unopened: Vec<(Option<WinId>, SavedWindow)>,
     /// The tab each download came from, by the engine's id, until it ends.
@@ -1013,7 +1016,7 @@ impl Shell {
             doc_seq: 0,
             cert_errors: BTreeSet::new(),
             private_cert_errors: BTreeSet::new(),
-            private_zoom: BTreeMap::new(),
+            private_zoom: Rc::default(),
             ext: None,
             ext_state: ExtState::default(),
             ext_tab: None,
@@ -1696,7 +1699,7 @@ impl Shell {
             },
             downloads_open: self.page_up(InternalPage::Downloads),
             bookmarks_open: self.win.bookmarks_open,
-            downloads_mark: self.downloads.mark(self.win.private),
+            downloads_mark: self.downloads.mark(self.downloads_here()),
             perm_drawer: {
                 let d = self
                     .perm_tab()
@@ -1715,10 +1718,9 @@ impl Shell {
             clear: self.clear.clone(),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
             shield: {
-                // The switch of a site is saved, so a private window offers none.
+                // The switch of a site is saved, so a private window only shows it.
                 let site = self.site_page();
-                let url = if self.win.private { "" } else { &site.url };
-                let mut v = self.shield.view(url, site.blocked);
+                let mut v = self.shield.view(&site.url, site.blocked);
                 v.open = self.page_up(InternalPage::Shield);
                 v
             },
@@ -1726,10 +1728,13 @@ impl Shell {
             settings_open: self.win.settings_open,
             setup_open: self.win.setup_open,
             ext_popup: self.win.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
-            ext_dialog: self
-                .exts
-                .dialog()
-                .filter(|_| self.dialog_win == self.win_id),
+            ext_dialog: if self.win.close_ask {
+                Some(DialogView::EndDownloads(
+                    self.downloads.private_running().len(),
+                ))
+            } else {
+                (self.exts.dialog()).filter(|_| self.dialog_win == self.win_id)
+            },
             ext_bubble: self.win.bubble.as_ref().map(|(name, _)| name.clone()),
             omni: self.win.omni == Omni::Open,
             quick: self.win.quick == Omni::Open,
@@ -1746,7 +1751,7 @@ impl Shell {
 
     /// The person looked at the downloads (the popup is open): the button's check mark goes.
     pub fn downloads_seen(&mut self) {
-        self.downloads.note_seen(self.win.private);
+        self.downloads.note_seen(self.downloads_here());
     }
 
     /// Changes whenever what [`Shell::records`] gives changes.
@@ -2269,6 +2274,7 @@ impl Shell {
         self.close_menu();
         match item {
             MenuItem::NewTab => self.new_blank_tab(),
+            MenuItem::PrivateWindow => vec![UiAct::NewPrivateWindow],
             MenuItem::Reload => {
                 self.reload(&id);
                 Vec::new()

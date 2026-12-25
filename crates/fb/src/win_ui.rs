@@ -108,7 +108,7 @@ pub(crate) struct WinUi {
     /// Where an address field permission icon's menu was asked for.
     pub(crate) site_menu_at: (f32, f32),
     /// The downloads list's count as last handed to the window.
-    pub(crate) downloads_shown: Option<u64>,
+    pub(crate) downloads_shown: Option<(u64, downloads::Shown)>,
     /// The still's cover while the page's view hides (PR 15, [`still_cover`]), its timer, and when covers were
     /// shown and went (wall clock ms, and why), for the e2e.
     pub(crate) cover: Option<still_cover::Cover>,

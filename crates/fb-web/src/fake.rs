@@ -281,7 +281,7 @@ impl WebBackend for FakeWeb {
         }
         let page_corners = s.page_corners;
         let zoom = match &s.zoom_rule {
-            Some(rule) if slot.is_page() => rule(url),
+            Some(rule) if slot.is_page() => rule(&slot.owner, url),
             _ => 1.0,
         };
         s.dead.remove(slot);
@@ -311,7 +311,7 @@ impl WebBackend for FakeWeb {
         {
             let mut s = self.state.borrow_mut();
             s.calls.push(Call::Navigate(tab.into(), url.into()));
-            let zoom = s.zoom_rule.as_ref().map(|rule| rule(url));
+            let zoom = s.zoom_rule.as_ref().map(|rule| rule(tab, url));
             if let Some(v) = s.views.get_mut(&Slot::page(tab)) {
                 v.url = url.into();
                 v.zoom = zoom.unwrap_or(v.zoom);

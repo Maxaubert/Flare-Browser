@@ -132,6 +132,9 @@ impl Shell {
 
     /// The page's install field. The dialog it opens takes the keys, as for the store's button (Escape cancels).
     pub fn ext_install(&mut self, text: &str) -> Vec<UiAct> {
+        if self.win.private {
+            return Vec::new();
+        }
         self.dialog_win = self.win_id;
         self.exts.install(text);
         self.flush_ext();
@@ -163,6 +166,9 @@ impl Shell {
 
     /// The extensions page's "Get extensions": the store's home opens in a new tab in front.
     pub fn ext_get(&mut self) -> Vec<UiAct> {
+        if self.win.private {
+            return Vec::new();
+        }
         let Some(home) = self.store.as_ref().and_then(|s| s.home.clone()) else {
             return Vec::new();
         };
@@ -189,10 +195,6 @@ impl Shell {
     /// what is installed), `{"kind":"click"}` when the person pressed the store's own Add or Remove button. The id
     /// is the one of the tab's address as the shell knows it, never one the page names.
     pub(super) fn on_store_bridge(&mut self, tab: &str, context: i64, payload: &str) -> Vec<UiAct> {
-        // Extensions are off in a private window.
-        if is_private(tab) {
-            return Vec::new();
-        }
         let kind = serde_json::from_str::<serde_json::Value>(payload)
             .ok()
             .and_then(|v| v.get("kind")?.as_str().map(str::to_string))
@@ -214,7 +216,10 @@ impl Shell {
                     return Vec::new();
                 };
                 self.close_ext_popup("the store's button");
-                if self.exts.has(&id) {
+                if is_private(tab) {
+                    self.dialog_win = self.win_id;
+                    self.exts.refuse_private();
+                } else if self.exts.has(&id) {
                     self.dialog_win = self.win_id;
                     self.exts.ask_remove(&id);
                 } else {
@@ -260,11 +265,9 @@ impl Shell {
         let Some(&context) = self.store_tabs.get(tab) else {
             return;
         };
-        let ids: Vec<&str> = self
-            .exts
-            .registry()
-            .entries
-            .iter()
+        // The page shows them in its button: a private one is told of none.
+        let ids: Vec<&str> = (self.exts.registry().entries.iter())
+            .filter(|_| !is_private(tab))
             .map(|e| e.id.as_str())
             .collect();
         let js = format!(
@@ -286,12 +289,20 @@ impl Shell {
         }
     }
 
-    /// The dialog's yes ("Add extension", "Remove"), or its Cancel (Escape too).
+    /// The dialog's yes ("Add extension", "Remove"), or its Cancel (Escape too). The question before a close has the
+    /// dialog's card too, and goes first.
     pub fn ext_dialog(&mut self, yes: bool) -> Vec<UiAct> {
+        if self.win.close_ask {
+            return self.answer_close(yes);
+        }
         if !self.exts.dialog_open() {
             return Vec::new();
         }
-        if yes {
+        if yes && self.win.private {
+            // Its own window closed under it.
+            self.exts.dialog_cancel();
+            self.exts.refuse_private();
+        } else if yes {
             self.exts.dialog_confirm();
         } else {
             self.exts.dialog_cancel();
@@ -313,8 +324,12 @@ impl Shell {
         self.store_tabs.keys().cloned().collect()
     }
 
-    /// The id of the page's row at `index`.
+    /// The id of the page's row at `index`. None in a private window: the page only shows what there is (its changes go
+    /// through a page of the person's own profile, and there may be none).
     fn ext_row(&self, index: usize) -> Option<String> {
+        if self.win.private {
+            return None;
+        }
         self.exts
             .registry()
             .entries
@@ -367,9 +382,6 @@ impl Shell {
 
     /// A row's Options: its options page opens in a new tab in front.
     pub fn ext_options(&mut self, index: usize) -> Vec<UiAct> {
-        if self.win.private {
-            return Vec::new();
-        }
         let Some(url) = self
             .ext_row(index)
             .and_then(|id| self.exts.options_url(&id))

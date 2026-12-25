@@ -244,7 +244,9 @@ pub(crate) fn wire_window(app: &AppWindow, win: WinId) {
         if CTL.with(|c| c.borrow().is_none()) {
             quit::ask();
         }
-        if others {
+        // It asks first about the downloads that end with it.
+        let asks = win_now(win, |c| c.shell.close_asked()) == Some(true);
+        if others || asks {
             slint::CloseRequestResponse::KeepWindowShown
         } else {
             slint::CloseRequestResponse::HideWindow

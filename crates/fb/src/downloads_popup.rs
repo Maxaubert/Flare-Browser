@@ -491,7 +491,7 @@ impl Ctl {
     /// The rows the mode shows, given to the window (a row set in place keeps its bar gliding).
     fn sync_dl_popup_rows(&mut self) {
         let d = self.shell.downloads();
-        let items: Vec<&downloads::Item> = d.items_for(self.shell.private()).collect();
+        let items: Vec<&downloads::Item> = d.items_for(self.shell.downloads_here()).collect();
         let now = now_ms();
         let picked: Vec<usize> = match self.win.dpop.mode {
             Mode::Toast => toast_rows(&items, now),
@@ -803,7 +803,7 @@ impl Ctl {
             "seen": self.win.dpop.seen,
             "steps": self.win.dpop.steps,
             "opened": self.win.dpop.opened,
-            "done_mark": self.shell.downloads().mark(self.shell.private()).done,
+            "done_mark": self.shell.downloads().mark(self.shell.downloads_here()).done,
         })
     }
 }

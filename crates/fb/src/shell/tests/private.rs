@@ -1,7 +1,9 @@
 //! Tests of `shell/private.rs`: what a private window keeps to itself.
 
 use super::*;
+use crate::downloads::Shown;
 use fb_store::Write;
+use fb_web::DownloadState;
 use fb_web::PermissionKind::Camera;
 
 const A: &str = "http://127.0.0.1:1/a";
@@ -140,6 +142,10 @@ fn a_tab_stays_on_its_side() {
     };
     s.drag_across(Some((other, over)));
     assert_eq!(s.drag_across_window(), None);
+    assert!(
+        s.drag_shown().is_some_and(|d| d.refused),
+        "the chip says so"
+    );
     let acts = s.drag_release();
     let moves = |a: &UiAct| matches!(a, UiAct::TearOff { .. } | UiAct::MoveAcross { .. });
     assert!(!acts.iter().any(moves), "{acts:?}");
@@ -192,8 +198,8 @@ fn a_download_there_keeps_its_file_and_no_row() {
         });
     };
     begin(&mut s, "p2", 7);
-    assert_eq!(s.downloads().items_for(true).count(), 1);
-    assert_eq!(s.downloads().items_for(false).count(), 0);
+    assert_eq!(s.downloads().items_for(Shown::Private).count(), 1);
+    assert_eq!(s.downloads().items_for(Shown::Normal).count(), 0);
     assert_eq!(s.view().downloads_mark.active, 1);
     assert!(s.select(MAIN_WINDOW));
     assert_eq!(s.view().downloads_mark.active, 0);
@@ -210,8 +216,224 @@ fn a_download_there_keeps_its_file_and_no_row() {
     assert_eq!(writes(&mut s), []);
 }
 
+fn download(s: &mut Shell, tab: &str, id: u64) {
+    s.on_event(WebEvent::Download {
+        tab: tab.into(),
+        id,
+        file: format!("{id}.bin"),
+        host: "h".into(),
+        url: "http://127.0.0.1:1/x".into(),
+    });
+}
+
+fn ended(s: &mut Shell, id: u64, state: DownloadState) {
+    s.on_event(WebEvent::DownloadProgress {
+        id,
+        received: 5,
+        total: Some(5),
+        state,
+    });
+}
+
+/// The view of a closed popup lives on for its download, and may start another while any window is selected.
 #[test]
-fn it_never_sleeps_and_ai_tools_get_nothing_of_its_page() {
+fn a_download_is_of_its_tabs_kind_whatever_window_is_in_front() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, fake, _, private) = with_private(Some(dir.path().to_path_buf()));
+    assert!(s.select(MAIN_WINDOW));
+    s.set_front(MAIN_WINDOW);
+    let toasts = s.toasts();
+    download(&mut s, "p77", 7);
+    assert_eq!(writes(&mut s), []);
+    assert_eq!(s.downloads().items_for(Shown::Normal).count(), 0);
+    ended(&mut s, 7, DownloadState::Done);
+    assert_eq!(writes(&mut s), []);
+    assert_eq!(s.toasts(), toasts, "not said in the normal window");
+    assert!(s.select(private));
+    assert_eq!(s.toasts(), 2);
+    // The other way round: a normal tab's file is kept, though the private window is selected.
+    s.set_front(private);
+    download(&mut s, "t78", 8);
+    assert!(matches!(writes(&mut s)[..], [Write::PutDownload(_)]));
+    assert_eq!(s.downloads().items_for(Shown::Private).count(), 1);
+    // With no private window left there is none.
+    assert!(s.close_window(private));
+    download(&mut s, "p77", 9);
+    let refused = Call::Download(9, None);
+    assert!(fake.calls().contains(&refused), "{:?}", fake.calls().last());
+}
+
+#[test]
+fn the_last_private_window_asks_before_it_ends_a_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _, _, private) = with_private(Some(dir.path().to_path_buf()));
+    assert!(!s.ask_private_close(), "nothing comes in");
+    download(&mut s, "p2", 7);
+    // Not while another private window stays, nor in a normal one.
+    let other = s.new_window(true).expect("a window");
+    assert!(!s.ask_private_close());
+    s.drop_empty_window(other);
+    assert!(s.select(MAIN_WINDOW));
+    assert!(!s.ask_private_close());
+    assert!(s.select(private));
+    assert!(s.ask_private_close());
+    assert_eq!(s.view().ext_dialog, Some(DialogView::EndDownloads(1)));
+    assert!(s.overlay_open());
+    // Keep open.
+    assert!(!s.ext_dialog(false).contains(&UiAct::CloseWindow));
+    assert!(s.view().ext_dialog.is_none() && !s.overlay_open());
+    // Close: the next ask goes through.
+    assert!(s.ask_private_close());
+    assert_eq!(s.ext_dialog(true), [UiAct::CloseWindow]);
+    assert!(!s.ask_private_close());
+    // The file came in while it asked: nothing to ask, and the window stays.
+    assert!(s.ask_private_close());
+    assert!(s.select(MAIN_WINDOW));
+    ended(&mut s, 7, DownloadState::Done);
+    assert_eq!(s.selected(), MAIN_WINDOW);
+    assert!(s.select(private));
+    assert!(!s.close_asked() && !s.overlay_open());
+    assert!(!s.ask_private_close());
+}
+
+#[test]
+fn a_normal_download_shows_in_a_private_window_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _, _, private) = with_private(Some(dir.path().to_path_buf()));
+    assert!(s.select(MAIN_WINDOW));
+    download(&mut s, "t1", 8);
+    assert!(s.select(private));
+    assert_eq!(s.view().downloads_mark.active, 0);
+    assert!(s.close_window(MAIN_WINDOW));
+    assert_eq!(s.downloads_here(), Shown::Alone);
+    assert_eq!(s.view().downloads_mark.active, 1);
+    let toasts = s.toasts();
+    ended(&mut s, 8, DownloadState::Done);
+    assert_eq!(s.toasts(), toasts + 1);
+    assert_eq!(s.downloads().items_for(Shown::Alone).count(), 1);
+    assert!(s.view().downloads_mark.done);
+    s.downloads_seen();
+    assert!(!s.view().downloads_mark.done);
+}
+
+/// Its page is drawn at its own zoom from the first moment, not once it has loaded.
+#[test]
+fn a_zoom_there_holds_for_the_next_page_as_it_comes() {
+    let (s, fake, seen, _) = with_private(None);
+    let mut s = s.with_zoom(crate::site_zoom::SiteZoom::default());
+    s.on_key(&ctrl(vk::OEM_PLUS), false);
+    let zoom = |tab: &str| fake.probe(tab).map(|p| p.zoom_milli);
+    s.go_to("p2", "http://127.0.0.1:1/next");
+    assert_eq!(zoom("p2"), Some(1100));
+    s.go_to("p2", "http://other.example/");
+    assert_eq!(zoom("p2"), Some(1000), "another site has its own");
+    drain(&mut s, &seen);
+    assert!(s.select(MAIN_WINDOW));
+    s.go_to("t1", "http://127.0.0.1:1/next");
+    assert_eq!(zoom("t1"), Some(1000));
+}
+
+#[test]
+fn the_icons_menu_there_is_for_its_tab() {
+    let (mut s, fake, _, _) = with_private(None);
+    s.on_event(WebEvent::Url {
+        tab: "p2".into(),
+        url: format!("{ORIGIN}/c"),
+    });
+    ask(&mut s, "p2", 1, Camera);
+    assert!(s.view().perm_drawer.once_only);
+    s.permission_choose(2);
+    s.open_site_menu(0);
+    let menu = s.view().site_menu.expect("its menu");
+    assert_eq!(menu.items.last().unwrap(), "For this private tab only");
+    s.site_menu_pick(1);
+    ask(&mut s, "p2", 2, Camera);
+    assert_eq!(answered(&fake), [(1, false), (2, true)]);
+    s.open_site_menu(0);
+    s.site_menu_pick(2);
+    assert!(fake.calls().contains(&Call::Go("p2".into(), Nav::Reload)));
+    assert_eq!(writes(&mut s), []);
+}
+
+/// Extensions are changed in a normal window, and the store's button in a private one says so.
+#[test]
+fn the_stores_button_there_says_why_it_installs_nothing() {
+    let (s, fake, seen) = shell();
+    let mut s = s.with_store(Some(StoreSite::real()));
+    s.open(A, rect(800));
+    let w = s.new_window(true).expect("a window");
+    assert!(s.select(w));
+    s.place(rect(800));
+    s.open_private_tab();
+    let tab = s.active().expect("a tab").to_string();
+    let page = format!("https://chromewebstore.google.com/detail/dark-reader/{STORE_ID}");
+    s.go_to(&tab, &page);
+    drain(&mut s, &seen);
+    assert_eq!(click_store(&mut s), [UiAct::FocusDialog]);
+    assert!(matches!(
+        s.view().ext_dialog,
+        Some(DialogView::Failed(why)) if why.contains("private")
+    ));
+    assert!(s.take_ext_jobs().is_empty());
+    s.ext_dialog(false);
+    assert!(s.view().ext_dialog.is_none());
+    s.toggle_extensions();
+    assert!(s.ext_install(STORE_ID).is_empty() && s.ext_get().is_empty());
+    assert!(s.take_ext_jobs().is_empty());
+    let asked = |c: &Call| matches!(c, Call::RemoveExtension(_) | Call::EnableExtension(..));
+    assert!(!fake.calls().iter().any(asked));
+}
+
+#[test]
+fn the_ad_blocking_page_there_names_the_site_and_its_count() {
+    let (mut s, _, _, _) = with_private(None);
+    for _ in 0..12 {
+        s.on_event(WebEvent::Blocked { tab: "p2".into() });
+    }
+    let v = s.view().shield;
+    assert!(!v.site.is_empty());
+    assert_eq!(v.count, 12);
+    let before = s.view().shield.site_on;
+    s.shield_switch(false);
+    assert_eq!(s.view().shield.site_on, before, "the switch is saved");
+}
+
+#[test]
+fn the_tab_menu_opens_a_private_window() {
+    let (mut s, _, _) = shell();
+    s.open(A, rect(800));
+    s.open_menu("t1", Instant::now());
+    let item = MenuItem::of_index(13).expect("the row");
+    assert_eq!(s.menu_pick(item), [UiAct::NewPrivateWindow]);
+}
+
+/// Idle past the discard time, with a page the engine did not suspend: it is asked once, not at every tick.
+#[test]
+fn a_private_tab_long_idle_is_left_alone() {
+    let (mut s, fake, seen, _) = with_private(None);
+    s.new_blank_tab();
+    drain(&mut s, &seen);
+    let t0 = Instant::now();
+    s.tick(t0);
+    for ms in 0..100 {
+        let before = reads(&fake, "p2").len();
+        s.tick(t0 + 2 * fb_tabs::sleep::DISCARD_AFTER + Duration::from_millis(50 * ms));
+        if reads(&fake, "p2").len() > before {
+            answer(&mut s, &fake, &seen, "p2", "[0,0]");
+        }
+        // The engine would not suspend it.
+        s.on_event(WebEvent::Suspended {
+            tab: "p2".into(),
+            ok: false,
+        });
+    }
+    assert_eq!(reads(&fake, "p2").len(), 1);
+    assert_eq!(count(&fake, &Call::Suspend("p2".into())), 1);
+    assert!(!s.is_asleep("p2"));
+}
+
+#[test]
+fn its_view_never_closes_in_the_back_and_ai_tools_get_nothing_of_its_page() {
     let (mut s, fake, _, _) = with_private(None);
     s.new_blank_tab();
     assert!(!s.can_sleep_now("p2"));

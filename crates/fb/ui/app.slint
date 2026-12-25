@@ -482,6 +482,7 @@ export component AppWindow inherits Window {
     in property <string> perm-letter;
     in property <string> perm-text;
     in property <int> perm-more;
+    in property <bool> perm-once-only;
     callback perm-choose(int);
     in property <[PermIcon]> perm-icons;
     callback perm-icon(int, length, length, length, length);
@@ -1264,6 +1265,7 @@ export component AppWindow inherits Window {
                     letter: root.perm-letter;
                     text: root.perm-text;
                     more: root.perm-more;
+                    once-only: root.perm-once-only;
                     top-pad: root.row-across ? 14px : 40px;
                     choose(i) => { root.perm-choose(i); }
                 }
@@ -1451,6 +1453,7 @@ export component AppWindow inherits Window {
                             count: root.shield-count;
                             site: root.shield-site;
                             site-on: root.shield-site-on;
+                            private: root.private-window;
                             all-on: root.shield-all-on;
                             lists-line: root.shield-lists;
                             credits: root.shield-credits;
@@ -1473,6 +1476,7 @@ export component AppWindow inherits Window {
                             message: root.ext-message;
                             message-error: root.ext-message-error;
                             busy: root.ext-busy;
+                            private: root.private-window;
                             field <=> root.ext-field;
                             store-on: root.ext-store-on;
                             get-extensions => { root.ext-get(); }

@@ -4,6 +4,7 @@
 use fb_tabs::restore::SavedWindow;
 
 use super::*;
+use crate::downloads::Shown;
 
 impl Shell {
     /// The selected window is a private one.
@@ -25,6 +26,25 @@ impl Shell {
         Some(self.front_normal)
             .filter(|id| self.state_of(*id).is_some() && normal(id))
             .or_else(|| self.windows().into_iter().find(normal))
+    }
+
+    /// The window of its kind used last (None: none is open).
+    pub(super) fn window_for(&self, private: bool) -> Option<WinId> {
+        if !private {
+            return self.normal_window();
+        }
+        Some(self.front)
+            .filter(|id| self.private_window(*id))
+            .or_else(|| (self.windows().into_iter()).find(|id| self.private_window(*id)))
+    }
+
+    /// The downloads the selected window shows.
+    pub fn downloads_here(&self) -> Shown {
+        match (self.win.private, self.normal_window()) {
+            (false, _) => Shown::Normal,
+            (true, Some(_)) => Shown::Private,
+            (true, None) => Shown::Alone,
+        }
     }
 
     /// Another normal window than the selected one is open.
@@ -65,9 +85,60 @@ impl Shell {
         Some(saved.clone())
     }
 
+    /// The selected window is the last private one.
+    fn last_private(&self) -> bool {
+        self.win.private && !self.parked.values().any(|w| w.private)
+    }
+
+    /// The selected window's close was asked for. True: its downloads would end with it, so the person is asked first
+    /// (the dialog's card), and it stays until the answer.
+    pub fn ask_private_close(&mut self) -> bool {
+        if std::mem::take(&mut self.win.close_sure)
+            || !self.last_private()
+            || self.downloads.private_running().is_empty()
+        {
+            return false;
+        }
+        self.close_menu();
+        self.close_site_menu();
+        self.win.close_ask = true;
+        self.follow_overlay(Instant::now());
+        true
+    }
+
+    /// The question of [`Shell::ask_private_close`] is up in the selected window.
+    pub fn close_asked(&self) -> bool {
+        self.win.close_ask
+    }
+
+    /// The question's answer.
+    pub(super) fn answer_close(&mut self, yes: bool) -> Vec<UiAct> {
+        self.win.close_ask = false;
+        self.follow_overlay(Instant::now());
+        if yes {
+            self.win.close_sure = true;
+            return vec![UiAct::CloseWindow];
+        }
+        vec![self.focus_front()]
+    }
+
+    /// A download ended: with none left there is nothing to ask, and the window stays open.
+    pub(super) fn recheck_close_ask(&mut self) {
+        if !self.downloads.private_running().is_empty() {
+            return;
+        }
+        let back = self.win_id;
+        for win in self.windows() {
+            if self.select(win) && std::mem::take(&mut self.win.close_ask) {
+                self.follow_overlay(Instant::now());
+            }
+        }
+        self.select(back);
+    }
+
     /// The selected window is about to close and is the last private one: its downloads end with it.
     pub(super) fn end_private_downloads(&mut self) {
-        if !self.win.private || self.parked.values().any(|w| w.private) {
+        if !self.last_private() {
             return;
         }
         for engine in self.downloads.private_running() {
@@ -80,7 +151,7 @@ impl Shell {
         if !self.any_private() {
             self.downloads.forget_private();
             self.private_cert_errors.clear();
-            self.private_zoom.clear();
+            self.private_zoom.borrow_mut().clear();
         }
     }
 

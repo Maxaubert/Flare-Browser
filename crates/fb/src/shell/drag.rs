@@ -90,6 +90,8 @@ pub struct DragShown {
     pub preview: Option<(PhysRect, Kind)>,
     /// Carried here from another window: the chip shows over the sidebar too.
     pub foreign: bool,
+    /// Over a window it cannot go to: a release changes nothing.
+    pub refused: bool,
 }
 
 fn opposite(side: Side) -> Side {
@@ -643,6 +645,7 @@ impl Shell {
                 over: i.over,
                 preview: boxed(&i.zone).filter(|_| i.over == Over::Page),
                 foreign: true,
+                refused: false,
             });
         }
         let carry = self.win.drag.carry().filter(|c| c.live)?;
@@ -658,6 +661,7 @@ impl Shell {
             over: c.over,
             preview: boxed(&c.zone),
             foreign: false,
+            refused: c.refused,
         })
     }
 

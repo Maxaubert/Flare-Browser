@@ -96,9 +96,9 @@ impl Shell {
         self.lib.suggesting() && self.lib_win == self.win_id
     }
 
-    /// The extensions' dialog is open in this window.
+    /// The extensions' dialog, or the question before a close, is open in this window.
     fn dialog_here(&self) -> bool {
-        self.exts.dialog_open() && self.dialog_win == self.win_id
+        self.win.close_ask || (self.exts.dialog_open() && self.dialog_win == self.win_id)
     }
 
     /// An overlay other than the added bubble is open.

@@ -2,6 +2,7 @@
 // button or the extensions page's field ("Add <name>?", with the extension's icon and what it may do in plain words,
 // the raw list behind "Details"), for a remove from the store's button ("Remove <name>?"), while an install is got
 // ready, and when it could not go on. The page under it is covered by its still and dimmed (spec section 3).
+// The card also asks before a private window closes with its downloads under way.
 // Escape cancels; Enter does nothing, so a key meant for the page never adds an extension.
 //
 // And the bubble under the title bar's cog once an extension was added; it goes by itself.
@@ -34,7 +35,7 @@ component DialogIcon inherits Rectangle {
 }
 
 export component ExtDialog inherits Rectangle {
-    // 0: getting it ready, 1: the install's prompt, 2: a remove's question, 3: it could not go on.
+    // 0: getting it ready, 1: the install's prompt, 2: a remove's question, 3: it could not go on, 4: a close that ends downloads.
     in property <int> mode;
     in property <string> name;
     // Under the name: the version, or the update it is ("Updates 1.0 to 1.1").
@@ -55,6 +56,7 @@ export component ExtDialog inherits Rectangle {
     callback confirm();
     callback cancel();
     property <bool> show-details;
+    property <bool> has-yes: root.mode == 1 || root.mode == 2 || root.mode == 4;
     public function focus-dialog() { keys.focus(); }
     // What the Details button does (the e2e's way to it on a short page).
     public function toggle-details() { root.show-details = !root.show-details; }
@@ -150,6 +152,7 @@ export component ExtDialog inherits Rectangle {
                             text: root.mode == 0 ? "Getting the extension ready..."
                                 : root.mode == 1 ? "Add \"" + root.name + "\"?"
                                 : root.mode == 2 ? "Remove \"" + root.name + "\"?"
+                                : root.mode == 4 ? "Close and stop downloading?"
                                 : "The extension could not be added";
                             font-family: Theme.font-ui;
                             font-size: 15px;
@@ -235,13 +238,15 @@ export component ExtDialog inherits Rectangle {
                         wrap: word-wrap;
                     }
                 }
-                if root.mode == 3: VerticalLayout {
+                if root.mode == 3 || root.mode == 4: VerticalLayout {
                     padding-top: 10px;
                     Text {
+                        // A layout asks a wrapped text for one line only: worked out from its length, as the shield page's.
+                        min-height: ceil(root.error.character-count / max(1, floor((root.card-w - 40px) / (self.font-size * 0.52)))) * self.font-size * 1.4;
                         text: root.error;
                         font-family: Theme.font-ui;
                         font-size: 12.5px;
-                        color: Ink.danger;
+                        color: root.mode == 4 ? Theme.text-soft : Ink.danger;
                         wrap: word-wrap;
                     }
                 }
@@ -281,12 +286,12 @@ export component ExtDialog inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
             // Always here (0 wide when the mode has no yes), so the e2e can find its box.
             yes-box := Rectangle {
-                width: root.mode == 1 || root.mode == 2 ? yes-btn.width : 0px;
+                width: root.has-yes ? yes-btn.width : 0px;
                 height: yes-btn.height;
-                visible: root.mode == 1 || root.mode == 2;
+                visible: root.has-yes;
                 yes-btn := TextButton {
                     kind: 1;
-                    label: root.mode == 2 ? "Remove" : "Add extension";
+                    label: root.mode == 4 ? "Close window" : root.mode == 2 ? "Remove" : "Add extension";
                     clicked => { root.confirm(); }
                 }
             }
@@ -295,7 +300,7 @@ export component ExtDialog inherits Rectangle {
                 height: no-btn.height;
                 no-btn := TextButton {
                     kind: 0;
-                    label: root.mode == 3 ? "Close" : "Cancel";
+                    label: root.mode == 4 ? "Keep open" : root.mode == 3 ? "Close" : "Cancel";
                     clicked => { root.cancel(); }
                 }
             }

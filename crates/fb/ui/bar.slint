@@ -777,7 +777,7 @@ export component PrivateChip inherits Rectangle {
     }
     TouchArea {
         changed has-hover => {
-            root.tip(self.has-hover ? "Private window: nothing here is kept" : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+            root.tip(self.has-hover ? "Private window: only downloaded files and bookmarks stay" : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
         }
     }
 }

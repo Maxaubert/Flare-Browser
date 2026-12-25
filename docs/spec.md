@@ -390,9 +390,10 @@ Between windows (tab drag step 5):
 - The downloads toast shows in the window the download started in; the extensions' dialog and added bubble stay in the
   window the install was asked in.
 
-Private windows (2026-12-25, [private-windows.md](private-windows.md)): Ctrl+Shift+N. Their tabs use the engine's
+Private windows (2026-12-25, [private-windows.md](private-windows.md)): Ctrl+Shift+N or a tab's menu. Their tabs use the engine's
 InPrivate profile, which ends with the last of them; nothing of them reaches the history, the session, the closed tabs or
-another saved record. Extensions are off, AI tools get nothing of them, and no tab moves between the two kinds.
+another saved record. Extensions are off, AI tools get nothing of them, and no tab moves between the two kinds. Closing
+the last one asks first while a private download is still coming in.
 
 ## 8. Downloads and find
 
