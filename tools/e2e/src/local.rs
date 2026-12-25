@@ -471,6 +471,13 @@ pub fn link(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the person's own address waits", WAIT, |s| {
         local(s)["waiting"][0].is_string()
     })?;
+    // Another site, and its link back to the same address.
+    go(&mut run, &page, "fb-e2e boot")?;
+    run.script(false, &format!("location.href = '{url}'; 1"))?;
+    run.wait_for("the failed page again", WAIT, |s| {
+        s["url"] == url.as_str() && s["bar"]["loading"] == false
+    })?;
+    nothing(&mut run, "a site's link back is no wait")?;
     run.quit()
 }
 
@@ -554,6 +561,22 @@ pub fn send_server(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "card-press", "what": "act"}))?;
     let s = run.wait_for("the text sent", Duration::from_secs(40), |s| sent_is(s, 1))?;
     check(term_tabs(&s).len() == 2, "a tab of its own", &s)?;
+    // Its agent ends: the server still has its row.
+    let agent = s["agents"][0]["id"].clone();
+    run.cmd(json!({"do": "term-close-tab", "index": 1}))?;
+    let s = run.wait_for("one tab, no rows", WAIT, |s| {
+        term_tabs(s).len() == 1 && s["agents"][0].is_null() && s["terminals"][0].is_null()
+    })?;
+    check(agent.is_u64(), "the agent had a row", &s)?;
+    run.cmd(json!({"do": "term-new-tab"}))?;
+    run.wait_for(
+        "two terminals with a row each",
+        Duration::from_secs(40),
+        |s| {
+            let rows = |k: &str| s[k].as_array().map_or(0, Vec::len);
+            rows("terminals") + rows("agents") == 2
+        },
+    )?;
     back_to_server(&mut run)?;
     run.quit()
 }

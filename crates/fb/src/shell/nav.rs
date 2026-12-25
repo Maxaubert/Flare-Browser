@@ -422,7 +422,14 @@ impl Shell {
                 self.touch(&id);
                 if let Some(p) = self.pages.get_mut(&id) {
                     p.quiet = None;
-                    p.wait = None;
+                    let goes = match nav {
+                        Nav::Back => p.can_back,
+                        Nav::Forward => p.can_forward,
+                        _ => true,
+                    };
+                    if goes {
+                        p.wait = None;
+                    }
                 }
                 self.web.go(&id, nav);
             }

@@ -24,7 +24,7 @@ pub(crate) struct Row {
     /// The terminal tab, and its window.
     tab: u64,
     window: WinId,
-    /// None: a terminal with no agent (a shell, a dev server) beside one that has one. Its row is the only way back.
+    /// None: a terminal with no agent (a shell, a dev server) beside another tab. Its row is the only way to it.
     agent: Option<Agent>,
     letter: String,
     name: String,
@@ -154,8 +154,9 @@ fn look_at(
             line2,
         });
     }
-    if !rows.is_empty() {
-        rows.extend(plain.into_iter().map(|tab| Row {
+    // With one tab there is nothing to go to.
+    if rows.len() + plain.len() > 1 {
+        rows.extend(plain.into_iter().zip(1..).map(|(tab, n)| Row {
             tab,
             window: id,
             agent: None,
@@ -164,7 +165,11 @@ fn look_at(
             task: String::new(),
             state: State::Ready,
             hooks: false,
-            line1: "Terminal".into(),
+            line1: if n == 1 {
+                "Terminal".into()
+            } else {
+                format!("Terminal {n}")
+            },
             line2: "No agent".into(),
         }));
     }

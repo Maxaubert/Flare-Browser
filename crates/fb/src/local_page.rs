@@ -234,11 +234,14 @@ impl Own {
         }
     }
 
-    /// A navigation to `url` began (`new`), or is redirected there from `from`.
+    /// A navigation to `url` began (`new`; the tab went to `from` before), or is redirected there from `from`. A new one
+    /// that nobody sent is the page's, but for the same page once more (a reload, the engine's own tries).
     pub fn began(&mut self, url: &str, new: bool, from: &str) {
         if new {
             if self.sent.as_deref().is_some_and(|s| same_address(s, url)) {
                 self.at = self.sent.take();
+            } else if !(self.is(from) && same_address(from, url)) {
+                self.at = None;
             }
         } else if self.is(from) && local_origin(from) == local_origin(url) {
             self.at = Some(url.to_string());
@@ -507,7 +510,19 @@ mod tests {
         assert!(o.is("http://localhost:5173/login") && !o.is(a));
         o.began(b, true, "http://localhost:5173/login");
         assert!(!o.is(b));
-        o.moved("http://localhost:5173/login", "http://localhost:5173/home");
+        // A page the person was on before, and a site's link back to it.
+        o.send(a);
+        o.began(a, true, b);
+        o.began(a, true, a);
+        assert!(o.is(a), "the same page once more");
+        o.send("https://example.com/");
+        o.began("https://example.com/", true, a);
+        o.began(a, true, "https://example.com/");
+        assert!(!o.is(a));
+        // The page's own step.
+        o.send(a);
+        o.began(a, true, a);
+        o.moved(a, "http://localhost:5173/home");
         assert!(o.is("http://localhost:5173/home"));
         // A site sends it here: not the address the person chose.
         let mut o = Own::NONE;

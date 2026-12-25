@@ -710,8 +710,8 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
   hooks, so they are only Running, or Needs you while they show a question at their start. Gone: the program ended while
   its tab stays; the row goes when you look at that tab with the panel open and its window in front, or when the tab
   closes.
-- A terminal tab with no agent, beside one with an agent, has a row too: "Terminal", "No agent". It is the only way back
-  to a dev server that runs there.
+- A terminal tab with no agent, beside another tab, has a row too: "Terminal", "No agent". It is the only way back to a
+  dev server that runs there.
 - A click on a row brings its window forward with its terminal tab in front in the open panel. It never shuts the
   panel.
 - The list takes at most 4 rows and at most 40 % of the tab list's room, one row at least, and scrolls beyond that.

@@ -202,11 +202,23 @@ fn a_page_s_link_to_a_server_that_is_not_there_never_waits() {
     drain(&mut s, &seen);
     failed(&mut s, &opened, reset, 1, "12");
     assert_eq!(wait_of(&s, &opened), None);
-    // The person's own Enter there is waited for.
+    // The person's own Enter there is waited for, also after a stop and a reload.
     s.go_to(&id, reset);
     failed(&mut s, &id, reset, 4, "12");
     assert!(wait_of(&s, &id).is_some());
     assert_eq!(navigations(&fake), [reset]);
+    s.pick(&id);
+    s.go(Nav::Stop);
+    assert_eq!(wait_of(&s, &id), None);
+    s.go(Nav::Reload);
+    failed(&mut s, &id, reset, 5, "12");
+    assert!(wait_of(&s, &id).is_some());
+    // Then another site, and its link back to the same address.
+    s.go_to(&id, "https://example.com/");
+    loading(&mut s, &id, "https://example.com/", 6);
+    loaded(&mut s, &id, "https://example.com/", 6, "ok");
+    failed(&mut s, &id, reset, 7, "12");
+    assert_eq!(wait_of(&s, &id), None);
 }
 
 /// Review of PR 192: an answer that came between the person's Enter and the engine's word of it took the tab back.
@@ -218,6 +230,14 @@ fn a_server_s_answer_does_not_take_back_a_tab_sent_elsewhere() {
         let at = Instant::now() + Duration::from_secs(2);
         let probe = s.take_local_probes(at).remove(0);
         if back {
+            // With nowhere to go back to the wait goes on.
+            s.go(Nav::Back);
+            assert!(wait_of(&s, &id).is_some());
+            s.on_event(WebEvent::History {
+                tab: id.clone(),
+                can_back: true,
+                can_forward: false,
+            });
             s.go(Nav::Back);
         } else {
             s.go_to(&id, "https://example.com/");
