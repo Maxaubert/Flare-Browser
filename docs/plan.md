@@ -1347,7 +1347,8 @@ Known gaps:
   page says the element is, e2e `zoom-site`.)
 - The glow follows the page area, not a tab: if the person brings another tab to the front during a turn, the glow
   shows around that one.
-- One turn for the app: two `claude` sessions in two terminal tabs share it (the first stop ends it).
+- One glow for the app: two `claude` sessions in two terminal tabs share it (the first stop ends it). Their turns,
+  waits and cards are apart since 2026-12-25 (quick-message.md 2.8).
 - An interrupt (Esc in Claude Code) sends no stop: the glow goes after 60 s without a request.
 - The rings are painted on the UI thread (four scoped worker threads a frame). Measured 2026-12-07 on Max's PC: about
   3 ms a frame at 2140 by 988 device px, about 5 ms at 3325 by 1393; the first frame of a new size (its angle maps)

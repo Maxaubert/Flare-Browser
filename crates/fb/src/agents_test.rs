@@ -1,0 +1,181 @@
+//! The agent list in the sidebar and the card's foot line, headless (docs/quick-message.md 2.8): their room, a click,
+//! and pictures (under `FB_LOOK_SHOT_DIR` when it is set).
+
+use slint::ComponentHandle;
+use slint::platform::{PointerEventButton, WindowEvent};
+
+use crate::layout_test::window;
+use crate::{AgentRow, AppWindow, Motion};
+
+const SLACK: f32 = 1.5;
+
+fn agent(id: u64, icon: i32, line1: &str, line2: &str, needs: bool) -> AgentRow {
+    AgentRow {
+        id: id.to_string().into(),
+        icon,
+        letter: "E".into(),
+        line1: line1.into(),
+        line2: line2.into(),
+        needs,
+    }
+}
+
+fn some(n: usize) -> Vec<AgentRow> {
+    let all = [
+        agent(
+            1,
+            0,
+            "Find a usb-c cable under 200 kr",
+            "Claude \u{b7} Working \u{b7} 4 min",
+            false,
+        ),
+        agent(
+            1_000_001,
+            0,
+            "Rewrite the report's introduction",
+            "Claude 2 \u{b7} Needs you \u{b7} now",
+            true,
+        ),
+        agent(2_000_001, 1, "Codex", "Running \u{b7} 12 min", false),
+        agent(3_000_001, 3, "Echo", "Gone \u{b7} 1 h", false),
+        agent(4_000_001, 2, "Antigravity", "Running \u{b7} now", false),
+        agent(5_000_001, 0, "Claude 3", "Ready \u{b7} now", false),
+    ];
+    all.into_iter().take(n).collect()
+}
+
+fn set(app: &AppWindow, rows: Vec<AgentRow>) {
+    app.set_agents(slint::ModelRc::new(slint::VecModel::from(rows)));
+}
+
+fn save(name: &str, w: &slint::Window) {
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    slint::platform::update_timers_and_animations();
+    let shot = w.take_snapshot().expect("a snapshot");
+    let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") else {
+        return;
+    };
+    let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+    let file = std::fs::File::create(path).expect("png file");
+    let mut enc = png::Encoder::new(file, shot.width(), shot.height());
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()
+        .and_then(|mut w| w.write_image_data(shot.as_bytes()))
+        .expect("png data");
+}
+
+/// The tab list, the agents and the foot dock never overlap, in every look, open and as the rail, in small windows; the
+/// agents take at most 40 % of the room and one row at least, and none at all with no agents.
+#[test]
+fn the_agents_keep_clear_of_the_tabs_and_the_dock() {
+    for look in 0..3 {
+        for (w, h) in [(560u32, 400u32), (560, 720), (900, 640), (1400, 1000)] {
+            for collapsed in [false, true] {
+                let app = window(look, w, h, collapsed, 0, false);
+                app.global::<Motion>().set_reduce(true);
+                let bare = app.get_layout_facts();
+                let name = format!("look {look} {w}x{h} collapsed {collapsed}");
+                assert!(bare.agents_h.abs() < f32::EPSILON, "{name}: none, no room");
+                let slot = if collapsed { 36.0 } else { 46.0 };
+                for n in [1, 2, 6] {
+                    set(&app, some(n));
+                    let f = app.get_layout_facts();
+                    let (list_end, end) = (f.tab_list_y + f.tab_list_h, f.agents_y + f.agents_h);
+                    assert!(
+                        list_end <= f.agents_y + SLACK && end <= f.foot_y + SLACK,
+                        "{name}, {n}: list to {list_end}, agents {} to {end}, foot {}",
+                        f.agents_y,
+                        f.foot_y
+                    );
+                    assert!(f.agents_h >= slot, "{name}, {n}: a row at least");
+                    assert!(
+                        f.agents_h <= (bare.tab_list_h * 0.4).max(slot) + 9.0 + SLACK,
+                        "{name}, {n}: {} of {}",
+                        f.agents_h,
+                        bare.tab_list_h
+                    );
+                    assert!((f.tab_list_y - bare.tab_list_y).abs() < SLACK);
+                    assert!(
+                        (f.tab_rows_y - bare.tab_rows_y).abs() < SLACK,
+                        "{name}, {n}: the tabs do not move"
+                    );
+                }
+                set(&app, Vec::new());
+                assert_eq!(app.get_layout_facts(), bare, "{name}: back as it was");
+            }
+        }
+    }
+}
+
+/// A click on a row says its terminal tab, open and in the rail.
+#[test]
+fn a_click_on_a_row_opens_its_agent() {
+    for collapsed in [false, true] {
+        let app = window(1, 900, 640, collapsed, 0, false);
+        app.global::<Motion>().set_reduce(true);
+        set(&app, some(3));
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let g = std::rc::Rc::clone(&got);
+        app.on_agent_open(move |id| g.borrow_mut().push(id.into()));
+        let f = app.get_layout_facts();
+        let slot = if collapsed { 36.0 } else { 46.0 };
+        let at = |i: f32| slint::LogicalPosition::new(22.0, f.agents_y + 8.0 + slot * (i + 0.5));
+        for i in [1.0, 0.0] {
+            let (position, button) = (at(i), PointerEventButton::Left);
+            let w = app.window();
+            w.dispatch_event(WindowEvent::PointerMoved { position });
+            w.dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        }
+        assert_eq!(*got.borrow(), ["1000001", "1"], "collapsed {collapsed}");
+    }
+}
+
+#[test]
+fn the_agents_draw() {
+    for (tone, pal, dark) in [
+        ("dark", fb_theme::look::Palette::dark(), true),
+        ("light", fb_theme::look::Palette::light(), false),
+    ] {
+        crate::look::apply_theme(&pal, dark, false);
+        for (size, w, h, collapsed) in [
+            ("open", 900, 560, false),
+            ("rail", 900, 560, true),
+            ("small", 560, 400, false),
+        ] {
+            let app = window(1, w, h, collapsed, 0, false);
+            app.global::<Motion>().set_reduce(true);
+            crate::look::join(&app, &app);
+            set(&app, some(6));
+            save(&format!("agents-{size}-{tone}"), app.window());
+        }
+        // The card's foot line, under a short notice.
+        let app = AppWindow::new().expect("the window");
+        let card = crate::CardWindow::new().expect("the card");
+        crate::look::join(&card, &app);
+        card.set_mode(3);
+        card.set_heading("Claude needs you".into());
+        card.set_has_verdict(true);
+        card.set_verdict(slint::StyledText::from_plain_text(
+            "Claude needs your permission to use Bash",
+        ));
+        card.set_action("Open terminal".into());
+        let bare = card.get_want_h();
+        card.set_foot_note("Claude 2 \u{b7} 1 more waiting".into());
+        assert!((card.get_want_h() - bare - 24.0).abs() < 0.1);
+        // Its width first (the words wrap to it), then the height it wants.
+        card.window()
+            .set_size(slint::LogicalSize::new(340.0, 200.0));
+        card.show().expect("shown");
+        let h = card.get_want_h();
+        assert!((80.0..200.0).contains(&h), "a short card: {h}");
+        card.window().set_size(slint::LogicalSize::new(340.0, h));
+        save(&format!("agents-card-{tone}"), card.window());
+    }
+    crate::look::apply_theme(
+        &fb_theme::look::Appearance::Dark.resolve().palette,
+        true,
+        false,
+    );
+}

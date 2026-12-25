@@ -385,11 +385,15 @@ export component CardWindow inherits Window {
     // The one button's label ("" for none).
     in property <string> action;
     in-out property <string> reply;
+    // Whose card it is and how many wait behind it ("" for one agent and no other card): a line at the card's foot
+    // (not under the full reply, whose field sits there).
+    in property <string> foot-note;
+    property <length> foot-h: root.foot-note == "" || root.mode == 1 ? 0px : 24px;
     // The host of the table link under the pointer ("" for none), shown at the card's top left.
     in-out property <string> link-hint;
     // The window's height as its content wants it (the window sizes itself to it, up to a cap).
-    out property <length> want-h: root.mode == 1 ? full-want : root.mode == 2 ? question-lay.preferred-height
-        : max(gist-lay.preferred-height, 74px);
+    out property <length> want-h: (root.mode == 1 ? full-want : root.mode == 2 ? question-lay.preferred-height
+        : max(gist-lay.preferred-height, 74px)) + root.foot-h;
     out property <bool> field-focused: reply-field.has-focus || other-field.has-focus;
     // Points the e2e clicks through the window's own pointer events (logical, in the window): the gist's Read all
     // button (the last row of the gist, at its left), the gist's title text, a question's first option.
@@ -480,6 +484,8 @@ export component CardWindow inherits Window {
         // Gist and notice: the face top right.
         Rectangle {
             visible: root.mode == 0 || root.mode == 3;
+            y: 0px;
+            height: root.height - root.foot-h;
             // A short page area cuts the card: the wheel scrolls it (no drag, so a click does as it did).
             gist-scroll := Flickable {
                 width: parent.width;
@@ -638,6 +644,8 @@ export component CardWindow inherits Window {
         // A question: its options as keycaps, Other, and the terminal's button.
         Rectangle {
             visible: root.mode == 2;
+            y: 0px;
+            height: root.height - root.foot-h;
             question-scroll := Flickable {
                 width: parent.width;
                 height: parent.height;
@@ -767,6 +775,29 @@ export component CardWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+
+        if root.foot-h > 0px: Rectangle {
+            y: root.height - root.foot-h;
+            height: root.foot-h;
+            Rectangle {
+                x: 14px;
+                y: 0px;
+                width: parent.width - 28px;
+                height: 1px;
+                background: Theme.wash-14;
+            }
+            Text {
+                x: 14px;
+                width: parent.width - 28px;
+                height: parent.height - 2px;
+                text: root.foot-note;
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.text-soft;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
 

@@ -1534,11 +1534,15 @@ pub fn prompt_key(s: &str) -> String {
         .collect()
 }
 
-/// The prompt hook's request: the turn begins, and the prompt's key (from the hook's input, when it has a prompt).
+/// The prompt hook's request: the turn begins, and the prompt's key and its first line (`task`, for the agent list; from
+/// the hook's input, when it has a prompt).
 pub fn prompt_params(input: &Value) -> Value {
     let mut p = json!({"turn": "start"});
     if let Some(prompt) = input["prompt"].as_str() {
         p["prompt"] = json!(prompt_key(prompt));
+        if let Some(task) = crate::agents::task_of(prompt) {
+            p["task"] = json!(task);
+        }
     }
     p
 }
@@ -2522,10 +2526,17 @@ mod tests {
         }
         assert_eq!(b.len(), BAR_SENT_KEPT);
         assert!(!b.take(Some("n0"), t0));
-        // The prompt hook's request carries the key only.
+        // The prompt hook's request carries the key (a short prompt says no task).
         let p = prompt_params(&json!({"prompt": "a b\nc", "session_id": "s"}));
         assert_eq!(p, json!({"turn": "start", "prompt": "abc"}));
         assert_eq!(prompt_params(&Value::Null), json!({"turn": "start"}));
+    }
+
+    #[test]
+    fn prompt_params_carry_a_clean_task() {
+        let p = prompt_params(&json!({"prompt": "\nFix\u{200B}  the\ttests\nand more"}));
+        assert_eq!(p["task"], "Fix the tests");
+        assert!(prompt_params(&json!({"prompt": "/model opus"}))["task"].is_null());
     }
 
     /// Review of PR 36: a prompt that says nothing of its text (no key, or a long paste's line) is taken for the bar's

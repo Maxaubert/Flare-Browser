@@ -31,6 +31,8 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
 - **Quick message:** Ctrl+Space opens a bar over the page; Enter sends the text to Claude in the terminal with
   the panel closed. The reply comes back as a small card in the page's corner, with Read all for the whole answer
   and a field to reply. Claude's questions show there too, with numbered picks.
+- **Agent list:** the AI tools in your terminal tabs have rows in the sidebar: the task, and whether each one works,
+  is done or needs you. A click opens its terminal tab. Questions from several agents wait their turn.
 - **Settings:** one page behind the cog in the title bar (Ctrl+,), with General, Terminal, Extensions, Ad
   blocking and Toolbar sections.
 

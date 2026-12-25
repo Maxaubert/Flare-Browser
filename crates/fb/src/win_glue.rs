@@ -117,6 +117,7 @@ impl Ctl {
             self.open_failed(id);
             return;
         }
+        self.agents.show_in(app);
         self.shell.set_window_handle(hwnd);
         self.shell.set_ui_scale(app.window().scale_factor());
         self.shell.place(page_rect(app));
@@ -322,6 +323,8 @@ impl Ctl {
         }
         // Hiding a window leaves what it owns on the screen (a card, the search bar and its dim).
         fb_win::owned::hide_owned(closed_hwnd);
+        // Its agents leave the others' lists.
+        self.sync_agents(true);
         if id != MAIN_WINDOW {
             slint::Timer::single_shot(LET_GO_AFTER, move || {
                 let held = WINDOWS.with(|w| w.borrow_mut().remove(&id.0));

@@ -458,10 +458,10 @@ fn shown_rect(
 }
 
 impl Ctl {
-    /// Shows the card `quick.card` holds (a new one as a gist, in place of the old), or hides the window when it holds
+    /// Shows the card `quick.queue` has on show (a new one as a gist, in place of the old), or hides the window when it holds
     /// none. Every change of the card ends here.
     pub(crate) fn sync_card(&mut self) {
-        let Some(card) = self.win.quick.card.clone() else {
+        let Some(card) = self.win.quick.queue.shown.clone() else {
             self.hide_card();
             return;
         };
@@ -502,6 +502,7 @@ impl Ctl {
             // A reply typed and not sent stays in its field.
             w.invoke_to_top();
         }
+        w.set_foot_note(self.card_foot(card.from).into());
         w.set_mode(slint_mode(card.kind, self.win.card.mode));
         w.set_picked(self.win.card.picked.map_or(0, |n| n as i32));
         w.set_other_open(self.win.card.other_open);
@@ -896,12 +897,30 @@ impl Ctl {
         self.write_state();
     }
 
+    /// The line under a card with more than one agent about: whose it is, and how many cards wait behind it.
+    fn card_foot(&self, from: Option<u64>) -> String {
+        let more = match self.win.quick.queue.more() {
+            0 => String::new(),
+            n => format!("{n} more waiting"),
+        };
+        let name = from
+            .filter(|_| self.agents.rows.len() > 1 || !more.is_empty())
+            .and_then(|t| self.win.quick.sessions.get(&t))
+            .map(crate::agents::Session::title)
+            .unwrap_or_default();
+        [name, more]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ")
+    }
+
     /// The card goes (a click on it, Escape, a click in the main window, a full card that lost the keys).
     /// `keys_back`: it held the keys, so the page takes them again.
     fn close_card(&mut self, keys_back: bool) {
         let had = self.win.card.had_keys;
-        self.win.quick.card = None;
-        self.hide_card();
+        // The next one that waits comes in its place, or the window hides.
+        self.card_next();
         if keys_back && had {
             self.apply(vec![crate::shell::UiAct::FocusPage]);
         }
@@ -960,7 +979,8 @@ impl Ctl {
     /// is lost). The full reply is not closed this way (its text and field take clicks): a click outside it or Escape
     /// does; nor a question while its Other field is open (a click by the field would lose what is typed in it).
     fn card_clicked(&mut self) {
-        if self.win.card.shown && self.win.card.mode != Mode::Full && !self.win.card.other_open {
+        let free = self.win.card.mode != Mode::Full && !self.win.card.other_open;
+        if self.win.card.shown && free && self.win.quick.queue.may_close(false, Instant::now()) {
             self.close_card(true);
         }
     }
@@ -1013,10 +1033,12 @@ impl Ctl {
     /// A click in the main window (the page or the chrome): a gist or notice goes; a question stays until answered.
     pub(crate) fn card_page_clicked(&mut self) {
         let closes = self.win.card.shown
+            && self.win.quick.queue.may_close(true, Instant::now())
             && self
                 .win
                 .quick
-                .card
+                .queue
+                .shown
                 .as_ref()
                 .is_some_and(|c| c.kind != CardKind::Question);
         if closes {
@@ -1043,7 +1065,14 @@ impl Ctl {
 
     /// Read all: the whole reply, with the reply field, which takes the keys.
     fn card_read_all(&mut self) {
-        let Some(body) = self.win.quick.card.as_ref().and_then(|c| c.body.clone()) else {
+        let Some(body) = self
+            .win
+            .quick
+            .queue
+            .shown
+            .as_ref()
+            .and_then(|c| c.body.clone())
+        else {
             return;
         };
         self.win.card.mode = Mode::Full;
@@ -1062,13 +1091,14 @@ impl Ctl {
 
     /// The card's one button.
     fn card_act(&mut self) {
-        let Some(action) = self.win.quick.card.as_ref().and_then(|c| c.action) else {
+        let Some(action) = self.win.quick.queue.shown.as_ref().and_then(|c| c.action) else {
             return;
         };
         self.card_action(action);
     }
 
-    /// The full card's reply: sent as the bar sends (the gates, a hold, or a refusal's card in its place).
+    /// The full card's reply: to the agent whose card it is, through the bar's gates (written, held, or a refusal's card
+    /// in its place).
     fn card_reply(&mut self, text: &str) {
         let text: String = text
             .trim()
@@ -1082,7 +1112,8 @@ impl Ctl {
             w.set_reply(SharedString::default());
         }
         let shown = self.win.quick.cards;
-        match self.quick_send(&text) {
+        let from = self.win.quick.queue.shown.as_ref().and_then(|c| c.from);
+        match self.quick_reply(from, &text) {
             // A refused send put its own card in this one's place: the bar opens with the text.
             Sent::Refused => self.win.quick.draft = Some(text.clone()),
             Sent::Now { .. } | Sent::Held if self.win.quick.cards == shown => self.close_card(true),
@@ -1093,7 +1124,7 @@ impl Ctl {
 
     /// A question's option, by its number: typed into the terminal's picker (once per card), while the menu waits.
     fn card_pick(&mut self, n: usize) {
-        let Some(card) = self.win.quick.card.clone() else {
+        let Some(card) = self.win.quick.queue.shown.clone() else {
             return;
         };
         if self.win.card.picked.is_some() || !pickable(&card) {
@@ -1109,9 +1140,18 @@ impl Ctl {
         }
     }
 
+    /// The terminal tab whose agent asks on the card on show.
+    fn card_tab(&self) -> Option<u64> {
+        let from = self.win.quick.queue.shown.as_ref().and_then(|c| c.from);
+        from.filter(|&t| t > 0).or_else(|| self.front_tab())
+    }
+
     /// Types the pick's key into the terminal, when the gates allow it. True when it was written.
     fn card_type_pick(&mut self, n: usize) -> bool {
-        let (tab, session) = self.quick_facts();
+        let Some(id) = self.card_tab() else {
+            return false;
+        };
+        let (tab, session) = self.quick_facts_of(Some(id));
         if !quick_send::may_pick(&tab, &session) {
             log::info!("a card pick was not typed: no menu waits in a ready tab");
             return false;
@@ -1123,14 +1163,14 @@ impl Ctl {
             .term
             .panel
             .as_mut()
-            .and_then(|p| p.send_key(&key))
+            .and_then(|p| p.send_key_to(id, &key))
             .is_some()
     }
 
     /// Other: its field opens and takes the keys.
     fn card_other_chosen(&mut self) {
-        let can =
-            self.win.quick.card.as_ref().is_some_and(pickable) && self.win.card.picked.is_none();
+        let can = self.win.quick.queue.shown.as_ref().is_some_and(pickable)
+            && self.win.card.picked.is_none();
         if !can {
             return;
         }
@@ -1149,7 +1189,7 @@ impl Ctl {
     /// once the picker's keys are confirmed, [`quick_send::PICKER_KEYS_CONFIRMED`]).
     fn card_other(&mut self, text: &str) {
         let win = self.win_id;
-        let Some(n) = self.win.quick.card.as_ref().and_then(other_number) else {
+        let Some(n) = self.win.quick.queue.shown.as_ref().and_then(other_number) else {
             return;
         };
         let text: String = text
@@ -1160,6 +1200,9 @@ impl Ctl {
         if text.is_empty() || self.win.card.picked.is_some() || !self.card_type_pick(n) {
             return;
         }
+        let Some(tab) = self.card_tab() else {
+            return;
+        };
         self.win.card.picked = Some(n);
         self.win.card.key_timer.start(
             slint::TimerMode::SingleShot,
@@ -1167,8 +1210,8 @@ impl Ctl {
             move || {
                 let text = text.clone();
                 with_win(win, move |c| {
-                    let Some(id) = c.win.term.panel.as_mut().and_then(|p| p.send_text(&text))
-                    else {
+                    let sent = c.win.term.panel.as_mut();
+                    let Some(id) = sent.and_then(|p| p.send_text_to(tab, &text)) else {
                         log::info!("the card's Other text found no ready tab");
                         return;
                     };
@@ -1229,6 +1272,7 @@ impl Ctl {
             "has_body": w.map(CardWindow::get_has_body),
             "blocks": w.map(|w| slint::Model::row_count(&w.get_blocks())),
             "reply": w.map(|w| w.get_reply().to_string()),
+            "foot_note": w.map(|w| w.get_foot_note().to_string()),
             "field_focused": w.map(CardWindow::get_field_focused),
             "timing": self.win.card.stamps.json(),
             // The motion under way ("in", "out" or "still"), the window's alpha while it moves, the time set.
@@ -1493,6 +1537,8 @@ mod tests {
             title: "Which?".into(),
             verdict: String::new(),
             start_name: "Claude".into(),
+            from: None,
+            blocking: false,
             table: Vec::new(),
             body: None,
             questions: vec![Question {
