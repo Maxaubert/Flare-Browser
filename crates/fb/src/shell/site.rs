@@ -119,6 +119,18 @@ impl Quiet {
     }
 }
 
+/// The longest a page of a cleared site stays because its tab is on its way to another site.
+const LEAVE_LIMIT: Duration = Duration::from_secs(15);
+
+/// The page of a cleared site whose tab was on its way to another one at the end: it loads again if it stays, or it
+/// could write everything back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LateReload {
+    site: Site,
+    forget: bool,
+    since: Instant,
+}
+
 /// A site's data on its way out.
 #[derive(Debug)]
 pub(super) struct SiteJob {
@@ -269,10 +281,12 @@ impl Shell {
         self.end_suggest();
         self.menu_opens();
         let mut panel = SitePanel::new(origin, SiteStep::Card);
-        // A failure nobody was told of (the card was closed) is said once.
-        let told = self.site_failed.len();
-        self.site_failed.retain(|o| !site.holds(o));
-        panel.failed = self.site_failed.len() < told;
+        // A failure nobody was told of (the card was closed) is said once, where the data was cleared.
+        if !self.win.private {
+            let told = self.site_failed.len();
+            self.site_failed.retain(|o| !site.holds(o));
+            panel.failed = self.site_failed.len() < told;
+        }
         self.win.site_menu = Some(panel);
         // What the site keeps in the person's profile is not this page's.
         if !self.win.private {
@@ -309,7 +323,10 @@ impl Shell {
     /// that led to it, and the question is never shorter than the card: a double click's second press lands on a row
     /// that does nothing, not on an answer and not on the page behind.
     fn card_rows(&self, panel: &SitePanel) -> Vec<(String, &'static str, Option<Act>)> {
-        let label = Site::of(&panel.origin).map_or(String::new(), |s| s.label().to_string());
+        let site = Site::of(&panel.origin);
+        let label = site
+            .as_ref()
+            .map_or(String::new(), |s| s.label().to_string());
         let names: Vec<_> = (name_rows(&label).into_iter())
             .map(|t| (t, "head", None))
             .collect();
@@ -317,9 +334,16 @@ impl Shell {
         match panel.step {
             SiteStep::Permission(_) => Vec::new(),
             SiteStep::AskClear | SiteStep::AskForget => {
+                // The pages that load again may be out of sight, with something typed in them.
+                let tabs = site.as_ref().map_or(0, |s| self.site_tabs(s).0.len());
+                let signs_out = if tabs > 1 {
+                    format!("Signs you out, reloads {tabs} tabs")
+                } else {
+                    "Signs you out, then reloads".to_string()
+                };
                 let (ask, yes, notes) = if panel.step == SiteStep::AskClear {
                     let notes = [
-                        "Signs you out, then reloads",
+                        signs_out.as_str(),
                         "Keeps history and zoom",
                         "Keeps permission answers",
                     ];
@@ -327,7 +351,7 @@ impl Shell {
                 } else {
                     let notes = [
                         "Data, history, zoom, permissions",
-                        "Signs you out, then reloads",
+                        signs_out.as_str(),
                         "Keeps bookmarks and downloads",
                     ];
                     ("Forget", "Forget", notes)
@@ -343,6 +367,9 @@ impl Shell {
                 rows.push((yes.into(), "danger", Some(Act::Start)));
                 rows.push(("Cancel".into(), "close", Some(Act::Cancel)));
                 rows.extend(notes.map(note));
+                if site.is_some_and(|s| s.has_port_neighbours()) {
+                    rows.push(note("Cookies of all ports go"));
+                }
                 let card = SitePanel::new(panel.origin.clone(), SiteStep::Card);
                 while rows.len() < self.card_rows(&card).len() + usize::from(panel.failed) {
                     rows.push(note(""));
@@ -523,34 +550,34 @@ impl Shell {
     /// load again.
     fn finish_site_job(&mut self, job: &SiteJob) {
         let site = &job.site;
+        let (open, later) = self.site_tabs(site);
         if job.forget {
             self.lib.forget_site(site);
-            self.perms.forget(site.origins());
+            self.perms.forget(site.origins(), &later);
             self.flush_perms();
             self.closed.retain(|c| !site.holds(&c.tab.url));
             self.drop_zooms(|s| !site.origins().iter().any(|o| o == s));
         }
-        let open: Vec<String> = (self.pages.iter())
-            .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id) && !is_private(id))
-            // On its way to another site: it is left alone.
-            .filter(|(_, p)| {
-                site.holds(&p.url) && (!p.loading || p.heading.is_empty() || site.holds(&p.heading))
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        let now = (self.clock)();
-        for id in open {
-            if job.forget
-                && let Some(p) = self.pages.get_mut(&id)
-            {
-                p.quiet = Some(Quiet::new(site.clone(), p.nav, now));
+        for id in &later {
+            self.quiet_page(id, job.forget, site);
+            if let Some(p) = self.pages.get_mut(id) {
+                p.late_reload = Some(LateReload {
+                    site: site.clone(),
+                    forget: job.forget,
+                    since: Instant::now(),
+                });
             }
-            self.web.go(&id, Nav::Reload);
+        }
+        for id in &open {
+            self.quiet_page(id, job.forget, site);
+            self.web.go(id, Nav::Reload);
         }
         let back = self.win_id;
         let mut told = false;
         for id in self.windows() {
+            // A card in a private window is about what that window has.
             if !self.select(id)
+                || self.win.private
                 || !(self.win.site_menu.as_ref())
                     .is_some_and(|p| p.step == SiteStep::Card && site.holds(&p.origin))
             {
@@ -571,6 +598,57 @@ impl Shell {
         self.select(back);
         if job.failed && !told {
             self.site_failed.insert(job.origin.clone());
+        }
+    }
+
+    /// The open tabs at `site`, private ones aside: those its clear loads again, and those on their way to another site.
+    fn site_tabs(&self, site: &Site) -> (Vec<String>, Vec<String>) {
+        (self.pages.iter())
+            .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id) && !is_private(id))
+            .map(|(id, _)| id.clone())
+            .partition(|id| {
+                (self.pages.get(id)).is_some_and(|p| {
+                    site.holds(&p.url)
+                        && (!p.loading || p.heading.is_empty() || site.holds(&p.heading))
+                })
+            })
+    }
+
+    /// After a Forget what the page of `id` does by itself is no visit.
+    fn quiet_page(&mut self, id: &str, forget: bool, site: &Site) {
+        let now = (self.clock)();
+        if forget && let Some(p) = self.pages.get_mut(id) {
+            p.quiet = Some(Quiet::new(site.clone(), p.nav, now));
+        }
+    }
+
+    /// The cleared page of the tab `id` is still there: it loads again now.
+    pub(super) fn reload_late(&mut self, id: &str) {
+        let Some(late) = (self.pages.get_mut(id)).and_then(|p| p.late_reload.take()) else {
+            return;
+        };
+        if late.forget {
+            self.perms.tab_moved(id, None);
+            self.flush_perms();
+        }
+        self.quiet_page(id, late.forget, &late.site);
+        self.web.go(id, Nav::Reload);
+    }
+
+    /// A new page came in the tab `id`, at `url`: a cleared one that was still there is gone.
+    pub(super) fn cleared_page_left(&mut self, id: &str, url: &str) {
+        let Some(p) = self.pages.get_mut(id) else {
+            return;
+        };
+        let Some(late) = p.late_reload.take() else {
+            return;
+        };
+        // At another site what follows is the person's again.
+        if !late.site.holds(url) {
+            p.quiet = None;
+        }
+        if late.forget {
+            self.perms.tab_moved(id, None);
         }
     }
 
@@ -830,6 +908,18 @@ impl Shell {
             let mut job = self.site_jobs.remove(at);
             job.failed = true;
             self.finish_site_job(&job);
+            changed = true;
+        }
+        // A page can keep a load going that never ends. An address the person typed gets all the time it needs.
+        let stays: Vec<String> = (self.pages.iter())
+            .filter(|(_, p)| {
+                (p.late_reload.as_ref())
+                    .is_some_and(|l| late(l.since, LEAVE_LIMIT) && l.site.holds(&p.url))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stays {
+            self.reload_late(&id);
             changed = true;
         }
         if (self.clear_job.as_ref()).is_some_and(|j| late(j.since, CLEAR_LIMIT)) {

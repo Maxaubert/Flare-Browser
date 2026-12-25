@@ -486,9 +486,6 @@ pub struct WebHost {
     /// The tabs whose page asks for a popup on a plain click on a link to another site (`set_link_glance`), each with
     /// its script's id once the engine has said it. Kept across a tab's views.
     link_glance: LinkGlance,
-    /// The radius of every page view's rounded corners (look plan P4, the inset page card; `set_page_corners`), device
-    /// px: kept for the views made later. 0: square.
-    page_corners: f64,
     /// The zoom each page starts with (`set_zoom_rule`).
     zoom_rule: Rc<RefCell<Option<ZoomRule>>>,
 }
@@ -806,7 +803,6 @@ impl WebHost {
             site: Rc::default(),
             look: Cell::new(PageLook::default()),
             link_glance: LinkGlance::default(),
-            page_corners: 0.0,
             zoom_rule: Rc::default(),
         }
     }
@@ -2184,11 +2180,7 @@ impl WebHost {
                 page_zoom: None,
                 asked: None,
                 put: Instant::now(),
-                corners: if slot.is_page() {
-                    self.page_corners
-                } else {
-                    0.0
-                },
+                corners: 0.0,
                 region: None,
                 window: None,
                 parent: self.parent,
@@ -3504,23 +3496,6 @@ impl WebBackend for WebHost {
             v.corners = radius;
         }
         self.apply_corners(slot);
-    }
-
-    fn set_page_corners(&mut self, radius: f64) {
-        self.page_corners = radius;
-        let pages: Vec<Slot> = self
-            .state
-            .views
-            .keys()
-            .filter(|s| s.is_page())
-            .cloned()
-            .collect();
-        for slot in pages {
-            if let Some(v) = self.state.views.get_mut(&slot) {
-                v.corners = radius;
-            }
-            self.apply_corners(&slot);
-        }
     }
 
     fn view_region(&self, slot: &Slot) -> Option<[i32; 4]> {

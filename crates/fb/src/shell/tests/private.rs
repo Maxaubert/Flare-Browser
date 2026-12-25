@@ -263,6 +263,107 @@ fn a_download_is_of_its_tabs_kind_whatever_window_is_in_front() {
     assert!(fake.calls().contains(&refused), "{:?}", fake.calls().last());
 }
 
+/// The page of a closed popup whose download goes on asked for a window: it came in the window in front, with that
+/// one's cookies and history.
+#[test]
+fn a_page_with_no_tab_opens_nothing_in_any_window() {
+    let dir = tempfile::tempdir().unwrap();
+    for from_private in [true, false] {
+        for same_kind in [true, false] {
+            for behind in [true, false] {
+                let (mut s, fake, seen, private) = with_private(Some(dir.path().to_path_buf()));
+                let (win, page) = if from_private {
+                    (private, "p2")
+                } else {
+                    (MAIN_WINDOW, "t1")
+                };
+                assert!(s.select(win));
+                s.on_event(WebEvent::Glance {
+                    tab: page.into(),
+                    url: SECRET.into(),
+                    asked: true,
+                });
+                drain(&mut s, &seen);
+                let popup = s.glance().expect("a popup").0.to_string();
+                download(&mut s, &popup, 7);
+                // Its first page was the file: the popup is gone and its view waits.
+                assert!(s.glance().is_none());
+                assert!(fake.view(&fb_web::Slot::page(&popup)).is_some());
+                let here = if from_private == same_kind {
+                    private
+                } else {
+                    MAIN_WINDOW
+                };
+                assert!(s.select(here));
+                let before = s.all_tab_ids();
+                let acts = s.on_event(WebEvent::NewTab {
+                    tab: popup.clone(),
+                    url: SECRET.into(),
+                    behind,
+                    ask: Some(5),
+                });
+                assert!(acts.is_empty(), "{acts:?}");
+                assert_eq!(s.all_tab_ids(), before);
+                assert!(fake.calls().contains(&Call::Window(5, None)));
+                assert!(!s.session().tabs.iter().any(|t| t.url == SECRET));
+            }
+        }
+    }
+}
+
+/// "Forget this site" in a normal window is about the person's own profile.
+#[test]
+fn a_site_forgotten_elsewhere_changes_nothing_there() {
+    let (mut s, fake, seen, private) = with_private(None);
+    fake.state.borrow_mut().cdp = Some(Box::new(|_, _| Ok("{}".into())));
+    let origin = "http://127.0.0.1:1";
+    let ask = |s: &mut Shell, tab: &str, id: u64, kind| {
+        s.on_event(WebEvent::Permission {
+            tab: tab.into(),
+            id,
+            kind,
+            origin: origin.into(),
+        });
+    };
+    ask(&mut s, "p2", 1, Camera);
+    let _ = s.view();
+    s.permission_choose(1);
+    ask(&mut s, "p2", 2, fb_web::PermissionKind::Microphone);
+    s.on_event(WebEvent::Url {
+        tab: "p2".into(),
+        url: SECRET.into(),
+    });
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: A.into(),
+    });
+    s.open_site_card();
+    let card = s.view().site_menu.expect("a card").items;
+    assert!(s.select(MAIN_WINDOW));
+    // The engine does not clear it all: that is said here, not in the private window's card.
+    fake.state.borrow_mut().site_cookies = Some(Err("no".into()));
+    s.open_site_card();
+    for word in ["Forget this site", "Forget"] {
+        let rows = s.view().site_menu.expect("a card").items;
+        s.site_menu_pick(rows.iter().position(|r| r == word).expect(word));
+    }
+    drain(&mut s, &seen);
+    let failed = "Some data could not be cleared".to_string();
+    assert!(s.view().site_menu.expect("a card").items.contains(&failed));
+    assert!(s.select(private));
+    assert_eq!(s.view().site_menu.expect("a card").items, card);
+    assert!(card.contains(&"Camera allowed for now".to_string()));
+    assert!(s.perms.front_request("p2").is_some());
+    let reloaded = |tab: &str| fake.calls().contains(&Call::Go(tab.into(), Nav::Reload));
+    assert!(reloaded("t1") && !reloaded("p2"));
+    // A failure with no card to say it waits for a card in a normal window.
+    s.site_failed.insert(origin.into());
+    s.close_site_menu();
+    s.open_site_card();
+    assert!(!s.view().site_menu.expect("a card").items.contains(&failed));
+    assert!(!s.site_failed.is_empty());
+}
+
 #[test]
 fn the_last_private_window_asks_before_it_ends_a_download() {
     let dir = tempfile::tempdir().unwrap();

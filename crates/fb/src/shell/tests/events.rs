@@ -76,9 +76,106 @@ fn a_pages_window_becomes_the_new_tabs_view_and_its_close_ends_the_tab() {
     // The page under it cannot end its own tab this way.
     closes_itself(&mut s, "t1");
     assert_eq!(order(&s), ["t1", "t4", "t2", "t3"]);
-    closes_itself(&mut s, "t4");
+    // The person may be typing elsewhere by then.
+    assert_eq!(closes_itself(&mut s, "t4"), [UiAct::KeysIfFree]);
     assert_eq!(order(&s), ["t1", "t2", "t3"]);
     assert_eq!(s.active(), Some("t1"));
+}
+
+#[test]
+fn a_page_that_ends_its_tab_leaves_the_keys_also_when_the_next_page_must_be_made() {
+    let (mut s, _fake, seen) = three();
+    s.pick("t1");
+    ask_window(&mut s, "t1", "http://127.0.0.1:1/signin", 7);
+    drain(&mut s, &seen);
+    assert!(s.discard("t1", None));
+    assert_eq!(closes_itself(&mut s, "t4"), [UiAct::KeysIfFree]);
+    assert_eq!(s.active(), Some("t1"));
+    let ready = std::mem::take(&mut *seen.lock().unwrap());
+    let acts: Vec<UiAct> = ready.into_iter().flat_map(|e| s.on_event(e)).collect();
+    assert_eq!(acts, [UiAct::KeysIfFree]);
+    // The person's own pick of a sleeping tab gives its page the keys, as ever.
+    s.pick("t2");
+    drain(&mut s, &seen);
+    assert!(s.discard("t1", None));
+    s.pick("t1");
+    let ready = std::mem::take(&mut *seen.lock().unwrap());
+    let acts: Vec<UiAct> = ready.into_iter().flat_map(|e| s.on_event(e)).collect();
+    assert_eq!(acts, [UiAct::FocusPage]);
+}
+
+#[test]
+fn a_page_never_closes_the_window_it_is_the_last_tab_of() {
+    let (mut s, fake, seen) = three();
+    s.pick("t1");
+    ask_window(&mut s, "t1", "http://127.0.0.1:1/signin", 7);
+    drain(&mut s, &seen);
+    let other = s.new_window(false).expect("a second window");
+    assert!(s.select(other));
+    s.new_blank_tab();
+    assert!(s.select(MAIN_WINDOW));
+    for id in ["t1", "t2", "t3"] {
+        s.close_tab(id);
+    }
+    assert_eq!(order(&s), ["t4"]);
+    assert_eq!(closes_itself(&mut s, "t4"), [UiAct::KeysIfFree]);
+    assert_eq!((s.windows().len(), order(&s).len()), (2, 1));
+    assert_eq!(s.page().url, START_PAGE);
+    drain(&mut s, &seen);
+    s.end_hold("the test");
+    left(&mut s);
+    assert!(fake.calls().contains(&Call::Close("t4".into())));
+    // The person's own close of that tab closes the window.
+    let last = order(&s).remove(0);
+    assert_eq!(s.close_tab(&last), [UiAct::CloseWindow]);
+}
+
+#[test]
+fn a_pages_window_with_no_page_yet_keeps_the_address_it_was_asked_for() {
+    let signin = "http://127.0.0.1:1/signin";
+    let asked = || {
+        let (mut s, fake, seen) = three();
+        s.pick("t1");
+        ask_window(&mut s, "t1", signin, 7);
+        drain(&mut s, &seen);
+        assert_eq!(s.page().url, START_PAGE);
+        (s, fake, seen)
+    };
+    let view = |fake: &FakeWeb| fake.view(&Slot::page("t4")).unwrap().url;
+    // Saved, and closed and opened again.
+    let (mut s, _, _) = asked();
+    assert_eq!(s.session().tabs[1].url, signin);
+    s.close_tab("t4");
+    s.reopen_closed();
+    assert_eq!(s.page().url, signin);
+    // The engine could not make its view.
+    let (mut s, fake, _) = asked();
+    s.on_event(WebEvent::Failed {
+        tab: "t4".into(),
+        why: "no view".into(),
+        missing_runtime: false,
+    });
+    s.go(Nav::Reload);
+    assert_eq!(view(&fake), signin);
+    assert_eq!(s.page().url, signin);
+    // Put to sleep before it came.
+    let (mut s, fake, seen) = asked();
+    s.pick("t1");
+    drain(&mut s, &seen);
+    assert!(s.discard("t4", None));
+    s.pick("t4");
+    assert_eq!(view(&fake), signin);
+    // Its page came, or the person sent it elsewhere: that is where it is.
+    let (mut s, _, _) = asked();
+    s.go_to("t4", "http://127.0.0.1:1/b");
+    assert_eq!(s.session().tabs[1].url, "http://127.0.0.1:1/b");
+    let (mut s, _, _) = asked();
+    s.on_event(WebEvent::Url {
+        tab: "t4".into(),
+        url: "http://127.0.0.1:1/in".into(),
+    });
+    assert_eq!(s.session().tabs[1].url, "http://127.0.0.1:1/in");
+    assert_eq!(s.page().asked_url, "");
 }
 
 #[test]
@@ -439,6 +536,17 @@ fn file_moves(s: &mut Shell, state: fb_web::DownloadState) {
         total: Some(3),
         state,
     });
+}
+
+#[test]
+fn a_pages_window_that_is_a_file_is_not_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _fake, seen) = on_page(Some(dir.path().into()));
+    ask_window(&mut s, "t1", FILE, 7);
+    drain(&mut s, &seen);
+    assert_eq!(turns_into_file(&mut s, "t2"), [UiAct::KeysIfFree]);
+    assert_eq!(order(&s), ["t1"]);
+    assert!(file_is_forgotten(&s));
 }
 
 /// Nothing the next start or Ctrl+Shift+T opens is the file.

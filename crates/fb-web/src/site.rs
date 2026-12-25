@@ -9,6 +9,7 @@ pub struct Site {
     label: String,
     origins: Vec<String>,
     hosts: Vec<String>,
+    ports: bool,
 }
 
 impl Site {
@@ -19,6 +20,7 @@ impl Site {
         let parsed = url::Url::parse(&origin).ok()?;
         let host = parsed.host_str()?.to_string();
         let port = parsed.port().map_or(String::new(), |p| format!(":{p}"));
+        let named = matches!(parsed.host(), Some(url::Host::Domain(d)) if d != "localhost");
         let mut hosts = vec![host.clone()];
         // An address of numbers and a name with no dot (localhost) have no twin.
         if matches!(parsed.host(), Some(url::Host::Domain(_))) {
@@ -38,6 +40,7 @@ impl Site {
             label: rest.to_string(),
             origins,
             hosts,
+            ports: !named || !port.is_empty(),
         })
     }
 
@@ -52,6 +55,11 @@ impl Site {
     /// The hosts whose cookies are the site's (a cookie has no port).
     pub fn hosts(&self) -> &[String] {
         &self.hosts
+    }
+
+    /// Other sites may well be at other ports of its host: they share its cookies.
+    pub fn has_port_neighbours(&self) -> bool {
+        self.ports
     }
 
     /// Whether the page at `url` is one of the site's.
@@ -121,6 +129,17 @@ mod tests {
         );
         assert_eq!(Site::of("http://[::1]/").unwrap().hosts(), ["[::1]"]);
         assert_eq!(Site::of("https://www.com/").unwrap().hosts(), ["www.com"]);
+        let ports = |url: &str| Site::of(url).unwrap().has_port_neighbours();
+        for yes in [
+            "http://localhost/",
+            "http://localhost:3000/",
+            "http://192.168.1.1/",
+            "http://[::1]/",
+            "https://shop.example:8443/",
+        ] {
+            assert!(ports(yes), "{yes}");
+        }
+        assert!(!ports("https://shop.example/") && !ports("https://shop.example:443/"));
         for none in [
             "about:blank",
             "fb:settings",

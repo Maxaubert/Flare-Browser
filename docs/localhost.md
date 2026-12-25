@@ -16,7 +16,9 @@ https, at any port. Your home network and names such as `app.localhost` are not 
   failed load of ours doubles up to 10 seconds and stays so while the wait lasts. Only an address that you or the app
   chose is waited for: typed, offered, a bookmark, a restored tab, or your reload of a page that loaded. A page's link,
   form or new tab to a server that is not there gets the engine's own tries and no more, as a load of the wait looks
-  like a typed one to the server. The wait ends with a good load, another address, a stop, a download, a crash, level 2 sleep or the tab's end. A server that
+  like a typed one to the server. That stays so when the tab sleeps, comes back after a restart (`by_page` in
+  `session.json`) or crashes: a local address that another site opened is waited for only once you send the tab there.
+  The wait ends with a good load, another address, a stop, a download, a crash, level 2 sleep or the tab's end. A server that
   stops while its page is open changes nothing until the page is loaded again.
 - **The errors.** A red count in the address field, left of the permission icons: failed `console.error` and
   `console.assert` calls, uncaught exceptions and failed requests of the page in front. Not warnings, a missing

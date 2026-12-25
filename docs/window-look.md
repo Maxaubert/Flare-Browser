@@ -23,8 +23,8 @@ Collapsed, the four are a column of icons. 9.4E-mru (closing the front tab retur
   gap between the nav and the tools. Small window: Forward folds first, then pinned tools (`fwd-fits`, `max-pinned`).
   Forward shows only while the page can go forward.
 - The page card is the `page` rectangle less 6 px at the right and bottom, radius 8 px. The page's view is a child
-  window with no clip of its own: `WebBackend::set_page_corners` gives every page view a window region (the way the
-  toolbar popup's view has one). The host finds a page view's own window like an overlay's: the new child window after
+  window with no clip of its own: `Shell::set_page_corners` gives each page view of its window a window region (the way
+  the toolbar popup's view has one); another window's full screen does not touch it. The host finds a page view's own window like an overlay's: the new child window after
   the controller was made, the one with the view's box. Only asked while a card look is on. A docked terminal makes
   the page square again (its boxes are Rust's).
 - `layout_test.rs` is the unit form of `layout-small`'s top row and sidebar checks, for each look at four sizes.

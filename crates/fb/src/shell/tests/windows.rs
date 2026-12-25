@@ -440,3 +440,37 @@ fn mute_goes_with_the_tab_to_another_window() {
     assert!(fake.probe("t1").expect("a view").muted);
     assert!(s.view().rows.iter().any(|r| r.id == "t1" && r.muted));
 }
+
+/// F11 in one window made the pages of every other one square, for good when that window closed.
+#[test]
+fn a_page_has_the_corners_of_its_own_window() {
+    let (mut s, fake, seen, two) = two_windows();
+    let corners = |tab: &str| fake.view(&Slot::page(tab)).map(|v| v.corners);
+    s.set_page_corners(12.0);
+    assert_eq!(corners("t1"), Some(12.0));
+    // A page woken, or opened, later.
+    s.pick("t2");
+    drain(&mut s, &seen);
+    let opened = s.new_tab(A, Place::End, false);
+    drain(&mut s, &seen);
+    assert_eq!([corners("t2"), corners(&opened)], [Some(12.0); 2]);
+    // The other window in full screen.
+    assert!(s.select(two));
+    s.set_page_corners(8.0);
+    let third = s.new_tab(B, Place::End, true);
+    drain(&mut s, &seen);
+    assert_eq!(corners(&third), Some(8.0));
+    s.set_page_corners(0.0);
+    assert_eq!([corners(&third), corners("t1")], [Some(0.0), Some(12.0)]);
+    // A page that moves takes the corners of the window it comes to.
+    assert!(s.move_tab("t1", two));
+    assert_eq!(corners("t1"), Some(0.0));
+    assert!(s.move_tab("t1", MAIN_WINDOW));
+    assert_eq!(corners("t1"), Some(12.0));
+    assert!(s.close_window(two));
+    let last = s.new_tab(B, Place::End, true);
+    drain(&mut s, &seen);
+    for tab in ["t1", "t2", &opened, &last] {
+        assert_eq!(corners(tab), Some(12.0), "{tab}");
+    }
+}

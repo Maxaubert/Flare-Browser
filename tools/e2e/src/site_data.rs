@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::omni::shot_path;
 use crate::server::{LOGGED_IN, LOGGED_OUT, LOGIN_DONE};
-use crate::tabs::{WAIT, check, front_title, start_with_settings};
+use crate::tabs::{WAIT, check, front_title, open_tab, start_with_settings};
 use crate::{Ctx, Run};
 
 const KEEP: &str =
@@ -99,6 +99,10 @@ pub fn card_light(ctx: &Ctx) -> Result<(), String> {
 
 fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     let mut run = start(ctx, appearance)?;
+    // Another page of the site, behind.
+    let page_b = "fb-e2e page b";
+    go(&mut run, &format!("{}/page-b", ctx.base), page_b)?;
+    open_tab(&mut run, ctx, "/page-b", page_b)?;
     // Another site with a login of its own.
     go(&mut run, &format!("{}/login", ctx.ad_base), LOGIN_DONE)?;
     let who = format!("{}/whoami", ctx.base);
@@ -130,9 +134,12 @@ fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
         "snapshot",
     )?;
     pick(&mut run, "Clear data and reload")?;
-    run.wait_for("the question", WAIT, |s| {
+    let s = run.wait_for("the question", WAIT, |s| {
         items(s).iter().any(|i| i == "Clear data")
     })?;
+    for says in ["Signs you out, reloads 2 tabs", "Cookies of all ports go"] {
+        check(items(&s).iter().any(|i| i == says), says, &s)?;
+    }
     shot(
         ctx,
         &mut run,

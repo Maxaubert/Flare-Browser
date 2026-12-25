@@ -264,6 +264,19 @@ fn a_link_that_is_a_file_leaves_no_empty_card_and_keeps_its_download() {
     assert!(closed(&fake, &g));
 }
 
+/// A sign-in in a popup ends itself when the server says so: the person may be typing elsewhere by then.
+#[test]
+fn a_popup_that_ends_itself_leaves_the_keys() {
+    let (mut s, _fake, seen) = one();
+    let id = ask(&mut s, &seen, "t1", "https://other.example/in", true).unwrap();
+    let acts = s.on_event(WebEvent::Note {
+        tab: id,
+        note: fb_web::WebNote::new(fb_web::NoteKind::CloseIgnored, "", ""),
+    });
+    assert_eq!(acts, [UiAct::KeysIfFree]);
+    assert!(s.glance().is_none());
+}
+
 #[test]
 fn the_site_icons_speak_for_the_popup_not_the_page_under_it() {
     let (mut s, _fake, seen) = one();

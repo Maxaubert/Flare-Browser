@@ -169,6 +169,7 @@ impl Shell {
         if let Some(p) = self.pages.get_mut(id) {
             // A server's answer on its way does not take the tab back.
             p.wait = None;
+            p.asked_url.clear();
             p.own.send(url);
             if p.start_load {
                 p.untouched = false;
@@ -205,7 +206,9 @@ impl Shell {
 
     /// The tab `id` gets a new view at its address.
     fn remake_view(&mut self, id: &str) {
-        let Some(url) = self.pages.get(id).map(|p| p.url.clone()) else {
+        let Some((url, led)) =
+            (self.pages.get(id)).map(|p| (p.address().to_string(), p.own.is_led()))
+        else {
             return;
         };
         let front = self.active() == Some(id);
@@ -219,6 +222,9 @@ impl Shell {
             self.win.full = None;
         }
         self.make_view(id, &url, front);
+        if led && let Some(p) = self.pages.get_mut(id) {
+            p.own = led_if(true);
+        }
         // A pane beside the focused one is shown again at its box.
         self.sync_panes();
     }
@@ -289,7 +295,7 @@ impl Shell {
             return held.clone();
         }
         if p.committed.is_empty() {
-            p.url.clone()
+            p.address().to_string()
         } else {
             p.committed.clone()
         }
@@ -390,6 +396,7 @@ impl Shell {
                 let icon_ok = p.favicon.is_some() && icon_site_matches(&p.favicon_url, &url);
                 Some(SavedTab {
                     awake: self.keep_awake.contains(&t.id),
+                    by_page: p.own.is_led(),
                     icon: p
                         .favicon
                         .as_ref()
@@ -445,6 +452,9 @@ impl Shell {
         self.win.tabs.reorder(&id, c.index);
         if let Some(p) = self.pages.get_mut(&id) {
             p.title = c.tab.title;
+            if c.tab.by_page {
+                p.own = led_if(true);
+            }
         }
         self.win.focus_when_ready = Some(id);
         vec![UiAct::FocusPage]

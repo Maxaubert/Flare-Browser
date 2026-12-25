@@ -1255,6 +1255,7 @@ pub fn tabs_json(shell: &Shell) -> Value {
                 v["start_icon"] = json!(shell.start_icon(&t.id));
                 v["asleep"] = json!(shell.is_asleep(&t.id));
                 v["sleep"] = json!(shell.sleep_level(&t.id).word());
+                v["region"] = json!(shell.web().view_region(&fb_web::Slot::page(&t.id)));
                 v["keep_awake"] = json!(shell.kept_awake(&t.id));
                 v["audio"] = json!(shell.playing(&t.id));
                 // The small picture of the page is made (the Ctrl+Tab switcher's).

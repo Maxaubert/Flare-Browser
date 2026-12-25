@@ -221,6 +221,85 @@ fn a_page_s_link_to_a_server_that_is_not_there_never_waits() {
     assert_eq!(wait_of(&s, &id), None);
 }
 
+/// Sleep, a restart and a crash made the address another site opened the person's own.
+#[test]
+fn an_address_another_site_opened_stays_its_own_through_sleep_a_restart_and_a_new_view() {
+    let evil = "https://example.com/";
+    let target = "http://localhost:3000/do?x";
+    // Sent there by the page in front, or opened by it in a tab.
+    for opened in [false, true] {
+        let start = || {
+            let (mut s, _fake, seen, id) = local(evil);
+            loading(&mut s, &id, evil, 1);
+            loaded(&mut s, &id, evil, 1, "ok");
+            let tab = if opened {
+                s.new_tab_by_page(target, id)
+            } else {
+                id
+            };
+            drain(&mut s, &seen);
+            loading(&mut s, &tab, target, 2);
+            loaded(&mut s, &tab, target, 2, "ok");
+            (s, seen, tab)
+        };
+        // A crash.
+        let (mut s, _seen, tab) = start();
+        s.on_event(WebEvent::Gone {
+            tab: tab.clone(),
+            why: "crashed".into(),
+        });
+        s.go(Nav::Reload);
+        failed(&mut s, &tab, target, 3, "12");
+        assert_eq!(wait_of(&s, &tab), None);
+        // Sleep.
+        let (mut s, seen, tab) = start();
+        s.new_tab(evil, Place::End, true);
+        drain(&mut s, &seen);
+        assert!(s.discard(&tab, None));
+        let saved = s.session();
+        s.pick(&tab);
+        failed(&mut s, &tab, target, 3, "12");
+        assert_eq!(wait_of(&s, &tab), None);
+        // Closed and opened again.
+        s.close_tab(&tab);
+        s.reopen_closed();
+        let again = s.active().unwrap().to_string();
+        assert_eq!(s.page().url, target);
+        failed(&mut s, &again, target, 1, "12");
+        assert_eq!(wait_of(&s, &again), None);
+        // The next start; an address sent there by the person is theirs in it.
+        let (s, _fake, seen) = shell();
+        let mut s = s.with_local_tools(true);
+        s.restore(&saved, None, rect(1000));
+        drain(&mut s, &seen);
+        let at = saved.tabs.iter().position(|t| t.url == target).unwrap();
+        let tab = order(&s)[at].clone();
+        s.pick(&tab);
+        failed(&mut s, &tab, target, 1, "12");
+        assert_eq!(wait_of(&s, &tab), None);
+        s.go_to(&tab, target);
+        failed(&mut s, &tab, target, 2, "12");
+        assert!(wait_of(&s, &tab).is_some());
+        assert!(!s.session().tabs[at].by_page);
+    }
+    // The person's own address, and where its pages lead inside the server, is waited for after a restart.
+    let (mut s, _fake, _seen, id) = local(APP);
+    let about = "http://localhost:5173/about";
+    for (url, nav) in [(APP, 1), (about, 2)] {
+        loading(&mut s, &id, url, nav);
+        loaded(&mut s, &id, url, nav, "ok");
+    }
+    let saved = s.session();
+    assert!(!saved.tabs[0].by_page);
+    let (s, _fake, seen) = shell();
+    let mut s = s.with_local_tools(true);
+    s.restore(&saved, None, rect(1000));
+    drain(&mut s, &seen);
+    let id = s.active().unwrap().to_string();
+    failed(&mut s, &id, about, 1, "12");
+    assert!(wait_of(&s, &id).is_some());
+}
+
 /// Review of PR 192: an answer that came between the person's Enter and the engine's word of it took the tab back.
 #[test]
 fn a_server_s_answer_does_not_take_back_a_tab_sent_elsewhere() {

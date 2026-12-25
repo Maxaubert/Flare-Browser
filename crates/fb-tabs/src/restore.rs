@@ -113,6 +113,9 @@ pub struct SavedTab {
     /// The person said "keep awake" for it: it never sleeps (spec section 10.1). Written only when set, so a file
     /// without it is still version 1.
     pub awake: bool,
+    /// Another site sent the tab to its local address, not the person: it is not waited for (docs/localhost.md).
+    /// Written only when set.
+    pub by_page: bool,
     /// The page's icon (PNG, at most [`ICON_MAX`] bytes) and the colour its site gave the row, so a sleeping tab
     /// that comes back with the session has both at once. Only open tabs carry them (never the closed list).
     pub icon: Option<Vec<u8>>,
@@ -228,6 +231,7 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
                     .unwrap_or_default(),
                 pinned: o.get("pinned").and_then(Value::as_bool) == Some(true),
                 awake: o.get("awake").and_then(Value::as_bool) == Some(true),
+                by_page: o.get("by_page").and_then(Value::as_bool) == Some(true),
                 icon: o
                     .get("icon")
                     .and_then(Value::as_str)
@@ -618,6 +622,9 @@ fn tab_json(t: &SavedTab) -> Value {
     let mut v = json!({"url": t.url, "title": t.title, "pinned": t.pinned});
     if t.awake {
         v["awake"] = json!(true);
+    }
+    if t.by_page {
+        v["by_page"] = json!(true);
     }
     v
 }
@@ -1011,6 +1018,16 @@ mod tests {
         let old =
             r#"{"version":1,"tabs":[{"url":"https://a/","title":"A","pinned":true}],"active":0}"#;
         assert!(!parse_session(old).unwrap().session.tabs[0].awake);
+    }
+
+    #[test]
+    fn a_tab_another_site_sent_somewhere_is_saved_as_one() {
+        let mut s = sample();
+        assert!(!session_json(&s).contains("by_page"));
+        s.tabs[1].by_page = true;
+        assert_eq!(parse_session(&session_json(&s)).unwrap().session, s);
+        let old = r#"{"version":1,"tabs":[{"url":"http://localhost:1/"}],"active":0}"#;
+        assert!(!parse_session(old).unwrap().session.tabs[0].by_page);
     }
 
     // ---- splits ----

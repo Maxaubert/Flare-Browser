@@ -317,7 +317,7 @@ impl Shell {
         } else {
             self.ntp_first(&id, START_PAGE)
         };
-        self.web.open(&id, first, area, false);
+        self.open_page_view(&id, first, area, false);
         self.web.set_muted(&id, true);
         self.web.set_background(&id, true);
         self.win.spare = Some(Spare {

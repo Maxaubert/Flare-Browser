@@ -213,6 +213,8 @@ pub struct Own {
     at: Option<String>,
     /// The page in front loaded well.
     good: bool,
+    /// Another site led the tab to the local server it is at.
+    led: bool,
 }
 
 impl Own {
@@ -220,7 +222,20 @@ impl Own {
         sent: None,
         at: None,
         good: false,
+        led: false,
     };
+
+    /// Of a tab a page opened, or one saved as [`Own::is_led`].
+    pub const LED: Own = Own {
+        led: true,
+        ..Own::NONE
+    };
+
+    /// The tab's local address is another site's choice: a wake, a restart or a new view does not make it the person's.
+    /// Where that server's own pages lead after it is no better known.
+    pub fn is_led(&self) -> bool {
+        self.led && self.sent.is_none()
+    }
 
     /// The person or the app sends the tab to `url`.
     pub fn send(&mut self, url: &str) {
@@ -237,8 +252,11 @@ impl Own {
     /// A navigation to `url` began (`new`; the tab went to `from` before), or is redirected there from `from`. A new one
     /// that nobody sent is the page's, but for the same page once more (a reload, the engine's own tries).
     pub fn began(&mut self, url: &str, new: bool, from: &str) {
+        let sent = new && self.sent.as_deref().is_some_and(|s| same_address(s, url));
+        let to = local_origin(url);
+        self.led = !sent && to.is_some() && (self.led || to != local_origin(from));
         if new {
-            if self.sent.as_deref().is_some_and(|s| same_address(s, url)) {
+            if sent {
                 self.at = self.sent.take();
             } else if !(self.is(from) && same_address(from, url)) {
                 self.at = None;

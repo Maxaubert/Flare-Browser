@@ -1831,11 +1831,12 @@ impl Ctl {
     }
 
     /// After a delete from the history: the icons and the zooms of the sites it no longer holds go, in memory and on
-    /// disk, bar the bookmarked, pinned and added ones.
+    /// disk, bar the bookmarked, pinned and added ones. After a bookmark or a pin gone only icons go.
     fn forget_icons(&mut self) {
-        let Some(mut keep) = self.shell.take_remaining() else {
+        let Some(left) = self.shell.take_remaining() else {
             return;
         };
+        let mut keep = left.hosts;
         keep.extend(self.shell.kept_hosts());
         keep.extend(
             self.win
@@ -1848,7 +1849,9 @@ impl Ctl {
         self.saved_icons.retain(|h, _| keep.contains(h));
         self.site_icons.retain(|h| keep.contains(h));
         self.ntp.keep_icons(&keep);
-        self.shell.forget_zooms(&keep);
+        if left.cut {
+            self.shell.forget_zooms(&keep);
+        }
         self.icon_store.retain(keep);
         self.saved_marks.borrow_mut().clear();
         self.site_icons_gen += 1;

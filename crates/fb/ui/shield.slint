@@ -219,7 +219,7 @@ export component ShieldPage inherits Rectangle {
                 SwitchRow {
                     divider: true;
                     title: "History";
-                    line: ClearData.range == 3 ? "Pages you visited, and the closed tabs list." : "Pages you visited.";
+                    line: ClearData.range == 3 ? "Pages you visited, the zoom of those sites, and the closed tabs list." : "Pages you visited, and the zoom of those sites.";
                     checked: ClearData.history;
                     toggled => { ClearData.act("pick", 0); }
                 }

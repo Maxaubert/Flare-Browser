@@ -347,7 +347,8 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   page of it, in every window; a suspended one takes it as it shows. The default is Settings, Look, "Page zoom" (50 to
   500 %); a site zoomed by hand keeps its own. While a page is not at the default, a chip left of the star says the
   percent; a click resets it. It hides before a permission icon does. Saved as `page_zoom` in `settings.json`, 300 sites at most. A delete
-  from the history takes the zooms of the sites it no longer holds, as their icons. The new tab page and the other pages
+  from the history takes the zooms of the sites it no longer holds, as their icons, but for sites with an open tab. A
+  bookmark or pin removed takes icons only. The new tab page and the other pages
   with no site share a zoom of their own, 100 % to begin with whatever the default is. Known: going to a site with another zoom, the first frame is often drawn at the old one (the
   engine puts a zoom on after the page has started).
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.

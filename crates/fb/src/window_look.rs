@@ -4,7 +4,7 @@
 //!
 //! Kept in `settings.json` under `window_look` as a word; a missing or broken value is Inset (the picked look). The Slint window takes
 //! the choice as `window-look` and lays itself out; the page's view gets round corners from the engine only in the look
-//! with a card (`WebBackend::set_page_corners`, device pixels, so a change of scale asks again).
+//! with a card (`Shell::set_page_corners`, device pixels, so a change of scale asks again).
 //!
 //! Full-window looks of the mockups that are not here: 5A Calm Mica (needs a real Mica spike), 5B Liquid Glass (removed),
 //! 5C Warm Paper (keycap buttons, soft shadow pictures, 240 to 450 ms motion), 5D Night Studio (the light beam round

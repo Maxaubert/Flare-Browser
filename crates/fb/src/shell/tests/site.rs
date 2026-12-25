@@ -317,13 +317,127 @@ fn a_tab_on_its_way_to_another_site_is_not_loaded_again() {
     begins(&mut s, "t1", "https://www.shop.example/next", 30);
     drain(&mut s, &seen);
     assert_eq!(reloads(&fake), ["t1"]);
+    ends(&mut s, "t3", "https://elsewhere.example/", 30, true);
+    s.tick(Instant::now() + Duration::from_secs(60));
+    assert_eq!(reloads(&fake), ["t1"]);
+}
+
+/// t3 on its way elsewhere as the site was forgotten; it holds the camera.
+fn forgotten_on_its_way() -> (Shell, FakeWeb, Seen) {
+    let (mut s, fake, seen) = at_site();
+    s.set_clock(|| 1_000_000);
+    s.on_event(WebEvent::Permission {
+        tab: "t3".into(),
+        id: 1,
+        kind: fb_web::PermissionKind::Camera,
+        origin: ORIGIN.into(),
+    });
+    s.permission_choose(1);
+    s.open_site_card();
+    pick(&mut s, "Forget this site");
+    pick(&mut s, "Forget");
+    begins(&mut s, "t3", "https://hangs.example/", 30);
+    drain(&mut s, &seen);
+    assert_eq!(reloads(&fake), ["t1"]);
+    s.take_store_ops();
+    (s, fake, seen)
+}
+
+/// A page that kept a load elsewhere going stayed as it was, and could write the site's data back.
+#[test]
+fn a_cleared_page_that_does_not_leave_is_loaded_again() {
+    let camera = |s: &Shell| s.perms.holds("t3");
+    // The load brings nothing (a file, no content, a stop).
+    let (mut s, fake, _) = forgotten_on_its_way();
+    assert!(camera(&s), "its icon stays while the page does");
+    steps(&mut s, "t3", &format!("{ORIGIN}/back"));
+    assert_eq!(visits(&mut s), [""; 0]);
+    ends(&mut s, "t3", "https://hangs.example/", 30, false);
+    assert_eq!(reloads(&fake), ["t1", "t3"]);
+    assert!(!camera(&s));
+    // Once, and the page that comes back is no visit.
+    begins(&mut s, "t3", ORIGIN, 31);
+    ends(&mut s, "t3", ORIGIN, 31, true);
+    s.tick(Instant::now() + Duration::from_secs(60));
+    assert_eq!(reloads(&fake), ["t1", "t3"]);
+    assert_eq!(visits(&mut s), [""; 0]);
+    // A load that never ends, and new ones that take its place.
+    let (mut s, fake, _) = forgotten_on_its_way();
+    s.tick(Instant::now() + Duration::from_secs(5));
+    begins(&mut s, "t3", "https://hangs.example/2", 31);
+    ends(&mut s, "t3", "https://hangs.example/", 30, false);
+    assert_eq!(reloads(&fake), ["t1"]);
+    s.tick(Instant::now() + Duration::from_secs(16));
+    assert_eq!(reloads(&fake), ["t1", "t3"]);
+    // A step inside the page is no new page.
+    let (mut s, fake, _) = forgotten_on_its_way();
+    begins(&mut s, "t3", &format!("{ORIGIN}/#a"), 31);
+    steps(&mut s, "t3", &format!("{ORIGIN}/#a"));
+    s.on_event(WebEvent::Loaded {
+        tab: "t3".into(),
+        url: format!("{ORIGIN}/#a"),
+        ok: true,
+        status: "0".into(),
+        nav: 31,
+    });
+    assert_eq!(reloads(&fake), ["t1", "t3"]);
+    // An address the person typed gets the time it needs.
+    let (mut s, fake, _) = forgotten_on_its_way();
+    s.go_to("t3", "https://slow.example/");
+    begins(&mut s, "t3", "https://slow.example/", 31);
+    s.tick(Instant::now() + Duration::from_secs(60));
+    assert_eq!(reloads(&fake), ["t1"]);
+    ends(&mut s, "t3", "https://slow.example/", 31, true);
+    assert_eq!(visits(&mut s), ["https://slow.example/"]);
+    // Gone from the site: what the person does there later is a visit again.
+    begins(&mut s, "t3", &format!("{ORIGIN}/"), 32);
+    ends(&mut s, "t3", &format!("{ORIGIN}/"), 32, true);
+    assert_eq!(visits(&mut s), [format!("{ORIGIN}/")]);
+    assert!(!camera(&s));
+}
+
+#[test]
+fn the_question_says_how_many_tabs_load_again_and_whose_cookies_go() {
+    let reloads_two = "Signs you out, reloads 2 tabs".to_string();
+    let reloads_one = "Signs you out, then reloads".to_string();
+    let ports = "Cookies of all ports go".to_string();
+    for word in ["Clear data and reload", "Forget this site"] {
+        let (mut s, _, _) = at_site();
+        let two = s.new_window(false).expect("a second window");
+        assert!(s.select(two));
+        s.new_blank_tab();
+        let here = s.active().unwrap().to_string();
+        goes(&mut s, &here, &format!("{ORIGIN}/"));
+        s.open_site_card();
+        pick(&mut s, word);
+        let three = "Signs you out, reloads 3 tabs".to_string();
+        assert!(rows(&s).contains(&three), "{:?}", rows(&s));
+        assert!(!rows(&s).contains(&ports));
+        s.close_site_menu();
+        goes(&mut s, "t1", "http://localhost:3000/");
+        s.open_site_card();
+        pick(&mut s, word);
+        assert!(rows(&s).contains(&reloads_two), "{:?}", rows(&s));
+        s.close_site_menu();
+        assert!(s.select(MAIN_WINDOW));
+        s.pick("t1");
+        s.reveal();
+        s.open_site_card();
+        pick(&mut s, word);
+        assert!(rows(&s).contains(&reloads_one) && rows(&s).contains(&ports));
+    }
 }
 
 #[test]
 fn a_double_click_answers_no_question_and_stays_on_the_card() {
     use fb_web::PermissionKind::{Camera, Location};
     let long = "a-very-long-name-of-a-shop.with.many.parts.under.one.long-company-name.example";
-    for origin in [ORIGIN.to_string(), format!("https://{long}")] {
+    let names = [
+        ORIGIN.to_string(),
+        format!("https://{long}"),
+        "http://localhost:3000".to_string(),
+    ];
+    for origin in names {
         for granted in 0..=2 {
             let (mut s, _, seen) = at_site();
             goes(&mut s, "t3", &format!("{origin}/"));
