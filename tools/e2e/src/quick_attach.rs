@@ -290,18 +290,61 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
         &format!("the message has the element ({said:?})"),
         &fresh_state(&mut run)?,
     )?;
+
+    // From a blurred page at 150 %, over the sharp one: the same element, its box and picture larger.
+    run.cmd(json!({"do": "backdrop", "row": "quick", "index": 2}))?;
+    for _ in 0..4 {
+        run.key("ctrl+plus")?;
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    chord(&mut run, "ctrl+space")?;
+    quick_shot_until(ctx, &mut run, "pick-bar-blur", |s| {
+        s["quick"]["shown"] == 1.0 && s["overlay"]["phase"] == "still"
+    })?;
+    chord(&mut run, "alt+p")?;
+    run.wait_for("the page stands still", WAIT, |s| {
+        attach(s)["ready"] == true
+    })?;
+    run.cmd(json!({"do": "pick-at", "x": 250, "y": 200}))?;
+    let s = run.wait_for("the outline", WAIT, |s| {
+        attach(s)["label"] == "button \"Buy now\""
+    })?;
+    let bigger = attach(&s)["box"][2].as_f64().unwrap_or(0.0);
+    check(
+        bigger > w * 1.3,
+        &format!("the outline grew with the page ({w} to {bigger})"),
+        &s,
+    )?;
+    run.cmd(json!({"do": "pick-at", "x": 250, "y": 200, "click": true}))?;
+    let s = run.wait_for("the element on the chip", WAIT, |s| {
+        s["quick"]["state"] == "open" && attach(s)["list"][0]["picture"].is_string()
+    })?;
+    let picture = attach(&s)["list"][0]["picture"]
+        .as_str()
+        .unwrap_or_default();
+    let (iw, ih, orange) = orange_of(picture)?;
+    check(
+        orange > 0.5 && f64::from(iw) > w * 1.3,
+        &format!("a sharp, larger picture ({iw} x {ih}, {orange:.2} its colour)"),
+        &s,
+    )?;
     run.quit()
 }
 
 /// `quick-attach-focus`.
 pub fn focus(ctx: &Ctx) -> Result<(), String> {
-    let mut run = Run::start(ctx, &format!("{}/pick", ctx.base))?;
+    let flags = vec!["--e2e-focus".into()];
+    let mut run = Run::start_with(ctx, &format!("{}/pick", ctx.base), &flags, |_| Ok(()))?;
     run.wait_for("the page", Duration::from_secs(45), |s| {
         front_title(s, TITLE)
     })?;
-    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    // The page has the keys first, and the bar's own key comes as Windows sends it.
+    run.script(false, "document.getElementById('buy').focus(); 1")?;
+    std::thread::sleep(Duration::from_millis(300));
+    run.cmd(json!({"do": "os-key", "key": "ctrl+space"}))?;
+    // Drawn whole too: before that the test's keys go to the main window.
     run.wait_for("the field has the keys", WAIT, |s| {
-        s["quick"]["state"] == "open" && s["quick"]["focused"] == true
+        s["quick"]["shown"] == 1.0 && s["quick"]["focused"] == true
     })?;
     for _ in 0..2 {
         chord(&mut run, "alt+p")?;
@@ -318,7 +361,7 @@ pub fn focus(ctx: &Ctx) -> Result<(), String> {
         )?;
         press(&mut run, "escape")?;
         run.wait_for("the field has the keys again", WAIT, |s| {
-            s["quick"]["state"] == "open"
+            s["quick"]["shown"] == 1.0
                 && s["quick"]["focused"] == true
                 && attach(s)["picking"] == false
         })?;
