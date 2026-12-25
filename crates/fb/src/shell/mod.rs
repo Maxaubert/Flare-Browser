@@ -136,6 +136,7 @@ use sleep::ScrollRead;
 #[cfg(test)]
 use sleep::{SCROLL_READ, scroll_of};
 pub use split::SplitShown;
+pub use zoom::Said;
 
 use win::WinState;
 pub use win::{MAIN_WINDOW, WinId};
@@ -855,8 +856,14 @@ pub struct Shell {
     /// Each site's zoom, shared with the engine's zoom rule (`zoom.rs`).
     zoom: Rc<std::cell::RefCell<crate::site_zoom::SiteZoom>>,
     zoom_unsaved: bool,
+    /// What the person just did, for a window whose bars are hidden.
+    said: Option<Said>,
     /// Pages that take their zoom when they next show.
     zoom_late: BTreeSet<String>,
+    /// Pages the engine itself zoomed since the app last gave them a zoom.
+    wheeled: BTreeSet<String>,
+    /// Ctrl+0 is the app's (the page's key hook reads it, with no borrow).
+    zoom_key: Rc<std::cell::Cell<bool>>,
     /// The new tab page is a web page in the tab's own view (look N1): served from the app, with the page bridge.
     /// The tab's address stays `about:blank` for everything else in the shell (the engine's events for the page's
     /// address are renamed, [`Shell::alias_ntp`]).
@@ -988,7 +995,10 @@ impl Shell {
             spare_stale: None,
             zoom: Rc::default(),
             zoom_unsaved: false,
+            said: None,
             zoom_late: BTreeSet::new(),
+            wheeled: BTreeSet::new(),
+            zoom_key: Rc::default(),
             web_ntp: false,
             ntp_down: None,
             ntp_said: BTreeSet::new(),
@@ -1468,6 +1478,7 @@ impl Shell {
 
     /// What the window shows now.
     pub fn view(&self) -> ShellView {
+        self.note_zoom_key();
         let active = self.active();
         let drag_stale = self.drag_stale();
         let rows = self

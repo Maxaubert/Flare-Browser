@@ -66,6 +66,9 @@ pub enum Cmd {
     /// A click on the zoom chip; the choice at a place of Settings' "Page zoom".
     ZoomChip,
     ZoomDefault(usize),
+    /// In F11's full screen: the pointer is at the window's top edge, or no more; a click on the banner it brings.
+    FullEdge(bool),
+    FullBannerClick,
     /// Text typed into the address field, then Enter.
     Address(String),
     /// A click on the tab row at `index`.
@@ -651,6 +654,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "settings-actions" => Cmd::SettingsActions,
         "settings-close" => Cmd::SettingsClose,
         "zoom-chip" => Cmd::ZoomChip,
+        "full-edge" => Cmd::FullEdge(v["on"].as_bool()?),
+        "full-banner-click" => Cmd::FullBannerClick,
         "zoom-default" => Cmd::ZoomDefault(index("index")?),
         "extensions" => Cmd::Extensions,
         "ext-close" => Cmd::ExtClose,

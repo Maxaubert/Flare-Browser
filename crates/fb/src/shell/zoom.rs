@@ -2,7 +2,14 @@
 //! change goes to every page of that site that has a view, in every window.
 
 use super::*;
-use crate::site_zoom::{self, SiteZoom};
+use crate::site_zoom::{self, NO_SITE, SiteZoom};
+
+/// Something the person just did whose sign is in the bars: the window says it over the page while they are hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said {
+    Zoom(u16),
+    Bookmark(bool),
+}
 
 impl Shell {
     /// The zooms as saved. Before the first view.
@@ -41,8 +48,30 @@ impl Shell {
     /// Ctrl+0 and the chip: the site of the page shown is back at the default zoom.
     pub fn zoom_reset(&mut self) {
         if let Some(site) = self.shown_site() {
-            self.zoom_site(&site, self.default_zoom(), None);
+            let base = self.zoom.borrow().base_of(&site);
+            self.zoom_site(&site, base, None);
         }
+    }
+
+    /// Whether the page never gets this zoom key. They go to the page first, as in other browsers: an editor may zoom
+    /// its own canvas with them. The engine zooms if the page lets it, and says so as it does for the wheel. Its reset
+    /// goes to the zoom the app gave the page last, so while that is not the default the app takes the key
+    /// ([`Shell::note_zoom_key`]).
+    pub(super) fn takes_zoom_key(ours: &std::cell::Cell<bool>, chord: Chord) -> bool {
+        chord == Chord::ZoomReset && ours.get()
+    }
+
+    /// Tells the page's key hook whether Ctrl+0 is the app's now: the page in front is zoomed, or was since it came.
+    pub(super) fn note_zoom_key(&self) {
+        if self.win_id == self.front {
+            let wheeled = self.shown_tab().is_some_and(|id| self.wheeled.contains(id));
+            self.zoom_key.set(wheeled || self.zoom_chip().is_some());
+        }
+    }
+
+    /// What to say over the page, once.
+    pub fn take_said(&mut self) -> Option<Said> {
+        self.said.take()
     }
 
     /// How much the page shown is zoomed (1.0: not).
@@ -51,24 +80,54 @@ impl Shell {
         site_zoom::factor(self.zoom.borrow().of(url))
     }
 
+    /// The site of the page shown ([`NO_SITE`] for one with none); None: the app draws what shows, and no zoom reaches it.
     fn shown_site(&self) -> Option<String> {
-        site_zoom::site(self.zoom_url(self.shown_tab()?))
+        let id = self.shown_tab()?;
+        if self.app_page_of(id).is_some() || self.blank_fallback(id) || !self.has_view(id) {
+            return None;
+        }
+        Some(self.site_of_tab(id))
     }
 
-    /// The person zoomed the page of `tab` with the wheel.
+    fn site_of_tab(&self, id: &str) -> String {
+        site_zoom::site(self.zoom_url(id)).unwrap_or_else(|| NO_SITE.into())
+    }
+
+    /// The person zoomed the page of `tab` in the engine: the wheel, or a key the page let be.
     pub(super) fn on_zoom(&mut self, tab: &str, url: &str, percent: u16) {
-        if let Some(site) = site_zoom::site(url) {
-            // Not sent back to its own page: a fast wheel would be pulled back.
-            self.zoom_site(&site, percent, Some(tab));
-        }
+        let site = site_zoom::site(url).unwrap_or_else(|| NO_SITE.into());
+        self.wheeled.insert(tab.to_string());
+        // Not sent back to its own page: a fast wheel would be pulled back.
+        self.zoom_site(&site, percent, Some(tab));
     }
 
     fn zoom_site(&mut self, site: &str, percent: u16, from: Option<&str>) {
-        self.zoom.borrow_mut().set(site, percent);
-        self.zoom_unsaved = true;
+        let was = self.zoom.borrow().of_site(site);
+        let changed = self.zoom.borrow_mut().set(site, percent);
+        let now = self.zoom.borrow().of_site(site);
+        self.said = Some(Said::Zoom(now));
+        self.zoom_unsaved |= changed;
+        if now == was {
+            return;
+        }
         let ids: Vec<String> = (self.pages.keys())
             .filter(|id| from != Some(id.as_str()))
-            .filter(|id| site_zoom::site(self.zoom_url(id)).as_deref() == Some(site))
+            .filter(|id| self.site_of_tab(id) == site)
+            .cloned()
+            .collect();
+        self.zoom_pages(ids);
+    }
+
+    /// After a delete from the history: only the sites whose host is in `keep` keep their zoom, as with their icons. A
+    /// page of another one that is open goes to the default.
+    pub fn forget_zooms(&mut self, keep: &BTreeSet<String>) {
+        let stays = |s: &str| keep.contains(&crate::page_look::host_of(s));
+        if !self.zoom.borrow_mut().retain(stays) {
+            return;
+        }
+        self.zoom_unsaved = true;
+        let ids: Vec<String> = (self.pages.keys())
+            .filter(|id| site_zoom::site(self.zoom_url(id)).is_some_and(|s| !stays(&s)))
             .cloned()
             .collect();
         self.zoom_pages(ids);
@@ -76,7 +135,9 @@ impl Shell {
 
     /// The default zoom of Settings: the sites the person zoomed keep theirs.
     pub fn set_default_zoom(&mut self, percent: u16) {
-        self.zoom.borrow_mut().set_default(percent);
+        if !self.zoom.borrow_mut().set_default(percent) {
+            return;
+        }
         self.zoom_unsaved = true;
         let ids: Vec<String> = (self.pages.keys())
             .filter(|id| site_zoom::site(self.zoom_url(id)).is_some())
@@ -101,6 +162,7 @@ impl Shell {
     /// The page of `id` takes the zoom it missed, if any.
     pub(super) fn fit_zoom(&mut self, id: &str) {
         if self.zoom_late.remove(id) {
+            self.wheeled.remove(id);
             let percent = self.zoom.borrow().of(self.zoom_url(id));
             self.web.set_zoom(id, site_zoom::factor(percent));
         }
@@ -108,8 +170,10 @@ impl Shell {
 
     /// The percent the address field's chip shows: only when the page shown is not at the default zoom.
     pub(super) fn zoom_chip(&self) -> Option<u16> {
-        let percent = self.zoom.borrow().of_site(&self.shown_site()?);
-        (percent != self.default_zoom()).then_some(percent)
+        let site = self.shown_site()?;
+        let zoom = self.zoom.borrow();
+        let percent = zoom.of_site(&site);
+        (percent != zoom.base_of(&site)).then_some(percent)
     }
 
     /// The zooms to save, once after each change.
@@ -122,6 +186,11 @@ impl Shell {
         let was = self.bars_hidden();
         self.end_full();
         self.win.browser_full = !was;
+    }
+
+    /// The mouse's way out of F11's full screen.
+    pub fn leave_browser_full(&mut self) {
+        self.win.browser_full = false;
     }
 
     /// F11's full screen is on in this window.

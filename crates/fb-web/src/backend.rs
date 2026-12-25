@@ -373,7 +373,7 @@ pub enum WebEvent {
         tab: String,
         on: bool,
     },
-    /// The person zoomed the tab's page with the wheel; `url` is the page's address, `percent` its zoom now.
+    /// The person zoomed the tab's page with the wheel or a key the page let be; `url` is the page's address, `percent` its zoom now.
     Zoom {
         tab: String,
         url: String,

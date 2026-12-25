@@ -357,6 +357,7 @@ export component AppWindow inherits Window {
     callback zoom-reset();
     out property <length> zoom-x: bar.zoom-x;
     out property <length> zoom-w: bar.zoom-w;
+    out property <bool> zoom-fits: bar.zoom-fits;
     // The ad blocker: the shield button's count and the shield page (PR 7).
     in property <bool> shield-open;
     in property <int> shield-count;

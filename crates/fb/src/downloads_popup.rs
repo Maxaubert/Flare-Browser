@@ -240,8 +240,8 @@ impl Ctl {
         if toasts != self.win.dpop.seen {
             self.win.dpop.seen = toasts;
             if self.win.dpop.mode != Mode::Open {
-                // Not in full screen, where its button is not there: the button's mark tells it later.
-                if !self.win.full.wide {
+                // Not over a page in full screen: the button's mark tells it later. In F11's it is the only sign.
+                if !self.win.full.on {
                     self.dl_popup_toast();
                 }
             }
@@ -559,7 +559,10 @@ impl Ctl {
         // the rail, beside it, its foot at the tile's).
         let in_dock = app.get_dl_in_dock();
         let rail = app.get_collapsed();
-        let (left, top, button_h) = if in_dock && rail {
+        let (left, top, button_h) = if self.win.full.wide {
+            // Its button is hidden: the window's top right corner.
+            (left_for(win_w, 0.0, win_w), EDGE, 0.0)
+        } else if in_dock && rail {
             (bx + bw + GAP, (by + bw - height).max(EDGE), bw)
         } else if in_dock {
             let l = (bx + bw / 2.0 - WIDTH / 2.0).clamp(EDGE, (win_w - WIDTH - EDGE).max(EDGE));

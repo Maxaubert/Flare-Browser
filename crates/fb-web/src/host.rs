@@ -582,7 +582,7 @@ pub fn heard_keys() -> Vec<(KeyPress, bool)> {
 }
 
 /// Is this modifier down in the thread's message queue now.
-fn modifier_down(vk: i32) -> bool {
+pub(crate) fn modifier_down(vk: i32) -> bool {
     // SAFETY: GetKeyState takes a plain key code and reads the calling thread's key state.
     unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) < 0 }
 }

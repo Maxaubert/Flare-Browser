@@ -637,6 +637,8 @@ struct Ctl {
     /// The icons saved on disk (`site-icons.bin`), and as read from it at the start, by host.
     icon_store: fb_store::IconStore,
     saved_icons: HashMap<String, Vec<u8>>,
+    /// The zooms on their way to `settings.json`.
+    zoom_file: settings_writer::Latest,
     /// The marks drawn from `saved_icons`, made as each is first shown, at a row's size in device px.
     saved_marks: std::cell::RefCell<HashMap<(String, u32), Option<MarkIcons>>>,
     /// Coloured tabs (look T1): the two choices, each site's colour (memory only, never on disk), the colours the
@@ -1754,8 +1756,8 @@ impl Ctl {
         self.each_window(Ctl::sync);
     }
 
-    /// After a delete from the history: the icons of the sites it no longer holds go, in memory and on disk, bar the
-    /// bookmarked, pinned and added ones.
+    /// After a delete from the history: the icons and the zooms of the sites it no longer holds go, in memory and on
+    /// disk, bar the bookmarked, pinned and added ones.
     fn forget_icons(&mut self) {
         let Some(mut keep) = self.shell.take_remaining() else {
             return;
@@ -1772,6 +1774,7 @@ impl Ctl {
         self.saved_icons.retain(|h, _| keep.contains(h));
         self.site_icons.retain(|h| keep.contains(h));
         self.ntp.keep_icons(&keep);
+        self.shell.forget_zooms(&keep);
         self.icon_store.retain(keep);
         self.saved_marks.borrow_mut().clear();
         self.site_icons_gen += 1;
@@ -2320,6 +2323,7 @@ impl Ctl {
         self.sync_menu_window();
         self.persist();
         self.save_zoom();
+        self.say_in_full(&app);
         {
             // Only under `--e2e`: apart, so a `sync` time can be read without it.
             let _span = self.hook.is_some().then(|| diag::span("e2e-state"));
@@ -2777,11 +2781,9 @@ impl Ctl {
     fn save_zoom(&mut self) {
         if let Some(value) = self.shell.take_zoom_save() {
             let file = self.profile.join(names::SETTINGS_FILE);
-            settings_writer::later(
-                "the page zoom",
-                move || settings_file::update(&file, site_zoom::SETTINGS_KEY, value),
-                |_, _| {},
-            );
+            self.zoom_file.save("the page zoom", value, move |v| {
+                settings_file::update(&file, site_zoom::SETTINGS_KEY, v)
+            });
         }
     }
 

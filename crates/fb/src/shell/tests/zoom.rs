@@ -77,11 +77,145 @@ fn the_wheel_is_kept_for_the_site_and_not_sent_back_to_its_page() {
     assert_eq!(percent(&fake, "t1"), 100, "the engine did that one itself");
     assert_eq!(calls(&fake), before + 1);
     assert!(s.take_zoom_save().is_some());
-    // A page with no site keeps nothing.
-    for url in ["about:blank", crate::ntp_page::URL] {
-        zoom(&mut s, url, 150);
-        assert!(s.take_zoom_save().is_none(), "{url}");
+    // Again the same: nothing to do.
+    zoom(&mut s, "http://127.0.0.1:1/a", 110);
+    assert_eq!(calls(&fake), before + 1);
+    assert!(s.take_zoom_save().is_none());
+}
+
+#[test]
+fn a_page_with_no_site_zooms_and_goes_back_by_key() {
+    let (s, fake, seen) = web_ntp_shell();
+    let mut s = s.with_zoom(SiteZoom::default());
+    s.set_default_zoom(150);
+    let blank = on_ntp_page(&mut s, &seen, &fake);
+    s.take_zoom_save();
+    assert_eq!((percent(&fake, &blank), s.view().zoom), (100, None));
+    // The wheel: the engine zoomed the page already.
+    s.on_event(WebEvent::Zoom {
+        tab: blank.clone(),
+        url: crate::ntp_page::URL.into(),
+        percent: 125,
+    });
+    assert_eq!(s.view().zoom, Some(125));
+    assert!((s.shown_zoom() - 1.25).abs() < 1e-9, "the AI's pointer");
+    s.on_key(&ctrl(vk::OEM_PLUS), false);
+    assert_eq!(percent(&fake, &blank), 150);
+    assert_eq!(s.take_zoom_save().expect("saved")["other"], 150);
+    // Its own 100 %, not the default of the sites, which are left alone.
+    s.on_key(&ctrl(u32::from(b'0')), false);
+    assert_eq!((percent(&fake, &blank), s.view().zoom), (100, None));
+    assert_eq!(percent(&fake, "t1"), 150);
+}
+
+#[test]
+fn a_zoom_that_changes_nothing_is_not_saved_and_not_sent() {
+    let (mut s, fake, _seen) = three_sites();
+    s.pick("t1");
+    for _ in 0..20 {
+        s.on_key(&ctrl(vk::OEM_PLUS), true);
     }
+    assert_eq!(percent(&fake, "t1"), 500);
+    s.take_zoom_save();
+    s.take_said();
+    let before = fake.calls().len();
+    s.on_key(&ctrl(vk::OEM_PLUS), true);
+    assert!(s.take_zoom_save().is_none());
+    assert_eq!(fake.calls().len(), before);
+    // The end of the range is still said.
+    assert_eq!(s.take_said(), Some(Said::Zoom(500)));
+    s.zoom_reset();
+    assert!(s.take_zoom_save().is_some());
+    s.zoom_reset();
+    s.set_default_zoom(100);
+    assert!(s.take_zoom_save().is_none());
+}
+
+/// An editor may zoom its own canvas: these keys go to the page, and the engine zooms if the page lets them be.
+#[test]
+fn the_page_has_the_zoom_keys_first() {
+    let (mut s, fake, _seen) = three_sites();
+    s.take_keys();
+    s.view();
+    let filter = fake.state.borrow().filter.clone().expect("a filter");
+    let takes = |vk: u32, ctrl: bool| {
+        filter(&fb_web::KeyPress {
+            vk,
+            scan: 0,
+            extended: false,
+            ctrl,
+            shift: false,
+            alt: false,
+            down: true,
+            repeat: false,
+            overlay: false,
+        })
+    };
+    for k in [vk::OEM_PLUS, vk::ADD, vk::OEM_MINUS, vk::KEY_0, vk::NUMPAD0] {
+        assert!(!takes(k, true), "{k:#x}");
+    }
+    assert!(takes(vk::F11, false) && takes(vk::T, true));
+    // The engine's reset goes to the zoom the app gave the page: at another one the app's own does it.
+    let wheel = |s: &mut Shell, percent: u16| {
+        s.on_event(WebEvent::Zoom {
+            tab: "t3".into(),
+            url: OTHER.into(),
+            percent,
+        });
+        s.view();
+    };
+    wheel(&mut s, 125);
+    assert!(takes(vk::KEY_0, true) && !takes(vk::OEM_PLUS, true));
+    wheel(&mut s, 100);
+    assert!(takes(vk::KEY_0, true), "the page began at another");
+    s.on_event(WebEvent::Url {
+        tab: "t3".into(),
+        url: OTHER.into(),
+    });
+    s.view();
+    assert!(!takes(vk::KEY_0, true), "a new page, at the default");
+    s.on_key(&ctrl(vk::OEM_PLUS), false);
+    s.view();
+    assert!(takes(vk::KEY_0, true));
+    s.on_key(&ctrl(vk::KEY_0), false);
+    s.view();
+    assert!(!takes(vk::KEY_0, true));
+}
+
+/// After a delete from the history the sites it no longer holds lose their zoom, as their icons go.
+#[test]
+fn a_cleared_history_forgets_the_zooms_but_of_the_sites_kept() {
+    let (mut s, fake, _seen) = three_sites();
+    s.pick("t1");
+    s.on_key(&ctrl(vk::OEM_PLUS), false);
+    s.pick("t3");
+    s.on_key(&ctrl(vk::OEM_MINUS), false);
+    s.take_zoom_save();
+    s.forget_zooms(&["127.0.0.1".to_string(), "127.0.0.2".to_string()].into());
+    assert!(s.take_zoom_save().is_none());
+    s.forget_zooms(&["127.0.0.2".to_string()].into());
+    assert_eq!(
+        ["t1", "t2", "t3"].map(|t| percent(&fake, t)),
+        [100, 100, 90]
+    );
+    let saved = s.take_zoom_save().expect("something to save");
+    assert_eq!(
+        saved["sites"],
+        serde_json::json!({"http://127.0.0.2:1": 90})
+    );
+}
+
+#[test]
+fn a_bookmark_by_its_key_is_said() {
+    let (mut s, _fake, _seen) = three_sites();
+    s.on_key(&f11(), false);
+    s.take_said();
+    answer_bookmarks(&mut s, Vec::new());
+    s.on_key(&ctrl(u32::from(b'D')), false);
+    assert_eq!(s.take_said(), Some(Said::Bookmark(true)));
+    s.on_key(&ctrl(u32::from(b'D')), false);
+    assert_eq!(s.take_said(), Some(Said::Bookmark(false)));
+    assert_eq!(s.take_said(), None);
 }
 
 #[test]

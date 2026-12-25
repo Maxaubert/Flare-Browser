@@ -1,7 +1,8 @@
 //! The zoom of each site and the default one, saved as `page_zoom` in `settings.json`:
 //! `{"default": 100, "sites": {"https://example.com": 125}}` (percent, the site changed last at the end). A site is an
-//! origin ([`origin_of`]); one at the default zoom has no entry. A page with no site (the new tab page, a blank one)
-//! is always at 100 %.
+//! origin ([`origin_of`]); one put at the default zoom has no entry. The pages with no site ([`NO_SITE`]: the new tab
+//! page, a blank one, an extension's own) share one zoom, `"other"` in the file: 100 % whatever the default is, until
+//! the person zooms one.
 
 use fb_web::walls::origin_of;
 use serde_json::{Map, Value, json};
@@ -14,13 +15,19 @@ const STEPS: [u16; 17] = [
 const MIN: u16 = STEPS[0];
 const MAX: u16 = STEPS[STEPS.len() - 1];
 /// The defaults Settings offers.
-pub const CHOICES: [u16; 11] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
+pub const CHOICES: [u16; 15] = [
+    50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
+];
+/// What the pages with no site go by, in place of a site.
+pub const NO_SITE: &str = "";
 /// The most sites kept: past it the one changed longest ago goes.
 const SITES_MAX: usize = 300;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiteZoom {
     default: u16,
+    /// The zoom of the pages with no site.
+    other: u16,
     sites: Vec<(String, u16)>,
 }
 
@@ -28,6 +35,7 @@ impl Default for SiteZoom {
     fn default() -> Self {
         Self {
             default: 100,
+            other: 100,
             sites: Vec::new(),
         }
     }
@@ -68,11 +76,13 @@ impl SiteZoom {
     pub fn from_value(v: &Value) -> Self {
         let mut z = Self {
             default: percent_from(&v["default"]).unwrap_or(100),
+            other: percent_from(&v["other"]).unwrap_or(100),
             sites: Vec::new(),
         };
         for (key, p) in v["sites"].as_object().into_iter().flatten() {
             if let (Some(p), true) = (percent_from(p), site(key).as_ref() == Some(key)) {
-                z.set(key, p);
+                // Also one that is at the default now: it was zoomed by hand, and keeps its own.
+                z.put(key, p);
             }
         }
         z
@@ -81,32 +91,67 @@ impl SiteZoom {
     pub fn to_value(&self) -> Value {
         let sites: Map<String, Value> =
             (self.sites.iter().map(|(s, p)| (s.clone(), json!(p)))).collect();
-        json!({ "default": self.default, "sites": sites })
+        let mut v = json!({ "default": self.default, "sites": sites });
+        if self.other != 100 {
+            v["other"] = json!(self.other);
+        }
+        v
     }
 
     pub fn default_percent(&self) -> u16 {
         self.default
     }
 
-    pub fn set_default(&mut self, percent: u16) {
-        self.default = percent.clamp(MIN, MAX);
+    /// False: it was that already.
+    pub fn set_default(&mut self, percent: u16) -> bool {
+        let percent = percent.clamp(MIN, MAX);
+        std::mem::replace(&mut self.default, percent) != percent
+    }
+
+    /// The zoom `site` goes back to.
+    pub fn base_of(&self, site: &str) -> u16 {
+        if site == NO_SITE { 100 } else { self.default }
     }
 
     /// The zoom of the page at `url`.
     pub fn of(&self, url: &str) -> u16 {
-        site(url).map_or(100, |s| self.of_site(&s))
+        self.of_site(site(url).as_deref().unwrap_or(NO_SITE))
     }
 
     pub fn of_site(&self, site: &str) -> u16 {
+        if site == NO_SITE {
+            return self.other;
+        }
         (self.sites.iter().find(|(s, _)| s == site)).map_or(self.default, |&(_, p)| p)
     }
 
-    pub fn set(&mut self, site: &str, percent: u16) {
-        self.sites.retain(|(s, _)| s != site);
+    /// The person zoomed `site`. False: nothing changed.
+    pub fn set(&mut self, site: &str, percent: u16) -> bool {
         let percent = percent.clamp(MIN, MAX);
-        if percent == self.default {
-            return;
+        if site == NO_SITE {
+            return std::mem::replace(&mut self.other, percent) != percent;
         }
+        let had = (self.sites.iter().find(|(s, _)| s == site)).map(|&(_, p)| p);
+        let kept = (percent != self.default).then_some(percent);
+        if had == kept {
+            return false;
+        }
+        self.sites.retain(|(s, _)| s != site);
+        if let Some(percent) = kept {
+            self.put(site, percent);
+        }
+        true
+    }
+
+    /// Only the sites `keep` says stay. False: all did.
+    pub fn retain(&mut self, keep: impl Fn(&str) -> bool) -> bool {
+        let had = self.sites.len();
+        self.sites.retain(|(s, _)| keep(s));
+        self.sites.len() != had
+    }
+
+    /// `site` has no entry yet.
+    fn put(&mut self, site: &str, percent: u16) {
         if self.sites.len() >= SITES_MAX {
             self.sites.remove(0);
         }
@@ -135,13 +180,45 @@ mod tests {
         z.set_default(150);
         assert_eq!(z.of("https://a.example/"), 125);
         assert_eq!(z.of("https://b.example/"), 150);
-        // No site: always 100 %.
+        // No site: not the default zoom, but one of their own.
         for url in ["about:blank", "fb:settings", "", crate::ntp_page::URL] {
             assert_eq!(z.of(url), 100, "{url}");
         }
+        assert!(z.set(NO_SITE, 110));
+        assert_eq!(z.of(crate::ntp_page::URL), 110);
+        assert_eq!(z.to_value()["other"], 110);
+        assert_eq!(SiteZoom::from_value(&z.to_value()), z);
+        assert!(z.set(NO_SITE, z.base_of(NO_SITE)));
         // Back at the default: nothing is kept.
         z.set("https://a.example", 150);
         assert_eq!(z.to_value(), json!({"default": 150, "sites": {}}));
+    }
+
+    /// "Sites you zoomed yourself keep their own", a restart between or not.
+    #[test]
+    fn a_site_the_default_caught_up_with_keeps_its_own_over_a_restart() {
+        let mut z = SiteZoom::default();
+        z.set("https://a.example", 150);
+        z.set_default(150);
+        let mut back = SiteZoom::from_value(&z.to_value());
+        assert_eq!(back, z);
+        back.set_default(100);
+        assert_eq!(back.of("https://a.example/"), 150);
+        // Reset by hand while they are the same: it follows the default from then on.
+        assert!(z.set("https://a.example", 150));
+        z.set_default(100);
+        assert_eq!(z.of("https://a.example/"), 100);
+    }
+
+    #[test]
+    fn a_change_to_the_same_is_none() {
+        let mut z = SiteZoom::default();
+        assert!(!z.set("https://a.example", 100) && !z.set_default(100));
+        assert!(z.set("https://a.example", 500));
+        assert!(!z.set("https://a.example", step(500, true)));
+        assert!(!z.retain(|_| true));
+        assert!(z.retain(|s| s != "https://a.example"));
+        assert_eq!(z, SiteZoom::default());
     }
 
     #[test]

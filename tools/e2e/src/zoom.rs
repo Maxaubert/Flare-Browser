@@ -1,5 +1,6 @@
 //! `zoom-site`: a site's zoom is on from its page's first script, is kept over a restart and is nobody else's.
-//! `full-browser`: F11 gives the page the whole window and gives it back.
+//! `full-browser`: F11 gives the page the whole window and gives it back; the mouse can leave it, and what the hidden bars
+//! would have shown is said over the page. `full-new-tab`: F11 on a fresh new tab gives its page the keys.
 
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -183,7 +184,12 @@ fn site(ctx: &Ctx, appearance: &str) -> Result<(), String> {
 /// engine has zoom keys of its own: one press is one step. The wheel is the engine's, and is kept for the site.
 pub fn keys(ctx: &Ctx) -> Result<(), String> {
     let url = format!("{}/zoom?0", ctx.base);
-    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    let mut run = Run::start_with(
+        ctx,
+        &url,
+        &["--e2e-focus".into(), "--e2e-web-ntp".into()],
+        |_| Ok(()),
+    )?;
     run.wait_for("the page with the keys", WAIT, |s| {
         front_title(s, TITLE) && s["loading"] != true && s["keys_class"] != "Window Class"
     })?;
@@ -215,6 +221,84 @@ pub fn keys(ctx: &Ctx) -> Result<(), String> {
     steady(&mut run, percent, "the wheeled site again")?;
     run.cmd(json!({"do": "os-key", "key": "ctrl+0"}))?;
     steady(&mut run, 100, "a real Ctrl and 0")?;
+
+    // A page that uses the keys itself gets them, and is not zoomed.
+    let own = |s: &Value| front_title(s, "fb-e2e zoom own") && s["loading"] != true;
+    run.cmd(json!({"do": "address", "text": format!("{}/zoom-own", ctx.base)}))?;
+    run.wait_for("the page with zoom keys of its own", WAIT, own)?;
+    std::thread::sleep(Duration::from_millis(500));
+    for (n, key) in [(1, "ctrl+plus"), (2, "ctrl+minus"), (3, "ctrl+0")] {
+        run.cmd(json!({"do": "os-key", "key": key}))?;
+        run.script_until(false, key, "window.fbKeys", WAIT, |v| *v == n)?;
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(
+        s["probe"]["zoom"] == 1000 && s["zoom"]["chip"] == "",
+        "the page was not zoomed",
+        &s,
+    )?;
+
+    // Ctrl and 0 goes to the default zoom, not to the engine's own 100 %.
+    run.cmd(json!({"do": "zoom-default", "index": 7}))?;
+    go(&mut run, &ctx.base, 3)?;
+    steady(&mut run, 125, "the default zoom")?;
+    run.cmd(json!({"do": "os-key", "key": "ctrl+plus"}))?;
+    steady(&mut run, 150, "a real press over the default")?;
+    run.cmd(json!({"do": "os-key", "key": "ctrl+0"}))?;
+    steady(&mut run, 125, "a real Ctrl and 0 to the default")?;
+
+    // The new tab page: the wheel zooms it, the keys too, and Ctrl and 0 puts it back.
+    run.key("ctrl+t")?;
+    run.wait_for("the new tab page", WAIT, |s| {
+        tabs(s).len() == 2 && s["loading"] != true && s["probe"]["zoom"] == 1000
+    })?;
+    std::thread::sleep(Duration::from_millis(1000));
+    // F11 gives its page the keys.
+    run.key("f11")?;
+    run.wait_for("its page with the keys", WAIT, |s| {
+        s["keys_class"] != "Window Class"
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    run.cmd(json!({"do": "os-wheel", "up": true}))?;
+    run.wait_for("the new tab page zoomed", WAIT, |s| {
+        s["probe"]["zoom"].as_u64().is_some_and(|z| z > 1000) && s["zoom"]["chip"] != ""
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    run.cmd(json!({"do": "os-key", "key": "ctrl+0"}))?;
+    run.wait_for("the new tab page back", WAIT, |s| {
+        s["probe"]["zoom"] == 1000 && s["zoom"]["chip"] == ""
+    })?;
+    run.quit()
+}
+
+/// `full-new-tab` (hidden desktop only): a fresh tab at the person's own new tab address, where the address field has the keys, and F11 hides it: they go to the page and stay.
+pub fn new_tab(ctx: &Ctx) -> Result<(), String> {
+    let url = format!("{}/zoom?0", ctx.base);
+    let home =
+        json!({"new_tab_address": {"custom": true, "address": format!("{}/page-a", ctx.base)}});
+    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |p| {
+        std::fs::write(p.join("settings.json"), home.to_string())
+    })?;
+    run.wait_for("the page", WAIT, |s| {
+        front_title(s, TITLE) && s["loading"] != true
+    })?;
+    run.key("ctrl+t")?;
+    run.wait_for("the address field with the keys", WAIT, |s| {
+        tabs(s).len() == 2 && s["keys_class"] == "Window Class" && s["loading"] != true
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    run.key("f11")?;
+    run.wait_for("the page with the keys", WAIT, |s| {
+        full(s) && s["keys_class"] != "Window Class" && s["keys_class"] != ""
+    })?;
+    std::thread::sleep(Duration::from_millis(1000));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(
+        s["keys_class"] != "Window Class" && s["keys_class"] != "",
+        &format!("the page keeps the keys ({})", s["keys_class"]),
+        &s,
+    )?;
     run.quit()
 }
 
@@ -253,6 +337,56 @@ pub fn browser(ctx: &Ctx) -> Result<(), String> {
     let path = shot_path(ctx, &run, "full-browser")?;
     shots::save(run.hwnd()?, None, &path)?;
     println!("    shot: {}", path.display());
+
+    // What the hidden bars would have shown.
+    let words = |text: &'static str| {
+        move |s: &Value| s["full"]["banner"]["text"] == text && s["full"]["banner"]["key"] == ""
+    };
+    run.key("ctrl+plus")?;
+    run.key("ctrl+plus")?;
+    run.wait_for("the zoom said", WAIT, words("Zoom 125%"))?;
+    std::thread::sleep(Duration::from_millis(100));
+    let path = shot_path(ctx, &run, "full-browser-zoom")?;
+    shots::save(run.hwnd()?, None, &path)?;
+    println!("    shot: {}", path.display());
+    run.key("ctrl+0")?;
+    run.wait_for("the reset said", WAIT, words("Zoom 100%"))?;
+    run.key("ctrl+d")?;
+    run.wait_for("the bookmark said", WAIT, words("Bookmark added"))?;
+    run.key("ctrl+d")?;
+    run.wait_for("its removal said", WAIT, words("Bookmark removed"))?;
+    run.script(false, "location.href = '/file.bin'")?;
+    let s = run.wait_for("a download's card", WAIT, |s| {
+        s["dl_popup"]["mode"] == "toast"
+            && s["dl_popup"]["shown"] == true
+            && s["dl_popup"]["t"].as_f64().unwrap_or(0.0) >= 0.999
+    })?;
+    let (win, scale) = (&s["ui"]["window"], s["ui"]["scale"].as_f64().unwrap_or(1.0));
+    println!("    the card at {}, the window {win}", s["dl_popup"]["at"]);
+    let from_right = s["dl_popup"]["size"][0].as_f64().unwrap_or(0.0) + 8.0;
+    let left = s["dl_popup"]["at"][0].as_f64().unwrap_or(0.0)
+        - fb_win::window_park::parked_origin().0 as f64;
+    check(
+        (left - (win[0].as_f64().unwrap_or(0.0) - from_right * scale)).abs() <= 2.0,
+        "the card is at the top right",
+        &s,
+    )?;
+
+    // The mouse's way out: the top edge brings the banner, it stays while the pointer is there, and a click leaves.
+    let clicks = |s: &Value| s["full"]["banner"]["clicks"] == true;
+    run.cmd(json!({"do": "full-edge", "on": true}))?;
+    std::thread::sleep(Duration::from_millis(2500));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(clicks(&s), "the banner stays under the pointer", &s)?;
+    run.cmd(json!({"do": "full-edge", "on": false}))?;
+    run.wait_for("the banner gone", WAIT, |s| s["full"]["banner"].is_null())?;
+    run.cmd(json!({"do": "full-edge", "on": true}))?;
+    run.cmd(json!({"do": "full-banner-click"}))?;
+    run.wait_for("the window as it was, by the mouse", WAIT, |s| {
+        s["full"]["bars_hidden"] == false && s["full"]["banner"].is_null()
+    })?;
+    run.key("f11")?;
+    run.wait_for("full screen again", WAIT, full)?;
 
     // Escape is the page's. The find bar opens over the page and full screen stays.
     run.key("esc")?;

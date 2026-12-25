@@ -3,11 +3,40 @@
 //! were asked for, so two changes of one object never lose each other. The quit and the session's end wait for
 //! them ([`flush_within`]).
 
-use std::sync::OnceLock;
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use serde_json::Value;
+
 use crate::{Ctl, with_app};
+
+/// The newest value of a setting that changes many times a second, until it is written: a save that waits takes the
+/// newest one, so a slow disk never gets a queue of them.
+#[derive(Clone, Default)]
+pub struct Latest(Arc<Mutex<Option<Value>>>);
+
+impl Latest {
+    /// Saves `value` with `save`. The windows are not told: whoever sets it shows it everywhere.
+    pub fn save(
+        &self,
+        what: &'static str,
+        value: Value,
+        save: impl FnOnce(Value) -> Result<(), String> + Send + 'static,
+    ) {
+        let waiting = (self.0.lock().unwrap_or_else(|e| e.into_inner())).replace(value);
+        if waiting.is_some() {
+            return;
+        }
+        let slot = Arc::clone(&self.0);
+        run(Box::new(move || {
+            let newest = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(Err(e)) = newest.map(save) {
+                log::warn!("{what}: {e}");
+            }
+        }));
+    }
+}
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -76,7 +105,27 @@ pub fn flush_within(max: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+
+    /// While the thread is busy the values of one setting do not queue up: the last one is written, once.
+    #[test]
+    fn only_the_newest_of_many_values_is_written() {
+        let (go, wait) = channel::<()>();
+        run(Box::new(move || {
+            // sync-ok: a test's slow disk
+            let _ = wait.recv_timeout(CLOSE_WITHIN);
+        }));
+        let (latest, seen) = (Latest::default(), Arc::new(Mutex::new(Vec::new())));
+        for i in 0..50 {
+            let seen = Arc::clone(&seen);
+            latest.save("a test", i.into(), move |v| {
+                seen.lock().unwrap().push(v);
+                Ok(())
+            });
+        }
+        go.send(()).unwrap();
+        assert!(flush_within(CLOSE_WITHIN));
+        assert_eq!(*seen.lock().unwrap(), [Value::from(49)]);
+    }
 
     /// The saves run in the order asked, off the caller's thread, and a flush waits for them.
     #[test]

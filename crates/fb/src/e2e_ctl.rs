@@ -1348,6 +1348,8 @@ impl Ctl {
                 let (x, w) = (app.get_zoom_x(), app.get_zoom_w());
                 click_at(&app, x + w / 2.0, 18.0);
             }
+            Cmd::FullEdge(on) => self.full_edge(on),
+            Cmd::FullBannerClick => self.full_banner_click(),
             Cmd::ZoomDefault(i) => app
                 .global::<SettingsSections>()
                 .invoke_zoom_picked(i as i32),

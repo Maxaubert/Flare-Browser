@@ -233,11 +233,13 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   On the way out the page takes the keys back only when `Shell::page_keys_after_full` says so (e2e `page-full-keys`, hidden desktop).
 - F11 (`shell/zoom.rs`, `WinState::browser_full`): `Shell::bars_hidden` (F11 or a page in full screen) decides the window's
   mode and `bars-hidden` in `app.slint`; `page-full` still means a page's own. While it is on, `UiAct::FocusAddress` opens
-  the centered bar. e2e `full-browser`.
+  the centered bar. The mouse leaves by the banner the top edge brings (`full_edge_tick`; the only banner that takes
+  clicks), and the banner says what the hidden bars would show (`Shell::said`). e2e `full-browser`, `full-new-tab` (hidden desktop).
 - Page zoom: `site_zoom.rs` (the list, pure), `shell/zoom.rs`, `fb-web/src/page_zoom.rs`. The engine asks the zoom rule
   (`WebBackend::set_zoom_rule`) inside its own commit callback; a queued event would be too late. A change within 300 ms of
-  a commit is the engine's own memory and is put back; a later one is the wheel (`WebEvent::Zoom`), never sent back to its
-  page. Set at
+  a commit is the engine's own memory and is put back; a later one is the wheel or a key (`WebEvent::Zoom`), never sent
+  back to its page. The zoom keys go to the page first and the engine zooms; its Ctrl+0 goes to the last `SetZoomFactor`
+  value (measured), so the app takes that key while the page is zoomed (`note_zoom_key`). Set at
   `NavigationStarting` instead, a page's first script still saw the old one (measured), and the old page would move. A
   DevTools `mouseWheel` with Ctrl does not zoom: use `os-wheel`. e2e `zoom-site`, `zoom-keys` (hidden desktop).
 - App icon (settled by Max 2026-12-07): `assets/icon/flare-browser-*.svg` (colour, black-on-white, white-on-black).

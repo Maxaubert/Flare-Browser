@@ -247,6 +247,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("zoom-site", zoom::dark, Needs::Nothing),
     ("zoom-site-light", zoom::light, Needs::Nothing),
     ("zoom-keys", zoom::keys, Needs::HiddenDesktop),
+    ("full-new-tab", zoom::new_tab, Needs::HiddenDesktop),
     ("full-browser", zoom::browser, Needs::Nothing),
     ("page-full", page_full::full, Needs::Nothing),
     ("page-video", page_video::video, Needs::Nothing),

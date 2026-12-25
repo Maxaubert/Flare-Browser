@@ -347,6 +347,8 @@ export component WebBar inherits Rectangle {
     callback zoom-reset();
     out property <length> zoom-x: zoom-chip.absolute-position.x;
     out property <length> zoom-w: zoom-chip.width;
+    // The field has room for the chip (it hides otherwise: the permission icons go before it).
+    out property <bool> zoom-fits: zoom-chip.fits;
     // Nothing draws past the bar's end, under the tools (a narrow window).
     clip: true;
     // The star's pop and burst (4.9B): 0 at rest, run up to 1 when the page becomes bookmarked.
@@ -541,7 +543,10 @@ export component WebBar inherits Rectangle {
         }
         zoom-chip := Rectangle {
             property <length> room: self.visible ? self.width + Px.snap(4px) : 0px;
-            visible: root.zoom != "" && parent.width >= Px.snap(200px);
+            // Past the address's 128 px and every permission icon.
+            property <length> need: Px.snap(zoom-text.preferred-width + 12px) + Px.snap(4px);
+            property <bool> fits: parent.width >= max(Px.snap(200px), Px.snap(128px) + root.perms.length * Px.snap(22px) + self.need);
+            visible: root.zoom != "" && self.fits;
             x: parent.width - self.width - (star.visible ? Px.snap(27px) : Px.snap(5px));
             y: (parent.height - self.height) / 2;
             width: self.visible ? Px.snap(zoom-text.preferred-width + 12px) : 0px;

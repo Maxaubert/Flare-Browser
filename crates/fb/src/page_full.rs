@@ -7,7 +7,9 @@
 //! no keys, never the focus), never a script in the page: a page could fake or hide that.
 //!
 //! F11 does the same to the window for every page (`bars-hidden` in `app.slint`): the bars go, while the find bar and the
-//! docked terminal, rows of their own, stay. A page may go into full screen inside it, and comes back to it.
+//! docked terminal, rows of their own, stay. A page may go into full screen inside it, and comes back to it. The
+//! pointer at the top edge brings F11's banner back, and a click on it ends the full screen ([`Ctl::full_edge_tick`]).
+//! The banner also says what the hidden bars would have shown: the zoom, a bookmark ([`Ctl::say_in_full`]).
 //!
 //! The change itself happens behind black, as in Chrome (`fb_win::shroud`): the monitor fades to black over
 //! [`BLACK_MS`] ([`BLACK_LEAVE_MS`] on the way out), the window changes, the black stays [`SETTLE_MS`] while the page draws at its new size, then fades out
@@ -26,10 +28,13 @@ use windows_sys::Win32::Graphics::Gdi::{
     DeleteObject, DrawTextW, FW_NORMAL, GdiFlush, HDC, HGDIOBJ, OUT_DEFAULT_PRECIS, SelectObject,
     SetBkMode, SetTextColor, TRANSPARENT,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetClientRect, SW_SHOWNOACTIVATE, ShowWindow,
+    DestroyWindow, GWL_EXSTYLE, GetClientRect, GetCursorPos, GetForegroundWindow,
+    GetWindowLongPtrW, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow, WS_EX_TRANSPARENT,
 };
 
+use crate::shell::Said;
 use crate::term_glue::hwnd_of_window;
 use crate::{AppWindow, Ctl, with_win};
 use fb_win::layered;
@@ -38,6 +43,11 @@ use fb_win::layered;
 const IN_MS: u64 = 350;
 const STAY_MS: u64 = 3_800;
 const OUT_MS: u64 = 700;
+/// How long a word about what the person just did stays.
+const SAY_MS: u64 = 1_200;
+/// The top edge that brings F11's banner back, and how far under the banner the pointer may go (logical px).
+const EDGE: f32 = 2.0;
+const NEAR: f32 = 24.0;
 /// The black: its way in, the margin after it before the window changes, how long it stays after that, its way out.
 /// Prism X's times (its cover first lifted after 60 ms, which was too soon: the resize showed).
 /// The way in is shorter when the full screen ends: the engine has laid the page out as an ordinary one by then, still as
@@ -55,6 +65,9 @@ const GROUND: [u8; 3] = [0x1b, 0x1b, 0x1d];
 const GROUND_ALPHA: f32 = 0.88;
 /// The longest site name shown; of a longer one the end stays (it is the part that says whose site it is).
 const SITE_MAX: usize = 60;
+
+const F11_WORDS: &str = "To exit full screen, press";
+const F11_CLICK_WORDS: &str = "Click here to exit full screen, or press";
 
 const CLASS: &[u16] = &[b'F' as u16, b'b' as u16, b'F' as u16, b's' as u16, 0];
 
@@ -107,10 +120,47 @@ fn words(site: &str) -> String {
     format!("{site} \u{2013} To exit full screen, press")
 }
 
-/// How much of the banner shows `ms` after its start (0 to 1). None once it is over. With reduced motion it is there
-/// or it is not.
-fn shown_at(ms: u64, reduced: bool) -> Option<f32> {
-    if ms >= IN_MS + STAY_MS + OUT_MS {
+/// What a banner is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// How to leave the full screen that just began.
+    Leave,
+    /// The same, for as long as the pointer is near it, and a click on it leaves.
+    Click,
+    /// What the person just did.
+    Say,
+}
+
+impl Kind {
+    fn stay(self) -> u64 {
+        match self {
+            Kind::Leave => STAY_MS,
+            Kind::Click => 0,
+            Kind::Say => SAY_MS,
+        }
+    }
+}
+
+/// Whether the pointer at `(x, y)` of a window `w` wide wants F11's banner: at the top edge, or, while it shows, not far
+/// under it (`foot`: its lower edge).
+fn at_edge((x, y): (i32, i32), w: i32, foot: Option<i32>, scale: f32) -> bool {
+    let reach = foot.map_or(EDGE * scale, |f| f as f32 + NEAR * scale);
+    (0..w).contains(&x) && y >= 0 && y as f32 <= reach
+}
+
+/// The words for what the person just did.
+fn said(s: Said) -> String {
+    match s {
+        Said::Zoom(percent) => format!("Zoom {percent}%"),
+        Said::Bookmark(true) => "Bookmark added".into(),
+        Said::Bookmark(false) => "Bookmark removed".into(),
+    }
+}
+
+/// How much of the banner shows `ms` after its start (0 to 1), when it stays for `stay`. None once it is over. With
+/// reduced motion it is there or it is not.
+fn shown_at(ms: u64, stay: u64, reduced: bool) -> Option<f32> {
+    if ms >= IN_MS + stay + OUT_MS {
         return None;
     }
     if reduced {
@@ -119,10 +169,10 @@ fn shown_at(ms: u64, reduced: bool) -> Option<f32> {
     let ease = |t: f32| 1.0 - (1.0 - t).powi(3);
     Some(if ms < IN_MS {
         ease(ms as f32 / IN_MS as f32)
-    } else if ms < IN_MS + STAY_MS {
+    } else if ms < IN_MS + stay {
         1.0
     } else {
-        1.0 - ease((ms - IN_MS - STAY_MS) as f32 / OUT_MS as f32)
+        1.0 - ease((ms - IN_MS - stay) as f32 / OUT_MS as f32)
     })
 }
 
@@ -141,7 +191,7 @@ struct Picture {
 }
 
 impl Picture {
-    /// The banner for `words` and the key `key`, in `font` at the window's scale.
+    /// The banner for `words` and the key `key` ("": none), in `font` at the window's scale.
     fn draw(words: &str, key: &str, font: &str, scale: f32) -> Option<Picture> {
         let s = |v: f32| (v * scale).round();
         let mut text: Vec<u16> = words.encode_utf16().collect();
@@ -173,6 +223,10 @@ impl Picture {
             );
             let old_font = SelectObject(dc, f as HGDIOBJ);
             let size = |dc: HDC, t: &mut Vec<u16>| {
+                // Its pointer is to nothing then, which GDI reads.
+                if t.is_empty() {
+                    return (0, 0);
+                }
                 let mut r: RECT = std::mem::zeroed();
                 DrawTextW(
                     dc,
@@ -192,20 +246,25 @@ impl Picture {
                 s(9.0) as i32,
                 s(4.0) as i32,
             );
-            let cap = (
+            let cap = (!key.is_empty()).then_some((
                 pad_x + tw + gap,
                 pad_y - cap_y,
                 kw + 2 * cap_x,
                 kh + 2 * cap_y,
-            );
-            let (w, h) = (cap.0 + cap.2 + pad_x, th + 2 * pad_y);
+            ));
+            let end = cap.map_or(pad_x + tw, |c| c.0 + c.2);
+            let (w, h) = (end + pad_x, th + 2 * pad_y);
             let mut out = None;
             if let Some((bmp, bits)) = layered::dib32(dc, w, h) {
                 let old_bmp = SelectObject(dc, bmp as HGDIOBJ);
                 // White on the DIB's black: a pixel's brightness is how much of it the letters cover.
                 SetBkMode(dc, TRANSPARENT as i32);
                 SetTextColor(dc, 0x00ff_ffff);
-                for (t, x, tw) in [(&mut text, pad_x, tw), (&mut key, cap.0 + cap_x, kw)] {
+                let key_x = cap.map_or(0, |c| c.0 + cap_x);
+                for (t, x, tw) in [(&mut text, pad_x, tw), (&mut key, key_x, kw)] {
+                    if t.is_empty() {
+                        continue;
+                    }
                     let mut at = RECT {
                         left: x,
                         top: pad_y,
@@ -244,17 +303,19 @@ impl Picture {
 }
 
 /// The rounded dark ground, the key's outline `cap` (x, y, w, h) and the letters (`ink`: white on black, BGRA).
-fn compose(w: i32, h: i32, ink: &[u8], cap: (i32, i32, i32, i32), scale: f32) -> Vec<u8> {
+fn compose(w: i32, h: i32, ink: &[u8], cap: Option<(i32, i32, i32, i32)>, scale: f32) -> Vec<u8> {
     let mut out = vec![0u8; ink.len()];
     let whole = (0.0, 0.0, w as f32, h as f32);
-    let cap = (cap.0 as f32, cap.1 as f32, cap.2 as f32, cap.3 as f32);
+    let cap = cap.map(|c| (c.0 as f32, c.1 as f32, c.2 as f32, c.3 as f32));
     let line = scale.max(1.0);
     let row = usize::try_from(w).unwrap_or(1).max(1);
     for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = ((i % row) as f32 + 0.5, (i / row) as f32 + 0.5);
         let ground = (0.5 - rounded(x, y, whole, 8.0 * scale)).clamp(0.0, 1.0) * GROUND_ALPHA;
-        let d = rounded(x, y, cap, 4.0 * scale);
-        let edge = (0.5 - d).clamp(0.0, 1.0) * (d + line + 0.5).clamp(0.0, 1.0) * 0.7;
+        let edge = cap.map_or(0.0, |cap| {
+            let d = rounded(x, y, cap, 4.0 * scale);
+            (0.5 - d).clamp(0.0, 1.0) * (d + line + 0.5).clamp(0.0, 1.0) * 0.7
+        });
         let white = (f32::from(ink[i * 4 + 1]) / 255.0).max(edge);
         for (k, c) in px.iter_mut().take(3).enumerate() {
             let v = 255.0 * white + f32::from(GROUND[2 - k]) * ground * (1.0 - white);
@@ -274,6 +335,11 @@ struct Banner {
     pic: Picture,
     text: String,
     key: &'static str,
+    kind: Kind,
+    /// The pointer is near it (`Kind::Click`): it stays.
+    near: bool,
+    /// The left button was down at the last look.
+    was_down: bool,
     scale: f32,
     since: Instant,
     reduced: bool,
@@ -284,20 +350,29 @@ struct Banner {
 impl Banner {
     fn show(
         owner: isize,
-        text: String,
-        key: &'static str,
+        (kind, text, key): (Kind, String, &'static str),
         font: &str,
         scale: f32,
         reduced: bool,
     ) -> Option<Banner> {
         let pic = Picture::draw(&text, key, font, scale)?;
         let hwnd = layered::create_overlay(CLASS, owner, (0, 0, pic.w, pic.h))?;
+        if kind == Kind::Click {
+            // SAFETY: our own window, made above: this one takes the clicks on it, and still never the keys.
+            unsafe {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_TRANSPARENT as isize));
+            }
+        }
         let mut b = Banner {
             hwnd,
             owner,
             pic,
             text,
             key,
+            kind,
+            near: kind == Kind::Click,
+            was_down: true,
             scale,
             since: Instant::now(),
             reduced,
@@ -311,8 +386,12 @@ impl Banner {
 
     /// Draws it as it is now, over the owner's client area as that is now. False when it is over.
     fn step(&mut self) -> bool {
-        let ms = u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let Some(part) = shown_at(ms, self.reduced) else {
+        let mut ms = u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if self.near && ms > IN_MS {
+            self.hold();
+            ms = IN_MS;
+        }
+        let Some(part) = shown_at(ms, self.kind.stay(), self.reduced) else {
             return false;
         };
         let owner = self.owner as HWND;
@@ -336,6 +415,38 @@ impl Banner {
         let px = self.pic.faded(part);
         layered::put_pixels(self.hwnd as isize, at, self.pic.w, self.pic.h, &px).is_ok()
     }
+
+    /// It is all the way in, from now on.
+    fn hold(&mut self) {
+        let now = Instant::now();
+        self.since = now.checked_sub(Duration::from_millis(IN_MS)).unwrap_or(now);
+    }
+
+    /// A press of the left button on it, since the last look.
+    fn pressed(&mut self) -> bool {
+        // SAFETY: a plain input query.
+        let down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } < 0;
+        let new = down && !std::mem::replace(&mut self.was_down, down);
+        new && pointer_in(self.owner).is_some_and(|((x, y), _)| {
+            (self.at.0..self.at.0 + self.pic.w).contains(&x)
+                && (self.at.1..self.at.1 + self.pic.h).contains(&y)
+        })
+    }
+}
+
+/// The pointer in the client area of the window `owner`, and that area's width (px); None: not over it.
+fn pointer_in(owner: isize) -> Option<((i32, i32), i32)> {
+    let mut p = POINT { x: 0, y: 0 };
+    let mut o = POINT { x: 0, y: 0 };
+    let mut r = RECT::default();
+    // SAFETY: plain queries on the live owner window and the pointer.
+    let ok = unsafe {
+        GetCursorPos(&raw mut p) != 0
+            && ClientToScreen(owner as HWND, &raw mut o) != 0
+            && GetClientRect(owner as HWND, &raw mut r) != 0
+    };
+    let (x, y) = (p.x - o.x, p.y - o.y);
+    (ok && x >= 0 && y >= 0 && x < r.right && y < r.bottom).then_some(((x, y), r.right))
 }
 
 impl Drop for Banner {
@@ -447,6 +558,8 @@ impl Ctl {
         } else if wide && !was_wide && crate::address_held(app) {
             // The address field had the keys, and is hidden now.
             app.invoke_blur_address();
+            // On purpose, as with `UiAct::FocusPage`: a fresh new tab's page may keep them.
+            self.shell.touch_front();
             if self.real_focus {
                 self.shell.focus_page();
             }
@@ -466,15 +579,83 @@ impl Ctl {
     /// The banner for the page in full screen now, if any, or for F11's full screen that just began.
     fn show_full_banner(&mut self, app: &AppWindow) {
         let greet = std::mem::take(&mut self.win.full.greet);
-        let (text, key) = match &self.win.full.told {
-            Some((_, site)) => (words(site), "Esc"),
-            None if greet => ("To exit full screen, press".to_string(), "F11"),
+        let what = match &self.win.full.told {
+            Some((_, site)) => (Kind::Leave, words(site), "Esc"),
+            None if greet => (Kind::Leave, F11_WORDS.to_string(), "F11"),
             None => return,
         };
+        self.show_banner(app, what);
+    }
+
+    /// What the person just did, when nothing else in the window says it: the bars are hidden, or, for the zoom, the
+    /// address field has no room for its chip. Never in place of the banner that names a page in full screen.
+    pub(crate) fn say_in_full(&mut self, app: &AppWindow) {
+        let Some(s) = self.shell.take_said() else {
+            return;
+        };
+        let hidden = self.win.full.wide && !self.win.full.black;
+        let no_chip = matches!(s, Said::Zoom(_)) && !app.get_zoom_fits();
+        let named = self.win.full.told.is_some()
+            && (self.win.full.banner.as_ref()).is_some_and(|b| b.kind == Kind::Leave);
+        if !(hidden || no_chip) || named {
+            return;
+        }
+        // The next step of a zoom takes the place of the one before, with no new way in.
+        let again = (self.win.full.banner.as_ref()).is_some_and(|b| b.kind == Kind::Say);
+        self.show_banner(app, (Kind::Say, said(s), ""));
+        if let Some(b) = self.win.full.banner.as_mut().filter(|_| again) {
+            b.hold();
+            b.step();
+        }
+    }
+
+    /// F11's way out for the mouse: the pointer at the window's top edge brings the banner, a click on it leaves.
+    pub(crate) fn full_edge_tick(&mut self) {
+        if self.e2e || !self.win.full.f11 || self.win.full.told.is_some() || self.win.full.black {
+            return;
+        }
+        // SAFETY: a plain query.
+        let front = unsafe { GetForegroundWindow() } as isize == self.win.hwnd;
+        let at = pointer_in(self.win.hwnd).filter(|_| front);
+        let banner = self.win.full.banner.as_ref();
+        let foot = banner
+            .filter(|b| b.kind == Kind::Click)
+            .map(|b| b.at.1 + b.pic.h);
+        let scale = self
+            .win
+            .app
+            .upgrade()
+            .map_or(1.0, |a| a.window().scale_factor());
+        self.full_edge(at.is_some_and(|(p, w)| at_edge(p, w, foot, scale)));
+    }
+
+    /// The pointer is at the top edge, or near the banner it brought (the e2e says so itself).
+    pub(crate) fn full_edge(&mut self, near: bool) {
+        let clicks = |b: &Banner| b.kind == Kind::Click;
+        if let Some(b) = self.win.full.banner.as_mut().filter(|b| clicks(b)) {
+            if near && !b.near {
+                b.hold();
+            }
+            b.near = near;
+        } else if near && let Some(app) = self.win.app.upgrade() {
+            self.show_banner(&app, (Kind::Click, F11_CLICK_WORDS.to_string(), "F11"));
+            self.write_state();
+        }
+    }
+
+    /// A click on the banner the pointer brought.
+    pub(crate) fn full_banner_click(&mut self) {
+        if (self.win.full.banner.as_ref()).is_some_and(|b| b.kind == Kind::Click) {
+            self.shell.leave_browser_full();
+            self.sync();
+        }
+    }
+
+    fn show_banner(&mut self, app: &AppWindow, what: (Kind, String, &'static str)) {
         let font = app.global::<crate::Theme>().get_font_ui().to_string();
         let reduced = !self.e2e && crate::glow::reduced_motion();
         let scale = app.window().scale_factor();
-        self.win.full.banner = Banner::show(self.win.hwnd, text, key, &font, scale, reduced);
+        self.win.full.banner = Banner::show(self.win.hwnd, what, &font, scale, reduced);
         if self.win.full.banner.is_none() {
             log::warn!("the full screen banner could not show");
             return;
@@ -485,6 +666,11 @@ impl Ctl {
             Duration::from_millis(16),
             move || {
                 with_win(win, |c| {
+                    let click = |b: &mut Banner| b.kind == Kind::Click && b.pressed();
+                    if !c.e2e && c.win.full.banner.as_mut().is_some_and(click) {
+                        c.full_banner_click();
+                        return;
+                    }
                     if !c.win.full.banner.as_mut().is_some_and(Banner::step) {
                         c.win.full.timer.stop();
                         c.win.full.banner = None;
@@ -507,6 +693,7 @@ impl Ctl {
             "banner": self.win.full.banner.as_ref().map(|b| serde_json::json!({
                 "text": b.text,
                 "key": b.key,
+                "clicks": b.kind == Kind::Click,
                 "box": [b.at.0, b.at.1, b.pic.w, b.pic.h],
             })),
         })
@@ -546,13 +733,24 @@ mod tests {
 
     #[test]
     fn it_comes_stays_and_goes_in_chromes_times() {
-        assert_eq!(shown_at(0, false), Some(0.0));
-        assert_eq!(shown_at(IN_MS, false), Some(1.0));
-        assert_eq!(shown_at(IN_MS + STAY_MS - 1, false), Some(1.0));
-        let going = shown_at(IN_MS + STAY_MS + OUT_MS / 2, false).unwrap();
+        let shown = |ms, reduced| shown_at(ms, Kind::Leave.stay(), reduced);
+        assert_eq!(shown(0, false), Some(0.0));
+        assert_eq!(shown(IN_MS, false), Some(1.0));
+        assert_eq!(shown(IN_MS + STAY_MS - 1, false), Some(1.0));
+        let going = shown(IN_MS + STAY_MS + OUT_MS / 2, false).unwrap();
         assert!(going > 0.0 && going < 0.5, "{going}");
-        assert_eq!(shown_at(IN_MS + STAY_MS + OUT_MS, false), None);
-        assert_eq!(shown_at(0, true), Some(1.0));
+        assert_eq!(shown(IN_MS + STAY_MS + OUT_MS, false), None);
+        assert_eq!(shown(0, true), Some(1.0));
+    }
+
+    #[test]
+    fn the_top_edge_brings_the_banner_and_the_pointer_near_it_keeps_it() {
+        let at = |x, y, foot| at_edge((x, y), 1000, foot, 1.5);
+        assert!(at(0, 0, None) && at(999, 3, None));
+        assert!(!at(500, 4, None) && !at(-1, 0, None) && !at(1000, 0, None) && !at(500, -1, None));
+        // It shows, down to 120: the way to it does not lose it.
+        assert!(at(500, 60, Some(120)) && at(500, 156, Some(120)));
+        assert!(!at(500, 157, Some(120)));
     }
 
     #[test]
@@ -562,22 +760,30 @@ mod tests {
                 Picture::draw(&words("example.com"), "Esc", "Segoe UI", scale).expect("a picture");
             let f11 = Picture::draw("To exit full screen, press", "F11", "Segoe UI", scale)
                 .expect("a picture");
-            assert_eq!(f11.h, p.h);
+            let click =
+                Picture::draw(F11_CLICK_WORDS, "F11", "Segoe UI", scale).expect("a picture");
+            let zoom = Picture::draw(&said(Said::Zoom(125)), "", "Segoe UI", scale)
+                .expect("a picture with no key");
+            assert_eq!([f11.h, click.h, zoom.h], [p.h; 3]);
+            assert!(zoom.w < f11.w / 2);
             assert!(f11.w > f11.h * 4 && f11.w < p.w);
             if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
                 // BGRA to RGBA, on the picture's own dark.
-                let px: Vec<u8> = (f11.px.as_chunks::<4>().0.iter())
-                    .flat_map(|c| [c[2], c[1], c[0], c[3]])
-                    .collect();
-                let path = std::path::Path::new(&dir).join(format!("banner-f11-{scale}.png"));
-                let file = std::fs::File::create(path).expect("png file");
-                let mut enc = png::Encoder::new(file, f11.w as u32, f11.h as u32);
-                enc.set_color(png::ColorType::Rgba);
-                enc.set_depth(png::BitDepth::Eight);
-                enc.write_header()
-                    .expect("png header")
-                    .write_image_data(&px)
-                    .expect("png data");
+                for (name, pic) in [("f11", &f11), ("click", &click), ("zoom", &zoom)] {
+                    let px: Vec<u8> = (pic.px.as_chunks::<4>().0.iter())
+                        .flat_map(|c| [c[2], c[1], c[0], c[3]])
+                        .collect();
+                    let name = format!("banner-{name}-{scale}.png");
+                    let file = std::fs::File::create(std::path::Path::new(&dir).join(name))
+                        .expect("png file");
+                    let mut enc = png::Encoder::new(file, pic.w as u32, pic.h as u32);
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.set_depth(png::BitDepth::Eight);
+                    enc.write_header()
+                        .expect("png header")
+                        .write_image_data(&px)
+                        .expect("png data");
+                }
             }
             assert_eq!(p.px.len(), (p.w * p.h * 4) as usize);
             assert!(p.w > p.h * 4);

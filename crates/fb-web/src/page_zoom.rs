@@ -1,22 +1,26 @@
 //! A tab's page at its site's zoom. The app says which ([`ZoomRule`]); this puts it on as a document commits, inside the
 //! engine's own callback (the window's events are queued, and the page would lay out at the old zoom first), and tells
-//! the window when the person zooms with the wheel ([`WebEvent::Zoom`]).
+//! the window when the person zooms with the wheel, or with a key the page left to the engine ([`WebEvent::Zoom`]).
 //!
 //! The engine has a zoom of its own per host name and may bring it back after a navigation: a change in the first moments
-//! of a document is that, never the person's.
+//! of a document is that, unless a zoom key was pressed in them.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2Controller};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, ICoreWebView2,
+    ICoreWebView2Controller,
+};
 use webview2_com::{
-    ContentLoadingEventHandler, SourceChangedEventHandler, ZoomFactorChangedEventHandler,
+    AcceleratorKeyPressedEventHandler, ContentLoadingEventHandler, SourceChangedEventHandler,
+    ZoomFactorChangedEventHandler,
 };
 use windows::core::BOOL;
 
 use crate::backend::{ViewSink, WebEvent, ZoomRule};
-use crate::host::get_string;
+use crate::host::{get_string, modifier_down};
 
 /// How long after a commit a change of the zoom is the engine's.
 const SETTLE: Duration = Duration::from_millis(300);
@@ -30,6 +34,13 @@ pub(crate) struct PageZoom {
     /// The factor the page is to have: the app's, or the person's last.
     asked: Cell<f64>,
     committed: Cell<Option<Instant>>,
+    /// A zoom key was pressed in the page since the commit.
+    keyed: Cell<bool>,
+}
+
+/// Ctrl with one of these is the engine's zoom key: + - 0, the numpad's too.
+fn is_zoom_key(vk: u32) -> bool {
+    matches!(vk, 0xBB | 0xBD | 0x30 | 0x6B | 0x6D | 0x60)
 }
 
 impl PageZoom {
@@ -44,6 +55,7 @@ impl PageZoom {
             rule,
             asked: Cell::new(1.0),
             committed: Cell::new(None),
+            keyed: Cell::new(false),
         });
         let mut token = 0i64;
         let of = |z: &Rc<Self>| -> Weak<Self> { Rc::downgrade(z) };
@@ -75,8 +87,27 @@ impl PageZoom {
             }
             Ok(())
         }));
+        let me = of(&zoom);
+        let key = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let (mut kind, mut vk) = (COREWEBVIEW2_KEY_EVENT_KIND(0), 0u32);
+            if let (Some(z), Some(args)) = (me.upgrade(), args) {
+                // SAFETY: the live argument of this callback; both are valid out values.
+                unsafe {
+                    let _ = args.KeyEventKind(&mut kind);
+                    let _ = args.VirtualKey(&mut vk);
+                }
+                if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                    && is_zoom_key(vk)
+                    && modifier_down(0x11)
+                {
+                    z.keyed.set(true);
+                }
+            }
+            Ok(())
+        }));
         // SAFETY: the view and the handlers are live COM objects; `token` is a valid out value.
         unsafe {
+            let _ = controller.add_AcceleratorKeyPressed(&key, &mut token);
             let _ = webview.add_SourceChanged(&source, &mut token);
             let _ = webview.add_ContentLoading(&loading, &mut token);
             let _ = controller.add_ZoomFactorChanged(&changed, &mut token);
@@ -113,6 +144,7 @@ impl PageZoom {
         let was = self.now();
         log::debug!("page zoom: a document at {want:.3} (the engine had {was:.3})");
         self.committed.set(Some(Instant::now()));
+        self.keyed.set(false);
         if (want - self.asked.get()).abs() > SAME || (want - was).abs() > SAME {
             self.put(want);
         }
@@ -129,7 +161,7 @@ impl PageZoom {
         if (factor - self.asked.get()).abs() <= SAME {
             return;
         }
-        if since.is_none_or(|t| t < SETTLE) {
+        if since.is_none_or(|t| t < SETTLE) && !self.keyed.get() {
             self.put(self.asked.get());
             return;
         }

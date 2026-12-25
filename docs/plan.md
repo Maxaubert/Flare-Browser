@@ -2254,6 +2254,9 @@ pointer, the chip and preview there), the fade, and a maximised one-tab window d
 
 ## Open decisions for Max
 
+- Page zoom and F11 (2026-12-25), built without mockups: the zoom chip, the "Page zoom" row, F11's banner with its click and
+  its short words. Two more to say: F11 never reaches a page (a web editor may use it; the engine does not tell whether a
+  page used a key, so giving it the key first needs a script in every page), and Settings has no list of the zoomed sites.
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
   not Chrome were not checked.
 - The pages' design (PR 12) was made straight in code, not through mockups Max picks from (the PR 12 task said so;

@@ -704,6 +704,8 @@ impl Shell {
                 p.moves_to(&url);
                 p.committed.clone_from(&url);
                 p.url = url;
+                // It took its site's zoom as it came.
+                self.wheeled.remove(&tab);
             }
             WebEvent::SameDocument { url, .. } => {
                 // The same document stays (a `#fragment`, `history.pushState`): should a navigation have begun for

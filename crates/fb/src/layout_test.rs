@@ -352,7 +352,8 @@ fn a_narrow_address_field_shows_only_the_icons_that_fit() {
     assert!(counts.iter().any(|n| (1..4).contains(n)), "{counts:?}");
 }
 
-/// The zoom chip, the permission icons and the star never lie over each other, and a narrow field drops the chip.
+/// The zoom chip, the permission icons and the star never lie over each other, and a narrow field drops the chip before
+/// any of the icons.
 #[test]
 fn the_zoom_chip_keeps_clear_of_the_icons_and_goes_in_a_narrow_field() {
     let (mut seen, mut gone) = (0, 0);
@@ -374,20 +375,21 @@ fn the_zoom_chip_keeps_clear_of_the_icons_and_goes_in_a_narrow_field() {
         for w in (360..=1100).step_by(4) {
             app.window().set_size(slint::PhysicalSize::new(w, 500));
             let (field, chip) = (app.get_field_w(), app.get_zoom_w());
+            let (px, pw) = (app.get_perm_x(), app.get_perm_w());
+            assert_eq!(chip > 0.0, app.get_zoom_fits(), "look {look}, {w}");
             if chip <= 0.0 {
                 gone += 1;
+                // The four icons take 88 px, the address 128 px, the chip under 60 px.
+                assert!(field < 276.0, "look {look}, {w}: no chip in {field}");
+                let fit = ((field - 128.0) / 22.0).floor().clamp(0.0, 4.0);
                 assert!(
-                    field < 200.0 + SLACK,
-                    "look {look}, {w}: no chip in {field}"
+                    (pw - fit * 22.0).abs() <= 22.0 * 0.5,
+                    "{w}: icons {pw} in {field}"
                 );
                 continue;
             }
             seen += 1;
-            assert!(
-                field >= 200.0 - SLACK,
-                "look {look}, {w}: a chip in {field}"
-            );
-            let (px, pw) = (app.get_perm_x(), app.get_perm_w());
+            assert!((pw - 88.0).abs() <= SLACK, "look {look}, {w}: icons {pw}");
             assert!(
                 pw <= 0.0 || px + pw <= app.get_zoom_x() + SLACK,
                 "look {look}, {w}: icons to {} over the chip at {}",

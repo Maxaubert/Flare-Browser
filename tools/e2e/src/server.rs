@@ -254,6 +254,14 @@ try { document.getElementById('v').requestFullscreen().then(() => { window.fbAsk
          <button id=\"go\" style=\"position:absolute;left:300px;top:200px;width:40px;height:20px\" \
          onclick=\"window.fbHit++\">Hit</button><div style=\"height:3000px\"></div>",
     ),
+    // A page that has a use of its own for the zoom keys, as a drawing editor.
+    (
+        "/zoom-own",
+        "fb-e2e zoom own",
+        "<script>window.fbKeys = 0; addEventListener('keydown', (e) => { \
+         if (e.ctrlKey && '+-=0'.includes(e.key)) { e.preventDefault(); window.fbKeys++; } });</script>\
+         <p>A page with zoom keys of its own.</p>",
+    ),
     ("/page-c", "fb-e2e page c", "<p>Page C.</p>"),
     (
         "/nav-1",
