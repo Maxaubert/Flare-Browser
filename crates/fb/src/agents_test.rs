@@ -88,6 +88,11 @@ fn the_agents_keep_clear_of_the_tabs_and_the_dock() {
                         f.agents_y,
                         f.foot_y
                     );
+                    assert!(
+                        f.foot_y - end < 14.0,
+                        "{name}, {n}: right above the foot, {end} of {}",
+                        f.foot_y
+                    );
                     assert!(f.agents_h >= slot, "{name}, {n}: a row at least");
                     assert!(
                         f.agents_h <= (bare.tab_list_h * 0.4).max(slot) + 9.0 + SLACK,

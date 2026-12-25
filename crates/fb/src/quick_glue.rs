@@ -1337,6 +1337,7 @@ impl Ctl {
             // No hook will say what it was asked: the bar's text is its task.
             if let Some(task) = crate::agents::task_of(text) {
                 self.win.quick.session(id).task = task;
+                self.sync_agents(true);
             }
             // After the send dot came (the bar's motion out).
             slint::Timer::single_shot(HOOKLESS_FADE, move || {
@@ -1382,8 +1383,8 @@ impl Ctl {
         }
     }
 
-    /// Holds the text for terminal tab `tab` until its session is ready. A second text while one is held joins it (a blank line between):
-    /// both go as one message, none is lost; the wait goes on from the first.
+    /// Holds the text for terminal tab `tab` until its session is ready. A second text while one is held joins it (a
+    /// blank line between): both go as one message, none is lost; the wait goes on from the first.
     fn quick_hold(&mut self, tab: Option<u64>, text: &str, prelude: Option<Prelude>) {
         self.win.quick.dot_tab = tab;
         let held = match self.win.quick.held.take() {
@@ -1409,8 +1410,8 @@ impl Ctl {
     }
 
     /// The terminal's tick: a held text goes to its own tab once the session there is ready, or gives up with a card,
-    /// whatever tab is in front (a click in the agent list changes that). A text with a line before it waits while a turn runs, with no time limit (the turn
-    /// may be long); its wait starts again at the turn's end.
+    /// whatever tab is in front (a click in the agent list changes that). A text with a line before it waits while a
+    /// turn runs, with no time limit (the turn may be long); its wait starts again at the turn's end.
     pub(crate) fn quick_hold_tick(&mut self) {
         let Some((to, since, prelude)) = self
             .win

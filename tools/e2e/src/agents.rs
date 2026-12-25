@@ -172,6 +172,21 @@ pub fn list(ctx: &Ctx) -> Result<(), String> {
         &format!("the list, the agents and the dock apart ({l})"),
         &s,
     )?;
+    // The rail: the agents' icons right above the foot dock too.
+    run.cmd(json!({"do": "sidebar"}))?;
+    let s = run.wait_for("the rail", WAIT, |s| {
+        s["sidebar"]["mode"] == "collapsed" && s["sidebar"]["sliding"] == false
+    })?;
+    let l = &s["layout"];
+    let n = |k: &str| l[k].as_f64().unwrap_or(-1.0);
+    let gap = n("foot_y") - n("agents_y") - n("agents_h");
+    check(
+        n("agents_h") > 70.0 && (-1.5..14.0).contains(&gap),
+        &format!("the icons above the dock ({l})"),
+        &s,
+    )?;
+    shot(ctx, &mut run, "agents-rail")?;
+    run.cmd(json!({"do": "sidebar"}))?;
     run.cmd(json!({"do": "term-focus"}))?;
     run.cmd(json!({"do": "type-here", "text": "1"}))?;
     let s = run.wait_for("answered by a key", WAIT, |s| is(s, b, "Working"))?;

@@ -696,7 +696,7 @@ impl Ctl {
             self.glow_kick();
         }
         // Claude's first browser action after a quick message: its send dot bursts into the glow (or fades with
-        // the glow turned off). Like the glow, it is not tied to a session: the helper's requests carry no tab, so a
+        // the glow turned off). Like the glow, it is not tied to a session: a browser action carries no tab, so a
         // second Claude tab at work in the browser also ends an armed dot's wait (docs/quick-message.md 2.2).
         if works {
             self.quick_dot_work(glow);
