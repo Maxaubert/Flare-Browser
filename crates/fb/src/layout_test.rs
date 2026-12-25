@@ -1677,6 +1677,51 @@ fn the_settings_list_names_its_sections_and_the_boxes_follow_them() {
     assert_eq!(app.get_settings_current(), nav::EXTENSIONS);
 }
 
+/// Settings > Advanced > Default browser: the button has a box only when there is something to choose, inside the page
+/// at each size, and a search finds the row. (Pictures under `FB_LOOK_SHOT_DIR`.)
+#[test]
+fn the_default_browser_row_has_its_button_only_when_registered() {
+    use fb_win::default_browser::Status;
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    for (tone, look) in [
+        ("dark", fb_theme::look::Appearance::Dark),
+        ("light", fb_theme::look::Appearance::Light),
+    ] {
+        let mut t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+        t.appearance = look;
+        let l = t.look();
+        crate::look::apply_theme(&l.palette, tone == "dark", false);
+        for (w, h) in [(1280u32, 800u32), (560, 560)] {
+            let app = h3_settings_window(&t, w, h, crate::settings_nav::ADVANCED);
+            let mut tall = Vec::new();
+            for (name, status) in [
+                ("not-installed", Status::NotInstalled),
+                ("registered", Status::Registered),
+                ("default", Status::Default),
+            ] {
+                crate::default_glue::show(&app, Some(status));
+                save_png(&format!("default-{tone}-{w}x{h}-{name}"), &app);
+                let (x, wide) = (app.get_default_open_x(), app.get_default_open_w());
+                assert_eq!(wide > 0.0, status == Status::Registered, "{name}");
+                assert!(
+                    x + wide <= w as f32,
+                    "{name}: the button ends at {}",
+                    x + wide
+                );
+                tall.push(app.get_settings_content_h());
+            }
+            app.set_settings_query("default browser".into());
+            crate::default_glue::show(&app, Some(Status::Registered));
+            save_png(&format!("default-{tone}-{w}x{h}-search"), &app);
+            assert!(app.get_default_open_w() > 0.0 && app.get_settings_content_h() < tall[1]);
+            app.set_settings_query("wallpaper".into());
+            settle();
+            assert_eq!(app.get_default_open_w(), 0.0, "another search hides it");
+        }
+    }
+}
+
 /// Round H3: every section of the settings page fits its column (nothing wider than the page), and a long one
 /// scrolls: its content is taller than the page only when it has to be.
 #[test]

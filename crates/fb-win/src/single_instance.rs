@@ -325,6 +325,17 @@ enum Created {
     Held,
 }
 
+/// Holds [`crate::names::RUNNING_MUTEX`] until the process ends, so the setup program sees that the app runs. Several
+/// runs hold it together; nothing in the app waits on it.
+#[cfg(windows)]
+pub fn hold_running_mutex() {
+    let name = wide(crate::names::RUNNING_MUTEX);
+    // SAFETY: a NUL-terminated name and the default descriptor. The handle is left open: Windows closes it at the end.
+    if unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) }.is_null() {
+        log::warn!("the setup program cannot see this run: no mutex");
+    }
+}
+
 /// Reads the result of `CreateMutexW`. ACCESS_DENIED means the mutex exists and this token may not
 /// open it (an older elevated instance, or a squatter): a running instance, not a missing lock.
 #[cfg(windows)]

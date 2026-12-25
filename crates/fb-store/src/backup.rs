@@ -225,6 +225,8 @@ fn forget_in(db: &Path, w: &Write) -> rusqlite::Result<()> {
         db,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
+    // The deletes below name the visits themselves. With the keys on, a clear goes row by row: seconds for each copy.
+    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
     let has = |table: &str| {
         conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",

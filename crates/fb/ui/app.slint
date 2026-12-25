@@ -178,7 +178,7 @@ export { CardWindow, CardRow, CardCell, CardOption, CardBlock } from "card.slint
 export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
-export { SettingsFind, SettingsSections } from "settings.slint";
+export { SettingsFind, SettingsSections, DefaultBrowser } from "settings.slint";
 export { ClearData }
 export { Appear, ThemeSwatch } from "appearance.slint";
 export { RoomList, RoomItem }
@@ -433,6 +433,11 @@ export component AppWindow inherits Window {
     out property <length> start-mode-y: settings.start-mode-y;
     out property <length> start-mode-w: settings.start-mode-w;
     out property <length> start-mode-h: settings.start-mode-h;
+    // The button of Settings > Advanced > Default browser, for the e2e's clicks.
+    out property <length> default-open-x: settings.default-open-x;
+    out property <length> default-open-y: settings.default-open-y;
+    out property <length> default-open-w: settings.default-open-w;
+    out property <length> default-open-h: settings.default-open-h;
     out property <length> start-field-x: settings.start-field-x;
     out property <length> start-field-y: settings.start-field-y;
     out property <length> start-field-w: settings.start-field-w;

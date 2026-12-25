@@ -11,6 +11,7 @@ pub mod capture_use;
 pub mod child_order;
 pub mod clipboard;
 pub mod debounce;
+pub mod default_browser;
 #[cfg(windows)]
 pub mod detached;
 pub mod diag;

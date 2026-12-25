@@ -29,6 +29,7 @@ mod card_queue;
 mod crash;
 mod crash_glue;
 mod crash_window;
+mod default_glue;
 mod dock;
 mod downloads;
 mod downloads_popup;
@@ -293,6 +294,9 @@ fn main() -> ExitCode {
             None
         }
     };
+    if !args.e2e {
+        single_instance::hold_running_mutex();
+    }
     let code = match run(&args, &profile, &instance, job.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -697,6 +701,8 @@ struct Ctl {
     db: Arc<Db>,
     /// What Open and Show in folder would have done under the e2e (they launch nothing there).
     launched: Vec<String>,
+    /// Whether this is Windows' default browser (`default_glue`; None: not asked yet).
+    default_browser: Option<fb_win::default_browser::Status>,
     /// The e2e's last snapshot: its file, size and colours, or its error (PR 12).
     snapshot: serde_json::Value,
     /// The ad blocker's thread (None until it started, or when it could not).
@@ -2377,6 +2383,7 @@ impl Ctl {
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
+        self.show_default_browser(&app, v.settings_open);
         self.show_newtab(&app, &v);
         self.show_crash(&app);
         self.show_appearance(&app);

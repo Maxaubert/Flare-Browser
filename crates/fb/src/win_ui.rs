@@ -49,6 +49,8 @@ pub(crate) struct WinUi {
     pub(crate) setup_art: setup_glue::SetupArt,
     /// The window's arrangement (`window_look`).
     pub(crate) window_look: window_look::WindowLookUi,
+    /// The settings page was open at the last sync (`default_glue`).
+    pub(crate) settings_seen: bool,
     /// The tooltip asked for: its text and the box it belongs to.
     pub(crate) tip_want: Option<(String, f32, f32, f32, f32)>,
     pub(crate) tip_timer: slint::Timer,
@@ -221,6 +223,7 @@ impl WinUi {
             newtab: newtab_glue::NewTabUi::new(profile, e2e),
             setup_art: setup_glue::SetupArt::new(e2e),
             window_look: window_look::WindowLookUi::new(profile),
+            settings_seen: false,
             toolbar: toolbar_glue::ToolbarUi::new(profile),
             dock: foot_dock_glue::DockUi::new(profile),
             rooms: rooms_glue::RoomsUi::default(),

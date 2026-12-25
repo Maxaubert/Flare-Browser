@@ -605,6 +605,7 @@ impl Ctl {
         state["settings"]["key_note_error"] = serde_json::json!(app.get_key_note_error());
         state["settings"]["term_start"] = serde_json::json!(app.get_term_start());
         state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
+        state["settings"]["default_browser"] = self.default_browser_json(&app);
         state["settings"]["quick_key"] = self.quick_key_json(&app);
         state["settings"]["start"] = serde_json::json!({
             "custom": app.get_start_custom(),
@@ -1070,6 +1071,11 @@ impl Ctl {
                     fb_win::loop_window::post_close(hwnd);
                 }
             }
+            Cmd::BackupNow => {
+                self.backup_daily();
+                self.db.flush(std::time::Duration::from_secs(10));
+            }
+            Cmd::DefaultState(status) => self.set_default_browser(status),
             Cmd::RoomNew => self.add_room(),
             Cmd::RoomMenu => {
                 let f = app.get_layout_facts();

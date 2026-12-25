@@ -7,7 +7,7 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
 
 > [!NOTE]
 > Status: pre-release. The v1 features below are built and tested headless, as a stack of pull requests that are
-> not all merged yet. There is no installer and no release download yet: build it from source.
+> not all merged yet. There is no release download yet: build it from source.
 
 ## Features
 - **Tabs:** a vertical tab sidebar with drag to reorder, pinned tabs, Ctrl+Tab through the most recent, and
@@ -42,6 +42,8 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
 - **Now playing:** a tab that plays sound gets a card in the sidebar, with play, pause and skip where the page's player
   can be reached. Alt+V floats the video
   in a small window over the others, and puts it back.
+- **Backups:** history, bookmarks, tabs and settings are copied every day and kept for seven days. What you delete is
+  deleted in the copies too ([docs/installer.md](docs/installer.md)).
 - **Settings:** one page behind the cog in the title bar (Ctrl+,), with General, Terminal, Extensions, Ad
   blocking and Toolbar sections.
 
@@ -53,6 +55,9 @@ pwsh -NoProfile -File tools/fetch-conpty.ps1   # the terminal's ConPTY, hash-che
 cargo build --release -p fb          # target/release/FlareBrowser.exe
 FlareBrowser.exe [--user-data-dir <dir>] [url]
 ```
+
+The setup program (Inno Setup 6): `pwsh -NoProfile -File tools/build-installer.ps1`. It compiles, and was not tried
+yet: [docs/installer.md](docs/installer.md).
 
 Tests: `cargo nextest run --workspace`, and the headless end-to-end suite:
 `cargo run -p fb-e2e --release -- --exe target/release/FlareBrowser.exe`.

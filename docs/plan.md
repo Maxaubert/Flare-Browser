@@ -2313,4 +2313,4 @@ pointer, the chip and preview there), the fade, and a maximised one-tab window d
 
 ## After the stack
 
-Not planned here: installer and auto-update, the visual design pass with mockups, a fuller settings page, macOS.
+Not planned here: auto-update (the setup program: [installer.md](installer.md)), the visual design pass with mockups, a fuller settings page, macOS.
