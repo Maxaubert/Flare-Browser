@@ -6,7 +6,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile, AgentRow, NowCard } from "sidebar.slint";
-import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton, PermIcon } from "bar.slint";
+import { WebBar, NavButtons, ToolRow, PrivateChip, ExtButtonItem, WebButton, PermIcon } from "bar.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
@@ -1720,7 +1720,7 @@ export component AppWindow inherits Window {
             // 7.8A: the pill that has the keys widens over the tool buttons, which step aside (a click there then
             // lands on the pill, as in Safari). Only where the pill is centered over the page (the new row).
             property <bool> tools-aside: bar.input-has-focus && root.row-across && !self.tools-in-side;
-            property <length> tools-left: self.tools-aside ? self.width - buttons.width : self.width - buttons.width - tools.width;
+            property <length> tools-left: self.tools-aside ? self.width - buttons.width - (root.private-window ? aside-chip.width + Px.snap(8px) : 0px) : self.width - buttons.width - tools.width;
             property <length> middle: (side.width + self.width) / 2;
             property <length> half: min(self.middle - (self.nav-end + Px.snap(8px)), self.tools-left - Px.snap(8px) - self.middle);
             property <bool> centred: self.half * 2 >= Px.snap(240px);
@@ -1813,6 +1813,15 @@ export component AppWindow inherits Window {
             // Never over the sidebar's controls: in the row, the pinned buttons that do not fit beside the bar
             // with all its buttons and a 120 px field are left out; in the sidebar's top, those that do not fit
             // its width.
+            // While the pill covers the tools, a private window's sign stays at its right.
+            aside-chip := PrivateChip {
+                visible: self.on && parent.tools-aside;
+                x: parent.width - buttons.width - self.width - Px.snap(4px);
+                y: (parent.height - self.height) / 2;
+                on: root.private-window;
+                short: tools.private-short;
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
             tools := ToolRow {
                 visible: !parent.tools-aside;
                 x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);

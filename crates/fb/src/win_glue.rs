@@ -87,6 +87,10 @@ impl Ctl {
 
     /// The window `id` could not be made.
     fn open_failed(&mut self, id: WinId) {
+        if !self.handing.is_empty() {
+            log::warn!("no window for the addresses from another program: they are dropped");
+            self.handing.clear();
+        }
         self.opening = self.opening.saturating_sub(1);
         self.shell.drop_empty_window(id);
     }
@@ -237,8 +241,8 @@ impl Ctl {
     }
 
     /// Only private windows are open, and an address (or a second start) came from another program: a normal window,
-    /// with the tabs of the one closed last, and the address in front.
-    pub(crate) fn open_normal_window(&mut self, url: Option<String>) {
+    /// with the tabs of the one closed last, and the addresses that wait.
+    pub(crate) fn open_normal_window(&mut self) {
         let Some(app) = self.win.app.upgrade() else {
             return;
         };
@@ -255,12 +259,12 @@ impl Ctl {
                 if let (Some(saved), Some(app)) = (c.shell.take_held(id), c.win.app.upgrade()) {
                     c.shell.restore_window(&saved, page_rect(&app));
                 }
-                let acts = match url {
-                    Some(url) => c.shell.open_handed(&url),
-                    None if c.shell.tabs().is_empty() => c.shell.new_blank_tab(),
-                    None => Vec::new(),
-                };
-                c.apply(acts);
+                c.open_handed();
+                if c.shell.tabs().is_empty() {
+                    let acts = c.shell.new_blank_tab();
+                    c.apply(acts);
+                }
+                c.sync();
             }),
         );
     }

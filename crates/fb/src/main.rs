@@ -631,6 +631,8 @@ struct Ctl {
     profile: std::path::PathBuf,
     /// Windows asked for and not there yet: nothing is saved meanwhile (a restore would lose them).
     opening: usize,
+    /// Addresses from other programs that wait for the normal window being made for them.
+    handing: Vec<String>,
     /// The closes asked for and not yet done (`win_glue`).
     closing: std::collections::BTreeSet<WinId>,
     syncing_all: bool,
@@ -2905,12 +2907,21 @@ impl Ctl {
             return;
         }
         // Never into a private window: the address came from another program.
-        let Some(id) = self.shell.normal_window() else {
-            self.open_normal_window(url);
-            return;
-        };
-        self.front_window(id);
-        if let Some(url) = url {
+        self.handing.extend(url);
+        match self.shell.normal_window() {
+            None => self.open_normal_window(),
+            // The window is still being made: it takes them when it is there.
+            Some(id) if !self.select(id) => {}
+            Some(id) => {
+                self.front_window(id);
+                self.open_handed();
+            }
+        }
+    }
+
+    /// The addresses that wait open in the selected window, a normal one.
+    fn open_handed(&mut self) {
+        for url in std::mem::take(&mut self.handing) {
             let acts = self.shell.open_handed(&url);
             self.apply(acts);
         }

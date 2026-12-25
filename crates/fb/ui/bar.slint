@@ -740,6 +740,48 @@ export component WebBar inherits Rectangle {
 // since PR 28; the shield's blocked count is on that section's head. The settings cog moved to the sidebar's foot
 // (Max, 2026-12-13).
 // Its width is what they take.
+// A private window's sign in the top row (no width in any other window).
+export component PrivateChip inherits Rectangle {
+    in property <bool> on;
+    in property <bool> short;
+    callback tip(string, length, length, length, length);
+    visible: root.on;
+    width: !root.on ? 0px : root.short ? Px.snap(28px) : chip-row.preferred-width;
+    height: Px.snap(24px);
+    border-radius: self.height / 2;
+    background: Theme.violet-wash-hi;
+    border-width: Px.hair();
+    border-color: Theme.violet-edge;
+    chip-row := HorizontalLayout {
+        x: 0px;
+        width: parent.width;
+        padding-left: root.short ? 0px : 8px;
+        padding-right: root.short ? 0px : 10px;
+        spacing: 6px;
+        alignment: center;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            path: Glyphs.private;
+            ink: Theme.text;
+            stroke-units: 1.8;
+        }
+        if !root.short: Text {
+            text: "Private";
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        changed has-hover => {
+            root.tip(self.has-hover ? "Private window: nothing here is kept" : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
+    }
+}
+
 export component ToolRow inherits Rectangle {
     // Downloads under way (the button's mark), and how far they are together (below 0: not known).
     in property <int> dl-active;
@@ -819,45 +861,13 @@ export component ToolRow inherits Rectangle {
     animate ring-f { duration: Motion.d(150ms); easing: ease-out; }
 
     // The extensions' buttons.
-    private-chip := Rectangle {
+    private-chip := PrivateChip {
         property <length> room: root.private ? self.width + Px.snap(6px) : 0px;
-        visible: root.private;
         x: Px.snap(4px);
         y: (parent.height - self.height) / 2;
-        width: !root.private ? 0px : root.private-short ? Px.snap(28px) : chip-row.preferred-width;
-        height: Px.snap(24px);
-        border-radius: self.height / 2;
-        background: Theme.violet-wash-hi;
-        border-width: Px.hair();
-        border-color: Theme.violet-edge;
-        chip-row := HorizontalLayout {
-            x: 0px;
-            width: parent.width;
-            padding-left: root.private-short ? 0px : 8px;
-            padding-right: root.private-short ? 0px : 10px;
-            spacing: 6px;
-            alignment: center;
-            Icon {
-                y: (parent.height - self.height) / 2;
-                size: 16px;
-                path: Glyphs.private;
-                ink: Theme.text;
-                stroke-units: 1.8;
-            }
-            if !root.private-short: Text {
-                text: "Private";
-                font-family: Theme.font-ui;
-                font-size: 13px;
-                font-weight: 600;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-        }
-        ta-private := TouchArea {
-            changed has-hover => {
-                root.tip(self.has-hover ? "Private window: nothing here is kept" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
-            }
-        }
+        on: root.private;
+        short: root.private-short;
+        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
     }
     ext-row := Rectangle {
         x: Px.snap(4px) + private-chip.room;

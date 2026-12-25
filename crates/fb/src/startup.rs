@@ -504,6 +504,7 @@ fn start(
         args: args.clone(),
         profile: profile.to_path_buf(),
         opening: 0,
+        handing: Vec::new(),
         closing: std::collections::BTreeSet::new(),
         syncing_all: false,
         e2e_window: MAIN_WINDOW,

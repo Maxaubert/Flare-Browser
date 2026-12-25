@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 
 use crate::adblock::{ad_answer, ad_page, start_blocking};
 use crate::omni::shot_path;
-use crate::server::{LOGGED_IN, LOGGED_OUT, LOGIN_DONE};
-use crate::tabs::{WAIT, active, check, front_title, ids, open_tab, start, tabs, typed};
+use crate::server::{ICON_PAGE_TITLE, LOGGED_IN, LOGGED_OUT, LOGIN_DONE};
+use crate::tabs::{WAIT, active, check, front_title, ids, open_tab, start, tabs};
 use crate::{Ctx, Run, check_park};
 
 const BOOT: Duration = Duration::from_secs(45);
@@ -149,19 +149,25 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The files that hold `word`, as UTF-8 or as UTF-16.
+/// The files that hold `word`, in their path or as UTF-8 or as UTF-16.
 fn holding(files: &[(PathBuf, Vec<u8>)], word: &str) -> Vec<PathBuf> {
     let wide: Vec<u8> = word.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let has = |b: &[u8], w: &[u8]| b.windows(w.len()).any(|x| x == w);
     (files.iter())
-        .filter(|(_, b)| has(b, word.as_bytes()) || has(b, &wide))
+        .filter(|(p, b)| {
+            p.to_string_lossy().contains(word) || has(b, word.as_bytes()) || has(b, &wide)
+        })
         .map(|(p, _)| p.clone())
         .collect()
 }
 
 /// Uses the page in front as a person and a site do, with `word` in everything either may keep.
-fn leave_marks(run: &mut Run, ctx: &Ctx, word: &str) -> Result<(), String> {
-    let url = format!("{}/page-a?{word}", ctx.base);
+fn leave_marks(run: &mut Run, base: &str, word: &str) -> Result<(), String> {
+    // The site's icon and zoom.
+    go(run, &format!("{base}/icon-page"), ICON_PAGE_TITLE)?;
+    std::thread::sleep(Duration::from_millis(700));
+    run.key("ctrl+plus")?;
+    let url = format!("{base}/page-a?{word}");
     run.cmd(json!({"do": "address", "text": url}))?;
     run.wait_for("the page with the word", WAIT, |s| {
         s["url"] == url && front_title(s, "fb-e2e page a")
@@ -184,9 +190,8 @@ fn leave_marks(run: &mut Run, ctx: &Ctx, word: &str) -> Result<(), String> {
         WAIT,
         |v| v == 1,
     )?;
-    run.key("ctrl+plus")?;
     let before = run.state().map_or(0, |s| rows(&s));
-    run.cmd(json!({"do": "address", "text": typed(ctx, &format!("/file.bin?{word}"))}))?;
+    run.cmd(json!({"do": "address", "text": format!("{base}/file.bin?{word}")}))?;
     run.wait_for("the download", WAIT, |s| {
         rows(s) == before + 1 && s["downloads"]["items"][0]["state"] == "done"
     })?;
@@ -200,15 +205,24 @@ fn rows(s: &Value) -> usize {
 pub fn leaves_nothing(ctx: &Ctx) -> Result<(), String> {
     // Letters only, so no file has one by chance.
     let (normal, closed, open) = ("fbqzwnormalqzw", "fbqzwclosedqzw", "fbqzwopenqzw");
+    // A host of its own for the private pages, so what is kept by host (a zoom, an icon, a permission) shows too.
+    let host = |base: &str| -> String {
+        let at = base.trim_start_matches("http://");
+        at.split(':').next().unwrap_or(at).to_string()
+    };
+    let (normal_host, private_host) = (host(&ctx.base), host(&ctx.ad_base));
+    if private_host.is_empty() || private_host == normal_host {
+        return Err("no second host: the second test server did not start".into());
+    }
     let mut run = start(ctx, "/boot", "fb-e2e boot")?;
-    leave_marks(&mut run, ctx, normal)?;
+    leave_marks(&mut run, &ctx.base, normal)?;
     open_private(&mut run, 2)?;
-    leave_marks(&mut run, ctx, closed)?;
+    leave_marks(&mut run, &ctx.ad_base, closed)?;
     let s = close(&mut run, 1)?;
     check(rows(&s) == 1, "the private download is in no list", &s)?;
     let s = open_private(&mut run, 2)?;
     check(rows(&s) == 0, "a new private window knows none", &s)?;
-    leave_marks(&mut run, ctx, open)?;
+    leave_marks(&mut run, &ctx.ad_base, open)?;
     // The engine writes its storage a moment later.
     std::thread::sleep(Duration::from_secs(3));
     run.quit()?;
@@ -242,7 +256,18 @@ pub fn leaves_nothing(ctx: &Ctx) -> Result<(), String> {
             ));
         }
     }
-    for (what, word) in [("closed before", closed), ("open at", open)] {
+    let hosts = short(holding(&read, &normal_host));
+    println!("    the normal host is in {hosts:?}");
+    if !hosts.iter().any(|p| p == "settings.json") {
+        return Err(format!(
+            "the search did not find the normal page's zoom: {hosts:?}"
+        ));
+    }
+    for (what, word) in [
+        ("closed before", closed),
+        ("open at", open),
+        ("used around", private_host.as_str()),
+    ] {
         let found = short(holding(&read, word));
         if !found.is_empty() {
             return Err(format!(
@@ -350,10 +375,14 @@ pub fn handoff(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("its tab", WAIT, |s| active(s).starts_with('p'))?;
     let private = windows(&s)[0]["tabs"].clone();
     let c = format!("{}/nav-1", ctx.base);
-    run.cmd(json!({"do": "hand-off", "url": c}))?;
-    let s = run.wait_for("a normal window with the tabs and the address", BOOT, |s| {
-        normal(s).len() == 1 && normal(s)[0]["tabs"] == json!([a, b, c])
-    })?;
+    let d = format!("{}/nav-2", ctx.base);
+    // Two at once, the second while the window is still being made.
+    run.cmd(json!({"do": "hand-off", "url": [c, d]}))?;
+    let s = run.wait_for(
+        "a normal window with the tabs and the addresses",
+        BOOT,
+        |s| normal(s).len() == 1 && normal(s)[0]["tabs"] == json!([a, b, c, d]),
+    )?;
     check(
         windows(&s).len() == 2 && windows(&s)[0]["tabs"] == private,
         "the private window is as it was",
@@ -361,7 +390,7 @@ pub fn handoff(ctx: &Ctx) -> Result<(), String> {
     )?;
     focus(&mut run, 1)?;
     let s = run.wait_for("the address shown", WAIT, |s| {
-        front_title(s, "fb-e2e nav 1")
+        front_title(s, "fb-e2e nav 2")
     })?;
     check_park(&s)?;
     run.quit()

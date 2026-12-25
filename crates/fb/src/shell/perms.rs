@@ -228,6 +228,9 @@ impl Shell {
         else {
             return;
         };
+        if self.win.private {
+            return;
+        }
         for tab in self.perms.set(&origin, kind, setting) {
             if self.has_view(&tab) {
                 self.web.go(&tab, Nav::Reload);

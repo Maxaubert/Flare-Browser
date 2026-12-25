@@ -278,8 +278,8 @@ pub enum Cmd {
     TermCloseHover(bool),
     /// `WM_CLOSE` to the main window, as its title bar's X or Alt+F4 send it (the real close path).
     CloseWindow,
-    /// An address from a second launch.
-    HandOff(String),
+    /// Addresses from second launches, one right after the other.
+    HandOff(Vec<String>),
     /// The window at `index` (oldest first) is the one the commands act on, the state describes, and used last.
     FocusWindow(usize),
     /// `WM_CLOSE` to every shown window of the UI thread, winit's own hidden one among them.
@@ -764,7 +764,13 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "term-close-hover" => Cmd::TermCloseHover(!v["off"].as_bool().unwrap_or(false)),
         "close-window" => Cmd::CloseWindow,
-        "hand-off" => Cmd::HandOff(v["url"].as_str()?.to_string()),
+        "hand-off" => Cmd::HandOff(match v["url"].as_array() {
+            Some(urls) => urls
+                .iter()
+                .filter_map(|u| Some(u.as_str()?.to_string()))
+                .collect(),
+            None => vec![v["url"].as_str()?.to_string()],
+        }),
         "focus-window" => Cmd::FocusWindow(index("index")?),
         "close-all-windows" => Cmd::CloseAllWindows,
         "lose-loop-window" => Cmd::LoseLoopWindow,
