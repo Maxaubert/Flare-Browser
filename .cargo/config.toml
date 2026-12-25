@@ -1,0 +1,4 @@
+# The C runtime is built into every program of ours (docs/installer.md): a clean Windows has no VCRUNTIME140.dll, and
+# `fb-claude.exe` is copied on its own into the profile, so a DLL beside the app would not reach it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
