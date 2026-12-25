@@ -119,7 +119,7 @@ impl Shell {
             return Vec::new();
         }
         // The bars, the pages and the terminal have no room beside a page in full screen: it ends for them. (A new
-        // front tab ends it too, in `front_changed`.)
+        // front tab ends it too, in `front_changed`, and a video that floats out of it, in `media_said`.)
         if !matches!(
             chord,
             Chord::Reload
@@ -131,6 +131,7 @@ impl Shell {
                 | Chord::ZoomIn
                 | Chord::ZoomOut
                 | Chord::ZoomReset
+                | Chord::FloatVideo
         ) {
             self.end_full();
         }
@@ -179,7 +180,7 @@ impl Shell {
             Chord::Forward => return self.go(Nav::Forward),
             Chord::Bookmark => {
                 if let Some(on) = self.toggle_star() {
-                    self.said = Some(Said::Bookmark(on));
+                    self.said = Some((self.win_id, Said::Bookmark(on)));
                 }
             }
             Chord::History => return self.toggle_history(),

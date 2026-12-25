@@ -6,7 +6,8 @@
 //! - `media-float-dry`: Alt+V means the front page's video, and off the hidden desktop nothing floats on the screen.
 //! - `media-float` (hidden desktop only, the engine's window is on top of all others): a silent video floats while its
 //!   tab is behind and never sleeps, a video floats out of a page that is behind, its small window can be closed, and it
-//!   goes with its tab.
+//!   goes with its tab. A video in a frame of the same site floats too, one out of full screen ends that, and a page
+//!   without one is told of.
 //!
 //! The tabs that sound are muted first, so the tests make no sound.
 
@@ -112,6 +113,11 @@ fn press(run: &mut Run, button: i32) -> Result<Value, String> {
     run.cmd(json!({"do": "media", "action": button}))
 }
 
+/// The window says that no video can float.
+fn says_none(s: &Value) -> bool {
+    s["full"]["banner"]["text"] == "No video here can float"
+}
+
 pub fn none(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     open_tab(&mut run, ctx, "/video", "fb-e2e video")?;
@@ -139,6 +145,8 @@ fn card_in(ctx: &Ctx, tone: &str) -> Result<(), String> {
     let s = open_tab(&mut run, ctx, "/media", SONG)?;
     check_park(&s)?;
     mute(&mut run, 1)?;
+    // A page that says of every element whatever is asked: it cannot make its player float for the app.
+    run.script(false, "Element.prototype.matches = () => true")?;
     clicked(&mut run, "a.play()")?;
     let heard = |s: &Value| tabs(s)[1]["audio"] == true;
     if run.wait_for("the sound", WAIT, heard).is_err() {
@@ -157,6 +165,7 @@ fn card_in(ctx: &Ctx, tone: &str) -> Result<(), String> {
             && c["playing"] == true
             && c["skip"] == true
             && c["can_float"] == false
+            && c["floating"] == false
             && s["layout"]["now_h"].as_f64().is_some_and(|h| h > 70.0),
         &format!("the song's card ({c})"),
         &s,
@@ -208,6 +217,10 @@ pub fn float_dry(ctx: &Ctx) -> Result<(), String> {
     let v = run.script(false, "document.pictureInPictureElement === null")?;
     check(v == true, "nothing floats in the page", &s)?;
     wait_small(&run, 0, "nothing on the screen")?;
+    // The settings have no video: the window says so.
+    run.key("ctrl+comma")?;
+    run.key("alt+v")?;
+    run.wait_for("the words", WAIT, says_none)?;
     run.quit()
 }
 
@@ -252,6 +265,25 @@ pub fn float(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("its tab may sleep", WAIT, |s| {
         tabs(s)[0]["sleep"] != "awake"
     })?;
+    // This page has no video, and no card is up.
+    run.wait_for("no card", 2 * WAIT, |s| card_of(s).is_null())?;
+    run.key("alt+v")?;
+    run.wait_for("the words", WAIT, says_none)?;
+    // Then one in a frame of its own site.
+    run.script(
+        false,
+        "const f = document.createElement('iframe'); f.src = '/video'; document.body.append(f)",
+    )?;
+    let framed =
+        "document.querySelector('iframe').contentDocument?.querySelector('video')?.readyState ?? 0";
+    run.script_until(false, "the frame's picture", framed, WAIT, |v| {
+        v.as_i64() >= Some(1)
+    })?;
+    run.key("alt+v")?;
+    wait_small(&run, 1, "the frame's video floats")?;
+    run.wait_for("its card", WAIT, |s| card_of(s)["floating"] == true)?;
+    run.key("alt+v")?;
+    wait_small(&run, 0, "back in its frame")?;
     // A video with sound, floated out of a page that is behind.
     open_tab(&mut run, ctx, "/media", SONG)?;
     mute(&mut run, 2)?;
@@ -260,7 +292,19 @@ pub fn float(ctx: &Ctx) -> Result<(), String> {
         let c = card_of(s);
         c["can_float"] == true && c["skip"] == false
     })?;
+    // Out of full screen, which ends.
+    clicked(&mut run, "v.requestFullscreen()")?;
+    run.wait_for("full screen", WAIT, |s| s["full"]["on"] == true)?;
+    run.key("alt+v")?;
+    wait_small(&run, 1, "it floats out of full screen")?;
+    run.wait_for("full screen over", WAIT, |s| s["full"]["on"] == false)?;
+    run.key("alt+v")?;
+    wait_small(&run, 0, "back again")?;
+    run.wait_for("the card says that too", WAIT, |s| {
+        card_of(s)["floating"] == false
+    })?;
     run.cmd(json!({"do": "pick", "index": 1}))?;
+    run.script(false, "document.querySelector('iframe').remove()")?;
     run.key("alt+v")?;
     let up = wait_small(&run, 1, "the film floats from behind")?;
     run.wait_for("the card says so", WAIT, |s| card_of(s)["floating"] == true)?;

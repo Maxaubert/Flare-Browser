@@ -16,10 +16,20 @@ pub enum Verb {
     Toggle,
     /// Goes this many seconds on (back: negative).
     Skip(i8),
-    /// The video goes to the engine's small window; `only_playing`: not a paused one.
+    /// Whether there is a video to float; `only_playing`: not a paused one. Asked first: only a page that has one gets
+    /// the click that [`Verb::Float`] is.
+    CanFloat { only_playing: bool },
+    /// The video goes to the engine's small window.
     Float { only_playing: bool },
     /// The floating video goes back into its page.
     Back,
+}
+
+impl Verb {
+    /// It is about a new float.
+    pub fn floats(self) -> bool {
+        matches!(self, Verb::CanFloat { .. } | Verb::Float { .. })
+    }
 }
 
 /// The page's player after the ask.
@@ -47,11 +57,12 @@ const ERRORS: [&str; 6] = [
     "AbortError",
 ];
 
-/// The script. It leaves nothing on `window`. Players in shadow roots and in frames of the same site count. The best
+/// The script. It leaves nothing on `window`, and runs in the app's own isolated world: the page's scripts can change
+/// nothing it calls or reads. Players in shadow roots and in frames of the same site count. The best
 /// one is taken: the floating one, one that is heard, one that was paused, one that plays without sound; the larger one
 /// of two alike. Nothing is awaited before `requestPictureInPicture`. A protected player is not skipped in: setting
 /// its time stops some of them.
-const SCRIPT: &str = "(async (verb, n) => {
+const SCRIPT: &str = "(async (verb, n, KNOWN) => {
 const all = [];
 const walk = (root) => {
   for (const v of root.querySelectorAll('video,audio')) all.push(v);
@@ -68,7 +79,7 @@ const floats = (v) => v.localName === 'video' && v.readyState >= 1 && v.videoWid
 v.ownerDocument.pictureInPictureEnabled === true;
 const rank = (v) => pip(v) ? 5 : !v.paused ? (quiet(v) ? 2 : 4) : v.currentTime > 0 ? (quiet(v) ? 1 : 3) : 0;
 const box = (v) => { const r = v.getBoundingClientRect(); return r.width * r.height; };
-const can = (v) => verb === 'float' ? floats(v) && (n === 0 || !v.paused || pip(v)) : verb === 'back' ? pip(v) : rank(v) > 0;
+const can = (v) => verb === 'float' || verb === 'can-float' ? floats(v) && (n === 0 || !v.paused || pip(v)) : verb === 'back' ? pip(v) : rank(v) > 0;
 const v = all.filter(can).sort((a, b) => rank(b) - rank(a) || box(b) - box(a))[0];
 if (!v) return {found: false, video: false, paused: true, muted: false, floating: false, skip: false, error: 'none'};
 let error = '';
@@ -86,23 +97,27 @@ try {
     const [a, b] = range();
     v.currentTime = Math.min(Math.max(v.currentTime + n, a), b);
   }
-} catch (e) { error = String(e && e.name); }
+} catch (e) { const s = e && e.name; error = KNOWN.includes(s) ? s : 'other'; }
 const [a, b] = range();
-return {found: true, video: floats(v), paused: v.paused, muted: quiet(v), floating: pip(v), skip: !v.mediaKeys && b - a > 1, error};
+return {found: true, video: floats(v), paused: !!v.paused, muted: !!quiet(v), floating: !!pip(v), \
+skip: !v.mediaKeys && b - a > 1, error};
 })";
 
-/// The parameters of `Runtime.evaluate` for `verb`. Only [`Verb::Float`] counts as the person's own click: the engine
+/// The parameters of `Runtime.evaluate` for `verb` in the app's world `context` of the page. Only [`Verb::Float`] counts as the person's own click: the engine
 /// floats nothing without one.
-pub fn params(verb: Verb) -> String {
+pub fn params(verb: Verb, context: i64) -> String {
     let (word, n) = match verb {
         Verb::Read => ("read", 0),
         Verb::Toggle => ("toggle", 0),
         Verb::Skip(s) => ("skip", i32::from(s)),
+        Verb::CanFloat { only_playing } => ("can-float", i32::from(only_playing)),
         Verb::Float { only_playing } => ("float", i32::from(only_playing)),
         Verb::Back => ("back", 0),
     };
+    let known = json!(ERRORS);
     json!({
-        "expression": format!("{SCRIPT}('{word}', {n})"),
+        "expression": format!("{SCRIPT}('{word}', {n}, {known})"),
+        "contextId": context,
         "returnByValue": true,
         "awaitPromise": true,
         "silent": true,
@@ -145,23 +160,30 @@ mod tests {
     #[test]
     fn only_a_float_counts_as_a_click() {
         for (verb, click, end) in [
-            (Verb::Read, false, "('read', 0)"),
-            (Verb::Toggle, false, "('toggle', 0)"),
-            (Verb::Skip(-SKIP), false, "('skip', -10)"),
-            (Verb::Back, false, "('back', 0)"),
-            (Verb::Float { only_playing: true }, true, "('float', 1)"),
+            (Verb::Read, false, "('read', 0,"),
+            (Verb::Toggle, false, "('toggle', 0,"),
+            (Verb::Skip(-SKIP), false, "('skip', -10,"),
+            (Verb::Back, false, "('back', 0,"),
+            (
+                Verb::CanFloat { only_playing: true },
+                false,
+                "('can-float', 1,",
+            ),
+            (Verb::Float { only_playing: true }, true, "('float', 1,"),
             (
                 Verb::Float {
                     only_playing: false,
                 },
                 true,
-                "('float', 0)",
+                "('float', 0,",
             ),
         ] {
-            let p: Value = serde_json::from_str(&params(verb)).unwrap();
+            let p: Value = serde_json::from_str(&params(verb, 7)).unwrap();
             assert_eq!(p["userGesture"], click, "{verb:?}");
             assert_eq!(p["awaitPromise"], true);
-            assert!(p["expression"].as_str().unwrap().ends_with(end), "{verb:?}");
+            // Never in the page's own world.
+            assert_eq!(p["contextId"], 7);
+            assert!(p["expression"].as_str().unwrap().contains(end), "{verb:?}");
         }
     }
 

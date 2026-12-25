@@ -22,6 +22,7 @@ fn card() -> NowCard {
         skip: true,
         can_float: true,
         floating: false,
+        float_key: "Alt+V".into(),
     }
 }
 
@@ -114,6 +115,148 @@ fn the_cards_buttons() {
     };
     assert_eq!(clicks(true, far.clone(), &[(22.0, 18.0)]), [3]);
     assert_eq!(clicks(false, far, &row[..1]), [3]);
+    // A paused one can be taken away, one that plays or floats cannot.
+    let close = [(-24.0, 24.0)];
+    let paused = NowCard {
+        playing: false,
+        ..card()
+    };
+    assert_eq!(clicks(false, paused.clone(), &close), [5]);
+    let up = NowCard {
+        floating: true,
+        ..paused
+    };
+    assert_eq!(clicks(false, up, &close), [3]);
+}
+
+/// A page that counts in its title, or whose player stops, while a button is held down: the click still counts.
+#[test]
+fn a_new_title_keeps_a_press() {
+    for (x, want) in [(48.0, 1), (82.0, 0), (116.0, 2), (-26.0, 4)] {
+        let app = window(1, 900, 640, false, 0, false);
+        app.global::<Motion>().set_reduce(true);
+        app.set_now_card(card());
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let g = std::rc::Rc::clone(&got);
+        app.on_media(move |i| g.borrow_mut().push(i));
+        let f = app.get_layout_facts();
+        let x = if x < 0.0 { f.side_right + x } else { x };
+        let position = slint::LogicalPosition::new(x, f.now_y + 60.0);
+        let button = PointerEventButton::Left;
+        let w = app.window();
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        app.set_now_card(NowCard {
+            title: "(2) another title".into(),
+            playing: false,
+            ..card()
+        });
+        turn(&app);
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert_eq!(*got.borrow(), [want]);
+    }
+}
+
+/// What a frame and a turn of the event loop do.
+fn turn(app: &crate::AppWindow) {
+    for _ in 0..2 {
+        let _ = app.window().take_snapshot();
+        slint::platform::update_timers_and_animations();
+    }
+}
+
+/// `n` tabs, the one at `front` in front.
+fn tabs(app: &crate::AppWindow, n: usize, front: usize) {
+    use slint::Model;
+    let row = app.get_rows().row_data(0).expect("a row");
+    let rows: Vec<crate::TabRow> = (0..n)
+        .map(|i| crate::TabRow {
+            id: format!("n{i}").into(),
+            active: i == front,
+            ..row.clone()
+        })
+        .collect();
+    app.set_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+    turn(app);
+}
+
+/// More tabs than the list shows: the card takes its room from below, and the front tab with the New tab row stays in
+/// sight. Nothing moves when it was not in the way.
+#[test]
+fn the_front_tab_stays_in_sight_when_the_card_comes() {
+    let app = window(1, 900, 640, false, 0, false);
+    app.global::<Motion>().set_reduce(true);
+    turn(&app);
+    tabs(&app, 30, 29);
+    let ends = || {
+        let f = app.get_layout_facts();
+        f.new_tab_y + 32.0 - (f.tab_list_y + f.tab_list_h)
+    };
+    assert!(ends() <= SLACK, "at the end: {}", ends());
+    app.set_now_card(card());
+    turn(&app);
+    assert!(app.get_layout_facts().now_h > 80.0);
+    assert!(ends() <= SLACK, "still at the end: {}", ends());
+    app.set_now_card(NowCard::default());
+    turn(&app);
+    let f = app.get_layout_facts();
+    let gap = f.tab_list_y + f.tab_list_h - f.new_tab_y - 36.0;
+    assert!(gap.abs() < SLACK, "no gap under the list: {gap}");
+    // The first tab in front, the list at its top: it does not move.
+    let app = window(1, 900, 640, false, 0, false);
+    app.global::<Motion>().set_reduce(true);
+    turn(&app);
+    tabs(&app, 30, 0);
+    let top = app.get_layout_facts().new_tab_y;
+    app.set_now_card(card());
+    turn(&app);
+    assert!((app.get_layout_facts().new_tab_y - top).abs() < SLACK);
+    // A front tab in the middle that the card would cover.
+    let list = app.get_layout_facts().tab_list_h;
+    app.set_now_card(NowCard::default());
+    turn(&app);
+    let at = (list / 32.0) as usize;
+    let app = window(1, 900, 640, false, 0, false);
+    app.global::<Motion>().set_reduce(true);
+    turn(&app);
+    tabs(&app, 30, at);
+    app.set_now_card(card());
+    turn(&app);
+    let f = app.get_layout_facts();
+    let end = f.new_tab_y - (29 - at) as f32 * 32.0;
+    assert!(f.new_tab_y < top - SLACK, "it had to scroll");
+    assert!(
+        end <= f.tab_list_y + f.tab_list_h + SLACK,
+        "row {at} ends at {end}"
+    );
+}
+
+/// The card makes the agents' room lower: the one that waits for the person stays in sight.
+#[test]
+fn an_agent_that_waits_stays_in_sight_when_the_card_comes() {
+    let app = window(1, 560, 560, false, 0, false);
+    app.global::<Motion>().set_reduce(true);
+    let mut rows = some(4);
+    for (i, r) in rows.iter_mut().enumerate() {
+        r.needs = i == 3;
+    }
+    set(&app, rows);
+    turn(&app);
+    let room = app.get_layout_facts().agents_h - 9.0;
+    app.set_now_card(card());
+    turn(&app);
+    let f = app.get_layout_facts();
+    assert!(
+        f.agents_h - 9.0 < room,
+        "less room: {} of {room}",
+        f.agents_h
+    );
+    assert!(
+        (4.0 * 46.0 - f.agents_scroll - (f.agents_h - 9.0)).abs() < SLACK,
+        "scrolled {} in {}",
+        f.agents_scroll,
+        f.agents_h
+    );
 }
 
 #[test]
@@ -134,7 +277,19 @@ fn the_card_draws() {
         crate::look::apply_theme(&pal, dark, false);
         for (size, w, h, collapsed, agents, c) in [
             ("open", 900, 560, false, 0, card()),
-            ("paused", 900, 560, false, 2, on.clone()),
+            ("floats", 900, 560, false, 2, on.clone()),
+            (
+                "paused",
+                900,
+                560,
+                false,
+                2,
+                NowCard {
+                    floating: false,
+                    ..on.clone()
+                },
+            ),
+            ("far-rail", 900, 560, true, 0, far.clone()),
             ("far", 900, 560, false, 0, far.clone()),
             ("rail", 900, 560, true, 1, card()),
             ("small", 560, 400, false, 0, card()),

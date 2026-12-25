@@ -2994,7 +2994,6 @@ impl Ctl {
         }
     }
 
-    /// One sidebar row as Slint draws it, its icon decoded once per change.
     /// The now playing card, with its tab's icon.
     fn show_now_playing(&mut self, app: &AppWindow, v: &ShellView) {
         let card = v.now_playing.as_ref().map(|n| {
@@ -3013,6 +3012,7 @@ impl Ctl {
                 skip: n.skip,
                 can_float: n.can_float,
                 floating: n.floating,
+                float_key: float_key().into(),
             }
         });
         app.set_now_card(card.unwrap_or_default());
@@ -3027,6 +3027,7 @@ impl Ctl {
         }
     }
 
+    /// One sidebar row as Slint draws it, its icon decoded once per change.
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = if r.has_favicon {
             let scale = self
@@ -3588,6 +3589,16 @@ fn sync_soon() {
                 }
             });
         });
+    }
+}
+
+/// The name of the key that floats the video; empty while the person has it for something else.
+fn float_key() -> &'static str {
+    let k = Key::new(fb_tabs::keymap::vk::V, false, false, true);
+    if fb_tabs::keymap::chord_of(&k) == Some(fb_tabs::keymap::Chord::FloatVideo) {
+        "Alt+V"
+    } else {
+        ""
     }
 }
 

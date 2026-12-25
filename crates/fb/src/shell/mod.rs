@@ -826,6 +826,8 @@ pub struct Shell {
     /// video really floats, and the tab whose video would have (`media.rs`).
     media: BTreeMap<String, media::Media>,
     media_asks: BTreeMap<u64, media::MediaAsk>,
+    /// The app's world in a page: its document and the world's context.
+    media_worlds: BTreeMap<String, (u64, i64)>,
     media_count: u64,
     media_order: u64,
     float_real: bool,
@@ -895,8 +897,8 @@ pub struct Shell {
     /// Each site's zoom, shared with the engine's zoom rule (`zoom.rs`).
     zoom: Rc<std::cell::RefCell<crate::site_zoom::SiteZoom>>,
     zoom_unsaved: bool,
-    /// What the person just did, for a window whose bars are hidden.
-    said: Option<Said>,
+    /// What the person just did, for a window whose bars are hidden, and the window it is said in.
+    said: Option<(WinId, Said)>,
     /// Pages that take their zoom when they next show.
     zoom_late: BTreeSet<String>,
     /// Pages the engine itself zoomed since the app last gave them a zoom.
@@ -1028,6 +1030,7 @@ impl Shell {
             audio: BTreeSet::new(),
             media: BTreeMap::new(),
             media_asks: BTreeMap::new(),
+            media_worlds: BTreeMap::new(),
             media_count: 0,
             media_order: 0,
             float_real: true,

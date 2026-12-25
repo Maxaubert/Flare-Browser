@@ -830,6 +830,11 @@ component AgentLine inherits Rectangle {
     changed needs => {
         if (self.needs) { root.asks(); }
     }
+    // The list's room: a smaller one must not hide a row that waits.
+    in property <length> room;
+    changed room => {
+        if (self.needs) { root.asks(); }
+    }
 
     card := Rectangle {
         x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
@@ -936,17 +941,55 @@ export struct NowCard {
     skip: bool,
     can-float: bool,
     floating: bool,
+    // The key that floats it ("": the person gave it to something else).
+    float-key: string,
 }
 
-// The now playing card: the tab's icon, title and site (a click goes to the tab), and the player's buttons under them. In
-// the rail it is one button: play or pause, or the way to the tab.
+// A button under the card's title: a glyph, or a few signs.
+component NowButton inherits SideButton {
+    // The card is wide and has buttons.
+    in property <bool> on;
+    in property <string> text;
+    in property <string> key;
+    // What it does is on: its fill stays, and gets stronger under the pointer.
+    in property <bool> lit;
+    callback tip(string, length, length, length, length);
+    y: 44px;
+    size: 30px;
+    glyph: 18px;
+    strong: true;
+    stroke-units: 1.9;
+    background: root.lit ? Theme.text.with-alpha(self.over ? 0.3 : 0.18) : self.over ? Theme.hover-hi : transparent;
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-family: Theme.font-ui;
+        font-size: 12px;
+        font-weight: 600;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    hovered(over) => {
+        root.tip(over ? root.label + (root.key == "" ? "" : " (" + root.key + ")") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+    }
+}
+
+// The now playing card: the tab's icon, title and site (a click goes to the tab), and the player's buttons under them. A
+// player that cannot be reached has a note and a word in their place. In the rail it is one button: play or pause, or
+// the way to the tab.
 component NowPlayingCard inherits Rectangle {
     in property <NowCard> now;
     in property <bool> collapsed;
-    // 0 play or pause, 1 back, 2 forward, 3 to the tab, 4 float or put back.
+    // 0 play or pause, 1 back, 2 forward, 3 to the tab, 4 float or put back, 5 takes the card away.
     callback media(int);
     callback tip(string, length, length, length, length);
     property <string> play-label: root.now.playing ? "Pause" : "Play";
+    property <bool> wide: !root.collapsed && root.now.controls;
+    // A paused one can go before its time.
+    property <bool> can-close: root.wide && !root.now.playing && !root.now.floating;
+    property <string> site-line: root.now.controls ? root.now.site : (root.now.playing ? "Playing on " : "Was playing on ") + root.now.site;
     property <string> float-label: root.now.floating ? "Put the video back" : "Float the video";
 
     card := Rectangle {
@@ -962,7 +1005,7 @@ component NowPlayingCard inherits Rectangle {
             glyph: 18px;
             strong: true;
             stroke-units: 1.9;
-            path: !root.now.controls ? Glyphs.volume : root.now.playing ? Glyphs.pause : Glyphs.play;
+            path: !root.now.controls ? Glyphs.note : root.now.playing ? Glyphs.pause : Glyphs.play;
             filled: root.now.controls && !root.now.playing;
             label: (root.now.controls ? root.play-label : "Go to the tab") + ": " + root.now.title;
             clicked => { root.media(root.now.controls ? 0 : 3); }
@@ -977,7 +1020,7 @@ component NowPlayingCard inherits Rectangle {
             border-radius: Theme.radius-row;
             background: name-ta.pressed ? Theme.wash-2e : name-ta.has-hover ? Theme.wash-12 : transparent;
             accessible-role: button;
-            accessible-label: "Go to the tab that plays: " + root.now.title + ", " + root.now.site;
+            accessible-label: "Go to the tab that plays: " + root.now.title + ", " + root.site-line;
             accessible-action-default => { root.media(3); }
             PageIcon {
                 x: 8px;
@@ -988,7 +1031,7 @@ component NowPlayingCard inherits Rectangle {
             Text {
                 x: 32px;
                 y: 5px;
-                width: max(0px, parent.width - 32px - 8px);
+                width: max(0px, parent.width - 32px - (root.can-close || !root.now.controls ? 32px : 8px));
                 height: 17px;
                 text: root.now.title;
                 font-family: Theme.font-ui;
@@ -1000,9 +1043,9 @@ component NowPlayingCard inherits Rectangle {
             Text {
                 x: 32px;
                 y: 22px;
-                width: max(0px, parent.width - 32px - 8px);
+                width: max(0px, parent.width - 32px - (root.can-close || !root.now.controls ? 32px : 8px));
                 height: 16px;
-                text: root.now.site;
+                text: root.site-line;
                 font-family: Theme.font-ui;
                 font-size: 12px;
                 color: Theme.text-soft;
@@ -1016,34 +1059,79 @@ component NowPlayingCard inherits Rectangle {
                 }
                 changed has-hover => {
                     if (self.has-hover) {
-                        root.tip(root.now.title + "\n" + root.now.site, name.absolute-position.x, name.absolute-position.y, name.width, name.height);
+                        root.tip(root.now.title + "\n" + root.site-line + (root.now.controls ? "" : ". Its player has no controls here: go to the tab."), name.absolute-position.x, name.absolute-position.y, name.width, name.height);
                     } else {
                         root.tip("", 0px, 0px, 0px, 0px);
                     }
                 }
             }
         }
-        for b[i] in [
-            { act: 1, path: Glyphs.chevrons-left, label: "Back 10 seconds", on: root.now.skip, x: 26px },
-            { act: 0, path: root.now.playing ? Glyphs.pause : Glyphs.play, label: root.play-label, on: true, x: 61px },
-            { act: 2, path: Glyphs.chevrons-right, label: "Forward 10 seconds", on: root.now.skip, x: 96px },
-            { act: 4, path: Glyphs.float-video, label: root.float-label, on: root.now.can-float, x: card.width - 35px },
-        ]: SideButton {
-            visible: !root.collapsed && root.now.controls && b.on;
-            x: b.x;
-            y: 44px;
-            size: 30px;
-            glyph: 18px;
-            strong: true;
-            stroke-units: 1.9;
-            path: b.path;
-            label: b.label;
-            filled: b.act == 0 && !root.now.playing;
-            background: self.over ? Theme.hover-hi : b.act == 4 && root.now.floating ? Theme.wash-2e : transparent;
-            clicked => { root.media(b.act); }
+        if !root.collapsed && !root.now.controls: Path {
+            x: card.width - 26px;
+            y: 14px;
+            width: 16px;
+            height: 16px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Glyphs.note;
+            fill: transparent;
+            stroke: Theme.icon;
+            stroke-width: 1.9 * 16px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        if root.can-close: SideButton {
+            x: card.width - 28px;
+            y: 12px;
+            size: 20px;
+            glyph: 11px;
+            path: Glyphs.close;
+            label: "Take the card away";
+            clicked => { root.media(5); }
             hovered(on) => {
-                root.tip(on ? b.label + (b.act == 4 ? " (Alt+V)" : "") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
+                root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height);
             }
+        }
+        // Each a button of its own, never rows of a model: a model that reads the card is made anew with each new title,
+        // and a press under way would be lost.
+        NowButton {
+            visible: self.on && root.now.skip;
+            on: root.wide;
+            x: 26px;
+            text: "\u{2212}10";
+            label: "Back 10 seconds";
+            clicked => { root.media(1); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        }
+        NowButton {
+            visible: self.on;
+            on: root.wide;
+            x: 61px;
+            path: root.now.playing ? Glyphs.pause : Glyphs.play;
+            filled: !root.now.playing;
+            label: root.play-label;
+            clicked => { root.media(0); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        }
+        NowButton {
+            visible: self.on && root.now.skip;
+            on: root.wide;
+            x: 96px;
+            text: "+10";
+            label: "Forward 10 seconds";
+            clicked => { root.media(2); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+        }
+        NowButton {
+            visible: self.on && root.now.can-float;
+            on: root.wide;
+            x: card.width - 35px;
+            path: Glyphs.float-video;
+            lit: root.now.floating;
+            label: root.float-label;
+            key: root.now.float-key;
+            clicked => { root.media(4); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
         }
     }
 }
@@ -1211,6 +1299,20 @@ export component Sidebar inherits Rectangle {
     changed row-count => {
         if (root.rows.length > 0 && root.rows[root.rows.length - 1].active) {
             list.content-y = min(0px, list.height - list.content-height);
+        }
+    }
+    // The list got lower (the now playing card, an agent's row, a smaller window): a front tab that was in sight stays so,
+    // with the New tab row when it is the last one.
+    property <length> list-was;
+    changed list-h => {
+        if (root.list-h < root.list-was && root.mark-i >= 0) {
+            root.front-in-sight(root.mark-i * 32px, root.mark-i == root.rows.length - 1 ? list.content-height : root.mark-i * 32px + 32px);
+        }
+        root.list-was = root.list-h;
+    }
+    function front-in-sight(top: length, end: length) {
+        if (top >= -list.content-y - 1px && top + 32px <= root.list-was - list.content-y + 1px && end > list.height - list.content-y) {
+            list.content-y = min(0px, list.height - end);
         }
     }
     background: Theme.side;
@@ -1431,6 +1533,7 @@ export component Sidebar inherits Rectangle {
                         width: parent.width;
                         height: root.agent-slot;
                         agent: a;
+                        room: agent-list.height;
                         collapsed: root.collapsed;
                         open => { root.agent-open(a.id); }
                         asks => { root.agent-in-sight(i); }

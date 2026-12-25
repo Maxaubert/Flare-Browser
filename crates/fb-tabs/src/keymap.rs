@@ -411,12 +411,22 @@ impl KeyRefusal {
 
 /// Whether `k` may be the terminal's key: [`check_key`] against the quick message bar's key as it is set now.
 pub fn check_terminal_key(k: &Key) -> Result<(), KeyRefusal> {
+    check_new(k, terminal_key())?;
     check_key(k, (Chord::QuickMessage, quick_key()))
 }
 
 /// Whether `k` may be the quick message bar's key: [`check_key`] against the terminal's key as it is set now.
 pub fn check_quick_key(k: &Key) -> Result<(), KeyRefusal> {
+    check_new(k, quick_key())?;
     check_key(k, (Chord::Terminal, terminal_key()))
+}
+
+/// Alt+V came later than the settable keys: who has it as `own` keeps it, but it is not set anew.
+fn check_new(k: &Key, own: Key) -> Result<(), KeyRefusal> {
+    if *k != own && fixed_chord(k) == Some(Chord::FloatVideo) {
+        return Err(KeyRefusal::Browser(Chord::FloatVideo));
+    }
+    Ok(())
 }
 
 /// Whether `k` may be one of the keys the person sets (the terminal's, the quick message bar's): a key the app can
@@ -444,8 +454,7 @@ fn check_settable(k: &Key) -> Result<(), KeyRefusal> {
     if vk_name(k.vk).is_none() {
         return Err(KeyRefusal::Unnamed);
     }
-    // Alt+V came later than the settable keys: a person who has it as one of them keeps it (the table reads theirs
-    // first), and the card's button floats the video.
+    // Alt+V when it is saved already ([`check_new`]): the table reads the person's keys first.
     if let Some(c) = fixed_chord(k).filter(|c| *c != Chord::FloatVideo) {
         return Err(KeyRefusal::Browser(c));
     }
@@ -714,7 +723,15 @@ mod tests {
         for k in [ctrl(vk::V), Key::new(vk::V, true, false, true)] {
             assert_eq!(chord_of(&k), None);
         }
-        assert_eq!(check_terminal_key(&k), Ok(()));
+        // Set before the browser had it: it stays, but nobody can set it now.
+        assert_eq!(
+            check_key(&k, (Chord::QuickMessage, DEFAULT_QUICK_KEY)),
+            Ok(())
+        );
+        assert_eq!(check_new(&k, k), Ok(()));
+        for check in [check_terminal_key, check_quick_key] {
+            assert_eq!(check(&k), Err(KeyRefusal::Browser(Chord::FloatVideo)));
+        }
         assert_eq!(chord_with(&k, k, DEFAULT_QUICK_KEY), Some(Chord::Terminal));
     }
 
