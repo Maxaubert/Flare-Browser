@@ -390,6 +390,9 @@ Between windows (tab drag step 5):
 - The downloads toast shows in the window the download started in; the extensions' dialog and added bubble stay in the
   window the install was asked in.
 
+Rooms (2026-12-25, [rooms.md](rooms.md)): a window's tabs can be in named sets, one shown at a time. With no rooms nothing
+changes. `session.json` is version 3 only while a window has rooms, and an older version still opens the room in front.
+
 Private windows (2026-12-25, [private-windows.md](private-windows.md)): Ctrl+Shift+N or a tab's menu. Their tabs use the engine's
 InPrivate profile, which ends with the last of them; nothing of them reaches the history, the session, the closed tabs or
 another saved record. Extensions are off, AI tools get nothing of them, and no tab moves between the two kinds. Closing

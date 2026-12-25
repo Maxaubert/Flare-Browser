@@ -17,6 +17,8 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "now_h": f.now_h,
         "agents_scroll": f.agents_scroll,
         "foot_y": f.foot_y,
+        "room_y": f.room_y,
+        "room_h": f.room_h,
         "field_x": f.field_x,
         "field_w": f.field_w,
         "bar_folded": f.bar_folded,
@@ -692,6 +694,14 @@ impl Ctl {
         state["full"] = self.page_full_json(&app);
         state["window"] = self.win_id.0.into();
         state["windows"] = self.shell.windows_json();
+        state["rooms"] = self.shell.rooms_json();
+        state["tool_menu"] = (self.shell.tool_menu())
+            .map(|t| {
+                (crate::toolbar::menu(t).into_iter())
+                    .map(|(_, w)| w)
+                    .collect::<Vec<_>>()
+            })
+            .into();
         hook.write(&state);
     }
 
@@ -1058,6 +1068,19 @@ impl Ctl {
                     fb_win::loop_window::post_close(hwnd);
                 }
             }
+            Cmd::RoomNew => {
+                self.shell.new_room();
+            }
+            Cmd::RoomMenu => {
+                let f = app.get_layout_facts();
+                self.open_rooms_menu(6.0, f.room_y + 2.0, f.side_right - 12.0, 30.0);
+            }
+            Cmd::ToolPick(i) => self.tool_menu_picked(i),
+            Cmd::RoomName(k, name) => {
+                self.shell.rename_room(k, &name);
+            }
+            Cmd::RoomColour(k, colour) => self.shell.set_room_colour(k, colour),
+            Cmd::RoomRemove(k) => self.shell.remove_room(k),
             Cmd::CloseAllWindows => fb_win::loop_window::post_close_to_all(),
             Cmd::LoseLoopWindow => fb_win::loop_window::destroy(),
             Cmd::TermCloseWindow => {
@@ -1247,7 +1270,7 @@ impl Ctl {
                     // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
                     // send dot).
                     m @ ("tabs" | "page_text" | "hello" | "page" | "turn" | "navigate"
-                    | "open_tab") => {
+                    | "open_tab" | "switch_tab" | "close_tab") => {
                         let (tx, answer) = std::sync::mpsc::channel();
                         self.helper_request(m, &params, tx);
                         self.helper.e2e_answer = answer.try_recv().ok();

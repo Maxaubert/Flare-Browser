@@ -296,6 +296,8 @@ pub struct Host {
     navs: HashMap<String, NavMark>,
     /// The actions' clock starts here.
     t0: Instant,
+    /// The window and its room in front when `list_tabs` last numbered the tabs.
+    listed: Option<(crate::shell::WinId, u32)>,
     /// Actions done (for the e2e).
     acted: u64,
     /// The glow around the page while Claude works (PR 25, `glow.rs`), and its switch (Settings page,
@@ -339,6 +341,7 @@ impl Host {
             refs: RefStore::default(),
             navs: HashMap::new(),
             t0: Instant::now(),
+            listed: None,
             acted: 0,
         }
     }
@@ -818,7 +821,14 @@ impl Ctl {
                 Ok(()) => helper::answer_ok(json!({})),
                 Err(e) => helper::answer_err(&e),
             },
-            "tabs" => helper::answer_ok(json!({ "tabs": self.helper_tabs() })),
+            "tabs" => {
+                self.helper.listed = Some(self.shell.front_room_key());
+                helper::answer_ok(json!({ "tabs": self.helper_tabs() }))
+            }
+            // The numbers it has are another room's tabs.
+            "switch_tab" | "close_tab" if self.room_since_list() => {
+                helper::answer_err("the person switched rooms: call list_tabs again")
+            }
             "page_text" | "screenshot" => {
                 let tab = match self.helper_front(front, internal) {
                     Ok(t) => t,
@@ -987,6 +997,12 @@ impl Ctl {
             _ => helper::answer_err("unknown method"),
         };
         let _ = tx.send(answer);
+    }
+
+    /// The person went to another room of the same window since `list_tabs`.
+    fn room_since_list(&self) -> bool {
+        let now = self.shell.front_room_key();
+        (self.helper.listed).is_some_and(|(win, room)| win == now.0 && room != now.1)
     }
 
     /// The tabs as `list_tabs` reads them.
@@ -1253,7 +1269,7 @@ impl Ctl {
         let refs = match (&after, refs) {
             (After::ClickText { .. }, refs) => refs,
             (_, Some(refs)) => {
-                let live = self.shell.tabs().ids();
+                let live = self.shell.all_tab_ids();
                 let host = &mut self.helper;
                 host.refs.keep(&live);
                 host.navs.retain(|t, _| live.contains(t));

@@ -109,6 +109,7 @@ mod popup;
 mod private;
 mod quick;
 mod records;
+mod rooms;
 mod shield;
 mod site;
 mod sleep;
@@ -129,7 +130,7 @@ pub use media::{MediaAct, NowPlaying};
 #[cfg(test)]
 use nav::icon_site_matches;
 pub use nav::{from_records, recordable, restorable, savable, tab_title};
-use nav::{saved_icon_ok, saved_title, without_fragment};
+use nav::{saved_icon_ok, saved_title, usable_tabs, without_fragment};
 #[cfg(test)]
 use ntp::{NTP_LOAD_MS, NTP_READY_MS, NTP_RETRY_MS};
 pub use omni::Omni;
@@ -731,6 +732,8 @@ pub enum MenuItem {
     Mute,
     /// A new private window, as Ctrl+Shift+N.
     PrivateWindow,
+    /// The list of the window's other rooms opens: the tab goes to the one picked.
+    ToRoom,
 }
 
 impl MenuItem {
@@ -750,6 +753,7 @@ impl MenuItem {
             11 => Some(MenuItem::CopyLink),
             12 => Some(MenuItem::Mute),
             13 => Some(MenuItem::PrivateWindow),
+            14 => Some(MenuItem::ToRoom),
             _ => None,
         }
     }
@@ -1215,6 +1219,7 @@ impl Shell {
             url,
             bounds,
         );
+        self.restore_rooms(&saved.rooms);
     }
 
     /// One window's saved tabs come back in the selected window.
@@ -1230,21 +1235,7 @@ impl Shell {
         bounds: PhysRect,
     ) {
         self.win.sidebar = sidebar;
-        // The browser's own pages come back as their tabs too (`fb:settings`), one tab per page.
-        let tabs: Vec<(usize, SavedTab)> = saved_tabs
-            .iter()
-            .enumerate()
-            .filter_map(|(i, t)| match AppPage::from_saved(&t.url) {
-                Some(p) => Some((
-                    i,
-                    SavedTab {
-                        url: p.saved_url().to_string(),
-                        ..t.clone()
-                    },
-                )),
-                None => restorable(&t.url).map(|url| (i, SavedTab { url, ..t.clone() })),
-            })
-            .collect();
+        let tabs = usable_tabs(saved_tabs);
         if tabs.is_empty() || self.ext.is_some() {
             match url {
                 Some(u) => self.open(u, bounds),
@@ -1257,10 +1248,45 @@ impl Shell {
         // ([`Shell::tick`] wakes it then).
         let wait = self.hold_tab.is_some();
         self.hold_next = !wait && self.exts.must_hold();
+        let front = self.adopt_saved(&tabs, saved_active, splits);
+        let id = match url {
+            Some(u) => {
+                let id = self.win.tabs.open(&Place::End, true);
+                self.make_view(&id, u, true);
+                id
+            }
+            None => {
+                let Some(f) = front else { return };
+                if let Some(p) = self.app_page_of(&f) {
+                    self.show_page(self.section_of(p));
+                    self.sync_panes();
+                    return;
+                }
+                // A pane of a split is made at its box.
+                if wait {
+                    self.win.wake_due = true;
+                } else {
+                    self.wake(&f, true);
+                }
+                f
+            }
+        };
+        self.sync_panes();
+        self.win.focus_when_ready = Some(id);
+    }
+
+    /// The saved tabs (with their places in the file) join the selected window's list, asleep, with their splits. The
+    /// answer is the one in front.
+    fn adopt_saved(
+        &mut self,
+        tabs: &[(usize, SavedTab)],
+        saved_active: usize,
+        splits: &[Node<usize>],
+    ) -> Option<String> {
         let mut front = None;
         // The saved tab's place in the file to its new id, for the saved splits.
         let mut ids: BTreeMap<usize, String> = BTreeMap::new();
-        for (i, t) in &tabs {
+        for (i, t) in tabs {
             if let Some(p) = AppPage::from_saved(&t.url)
                 && self.win.app_tabs.id_of(p).is_some()
             {
@@ -1316,30 +1342,7 @@ impl Shell {
                 self.win.tabs.adopt_split(&tree);
             }
         }
-        let id = match url {
-            Some(u) => {
-                let id = self.win.tabs.open(&Place::End, true);
-                self.make_view(&id, u, true);
-                id
-            }
-            None => {
-                let Some(f) = front else { return };
-                if let Some(p) = self.app_page_of(&f) {
-                    self.show_page(self.section_of(p));
-                    self.sync_panes();
-                    return;
-                }
-                // A pane of a split is made at its box.
-                if wait {
-                    self.win.wake_due = true;
-                } else {
-                    self.wake(&f, true);
-                }
-                f
-            }
-        };
-        self.sync_panes();
-        self.win.focus_when_ready = Some(id);
+        front
     }
 
     /// The tab in front is a new one nobody went anywhere with, whichever page draws it (the web new tab page, the
@@ -1916,7 +1919,9 @@ impl Shell {
     /// Closes the tab `id` and its view. The last tab is replaced by a fresh one first, so the window
     /// keeps a page.
     pub fn close_tab(&mut self, id: &str) -> Vec<UiAct> {
+        // With rooms the window has more than this one's tabs: it stays.
         if self.win.tabs.index_of(id).is_some()
+            && !self.win.tabs.has_rooms()
             && self.win.tabs.len() == 1
             && self.last_tab_closes_window()
         {
@@ -1927,6 +1932,10 @@ impl Shell {
 
     /// [`Shell::close_tab`] that always keeps the window (a fresh tab takes the last one's place).
     fn close_tab_here(&mut self, id: &str) -> Vec<UiAct> {
+        if self.win.tabs.is_hidden(id) {
+            self.close_hidden(id);
+            return Vec::new();
+        }
         if self.win.tabs.index_of(id).is_none() {
             return Vec::new();
         }
@@ -2294,6 +2303,17 @@ impl Shell {
             }
             MenuItem::KeepAwake => {
                 self.toggle_keep_awake(&id);
+                Vec::new()
+            }
+            MenuItem::ToRoom => {
+                let front = self.win.tabs.front_room();
+                let rooms: Vec<(u32, String)> = (self.win.tabs.rooms().iter().enumerate())
+                    .filter(|(k, _)| Some(*k) != front)
+                    .map(|(_, r)| (r.id(), r.label.name.clone()))
+                    .collect();
+                if !rooms.is_empty() {
+                    self.open_tool_menu(crate::toolbar::Tool::TabToRoom { tab: id, rooms });
+                }
                 Vec::new()
             }
             MenuItem::Split => self.split_with_current(&id),

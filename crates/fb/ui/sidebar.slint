@@ -7,6 +7,7 @@ import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
 import { SiteMark } from "page.slint";
+import { RoomList, RoomSwitch } from "rooms.slint";
 
 export struct TabRow {
     id: string,
@@ -1315,6 +1316,14 @@ export component Sidebar inherits Rectangle {
             list.content-y = min(0px, list.height - end);
         }
     }
+    callback room-menu(length, length, length, length);
+    out property <length> room-y: room.absolute-position.y;
+    out property <length> room-h: room.height;
+    // Another room's tabs: the list stands where that room's front tab shows, never past its end.
+    property <int> room-id: RoomList.front-id;
+    changed room-id => {
+        list.content-y = min(0px, max(list.height - list.content-height, (list.height - 32px) / 2 - RoomList.front-row * 32px));
+    }
     background: Theme.side;
     // While it slides (PR 11) the full layout is cut at the sidebar's edge.
     clip: true;
@@ -1327,6 +1336,12 @@ export component Sidebar inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
             }
+        }
+        // The room in front, over its tabs (docs/rooms.md): no height with no rooms.
+        room := RoomSwitch {
+            collapsed: root.collapsed;
+            menu(x, y, w, h) => { root.room-menu(x, y, w, h); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
         }
         body := Rectangle {
             vertical-stretch: 1;

@@ -13,7 +13,8 @@ import { SwitchRow, ClearData } from "shield.slint";
 import { Segmented, FloatField, Slider } from "controls.slint";
 import { WallpaperPicker, NewThumb } from "newtab.slint";
 import { Accordion } from "accordion.slint";
-import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow } from "appearance.slint";
+import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow, DotGrid } from "appearance.slint";
+import { RoomList, RoomItem } from "rooms.slint";
 
 // The settings search (pick 6.4A): whether every word of the query is in a text (a case-blind substring match). Rust
 // answers it (`settings_find.rs`): Slint's strings have no "contains".
@@ -37,6 +38,7 @@ export global SettingsKeys {
     out property <string> tab-slide: "tab switch effect slide fade animation another tab page rises fades switch";
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
+    out property <string> rooms: "rooms room project projects workspace group tabs sets switch new room name colour remove ctrl+shift+page down up";
     out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
     out property <string> nt-start: "new tab page custom address url default home start page open website icon home globe star";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
@@ -324,6 +326,49 @@ component StackRow inherits Rectangle {
             line-error: root.line-error;
         }
         @children
+    }
+}
+
+// A room on the settings page: its name to type in, its colour, and Remove.
+component RoomRow inherits Rectangle {
+    in property <RoomItem> room;
+    Rectangle {
+        x: 18px;
+        y: 0px;
+        width: parent.width - 18px;
+        height: Px.hair();
+        background: Ink.line;
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            name := FloatField {
+                horizontal-stretch: 1;
+                min-width: 80px;
+                placeholder: "Name, " + root.room.line;
+                text: root.room.name;
+                edited(t) => { RoomList.renamed(root.room.id, t); }
+                // An empty name is not kept.
+                changed focused => { if (!self.focused) { self.text = root.room.name; } }
+            }
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    kind: 2;
+                    label: "Remove";
+                    clicked => { RoomList.removed(root.room.id); }
+                }
+            }
+        }
+        DotGrid {
+            fills: RoomList.colours;
+            names: RoomList.colour-names;
+            chosen: root.room.colour;
+            picked(i) => { RoomList.coloured(root.room.id, i); }
+        }
     }
 }
 
@@ -824,7 +869,8 @@ export component SettingsPage inherits Rectangle {
         || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place)));
     property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd)
         || root.shows(0, SettingsKeys.zoom);
-    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep);
+    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep)
+        || root.shows(2, SettingsKeys.rooms);
     property <bool> n-edit: root.newtab-web && root.shows(3, SettingsKeys.nt-edit);
     property <bool> n-above-count: root.n-edit
         || (!root.newtab-web && (root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic)));
@@ -1160,6 +1206,24 @@ export component SettingsPage inherits Rectangle {
                     title: "Tab sleeping";
                     line: "Unused tabs sleep to save memory. Times: settings.json, under sleep.";
                 }
+            }
+            if root.shows(2, SettingsKeys.rooms): GroupTitle { text: root.heading("Tabs", "Rooms"); }
+            if root.shows(2, SettingsKeys.rooms): Card {
+                tinted: root.query != "";
+                StackRow {
+                    title: "Rooms";
+                    line: RoomList.private ? "A private window has no rooms."
+                        : RoomList.rooms.length == 0 ? "A room is a set of tabs, for one project. The window shows one room at a time. Your tabs now become the first room."
+                        : "Ctrl+Shift+Page Down and Page Up go to the next and the previous room. A removed room's tabs join another room.";
+                    HorizontalLayout {
+                        alignment: start;
+                        if RoomList.can-add && !RoomList.private: TextButton {
+                            label: "New room";
+                            clicked => { RoomList.add(); }
+                        }
+                    }
+                }
+                for r in RoomList.rooms: RoomRow { room: r; }
             }
 
             // ---- New tab ----

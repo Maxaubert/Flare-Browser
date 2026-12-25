@@ -284,6 +284,7 @@ impl Ctl {
         if let Some(from) = from
             && self.select(from)
         {
+            self.shell.refill();
             if self.shell.tabs().is_empty() {
                 self.close_window_now(from);
             } else {
@@ -312,6 +313,7 @@ impl Ctl {
         if let Some(from) = from
             && self.select(from)
         {
+            self.shell.refill();
             if self.shell.tabs().is_empty() {
                 self.close_window_now(from);
             } else {

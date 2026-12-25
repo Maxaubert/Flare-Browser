@@ -8,6 +8,7 @@ import { Glyphs } from "glyphs.slint";
 import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile, AgentRow, NowCard } from "sidebar.slint";
 import { WebBar, NavButtons, ToolRow, PrivateChip, ExtButtonItem, WebButton, PermIcon } from "bar.slint";
 import { Tip } from "tip.slint";
+import { RoomList, RoomItem } from "rooms.slint";
 import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
 import { GlanceLayer } from "glance.slint";
@@ -180,6 +181,7 @@ export { Motion, Theme } from "theme.slint";
 export { SettingsFind, SettingsSections } from "settings.slint";
 export { ClearData }
 export { Appear, ThemeSwatch } from "appearance.slint";
+export { RoomList, RoomItem }
 export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
 // Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
@@ -203,6 +205,9 @@ export struct LayoutFacts {
     now-y: length,
     now-h: length,
     foot-y: length,
+    // The room row's top and height (0: no rooms).
+    room-y: length,
+    room-h: length,
     field-x: length,
     field-w: length,
     bar-folded: bool,
@@ -773,6 +778,8 @@ export component AppWindow inherits Window {
         now-y: side.now-y,
         now-h: side.now-h,
         foot-y: side.foot-y,
+        room-y: side.room-y,
+        room-h: side.room-h,
         field-x: bar.field-x,
         field-w: bar.field-w,
         bar-folded: bar.folded,
@@ -946,6 +953,9 @@ export component AppWindow inherits Window {
     in property <bool> menu-web-tab;
     in property <bool> menu-has-link;
     in property <bool> menu-muted;
+    in property <bool> menu-can-room;
+    // The room row's list opens (its box).
+    callback room-menu(length, length, length, length);
     // The tooltip's bubble drawn by Slint: only when its own window could not show (PR 23), and never over the page.
     in property <string> tip-text;
     in property <length> tip-x;
@@ -1230,6 +1240,7 @@ export component AppWindow inherits Window {
                     tab-close(i) => { root.tab-close(i); }
                     tab-menu(i, x, y) => { root.tab-menu(i, x, y); }
                     new-tab => { root.new-tab(); }
+                    room-menu(x, y, w, h) => { root.room-menu(x, y, w, h); }
                     settings-open: root.settings-any;
                     settings => { root.settings-clicked(); }
                     settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }

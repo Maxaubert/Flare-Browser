@@ -44,6 +44,7 @@ mod quick_attach;
 mod quick_flicker;
 mod quick_keys;
 mod quit;
+mod rooms;
 mod server;
 mod session;
 mod settings_cog;
@@ -367,6 +368,13 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     ("window-restore-two", windows::restore_two, Needs::Nothing),
+    ("rooms", rooms::rooms, Needs::Nothing),
+    ("rooms-split", rooms::split, Needs::Nothing),
+    ("rooms-restore", rooms::restore, Needs::Nothing),
+    ("rooms-windows", rooms::windows, Needs::Nothing),
+    ("rooms-helper", rooms::helper, Needs::Nothing),
+    ("rooms-keys", rooms::keys, Needs::HiddenDesktop),
+    ("rooms-downgrade", rooms::downgrade, Needs::ByName),
     ("private-window", private::window, Needs::Nothing),
     (
         "private-leaves-nothing",

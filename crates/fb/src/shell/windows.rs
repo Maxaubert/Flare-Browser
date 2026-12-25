@@ -107,16 +107,17 @@ impl Shell {
                     "active": w.tabs.active().and_then(|a| w.tabs.index_of(a)),
                     "front": id == self.front,
                     "private": w.private,
+                    "rooms": w.tabs.rooms().iter().map(|r| r.label.name.as_str()).collect::<Vec<_>>(),
                 })
             })
             .collect()
     }
 
-    /// Every window's tab ids.
+    /// Every window's tab ids, of every room.
     pub fn all_tab_ids(&self) -> Vec<String> {
-        let mut ids = self.win.tabs.ids();
+        let mut ids = self.win.tabs.all_ids();
         for w in self.parked.values() {
-            ids.extend(w.tabs.ids());
+            ids.extend(w.tabs.all_ids());
         }
         ids
     }
@@ -140,9 +141,8 @@ impl Shell {
 
     /// A saved window beside the front one comes back in the selected (new) window.
     pub fn restore_window(&mut self, saved: &SavedWindow, bounds: PhysRect) {
-        let usable = saved
-            .tabs
-            .iter()
+        let usable = (saved.tabs.iter())
+            .chain(saved.rooms.iter().flat_map(|r| &r.tabs))
             .any(|t| AppPage::from_saved(&t.url).is_some() || restorable(&t.url).is_some());
         // Under the extension probe nothing is restored: the saved window stays as it is.
         if self.ext.is_none() {
@@ -155,10 +155,12 @@ impl Shell {
                 None,
                 bounds,
             );
+            self.restore_rooms(&saved.rooms);
         }
     }
 
-    /// Closes the window `id`: its tabs join the closed list and their views go (before the window itself does).
+    /// Closes the window `id`: its tabs join the closed list and their views go (before the window itself does). A
+    /// window with rooms gives them all to another normal window instead, asleep.
     /// Another window is selected after. False: it is the only window, or unknown.
     pub fn close_window(&mut self, id: WinId) -> bool {
         if self.parked.is_empty() || !self.select(id) {
@@ -175,8 +177,12 @@ impl Shell {
         self.clear_leaves(id);
         self.close_menu();
         self.close_ext_popup("its window closed");
-        for (index, tab) in self.win.tabs.ids().into_iter().enumerate() {
-            let pinned = self.win.tabs.get(&tab).is_some_and(|t| t.pinned);
+        let heir = self.normal_beside(id).filter(|_| closed.is_none());
+        let leaving = heir
+            .filter(|_| self.win.tabs.has_rooms())
+            .map(|w| (w, self.park_rooms()));
+        for (index, tab) in self.win.tabs.all_ids().into_iter().enumerate() {
+            let pinned = self.win.tabs.get_any(&tab).is_some_and(|t| t.pinned);
             if self.win.tabs.close(&tab).is_none() {
                 continue;
             }
@@ -215,6 +221,10 @@ impl Shell {
             self.dialog_win = next;
         }
         self.forget_private();
+        if let Some((dest, rooms)) = leaving {
+            self.take_in_rooms(dest, rooms);
+        }
+        self.sync_rooms_on();
         true
     }
 
@@ -298,7 +308,12 @@ impl Shell {
         // A page the destination has already: its own tab comes to the front, the moved one goes.
         if let Some(there) = page.and_then(|p| self.app_tab(p).map(str::to_string)) {
             self.pages.remove(id);
-            self.pick(&there);
+            let before = self.active().map(str::to_string);
+            if self.win.tabs.bring_here(&there) {
+                self.front_changed(before.as_deref());
+            } else {
+                self.pick(&there);
+            }
             return true;
         }
         let before = self.active().map(str::to_string);

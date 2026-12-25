@@ -16,7 +16,7 @@
 //! The quick message bar's key (Ctrl+Space) can be changed the same way (Max, 2026-12-09: "let it be remappable"):
 //! [`set_quick_key`], [`check_quick_key`]. The two settable keys are checked against each other, so they never match.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// A key press: the Win32 virtual-key code and the modifiers held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +57,10 @@ pub enum Chord {
     NextInOrder,
     /// Ctrl+PageUp.
     PrevInOrder,
+    /// Ctrl+Shift+PageDown: the next room, while some window has rooms ([`set_rooms_on`]).
+    NextRoom,
+    /// Ctrl+Shift+PageUp.
+    PrevRoom,
     /// Ctrl+1..9 (9 is the last tab).
     Jump(u8),
     /// Ctrl+L, Alt+D, F6: the address field holds the keys, its text selected.
@@ -190,6 +194,13 @@ static TERMINAL_KEY: AtomicU32 = AtomicU32::new(pack(DEFAULT_TERMINAL_KEY));
 /// The quick message bar's key now, packed, as [`TERMINAL_KEY`].
 static QUICK_KEY: AtomicU32 = AtomicU32::new(pack(DEFAULT_QUICK_KEY));
 
+/// Some window has rooms: their two keys are the app's. Else pages and the terminal get them.
+static ROOMS_ON: AtomicBool = AtomicBool::new(false);
+
+pub fn set_rooms_on(on: bool) {
+    ROOMS_ON.store(on, Ordering::Relaxed);
+}
+
 const fn pack(k: Key) -> u32 {
     (k.vk & 0xFFFF) | ((k.ctrl as u32) << 16) | ((k.shift as u32) << 17) | ((k.alt as u32) << 18)
 }
@@ -245,6 +256,17 @@ pub fn layout_free_vk(vk: u32, scan: u32, extended: bool) -> u32 {
 /// The chord a key press is, if it is one (the terminal's and the quick message bar's keys as they are set now).
 pub fn chord_of(k: &Key) -> Option<Chord> {
     chord_with(k, terminal_key(), quick_key())
+        .or_else(|| room_chord(k).filter(|_| ROOMS_ON.load(Ordering::Relaxed)))
+}
+
+/// The rooms' keys. They come last: a key the person gave to the terminal or the quick message bar stays theirs.
+fn room_chord(k: &Key) -> Option<Chord> {
+    match k.vk {
+        _ if !k.ctrl || !k.shift || k.alt => None,
+        vk::NEXT => Some(Chord::NextRoom),
+        vk::PRIOR => Some(Chord::PrevRoom),
+        _ => None,
+    }
 }
 
 /// The chord a key press is, with `terminal` as the terminal's key and `quick` as the quick message bar's.
@@ -321,6 +343,8 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::CloseTab
             | Chord::ReopenTab
             | Chord::PrivateWindow
+            | Chord::NextRoom
+            | Chord::PrevRoom
             | Chord::Address
             | Chord::Bookmark
             | Chord::History
@@ -349,6 +373,7 @@ impl Chord {
                 "moving between tabs"
             }
             Chord::Jump(_) => "jumping to a tab",
+            Chord::NextRoom | Chord::PrevRoom => "moving between rooms",
             Chord::Address => "the address bar",
             Chord::Reload => "reloading the page",
             Chord::Back => "going back",

@@ -9,7 +9,7 @@ use crate::tabs::{PageTab, Place, TabState, pinned_count};
 /// Most rooms "New room" makes in a window. Rooms that come from elsewhere (a closed window, an older session) are
 /// all kept.
 pub const MAX_ROOMS: usize = 12;
-/// The colours a room can have (the window draws them, `rooms_look`).
+/// The colours a room can have (the window draws them, `rooms_glue`).
 pub const COLOURS: u8 = 6;
 /// The longest name kept, in characters.
 pub const NAME_MAX: usize = 40;
@@ -328,6 +328,26 @@ impl TabModel {
             let room = self.new_room(r.label, Some(r.set));
             self.rooms.push(room);
         }
+    }
+
+    /// Adds an empty room with this name and colour, not in front (a saved one). The answer is its place.
+    pub fn push_room(&mut self, label: Label) -> usize {
+        self.begin_rooms();
+        let room = self.new_room(label, Some(Parked::default()));
+        self.rooms.push(room);
+        self.rooms.len() - 1
+    }
+
+    pub fn set_label(&mut self, k: usize, label: Label) {
+        if let Some(r) = self.rooms.get_mut(k) {
+            r.label = label;
+        }
+    }
+
+    /// The place of the room that has the tab `id`.
+    pub fn room_of(&self, id: &str) -> Option<usize> {
+        self.hidden_in(id)
+            .or_else(|| self.front_room().filter(|_| self.index_of(id).is_some()))
     }
 
     /// Opens a tab at the end of the room `k` with an id of its own, in front there when it is the first.

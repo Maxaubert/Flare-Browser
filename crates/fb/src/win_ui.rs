@@ -124,6 +124,8 @@ pub(crate) struct WinUi {
     pub(crate) toolbar: toolbar_glue::ToolbarUi,
     /// The foot dock's list and tiles (2026-12-17): the tools it holds are not in the toolbar.
     pub(crate) dock: foot_dock_glue::DockUi,
+    /// The rooms as last handed to the window (docs/rooms.md).
+    pub(crate) rooms: rooms_glue::RoomsUi,
     /// The extensions' page and buttons as last handed to the window (their generation and popup).
     pub(crate) ext_shown: Option<(u64, Option<String>)>,
     /// The dialog's card as last shown, with the extensions' generation it was of.
@@ -221,6 +223,7 @@ impl WinUi {
             window_look: window_look::WindowLookUi::new(profile),
             toolbar: toolbar_glue::ToolbarUi::new(profile),
             dock: foot_dock_glue::DockUi::new(profile),
+            rooms: rooms_glue::RoomsUi::default(),
             ext_shown: None,
             dialog_shown: None,
             tab_motion: tab_motion::TabMotion::default(),

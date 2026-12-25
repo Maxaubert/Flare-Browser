@@ -47,6 +47,14 @@ impl Shell {
         }
     }
 
+    /// The normal window used last beside `id`.
+    pub(super) fn normal_beside(&self, id: WinId) -> Option<WinId> {
+        let ok = |w: &WinId| *w != id && self.state_of(*w).is_some_and(|s| !s.private);
+        Some(self.front_normal)
+            .filter(ok)
+            .or_else(|| self.windows().into_iter().find(ok))
+    }
+
     /// Another normal window than the selected one is open.
     fn other_normal(&self) -> bool {
         self.parked.values().any(|w| !w.private)
@@ -71,7 +79,7 @@ impl Shell {
             return None;
         }
         let saved = self.saved_window(&self.win);
-        if saved.tabs.is_empty() {
+        if saved.tabs.is_empty() && !fb_tabs::restore::has_hidden_tabs(&saved.rooms) {
             return None;
         }
         self.unopened.insert(0, (None, saved));

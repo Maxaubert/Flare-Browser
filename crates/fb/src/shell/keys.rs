@@ -215,6 +215,8 @@ impl Shell {
                     return self.fronted_by_key(before.as_deref());
                 }
             }
+            Chord::NextRoom => return self.step_room(1),
+            Chord::PrevRoom => return self.step_room(-1),
             Chord::Jump(n) => {
                 let changed =
                     self.win.tabs.jump(usize::from(n)) && self.active() != before.as_deref();

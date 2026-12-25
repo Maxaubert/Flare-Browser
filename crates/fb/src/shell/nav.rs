@@ -1,6 +1,7 @@
 //! Addresses, the session and the closed tabs, and the pages that open as tabs.
 
-use fb_tabs::restore::SavedWindow;
+use fb_tabs::restore::{SavedRoom, SavedWindow, has_hidden_tabs};
+use fb_tabs::tabs::PageTab;
 
 use super::*;
 
@@ -65,6 +66,20 @@ pub(super) fn icon_site_matches(icon_url: &str, tab_url: &str) -> bool {
 pub(super) fn saved_icon_ok(icon_url: &str, tab_url: &str) -> bool {
     (icon_url.starts_with("https://") || icon_url.starts_with("http://"))
         && icon_site_matches(icon_url, tab_url)
+}
+
+/// The saved tabs that can come back, each with its place in the file. The browser's own pages come back as their tabs
+/// too (`fb:settings`).
+pub(super) fn usable_tabs(saved: &[SavedTab]) -> Vec<(usize, SavedTab)> {
+    (saved.iter().enumerate())
+        .filter_map(|(i, t)| {
+            let url = match AppPage::from_saved(&t.url) {
+                Some(p) => p.saved_url().to_string(),
+                None => restorable(&t.url)?,
+            };
+            Some((i, SavedTab { url, ..t.clone() }))
+        })
+        .collect()
 }
 
 pub(super) fn saved_title(p: &PageState) -> String {
@@ -291,7 +306,7 @@ impl Shell {
             .into_iter()
             .filter_map(|id| self.state_of(id))
             .map(|w| self.saved_window(w))
-            .filter(|w| !w.tabs.is_empty())
+            .filter(|w| !w.tabs.is_empty() || has_hidden_tabs(&w.rooms))
             // Windows of the last run that are not back: their tabs are not lost by this save.
             .chain(self.unopened.iter().map(|(_, w)| w.clone()));
         let first = windows.next().unwrap_or_default();
@@ -301,6 +316,7 @@ impl Shell {
             sidebar: first.sidebar,
             splits: first.splits,
             place: first.place,
+            rooms: first.rooms,
             others: windows.collect(),
             closed: self.closed.clone(),
         }
@@ -308,11 +324,42 @@ impl Shell {
 
     /// One window as it is saved.
     pub(super) fn saved_window(&self, w: &WinState) -> SavedWindow {
+        let front = (w.tabs.active(), w.tabs.splits());
+        let (tabs, active, splits) = self.saved_set(w, w.tabs.tabs(), front);
+        let rooms = (w.tabs.rooms().iter().enumerate())
+            .map(|(k, r)| {
+                let mut room = SavedRoom {
+                    label: r.label.clone(),
+                    front: r.is_front(),
+                    ..SavedRoom::default()
+                };
+                if !room.front {
+                    (room.tabs, room.active, room.splits) =
+                        self.saved_set(w, w.tabs.room_tabs(k), w.tabs.room_view(k));
+                }
+                room
+            })
+            .collect();
+        SavedWindow {
+            tabs,
+            active,
+            sidebar: w.sidebar,
+            splits,
+            place: w.place,
+            rooms,
+        }
+    }
+
+    /// The tabs `list` of the window `w` as they are saved, with the place of the one in front, and their splits.
+    fn saved_set(
+        &self,
+        w: &WinState,
+        list: &[PageTab],
+        (front, trees): (Option<&str>, &[Node<String>]),
+    ) -> (Vec<SavedTab>, usize, Vec<Node<usize>>) {
         // Where each tab stands in the saved list, for the splits.
         let mut saved: BTreeMap<&str, usize> = BTreeMap::new();
-        let tabs = w
-            .tabs
-            .tabs()
+        let tabs = list
             .iter()
             .filter(|t| !is_private(&t.id))
             .filter(|t| w.app_tabs.kind_of(&t.id).is_some() || self.pages.contains_key(&t.id))
@@ -364,23 +411,12 @@ impl Shell {
                 })
             })
             .collect();
-        let splits = w
-            .tabs
-            .splits()
+        let splits = trees
             .iter()
             .filter_map(|s| s.filter_map(&mut |id: &String| saved.get(id.as_str()).copied()))
             .collect();
-        SavedWindow {
-            tabs,
-            active: w
-                .tabs
-                .active()
-                .and_then(|a| w.tabs.index_of(a))
-                .unwrap_or(0),
-            sidebar: w.sidebar,
-            splits,
-            place: w.place,
-        }
+        let active = (front.and_then(|a| list.iter().position(|t| t.id == a))).unwrap_or(0);
+        (tabs, active, splits)
     }
 
     /// The closed tabs, oldest first.
@@ -615,11 +651,14 @@ impl Shell {
             }
         }
         let before = self.active().map(str::to_string);
+        // Its tab is in another room: it comes here.
+        let brought = (self.app_tab(AppPage::of(page)).map(str::to_string))
+            .is_some_and(|id| self.win.tabs.bring_here(&id));
         let opened = self
             .win
             .app_tabs
             .open_or_switch(&mut self.win.tabs, AppPage::of(page));
-        if opened.front_changed {
+        if opened.front_changed || brought {
             self.front_changed(before.as_deref());
         } else {
             self.show_page(page);

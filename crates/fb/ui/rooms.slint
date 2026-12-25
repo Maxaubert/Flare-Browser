@@ -1,0 +1,99 @@
+// Rooms (docs/rooms.md): the row above the tab list that names the room in front, and what both it and the settings
+// page's rows read. `rooms_glue.rs` sets the `RoomList` global; with no rooms the row has no height.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+
+export struct RoomItem {
+    id: int,
+    name: string,
+    // Its dot, made to read on the theme's grounds, and which of the six it is.
+    fill: color,
+    colour: int,
+    // "3 tabs", said under its name on the settings page.
+    line: string,
+}
+
+export global RoomList {
+    in property <[RoomItem]> rooms;
+    // The room in front (-1: the window has no rooms), its number (0: none), and the row of its front tab.
+    in property <int> front: -1;
+    in property <int> front-id: 0;
+    in property <int> front-row: 0;
+    in property <bool> can-add: true;
+    in property <bool> private;
+    in property <[color]> colours;
+    in property <[string]> colour-names;
+    callback add();
+    callback renamed(int, string);
+    callback coloured(int, int);
+    callback removed(int);
+}
+
+export component RoomSwitch inherits Rectangle {
+    in property <bool> collapsed;
+    // Its list opens: the row's box in the window.
+    callback menu(length, length, length, length);
+    callback tip(string, length, length, length, length);
+    property <bool> on: RoomList.front >= 0 && RoomList.front < RoomList.rooms.length;
+    property <string> name: root.on ? RoomList.rooms[RoomList.front].name : "";
+    height: root.on ? 36px : 0px;
+    visible: root.on;
+    clip: true;
+    card := Rectangle {
+        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
+        y: 2px;
+        width: root.collapsed ? 32px : parent.width - 12px;
+        height: 30px;
+        border-radius: Theme.radius-row;
+        // An outline, not a fill: the front tab's row under it has the fill.
+        background: ta.pressed ? Theme.wash-2e : ta.has-hover ? Theme.wash-12 : transparent;
+        border-width: Px.hair();
+        border-color: Theme.wash-2e;
+        accessible-role: button;
+        accessible-label: "Room: " + root.name + ". Go to another room";
+        accessible-action-default => { root.open(); }
+        Rectangle {
+            x: root.collapsed ? (parent.width - self.width) / 2 : 10px;
+            y: (parent.height - self.height) / 2;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.on ? RoomList.rooms[RoomList.front].fill : transparent;
+        }
+        if !root.collapsed: Text {
+            x: 32px;
+            width: max(0px, parent.width - 32px - 30px);
+            height: parent.height;
+            text: root.name;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.collapsed: Path {
+            x: parent.width - 24px;
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Glyphs.chevron-down;
+            fill: transparent;
+            stroke: Theme.icon;
+            stroke-width: 2 * 14px / 24;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+        }
+        ta := TouchArea {
+            clicked => { root.open(); }
+            changed has-hover => {
+                root.tip(self.has-hover ? "Room: " + root.name : "", card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+            }
+        }
+    }
+    function open() {
+        root.menu(card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+    }
+}

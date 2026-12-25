@@ -465,7 +465,7 @@ pub fn handoff(ctx: &Ctx) -> Result<(), String> {
 }
 
 /// What the browsing helper answers.
-fn ask(run: &mut Run, method: &str, params: Value) -> Result<Value, String> {
+pub(crate) fn ask(run: &mut Run, method: &str, params: Value) -> Result<Value, String> {
     let s = run.cmd(json!({"do": "card", "method": method, "params": params}))?;
     let text = s["term"]["helper"]["answer"].as_str().unwrap_or_default();
     serde_json::from_str(text).map_err(|e| format!("{method}'s answer {text:?}: {e}"))

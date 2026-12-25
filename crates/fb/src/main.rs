@@ -80,6 +80,9 @@ mod quick_stamps;
 mod quick_tone;
 mod quick_window;
 mod quit;
+mod rooms_glue;
+#[cfg(test)]
+mod rooms_test;
 mod sun;
 mod tab_colour;
 mod tab_motion;
@@ -2209,6 +2212,7 @@ impl Ctl {
             app.set_menu_web_tab(v.rows.get(i).is_some_and(|r| r.web_tab));
             app.set_menu_has_link(v.rows.get(i).is_some_and(|r| r.has_link));
             app.set_menu_muted(v.rows.get(i).is_some_and(|r| r.muted));
+            app.set_menu_can_room(self.shell.tabs().has_rooms());
         }
         self.show_split(&app, v.split.as_ref());
         let glance = v.glance.as_ref();
@@ -2380,6 +2384,7 @@ impl Ctl {
         app.set_helper_actions(self.helper.actions());
         app.set_helper_glow(self.helper.show_glow);
         self.show_toolbar(&app);
+        self.show_rooms(&app);
         self.show_records(&app, &v);
         self.dispatch_ext();
         self.dispatch_store();
@@ -2596,7 +2601,10 @@ impl Ctl {
         for r in rows.iter() {
             self.win.tab_cache.insert(r.id.to_string(), r.clone());
         }
-        let enabled = (!self.e2e || self.e2e_motion) && !app.global::<Motion>().get_reduce();
+        // Another room's rows are not these ones moved: they stand in their places at once.
+        let same_room = !self.shell.take_room_switched();
+        let enabled =
+            same_room && (!self.e2e || self.e2e_motion) && !app.global::<Motion>().get_reduce();
         let now = self.slide_now();
         self.win.tab_motion.update(&self.win.tab_ins, now, enabled);
         let keep: std::collections::HashSet<String> = self
@@ -3280,6 +3288,8 @@ impl Ctl {
             app.set_menu_x(x);
             app.set_menu_y(y);
         }
+        // Its list of rooms opens in its place.
+        self.win.toolbar.menu_at = (x, y);
         self.shell.open_menu(&id, Instant::now());
         self.sync();
     }

@@ -1361,7 +1361,7 @@ fn h2_settings_pictures() {
 
 /// The real window with the settings page open at `section`, filled with sample data (the pickers, a custom sun place,
 /// the new tab's pictures and the toolbar's tools).
-fn h3_settings_window(
+pub(crate) fn h3_settings_window(
     t: &crate::theme_glue::ThemeUi,
     w: u32,
     h: u32,
@@ -3279,7 +3279,7 @@ fn a_cancelled_drag_does_not_swallow_the_next_menu() {
 /// menu.
 fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
     menu.set_max_h(800.0);
-    for bits in 0..64u32 {
+    for bits in 0..128u32 {
         let on = |b: u32| bits & (1 << b) != 0;
         menu.set_can_sleep(on(0));
         menu.set_can_split(on(1));
@@ -3287,15 +3287,16 @@ fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
         menu.set_can_move(on(3));
         menu.set_web_tab(on(4));
         menu.set_has_link(on(5));
+        menu.set_can_room(on(6));
         // New tab, New private window, Reload, Pin, Keep awake and Close always; 28 px a row, the line and the padding 17 px.
         let rows = 6
-            + [0, 1, 3, 5].into_iter().filter(|b| on(*b)).count()
+            + [0, 1, 3, 5, 6].into_iter().filter(|b| on(*b)).count()
             + if on(2) { 2 } else { 0 }
             + if on(4) { 2 } else { 0 };
         assert_eq!(
             menu.get_want_h(),
             (rows * 28 + 17) as f32,
-            "bits {bits:06b}"
+            "bits {bits:07b}"
         );
     }
     // A short window: the panel stays inside it (the rows scroll).
@@ -3358,6 +3359,7 @@ fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
         "terminal",
         "extensions",
         "bookmarks",
+        "room",
     ];
     menu.set_items(strings(&dock));
     menu.set_glyphs(strings(&dock));

@@ -21,6 +21,7 @@ mod popup;
 mod private;
 mod quick;
 mod records;
+mod rooms;
 mod shield;
 mod site;
 mod sleep;
@@ -484,7 +485,8 @@ fn a_menu_row_closes_the_menu_then_acts() {
     assert_eq!(MenuItem::of_index(10), Some(MenuItem::Duplicate));
     assert_eq!(MenuItem::of_index(12), Some(MenuItem::Mute));
     assert_eq!(MenuItem::of_index(13), Some(MenuItem::PrivateWindow));
-    assert_eq!(MenuItem::of_index(14), None);
+    assert_eq!(MenuItem::of_index(14), Some(MenuItem::ToRoom));
+    assert_eq!(MenuItem::of_index(15), None);
 }
 
 // ---- site permissions (look pick 16A) ----

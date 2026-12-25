@@ -153,7 +153,7 @@ impl Shell {
     fn media_tab(&self, id: &str) -> bool {
         let listed = std::iter::once(&self.win)
             .chain(self.parked.values())
-            .any(|w| w.tabs.get(id).is_some());
+            .any(|w| w.tabs.get_any(id).is_some());
         listed
             && self.has_view(id)
             && !self.suspended.contains(id)
@@ -506,7 +506,7 @@ impl Shell {
     fn media_shown(&self) -> Option<(&String, &Media)> {
         self.media
             .iter()
-            .filter(|(id, m)| m.settled && self.win.tabs.get(id).is_some())
+            .filter(|(id, m)| m.settled && self.win.tabs.get_any(id).is_some())
             .max_by_key(|(_, m)| {
                 let playing = m.playing();
                 let order = if playing { m.order } else { 0 };
@@ -544,7 +544,7 @@ impl Shell {
             return Vec::new();
         };
         let verb = match act {
-            MediaAct::Jump => return self.pick(&id),
+            MediaAct::Jump => return self.go_to_tab(&id),
             MediaAct::Dismiss => {
                 self.forget_media(&id);
                 return Vec::new();
