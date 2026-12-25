@@ -695,6 +695,10 @@ selects what you have there", and "for the engine picker I want only the icon to
   is not connected"). Not covered by an e2e: Antigravity's restart (the same path as Codex's), a custom agent with the session template after a restart (unit tests of
   `plan` and `start_prelude`).
 
+**A send from the page** (2026-12-25): the count of a local page's errors ([localhost.md](localhost.md)) sends through the
+same gates to the agent that runs, whatever the bar's pick is, and never restarts it. A refused one shows its card and
+leaves the bar's own unsent text as it was.
+
 ### 2.8 The agents in the sidebar (built 2026-12-25; look not approved yet)
 - What you see: under the tabs, one row for each AI tool in a terminal tab, from every browser window. The first line is
   its task (the first line of your last longer prompt; its name before that), the second its state, how long, and its

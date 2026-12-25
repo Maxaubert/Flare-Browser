@@ -46,6 +46,9 @@ mod helper_host;
 mod import_file;
 mod import_run;
 mod library;
+mod local_glue;
+mod local_page;
+mod local_probe;
 mod look;
 mod newtab_art;
 mod newtab_glue;
@@ -596,8 +599,15 @@ fn event_word(e: &WebEvent) -> &'static str {
         WebEvent::Ready { .. } => "event-ready",
         WebEvent::Bridge { .. } => "event-bridge",
         WebEvent::Blocked { .. } => "event-blocked",
+        WebEvent::Issue { .. } => "event-issue",
         _ => "event-other",
     }
+}
+
+/// The tooltip of the address field's count of errors.
+fn issues_tip(count: &str) -> String {
+    let s = if count == "1" { "" } else { "s" };
+    format!("{count} error{s} on this page. Send to the AI")
 }
 
 /// Two boxes (x, y, width, height) share some area.
@@ -660,6 +670,8 @@ struct Ctl {
     theme: theme_glue::ThemeUi,
     /// The AI agents of every window's terminal tabs, for the sidebars' list (`agents_glue`).
     agents: agents_glue::AgentList,
+    /// The local pages' tools (`local_glue`).
+    local: local_glue::LocalUi,
     /// The last e2e command done.
     cmd_done: u64,
     /// `session.json`, and the session last handed to it (a save happens only when it changed).
@@ -755,8 +767,9 @@ impl Ctl {
         if matches!(e, WebEvent::Key { .. }) {
             self.hide_tip();
         }
-        // A blocked request only moves the shield's count, and an ad-heavy page has hundreds: they share one sync.
-        let count_only = matches!(e, WebEvent::Blocked { .. });
+        // A blocked request only moves the shield's count, and an ad-heavy page has hundreds: they share one sync. A
+        // local page's errors only move theirs, and a broken page has hundreds too.
+        let count_only = matches!(e, WebEvent::Blocked { .. } | WebEvent::Issue { .. });
         // An untouched new tab's page never takes the keys by itself (a site's autofocus): only a click on it does.
         if let WebEvent::Focus { tab, has: true } = &e
             && self.shell.is_untouched(tab)
@@ -1174,6 +1187,8 @@ impl Ctl {
         use slint::Model;
         let percent = |p: u16| slint::SharedString::from(format!("{p}%"));
         app.set_zoom(v.zoom.map(percent).unwrap_or_default());
+        app.set_issues(v.issues.as_str().into());
+        app.set_issues_tip(issues_tip(&v.issues).into());
         let default = self.shell.default_zoom();
         let chosen = site_zoom::CHOICES.iter().position(|&c| c == default);
         let g = app.global::<SettingsSections>();

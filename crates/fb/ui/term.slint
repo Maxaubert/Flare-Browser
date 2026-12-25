@@ -32,7 +32,68 @@ component Chip inherits Rectangle {
     }
 }
 
+// The local address the terminal shows, offered at the header's start: a click opens it beside the page, the x hides it.
+component Offer inherits Rectangle {
+    in property <string> label;
+    // The most it may take.
+    in property <length> room;
+    callback answer(bool);
+    callback tip(string, length, length, length, length);
+    out property <length> shut-x: shut.absolute-position.x;
+    out property <length> shut-w: shut.width;
+    out property <bool> shut-hover: shut.over;
+    width: min(root.room, 28px + words.preferred-width + 6px + shut.width);
+    height: 22px;
+    border-radius: Theme.radius-button;
+    background: ta.pressed || ta.has-hover ? Theme.hover-hi : Theme.hover;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.answer(true); }
+    Icon {
+        x: 8px;
+        y: (parent.height - self.height) / 2;
+        size: 14px;
+        path: Glyphs.badge-globe;
+        ink: Theme.accent-ink;
+        stroke-units: 1.9;
+    }
+    words := Text {
+        x: 28px;
+        width: max(0px, shut.x - 6px - self.x);
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 12.5px;
+        font-family: Theme.font-ui;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        width: shut.x;
+        clicked => { root.answer(true); }
+    }
+    shut := IconButton {
+        x: parent.width - self.width;
+        y: 0px;
+        size: 22px;
+        glyph: 10px;
+        path: Glyphs.close;
+        label: "Do not offer this address again";
+        clicked => { root.answer(false); }
+        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+    }
+}
+
 export component TermPanel inherits Rectangle {
+    // The local address to offer ("Open localhost:5173"; "" for none), and the answer (true: open it).
+    in property <string> offer;
+    callback offer-answer(bool);
+    out property <length> offer-x: offer-btn.absolute-position.x;
+    out property <length> offer-y: offer-btn.absolute-position.y;
+    out property <length> offer-w: offer-btn.visible ? offer-btn.width : 0px;
+    out property <length> offer-h: offer-btn.height;
+    out property <bool> offer-shut-hover: offer-btn.visible && offer-btn.shut-hover;
+    out property <length> offer-shut-x: offer-btn.shut-x;
     in property <image> frame;
     // 0 right, 1 bottom, 2 left, 3 detached.
     in property <int> place;
@@ -283,6 +344,15 @@ export component TermPanel inherits Rectangle {
                         }
                     }
                 }
+            }
+            offer-btn := Offer {
+                x: 4px;
+                y: (parent.height - self.height) / 2;
+                visible: root.offer != "" && self.room >= 80px;
+                label: root.offer;
+                room: max(0px, header.chips-x - 8px);
+                answer(open) => { root.offer-answer(open); }
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
             }
             // The close button (PR 18): it only hides the panel, as the terminal's key does. The terminal tabs and their
             // shells stay; the next open shows them as they were.
@@ -629,6 +699,8 @@ export component TermWindow inherits Window {
     out property <int> body-h: round(panel.body-h / 1phx);
     out property <bool> term-focused: panel.has-focus;
     in property <bool> mouse-owned;
+    in property <string> offer;
+    callback offer-answer(bool);
     // The close button's box (logical pixels), for the e2e.
     out property <length> close-x: panel.close-x;
     out property <length> close-y: panel.close-y;
@@ -651,9 +723,10 @@ export component TermWindow inherits Window {
     out property <bool> menu-across: panel.menu-across;
     // The close and dock buttons' tooltips, drawn by this window's own bubble (it has no timer: it shows while the
     // pointer is on the button, under it, kept inside the window).
-    out property <string> tip-text: panel.close-hover ? "Close panel" : panel.dock-tip;
+    out property <string> tip-text: panel.close-hover ? "Close panel" : panel.offer-shut-hover ? "Do not offer this address again" : panel.dock-tip;
     property <length> tip-x: panel.close-hover
         ? max(4px, min(panel.close-x + panel.close-w - tipper.tip-w, root.width - tipper.tip-w - 4px))
+        : panel.offer-shut-hover ? max(4px, min(panel.offer-shut-x, root.width - tipper.tip-w - 4px))
         : max(4px, min(panel.dock-chip-x + panel.dock-chip-w - tipper.tip-w, root.width - tipper.tip-w - 4px));
     property <length> tip-y: panel.close-hover ? panel.close-y + panel.close-h + 4px : panel.dock-chip-y + panel.dock-chip-h + 4px;
 
@@ -682,6 +755,8 @@ export component TermWindow inherits Window {
         status: root.status;
         loading: root.loading;
         key(t, c, s, a) => { return root.key(t, c, s, a); }
+        offer: root.offer;
+        offer-answer(open) => { root.offer-answer(open); }
         dock(i) => { root.dock(i); }
         hide-panel => { root.hide-panel(); }
         mouse-owned: root.mouse-owned;

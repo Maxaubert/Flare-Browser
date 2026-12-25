@@ -903,6 +903,7 @@ impl Ctl {
                 app.set_term_find_readout(readout.into());
             }
         }
+        self.show_offer();
     }
 
     /// The e2e state, when output changed the screen: at most every [`STATE_GAP`]. A change inside the gap is not
@@ -1531,6 +1532,7 @@ impl PanelWindow {
 
 /// The docked panel's callbacks.
 pub fn wire_term(app: &AppWindow, win: WinId) {
+    crate::local_glue::wire(app, win);
     app.on_content_moved(move || with_win(win, Ctl::layout_terminal));
     app.on_terminal_clicked(move || {
         with_win(win, |c| {
@@ -1636,6 +1638,7 @@ fn wire_term_window(w: &TermWindow, win: WinId) {
     w.on_dock(move |i| with_win(win, move |c| c.term_dock(i)));
     w.on_menu_shown(move |_| with_win(win, |c| c.write_state()));
     w.on_hide_panel(move || with_win(win, Ctl::toggle_terminal));
+    w.on_offer_answer(move |open| with_win(win, move |c| c.term_offer(open)));
     w.on_pointer(move |k, b, x, y, m| with_win(win, move |c| c.term_pointer(k, b, x, y, m)));
     w.on_wheel(move |d, x, y, m| with_win(win, move |c| c.term_wheel(d, x, y, m)));
     w.on_body_resized(|| {});

@@ -81,6 +81,7 @@ use crate::backend::{
 use crate::bridge::DocBridge;
 use crate::filter::{DocScripts, MainDocument, filter_requests, watch_requests};
 use crate::page_zoom::PageZoom;
+use crate::runtime_use::RuntimeUse;
 use crate::url::{
     AppLinkDedupe, ExternalScheme, Failure, PhysRect, PopupPlan, PopupRefusal, external_scheme,
     failure_of_kind, host_label, load_failure_logged, navigation_allowed, own_blob,
@@ -474,6 +475,8 @@ pub struct WebHost {
     page_scripts: crate::filter::Cell<PageScripts>,
     /// The page bridge (a tab's page only, [`crate::bridge`], PR 14).
     bridge: crate::filter::Cell<PageBridge>,
+    /// Tabs' pages at local addresses are watched for errors ([`crate::page_watch`]).
+    local_watch: bool,
     /// The app's own site: a virtual host name and the folder it serves (`map_site`), set on each tab's view.
     site: Rc<RefCell<Option<(String, PathBuf)>>>,
     /// The scheme pages are told and the default background of each view (`set_page_look`): kept for views made
@@ -804,6 +807,7 @@ impl WebHost {
             requests: Rc::default(),
             page_scripts: Rc::default(),
             bridge: Rc::default(),
+            local_watch: false,
             site: Rc::default(),
             look: Cell::new(PageLook::default()),
             link_glance: LinkGlance::default(),
@@ -1511,10 +1515,14 @@ impl WebHost {
             .is_page()
             .then(|| DocScripts::new(Rc::clone(&self.page_scripts)));
         // And the page bridge's script for the addresses it names (PR 14).
+        let runtime = Rc::new(RuntimeUse::new(self.local_watch));
         let bridge = (slot.is_page() && self.bridge.borrow().is_some())
-            .then(|| DocBridge::new(Rc::clone(&self.bridge)));
+            .then(|| DocBridge::new(Rc::clone(&self.bridge), Rc::clone(&runtime)));
         if let Some(b) = &bridge {
             b.hear(&webview, ViewSink::new(&self.sink, slot));
+        }
+        if slot.is_page() && self.local_watch {
+            crate::page_watch::watch(&webview, runtime, ViewSink::new(&self.sink, slot));
         }
         // An overlay (a toolbar popup) tells how big its document wants to be, as Chrome sizes one (PR 17).
         if !slot.is_page() {
@@ -3361,6 +3369,10 @@ impl WebBackend for WebHost {
 
     fn set_page_bridge(&mut self, bridge: Option<PageBridge>) {
         *self.bridge.borrow_mut() = bridge;
+    }
+
+    fn set_local_watch(&mut self, on: bool) {
+        self.local_watch = on;
     }
 
     fn map_site(&mut self, host: &str, folder: Option<&Path>) {

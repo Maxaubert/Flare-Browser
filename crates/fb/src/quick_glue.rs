@@ -909,12 +909,7 @@ impl Ctl {
             // The send dot follows the pinch (or comes at once with no motion, where the bar closes at once) and
             // waits for Claude to start (`quick_dot.rs`). A text queued behind a turn that runs takes no events of
             // that turn for its own.
-            let busy = self
-                .win
-                .quick
-                .dot_tab
-                .and_then(|t| self.win.quick.sessions.get(&t))
-                .is_some_and(|s| s.turn_on);
+            let busy = self.quick_dot_busy();
             self.quick_dot_sent(!busy);
         }
         if sent.is_some() {
@@ -1079,6 +1074,18 @@ impl Ctl {
             Some(t) => self.quick_send_gated(Some(t), text, None),
             None => self.quick_send(text),
         }
+    }
+
+    /// A text to the agent that runs in the terminal's tab in front, as it runs: never the bar's plan.
+    pub(crate) fn quick_send_to_front(&mut self, text: &str) -> Sent {
+        self.quick_send_gated(None, text, None)
+    }
+
+    /// A turn runs in the tab the last text went to: a send dot takes no events of that turn for its own.
+    pub(crate) fn quick_dot_busy(&self) -> bool {
+        (self.win.quick.dot_tab)
+            .and_then(|t| self.win.quick.sessions.get(&t))
+            .is_some_and(|s| s.turn_on)
     }
 
     /// A text through the gates to terminal tab `to` (None: the one in front, or a new one when there is none), with

@@ -438,6 +438,9 @@ impl Shell {
                 tab, id, file, url, ..
             } => {
                 self.download_tabs.insert(id, tab.clone());
+                if let Some(p) = self.pages.get_mut(&tab) {
+                    p.wait = None;
+                }
                 self.begin_download(id, &file, &url);
                 // The page stays where it was, so the bar shows its address again, and its count.
                 self.back_to_committed(&tab);
@@ -524,6 +527,7 @@ impl Shell {
                     p.blocked = p.blocked.saturating_add(1);
                 }
             }
+            WebEvent::Issue { tab, news } => self.on_issue(&tab, news),
             // Nothing is left to show in full screen, and nothing on it to leave it with.
             WebEvent::Gone { ref tab, .. } | WebEvent::Failed { ref tab, .. }
                 if self.win.full.as_deref() == Some(tab.as_str()) =>
@@ -644,6 +648,8 @@ impl Shell {
             self.store_tabs.remove(&tab);
         }
         let seen = self.on_screen(&tab);
+        // Only a tab waits for a server (not the link popup).
+        let waits = self.local_tools && self.win.tabs.index_of(&tab).is_some();
         // A closed tab's last words are dropped.
         let Some(p) = self.pages.get_mut(&tab) else {
             return Vec::new();
@@ -699,6 +705,11 @@ impl Shell {
             }
             WebEvent::Loading { nav, url, .. } => {
                 p.loading = true;
+                log::debug!("a load began: nav={nav}");
+                // The waited page again, or a redirect on its way, keeps the wait; another page ends it.
+                if p.nav != nav && p.wait.as_ref().is_some_and(|w| w.url != url) {
+                    p.wait = None;
+                }
                 p.nav = nav;
                 if let Some(q) = &mut p.quiet {
                     q.began(nav, &url);
@@ -771,8 +782,20 @@ impl Shell {
                 }
                 p.favicon_url = url;
             }
-            WebEvent::Loaded { ok, url, nav, .. } => {
+            WebEvent::Loaded {
+                ok,
+                url,
+                nav,
+                status,
+                ..
+            } => {
                 p.loading = false;
+                if !ok {
+                    log::debug!("a load failed: status={status} nav={nav}");
+                }
+                if ok && nav == p.nav {
+                    p.wait = None;
+                }
                 if p.start_load {
                     p.start_done.get_or_insert_with(Instant::now);
                 }
@@ -785,6 +808,7 @@ impl Shell {
                     p.restore_blocked();
                     p.back_to_committed();
                 }
+                let failed = nav == p.nav && !ok && waits;
                 if let Some(q) = &mut p.quiet {
                     q.ended(nav, clock);
                 }
@@ -843,6 +867,10 @@ impl Shell {
                         self.start_find(&tab);
                     }
                 }
+                if failed {
+                    let how = crate::local_page::failed_as(&status);
+                    self.local_failed(&tab, how, Instant::now());
+                }
             }
             WebEvent::Gone { why, .. } => {
                 // The page's process or the whole browser ended: the page no longer works. A reload makes a
@@ -851,6 +879,8 @@ impl Shell {
                 p.ready = false;
                 p.loading = false;
                 p.failed = Some(why);
+                p.wait = None;
+                p.issues = Default::default();
                 // The page's title is no longer shown, so a later page with the same title shows it again.
                 p.title.clear();
             }

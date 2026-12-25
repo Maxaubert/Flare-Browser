@@ -366,6 +366,52 @@ fn web_origin(url: &str) -> Option<url::Origin> {
     matches!(u.scheme(), "http" | "https").then(|| u.origin())
 }
 
+/// The place of a page this PC serves itself: `localhost`, `127.0.0.1` or `[::1]`, with its scheme and port.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalOrigin {
+    pub https: bool,
+    /// As an address writes it (`[::1]` with its brackets).
+    pub host: &'static str,
+    pub port: u16,
+}
+
+impl LocalOrigin {
+    /// `localhost:5173`; no port when it is the scheme's own.
+    pub fn label(&self) -> String {
+        if self.port == if self.https { 443 } else { 80 } {
+            self.host.to_string()
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+}
+
+/// The local origin of `url`, or None: another host (`app.localhost` too: the browser's own pages use one), another
+/// scheme, or an address with a login in it.
+pub fn local_origin(url: &str) -> Option<LocalOrigin> {
+    let u = url::Url::parse(url.trim()).ok()?;
+    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some()
+    {
+        return None;
+    }
+    let host = match u.host()? {
+        url::Host::Domain("localhost") => "localhost",
+        url::Host::Ipv4(ip) if ip == std::net::Ipv4Addr::LOCALHOST => "127.0.0.1",
+        url::Host::Ipv6(ip) if ip == std::net::Ipv6Addr::LOCALHOST => "[::1]",
+        _ => return None,
+    };
+    Some(LocalOrigin {
+        https: u.scheme() == "https",
+        host,
+        port: u.port_or_known_default()?,
+    })
+}
+
+/// A page this PC serves itself ([`local_origin`]).
+pub fn is_local_url(url: &str) -> bool {
+    local_origin(url).is_some()
+}
+
 /// True when `uri` is a `blob:` the page at `from` made itself (`blob:https://shop.example/<id>` on a page of
 /// `https://shop.example`): a receipt or a file it built, which a page may open in its panel or pop-up (rule 253). A
 /// blob of another origin, or one of a page that is not http or https, is false.
@@ -785,6 +831,33 @@ pub fn popup_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_this_pc_s_own_addresses_are_local() {
+        let label = |u: &str| local_origin(u).map(|o| o.label());
+        assert_eq!(
+            label("http://localhost:5173/a?b").as_deref(),
+            Some("localhost:5173")
+        );
+        assert_eq!(label("http://[::1]:3000/").as_deref(), Some("[::1]:3000"));
+        assert_eq!(label("https://127.0.0.1/").as_deref(), Some("127.0.0.1"));
+        assert_eq!(label("http://LOCALHOST:80/").as_deref(), Some("localhost"));
+        for other in [
+            "http://localhost.evil.com/",
+            "http://user@localhost:3000/",
+            "http://user:pw@localhost:3000/",
+            "http://127.0.0.2:3000/",
+            "https://newtab.fbapp.localhost/",
+            "http://app.localhost:3000/",
+            "http://192.168.1.4:3000/",
+            "file:///C:/localhost",
+            "about:blank",
+            "localhost:3000",
+            "",
+        ] {
+            assert!(!is_local_url(other), "{other}");
+        }
+    }
 
     #[test]
     fn a_capture_that_never_answers_is_ended_by_its_timeout() {

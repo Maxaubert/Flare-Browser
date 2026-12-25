@@ -74,6 +74,9 @@ pub struct Args {
     /// `--e2e-web-ntp`: the new tab is the web page under `--e2e` too (a normal run always has it; the older e2e
     /// scenarios of the Slint page keep it off).
     pub e2e_web_ntp: bool,
+    /// `--e2e-local-tools`: localhost pages get their tools (the wait, the errors, the terminal's offer) under `--e2e`
+    /// too. The runner's own pages are on 127.0.0.1, so the other scenarios keep them off.
+    pub e2e_local_tools: bool,
     /// `--e2e-no-view-ahead`: under `--e2e`, no blank view is made ahead for the person's own new tab address.
     pub e2e_no_view_ahead: bool,
     /// `--e2e-motion`: the tab switch effect and the tab rows' motion run under `--e2e` too (they never do otherwise).
@@ -120,6 +123,8 @@ impl Args {
                 out.e2e_no_view_ahead = true;
             } else if a == "--e2e-web-ntp" {
                 out.e2e_web_ntp = true;
+            } else if a == "--e2e-local-tools" {
+                out.e2e_local_tools = true;
             } else if a == "--sleep-after-ms" || a == "--discard-after-ms" {
                 if let Some(ms) = it
                     .next_if(|d| !d.starts_with('-'))
@@ -207,6 +212,11 @@ impl Args {
     /// The new tab is the web page: always in a normal run, under `--e2e` only with `--e2e-web-ntp`.
     pub fn web_ntp(&self) -> bool {
         !self.e2e || self.e2e_web_ntp
+    }
+
+    /// Localhost pages have their tools: always in a normal run, under `--e2e` only with `--e2e-local-tools`.
+    pub fn local_tools(&self) -> bool {
+        !self.e2e || self.e2e_local_tools
     }
 
     /// The probe flags were given without `--e2e` or without `--user-data-dir`, so they are ignored.

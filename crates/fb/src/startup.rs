@@ -399,7 +399,10 @@ fn start(
     });
     // The page offers "Get extensions" (and names store links) only where there is a store to open.
     app.set_ext_store_on(store_site.as_ref().is_some_and(|s| s.home.is_some()));
-    shell = shell.with_extensions(exts).with_store(store_site);
+    shell = shell
+        .with_extensions(exts)
+        .with_store(store_site)
+        .with_local_tools(args.local_tools());
     // The new tab is a web page served from the exe's own files (look N1). Without its files on disk the Slint page
     // is used, as before.
     if args.web_ntp() {
@@ -527,6 +530,7 @@ fn start(
         tint_ground,
         tint_seen: HashMap::new(),
         tint_file: profile.join(names::SETTINGS_FILE),
+        local: Default::default(),
         cmd_done: 0,
         store,
         saved: None,
@@ -704,6 +708,7 @@ fn start_timers(e2e: bool) -> Vec<slint::Timer> {
                 c.helper_tick();
                 c.each_window(Ctl::window_ticks);
                 let changed = c.shell.tick(Instant::now());
+                c.local_tick();
                 c.each_window(move |c| {
                     if changed {
                         c.sync();

@@ -402,6 +402,84 @@ fn the_zoom_chip_keeps_clear_of_the_icons_and_goes_in_a_narrow_field() {
     assert!(seen > 0 && gone > 0, "{seen} with the chip, {gone} without");
 }
 
+/// The count of a local page's errors keeps clear of the zoom, the icons and the address, and is the last to go in a
+/// narrow field. (Pictures under `FB_LOOK_SHOT_DIR`.)
+#[test]
+fn the_error_count_keeps_clear_of_the_rest_of_the_field() {
+    let (mut seen, mut gone) = (0, 0);
+    for look in [0, 1, 2] {
+        let app = window(look, 1100, 500, false, 0, true);
+        app.global::<crate::Motion>().set_reduce(true);
+        app.set_can_star(true);
+        app.set_security(1);
+        app.set_zoom("500%".into());
+        app.set_issues("99+".into());
+        app.set_perm_icons(slint::ModelRc::new(slint::VecModel::from(
+            (0..4)
+                .map(|kind| crate::PermIcon {
+                    kind,
+                    tone: 0,
+                    tip: "Camera allowed".into(),
+                })
+                .collect::<Vec<_>>(),
+        )));
+        for w in (360..=1100).step_by(4) {
+            app.window().set_size(slint::PhysicalSize::new(w, 500));
+            let field = app.get_field_w();
+            let (x, n) = (app.get_issues_x(), app.get_issues_w());
+            if n <= 0.0 {
+                gone += 1;
+                assert!(
+                    field < 128.0 + 60.0,
+                    "look {look}, {w}: no count in {field}"
+                );
+                assert!(app.get_zoom_w() <= 0.0, "the zoom goes first");
+                continue;
+            }
+            seen += 1;
+            let (px, pw) = (app.get_perm_x(), app.get_perm_w());
+            assert!(x + n <= px + SLACK, "look {look}, {w}: over the icons");
+            let zoom = app.get_zoom_w();
+            assert!(
+                zoom <= 0.0 || px + pw <= app.get_zoom_x() + SLACK,
+                "look {look}, {w}: the icons over the zoom"
+            );
+            assert!(
+                field - pw - zoom - n >= 128.0 - SLACK,
+                "look {look}, {w}: {field} less {pw}, {zoom} and {n}"
+            );
+        }
+    }
+    assert!(
+        seen > 0 && gone > 0,
+        "{seen} with the count, {gone} without"
+    );
+}
+
+/// The terminal's offer of a local address stays left of the header's buttons in the narrowest panel, its x inside it.
+#[test]
+fn the_terminals_offer_fits_a_narrow_panel() {
+    for (panel, words) in [
+        (220.0, "Open localhost:65535"),
+        (150.0, "Open 127.0.0.1:65535"),
+        (900.0, "Open localhost:80"),
+    ] {
+        let app = window(0, 1200, 700, false, 0, true);
+        app.set_term_docked(true);
+        app.set_panel_box_x(200.0);
+        app.set_panel_box_y(0.0);
+        app.set_panel_box_w(panel);
+        app.set_panel_box_h(400.0);
+        assert!(app.get_term_offer_w() <= 0.0, "none without an address");
+        app.set_term_offer(words.into());
+        settle();
+        let _ = app.window().take_snapshot().expect("a snapshot");
+        let w = app.get_term_offer_w();
+        assert!(w >= 80.0 && w <= panel - 60.0, "{w} in a panel of {panel}");
+        assert!(app.get_term_offer_x() >= 0.0);
+    }
+}
+
 /// F11: the page has the whole window, but for the find bar, which stays.
 #[test]
 fn with_the_bars_hidden_the_page_has_the_whole_window() {

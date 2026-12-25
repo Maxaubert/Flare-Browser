@@ -215,6 +215,10 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - Site card and clear browsing data ([docs/site-card.md](docs/site-card.md)): `shell/site.rs`, `fb-web/src/site.rs` (what a
   site is). `DeleteCookie` is late: read again before saying a cookie stayed. e2e `site-card`, `site-forget`, `clear-data`.
+- Localhost tools ([docs/localhost.md](docs/localhost.md)): `local_page.rs` (pure), `shell/local.rs`, `local_glue.rs`,
+  `local_probe.rs`, `fb-web/src/page_watch.rs`. The DevTools Runtime domain of a page has two users: turn it on or off
+  only through `fb-web/src/runtime_use.rs`, never off and on for one document (its first errors come twice). Off under
+  `--e2e` but for `--e2e-local-tools`. e2e `local-chip`, `local-wait`, `local-errors`, `local-bridge`, `local-send`, `local-sleep`.
 - Site permissions ([docs/permissions.md](docs/permissions.md)): a drawer asks; after that an icon per kind in the
   address field (`ui/bar.slint` `PermIcon`, menu Allow / Block / Ask next time in `shell/perms.rs`), no note at the
   sidebar's foot (Max, 2026-12-21). e2e `permission-icon`.

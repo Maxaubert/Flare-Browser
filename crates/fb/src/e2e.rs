@@ -66,6 +66,9 @@ pub enum Cmd {
     /// A click on the zoom chip; the choice at a place of Settings' "Page zoom".
     ZoomChip,
     ZoomDefault(usize),
+    /// A click on the address field's count of errors; on the terminal's offer of a local address, or on its x.
+    IssuesSend,
+    TermOffer(bool),
     /// A control of "Clear browsing data": its word and place ([`crate::shell::Shell::clear_act`]).
     Clear(String, usize),
     /// In F11's full screen: the pointer is at the window's top edge, or no more; a click on the banner it brings.
@@ -661,6 +664,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "settings-actions" => Cmd::SettingsActions,
         "settings-close" => Cmd::SettingsClose,
         "zoom-chip" => Cmd::ZoomChip,
+        "issues-send" => Cmd::IssuesSend,
+        "term-offer" => Cmd::TermOffer(v["open"].as_bool().unwrap_or(true)),
         "full-edge" => Cmd::FullEdge(v["on"].as_bool()?),
         "full-banner-click" => Cmd::FullBannerClick,
         "clear" => Cmd::Clear(

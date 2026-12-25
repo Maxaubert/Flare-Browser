@@ -77,9 +77,11 @@ pub(super) fn saved_title(p: &PageState) -> String {
 
 pub(super) const NEW_TAB: &str = "New tab";
 
-/// A row's title: "New tab" for one, else the page's title, else its address.
+/// A row's title: what a local page waits for, "New tab" for a new one, else the page's title, else its address.
 pub fn tab_title(p: &PageState) -> String {
-    if p.new_tab && p.failed.is_none() {
+    if let Some(title) = p.wait.as_ref().and_then(|w| w.title()) {
+        title
+    } else if p.new_tab && p.failed.is_none() {
         NEW_TAB.to_string()
     } else if !p.title.trim().is_empty() {
         p.title.clone()

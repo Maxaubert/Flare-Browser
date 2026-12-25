@@ -346,6 +346,13 @@ export component WebBar inherits Rectangle {
     // The first icon's left end in the window (each next one is 22 px further), and the room they take (0: none shown).
     out property <length> perm-x: perm-row.absolute-position.x;
     out property <length> perm-w: perm-row.width;
+    // How many errors the local page has ("" for none): a button left of the permission icons. A click sends them to
+    // the AI.
+    in property <string> issues;
+    in property <string> issues-tip;
+    callback issues-send();
+    out property <length> issues-x: issue-btn.absolute-position.x;
+    out property <length> issues-w: issue-btn.width;
     // The page's zoom when it is not the default one ("125%"; "" for none): a chip left of the star. A click resets it.
     in property <string> zoom;
     callback zoom-reset();
@@ -484,7 +491,7 @@ export component WebBar inherits Rectangle {
         }
         FocusScope {
             x: root.security != 0 ? Px.snap(30px) : Px.snap(10px);
-            width: max(0px, parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px)) - perm-row.width - zoom-chip.room);
+            width: max(0px, parent.width - self.x - (star.visible ? Px.snap(34px) : Px.snap(10px)) - perm-row.width - zoom-chip.room - issue-btn.room);
             height: parent.height;
             capture-key-pressed(event) => {
                 if (event.text == Key.Return) {
@@ -552,7 +559,7 @@ export component WebBar inherits Rectangle {
         // The permission icons: icons only, so each has a tooltip. A narrow field shows only the first ones that leave
         // the address 64 px of text (128 px with the lock and the star), camera and microphone before the others.
         perm-row := Rectangle {
-            property <int> shown: max(0, min(root.perms.length, floor((parent.width - Px.snap(128px) - zoom-chip.room) / Px.snap(22px))));
+            property <int> shown: max(0, min(root.perms.length, floor((parent.width - Px.snap(128px) - zoom-chip.room - issue-btn.room) / Px.snap(22px))));
             x: parent.width - self.width - (star.visible ? Px.snap(27px) : Px.snap(5px)) - zoom-chip.room;
             y: (parent.height - self.height) / 2;
             width: self.shown * Px.snap(22px);
@@ -566,11 +573,60 @@ export component WebBar inherits Rectangle {
                 hovered(on) => { root.tip(on ? p.tip : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
             }
         }
+        // The count of the page's errors: it goes before the address has under 128 px, after the icons and the zoom.
+        issue-btn := Rectangle {
+            property <length> need: Px.snap(issue-text.preferred-width + 28px);
+            property <length> room: self.visible ? self.width + Px.snap(4px) : 0px;
+            visible: root.issues != "" && parent.width >= Px.snap(128px) + self.need + Px.snap(4px);
+            x: perm-row.x - self.width - Px.snap(4px);
+            y: (parent.height - self.height) / 2;
+            width: self.visible ? self.need : 0px;
+            height: Px.snap(20px);
+            border-radius: Theme.radius-button;
+            background: Theme.close-flat.with-alpha(ita.has-hover ? 0.30 : 0.16);
+            accessible-role: button;
+            accessible-label: root.issues-tip;
+            accessible-action-default => { root.issues-send(); }
+            Path {
+                x: Px.snap(6px) - self.stroke-width / 2;
+                y: (parent.height - 13px) / 2 - self.stroke-width / 2;
+                width: 13px + self.stroke-width;
+                height: 13px + self.stroke-width;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: Glyphs.alert;
+                fill: transparent;
+                stroke: Theme.close-flat;
+                stroke-width: 2.2 * 13px / 24;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+            }
+            issue-text := Text {
+                x: Px.snap(22px);
+                height: parent.height;
+                text: root.issues;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            ita := TouchArea {
+                enabled: issue-btn.visible;
+                clicked => {
+                    root.tip("", 0px, 0px, 0px, 0px);
+                    root.issues-send();
+                }
+                changed has-hover => {
+                    root.tip(self.has-hover ? root.issues-tip : "", issue-btn.absolute-position.x, issue-btn.absolute-position.y, issue-btn.width, issue-btn.height);
+                }
+            }
+        }
         zoom-chip := Rectangle {
             property <length> room: self.visible ? self.width + Px.snap(4px) : 0px;
             // Past the address's 128 px and every permission icon.
             property <length> need: Px.snap(zoom-text.preferred-width + 12px) + Px.snap(4px);
-            property <bool> fits: parent.width >= max(Px.snap(200px), Px.snap(128px) + root.perms.length * Px.snap(22px) + self.need);
+            property <bool> fits: parent.width >= max(Px.snap(200px), Px.snap(128px) + root.perms.length * Px.snap(22px) + issue-btn.room + self.need);
             visible: root.zoom != "" && self.fits;
             x: parent.width - self.width - (star.visible ? Px.snap(27px) : Px.snap(5px));
             y: (parent.height - self.height) / 2;

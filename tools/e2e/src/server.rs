@@ -172,6 +172,19 @@ const PAGES: &[(&str, &str, &str)] = &[
         "fb-e2e boot",
         "<p id=\"boot\">Flare Browser e2e boot page.</p>",
     ),
+    // `local.rs`: one uncaught error (in the first script), one console error and one failed request; and none.
+    (
+        "/broken",
+        "fb-e2e broken",
+        "<script>throw new Error('the first error')</script>\
+<script>console.log('fine'); console.warn('odd'); console.error('a console error', 7)</script>\
+<img src=\"/missing.png\"><p>A page with three errors.</p>",
+    ),
+    (
+        "/clean",
+        "fb-e2e clean",
+        "<script>console.log('fine')</script><p>A page with no errors.</p>",
+    ),
     (
         "/ext-page",
         "fb-e2e ext page",
@@ -363,7 +376,12 @@ pub fn start() -> std::io::Result<String> {
 
 /// Starts a server on the loopback address `ip` (the ad host is `127.0.0.2`: another site to the browser).
 pub fn start_on(ip: &str) -> std::io::Result<String> {
-    let listener = TcpListener::bind(format!("{ip}:0"))?;
+    start_at(ip, 0)
+}
+
+/// One more server, at `port` (0: a free one).
+pub fn start_at(ip: &str, port: u16) -> std::io::Result<String> {
+    let listener = TcpListener::bind((ip, port))?;
     let base = format!("http://{}", listener.local_addr()?);
     std::thread::Builder::new()
         .name("fb-e2e-server".into())
@@ -375,6 +393,17 @@ pub fn start_on(ip: &str) -> std::io::Result<String> {
             }
         })?;
     Ok(base)
+}
+
+/// Sends a page that holds only its title.
+pub fn plain_page(out: &mut TcpStream, title: &str) -> std::io::Result<()> {
+    send_text(
+        out.try_clone()?,
+        "200 OK",
+        "text/html; charset=utf-8",
+        "",
+        &html(title, ""),
+    )
 }
 
 /// The page for a request path (a query is ignored).

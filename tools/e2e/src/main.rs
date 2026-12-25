@@ -25,6 +25,7 @@ mod glance;
 mod import;
 mod layout;
 mod links;
+mod local;
 mod newtab_preload;
 mod newtab_smooth;
 mod newtab_url;
@@ -256,6 +257,15 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
     ("page-full-keys", page_full::keys, Needs::HiddenDesktop),
     ("permission-icon", permission_icon::dark, Needs::Nothing),
+    ("local-chip", local::chip, Needs::Nothing),
+    ("local-chip-light", local::chip_light, Needs::Nothing),
+    ("local-chip-focus", local::chip_focus, Needs::HiddenDesktop),
+    ("local-sleep", local::sleep, Needs::Nothing),
+    ("local-wait", local::wait, Needs::Nothing),
+    ("local-errors", local::errors, Needs::Nothing),
+    ("local-errors-light", local::errors_light, Needs::Nothing),
+    ("local-bridge", local::bridge, Needs::Nothing),
+    ("local-send", local::send, Needs::Nothing),
     ("site-card", site_data::card, Needs::Nothing),
     ("site-card-light", site_data::card_light, Needs::Nothing),
     ("site-forget", site_data::forget, Needs::Nothing),
