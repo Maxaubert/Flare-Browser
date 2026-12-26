@@ -31,6 +31,8 @@ pub(crate) struct Row {
     name: String,
     task: String,
     state: State,
+    /// Since when it is in this state. None with no agent: a time that moves would make every look a change.
+    since: Option<Instant>,
     hooks: bool,
     line1: String,
     line2: String,
@@ -95,6 +97,28 @@ impl Row {
 
 /// The numbers taken, by the agents' names.
 type Numbers = Vec<(String, u32)>;
+
+/// The rows of the terminal tabs with no agent.
+fn plain_rows(tabs: Vec<u64>, window: WinId) -> impl Iterator<Item = Row> {
+    tabs.into_iter().zip(1..).map(move |(tab, n)| Row {
+        tab,
+        window,
+        agent: None,
+        letter: ">".into(),
+        name: String::new(),
+        task: String::new(),
+        state: State::Ready,
+        since: None,
+        hooks: false,
+        line1: if n == 1 {
+            "Terminal".into()
+        } else {
+            format!("Terminal {n}")
+        },
+        line2: "No agent".into(),
+        far: None,
+    })
+}
 
 /// The rows of one window's terminal tabs. `gone`: the tabs whose agent ended just now. `looked`: the person has this
 /// window in front. `private`: it is a private one.
@@ -161,6 +185,7 @@ fn look_at(
             name: title,
             task: s.task.clone(),
             state,
+            since: Some(s.since()),
             hooks: facts.hooked,
             line1,
             line2,
@@ -169,23 +194,7 @@ fn look_at(
     }
     // With one tab there is nothing to go to.
     if rows.len() + plain.len() > 1 {
-        rows.extend(plain.into_iter().zip(1..).map(|(tab, n)| Row {
-            tab,
-            window: id,
-            agent: None,
-            letter: ">".into(),
-            name: String::new(),
-            task: String::new(),
-            state: State::Ready,
-            hooks: false,
-            line1: if n == 1 {
-                "Terminal".into()
-            } else {
-                format!("Terminal {n}")
-            },
-            line2: "No agent".into(),
-            far: None,
-        }));
+        rows.extend(plain_rows(plain, id));
     }
     rows
 }
@@ -302,6 +311,26 @@ impl Ctl {
         self.agents_changed();
     }
 
+    /// Ctrl+Shift+A: as a click on the row of the agent that needs the person ([`agents::jump`]).
+    pub(crate) fn jump_to_agent(&mut self) {
+        if self.ending {
+            return;
+        }
+        self.sync_agents(true);
+        let rows = self.agents.rows.iter();
+        let rows: Vec<_> = rows
+            .filter_map(|r| Some((r.tab, r.state, r.since?)))
+            .collect();
+        // Only a tab the person can see counts as the one in front.
+        let term = &self.win.term;
+        let panel = term.panel.as_ref().filter(|_| term.dock.open);
+        let front = panel.and_then(|p| p.active_tab()).map(|t| t.id);
+        match agents::jump(&rows, front) {
+            Some(tab) => self.open_agent(tab),
+            None => self.shell.say(crate::shell::Said::NoAgent),
+        }
+    }
+
     /// The e2e state's `terminals`: the tabs of the rows with no agent.
     pub(crate) fn plain_json(&self) -> serde_json::Value {
         let rows = self.agents.rows.iter();
@@ -347,6 +376,16 @@ pub(crate) fn wire_agents(app: &AppWindow, win: WinId) {
 mod tests {
     use super::*;
 
+    /// The list is drawn and the state written only when a look finds a change.
+    #[test]
+    fn two_looks_at_plain_terminals_find_no_change() {
+        let look = || plain_rows(vec![4, 9], WinId(2)).collect::<Vec<_>>();
+        let first = look();
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(first, look());
+        assert_eq!(first[1].line1, "Terminal 2");
+    }
+
     /// Audit 2026-12-25: the task typed in a private window stood in every normal window's sidebar.
     #[test]
     fn a_private_window_s_task_is_drawn_in_private_windows_only() {
@@ -360,6 +399,7 @@ mod tests {
             name: "Claude".into(),
             task: "My secret plan".into(),
             state: State::NeedsYou,
+            since: Some(Instant::now()),
             hooks: true,
             line1: line1.clone(),
             line2: line2.clone(),

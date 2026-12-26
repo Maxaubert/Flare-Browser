@@ -1,4 +1,4 @@
-# Pages this PC serves itself (built 2026-12-25; look not approved yet)
+# Pages this PC serves itself (built 2026-12-25; look approved 2026-12-26)
 
 For work on a site of your own with a server on this PC. "Local" is `localhost`, `127.0.0.1` and `[::1]` over http or
 https, at any port. Your home network and names such as `app.localhost` are not local. There is no setting.

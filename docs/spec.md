@@ -282,14 +282,14 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   front), under "Recent", then bookmarks not among them under "Bookmarks", 8 rows at most, 2 of them kept for
   bookmarks when there are some. An emptied field shows that list again; typed text lists matching open tabs, then
   matching history and bookmarks (Max, 2026-12-11: "I just see an empty search bar when I open it").
-- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Shift+O, Ctrl+Shift+Delete, Alt+V.
+- Keys: Ctrl+T, Ctrl+W, Ctrl+Tab (MRU order), Ctrl+L, Ctrl+R, Alt+Left, Alt+Right, Ctrl+Shift+T (reopen closed tab), Ctrl+F, Ctrl+D, Ctrl+H, Ctrl+J, Ctrl+Shift+O, Ctrl+Shift+Delete, Alt+V, Ctrl+Shift+A (the AI tool that needs you).
 - Now playing (full text in [now-playing.md](now-playing.md)): a tab that makes sound gets a card above the dock with
   play, pause and skip. Alt+V or its button floats the video in a small window over the others, and puts it back. A tab
   whose video floats never sleeps by itself.
 - The site card (2026-12-25, [site-card.md](site-card.md)): a click on the address field's lock shows the site's cookies,
   stored size, blocked requests and permissions, with "Clear data and reload" and "Forget this site". "Clear browsing
   data" for every site is in Settings, Privacy and Shield (Ctrl+Shift+Delete). Each asks before it deletes.
-- Pages this PC serves itself (2026-12-25, [localhost.md](localhost.md); look not approved yet): a tab whose server is not
+- Pages this PC serves itself (2026-12-25, [localhost.md](localhost.md); look approved 2026-12-26): a tab whose server is not
   there yet says "Waiting for localhost:5173" and loads once the server answers. The address field counts such a page's
   errors; a click sends them to the AI. Only `localhost`, `127.0.0.1` and `[::1]`.
 - The browser's own pages open as tabs (Max, 2026-12-12: "also settings and other different things should open as
@@ -393,7 +393,7 @@ Between windows (tab drag step 5):
 - The downloads toast shows in the window the download started in; the extensions' dialog and added bubble stay in the
   window the install was asked in.
 
-Default browser and backups (2026-12-25, [installer.md](installer.md), look not approved yet): Settings > Advanced says
+Default browser and backups (2026-12-25, [installer.md](installer.md), look approved 2026-12-26): Settings > Advanced says
 whether this is the default browser and opens Windows' own page for the choice. Only the setup program registers it.
 `<profile>\backups` keeps seven daily copies of `browser.db`, `session.json` and `settings.json`, and a delete of
 history reaches them, in the next run when this one ends first.
@@ -541,7 +541,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - Tab rows show no state marks (Max, 2026-12-12: "remove the dot and moon that shows in the tab bar to indicate loading
   or sleeping and other stuff if there's that too"): no loading dot, no sleep crescent, no dimmed icon or title. Only
   the pin and the close button stay. Loading shows in the address field's foot line; sleep in the tab menu.
-- The agents in the terminal have rows of their own under the tabs (2026-12-25, look not approved yet): task, name,
+- The agents in the terminal have rows of their own under the tabs (2026-12-25, look approved 2026-12-26): task, name,
   state and time. A click opens the agent's terminal tab. No agent, no room taken.
 
 ## 14. Open points for Max

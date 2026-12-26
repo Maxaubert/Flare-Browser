@@ -702,7 +702,7 @@ one in another tab. With none the pick starts in a new tab in front. One that is
 shows its card and leaves the bar's own unsent text as it was (`Msg::own` is what the person wrote of a text). The card's
 "Start" types nothing into a tab whose shell runs a program (a dev server): it starts the agent in a new tab.
 
-### 2.8 The agents in the sidebar (built 2026-12-25; look not approved yet)
+### 2.8 The agents in the sidebar (built 2026-12-25; look approved 2026-12-26)
 - What you see: under the tabs, one row for each AI tool in a terminal tab, from every browser window. The first line is
   its task (the first line of your last longer prompt; its name before that), the second its state, how long, and its
   name (last, so a long name is what a narrow row cuts). With no agent the list takes no room. The rail shows the icons,
@@ -735,11 +735,13 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
 - Code: `agents.rs` (states and words, pure), `agents_glue.rs` (the list, the click), `card_queue.rs`, `AgentLine` in
   `ui/sidebar.slint`. Tests: `agents_test.rs` (room, click, pictures); e2e `agents-list`, `agents-hookless`,
   `agents-queue`, `agents-refused`, `agents-restart`, `agents-windows`, `agents-private`, `agents-full`.
-- Not built: a key to go to an agent (the rows are for the mouse and screen readers; which key is Max's choice), a
-  taskbar flash, and finding a `codex` or `agy` that was typed by hand (only agents that the bar or
+- Ctrl+Shift+A (Max's pick, 2026-12-26) goes to the agent that has needed you longest, as a click on its row does; again,
+  to the next one that needs you. With none waiting it goes to the one whose state changed last. With no agent a short
+  line says so. It works from a page and from the terminal. A key you gave to the terminal or the quick bar stays theirs.
+- Not built: a taskbar flash, and finding a `codex` or `agy` that was typed by hand (only agents that the bar or
   "New terminal tabs start with" started are known; a hand-typed `claude` is found by its helper session).
 
-### 2.9 What goes along: selected text, a picked element, saved prompts (built 2026-12-25; look not approved yet)
+### 2.9 What goes along: selected text, a picked element, saved prompts (built 2026-12-25; look approved 2026-12-26)
 - Selected text: when the bar opens, the text selected on the page shows on a chip over the pill. It goes with the
   message. The x on the chip, or Backspace in the empty field, takes it away. A selection that you removed or sent does
   not come back by itself; the same text does when you select it anew. A password field is never read. The chip begins

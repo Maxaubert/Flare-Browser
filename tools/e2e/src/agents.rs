@@ -244,6 +244,19 @@ pub fn list(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "agent-click", "term": a}))?;
     let s = run.wait_for("its row gone", WAIT, |s| agents(s).len() == 1)?;
     check(!row(&s, b).is_null(), "the other one stays", &s)?;
+    // The key goes to it: from the page with the panel closed, and again from the terminal, where it stays.
+    run.cmd(json!({"do": "term-hide"}))?;
+    run.wait_for("the panel closed again", WAIT, |s| {
+        s["term"]["open"] != true
+    })?;
+    for from in ["the page", "the terminal"] {
+        run.key("ctrl+shift+a")?;
+        run.wait_for(
+            &format!("the key goes to the agent from {from}"),
+            WAIT,
+            |s| s["term"]["open"] == true && marked(s, b),
+        )?;
+    }
     check_park(&s)?;
     run.quit()
 }

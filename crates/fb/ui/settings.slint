@@ -66,7 +66,7 @@ export global SettingsKeys {
     out property <string> ai-glow: "show when ai works in a page glow pointer labelled mark";
     out property <string> prompts: "saved prompts quick message bar slash name text snippets templates reuse ctrl+space";
     out property <string> term-start: "new terminal tabs start with shell codex antigravity agy custom command antigravity helper tool tabs already open";
-    out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt open a private window incognito ctrl+shift+n";
+    out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt open a private window incognito ctrl+shift+n go to the ai tool agent that needs you ctrl+shift+a";
     out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
     out property <string> clear-data: "clear browsing data delete history cookies cache cached files downloads list last hour day week all time private ctrl+shift+delete";
     out property <string> default-browser: "make set use as my the default main standard browser change choose windows web links http https open settings install";
@@ -1756,6 +1756,18 @@ export component SettingsPage inherits Rectangle {
                             line: "Also in a tab's right click menu.";
                             Text {
                                 text: "Ctrl+Shift+N";
+                                font-family: Theme.font-ui;
+                                font-size: 13px;
+                                color: Theme.text-soft;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Row {
+                            divider: true;
+                            title: "Go to the AI tool that needs you";
+                            line: "With none waiting, to the one last active.";
+                            Text {
+                                text: "Ctrl+Shift+A";
                                 font-family: Theme.font-ui;
                                 font-size: 13px;
                                 color: Theme.text-soft;

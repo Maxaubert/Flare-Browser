@@ -1,7 +1,7 @@
 # Rooms
 
 A room is a named set of tabs, for one project. A window shows one room at a time. A window with no rooms looks and works
-as it always did. The look is not approved by Max yet.
+as it always did. Max approved the look on 2026-12-26.
 
 ## What it does
 

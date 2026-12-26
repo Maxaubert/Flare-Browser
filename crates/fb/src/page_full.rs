@@ -153,7 +153,7 @@ impl Kind {
     fn of(s: Said) -> Self {
         match s {
             Said::Zoom(_) | Said::Bookmark(_) => Kind::Say,
-            Said::CannotFloat | Said::WindowLimit | Said::RoomsCame => Kind::Tell,
+            Said::CannotFloat | Said::NoAgent | Said::WindowLimit | Said::RoomsCame => Kind::Tell,
         }
     }
 
@@ -182,6 +182,7 @@ fn said(s: Said) -> String {
         Said::Bookmark(true) => "Bookmark added".into(),
         Said::Bookmark(false) => "Bookmark removed".into(),
         Said::CannotFloat => "No video here can float".into(),
+        Said::NoAgent => "No AI tool is running".into(),
         Said::WindowLimit => "No more windows can open".into(),
         Said::RoomsCame => "The closed window's rooms are here now".into(),
     }

@@ -903,6 +903,7 @@ impl Ctl {
         for act in acts {
             match act {
                 UiAct::NewPrivateWindow => self.open_private_window(),
+                UiAct::AgentJump => self.jump_to_agent(),
                 UiAct::FocusAddress => {
                     // A click made before (on the sidebar's New tab row) is not one on the page that follows.
                     self.page_pressed();
