@@ -92,6 +92,49 @@ pub fn start_prompt<S: AsRef<str>>(rows: &[S]) -> bool {
     })
 }
 
+/// What the screen's last rows say of a `/model` line typed before a text ([`after_model_line`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelLine {
+    /// Nothing yet: the line is still being taken, or the session answers in words the bar does not know.
+    Quiet,
+    /// Claude Code took it ("Set model to ...", "Kept model as ...").
+    Taken,
+    /// It asks "Switch model?" first (it does in a conversation that is cached for the model before), and an Enter says
+    /// Yes: a text pasted now is lost, and its Enter answers.
+    AsksYes,
+    /// The same question with another row marked (the person moved it): it is theirs to answer.
+    Asks,
+}
+
+/// What `rows` (the screen's last rows) say of the line `line` (`/model opus`). Words seen in Claude Code 2.1.358.
+pub fn after_model_line<S: AsRef<str>>(rows: &[S], line: &str) -> ModelLine {
+    let low: Vec<String> = rows.iter().map(|r| r.as_ref().to_lowercase()).collect();
+    let marked = |r: &String| r.trim_start().starts_with('\u{276f}');
+    if let Some(q) = low.iter().rposition(|r| r.trim() == "switch model?") {
+        // The question's own rows, and nothing under them: its marked answer is the last marked row there is.
+        if let Some(row) = low[q..].iter().rev().find(|r| marked(r)) {
+            if row.contains("1. yes, switch") {
+                return ModelLine::AsksYes;
+            }
+            if row.contains("2. no") {
+                return ModelLine::Asks;
+            }
+        }
+    }
+    let line = line.to_lowercase();
+    let typed = low.iter().rposition(|r| r.contains(&line));
+    let said = ["set model to", "kept model"];
+    match typed {
+        Some(i) if low[i..].iter().any(|r| said.iter().any(|w| r.contains(w))) => ModelLine::Taken,
+        _ => ModelLine::Quiet,
+    }
+}
+
+/// How long a text waits behind its `/model` line for a session that says nothing of it, and how long for one that
+/// asks "Switch model?".
+pub const LINE_QUIET: Duration = Duration::from_millis(2500);
+pub const LINE_ASKS: Duration = Duration::from_secs(10);
+
 /// What the rest of the window knows of the session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SessionFacts {
@@ -298,6 +341,48 @@ mod tests {
         ]));
         assert!(!start_prompt(&["args: -m gpt-6", "stand-in ready"]));
         assert!(!start_prompt::<&str>(&[]));
+    }
+
+    /// A text sent with another model in a running conversation was lost in this question (2026-12-26).
+    #[test]
+    fn the_switch_model_question_is_seen() {
+        let ask = [
+            "\u{276f} /model haiku",
+            "  Switch model?",
+            "  Your next response will be slower and use more tokens",
+            "  \u{276f} 1. Yes, switch to Haiku 5.5",
+            "    2. No, go back",
+            "  enter to confirm \u{b7} esc to cancel",
+        ];
+        assert_eq!(after_model_line(&ask, "/model haiku"), ModelLine::AsksYes);
+        let mut no = ask;
+        no[3] = "    1. Yes, switch to Haiku 5.5";
+        no[4] = "  \u{276f} 2. No, go back";
+        assert_eq!(after_model_line(&no, "/model haiku"), ModelLine::Asks);
+        let taken = [
+            "\u{276f} /model haiku",
+            "  \u{23bf}  Set model to Haiku 5.5 and saved as your default for new sessions",
+            "\u{276f}",
+        ];
+        assert_eq!(after_model_line(&taken, "/model haiku"), ModelLine::Taken);
+        // An answer to an older line is not this one's; a talk about the question is not the question.
+        let older = [
+            "\u{276f} /model opus",
+            "  Set model to Opus 5.6",
+            "\u{276f} /model haiku",
+        ];
+        assert_eq!(after_model_line(&older, "/model haiku"), ModelLine::Quiet);
+        let talk = [
+            "It asks",
+            "Switch model?",
+            "and you say 1. Yes, switch",
+            "\u{276f}",
+        ];
+        assert_eq!(after_model_line(&talk, "/model haiku"), ModelLine::Quiet);
+        assert_eq!(
+            after_model_line::<&str>(&[], "/model haiku"),
+            ModelLine::Quiet
+        );
     }
 
     #[test]

@@ -334,15 +334,18 @@ impl TermTab {
         self.touched = false;
     }
 
-    /// The agent with no hooks in this tab shows one of its start prompts on the screen's last rows.
-    fn agent_prompt(&self) -> bool {
+    /// The screen's last `n` rows.
+    pub fn last_rows(&self, n: usize) -> Vec<String> {
         let emu = self.emu();
         let rows = emu.rows();
-        let from = rows.saturating_sub(crate::quick_send::PROMPT_ROWS);
-        let lines: Vec<String> = (from..rows)
+        (rows.saturating_sub(n)..rows)
             .map(|r| emu.row_text(i32::try_from(r).unwrap_or(0)))
-            .collect();
-        crate::quick_send::start_prompt(&lines)
+            .collect()
+    }
+
+    /// The agent with no hooks in this tab shows one of its start prompts on the screen's last rows.
+    fn agent_prompt(&self) -> bool {
+        crate::quick_send::start_prompt(&self.last_rows(crate::quick_send::PROMPT_ROWS))
     }
 
     pub fn ended(&self) -> bool {

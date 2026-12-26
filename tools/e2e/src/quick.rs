@@ -2650,6 +2650,48 @@ fn queued_model(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     Ok(())
 }
 
+/// `quick-pick-asks` (2026-12-26): in a running conversation Claude Code asks "Switch model?" after `/model`, and a text
+/// pasted into the question is lost. The stand-in asks the same way and swallows all but an Enter: the bar says Yes, and
+/// the text comes whole after it.
+pub fn pick_asks(ctx: &Ctx) -> Result<(), String> {
+    const FIRST: &str = "fb-asks first";
+    const SECOND: &str = "fb-asks second";
+    let mut run = Run::start(ctx, &format!("{}/nav-1", ctx.base))?;
+    run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    let script = shots_dir(ctx, &run)?.join("fb-asks.js");
+    let source = format!(
+        "process.stdin.setRawMode(true); let n = 0, b = '', ask = false; const say = s => console.log(s); \
+globalThis.mcp = require('child_process').spawn('{}', ['--helper-mcp'], {{ stdio: ['pipe', 'ignore', 'ignore'] }}); \
+process.stdin.on('data', d => {{ d = d.toString(); \
+if (ask) {{ if (d === '\\r') {{ ask = false; process.stdout.write('\\x1b[2J\\x1b[H'); say('> /model opus'); say('  Set model to Opus'); }} return; }} \
+for (const c of d) {{ if (c !== '\\r') {{ b += c; continue; }} n++; \
+if (b.includes('/model')) {{ ask = true; say('Switch model?'); say('\\u276f 1. Yes, switch to Opus'); say('  2. No, go back'); }} \
+else say('got ' + n + ': ' + b.split('\\x1b').join('^[')); b = ''; }} }}); \
+process.stdout.write('\\x1b[?2004h'); setTimeout(() => say('stand-in ready'), 1000);\n",
+        exe_path(ctx)
+    );
+    std::fs::write(&script, source).map_err(|e| format!("{}: {e}", script.display()))?;
+    let command = format!("node '{}'", script.to_string_lossy().replace('\\', "/"));
+    run.cmd(json!({"do": "term-start", "command": command}))?;
+    open_bar(ctx, &mut run, "quick-asks-first")?;
+    run.cmd(json!({"do": "type-here", "text": FIRST}))?;
+    press(&mut run, "enter")?;
+    wait_got(&mut run, 1, FIRST)?;
+    open_bar(ctx, &mut run, "quick-asks-model")?;
+    choose(&mut run, "claude", "opus")?;
+    run.cmd(json!({"do": "type-here", "text": SECOND}))?;
+    press(&mut run, "enter")?;
+    let (s, _) = wait_got(&mut run, 3, SECOND)?;
+    check(
+        crate::term::has_row(&s, "Set model to Opus") && tab(&s)["model"] == "opus",
+        &format!("the question got its yes ({})", tab(&s)),
+        &s,
+    )?;
+    run.quit()
+}
+
 /// The terminal's tab in front.
 fn front(s: &Value) -> &Value {
     let i = s["term"]["panel"]["active"].as_u64().unwrap_or(0);

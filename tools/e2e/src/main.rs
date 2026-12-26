@@ -331,6 +331,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("agents-full", agents::full, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-pick", quick::pick, Needs::Nothing),
+    ("quick-pick-asks", quick::pick_asks, Needs::Nothing),
     (
         "quick-attach-selection",
         quick_attach::selection,

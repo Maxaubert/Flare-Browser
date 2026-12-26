@@ -25,6 +25,10 @@ use crate::{AppWindow, Ctl, with_win};
 const SENT_KEPT: usize = 8;
 /// How long after a line typed before a text (`/model opus`) the text goes: the session takes the line first.
 const PRELUDE_GAP: std::time::Duration = std::time::Duration::from_millis(700);
+/// How often the screen is looked at after that, while the session has not said that it took the line, and how many of
+/// its last rows.
+const LINE_LOOK: std::time::Duration = std::time::Duration::from_millis(200);
+const LINE_ROWS: usize = 24;
 /// How long after a send to an agent with no hooks its send dot fades (or the "replies are in the terminal" card
 /// comes): after the bar's motion out.
 const HOOKLESS_FADE: std::time::Duration = std::time::Duration::from_millis(1200);
@@ -718,6 +722,9 @@ pub struct QuickUi {
     after_prelude: Option<(u64, Msg)>,
     /// The Enter due ([`QuickUi::enter_for`]) is a line's: the text behind it goes [`PRELUDE_GAP`] after.
     enter_then_text: bool,
+    /// When the first look at the screen after that line was, and whether its "Switch model?" got its Yes.
+    line_since: Option<Instant>,
+    line_said_yes: bool,
     /// The lines typed before a text (e2e).
     preludes: Vec<String>,
     /// A restart that waits for its new agent.
@@ -745,6 +752,8 @@ impl QuickUi {
             stamps: crate::quick_stamps::Stamps::new("quick bar"),
             after_prelude: None,
             enter_then_text: false,
+            line_since: None,
+            line_said_yes: false,
             preludes: Vec::new(),
             restart: None,
         }
@@ -1606,6 +1615,8 @@ impl Ctl {
         });
         self.win.quick.enter_for = Some(id);
         self.win.quick.enter_then_text = true;
+        self.win.quick.line_since = None;
+        self.win.quick.line_said_yes = false;
         self.win.quick.enter_timer.start(
             slint::TimerMode::SingleShot,
             quick_send::ENTER_AFTER,
@@ -1642,14 +1653,55 @@ impl Ctl {
         }
     }
 
-    /// The text that waited for its line before it goes now.
+    /// The text that waited for its line before it goes now, or once the session took the line: in a conversation that
+    /// runs, Claude Code asks "Switch model?" first, and a text pasted into that question is lost. The person picked the
+    /// model in the list, so the question gets its Yes; one they moved to No is theirs, and the text is refused.
     fn quick_after_prelude(&mut self) {
+        use quick_send::ModelLine;
         if self.win.quick.enter_then_text {
             // Its line's Enter has not gone yet: it comes after that one.
             return;
         }
+        let waits = self.win.quick.after_prelude.as_ref().map(|(t, _)| *t);
+        let rows = waits.and_then(|id| {
+            let panel = self.win.term.panel.as_ref()?;
+            let tab = panel.tabs.iter().find(|t| t.id == id)?;
+            Some((id, tab.last_rows(LINE_ROWS)))
+        });
+        let mut asks = false;
+        if let Some((id, rows)) = rows {
+            let line = self.win.quick.preludes.last().cloned().unwrap_or_default();
+            let since = *self.win.quick.line_since.get_or_insert_with(Instant::now);
+            let seen = quick_send::after_model_line(&rows, &line);
+            asks = matches!(seen, ModelLine::AsksYes | ModelLine::Asks);
+            let most = match seen {
+                ModelLine::Taken => std::time::Duration::ZERO,
+                ModelLine::Quiet => quick_send::LINE_QUIET,
+                ModelLine::AsksYes | ModelLine::Asks => quick_send::LINE_ASKS,
+            };
+            if since.elapsed() < most {
+                if seen == ModelLine::AsksYes && !self.win.quick.line_said_yes {
+                    log::info!("the session asks before it switches the model: yes");
+                    self.win.quick.line_said_yes = true;
+                    self.quick_enter(id);
+                }
+                let win = self.win_id;
+                slint::Timer::single_shot(LINE_LOOK, move || {
+                    with_win(win, Ctl::quick_after_prelude)
+                });
+                return;
+            }
+        }
+        self.win.quick.line_since = None;
+        self.win.quick.line_said_yes = false;
         if let Some((tab, text)) = self.win.quick.after_prelude.take() {
-            if !self.quick_write(tab, &text) {
+            if asks {
+                let to = To {
+                    tab: Some(tab),
+                    reply: false,
+                };
+                self.quick_refuse(Refusal::Waiting, to, &text);
+            } else if !self.quick_write(tab, &text) {
                 let to = To {
                     tab: Some(tab),
                     reply: false,
