@@ -100,6 +100,14 @@ impl Shell {
         p.new_tab || at(&p.start_home) || self.start_page.url().is_some_and(|u| at(&u))
     }
 
+    /// The page of the tab `id` goes to its own link `url`, by itself: the engine knows which site sent the person there
+    /// (its cookies and its referrer), and the address changes once the new page is there, as for any link.
+    pub(super) fn page_follows(&mut self, id: &str, url: &str) {
+        self.own_seq += 1;
+        let script = format!("location.assign({})", serde_json::Value::from(url));
+        self.web.run_quiet_script(id, self.own_seq, &script);
+    }
+
     /// The title the row of the web tab `id` has.
     pub(super) fn web_title(&self, id: &str) -> String {
         self.pages.get(id).map_or(String::new(), tab_title)
