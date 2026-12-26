@@ -27,6 +27,7 @@ fn a_pages_popup_opens_as_a_tab_beside_it() {
         tab: "t1".into(),
         url: "http://127.0.0.1:1/popup".into(),
         behind: false,
+        link: false,
         ask: None,
     });
     assert_eq!(order(&s), ["t1", "t4", "t2", "t3"]);
@@ -55,6 +56,7 @@ fn ask_window(s: &mut Shell, tab: &str, url: &str, ask: u64) {
         tab: tab.into(),
         url: url.into(),
         behind: false,
+        link: false,
         ask: Some(ask),
     });
 }
@@ -230,6 +232,7 @@ fn link_behind(s: &mut Shell, tab: &str) {
         tab: tab.into(),
         url: "http://127.0.0.1:1/later".into(),
         behind: true,
+        link: false,
         ask: None,
     });
     assert!(acts.is_empty(), "{acts:?}");
@@ -514,6 +517,7 @@ fn link_to_file(s: &mut Shell, behind: bool) {
         tab: "t1".into(),
         url: FILE.into(),
         behind,
+        link: false,
         ask: None,
     });
     assert_eq!(order(s), ["t1", "t2"]);
@@ -624,6 +628,7 @@ fn a_file_opened_behind_keeps_the_order_of_the_links_around_it() {
         tab: "t1".into(),
         url: FILE.into(),
         behind: true,
+        link: false,
         ask: None,
     });
     drain(&mut s, &seen);

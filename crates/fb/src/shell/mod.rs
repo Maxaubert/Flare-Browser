@@ -291,6 +291,8 @@ pub struct PageState {
     pub start_done: Option<Instant>,
     /// It still is a new tab to the person: its row says so, whatever the page's own title (issue 129).
     pub new_tab: bool,
+    /// Where the tab was while it was a new tab: the site may have moved it on from the person's address (a sign-in).
+    pub start_home: String,
     /// The colour the site gave the tab's row, as the window last worked it out (saved in the tab's session entry).
     pub tint: Option<SavedTint>,
     /// Pop-ups the page opened as tabs.
@@ -1546,6 +1548,7 @@ impl Shell {
             start_load: false,
             start_done: None,
             new_tab: false,
+            start_home: String::new(),
             opened: 0,
             window: false,
             asked_url: String::new(),

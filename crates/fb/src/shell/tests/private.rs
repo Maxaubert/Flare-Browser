@@ -312,6 +312,7 @@ fn a_page_with_no_tab_opens_nothing_in_any_window() {
                     tab: popup.clone(),
                     url: SECRET.into(),
                     behind,
+                    link: false,
                     ask: Some(5),
                 });
                 assert!(acts.is_empty(), "{acts:?}");

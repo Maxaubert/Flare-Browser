@@ -130,6 +130,7 @@ fn links_and_new_windows_of_the_popup_stay_in_it() {
             tab: g.clone(),
             url: "http://four.example/".into(),
             behind: false,
+            link: false,
             ask: None,
         },
     ] {

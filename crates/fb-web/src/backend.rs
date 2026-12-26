@@ -360,6 +360,9 @@ pub enum WebEvent {
         tab: String,
         url: String,
         behind: bool,
+        /// A plain link or `window.open` with an address and no size, place or blank page to write into: it asks for a
+        /// tab, not for a window that works with the page.
+        link: bool,
         /// The engine's own request, waiting for [`WebBackend::answer_window`]: the new tab's view given to it keeps
         /// its link to the page (`window.opener`) and what a form sent. None: `url` is all there is.
         ask: Option<u64>,
@@ -1157,6 +1160,7 @@ mod tests {
             tab: "t1".into(),
             url: "https://private.example/?token=abc".into(),
             behind: false,
+            link: false,
             ask: None,
         };
         assert_eq!(format!("{n:?}"), "WebEvent::NewTab");

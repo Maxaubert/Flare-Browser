@@ -75,6 +75,7 @@ fn links_opened_behind_a_pane_go_after_the_group() {
             tab: "t3".into(),
             url: "http://127.0.0.1:1/later".into(),
             behind: true,
+            link: false,
             ask: None,
         });
         assert!(acts.is_empty());

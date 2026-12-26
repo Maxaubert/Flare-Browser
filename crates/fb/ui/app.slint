@@ -424,6 +424,8 @@ export component AppWindow inherits Window {
     in-out property <string> start-address;
     in property <string> start-error;
     callback start-mode-picked(int);
+    in property <bool> start-links: true;
+    callback start-links-toggled();
     in property <int> start-icon;
     in property <string> start-letter;
     callback start-icon-picked(int);
@@ -1601,6 +1603,8 @@ export component AppWindow inherits Window {
                             start-address <=> root.start-address;
                             start-error: root.start-error;
                             start-mode-picked(i) => { root.start-mode-picked(i); }
+                            start-links: root.start-links;
+                            start-links-toggled => { root.start-links-toggled(); }
                             start-icon: root.start-icon;
                             start-letter: root.start-letter;
                             start-icon-picked(i) => { root.start-icon-picked(i); }
