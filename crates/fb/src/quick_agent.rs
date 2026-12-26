@@ -835,6 +835,21 @@ mod tests {
         );
     }
 
+    /// What an older version saved (its Default row, its custom agent) gives Claude Sonnet, a row of the list.
+    #[test]
+    fn an_older_version_s_pick_opens_on_claude_sonnet() {
+        for old in [
+            json!({"agent": "claude", "model": "default"}),
+            json!({"agent": "claude"}),
+            json!({"agent": "custom", "model": "default", "custom": {"command": "aider"}}),
+        ] {
+            let first = first_pick(saved_pick(&old).as_ref(), &Agent::ALL, |_| claude_models());
+            assert_eq!(first, pick(Agent::Claude, "sonnet"), "{old}");
+            let rows = list_rows(&[Agent::Claude], |_| claude_models());
+            assert!(rows.iter().any(|r| r.is(&first)), "{old}");
+        }
+    }
+
     #[test]
     fn the_tools_and_their_words() {
         for a in Agent::ALL {

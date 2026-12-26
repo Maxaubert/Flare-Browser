@@ -518,7 +518,8 @@ impl Ctl {
         if p.model == DEFAULT || self.win.picker.saved.as_ref() == Some(&p) {
             return;
         }
-        self.win.picker.saved = Some(p.clone());
+        // Every window: the next bar opened in another one begins with it, and never saves an older one over it.
+        self.each_window(|c| c.win.picker.saved = Some(p.clone()));
         let file = self.win.picker.settings_file.clone();
         crate::settings_writer::later(
             "the quick message's pick",

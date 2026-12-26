@@ -623,8 +623,6 @@ fn restart_from_claude(ctx: &Ctx, run: &mut Run) -> Result<(u64, u64), String> {
 pub fn windows(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     open_tab(&mut run, ctx, "/page-b", "fb-e2e page b")?;
-    // Past the launch's background start (1.5 s): the first window makes no terminal of its own.
-    std::thread::sleep(Duration::from_secs(2));
     run.cmd(json!({"do": "drag-start", "index": 0}))?;
     run.cmd(json!({"do": "drag-to", "x": -200, "y": 200}))?;
     run.wait_for("the carry is outside", WAIT, |s| {
@@ -691,6 +689,28 @@ pub fn windows(ctx: &Ctx) -> Result<(), String> {
     check(is(&s, id, "Gone"), "it still says so", &s)?;
     run.cmd(json!({"do": "focus-window", "index": 1}))?;
     run.wait_for("its row gone once seen", WAIT, |s| agents(s).is_empty())?;
+    // A model picked in the first window is where the second one's bar begins.
+    run.cmd(json!({"do": "term-hide"}))?;
+    let s = open_bar(ctx, &mut run, "agents-windows-before")?;
+    check(
+        s["quick"]["picker"]["model"] == "sonnet",
+        &format!("Sonnet so far ({})", s["quick"]["picker"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    open_bar(ctx, &mut run, "agents-windows-pick")?;
+    crate::quick::choose(&mut run, "claude", "opus")?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.cmd(json!({"do": "focus-window", "index": 1}))?;
+    let s = open_bar(ctx, &mut run, "agents-windows-picked")?;
+    check(
+        s["quick"]["picker"]["model"] == "opus"
+            && s["quick"]["picker"]["saved"] == json!(["claude", "opus"]),
+        &format!("the first window's pick ({})", s["quick"]["picker"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
     // Its window closes: the row goes.
     run.cmd(json!({"do": "close-window"}))?;
     let s = run.wait_for("one window, no agents", BOOT, |s| {
