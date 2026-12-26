@@ -288,6 +288,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   under `--e2e` only on the hidden desktop (`Shell::set_float_real`). Never float one through `run.cdp` elsewhere.
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
+- A new view's first address waits for its empty first document (`FirstAddress` in `fb-web/src/host.rs`, PR 207): sent
+  sooner, the engine drops that page from Back. e2e `first-page-back`. A test script run with a user gesture hides the bug.
 - Tab sleeping (PR 10, spec 10.1): `fb-tabs/src/sleep.rs` is the policy (idle clocks, never-sleep guards), driven from
   `Shell::tick`. Level 1 = `WebBackend::suspend` (TrySuspend), level 2 = the view closed, the tab joins `asleep` (the
   restored tabs' wake path). Scroll is read by a shell script (ids from `OWN_SCRIPTS`, never in the e2e's answers) and put
