@@ -273,6 +273,7 @@ impl Ctl {
         w.set_max_w(window.0);
         w.set_max_h(window.1);
         w.set_tab(want.kind == Kind::Tab);
+        w.set_wide(want.kind == Kind::Site && app.get_site_menu_wide());
         let [
             pinned,
             sleep,

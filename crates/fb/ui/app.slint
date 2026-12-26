@@ -12,7 +12,7 @@ import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "li
 import { FindBar } from "find.slint";
 import { GlanceLayer } from "glance.slint";
 import { DownloadsPage, DownloadItem } from "downloads.slint";
-import { ShieldPage } from "shield.slint";
+import { ShieldPage, ClearData } from "shield.slint";
 import { ExtensionsPage, ExtRowItem } from "extensions.slint";
 import { SettingsPage, SettingsNav, SettingsSections, ToolbarItem } from "settings.slint";
 import { SetupPage } from "setup.slint";
@@ -50,6 +50,7 @@ export { QuickWindow, PickRow } from "quick.slint";
 export { Mood } from "faces.slint";
 export { Motion, Theme } from "theme.slint";
 export { SettingsFind, SettingsSections } from "settings.slint";
+export { ClearData }
 export { Appear, ThemeSwatch } from "appearance.slint";
 export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
@@ -355,7 +356,12 @@ export component AppWindow inherits Window {
     in property <[string]> site-menu-glyphs;
     in property <length> site-menu-x;
     in property <length> site-menu-y;
+    in property <bool> site-menu-wide;
     callback site-menu-picked(int);
+    callback site-card(length, length, length);
+    out property <length> lock-x: bar.lock-x;
+    out property <length> lock-w: bar.lock-w;
+    out property <length> shield-clear-top: shield.clear-top;
     callback site-menu-dismissed();
     out property <length> perm-x: bar.perm-x;
     out property <length> perm-w: bar.perm-w;
@@ -999,6 +1005,8 @@ export component AppWindow inherits Window {
     public function focus-downloads() { downloads.focus-list(); }
     // The shield page takes the keys (Escape closes it).
     public function focus-shield() { shield.focus-page(); }
+    // The shield page scrolled to "Clear browsing data".
+    public function shield-show-clear() { shield.show-clear(); }
     // The e2e: the shield page scrolled to its foot (the About block).
     public function shield-scroll-to-end() { shield.scroll-to-end(); }
     // The extensions page takes the keys (Escape closes it).
@@ -1593,6 +1601,7 @@ export component AppWindow inherits Window {
                 star-clicked => { root.star-clicked(); }
                 zoom: root.zoom;
                 zoom-reset => { root.zoom-reset(); }
+                site-clicked(x, y, h) => { root.site-card(x, y, h); }
                 perms: root.perm-icons;
                 perm-clicked(i, x, y, w, h) => { root.perm-icon(i, x, y, w, h); }
                 back => { root.back(); }

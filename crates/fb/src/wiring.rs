@@ -705,6 +705,18 @@ fn wire_shield(app: &AppWindow, win: WinId) {
             c.apply(acts);
         })
     });
+    app.global::<ClearData>().on_act(move |op, i| {
+        with_win(win, move |c| {
+            c.shell.clear_act(&op, row_index(i));
+            c.sync();
+        })
+    });
+    app.global::<ClearData>().on_open(move || {
+        with_win(win, |c| {
+            let acts = c.shell.open_clear();
+            c.apply(acts);
+        })
+    });
     app.on_shield_refresh(move || {
         with_win(win, |c| {
             c.shell.shield_refresh();
@@ -786,6 +798,14 @@ fn wire_settings(app: &AppWindow, win: WinId) {
             // Under the icon, its right end at the icon's (the menu is 208 px wide).
             c.win.site_menu_at = ((x + w - 208.0).max(4.0), y + h + 4.0);
             c.shell.open_site_menu(row_index(i));
+            c.sync();
+        });
+    });
+    app.on_site_card(move |x, y, h| {
+        with_win(win, move |c| {
+            c.hide_tip();
+            c.win.site_menu_at = (x, y + h + 4.0);
+            c.shell.open_site_card();
             c.sync();
         });
     });

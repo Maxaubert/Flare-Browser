@@ -1350,7 +1350,11 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     app.set_settings_look_more(true);
     save_png(&name("look-more"), &app);
     down(&app, "look-more-foot");
-    for (q, n) in [("mica", "find-material"), ("price", "find-price")] {
+    for (q, n) in [
+        ("mica", "find-material"),
+        ("price", "find-price"),
+        ("cookies", "find-clear"),
+    ] {
         let app = h3_settings_window(t, w, h, 1);
         app.set_newtab_web(true);
         app.set_settings_query(q.into());
@@ -1374,6 +1378,21 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
         "uBlock Origin authors".into(),
     ])));
     save_png(&name("s5-shield"), &app);
+    let clear = app.global::<crate::ClearData>();
+    clear.set_history(true);
+    clear.set_cache(true);
+    clear.set_can(true);
+    app.invoke_shield_show_clear();
+    save_png(&name("s5-clear"), &app);
+    clear.set_range(3);
+    clear.set_confirm(true);
+    clear.set_note("This cannot be undone.".into());
+    save_png(&name("s5-clear-ask"), &app);
+    assert!(
+        app.get_shield_clear_top() < 300.0,
+        "the key shows the group ({})",
+        app.get_shield_clear_top()
+    );
     app.set_settings_credits_open(true);
     save_png(&name("s5-shield-credits"), &app);
     // The credits' wrapped height is worked out from their length: seen on the narrowest page too.
@@ -1384,6 +1403,14 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     narrow.set_shield_notice(app.get_shield_notice());
     narrow.set_shield_credits(app.get_shield_credits());
     narrow.set_shield_lists(app.get_shield_lists());
+    let clear = narrow.global::<crate::ClearData>();
+    clear.set_history(true);
+    clear.set_can(true);
+    clear.set_confirm(true);
+    clear.set_note("This cannot be undone.".into());
+    narrow.invoke_shield_show_clear();
+    save_png(&name("s5-clear-narrow"), &narrow);
+    narrow.invoke_shield_scroll_to_end();
     narrow.set_settings_credits_open(true);
     save_png(&name("s5-shield-credits-narrow"), &narrow);
     let app = h3_settings_window(t, w, h, 0);
@@ -3155,6 +3182,22 @@ fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
     menu.set_glyphs(strings(&["open-tab", "unstar", "top", "folder"]));
     menu.window().set_size(slint::PhysicalSize::new(208, 120));
     assert!(save_win(&format!("h5-{tone}-menu-bookmark"), menu.window()) > 1000);
+    // The site card's question with a long name.
+    menu.set_wide(true);
+    menu.set_items(strings(&[
+        "Forget:",
+        "secure.login.accounts.",
+        "shop-of-one-company.example",
+        "Forget",
+        "Cancel",
+        "Data, history, zoom, permissions",
+    ]));
+    menu.set_glyphs(strings(&[
+        "head", "head", "head", "danger", "close", "note",
+    ]));
+    menu.window().set_size(slint::PhysicalSize::new(248, 176));
+    assert!(save_win(&format!("h5-{tone}-menu-site-long"), menu.window()) > 1000);
+    menu.set_wide(false);
     let dock = [
         "left",
         "right",

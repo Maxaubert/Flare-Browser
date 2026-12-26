@@ -161,11 +161,13 @@ impl Store {
             Write::ImportVisits(rows) => history::import_visits(&self.conn, rows),
             Write::DeleteUrl(url) => history::delete_url(&self.conn, url),
             Write::DeleteRange { from, to } => history::delete_range(&self.conn, *from, *to),
+            Write::DeleteSite(origins) => history::delete_site(&self.conn, origins),
             Write::ClearHistory => history::clear(&self.conn),
             Write::PutBookmark(b) => bookmarks::put(&self.conn, b),
             Write::RemoveBookmark(id) => bookmarks::remove(&self.conn, *id),
             Write::PutDownload(d) => downloads::put(&self.conn, d),
             Write::RemoveDownload(id) => downloads::remove(&self.conn, *id),
+            Write::ClearDownloads { from, to } => downloads::clear_range(&self.conn, *from, *to),
             Write::PutPermission(p) => permissions::put(&self.conn, p),
             Write::RemovePermission { origin, kind } => {
                 permissions::remove(&self.conn, origin, kind)

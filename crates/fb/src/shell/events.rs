@@ -199,6 +199,7 @@ impl Shell {
         }
         self.select(back);
         self.sync_link_glance();
+        changed |= self.site_tick(now);
         if let Some(at) = self.asked_at
             && now.saturating_duration_since(at) >= EXT_TIMEOUT
         {
@@ -235,7 +236,7 @@ impl Shell {
     }
 
     fn take_event(&mut self, e: WebEvent) -> Vec<UiAct> {
-        if self.spare_refuses(&e) {
+        if self.spare_refuses(&e) || self.clear_event(&e) {
             return Vec::new();
         }
         let of_glance = |s: &Shell, tab: &str| s.glance().is_some_and(|(g, _)| g == tab);
@@ -335,6 +336,10 @@ impl Shell {
             WebEvent::Cdp { id, result, .. } if (TONE_IDS..HELPER_IDS).contains(&id) => {
                 self.tone_done.push((id, result));
             }
+            WebEvent::Cdp { id, result, .. } if (SITE_IDS..TONE_IDS).contains(&id) => {
+                self.site_storage_came(id, result);
+            }
+            WebEvent::SiteCookies { id, result } => self.site_cookies_came(id, result),
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Cdp { id, result, .. } if id >= OWN_SCRIPTS => {
                 self.painted(id, result.is_ok());
@@ -638,6 +643,7 @@ impl Shell {
         {
             self.store_tabs.remove(&tab);
         }
+        let seen = self.on_screen(&tab);
         // A closed tab's last words are dropped.
         let Some(p) = self.pages.get_mut(&tab) else {
             return Vec::new();
@@ -651,6 +657,7 @@ impl Shell {
             p.doc_gen = self.doc_seq;
         }
         let p_untouched = p.untouched;
+        let clock = (self.clock)();
         match e {
             WebEvent::Ready { .. } => {
                 p.ready = true;
@@ -690,9 +697,13 @@ impl Shell {
                     p.title = "The Microsoft Edge WebView2 Runtime is not installed".to_string();
                 }
             }
-            WebEvent::Loading { nav, .. } => {
+            WebEvent::Loading { nav, url, .. } => {
                 p.loading = true;
                 p.nav = nav;
+                if let Some(q) = &mut p.quiet {
+                    q.began(nav, &url);
+                }
+                p.heading = url;
                 // A new page (or a redirect on the way to it): its own count starts. The count of the document
                 // in front is kept until the navigation commits, for a navigation that leaves it in place.
                 p.blocked_kept = Some(p.blocked_kept.unwrap_or(0).saturating_add(p.blocked));
@@ -718,7 +729,8 @@ impl Shell {
                 // 2026-12-06, 3). A step that only changes the `#fragment` is not (an anchor, a scroll-spy), and a
                 // tab's steps count at most once a second, the newest after (review of PR 19, 4): a page that moves
                 // its address as you pan or scroll must not flood the history.
-                if p.untouched {
+                let quiet = (p.quiet.as_ref()).is_some_and(|q| q.covers(&url, None, clock, seen));
+                if p.untouched || quiet {
                     p.visited.clone_from(&url);
                 } else if recordable(&url) && without_fragment(&p.visited) != without_fragment(&url)
                 {
@@ -773,6 +785,9 @@ impl Shell {
                     p.restore_blocked();
                     p.back_to_committed();
                 }
+                if let Some(q) = &mut p.quiet {
+                    q.ended(nav, clock);
+                }
                 if ok {
                     p.loaded += 1;
                     // A page that loaded well at a new address is a visit (not a reload, nor the first load
@@ -785,7 +800,9 @@ impl Shell {
                     // A `#fragment` step's `Loaded` is no new page (review of PR 19, 4).
                     // Nor is a new tab's own page a visit (it would fill the history and the top tiles).
                     // A link followed in it before that page's load ended is one (`new_tab` is gone by then).
-                    if p.untouched || (p.start_load && p.new_tab && p.loaded == 1) {
+                    let quiet =
+                        (p.quiet.as_ref()).is_some_and(|q| q.covers(&at, Some(nav), clock, seen));
+                    if quiet || p.untouched || (p.start_load && p.new_tab && p.loaded == 1) {
                         p.visited.clone_from(&at);
                     } else if recordable(&at)
                         && without_fragment(&p.visited) != without_fragment(&at)

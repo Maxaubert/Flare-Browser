@@ -331,6 +331,25 @@ pub(crate) fn delete_url(conn: &Connection, url: &str) -> rusqlite::Result<()> {
     })
 }
 
+/// Deletes the addresses at each of `origins` (`scheme://host[:port]`) and their visits. Compared as plain text up to
+/// the end of the origin, so `https://a.example.evil/` and another port stay (a `LIKE` would also read `_` and `%`).
+pub(crate) fn delete_site(conn: &Connection, origins: &[String]) -> rusqlite::Result<()> {
+    const OF_SITE: &str =
+        "(url = ?1 OR substr(url, 1, length(?1) + 1) IN (?1 || '/', ?1 || '?', ?1 || '#'))";
+    atomic(conn, |tx| {
+        for origin in origins.iter().filter(|o| !o.is_empty()) {
+            tx.execute(
+                &format!(
+                    "DELETE FROM visits WHERE url_id IN (SELECT id FROM urls WHERE {OF_SITE})"
+                ),
+                [origin],
+            )?;
+            tx.execute(&format!("DELETE FROM urls WHERE {OF_SITE}"), [origin])?;
+        }
+        Ok(())
+    })
+}
+
 /// Deletes the visits in `from..to`. Each address touched gets its count and last visit again from the visits
 /// left; one with none left goes.
 pub(crate) fn delete_range(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
@@ -527,6 +546,45 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM visits", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn delete_a_site_keeps_lookalikes_and_other_ports() {
+        let c = db();
+        let gone = [
+            "https://a.example",
+            "https://a.example/",
+            "https://a.example/x?y=1",
+            "https://a.example?q",
+            "https://a.example#f",
+            "http://a.example/",
+        ];
+        let kept = [
+            "https://a.example.evil/",
+            "https://a.example:8443/",
+            "https://b.a.example/",
+            "https://b.example/?u=https://a.example/",
+        ];
+        for u in gone.iter().chain(&kept) {
+            record_visit(&c, u, "t", 100).unwrap();
+        }
+        delete_site(&c, &["https://a.example".into(), "http://a.example".into()]).unwrap();
+        let mut left: Vec<String> = search(&c, "", 50)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.url)
+            .collect();
+        left.sort();
+        let mut want: Vec<String> = kept.iter().map(|s| s.to_string()).collect();
+        want.sort();
+        assert_eq!(left, want);
+        let visits: i64 = c
+            .query_row("SELECT COUNT(*) FROM visits", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(visits, 4);
+        // Nothing named: nothing goes.
+        delete_site(&c, &[String::new()]).unwrap();
+        assert_eq!(search(&c, "", 50).unwrap().len(), 4);
     }
 
     #[test]

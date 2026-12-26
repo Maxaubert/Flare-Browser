@@ -8,7 +8,25 @@ import { AboutSlint, Palette } from "std-widgets.slint";
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
+import { Segmented } from "controls.slint";
 import { TextButton, Switch, PageHead, Icon, Ink, PageColumn, Card, GroupTitle, MoreRow } from "page.slint";
+
+// "Clear browsing data" (`docs/site-card.md`).
+export global ClearData {
+    in property <int> range;
+    in property <bool> history;
+    in property <bool> cookies;
+    in property <bool> cache;
+    in property <bool> downloads;
+    // Something is picked and no clear runs.
+    in property <bool> can;
+    in property <bool> confirm;
+    in property <string> note;
+    // "range" and "pick" with a place, "ask", "yes" and "cancel".
+    callback act(string, int);
+    // The settings search's way here.
+    callback open();
+}
 
 // One row of a group: a title, a line under it, and what it controls at its end. The settings page (PR 24) has them
 // too.
@@ -104,11 +122,15 @@ export component ShieldPage inherits Rectangle {
     animate shown { duration: Motion.d(150ms); easing: cubic-bezier(0.16, 1, 0.3, 1); }
     property <int> shown-n: Math.round(root.shown);
 
-    // Escape closes the page.
+    // Escape closes the page; while "Clear browsing data" asks, only the question.
     keys := FocusScope {
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) {
-                root.close();
+                if (ClearData.confirm) {
+                    ClearData.act("cancel", 0);
+                } else {
+                    root.close();
+                }
                 return accept;
             }
             reject
@@ -127,6 +149,12 @@ export component ShieldPage inherits Rectangle {
     public function scroll-to-end() {
         list.content-y = min(0px, list.height - list.content-height);
     }
+
+    // Scrolls "Clear browsing data" to the top, as far as the page goes.
+    public function show-clear() {
+        list.content-y = max(min(0px, list.height - list.content-height), -clear-title.y);
+    }
+    out property <length> clear-top: clear-title.y + list.content-y;
 
     // The badge's version line is drawn in the palette's ink: dark ink on a light ground, light on a dark one.
     property <bool> dark-ground: Theme.ground-solid.to-hsv().value < 0.5;
@@ -173,6 +201,85 @@ export component ShieldPage inherits Rectangle {
                     line: "Except on sites you turn off.";
                     checked: root.all-on;
                     toggled => { root.all-toggled(); }
+                }
+            }
+            clear-title := GroupTitle { text: "Clear browsing data"; }
+            Card {
+                VerticalLayout {
+                    padding: 14px;
+                    Segmented {
+                        labels: body.width < 400px ? ["Hour", "Day", "Week", "All"] : ["Last hour", "Last day", "Last week", "All time"];
+                        chosen: ClearData.range;
+                        picked(i) => { ClearData.act("range", i); }
+                    }
+                }
+                SwitchRow {
+                    divider: true;
+                    title: "History";
+                    line: ClearData.range == 3 ? "Pages you visited, and the closed tabs list." : "Pages you visited.";
+                    checked: ClearData.history;
+                    toggled => { ClearData.act("pick", 0); }
+                }
+                SwitchRow {
+                    divider: true;
+                    title: "Cookies";
+                    line: "Signs you out of most sites. Other data that sites store stays: the lock in the address field clears it for one site.";
+                    checked: ClearData.cookies;
+                    toggled => { ClearData.act("pick", 1); }
+                }
+                SwitchRow {
+                    divider: true;
+                    title: "Cached files";
+                    line: "Pages load a bit slower the first time.";
+                    checked: ClearData.cache;
+                    toggled => { ClearData.act("pick", 2); }
+                }
+                SwitchRow {
+                    divider: true;
+                    title: "Downloads list";
+                    line: "The files stay.";
+                    checked: ClearData.downloads;
+                    toggled => { ClearData.act("pick", 3); }
+                }
+                Rectangle {
+                    Rectangle {
+                        x: 18px;
+                        y: 0px;
+                        width: parent.width - 18px;
+                        height: Px.hair();
+                        background: Ink.line;
+                    }
+                    HorizontalLayout {
+                        padding: 14px;
+                        padding-left: 18px;
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            min-height: 28px;
+                            text: ClearData.note;
+                            font-family: Theme.font-ui;
+                            font-size: 13px;
+                            color: ClearData.confirm ? Theme.text : Theme.text-soft;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        // Cancel takes the button's place, so a double click deletes nothing.
+                        if ClearData.confirm: TextButton {
+                            label: "Delete";
+                            danger: true;
+                            clicked => { ClearData.act("yes", 0); }
+                        }
+                        if ClearData.confirm: TextButton {
+                            label: "Cancel";
+                            kind: 2;
+                            clicked => { ClearData.act("cancel", 0); }
+                        }
+                        if !ClearData.confirm && ClearData.can: TextButton {
+                            label: "Clear...";
+                            danger: true;
+                            clicked => { ClearData.act("ask", 0); }
+                        }
+                    }
                 }
             }
             GroupTitle { text: "Filter lists"; }

@@ -105,6 +105,7 @@ mod popup;
 mod quick;
 mod records;
 mod shield;
+mod site;
 mod sleep;
 mod spare;
 mod split;
@@ -132,6 +133,8 @@ use popup::POPUP_GAP;
 use popup::{MIN_POPUP_ZOOM, POPUP_SETTLE, POPUP_SIZED_WAIT, POPUP_WAIT};
 pub use popup::{POPUP_H, POPUP_W, PopupFit, popup_place, popup_rect, waiting_box};
 pub use records::FindBar;
+pub use site::{ClearForm, ClearState, OWED_KEY, SITE_IDS};
+use site::{SitePanel, SiteStep};
 use sleep::ScrollRead;
 #[cfg(test)]
 use sleep::{SCROLL_READ, scroll_of};
@@ -200,6 +203,8 @@ pub enum UiAct {
     FocusDownloads,
     /// The shield page takes the keys (Escape closes it).
     FocusShield,
+    /// The shield page scrolls to "Clear browsing data".
+    ShowClear,
     /// The extensions page takes the keys (Escape closes it).
     FocusExtensions,
     /// The settings page takes the keys (Escape closes it; PR 24).
@@ -289,6 +294,10 @@ pub struct PageState {
     /// Changes when a navigation begins, a new document commits or the page's process ends (unique across the
     /// window): the browsing helper's refs and load waits are tied to it (review of PR 24, 1 and 2).
     pub doc_gen: u64,
+    /// Where the navigation that began last goes (`url` and `committed` change only once it commits).
+    pub heading: String,
+    /// The site was forgotten and its page loads again: what it does by itself is no visit.
+    pub quiet: Option<site::Quiet>,
 }
 
 impl PageState {
@@ -531,11 +540,13 @@ pub struct RowView {
 }
 
 /// What the window shows, read after each call.
-/// An address field icon's menu: its rows' words and marks (`head` and `note` rows are not picked).
+/// An address field icon's menu, or the site card: its rows' words and marks (`head` and `note` rows are not picked).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiteMenu {
     pub items: Vec<String>,
     pub glyphs: Vec<&'static str>,
+    /// The site card's width.
+    pub wide: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -574,6 +585,7 @@ pub struct ShellView {
     /// The permission icons in the address field, and the open icon's menu.
     pub site_perms: Vec<SiteItem>,
     pub site_menu: Option<SiteMenu>,
+    pub clear: ClearForm,
     /// The shield button and page.
     pub shield: ShieldView,
     /// The extensions page is open.
@@ -892,6 +904,19 @@ pub struct Shell {
     linked: BTreeSet<String>,
     /// The radius of the pages' corners (`set_page_corners`).
     page_corners: f64,
+    /// The site card's calls so far, the clears under way and the sites whose last one failed with no card to say so (`site.rs`).
+    site_seq: u64,
+    site_jobs: Vec<site::SiteJob>,
+    site_failed: BTreeSet<String>,
+    /// "Clear browsing data", and the engine's part under way.
+    clear: ClearForm,
+    clear_job: Option<site::ClearJob>,
+    /// The last clear ended while no settings tab was open.
+    clear_unseen: bool,
+    /// What the engine still has to clear, whether the first view is to do so, and whether the list is to be saved.
+    owed: Vec<site::Owed>,
+    owed_due: bool,
+    owed_changed: bool,
 }
 
 /// The pages' bridges together: the new tab page's and the Chrome Web Store's.
@@ -1011,6 +1036,15 @@ impl Shell {
             glance_lingering: BTreeMap::new(),
             linked: BTreeSet::new(),
             page_corners: 0.0,
+            site_seq: 0,
+            site_jobs: Vec::new(),
+            site_failed: BTreeSet::new(),
+            clear: ClearForm::default(),
+            clear_job: None,
+            clear_unseen: false,
+            owed: Vec::new(),
+            owed_due: false,
+            owed_changed: false,
             ntp_inbox: Vec::new(),
         }
     }
@@ -1419,6 +1453,8 @@ impl Shell {
             blocked: 0,
             blocked_kept: None,
             doc_gen: 0,
+            heading: String::new(),
+            quiet: None,
         };
         self.active()
             .and_then(|a| self.pages.get(a))
@@ -1595,6 +1631,7 @@ impl Shell {
             zoom: self.zoom_chip(),
             site_perms: self.site_permissions(),
             site_menu: self.site_menu(),
+            clear: self.clear.clone(),
             // The site the ad blocking is about: the tab in front, or the web tab used last under a page tab.
             shield: {
                 let site = self.site_page();

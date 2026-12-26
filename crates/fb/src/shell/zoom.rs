@@ -121,8 +121,12 @@ impl Shell {
     /// After a delete from the history: only the sites whose host is in `keep` keep their zoom, as with their icons. A
     /// page of another one that is open goes to the default.
     pub fn forget_zooms(&mut self, keep: &BTreeSet<String>) {
-        let stays = |s: &str| keep.contains(&crate::page_look::host_of(s));
-        if !self.zoom.borrow_mut().retain(stays) {
+        self.drop_zooms(|s| keep.contains(&crate::page_look::host_of(s)));
+    }
+
+    /// Only the sites that `stays` says yes to keep their zoom.
+    pub(super) fn drop_zooms(&mut self, stays: impl Fn(&str) -> bool) {
+        if !self.zoom.borrow_mut().retain(&stays) {
             return;
         }
         self.zoom_unsaved = true;

@@ -35,6 +35,15 @@ impl Shell {
     /// Shows or hides the view of the tab `id`, and keeps it in the log of what was shown.
     pub(super) fn set_shown(&mut self, id: &str, on: bool) {
         let on = self.newtab_gate(id, on);
+        let (now, was) = ((self.clock)(), self.on_screen(id));
+        if on != was
+            && let Some(p) = self.pages.get_mut(id)
+        {
+            if on && let Some(q) = &mut p.quiet {
+                q.seen(now);
+            }
+            p.quiet.take_if(|q| !on && q.over(now, true));
+        }
         if on {
             self.win.shown.insert(id.to_string());
             self.fit_zoom(id);

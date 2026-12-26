@@ -173,6 +173,18 @@ impl std::fmt::Debug for ImportCookie {
     }
 }
 
+/// What `WebBackend::clear_data` clears.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClearWhat {
+    /// The engine's own history (the app keeps its own in `browser.db`).
+    pub history: bool,
+    pub cookies: bool,
+    /// The files kept from pages.
+    pub cache: bool,
+    /// The engine's own list of downloads (the app keeps its own in `browser.db`). The files stay.
+    pub downloads: bool,
+}
+
 /// A move through the page's history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nav {
@@ -454,6 +466,17 @@ pub enum WebEvent {
         id: u64,
         result: Result<CookieImport, String>,
     },
+    /// The engine answered a `site_cookies` call `id`: how many cookies the hosts have (before the removal, when it was
+    /// one), or why they could not be read or removed.
+    SiteCookies {
+        id: u64,
+        result: Result<usize, String>,
+    },
+    /// The engine answered a `clear_data` call `id`.
+    DataCleared {
+        id: u64,
+        result: Result<(), String>,
+    },
     /// An event of a view that is not a tab's page (an overlay view): the event as a page would say it (its `tab`
     /// is the slot's owner), with the slot it came from. A page's events are never wrapped. See [`addressed`].
     View {
@@ -511,6 +534,8 @@ impl WebEvent {
             | WebEvent::DownloadProgress { .. }
             | WebEvent::Script { .. }
             | WebEvent::CookiesImported { .. }
+            | WebEvent::SiteCookies { .. }
+            | WebEvent::DataCleared { .. }
             | WebEvent::Extension { .. }
             | WebEvent::Extensions(_)
             | WebEvent::ExtensionChanged { .. } => None,
@@ -697,6 +722,8 @@ impl WebEvent {
             WebEvent::Extensions(_) => "Extensions",
             WebEvent::ExtensionChanged { .. } => "ExtensionChanged",
             WebEvent::CookiesImported { .. } => "CookiesImported",
+            WebEvent::SiteCookies { .. } => "SiteCookies",
+            WebEvent::DataCleared { .. } => "DataCleared",
             WebEvent::View { .. } => "View",
         }
     }
@@ -1003,6 +1030,14 @@ pub trait WebBackend {
     /// view); answered by `WebEvent::CookiesImported` with the same `id`. A session cookie stays a session cookie.
     /// The caller has dropped the expired ones. Before the first view is ready the answer is an error.
     fn import_cookies(&mut self, id: u64, cookies: Vec<ImportCookie>);
+    /// Counts the cookies that are sent to one of `hosts` ([`crate::site::cookie_reaches`]), whatever their path or
+    /// port, and with `remove` removes them; answered by `WebEvent::SiteCookies`. A cookie still there after the removal
+    /// is an error. Names and values are never read. Before the first view is ready the answer is an error.
+    fn site_cookies(&mut self, id: u64, hosts: &[String], remove: bool);
+    /// Clears the engine's own data of every site, through the live page view of `tab`: what was kept in `range` (from
+    /// and to, in seconds since 1970), or all of it. Answered by `WebEvent::DataCleared`; the view must stay until then.
+    /// Saved passwords, site storage and settings are never cleared.
+    fn clear_data(&mut self, tab: &str, id: u64, what: ClearWhat, range: Option<(f64, f64)>);
     /// The e2e only: the controller's own numbers.
     fn probe(&self, tab: &str) -> Option<ControllerProbe> {
         self.probe_view(&Slot::page(tab))
@@ -1102,6 +1137,14 @@ mod tests {
             percent: 125,
         };
         assert_eq!(format!("{z:?}"), "WebEvent::Zoom");
+        let c = WebEvent::SiteCookies {
+            id: 1,
+            result: Err("private words".into()),
+        };
+        assert_eq!(
+            (format!("{c:?}").as_str(), c.tab()),
+            ("WebEvent::SiteCookies", None)
+        );
         assert_eq!(z.tab(), Some("t1"));
     }
 

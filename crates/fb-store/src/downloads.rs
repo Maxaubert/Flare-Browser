@@ -61,6 +61,17 @@ pub(crate) fn remove(conn: &Connection, id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Removes the downloads started in `from..to` from the list, but for those under way (the files on disk stay). Done
+/// here and not row by row: the app's list holds the newest [`DOWNLOADS_MAX`] only.
+pub(crate) fn clear_range(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM downloads WHERE started >= ?1 AND started < ?2
+         AND state NOT IN ('running', 'paused')",
+        params![from, to],
+    )?;
+    Ok(())
+}
+
 /// The newest downloads first, at most `limit` (and never more than [`DOWNLOADS_MAX`]).
 pub(crate) fn load(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<DownloadRow>> {
     let limit = limit.min(DOWNLOADS_MAX);
@@ -93,6 +104,24 @@ mod tests {
         let mut c = Connection::open_in_memory().unwrap();
         migrate(&mut c).unwrap();
         c
+    }
+
+    #[test]
+    fn a_range_is_cleared_past_the_list_and_keeps_what_runs() {
+        let c = conn();
+        let done = |id, started| DownloadRow {
+            state: "done".into(),
+            ..row(id, started)
+        };
+        for i in 0..=(DOWNLOADS_MAX as i64) {
+            put(&c, &done(i, 1000 + i)).unwrap();
+        }
+        put(&c, &row(9000, 1500)).unwrap();
+        put(&c, &done(9001, 10)).unwrap();
+        put(&c, &done(9002, 9999)).unwrap();
+        clear_range(&c, 1000, 9999).unwrap();
+        let ids: Vec<i64> = load(&c, 600).unwrap().iter().map(|d| d.id).collect();
+        assert_eq!(ids, [9002, 9000, 9001]);
     }
 
     fn row(id: i64, started: i64) -> DownloadRow {

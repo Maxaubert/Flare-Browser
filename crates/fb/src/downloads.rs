@@ -291,6 +291,8 @@ pub struct Downloads {
     /// Rows whose file was not there when Open or Show in folder was pressed (this run only: a file put back
     /// shows again after a restart).
     gone: std::collections::HashSet<i64>,
+    /// A clear made before the store's list came: its rows are left out of it.
+    cleared: Option<(i64, i64)>,
 }
 
 /// What the list says of a finished download whose file is not there any more.
@@ -379,7 +381,8 @@ impl Downloads {
     pub fn on_loaded(&mut self, rows: Vec<DownloadRow>) {
         self.loaded = true;
         for r in rows {
-            if self.items.iter().any(|i| i.id == r.id) {
+            let cleared = (self.cleared).is_some_and(|(from, to)| (from..to).contains(&r.started));
+            if cleared || self.items.iter().any(|i| i.id == r.id) {
                 continue;
             }
             let mut item = Item::of_row(r);
@@ -548,6 +551,21 @@ impl Downloads {
             .push(StoreOp::Write(Write::RemoveDownload(item.id)));
         self.changed();
         true
+    }
+
+    /// Removes the downloads started in `from..to` that have ended from the list (the files stay).
+    pub fn clear_range(&mut self, from: i64, to: i64) {
+        self.items
+            .retain(|i| i.status.active() || !(from..to).contains(&i.started));
+        let left = &self.items;
+        self.gone.retain(|id| left.iter().any(|i| i.id == *id));
+        self.unseen_done &= !self.items.is_empty();
+        if !self.loaded {
+            self.cleared = Some((from, to));
+        }
+        self.ops
+            .push(StoreOp::Write(Write::ClearDownloads { from, to }));
+        self.changed();
     }
 
     /// The file to open for the row `id`: a finished download's, when its path is a whole one.

@@ -165,6 +165,10 @@ impl Shell {
         }
         if let Some(p) = self.pages.get_mut(id) {
             p.url = url.to_string();
+            // The person goes there: a visit, also at a site just forgotten.
+            if p.quiet.take().is_some() {
+                p.visited.clear();
+            }
         }
         // Its page stopped working: the old view takes no address, so it gets a new one there.
         if self.page_is_gone(id) {
@@ -411,6 +415,9 @@ impl Shell {
             Nav::Reload => self.reload(&id),
             _ => {
                 self.touch(&id);
+                if let Some(p) = self.pages.get_mut(&id) {
+                    p.quiet = None;
+                }
                 self.web.go(&id, nav);
             }
         }
@@ -485,7 +492,10 @@ impl Shell {
             InternalPage::History => self.lib.open_history(),
             InternalPage::Bookmarks => self.win.bookmarks_open = true,
             InternalPage::Downloads => self.downloads.set_open(true),
-            InternalPage::Shield => self.shield.set_open(true),
+            InternalPage::Shield => {
+                self.shield.set_open(true);
+                self.clear.confirm = false;
+            }
             InternalPage::Extensions => self.exts.set_open(true),
             InternalPage::Settings => self.win.settings_open = true,
             InternalPage::Setup => self.win.setup_open = true,
@@ -577,6 +587,9 @@ impl Shell {
         self.end_suggest();
         if AppPage::of(page) == AppPage::Settings {
             self.last_section = page;
+            if !self.settings_tab_open() {
+                self.reset_clear();
+            }
         }
         let before = self.active().map(str::to_string);
         let opened = self

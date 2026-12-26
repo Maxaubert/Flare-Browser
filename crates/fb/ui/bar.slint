@@ -336,6 +336,10 @@ export component WebBar inherits Rectangle {
     callback suggest-move(int);
     callback blurred();
     callback star-clicked();
+    // The lock at the field's start opens the site card: its left end, top and height in the window.
+    callback site-clicked(length, length, length);
+    out property <length> lock-x: lock.absolute-position.x;
+    out property <length> lock-w: lock.visible ? lock.width : 0px;
     // The site's permission icons, left of the star; a click on one (its place) with its box in the window.
     in property <[PermIcon]> perms;
     callback perm-clicked(int, length, length, length, length);
@@ -441,6 +445,27 @@ export component WebBar inherits Rectangle {
         border-width: input.has-focus ? Px.hair() : 0px;
         border-color: Theme.accent;
         clip: true;
+        lock := Rectangle {
+            property <bool> over: lock-ta.has-hover;
+            changed over => { root.tip(self.over ? "Site information" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+            x: Px.snap(4px);
+            y: (parent.height - self.height) / 2;
+            width: Px.snap(24px);
+            height: Px.snap(22px);
+            visible: root.security != 0;
+            border-radius: Theme.radius-button;
+            background: self.over ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: "Site information";
+            accessible-action-default => { self.open(); }
+            function open() { root.site-clicked(self.absolute-position.x, self.absolute-position.y, self.height); }
+            lock-ta := TouchArea {
+                clicked => { lock.open(); }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+                }
+            }
+        }
         // The page's security: a closed lock for https, an open one for http, nothing for a blank page.
         mark := Path {
             x: Px.snap(10px) - self.stroke-width / 2;
@@ -452,7 +477,7 @@ export component WebBar inherits Rectangle {
             viewbox-height: 24;
             commands: root.security == 1 ? Glyphs.badge-lock : Glyphs.lock-open;
             fill: transparent;
-            stroke: root.security == 1 ? Theme.dim : Theme.dim2;
+            stroke: lock.over ? Theme.text : root.security == 1 ? Theme.dim : Theme.dim2;
             stroke-width: 1.8 * 12px / 24;
             stroke-line-cap: round;
             stroke-line-join: round;

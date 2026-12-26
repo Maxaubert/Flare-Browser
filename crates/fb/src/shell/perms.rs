@@ -109,7 +109,7 @@ impl Shell {
                 .win
                 .site_menu
                 .as_ref()
-                .is_some_and(|(o, _)| Some(o) != origin.as_ref())
+                .is_some_and(|p| Some(&p.origin) != origin.as_ref())
         {
             self.close_site_menu();
         }
@@ -117,7 +117,7 @@ impl Shell {
 
     /// The origin of the page the person looks at (a link popup's, else the front tab's; None: not a web page): of the document that runs (its committed address), not
     /// of one still on its way, whose address the field already shows.
-    fn front_origin(&self) -> Option<String> {
+    pub(super) fn front_origin(&self) -> Option<String> {
         if self.internal_page().is_some() {
             return None;
         }
@@ -150,21 +150,24 @@ impl Shell {
         self.close_bookmark_menu();
         self.end_suggest();
         self.menu_opens();
-        self.win.site_menu = Some((origin, item.kind));
+        self.win.site_menu = Some(SitePanel::new(origin, SiteStep::Permission(item.kind)));
         self.follow_overlay(Instant::now());
     }
 
     /// The open icon menu's rows and their marks, while the page in front is still that site's.
     pub(super) fn site_menu(&self) -> Option<SiteMenu> {
-        let (origin, kind) = self.win.site_menu.as_ref()?;
-        if self.front_origin().as_ref() != Some(origin) {
+        let panel = self.win.site_menu.as_ref()?;
+        if self.front_origin().as_ref() != Some(&panel.origin) {
             return None;
         }
+        let SiteStep::Permission(kind) = panel.step else {
+            return Some(self.site_card_menu(panel));
+        };
         // Forgotten meanwhile: the menu has nothing to say.
         let item = self
             .site_permissions()
             .into_iter()
-            .find(|i| i.kind == *kind)?;
+            .find(|i| i.kind == kind)?;
         let mark = |on: bool| if on { "check" } else { "" };
         let note = if item.granted {
             "Block or Ask reloads page"
@@ -186,6 +189,7 @@ impl Shell {
                 mark(item.saved.is_none()),
                 "note",
             ],
+            wide: false,
         })
     }
 
@@ -196,8 +200,13 @@ impl Shell {
         }
     }
 
-    /// A row of the icon menu (1 Allow, 2 Block, 3 Ask next time). A tab that loses a grant is loaded again.
+    /// A row of the icon menu (1 Allow, 2 Block, 3 Ask next time), or of the site card. A tab that loses a grant is loaded
+    /// again.
     pub fn site_menu_pick(&mut self, row: usize) {
+        if (self.win.site_menu.as_ref()).is_some_and(|p| !matches!(p.step, SiteStep::Permission(_)))
+        {
+            return self.site_card_pick(row);
+        }
         let setting = match row {
             1 => Setting::Allow,
             2 => Setting::Block,
@@ -207,7 +216,12 @@ impl Shell {
         // Only for the site the menu was opened on and still names.
         let open = self.site_menu().and(self.win.site_menu.clone());
         self.close_site_menu();
-        let Some((origin, kind)) = open else {
+        let Some(SitePanel {
+            origin,
+            step: SiteStep::Permission(kind),
+            ..
+        }) = open
+        else {
             return;
         };
         for tab in self.perms.set(&origin, kind, setting) {

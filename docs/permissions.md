@@ -29,6 +29,7 @@ The chip above the sidebar foot ("Location allowed") is gone. The drawer's quest
   the site in every tab. Block and Ask next time load again each tab that held a grant (the only way to take a
   camera's stream or an engine grant back); Allow loads nothing, and the menu says to reload if the page does not
   ask again. Ask next time deletes the saved row.
+- The site card under the lock lists the same answers, and its Forget deletes them ([site-card.md](site-card.md)).
 - The chip's Stop is gone with it: Block in the menu does that job (and saves the block).
 
 ## Limits
