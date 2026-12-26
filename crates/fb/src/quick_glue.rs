@@ -1625,9 +1625,21 @@ impl Ctl {
         true
     }
 
-    /// The Enter after a paste is due: into its tab, and after a line's Enter the text behind it a moment later.
+    /// The Enter after a paste is due: into its tab, and after a line's Enter the text behind it a moment later. A
+    /// permission prompt or a question that opened since the paste would take it for its answer: it waits until the
+    /// person gave theirs.
     fn quick_enter_due(&mut self) {
         let win = self.win_id;
+        let to = self.win.quick.enter_for;
+        if to.is_some() && self.session_facts(to).waiting {
+            self.win
+                .quick
+                .enter_timer
+                .start(slint::TimerMode::SingleShot, LINE_LOOK, move || {
+                    with_win(win, Ctl::quick_enter_due)
+                });
+            return;
+        }
         if let Some(id) = self.win.quick.enter_for.take() {
             self.quick_enter(id);
             if std::mem::take(&mut self.win.quick.enter_then_text) {
@@ -1663,6 +1675,25 @@ impl Ctl {
             return;
         }
         let waits = self.win.quick.after_prelude.as_ref().map(|(t, _)| *t);
+        // The gate again at every look: a permission prompt may have opened while the text waited, and neither the Yes
+        // nor the text's Enter may answer it.
+        let (facts, session) = self.quick_facts_of(waits);
+        let gate = quick_send::decide(&facts, &session);
+        if waits.is_some()
+            && let Verdict::Refuse(why) = gate
+        {
+            self.win.quick.line_since = None;
+            self.win.quick.line_said_yes = false;
+            if let Some((tab, text)) = self.win.quick.after_prelude.take() {
+                let to = To {
+                    tab: Some(tab),
+                    reply: false,
+                };
+                self.quick_refuse(why, to, &text);
+            }
+            self.write_state();
+            return;
+        }
         let rows = waits.and_then(|id| {
             let panel = self.win.term.panel.as_ref()?;
             let tab = panel.tabs.iter().find(|t| t.id == id)?;

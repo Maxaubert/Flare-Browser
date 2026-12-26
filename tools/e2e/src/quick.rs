@@ -2656,6 +2656,7 @@ fn queued_model(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
 pub fn pick_asks(ctx: &Ctx) -> Result<(), String> {
     const FIRST: &str = "fb-asks first";
     const SECOND: &str = "fb-asks second";
+    const NEVER: &str = "fb-asks never";
     let mut run = Run::start(ctx, &format!("{}/nav-1", ctx.base))?;
     run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
         front_title(s, "fb-e2e nav 1")
@@ -2687,6 +2688,25 @@ process.stdout.write('\\x1b[?2004h'); setTimeout(() => say('stand-in ready'), 10
     check(
         crate::term::has_row(&s, "Set model to Opus") && tab(&s)["model"] == "opus",
         &format!("the question got its yes ({})", tab(&s)),
+        &s,
+    )?;
+    // A permission prompt opens while a text waits behind its line: no Yes and no text goes into it.
+    open_bar(ctx, &mut run, "quick-asks-waits")?;
+    choose(&mut run, "claude", "haiku")?;
+    run.cmd(json!({"do": "type-here", "text": NEVER}))?;
+    press(&mut run, "enter")?;
+    run.wait_for("the question again", WAIT, |s| {
+        !s["quick"]["after_prelude"].is_null()
+    })?;
+    helper(&mut run, "notice", json!({"kind": "permission_request"}))?;
+    let s = run.wait_for("the text refused", WAIT, |s| {
+        s["quick"]["after_prelude"].is_null()
+    })?;
+    std::thread::sleep(Duration::from_secs(1));
+    let last = fresh_state(&mut run)?;
+    check(
+        !sent(&last).iter().any(|t| t == NEVER) && got(&last, 5).is_none(),
+        "nothing went into the prompt",
         &s,
     )?;
     run.quit()
