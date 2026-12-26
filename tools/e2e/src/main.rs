@@ -34,6 +34,7 @@ mod pages;
 mod pages_nav;
 mod permission_icon;
 mod popup_size;
+mod popup_window;
 mod quick;
 mod quick_flicker;
 mod quick_keys;
@@ -281,6 +282,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::HiddenDesktop,
     ),
     ("tabs-popup", tabs::popup, Needs::Nothing),
+    ("popup-window", popup_window::run, Needs::Nothing),
     ("tabs-menu-live", tabs::menu_live, Needs::Nothing),
     ("tabs-icons-restart", tabs::icons_restart, Needs::Nothing),
     ("tabs-layout", tabs::layout, Needs::Nothing),

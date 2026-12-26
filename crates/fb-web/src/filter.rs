@@ -20,8 +20,8 @@ use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    CallDevToolsProtocolMethodCompletedHandler, DOMContentLoadedEventHandler,
-    WebResourceRequestedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, ContentLoadingEventHandler,
+    DOMContentLoadedEventHandler, WebResourceRequestedEventHandler,
 };
 use windows::core::{Interface, PCWSTR, PWSTR, w};
 
@@ -213,6 +213,8 @@ struct Current {
     id: Option<String>,
     /// Counts the swaps: an answer for an older one removes its script at once.
     seq: u64,
+    /// The view is a page's window and its first page has not come yet ([`DocScripts::hear_window`]).
+    window: bool,
 }
 
 /// One page's scripts from the app's [`PageScripts`].
@@ -239,6 +241,9 @@ impl DocScripts {
         let Ok(mut cur) = self.current.try_borrow_mut() else {
             return;
         };
+        if cur.window {
+            return;
+        }
         cur.seq += 1;
         if let Some(old) = cur.id.take() {
             let old = wide(&old);
@@ -311,6 +316,44 @@ pub fn names_of(json: &str) -> Option<(Vec<String>, Vec<String>)> {
 }
 
 impl DocScripts {
+    /// The view becomes a window another page opened. The engine runs no added script in the first page of such a
+    /// window while it has its opener (blank first or not, same site or not, redirected or not; seen 2026-12-24),
+    /// and does in one opened with `noopener`. So none is added for that page: its script, and `every` (the one each
+    /// document gets), run in it once as its document starts, a moment later than an added one would. The pages after
+    /// it are as any tab's.
+    pub(crate) fn hear_window(&self, webview: &ICoreWebView2, every: String) {
+        let Ok(mut cur) = self.current.try_borrow_mut() else {
+            return;
+        };
+        cur.window = true;
+        drop(cur);
+        let (source, current) = (Rc::clone(&self.source), Rc::clone(&self.current));
+        let h = ContentLoadingEventHandler::create(Box::new(move |w, _args| {
+            let Some(w) = w else { return Ok(()) };
+            // SAFETY: `w` is the live sender of this callback.
+            let url = get_string(|p| unsafe { w.Source(p) });
+            if url.is_empty() || url.eq_ignore_ascii_case("about:blank") {
+                return Ok(());
+            }
+            match current.try_borrow_mut() {
+                Ok(mut cur) if cur.window => cur.window = false,
+                _ => return Ok(()),
+            }
+            let js = (source.try_borrow().ok())
+                .and_then(|s| s.clone())
+                .and_then(|s| s.script(&url));
+            if let Some(js) = js {
+                evaluate(&w, &js, |_| {});
+            }
+            evaluate(&w, &every, |_| {});
+            crate::host::add_document_script(&w, &every, |_| {});
+            Ok(())
+        }));
+        let mut token = 0i64;
+        // SAFETY: `webview` and the handler are live COM objects; `token` is a valid out value.
+        let _ = unsafe { webview.add_ContentLoading(&h, &mut token) };
+    }
+
     /// Once the main frame's document is parsed: its class names and ids are read, and the scripter's hide rules
     /// for them are run in it.
     pub(crate) fn hear_dom_loaded(&self, webview: &ICoreWebView2) {

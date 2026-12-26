@@ -40,7 +40,7 @@ fn adblock(s: &Value) -> &Value {
 }
 
 /// The flags that point the app at the fixtures.
-fn fixture_flags(ctx: &Ctx) -> Vec<OsString> {
+pub(crate) fn fixture_flags(ctx: &Ctx) -> Vec<OsString> {
     vec![
         "--filter-list".into(),
         format!("{}/lists/fixture.txt", ctx.base).into(),
@@ -50,7 +50,7 @@ fn fixture_flags(ctx: &Ctx) -> Vec<OsString> {
 }
 
 /// The ad page's address on the page host, with the ad host in its query.
-fn ad_page(ctx: &Ctx) -> Result<String, String> {
+pub(crate) fn ad_page(ctx: &Ctx) -> Result<String, String> {
     if ctx.ad_base.is_empty() {
         return Err("no ad host: the second test server (127.0.0.2) did not start".into());
     }
@@ -62,7 +62,7 @@ fn ad_page(ctx: &Ctx) -> Result<String, String> {
 }
 
 /// Starts the app on the boot page with the fixture lists and waits for the engine.
-fn start_blocking(ctx: &Ctx) -> Result<Run, String> {
+pub(crate) fn start_blocking(ctx: &Ctx) -> Result<Run, String> {
     let mut run = Run::start_with(
         ctx,
         &format!("{}/boot", ctx.base),
@@ -93,7 +93,7 @@ fn load_ad_page(run: &mut Run, url: &str) -> Result<String, String> {
 }
 
 /// What the ad page's script said: `loaded` or `blocked`.
-fn ad_answer(run: &mut Run) -> Result<String, String> {
+pub(crate) fn ad_answer(run: &mut Run) -> Result<String, String> {
     let v = run.script_until(
         false,
         "the ad script's answer",

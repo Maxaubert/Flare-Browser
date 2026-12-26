@@ -326,6 +326,13 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   (with Shift too: in front), as in Chrome. A tab opened so whose link turns out to be a file closes by itself, with no
   entry among the closed tabs; its view waits hidden until the download ends. Any other tab whose first page is a file
   becomes a blank one, so a restart does not download it again.
+- A window a page opens in front (`window.open`, `target=_blank`, 2026-12-24) is that page's own window in a tab: the
+  engine makes it (`NewWindowRequested` with the new tab's view), so it keeps `window.opener` and a form's POST, and its
+  `window.close()` closes the tab. "Sign in with" popups need all three. The page that asked stands still until the view
+  exists, so each request is answered at once (`WebBackend::answer_window`). The ad blocker's handlers are on the view
+  before it becomes the window, and its page script
+  runs as the first page starts (the engine runs no added script there). A blank one opens too (the page writes into it or sends it on). In the link popup a new
+  window still opens in place, without its opener, and a blank one not at all. e2e `popup-window`.
 - Permissions follow `walls.rs`: deny by default. Camera, microphone, location and clipboard read are asked in the UI (the drawer, [permissions.md](permissions.md)), for the page's own http(s) origin only; notifications and everything else stay denied.
 
 Windows (tab drag step 4):

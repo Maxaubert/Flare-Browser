@@ -223,6 +223,18 @@ impl Shell {
 
     /// Takes in one event of the engine. A key the page handed over may ask the window for something.
     pub fn on_event(&mut self, e: WebEvent) -> Vec<UiAct> {
+        if let WebEvent::NewTab { ask, .. } = &e {
+            self.window_ask = *ask;
+        }
+        let acts = self.take_event(e);
+        // Nobody's view became the window the page asked for: the page is told so, or it waits for ever.
+        if let Some(ask) = self.window_ask.take() {
+            self.web.answer_window(ask, None);
+        }
+        acts
+    }
+
+    fn take_event(&mut self, e: WebEvent) -> Vec<UiAct> {
         if self.spare_refuses(&e) {
             return Vec::new();
         }
@@ -231,7 +243,10 @@ impl Shell {
             // A new window the popup's page asks for stays in the popup.
             WebEvent::NewTab { tab, url, .. } if of_glance(self, tab) => {
                 let (tab, url) = (tab.clone(), url.clone());
-                self.go_to(&tab, &url);
+                // A blank window to write into has no place in the popup: its page stays.
+                if !url.eq_ignore_ascii_case(START_PAGE) {
+                    self.go_to(&tab, &url);
+                }
                 return Vec::new();
             }
             WebEvent::FullScreen { tab, on } if of_glance(self, tab) => {
@@ -382,7 +397,9 @@ impl Shell {
                     key.repeat,
                 );
             }
-            WebEvent::NewTab { tab, url, behind } => {
+            WebEvent::NewTab {
+                tab, url, behind, ..
+            } => {
                 if let Some(p) = self.pages.get_mut(&tab) {
                     p.opened += 1;
                 }
@@ -475,6 +492,14 @@ impl Shell {
             }
             WebEvent::AppLink { scheme, .. } => {
                 log::info!("an app link ({scheme}) was not opened");
+            }
+            // A window a page opened ends itself (a sign-in's last step): its tab goes, and the page behind it is
+            // in front again.
+            WebEvent::Note { tab, note }
+                if note.kind() == fb_web::NoteKind::CloseIgnored
+                    && self.pages.get(&tab).is_some_and(|p| p.window) =>
+            {
+                return self.close_tab(&tab);
             }
             WebEvent::Note { note, .. } => {
                 // A refused certificate marks its site: the person may go on past the engine's warning, and
