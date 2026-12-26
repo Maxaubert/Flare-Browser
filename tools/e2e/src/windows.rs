@@ -186,7 +186,7 @@ pub fn between_windows_split(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// `standby-wait`: the copy that waits after closing (docs/spec.md, Start and close) has no window, opens no page and
+/// `standby-wait`: the copy that waits after closing (docs/spec.md, section 7) has no window, opens no page and
 /// saves nothing; a start hands over to it and both windows are back with the link; `--end-standby` ends it.
 pub fn standby(ctx: &Ctx) -> Result<(), String> {
     let flag = [std::ffi::OsString::from("--standby")];

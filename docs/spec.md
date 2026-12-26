@@ -403,7 +403,9 @@ the program ends. Then a copy starts with `--standby` (`crates/fb/src/standby.rs
 empty page. It opens no page and no terminal, and saves nothing. The next start hands over to it, and its window shows. "Quit"
 beside the switch closes everything for good. It ends when its engine does, or when the setup program asks
 (`--end-standby`). A killed one leaves no crash card. After a new build is copied by hand, end the waiting copy first: it holds
-the exe, and the next start would show the old version.
+the exe, and the next start would show the old version. Measured 2026-12-26 (release build, one small local page, median of 5):
+the page is loaded 99 ms after the start with a waiting copy, 413 ms without. The copy uses about 85 MiB (an empty browser 92)
+and next to no processor time.
 
 Rooms (2026-12-25, [rooms.md](rooms.md)): a window's tabs can be in named sets, one shown at a time. With no rooms nothing
 changes. `session.json` is version 3 only while a window has rooms, and an older version still opens the room in front.

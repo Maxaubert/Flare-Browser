@@ -205,6 +205,21 @@ The full run after it, 2026-12-22 (`--runs 3`, commit aea89c7, release build, We
 
 One window has the view, however many are open. `fb-ram` sets no own address, so its rows do not have it.
 
+## 2026-12-26, the ten new features (PRs 188 to 197 and 201)
+
+`fb-ram`, release builds, against `main` before them. Median of 3 runs, "20 restored" of 2 (the run was ended in its third
+round). MiB:
+
+| State | Whole tree, before | after | App alone, before | after |
+|---|---|---|---|---|
+| Empty | 90.7 | 91.1 | 31.2 | 31.7 |
+| 1 tab | 131.3 | 131.8 | 36.7 | 37.0 |
+| 10 tabs | 255.1 | 256.4 | 46.4 | 47.9 |
+| 10 tabs, level 2 | 154.9 | 156.9 | 45.9 | 46.8 |
+| 20 restored | 131.9 | 133.1 | 37.1 | 37.5 |
+
+About 1 MiB more, most of it in the app.
+
 ## Open
 
 - Real Edge with the same pages is not measured: the tool would have to start `msedge.exe`, which shows a window
