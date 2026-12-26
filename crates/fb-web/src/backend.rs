@@ -361,7 +361,7 @@ pub enum WebEvent {
         url: String,
         behind: bool,
         /// A plain link or `window.open` with an address and no size, place or blank page to write into: it asks for a
-        /// tab, not for a window that works with the page.
+        /// tab, not for a window that works with the page. Never for a frame in the page.
         link: bool,
         /// The engine's own request, waiting for [`WebBackend::answer_window`]: the new tab's view given to it keeps
         /// its link to the page (`window.opener`) and what a form sent. None: `url` is all there is.

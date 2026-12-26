@@ -429,11 +429,7 @@ impl Shell {
                     return Vec::new();
                 }
                 if link && !behind && self.start_keeps_links(&tab) {
-                    self.go_to(&tab, &url);
-                    // The page chose it.
-                    if let Some(p) = self.pages.get_mut(&tab) {
-                        p.own = Default::default();
-                    }
+                    self.page_follows(&tab, &url);
                     return Vec::new();
                 }
                 if let Some(p) = self.pages.get_mut(&tab) {
