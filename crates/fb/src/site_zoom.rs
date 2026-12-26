@@ -168,6 +168,15 @@ impl SiteZoom {
 mod tests {
     use super::*;
 
+    /// The backups' copies of the settings lose a site's zoom by this name.
+    #[test]
+    fn the_backups_know_the_zooms_by_their_key() {
+        assert_eq!(fb_store::forget::ZOOM_KEY, SETTINGS_KEY);
+        let mut z = SiteZoom::default();
+        z.set("https://a.example", 125);
+        assert_eq!(z.to_value()["sites"]["https://a.example"], 125);
+    }
+
     #[test]
     fn a_site_keeps_its_zoom_and_the_others_have_the_default() {
         let mut z = SiteZoom::default();

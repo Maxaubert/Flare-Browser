@@ -5,11 +5,13 @@
 //!
 //! A suggestion question that a newer one has already followed in the queue is skipped (its reply is never
 //! called): each keystroke asks one, and only the newest answer is shown.
+//!
+//! What a delete leaves to do in the backups waits until no job does, one backup at a time.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -22,6 +24,11 @@ pub type Reply = Box<dyn FnOnce(Answer) + Send>;
 enum Job {
     Write(Write),
     Read(Read, Reply),
+    /// The day's backup, with these files beside the database.
+    Backup {
+        day: String,
+        files: Vec<PathBuf>,
+    },
     /// Answers once every job sent before it is done.
     Flush(Sender<()>),
     /// Keeps the thread busy for a while (tests: a page load must not wait on a busy store).
@@ -104,6 +111,12 @@ impl Db {
         if !self.send(Job::Read(r, reply)) {
             log::debug!("the store is closed: a read was dropped");
         }
+    }
+
+    /// Queues the backup of `day` ([`crate::backup::day_name`]): nothing is done when the day has one, or when the store
+    /// is not open.
+    pub fn backup(&self, day: String, files: Vec<PathBuf>) {
+        self.send(Job::Backup { day, files });
     }
 
     /// Waits until every job sent before is done, for up to `within`. False when it was not.
@@ -191,7 +204,16 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
     let mut queue: VecDeque<Job> = VecDeque::new();
     loop {
         if queue.is_empty() {
-            match rx.recv() {
+            let next = match rx.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    if store.as_ref().is_some_and(Store::forget_step) {
+                        continue;
+                    }
+                    rx.recv().map_err(|_| TryRecvError::Disconnected)
+                }
+                next => next,
+            };
+            match next {
                 Ok(job) => queue.push_back(job),
                 Err(_) => break,
             }
@@ -202,7 +224,7 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
             continue;
         };
         match job {
-            Job::Write(w) => match store.as_ref().map(|s| s.apply(&w)) {
+            Job::Write(w) => match store.as_ref().map(|s| s.apply_first(&w)) {
                 Some(Ok(())) => {}
                 Some(Err(e)) => {
                     failed.fetch_add(1, Ordering::Relaxed);
@@ -223,6 +245,15 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
                     None => Answer::Failed(why.clone()),
                 });
             }
+            Job::Backup { day, files } => {
+                let t0 = Instant::now();
+                match store.as_ref().map(|s| s.backup(&day, &files)) {
+                    Some(Ok(true)) => log::info!("the backup of {day}: {:?}", t0.elapsed()),
+                    // The next look tries again.
+                    Some(Err(e)) => log::warn!("no backup: {e}"),
+                    Some(Ok(false)) | None => {}
+                }
+            }
             Job::Flush(done) => {
                 let _ = done.send(());
             }
@@ -231,7 +262,9 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
         }
     }
     let t0 = Instant::now();
-    drop(store);
+    if let Some(s) = store {
+        s.close();
+    }
     log::debug!("the store closed in {:?}", t0.elapsed());
 }
 

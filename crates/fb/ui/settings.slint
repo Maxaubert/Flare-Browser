@@ -22,6 +22,17 @@ export global SettingsFind {
     pure callback hit(string, string) -> bool;
 }
 
+// Settings > Advanced > Default browser (`default_glue.rs`).
+export global DefaultBrowser {
+    in property <string> line;
+    in property <bool> can-open;
+    // Windows' settings did not open.
+    in property <bool> failed;
+    callback open();
+    // Profile files > Open folder.
+    callback open-profile();
+}
+
 // What each searchable row answers to, besides its title: the words a person may type.
 export global SettingsKeys {
     out property <string> theme: "theme appearance light dark oled black cream noctua look mode colours";
@@ -58,7 +69,8 @@ export global SettingsKeys {
     out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt open a private window incognito ctrl+shift+n";
     out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
     out property <string> clear-data: "clear browsing data delete history cookies cache cached files downloads list last hour day week all time private ctrl+shift+delete";
-    out property <string> files: "profile files settings.json session.json browser.db saved profile folder window size place history bookmarks downloads sleep window.json saved in the profile folder";
+    out property <string> default-browser: "make set use as my the default main standard browser change choose windows web links http https open settings install";
+    out property <string> files: "profile files backup backups copy copies restore every day settings.json session.json browser.db saved profile open folder put back window size place history bookmarks downloads sleep window.json saved in the profile folder";
 }
 
 // The sections of the settings page, in the list's order.
@@ -887,6 +899,11 @@ export component SettingsPage inherits Rectangle {
     out property <length> start-mode-y: start-mode.absolute-position.y;
     out property <length> start-mode-w: start-shows ? start-mode.width : 0px;
     out property <length> start-mode-h: start-mode.height;
+    // The Default browser row's button.
+    out property <length> default-open-x: default-button.absolute-position.x;
+    out property <length> default-open-y: default-button.absolute-position.y;
+    out property <length> default-open-w: root.default-shown ? default-button.width : 0px;
+    out property <length> default-open-h: default-button.height;
     out property <length> start-field-x: start-field.absolute-position.x;
     out property <length> start-field-y: start-field.absolute-position.y;
     out property <length> start-field-w: start-shows && start-custom ? start-field.width : 0px;
@@ -950,7 +967,8 @@ export component SettingsPage inherits Rectangle {
     // The keys show in their own section, and in a search from any section when the query matches them (look K4);
     // the wait for a new key ends when they go.
     property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
-    property <bool> g-advanced: root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
+    property <bool> default-shown: root.shows(9, SettingsKeys.default-browser);
+    property <bool> g-advanced: root.default-shown || root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
     property <bool> any-match: root.start-shows || root.g-theme || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
         || root.g-prompts || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.clear-shown || root.shows(4, SettingsKeys.downloads);
     // The heading of a group: with a search on, it names its section too.
@@ -1678,6 +1696,32 @@ export component SettingsPage inherits Rectangle {
 
             // ---- Advanced: rarely used, folded until opened (a search opens what it finds).
             Rectangle { height: root.g-advanced ? 22px : 0px; }
+            // Made always (the e2e reads its button's box), at no height while it does not show.
+            Rectangle {
+                visible: root.default-shown;
+                height: root.default-shown ? default-body.preferred-height : 0px;
+                default-body := VerticalLayout {
+                    alignment: start;
+                    padding-bottom: 10px;
+                    Card {
+                        tinted: root.query != "";
+                        Row {
+                            title: "Default browser";
+                            line: DefaultBrowser.line;
+                            line-error: DefaultBrowser.failed;
+                            default-button := Rectangle {
+                                width: DefaultBrowser.can-open ? open-default.width : 0px;
+                                height: 28px;
+                                open-default := TextButton {
+                                    visible: DefaultBrowser.can-open;
+                                    label: "Open Windows settings";
+                                    clicked => { DefaultBrowser.open(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if root.shows(9, SettingsKeys.custom-agent): Accordion {
                 title: "Quick message agent";
                 open <=> root.agent-open;
@@ -1796,7 +1840,14 @@ export component SettingsPage inherits Rectangle {
                 Card {
                     StackRow {
                         title: "Saved in the profile folder";
-                        line: "settings.json (settings), session.json (tabs), window.json (window), browser.db (history, bookmarks, downloads).";
+                        line: "settings.json (settings), session.json (tabs), window.json (window), browser.db (history, bookmarks, downloads). Every day the browser copies all but window.json to the backups folder, and keeps the copies of seven days. To put one back: close the browser, delete browser.db-wal and browser.db-shm if they are there, and copy the day's files over these. Bookmarks you remove stay in the copies until those go.";
+                        HorizontalLayout {
+                            alignment: start;
+                            TextButton {
+                                label: "Open folder";
+                                clicked => { DefaultBrowser.open-profile(); }
+                            }
+                        }
                     }
                 }
             }

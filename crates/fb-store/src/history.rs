@@ -388,13 +388,18 @@ pub(crate) fn delete_range(conn: &Connection, from: i64, to: i64) -> rusqlite::R
     })
 }
 
-/// Deletes all history, then shrinks the file: a vacuum, then the write-ahead log is folded in and cut.
+/// Deletes all history. The file keeps its size until [`shrink`].
 pub(crate) fn clear(conn: &Connection) -> rusqlite::Result<()> {
     atomic(conn, |tx| {
         tx.execute("DELETE FROM visits", [])?;
         tx.execute("DELETE FROM urls", [])?;
         Ok(())
-    })?;
+    })
+}
+
+/// Shrinks the file to what it holds: a vacuum (it needs room on the disk for what is left), then the write-ahead log
+/// is folded in and cut.
+pub(crate) fn shrink(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch("VACUUM")?;
     // A checkpoint answers with a row (busy, log pages, pages moved); only that it ran matters.
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;

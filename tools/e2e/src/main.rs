@@ -23,6 +23,7 @@ mod ext_install;
 mod frames;
 mod glance;
 mod import;
+mod installer;
 mod layout;
 mod links;
 mod local;
@@ -397,6 +398,9 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("session-cookie", session::cookie, Needs::Nothing),
     ("session-kill", session::kill, Needs::Nothing),
     ("session-handoff", session::handoff, Needs::Nothing),
+    ("open-url-handoff", installer::open_url, Needs::Nothing),
+    ("backup-daily", installer::daily, Needs::Nothing),
+    ("backup-forget", installer::forget, Needs::Nothing),
     ("session-lazy-20", session::lazy_twenty, Needs::Nothing),
     ("import-file", import::file, Needs::Nothing),
     ("store-history", store::history, Needs::Nothing),
@@ -436,6 +440,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-glow", term::glow_turn, Needs::Nothing),
     ("term-caret", term::caret_follow, Needs::Nothing),
     ("settings-cog", settings_cog::cog_page, Needs::Nothing),
+    (
+        "default-browser-row",
+        installer::default_row,
+        Needs::Nothing,
+    ),
     ("settings-term-key", settings_cog::term_key, Needs::Nothing),
     (
         "settings-quick-key",
@@ -726,6 +735,11 @@ impl Run {
     /// A second launch of the app on this run's profile with `url`, in the runner's job too. Waits up to 30 s
     /// for it to end and gives its exit code; one that does not end is killed by its own handle.
     fn second_launch(&self, ctx: &Ctx, url: &str) -> Result<Option<i32>, String> {
+        self.second_launch_with(ctx, &[url])
+    }
+
+    /// As `second_launch`, with `args` as given.
+    fn second_launch_with(&self, ctx: &Ctx, args: &[&str]) -> Result<Option<i32>, String> {
         // Never without this run's own profile: an empty one would be the real default profile.
         let profile = self
             .profile
@@ -736,7 +750,7 @@ impl Run {
             .arg("--e2e")
             .arg("--user-data-dir")
             .arg(profile.path())
-            .arg(url);
+            .args(args);
         let mut child = spawn_suspended(&mut command)
             .map_err(|e| format!("the second launch did not start: {e}"))?;
         let joined = match &self.job {

@@ -21,7 +21,7 @@ v1 has:
 - A pop-up terminal panel, like browser devtools. It docks right, bottom or left, or it detaches.
 - Low RAM use, with a measured target.
 
-Out of scope for v1: macOS, sync, profiles UI, an installer and auto-update, a settings page beyond a few toggles (PR 24 made the page, Ctrl+,, with one switch; PR 25 added a second; PR 28 gave it a cog (at the sidebar's foot since 2026-12-13) and its sections: General, Terminal, Extensions and Ad blocking), a store page for extensions.
+Out of scope for v1: macOS, sync, profiles UI, auto-update, a settings page beyond a few toggles (PR 24 made the page, Ctrl+,, with one switch; PR 25 added a second; PR 28 gave it a cog (at the sidebar's foot since 2026-12-13) and its sections: General, Terminal, Extensions and Ad blocking), a store page for extensions.
 
 ## 2. Embedding decision
 
@@ -181,6 +181,8 @@ No name may match Flare's, so a test launch can never touch a running Flare.
 | Local data | `%LOCALAPPDATA%\FlareBrowser` |
 | WebView2 user data folder | `<profile>\WebView2` |
 | Logs | `<profile>\logs` |
+| Link class, client key | `FlareBrowserURL`, `StartMenuInternet\FlareBrowser` (written by the setup program only) |
+| Running mutex | `Local\FlareBrowser.Running` (for the setup program) |
 | AUMID | `com.flarebrowser.app`, and `com.flarebrowser.app.p<hash>` for other profiles |
 | Single-instance mutex | `Local\FlareBrowser.Single.<sid>.<session>.<profilehash>` |
 | Hand-off pipe | `\\.\pipe\FlareBrowser.Handoff.<sid>.<session>.<profilehash>` |
@@ -390,6 +392,11 @@ Between windows (tab drag step 5):
 - The downloads toast shows in the window the download started in; the extensions' dialog and added bubble stay in the
   window the install was asked in.
 
+Default browser and backups (2026-12-25, [installer.md](installer.md), look not approved yet): Settings > Advanced says
+whether this is the default browser and opens Windows' own page for the choice. Only the setup program registers it.
+`<profile>\backups` keeps seven daily copies of `browser.db`, `session.json` and `settings.json`, and a delete of
+history reaches them, in the next run when this one ends first.
+
 Rooms (2026-12-25, [rooms.md](rooms.md)): a window's tabs can be in named sets, one shown at a time. With no rooms nothing
 changes. `session.json` is version 3 only while a window has rooms, and an older version still opens the room in front.
 
@@ -540,7 +547,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 
 1. README line "Built with Rust, Slint and CEF" is now wrong. It should say WebView2. The README also says the browser shares its look with Flare, but the brief says "own style". Both need a small docs fix.
 2. Install by Chrome Web Store id: allowed or not (section 12). Decided 2026-12-05: yes (Max); on since PR 11.
-3. Installer and auto-update (Velopack in Flare) are not in this stack. Until they exist, "install" means a release build that runs from the target folder.
+3. The setup program (2026-12-25, [installer.md](installer.md)) is written with Inno Setup and compiles, but was not run yet. Signing, updates and the first release are open. Until then, "install" means a release build that runs from the target folder.
 4. macOS later would need CEF without extensions, or WKWebView. Extension support there will be weaker.
 5. Pages as tabs (2026-12-12), built with no mockups: whether Escape should keep closing a page tab, whether an address on a page tab should keep opening in its place (as Chrome does) or in a new tab, and whether an extension's toolbar popup should open over a page tab (it does not now). Max to decide.
 6. The browsing helper's actions are on by default since PR 24, with a switch on the settings page (Ctrl+, or the sidebar's Settings row). Decided by the PR 24 task; Max to confirm.

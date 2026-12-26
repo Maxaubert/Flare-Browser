@@ -72,6 +72,15 @@ pub(crate) fn clear_range(conn: &Connection, from: i64, to: i64) -> rusqlite::Re
     Ok(())
 }
 
+/// [`clear_range`] in a backup: nothing is under way in one, so a row that says so was only copied at the time.
+pub(crate) fn clear_range_of_copy(conn: &Connection, from: i64, to: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM downloads WHERE started >= ?1 AND started < ?2",
+        params![from, to],
+    )?;
+    Ok(())
+}
+
 /// The newest downloads first, at most `limit` (and never more than [`DOWNLOADS_MAX`]).
 pub(crate) fn load(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<DownloadRow>> {
     let limit = limit.min(DOWNLOADS_MAX);

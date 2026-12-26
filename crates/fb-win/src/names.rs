@@ -75,6 +75,14 @@ pub const ADBLOCK_FOLDER: &str = "adblock";
 pub const EXTENSIONS_FOLDER: &str = "extensions";
 /// The few settings, inside the profile folder (spec section 6): the terminal dock's place and sizes (PR 8).
 pub const SETTINGS_FILE: &str = "settings.json";
+/// What Windows calls our web links (`HKCU\Software\Classes\<this>`), written by the setup program only.
+pub const PROG_ID: &str = "FlareBrowserURL";
+/// Our entry in Windows' list of browsers (`Software\Clients\StartMenuInternet\<this>`), by the setup program only.
+pub const CLIENT_KEY: &str = "FlareBrowser";
+/// Held while the app runs, on any profile: the setup program looks for it, and asks to close the app first.
+pub const RUNNING_MUTEX: &str = r"Local\FlareBrowser.Running";
+/// The copies of the records, inside the profile folder (docs/installer.md).
+pub const BACKUPS_FOLDER: &str = "backups";
 /// The public repository.
 pub const REPO_URL: &str = "https://github.com/Maxaubert/Flare-Browser";
 
@@ -109,7 +117,7 @@ pub fn aumid_for_profile(user_data_dir: Option<&std::path::Path>) -> String {
 }
 
 /// Every name above, for the tests and the identity check.
-pub const ALL: [&str; 33] = [
+pub const ALL: [&str; 37] = [
     PRODUCT_TITLE,
     EXE_NAME,
     PROFILE_FOLDER,
@@ -139,6 +147,10 @@ pub const ALL: [&str; 33] = [
     ENV_HELPER_CLAUDE,
     HELPER_FOLDER,
     HELPER_MCP_NAME,
+    PROG_ID,
+    CLIENT_KEY,
+    RUNNING_MUTEX,
+    BACKUPS_FOLDER,
     // The ones the outside world only sees through a path or a prefix.
     "FlareBrowser.Single",
     "FlareBrowser.Handoff",

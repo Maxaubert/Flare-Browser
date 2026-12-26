@@ -331,6 +331,13 @@ mod tests {
     }
 
     #[cfg(windows)]
+    /// The settings button's link reaches Windows as it is written.
+    #[test]
+    fn the_default_browser_link_is_handed_over_unchanged() {
+        let link = crate::default_browser::SETTINGS_URI;
+        assert_eq!(escape_app_uri(link).as_deref(), Ok(link));
+    }
+
     #[test]
     fn open_app_uri_refuses_a_web_address_a_file_and_a_path_before_windows_sees_it() {
         for bad in [

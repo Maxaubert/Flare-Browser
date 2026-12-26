@@ -6,6 +6,9 @@ use super::*;
 
 /// How long after the start the terminal's first tab starts in the background, when new tabs start a tool (PR 30).
 const PRESTART_AFTER: Duration = Duration::from_millis(1500);
+/// How long after the start the day's backup is looked at, and how often after that.
+const BACKUP_AFTER: Duration = Duration::from_secs(30);
+const BACKUP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// What lives as long as the event loop: the timers and the hand-off pipe.
 pub(crate) struct Live {
@@ -542,6 +545,8 @@ fn start(
         ending: false,
         db,
         launched: Vec::new(),
+        default_browser: None,
+        default_failed: false,
         snapshot: serde_json::Value::Null,
         adblock: None,
         ntp: ntp_glue::NtpGlue::new(profile, e2e),
@@ -700,6 +705,15 @@ fn start_timers(e2e: bool) -> Vec<slint::Timer> {
         with_app(|c| c.sun_tick())
     });
     timers.push(sun);
+    // The day's backup of the records (docs/installer.md). The e2e asks for its own.
+    if !e2e {
+        slint::Timer::single_shot(BACKUP_AFTER, || with_app(|c| c.backup_daily()));
+        let backup = slint::Timer::default();
+        backup.start(slint::TimerMode::Repeated, BACKUP_EVERY, || {
+            with_app(|c| c.backup_daily())
+        });
+        timers.push(backup);
+    }
     // The still of a page under a menu may never come (a hung page), nor the engine's answer for an
     // extension: looked at every 50 ms (`Shell::tick`), so the page is hidden within the capture's time-out. Outside the e2e, the end of a Ctrl+Tab walk is Ctrl let go.
     let fast = slint::Timer::default();
