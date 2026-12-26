@@ -14,6 +14,7 @@ researches the protocols, the terms and a shared crate; its results are needed b
 | Permissions | Each tool's own settings, no menu. Questions show in the chat. |
 | Folder | One fixed folder in the browser's own data; the person does not choose. The chat is for the web and quick questions, not for coding in projects. |
 | Old chats | In the list until closed, or until 30 days without use; then the files go. Only chats of this browser. |
+| Localhost button | It sends the page's errors to the chat. |
 | Browser tools | Same as today, for all three tools where they allow it. Private windows stay off limits. |
 | Extras | Pictures and files; slash commands and skills; another tool in the middle of a chat (a shortened copy goes along) |
 | Basics | Streaming answers, stop, permission questions, the model list, old chats |
@@ -33,16 +34,79 @@ in its docs only. Not repeated in this repo.
   guaranteed (an empty turn can come first after a resume).
 - **Sessions.** Claude: `claude purge <folder>` deletes one folder's data, which fits our fixed folder. Codex:
   `thread/delete`. agy: no way found yet.
-- **MCP for one run.** Claude: `--mcp-config`. Codex and agy: likely by their protocols. None tested.
+- **MCP for one run.** Works for Claude (`--mcp-config` with `--strict-mcp-config`) and Codex (`thread/start` with
+  `config.mcp_servers`): each called a small test tool, and Codex's own config file did not change (tested here
+  2026-12-27, claude 2.1.358, codex-cli 0.180.0). agy: not tested.
 - **Shape.** One chat model with three thin drivers, in a crate that Flare can share. A small protocol test at each update
   of a tool; unknown message types are let through.
 - **Drawing.** 1000 messages in headless Edge: 296 MB for the whole browser, against 227 MB for a blank page.
 - **Terms.** Personal use of the person's own unmodified Claude Code looks accepted. A public download that has this chat
   in it is not settled by any text found: ask Anthropic in writing first. Never read or store a tool's tokens.
 
-Open:
+## Spec
 
-- The terms for a public release (above).
-- What "send to the agent" on a localhost page does, now that chats have no project folder.
-- Test before the spec is final: MCP servers for one run in all three tools, permission questions in agy, deleting an agy
-  session.
+**Parts**
+
+- `crates/fb-agents` (new, no window, no engine): one chat model (messages, steps, questions, state) and one driver per
+  tool behind a trait: Claude (stream-json), Codex (`app-server`), agy (ACP). A fake driver for the tests. No Flare
+  Browser names in it, so Flare can take it over.
+- The chat page: HTML, CSS and JS embedded in the exe, on a virtual host of its own, with a closed message list over the
+  same kind of bridge as the new tab page. It holds no logic about the tools.
+- The app side (`chat_glue.rs`, `shell/chat.rs`): the panel's view beside the page, the list, the cards.
+
+**Running a tool**
+
+- The person's own installed program, unmodified, started hidden in a job so that it ends with the browser. Its own
+  sign-in; the app never reads or keeps a token.
+- One process per chat, started at the first message, ended after 10 minutes without use and resumed by its session id.
+  At a full quit every process ends.
+- Each chat has its folder, `<profile>\chats\<id>\`: the tool works there, and our copy of the chat is there
+  (`chat.jsonl`). Not in `browser.db`: an older build would refuse a newer one.
+- The browser's tools come from the helper's MCP server, given for that run only. The person's config files stay as they are.
+- The tool's own permission settings decide. A question shows in the chat and as a card, and waits for an answer; with
+  no answer nothing is allowed.
+
+**Models and tools**
+
+- The model list is the one from PR 210. Another model of the same tool: from the next message, same session. For Claude
+  it is no longer saved as the default outside the browser.
+- Another tool: a new session. Its first message carries a shortened copy of the chat (the newest messages first, a cap of
+  16,000 tokens as T3 Code), and the chat shows a line where the tool changed.
+
+**Old chats**
+
+- A chat goes when the person closes it in the list, or 30 days after its last message. Our folder goes, and the tool's own
+  copy with it (`claude purge <folder>`, Codex `thread/delete`). For agy no way is known: the list says so in its
+  settings text until one is.
+- Chats are not in the browser's backups.
+
+**Safety**
+
+- An answer is shown as text with a fixed set of formatting. No HTML from it runs, and the page has no network.
+- A link opens as a tab, http and https only. A picture in an answer shows only if a page open in the browser held that
+  same address: a hostile page could otherwise make the agent send data out in a picture's address.
+- A private window has no chat, and its tabs are not visible to one.
+
+**Speed targets** (measured before each merge): the panel opens within 150 ms once it has been opened before; no cost at
+all before the first use; the panel's memory is written in `docs/ram.md`.
+
+## Build order
+
+Each step is a PR with its own yes. The terminal keeps working until the last one, and the chat sits behind a switch in
+Settings until step 4.
+
+1. **The Claude driver.** `fb-agents` with the chat model, the fake driver and Claude. Nothing to see yet.
+2. **The panel.** The "3 Float" look in every theme, with real Claude: streaming, stop, questions, the model list, new
+   chat. The first one to try.
+3. **Several chats.** Saving, the sidebar list with its signs, closing, the 30 days.
+4. **The quick bar and cards.** Ctrl+Space, the element picker, the cards and the localhost button go to the chat. The
+   chat becomes the normal way.
+5. **Codex, and switching tool** with the shortened copy.
+6. **Antigravity.** Starts with a test of its protocol on the main PC; Max hears of anything that it cannot do.
+7. **Pictures, files, slash commands and skills**, and the cards with pictures from the mockup.
+8. **The terminal goes**, with its settings, its docs and the crates only it used, after Max says the chat is good.
+
+## Open
+
+- The terms for a public release (above): Max asks Anthropic, or the chat stays out of public builds.
+- agy: questions, tools for one run, deleting a session (step 6).
