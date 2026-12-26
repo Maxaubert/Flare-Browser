@@ -663,6 +663,7 @@ fn watch_session_end(
     let (store, window_store, db) = (Arc::clone(store), Arc::clone(window_store), Arc::clone(db));
     let marker = Arc::clone(marker);
     let watch = SessionEndWatch::start(move || {
+        crate::standby::session_ends();
         store.flush();
         window_store.flush();
         // Known limit (accepted): this runs on the watch's thread, so records the window has not handed to

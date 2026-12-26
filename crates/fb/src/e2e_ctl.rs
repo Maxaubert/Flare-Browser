@@ -1111,6 +1111,8 @@ impl Ctl {
             Cmd::RoomRemove(k) => self.shell.remove_room(k),
             Cmd::RoomClose(k) => self.close_room(k),
             Cmd::CloseAllWindows => fb_win::loop_window::post_close_to_all(),
+            Cmd::StayReady => self.toggle_stay_ready(),
+            Cmd::QuitForReal => self.quit_for_real(),
             Cmd::LoseLoopWindow => fb_win::loop_window::destroy(),
             Cmd::TermCloseWindow => {
                 // The same path as the detached window's own X.

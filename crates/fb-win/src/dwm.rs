@@ -81,6 +81,13 @@ pub fn set_border(hwnd: Hwnd, b: &Border) -> bool {
     native::set_attr(hwnd, DWMWA_BORDER_COLOR, &c)
 }
 
+const DWMWA_CLOAK: i32 = 13;
+
+/// A cloaked window counts as shown and draws, but the person does not see it.
+pub fn cloak(hwnd: Hwnd, on: bool) -> bool {
+    native::set_attr(hwnd, DWMWA_CLOAK, &i32::from(on))
+}
+
 const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
 /// `DWMWCP_ROUND`: the system's round corners (8 px at 100 % scale, Windows 11).
 const DWMWCP_ROUND: i32 = 2;

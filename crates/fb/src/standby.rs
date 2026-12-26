@@ -26,6 +26,8 @@ const END_WITHIN: Duration = Duration::from_secs(10);
 
 /// The run ends because its last window closed with the setting on.
 static WANTED: AtomicBool = AtomicBool::new(false);
+/// Windows signs out or shuts down: no copy starts any more.
+static SESSION_ENDS: AtomicBool = AtomicBool::new(false);
 /// The next window is the waiting copy's: born out of sight.
 static NEXT: AtomicBool = AtomicBool::new(false);
 
@@ -40,6 +42,10 @@ pub(crate) fn enabled(profile: &Path) -> bool {
     file.get(SETTINGS_KEY).as_bool().unwrap_or(false)
 }
 
+pub(crate) fn session_ends() {
+    SESSION_ENDS.store(true, Ordering::Relaxed);
+}
+
 pub(crate) fn hide_next() {
     NEXT.store(true, Ordering::Relaxed);
 }
@@ -51,7 +57,7 @@ pub(crate) fn take_next() -> bool {
 /// At the very end of a run, its lock let go: the waiting copy starts, when the last window was closed with the setting
 /// on. Outside this run's job, which ends with it.
 pub(crate) fn start_if_wanted(user_data_dir: Option<&Path>) {
-    if !WANTED.load(Ordering::Relaxed) {
+    if !WANTED.load(Ordering::Relaxed) || SESSION_ENDS.load(Ordering::Relaxed) {
         return;
     }
     let dir = user_data_dir.map(|d| d.to_string_lossy().into_owned());
@@ -175,6 +181,11 @@ impl Ctl {
                 let size = slint::LogicalSize::new(p.width as f32, p.height as f32);
                 app.window().set_size(size);
             }
+            // Shown once it is drawn: what an unseen window holds is blank.
+            fb_win::dwm::cloak(hwnd, true);
+            slint::Timer::single_shot(Duration::from_millis(crate::REVEAL_AFTER_MS), move || {
+                fb_win::dwm::cloak(hwnd, false);
+            });
             show_native(hwnd, windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW);
             if placed.is_some_and(|p| p.maximised) {
                 app.window().set_maximized(true);
@@ -182,7 +193,7 @@ impl Ctl {
             self.marker.arm();
             single_instance::hold_running_mutex();
         }
-        app.window().request_redraw();
+        crate::ask_frame(&app);
         self.shell.leave_standby();
         self.restore_windows(&waited.others);
         slint::Timer::single_shot(crate::startup::PRESTART_AFTER, || {

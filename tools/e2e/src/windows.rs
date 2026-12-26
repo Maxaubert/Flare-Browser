@@ -8,6 +8,7 @@
 //!   there (a gap in its sidebar, a preview on its page), and the release moves it without a reload; the window it
 //!   leaves empty closes.
 //! - `window-restore-two`: a quit, and a close of every window at once, bring both windows back.
+//! - `standby-quit`: with two windows, a close asks for a waiting copy, and Quit or the switch off asks for none.
 //! - `standby-wait`: "Stay ready after closing": the waiting copy, the start that takes it, and its end.
 
 use std::time::Duration;
@@ -248,6 +249,41 @@ pub fn standby(ctx: &Ctx) -> Result<(), String> {
         "it saved nothing",
         &json!(null),
     )
+}
+
+/// `standby-quit`. Under `--e2e` no copy starts, the log says when one would.
+pub fn standby_quit(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, _) = two_pages(ctx)?;
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.cmd(json!({"do": "menu-pick", "item": NEW_WINDOW}))?;
+    run.wait_for("two windows", BOOT, |s| apart(ctx, s))?;
+    let mut seen = 0;
+    // The switch before the close (it is off at first), how the run ends, and whether a copy is wanted after it.
+    for (flip, end, wanted) in [
+        (true, "close-all-windows", true),
+        (false, "quit-for-real", false),
+        (true, "close-all-windows", false),
+    ] {
+        if flip {
+            let was = run.state().ok_or("no state")?["settings"]["stay_ready"] == true;
+            run.cmd(json!({"do": "stay-ready"}))?;
+            run.wait_for("the switch", WAIT, |s| s["settings"]["stay_ready"] == !was)?;
+        }
+        // The app may end before its answer is read.
+        let _ = run.cmd(json!({"do": end}));
+        run.ended()?;
+        let log = fb_win::paths::log_dir(run.profile()).join("fb.log");
+        let log = std::fs::read_to_string(log).map_err(|e| e.to_string())?;
+        let now = log.matches("a copy waits after it").count();
+        let what = format!("{end}: a copy after it is {}", now > seen);
+        check((now > seen) == wanted, &what, &json!(null))?;
+        seen = now;
+        let profile = run.take_profile()?;
+        run = Run::start_on(ctx, "", &[], profile)?;
+        let s = run.wait_for("both windows back", BOOT, |s| apart(ctx, s))?;
+        check_park(&s)?;
+    }
+    run.quit()
 }
 
 pub fn restore_two(ctx: &Ctx) -> Result<(), String> {

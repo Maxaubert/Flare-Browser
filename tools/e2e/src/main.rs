@@ -385,6 +385,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ),
     ("window-restore-two", windows::restore_two, Needs::Nothing),
     ("standby-wait", windows::standby, Needs::Nothing),
+    ("standby-quit", windows::standby_quit, Needs::Nothing),
     ("rooms", rooms::rooms, Needs::Nothing),
     ("rooms-split", rooms::split, Needs::Nothing),
     ("rooms-restore", rooms::restore, Needs::Nothing),
