@@ -1525,6 +1525,8 @@ pub(crate) fn h3_settings_window(
     app.set_sun_place(12);
     app.set_start_custom(true);
     app.set_start_address("example.com".into());
+    app.set_start_letter("E".into());
+    app.set_start_icon(2);
     app.set_newtab_hidden(2);
     app.set_newtab_line("Your picture: holiday.jpg".into());
     fill_newtab_thumbs(&app);

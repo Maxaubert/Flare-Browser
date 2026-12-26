@@ -541,6 +541,7 @@ impl Ctl {
         let start = self.shell.start_page();
         app.set_start_custom(start.custom);
         app.set_start_icon(start.icon.index());
+        app.set_start_letter(start.letter().into());
         app.set_start_error(start.error().into());
         // Not under the person's typing: an edit still queued would be typed over.
         if !app.get_start_field_focused() && app.get_start_address().as_str() != start.address {

@@ -274,7 +274,7 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
 - A new tab's row (issue 129, 2026-12-22): it says "New tab" whatever the site's own title, in the list, the switcher and
   the window's title, until the person goes somewhere in it (a link, an address). A move the site makes by itself before
   the first click keeps it. Its icon is chosen in settings, New tab, "New tab icon": the site's own (default; custom
-  address only, the default page has Home), Home, Globe or Star; it counts for the default page too. "The site's own"
+  address only, the default page has Home), Home, Spark, Flame, Compass, Grid, Window or Coffee; it counts for the default page too. "The site's own"
   goes by the page the tab opened, not by a later change of the setting, and the icon kept for the site shows until the
   page says its own. After a restart the tab is an ordinary one.
 - The address bar shows the URL, accepts a URL or a search, and shows suggestions from history and bookmarks.

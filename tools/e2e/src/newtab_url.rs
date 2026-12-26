@@ -168,12 +168,21 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
         ),
         &json!({"saved": saved, "state": s["settings"]["start"]}),
     )?;
-    // The new tab icon: the fourth choice is the star (13).
+    // The new tab icon: the last choice is the cup (17), at the foot of the tiles: the last of eight in a row, or of
+    // two rows of four.
     std::thread::sleep(Duration::from_millis(400));
     let s = run.cmd(json!({"do": "noop"}))?;
-    click_at(&mut run, &s["settings"]["start"]["icon_box"], 0.875)?;
-    run.wait_for("a click to choose the star", WAIT, |s| {
-        s["settings"]["start"]["icon"] == 3
+    let mut tiles = s["settings"]["start"]["icon_box"].clone();
+    // The lower part of the box, so its middle is in the last row.
+    let (top, high) = (
+        tiles[1].as_f64().unwrap_or(0.0),
+        tiles[3].as_f64().unwrap_or(0.0),
+    );
+    tiles[1] = json!(top + high - 64.0);
+    tiles[3] = json!(64.0);
+    click_at(&mut run, &tiles, 0.95)?;
+    run.wait_for("a click to choose the cup", WAIT, |s| {
+        s["settings"]["start"]["icon"] == 7
     })?;
     if let Some(dir) = std::env::var_os("FB_E2E_SHOT_DIR") {
         std::thread::sleep(Duration::from_millis(500));
@@ -219,8 +228,8 @@ pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {
             .unwrap_or_default()
     };
     check(
-        front(&s)["new_tab"] == true && front(&s)["start_icon"] == 13,
-        "its row says New tab, with the star",
+        front(&s)["new_tab"] == true && front(&s)["start_icon"] == 17,
+        "its row says New tab, with the cup",
         &front(&s),
     )?;
     if let Some(dir) = std::env::var_os("FB_E2E_SHOT_DIR") {

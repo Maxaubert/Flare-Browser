@@ -51,7 +51,7 @@ export global SettingsKeys {
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
     out property <string> rooms: "rooms room project projects workspace group tabs sets switch new room name colour remove ctrl+shift+page down up";
     out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
-    out property <string> nt-start: "new tab page custom address url default home start page open website icon home globe star";
+    out property <string> nt-start: "new tab page custom address url default home start page open website icon home spark flame compass grid window coffee";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
     out property <string> nt-pic: "new tab picture wallpaper choose file image photo dark layer";
     out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus your added";
@@ -731,6 +731,74 @@ export component WindowLookTiles inherits Rectangle {
     }
 }
 
+// The new tab's icons (issue 146), each as a tile with its name: eight in a row, or four where the card is narrow.
+component StartIconTiles inherits Rectangle {
+    // With "Site's own" (a custom address), the first; its number is 0.
+    in property <bool> own;
+    in property <string> letter;
+    in property <int> chosen;
+    callback picked(int);
+    property <[string]> names: ["Site's own", "Home", "Spark", "Flame", "Compass", "Grid", "Window", "Coffee"];
+    property <int> first: root.own ? 0 : 1;
+    property <int> count: root.names.length - root.first;
+    property <int> cols: root.width >= 560px ? 8 : 4;
+    property <length> tile-w: (root.width - (root.cols - 1) * 8px) / root.cols;
+    height: ceil(root.count / root.cols) * 72px - 8px;
+    for i in root.count: tile := Rectangle {
+        property <int> n: i + root.first;
+        property <bool> on: root.chosen == self.n;
+        x: mod(i, root.cols) * (root.tile-w + 8px);
+        y: floor(i / root.cols) * 72px;
+        width: root.tile-w;
+        height: 64px;
+        border-radius: 10px;
+        background: ta.has-hover ? Theme.hover : Theme.wash-0f;
+        border-width: self.on ? 2px : Px.hair();
+        border-color: self.on ? Theme.accent : Theme.divider;
+        animate border-color { duration: Motion.d(90ms); easing: ease-out; }
+        accessible-role: button;
+        accessible-label: root.names[self.n] + (self.on ? ", chosen" : "");
+        accessible-action-default => { root.picked(self.n); }
+        if tile.n != 0: Icon {
+            x: (parent.width - self.width) / 2;
+            y: 12px;
+            size: 20px;
+            path: Glyphs.page(10 + tile.n);
+            ink: tile.on ? Theme.text : Theme.text-soft;
+        }
+        if tile.n == 0: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 12px;
+            width: 20px;
+            height: 20px;
+            border-radius: 5px;
+            background: Theme.text-soft;
+            Text {
+                text: root.letter;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                font-weight: 700;
+                color: Theme.card-ground;
+            }
+        }
+        Text {
+            x: 2px;
+            y: 38px;
+            width: parent.width - 4px;
+            text: root.names[tile.n];
+            font-family: Theme.font-ui;
+            font-size: 12px;
+            font-weight: tile.on ? 600 : 400;
+            color: tile.on ? Theme.text : Theme.text-soft;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        ta := TouchArea {
+            clicked => { root.picked(tile.n); }
+        }
+    }
+}
+
 // A key the person sets (the terminal's, the quick message bar's): the key as a key cap, Change (Cancel while the
 // page waits for keys) and, once changed, a reset to its default.
 component KeyRow inherits Rectangle {
@@ -887,8 +955,10 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> start-address;
     in property <string> start-error;
     callback start-mode-picked(int);
-    // The icon of a new tab: 0 the site's own (a custom address only), 1 home, 2 globe, 3 star.
+    // The icon of a new tab: 0 the site's own (a custom address only), then as `Glyphs.page` from 11.
     in property <int> start-icon;
+    // The first letter of the custom address's site, on the "Site's own" tile.
+    in property <string> start-letter;
     callback start-icon-picked(int);
     out property <length> start-icon-x: start-icons.absolute-position.x;
     out property <length> start-icon-y: start-icons.absolute-position.y;
@@ -1357,11 +1427,12 @@ export component SettingsPage inherits Rectangle {
                             divider: true;
                             title: "New tab icon";
                             line: "In the tab list, until you go somewhere in the tab.";
-                            start-icons := Segmented {
-                                labels: root.start-custom ? ["Site's own", "Home", "Globe", "Star"] : ["Home", "Globe", "Star"];
+                            start-icons := StartIconTiles {
+                                own: root.start-custom;
+                                letter: root.start-letter;
                                 // The default page has no icon of its own: the house stands in.
-                                chosen: root.start-custom ? root.start-icon : max(0, root.start-icon - 1);
-                                picked(i) => { root.start-icon-picked(root.start-custom ? i : i + 1); }
+                                chosen: root.start-custom ? root.start-icon : max(1, root.start-icon);
+                                picked(i) => { root.start-icon-picked(i); }
                             }
                         }
                     }
