@@ -283,14 +283,8 @@ impl Ctl {
         if !self.win.term.recording {
             return;
         }
-        // Slint's own modifier keys (Shift U+0010 to MetaR U+0018) come as keys of their own. Ctrl+P to Ctrl+X never
-        // come as those control characters here: the winit backend names a key by winit's `logical_key`, which Ctrl
-        // does not change (Ctrl+P is "p"), so the overlap with `vk_of_slint`'s control-character path is not reached.
-        if text
-            .chars()
-            .next()
-            .is_some_and(|c| ('\u{10}'..='\u{18}').contains(&c))
-        {
+        // Slint's own modifier keys come as keys of their own.
+        if fb_tabs::keymap::is_lone_modifier(text) {
             return;
         }
         let vk = crate::slint_vk(text, ctrl);

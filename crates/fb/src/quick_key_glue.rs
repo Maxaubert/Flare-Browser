@@ -220,11 +220,7 @@ impl Ctl {
             return;
         }
         // Slint's own modifier keys (Shift U+0010 to MetaR U+0018) come as keys of their own.
-        if text
-            .chars()
-            .next()
-            .is_some_and(|c| ('\u{10}'..='\u{18}').contains(&c))
-        {
+        if keymap::is_lone_modifier(text) {
             return;
         }
         let vk = crate::slint_vk(text, ctrl);
