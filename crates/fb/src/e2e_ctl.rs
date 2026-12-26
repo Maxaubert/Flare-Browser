@@ -1027,7 +1027,7 @@ impl Ctl {
             }
             Cmd::TermDock(i) => self.term_dock(i),
             Cmd::TermNewTab => self.term_new_tab(),
-            Cmd::AgentClick { term } => self.open_agent(term),
+            Cmd::AgentClick { term } => self.agent_clicked(term),
             Cmd::Media(i) => self.media_action(i),
             Cmd::TermButton => app.invoke_terminal_clicked(),
             Cmd::TermCloseTab(i) => self.term_close_tab(i),

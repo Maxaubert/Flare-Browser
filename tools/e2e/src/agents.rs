@@ -203,15 +203,15 @@ pub fn list(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "type-here", "text": "1"}))?;
     let s = run.wait_for("answered by a key", WAIT, |s| is(s, b, "Working"))?;
     check(s["quick"]["waiting"] == true, "the send gate waits on", &s)?;
-    // The click opens the closed panel on the agent's tab; a second one leaves it open.
+    // The click opens the closed panel on the agent's tab, a second one hides it, a third opens it again.
     run.cmd(json!({"do": "term-hide"}))?;
     run.wait_for("the panel closed", WAIT, |s| s["term"]["open"] != true)?;
-    for _ in 0..2 {
+    for open in [true, false, true] {
         let s = run.cmd(json!({"do": "agent-click", "term": a}))?;
         check(
-            s["term"]["open"] == true && s["term"]["panel"]["active"] == 0,
+            s["term"]["open"] == open && s["term"]["panel"]["active"] == 0,
             &format!(
-                "the panel open on the first agent (open {}, tab {}, {})",
+                "the panel on the first agent, open {open} (open {}, tab {}, {})",
                 s["term"]["open"], s["term"]["panel"]["active"], s["agents"]
             ),
             &s,

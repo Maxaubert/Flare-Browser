@@ -546,7 +546,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
   or sleeping and other stuff if there's that too"): no loading dot, no sleep crescent, no dimmed icon or title. Only
   the pin and the close button stay. Loading shows in the address field's foot line; sleep in the tab menu.
 - The agents in the terminal have rows of their own under the tabs (2026-12-25, look approved 2026-12-26): task, name,
-  state and time. A click opens the agent's terminal tab. No agent, no room taken.
+  state and time. A click opens the agent's terminal tab, a click on the one in front hides the docked panel again. No agent, no room taken.
 
 ## 14. Open points for Max
 
