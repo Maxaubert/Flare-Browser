@@ -97,6 +97,7 @@ mod ext;
 mod glance;
 mod hold;
 mod keys;
+mod local;
 mod nav;
 mod ntp;
 mod omni;
@@ -298,6 +299,11 @@ pub struct PageState {
     pub heading: String,
     /// The site was forgotten and its page loads again: what it does by itself is no visit.
     pub quiet: Option<site::Quiet>,
+    /// The errors of its page, one this PC serves itself, and the wait for the server of such a page (`local.rs`).
+    pub issues: crate::local_page::Issues,
+    pub wait: Option<crate::local_page::Wait>,
+    /// The local address the person or the app sent it to: the only one it waits for.
+    pub own: crate::local_page::Own,
 }
 
 impl PageState {
@@ -582,6 +588,8 @@ pub struct ShellView {
     pub perm_drawer: DrawerView,
     /// The zoom chip's percent; None: the page is at the default zoom.
     pub zoom: Option<u16>,
+    /// How many errors the local page has, as the address field says it ("": none, no button).
+    pub issues: String,
     /// The permission icons in the address field, and the open icon's menu.
     pub site_perms: Vec<SiteItem>,
     pub site_menu: Option<SiteMenu>,
@@ -917,6 +925,9 @@ pub struct Shell {
     owed: Vec<site::Owed>,
     owed_due: bool,
     owed_changed: bool,
+    /// Pages this PC serves itself get their tools (`local.rs`), and the last wait's number.
+    local_tools: bool,
+    local_seq: u64,
 }
 
 /// The pages' bridges together: the new tab page's and the Chrome Web Store's.
@@ -1045,6 +1056,8 @@ impl Shell {
             owed: Vec::new(),
             owed_due: false,
             owed_changed: false,
+            local_tools: false,
+            local_seq: 0,
             ntp_inbox: Vec::new(),
         }
     }
@@ -1319,6 +1332,7 @@ impl Shell {
         p.ready = false;
         p.failed = None;
         let url = p.url.clone();
+        p.own.send(&url);
         let area = self.pane_of(id).unwrap_or(self.win.bounds);
         self.placed.insert(id.to_string(), area);
         let first = self.first_address(id, &url);
@@ -1366,6 +1380,11 @@ impl Shell {
                 }
             },
         );
+        if !self.opening_by_page
+            && let Some(p) = self.pages.get_mut(id)
+        {
+            p.own.send(url);
+        }
         let visible = front && self.win.air.phase == Phase::Live;
         let area = self.pane_of(id).unwrap_or(self.win.bounds);
         self.placed.insert(id.to_string(), area);
@@ -1455,6 +1474,9 @@ impl Shell {
             doc_gen: 0,
             heading: String::new(),
             quiet: None,
+            issues: crate::local_page::Issues::NONE,
+            wait: None,
+            own: crate::local_page::Own::NONE,
         };
         self.active()
             .and_then(|a| self.pages.get(a))
@@ -1629,6 +1651,10 @@ impl Shell {
                 d
             },
             zoom: self.zoom_chip(),
+            issues: self
+                .shown_issues()
+                .map(|(_, i)| i.label())
+                .unwrap_or_default(),
             site_perms: self.site_permissions(),
             site_menu: self.site_menu(),
             clear: self.clear.clone(),

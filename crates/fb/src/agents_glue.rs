@@ -24,7 +24,8 @@ pub(crate) struct Row {
     /// The terminal tab, and its window.
     tab: u64,
     window: WinId,
-    agent: Agent,
+    /// None: a terminal with no agent (a shell, a dev server) beside another tab. Its row is the only way to it.
+    agent: Option<Agent>,
     letter: String,
     name: String,
     task: String,
@@ -53,7 +54,7 @@ impl AgentList {
         for (i, r) in self.rows.iter().enumerate() {
             let new = AgentRow {
                 id: r.tab.to_string().into(),
-                icon: r.agent.index(),
+                icon: r.agent.unwrap_or(Agent::Custom).index(),
                 letter: r.letter.as_str().into(),
                 line1: r.line1.as_str().into(),
                 line2: r.line2.as_str().into(),
@@ -104,9 +105,14 @@ fn look_at(
         .filter(|_| looked && ui.term.dock.open);
     let custom = &ui.picker.prefs.custom;
     let mut rows = Vec::new();
+    let mut plain = Vec::new();
     for (tab, agent, facts) in panel.agent_facts() {
         // A restart's old tab is hidden behind the new one until that one took the text.
-        if old == Some(tab) || (agent.is_none() && !ui.quick.sessions.contains_key(&tab)) {
+        if old == Some(tab) {
+            continue;
+        }
+        if agent.is_none() && !ui.quick.sessions.contains_key(&tab) {
+            plain.push(tab);
             continue;
         }
         ui.quick.adopt(tab);
@@ -120,6 +126,7 @@ fn look_at(
             s.forget_gone();
         }
         let Some((agent, name)) = s.agent.clone() else {
+            plain.push(tab);
             continue;
         };
         if s.number == 0 {
@@ -137,7 +144,7 @@ fn look_at(
         rows.push(Row {
             tab,
             window: id,
-            agent,
+            agent: Some(agent),
             letter: custom.shown_letter(),
             name: title,
             task: s.task.clone(),
@@ -146,6 +153,25 @@ fn look_at(
             line1,
             line2,
         });
+    }
+    // With one tab there is nothing to go to.
+    if rows.len() + plain.len() > 1 {
+        rows.extend(plain.into_iter().zip(1..).map(|(tab, n)| Row {
+            tab,
+            window: id,
+            agent: None,
+            letter: ">".into(),
+            name: String::new(),
+            task: String::new(),
+            state: State::Ready,
+            hooks: false,
+            line1: if n == 1 {
+                "Terminal".into()
+            } else {
+                format!("Terminal {n}")
+            },
+            line2: "No agent".into(),
+        }));
     }
     rows
 }
@@ -249,16 +275,23 @@ impl Ctl {
         self.agents_changed();
     }
 
+    /// The e2e state's `terminals`: the tabs of the rows with no agent.
+    pub(crate) fn plain_json(&self) -> serde_json::Value {
+        let rows = self.agents.rows.iter();
+        rows.filter(|r| r.agent.is_none()).map(|r| r.tab).collect()
+    }
+
     /// The e2e state's `agents`.
     pub(crate) fn agents_json(&self) -> serde_json::Value {
         self.agents
             .rows
             .iter()
-            .map(|r| {
+            .filter_map(|r| r.agent.map(|a| (r, a)))
+            .map(|(r, agent)| {
                 serde_json::json!({
                     "id": r.tab,
                     "window": r.window.0,
-                    "agent": r.agent.word(),
+                    "agent": agent.word(),
                     "name": r.name,
                     "task": r.task,
                     "state": r.state.word(),

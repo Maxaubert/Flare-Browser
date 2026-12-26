@@ -263,6 +263,8 @@ impl Shell {
             p.visited = p.url.clone();
             p.ready = false;
             p.loading = false;
+            p.wait = None;
+            p.issues = Default::default();
             match xy {
                 Some((x, y)) => self.restore.insert(id.to_string(), (p.url.clone(), x, y)),
                 None => self.restore.remove(id),

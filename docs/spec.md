@@ -280,6 +280,9 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
 - The site card (2026-12-25, [site-card.md](site-card.md)): a click on the address field's lock shows the site's cookies,
   stored size, blocked requests and permissions, with "Clear data and reload" and "Forget this site". "Clear browsing
   data" for every site is in Settings, Privacy and Shield (Ctrl+Shift+Delete). Each asks before it deletes.
+- Pages this PC serves itself (2026-12-25, [localhost.md](localhost.md); look not approved yet): a tab whose server is not
+  there yet says "Waiting for localhost:5173" and loads once the server answers. The address field counts such a page's
+  errors; a click sends them to the AI. Only `localhost`, `127.0.0.1` and `[::1]`.
 - The browser's own pages open as tabs (Max, 2026-12-12: "also settings and other different things should open as
   tabs when you click them"). Settings (the cog, Ctrl+,), History (Ctrl+H), Bookmarks (the dock, Ctrl+Shift+O; 2026-12-18, a page of its own, no longer at the top of History) and Downloads (its button, Ctrl+J) each get
   one tab, right after the tab in front; opening the page again switches to its tab. Extensions and Ad blocking are
@@ -475,6 +478,8 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
   always"). An Overlay mode (PR 26) was dropped.
 - Mouse reporting (PR 18): xterm modes 1000 (clicks), 1002 (drags), 1003 (any motion) and 1006 (SGR) go to the app in the terminal, wheel included, at the cell under the pointer at any scale. Shift held keeps the selection for the person. Mode 1015 (urxvt) is not done, as in Flare.
 - The panel header has a close (X) icon button at its right end, with a tooltip. It only hides the panel, as Ctrl+` does: tabs and shells stay and come back as they were.
+- The header offers the local address on the screen ("Open localhost:5173", 2026-12-25): a click opens it beside the page
+  and the keys stay in the terminal; its x hides that address for good in this terminal ([localhost.md](localhost.md)).
 - Everything agent-specific in `flare-term` is removed: agent state hooks, remote PTY, dev-server detection.
 - Several agents (2026-12-25): each terminal tab's agent has its own turn, questions and cards; a question waits in a
   queue behind an open card. Full design: [quick-message.md](quick-message.md) 2.4 and 2.8.

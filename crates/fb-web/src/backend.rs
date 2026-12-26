@@ -228,6 +228,37 @@ impl PermissionKind {
     }
 }
 
+/// What an error of a page is ([`WebEvent::Issue`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IssueKind {
+    /// `console.error`, a failed `console.assert`, or an error of the engine's own about the page.
+    Console,
+    /// An exception nothing caught.
+    Exception,
+    /// A request that failed.
+    Request,
+}
+
+/// One error of a local page. The words and the address are the page's: never logged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageIssue {
+    pub kind: IssueKind,
+    pub text: String,
+    /// Where it happened (a script, or the address that failed), and the line there; empty and 0: not known.
+    pub url: String,
+    pub line: u32,
+}
+
+/// What happened to the errors of a local page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IssueNews {
+    /// A new document: the errors so far were the old one's.
+    Cleared,
+    Add(PageIssue),
+    /// So many more came, too fast to be told one by one.
+    More(u32),
+}
+
 /// What a web view reports.
 #[derive(Clone, PartialEq, Eq)]
 pub enum WebEvent {
@@ -368,6 +399,11 @@ pub enum WebEvent {
     /// The request filter blocked one request of the tab's page.
     Blocked {
         tab: String,
+    },
+    /// The errors of the tab's page, one this PC serves itself, changed (`set_local_watch`).
+    Issue {
+        tab: String,
+        news: IssueNews,
     },
     /// The page had a key the app took (a chord, or the second Escape).
     Key {
@@ -516,6 +552,7 @@ impl WebEvent {
             | WebEvent::AppLink { tab, .. }
             | WebEvent::Still { tab, .. }
             | WebEvent::Blocked { tab, .. }
+            | WebEvent::Issue { tab, .. }
             | WebEvent::Key { tab, .. }
             | WebEvent::Focus { tab, .. }
             | WebEvent::FullScreen { tab, .. }
@@ -705,6 +742,7 @@ impl WebEvent {
             WebEvent::AppLink { .. } => "AppLink",
             WebEvent::Still { .. } => "Still",
             WebEvent::Blocked { .. } => "Blocked",
+            WebEvent::Issue { .. } => "Issue",
             WebEvent::Key { .. } => "Key",
             WebEvent::Focus { .. } => "Focus",
             WebEvent::FullScreen { .. } => "FullScreen",
@@ -964,6 +1002,8 @@ pub trait WebBackend {
     fn set_page_scripts(&mut self, scripts: Option<PageScripts>);
     /// Where a tab's page asks for the bridge's script of each address it goes to (set before the first view).
     fn set_page_bridge(&mut self, bridge: Option<PageBridge>);
+    /// Tabs' pages this PC serves itself are watched for errors ([`WebEvent::Issue`]; set before the first view).
+    fn set_local_watch(&mut self, _on: bool) {}
 
     /// Serves `folder` to every tab's page at `https://<host>/` (a virtual host, no network, cross-origin reads
     /// denied; the engine answers Range requests, so a video seeks). None turns it off. Kept for the views made
@@ -1072,6 +1112,17 @@ mod tests {
             title: "My bank".into(),
         };
         assert_eq!(format!("{t:?}"), "WebEvent::Title");
+        let i = WebEvent::Issue {
+            tab: "t1".into(),
+            news: IssueNews::Add(PageIssue {
+                kind: IssueKind::Console,
+                text: "a secret".into(),
+                url: "http://localhost:1/?token=abc".into(),
+                line: 1,
+            }),
+        };
+        assert_eq!(format!("{i:?}"), "WebEvent::Issue");
+        assert_eq!(i.tab(), Some("t1"));
         let s = WebEvent::Still {
             tab: "t1".into(),
             token: 1,

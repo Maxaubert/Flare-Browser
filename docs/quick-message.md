@@ -695,6 +695,12 @@ selects what you have there", and "for the engine picker I want only the icon to
   is not connected"). Not covered by an e2e: Antigravity's restart (the same path as Codex's), a custom agent with the session template after a restart (unit tests of
   `plan` and `start_prelude`).
 
+**A send from the page** (2026-12-25): the count of a local page's errors ([localhost.md](localhost.md)) sends through the
+same gates to the agent that runs, whatever the bar's pick is, and never restarts it: the one in the tab in front, else
+one in another tab. With none the pick starts in a new tab in front. One that is refused, at once or after it was held,
+shows its card and leaves the bar's own unsent text as it was (`Msg::own` is what the person wrote of a text). The card's
+"Start" types nothing into a tab whose shell runs a program (a dev server): it starts the agent in a new tab.
+
 ### 2.8 The agents in the sidebar (built 2026-12-25; look not approved yet)
 - What you see: under the tabs, one row for each AI tool in a terminal tab, from every browser window. The first line is
   its task (the first line of your last longer prompt; its name before that), the second its state, how long, and its
@@ -704,6 +710,8 @@ selects what you have there", and "for the engine picker I want only the icon to
   hooks, so they are only Running, or Needs you while they show a question at their start. Gone: the program ended while
   its tab stays; the row goes when you look at that tab with the panel open and its window in front, or when the tab
   closes.
+- A terminal tab with no agent, beside another tab, has a row too: "Terminal", "No agent". It is the only way back to a
+  dev server that runs there.
 - A click on a row brings its window forward with its terminal tab in front in the open panel. It never shuts the
   panel.
 - The list takes at most 4 rows and at most 40 % of the tab list's room, one row at least, and scrolls beyond that.

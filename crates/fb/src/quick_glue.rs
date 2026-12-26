@@ -192,7 +192,7 @@ impl CardModel {
             Refusal::NotRunning => Self::notice(
                 Mood::Sad,
                 &format!("{name} is not running"),
-                "The terminal has only a shell, so your message was not sent there.",
+                "No agent runs in the terminal in front, so your message was not sent there.",
                 Some(CardAction::StartClaude),
             ),
             Refusal::NotLinked if claude => Self::notice(
@@ -229,7 +229,7 @@ impl CardModel {
             ),
             Refusal::NotRunning => (
                 format!("{who} is not running"),
-                "Its terminal has only a shell.",
+                "No agent runs in its terminal.",
             ),
             Refusal::NotLinked => (
                 format!("{who} is not connected"),
@@ -238,6 +238,38 @@ impl CardModel {
         };
         let action = open.then_some(CardAction::OpenTerminal);
         Self::notice(Mood::Sad, &title, &format!("{said} {KEPT}"), action)
+    }
+
+    /// The errors of a page did not go to the agent `who`. `open`: its tab is still there. No text of the person's is in
+    /// it, so nothing is kept and nothing is offered to start: the count is still there to click.
+    fn page_refused(why: Refusal, who: &str, open: bool) -> Self {
+        const LOST: &str = "The page's errors were not sent.";
+        let (title, said) = match why {
+            Refusal::Waiting => (
+                format!("{who} is waiting for you"),
+                "A question or a permission prompt is open in its terminal.",
+            ),
+            Refusal::NotRunning => (
+                format!("{who} did not start"),
+                "Its command may be missing or may have failed.",
+            ),
+            Refusal::NotLinked => (
+                format!("{who} is not connected"),
+                "Another program runs in its terminal, or it was started without Flare Browser.",
+            ),
+        };
+        let action = open.then_some(CardAction::OpenTerminal);
+        Self::notice(Mood::Sad, &title, &format!("{said} {LOST}"), action)
+    }
+
+    /// The errors of a page while a text waits for `who` already: `same`: these errors.
+    fn page_waits(who: &str, same: bool) -> Self {
+        let said = if same {
+            "The page's errors go as soon as it is ready."
+        } else {
+            "Another message waits for it. The page's errors were not sent: click the count again once it is ready."
+        };
+        Self::notice(Mood::Happy, &format!("{who} is starting"), said, None)
     }
 
     /// The tab of agent `who` closes as soon as another agent is ready in its place: a text there would be lost.
@@ -251,11 +283,23 @@ impl CardModel {
     }
 
     /// A text that waited for agent `who` made room for a newer one to another agent. `open`: its tab is still there.
-    fn made_room(who: &str, open: bool) -> Self {
+    /// `kept`: the bar keeps what the person wrote of it.
+    fn made_room(who: &str, open: bool, kept: bool) -> Self {
+        let (what, said) = if kept {
+            (
+                "your message",
+                "Your next message took its place while it waited. The quick message bar keeps it.",
+            )
+        } else {
+            (
+                "the page's errors",
+                "Your next message took their place while they waited.",
+            )
+        };
         Self::notice(
             Mood::Sad,
-            &format!("{who} did not get your message"),
-            "Your next message took its place while it waited. The quick message bar keeps it.",
+            &format!("{who} did not get {what}"),
+            said,
             open.then_some(CardAction::OpenTerminal),
         )
     }
@@ -521,6 +565,48 @@ pub(crate) struct Prelude {
     pub run: Running,
 }
 
+/// A text for an agent, and what of it the person wrote: only that comes back to the bar when it does not go (a page's
+/// errors are no text of theirs).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Msg {
+    text: String,
+    own: String,
+}
+
+impl Msg {
+    /// The person's own words.
+    fn own(text: &str) -> Self {
+        Msg {
+            text: text.to_string(),
+            own: text.to_string(),
+        }
+    }
+
+    /// The errors of a page.
+    fn page(text: &str) -> Self {
+        Msg {
+            text: text.to_string(),
+            own: String::new(),
+        }
+    }
+
+    fn of_page(&self) -> bool {
+        self.own.is_empty()
+    }
+
+    /// This one, then `next`, as one.
+    fn then(&self, next: &Msg) -> Msg {
+        Msg {
+            text: join_held(&self.text, &next.text),
+            own: match (self.own.is_empty(), next.own.is_empty()) {
+                (true, _) => next.own.clone(),
+                (_, true) => self.own.clone(),
+                _ => join_held(&self.own, &next.own),
+            },
+        }
+    }
+}
+
 /// A text held until its session is ready.
 #[derive(Debug, PartialEq, Eq)]
 struct Held {
@@ -528,7 +614,7 @@ struct Held {
     tab: Option<u64>,
     /// It answers a card ([`To::reply`]).
     reply: bool,
-    text: String,
+    msg: Msg,
     since: Instant,
     /// A line typed into the session before the text once it is ready.
     prelude: Option<Prelude>,
@@ -540,21 +626,21 @@ struct Held {
 fn restart_hold(
     tab: Option<u64>,
     old: Option<Held>,
-    after_prelude: Option<String>,
-    text: &str,
+    after_prelude: Option<Msg>,
+    msg: &Msg,
     prelude: Option<Prelude>,
     now: Instant,
 ) -> Held {
-    let text = after_prelude
+    let msg = after_prelude
         .into_iter()
-        .chain(old.map(|h| h.text))
-        .chain(std::iter::once(text.to_string()))
-        .reduce(|a, b| join_held(&a, &b))
+        .chain(old.map(|h| h.msg))
+        .chain(std::iter::once(msg.clone()))
+        .reduce(|a, b| a.then(&b))
         .unwrap_or_default();
     Held {
         tab,
         reply: false,
-        text,
+        msg,
         since: now,
         prelude,
     }
@@ -587,7 +673,9 @@ pub struct QuickUi {
     enter_for: Option<u64>,
     held: Option<Held>,
     /// The text of the last refused send and the tab it was for, for the card's "Start Claude".
-    refused: Option<(Option<u64>, String)>,
+    refused: Option<(Option<u64>, Msg)>,
+    /// The tab a page's errors started an agent in, and the tab in front before: it goes when the agent does not come.
+    page_start: Option<(u64, u64)>,
     /// A text that was not sent and is no longer in the bar's field (a held one refused later, a reply from the card):
     /// the bar opens with it.
     pub(crate) draft: Option<String>,
@@ -607,7 +695,7 @@ pub struct QuickUi {
     /// How long the last open took to show (`quick_stamps`).
     pub stamps: crate::quick_stamps::Stamps,
     /// A text that waits for the line typed before it (`/model opus`) to be taken, and the tab it goes to.
-    after_prelude: Option<(u64, String)>,
+    after_prelude: Option<(u64, Msg)>,
     /// The Enter due ([`QuickUi::enter_for`]) is a line's: the text behind it goes [`PRELUDE_GAP`] after.
     enter_then_text: bool,
     /// The lines typed before a text (e2e).
@@ -623,6 +711,7 @@ impl QuickUi {
             enter_for: None,
             held: None,
             refused: None,
+            page_start: None,
             draft: None,
             sent_out: false,
             sessions: HashMap::new(),
@@ -745,6 +834,13 @@ impl QuickUi {
         self.draft.take().unwrap_or_default()
     }
 
+    /// `msg` was not sent: the bar keeps what the person wrote of it, and their earlier text when that is nothing.
+    fn keep(&mut self, msg: &Msg) {
+        if !msg.of_page() {
+            self.draft = Some(msg.own.clone());
+        }
+    }
+
     /// `text`, refused before, went after all (the card's "Start"): it is no draft any more, nor in the field (`left`).
     fn went(&mut self, text: &str, left: &str) {
         if self.draft.as_deref() == Some(text) {
@@ -767,11 +863,11 @@ impl QuickUi {
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
             "sent": self.sent,
-            "held": self.held.as_ref().map(|h| h.text.clone()),
+            "held": self.held.as_ref().map(|h| h.msg.text.clone()),
             "held_prelude": self.held.as_ref().and_then(|h| h.prelude.as_ref().map(|p| p.line.clone())),
             "restart": self.restart.as_ref().map(|r| serde_json::json!({"old": r.old, "new": r.new})),
             "preludes": self.preludes,
-            "after_prelude": self.after_prelude.as_ref().map(|(_, t)| t),
+            "after_prelude": self.after_prelude.as_ref().map(|(_, m)| &m.text),
             "queue": self.queue.json(),
             "card": self.queue.shown.as_ref().map(CardModel::to_json),
             "cards": self.cards,
@@ -909,12 +1005,7 @@ impl Ctl {
             // The send dot follows the pinch (or comes at once with no motion, where the bar closes at once) and
             // waits for Claude to start (`quick_dot.rs`). A text queued behind a turn that runs takes no events of
             // that turn for its own.
-            let busy = self
-                .win
-                .quick
-                .dot_tab
-                .and_then(|t| self.win.quick.sessions.get(&t))
-                .is_some_and(|s| s.turn_on);
+            let busy = self.quick_dot_busy();
             self.quick_dot_sent(!busy);
         }
         if sent.is_some() {
@@ -1034,7 +1125,8 @@ impl Ctl {
     /// (`/model opus`), or only the text. Then through the gates: written now, held while a session starts (one is
     /// started hidden when there is none), or refused with a card.
     pub(crate) fn quick_send(&mut self, text: &str) -> Sent {
-        use crate::quick_agent::{NoPlan, Plan};
+        use crate::quick_agent::Plan;
+        let msg = &Msg::own(text);
         let running = self.quick_running();
         let plan = match crate::quick_agent::plan(
             &self.win.picker.pick,
@@ -1042,54 +1134,115 @@ impl Ctl {
             &self.win.picker.prefs.custom,
         ) {
             Ok(p) => p,
-            Err(NoPlan::CustomUndefined) => {
-                log::info!("a quick message was not sent: the custom agent is not set up");
-                self.show_card(CardModel::custom_unset());
-                return Sent::Refused;
-            }
-            Err(NoPlan::BadModel) => {
-                log::info!("a quick message was not sent: the model would read as a flag");
-                self.win.quick.refused = Some((None, text.to_string()));
-                self.show_card(CardModel::bad_model());
-                return Sent::Refused;
-            }
+            Err(e) => return self.quick_no_plan(e, msg),
         };
         log::info!("the quick message's plan: {plan:?}");
         match plan {
-            Plan::Send => self.quick_send_gated(None, text, None),
+            Plan::Send => self.quick_send_gated(None, msg, None),
             Plan::Start(_) => {
                 let prelude = self.quick_start_prelude();
-                self.quick_send_gated(None, text, prelude)
+                self.quick_send_gated(None, msg, prelude)
             }
             Plan::Prelude(line) => {
                 let run = Running {
                     agent: self.win.picker.pick.agent,
                     model: self.win.picker.pick.model.clone(),
                 };
-                self.quick_send_gated(None, text, Some(Prelude { line, run }))
+                self.quick_send_gated(None, msg, Some(Prelude { line, run }))
             }
-            Plan::Restart(line) => self.quick_restart(text, &line),
+            Plan::Restart(line) => self.quick_restart(msg, &line),
         }
+    }
+
+    /// The pick cannot be started: a card says why.
+    fn quick_no_plan(&mut self, why: crate::quick_agent::NoPlan, msg: &Msg) -> Sent {
+        use crate::quick_agent::NoPlan;
+        match why {
+            NoPlan::CustomUndefined => {
+                log::info!("a quick message was not sent: the custom agent is not set up");
+                self.show_card(CardModel::custom_unset());
+            }
+            NoPlan::BadModel => {
+                log::info!("a quick message was not sent: the model would read as a flag");
+                self.win.quick.refused = (!msg.of_page()).then(|| (None, msg.clone()));
+                self.show_card(CardModel::bad_model());
+            }
+        }
+        Sent::Refused
+    }
+
+    /// The errors of a page to this window's agent (docs/localhost.md): the one in the terminal tab in front, else one in
+    /// another tab, as it runs and never restarted. With none the bar's pick starts in a tab of its own, in front: what
+    /// runs in the tab that was there (a shell, the page's own server) goes on and gets nothing typed.
+    pub(crate) fn quick_send_page(&mut self, text: &str) -> Sent {
+        let msg = Msg::page(text);
+        if let Some(h) = self.win.quick.held.as_ref() {
+            log::info!("the page's errors were not sent: another text waits");
+            let same = h.msg.text.contains(text);
+            let who = self.agent_name(h.tab);
+            self.show_card(CardModel::page_waits(&who, same));
+            return Sent::Refused;
+        }
+        if let Some(t) = self.quick_agent_tab() {
+            return self.quick_send_gated(Some(t), &msg, None);
+        }
+        let custom = &self.win.picker.prefs.custom;
+        if let Err(e) = crate::quick_agent::plan(&self.win.picker.pick, None, custom) {
+            return self.quick_no_plan(e, &msg);
+        }
+        let was = self.front_tab();
+        let prelude = self.quick_start_prelude();
+        if !self.quick_start_hidden(prelude.is_some()) {
+            let to = To {
+                tab: None,
+                reply: false,
+            };
+            self.quick_refuse(Refusal::NotRunning, to, &msg);
+            return Sent::Refused;
+        }
+        let tab = self.front_tab();
+        self.win.quick.page_start = tab.zip(was);
+        self.quick_hold(To { tab, reply: false }, &msg, prelude);
+        Sent::Held
+    }
+
+    /// The agent of terminal tab `tab` as the list names it, else the one picked in the bar.
+    fn agent_name(&self, tab: Option<u64>) -> String {
+        let known = self.win.quick.sessions.get(&tab.unwrap_or(0));
+        known
+            .map(Session::title)
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| {
+                let p = &self.win.picker;
+                p.pick.agent.name(&p.prefs.custom)
+            })
     }
 
     /// A card's reply to the agent in terminal tab `tab` (`None`: to the bar's own agent, as [`Ctl::quick_send`]). Never
     /// the bar's plan: its pick may be another agent, and it would restart the terminal with that one.
     pub(crate) fn quick_reply(&mut self, tab: Option<u64>, text: &str) -> Sent {
         match tab.filter(|&t| t > 0) {
-            Some(t) => self.quick_send_gated(Some(t), text, None),
+            Some(t) => self.quick_send_gated(Some(t), &Msg::own(text), None),
             None => self.quick_send(text),
         }
+    }
+
+    /// A turn runs in the tab the last text went to: a send dot takes no events of that turn for its own.
+    pub(crate) fn quick_dot_busy(&self) -> bool {
+        (self.win.quick.dot_tab)
+            .and_then(|t| self.win.quick.sessions.get(&t))
+            .is_some_and(|s| s.turn_on)
     }
 
     /// A text through the gates to terminal tab `to` (None: the one in front, or a new one when there is none), with
     /// `prelude` typed first when there is one. A line before the text
     /// while a turn runs waits for the turn's end: Claude Code would queue both and take them as one prompt, so the
     /// line would not run as a command.
-    fn quick_send_gated(&mut self, to: Option<u64>, text: &str, prelude: Option<Prelude>) -> Sent {
+    fn quick_send_gated(&mut self, to: Option<u64>, text: &Msg, prelude: Option<Prelude>) -> Sent {
         let tab = to.or_else(|| self.front_tab());
         let whom = To {
             tab,
-            reply: to.is_some(),
+            reply: to.is_some() && !text.of_page(),
         };
         if tab.is_some() && tab == self.win.quick.restart_old() {
             self.quick_closing(whom, text);
@@ -1176,7 +1329,7 @@ impl Ctl {
     /// restarts the one terminal with it). The old tab stays behind it until the new agent took the text, then closes
     /// ([`Ctl::quick_restart_done`]); when the new agent does not start, the new tab closes and the old one is in front
     /// again ([`Ctl::quick_restart_failed`]).
-    fn quick_restart(&mut self, text: &str, line: &str) -> Sent {
+    fn quick_restart(&mut self, text: &Msg, line: &str) -> Sent {
         let agent = self.win.picker.pick.agent;
         let whom = To {
             tab: self.front_tab(),
@@ -1245,7 +1398,7 @@ impl Ctl {
         let held = restart_hold(new, held, behind, text, prelude, Instant::now());
         self.win.quick.held = Some(held);
         if let Some(h) = left {
-            self.text_left(h.tab, h.text);
+            self.text_left(h.tab, h.msg);
         }
         self.set_tick_rate();
         self.sync_picker();
@@ -1272,7 +1425,7 @@ impl Ctl {
     /// The held text could not go (`why`). In a restart whose old tab still runs: the new tab closes, the old one is in
     /// front again with its session's state, and a card says the agent did not start. A new agent that waits at its
     /// start prompt did start: it stays (the old tab closes), and the card says it waits for the person.
-    fn quick_hold_refused(&mut self, why: Refusal, to: To, text: &str) {
+    fn quick_hold_refused(&mut self, why: Refusal, to: To, text: &Msg) {
         let name = self
             .win
             .quick
@@ -1289,8 +1442,8 @@ impl Ctl {
             self.quick_refuse(why, to, text);
             return;
         }
-        self.win.quick.refused = Some((None, text.to_string()));
-        self.win.quick.draft = Some(text.to_string());
+        self.win.quick.refused = Some((None, text.clone()));
+        self.win.quick.keep(text);
         self.sync_picker();
         self.show_card(CardModel::restart_failed(&name));
     }
@@ -1337,8 +1490,8 @@ impl Ctl {
         self.sync_picker();
         if let Some(h) = held {
             log::info!("a held quick message made room for one to another agent");
-            self.win.quick.draft = Some(h.text);
-            self.show_card(CardModel::made_room(&name, false));
+            self.win.quick.keep(&h.msg);
+            self.show_card(CardModel::made_room(&name, false, !h.msg.of_page()));
         }
     }
 
@@ -1372,7 +1525,7 @@ impl Ctl {
     /// Types `p`'s line into the session first (`/model opus`: a paste, then Enter), and the text [`PRELUDE_GAP`]
     /// after that Enter, once the session took the line. The tab runs `p`'s pick from now on. The line is not one of
     /// the bar's sends (no card waits for it). False when the tab could not take it.
-    fn quick_write_prelude(&mut self, tab: u64, p: &Prelude, text: &str) -> bool {
+    fn quick_write_prelude(&mut self, tab: u64, p: &Prelude, text: &Msg) -> bool {
         let win = self.win_id;
         self.quick_flush_enter();
         let Some(id) = self
@@ -1392,12 +1545,12 @@ impl Ctl {
         self.picker_ran_as(Some(id), p.run.clone());
         self.win.quick.dot_tab = Some(id);
         self.win.quick.after_prelude = Some(match self.win.quick.after_prelude.take() {
-            Some((t, first)) if t == id => (id, join_held(&first, text)),
+            Some((t, first)) if t == id => (id, first.then(text)),
             other => {
                 if let Some((t, first)) = other {
                     self.text_left(Some(t), first);
                 }
-                (id, text.to_string())
+                (id, text.clone())
             }
         });
         self.win.quick.enter_for = Some(id);
@@ -1474,14 +1627,15 @@ impl Ctl {
     /// Writes the text as one paste into terminal tab `tab`, and Enter apart a moment later (from a timer, never a wait
     /// here). False when the tab could not take it. A text that waits behind a line typed first (`/model opus`) is
     /// joined by this one: both go after the line, in their order.
-    fn quick_write(&mut self, tab: u64, text: &str) -> bool {
+    fn quick_write(&mut self, tab: u64, msg: &Msg) -> bool {
         let win = self.win_id;
         if let Some((t, first)) = self.win.quick.after_prelude.as_mut()
             && *t == tab
         {
-            *first = join_held(first, text);
+            *first = first.then(msg);
             return true;
         }
+        let text = msg.text.as_str();
         // An Enter still due from a send a moment ago goes first, so the two texts stay apart.
         self.quick_flush_enter();
         let Some(id) = self
@@ -1548,11 +1702,11 @@ impl Ctl {
 
     /// A text that waited for tab `was`'s session makes room for one of another tab: it was not sent, and the card says
     /// so (one text waits at a time).
-    fn text_left(&mut self, was: Option<u64>, text: String) {
+    fn text_left(&mut self, was: Option<u64>, text: Msg) {
         log::info!("a waiting quick message made room for one to another agent");
         let (who, open) = self.agent_at(was);
-        self.win.quick.draft = Some(text);
-        let mut card = CardModel::made_room(&who, open);
+        self.win.quick.keep(&text);
+        let mut card = CardModel::made_room(&who, open, !text.of_page());
         card.to = was;
         self.show_card(card);
     }
@@ -1571,16 +1725,16 @@ impl Ctl {
     }
 
     /// A text for the tab a restart is about to close: not sent, and the card says so.
-    fn quick_closing(&mut self, to: To, text: &str) {
+    fn quick_closing(&mut self, to: To, text: &Msg) {
         log::info!("a quick message was not sent: its terminal tab is about to close");
         let (who, _) = self.agent_at(to.tab);
-        self.win.quick.draft = Some(text.to_string());
+        self.win.quick.keep(text);
         self.show_card(CardModel::closing(&who));
     }
 
     /// Holds the text for its terminal tab until the session there is ready. A second text while one is held joins it (a
     /// blank line between): both go as one message, none is lost; the wait goes on from the first.
-    fn quick_hold(&mut self, to: To, text: &str, prelude: Option<Prelude>) {
+    fn quick_hold(&mut self, to: To, text: &Msg, prelude: Option<Prelude>) {
         let To { tab, reply } = to;
         if self
             .win
@@ -1596,18 +1750,18 @@ impl Ctl {
             Some(old) if old.tab == tab => Held {
                 tab,
                 reply: reply || old.reply,
-                text: join_held(&old.text, text),
+                msg: old.msg.then(text),
                 since: old.since,
                 prelude: prelude.or(old.prelude),
             },
             old => {
                 if let Some(h) = old {
-                    self.text_left(h.tab, h.text);
+                    self.text_left(h.tab, h.msg);
                 }
                 Held {
                     tab,
                     reply,
-                    text: text.to_string(),
+                    msg: text.clone(),
                     since: Instant::now(),
                     prelude,
                 }
@@ -1643,10 +1797,11 @@ impl Ctl {
             Verdict::Send { .. } => {
                 if let Some(h) = self.win.quick.held.take() {
                     let written = to.is_some_and(|t| match h.prelude.as_ref() {
-                        Some(p) => self.quick_write_prelude(t, p, &h.text),
-                        None => self.quick_write(t, &h.text),
+                        Some(p) => self.quick_write_prelude(t, p, &h.msg),
+                        None => self.quick_write(t, &h.msg),
                     });
                     if written {
+                        self.win.quick.page_start = None;
                         if self.win.quick.restart.as_ref().map(|r| r.new) == to {
                             self.quick_restart_done();
                         }
@@ -1655,7 +1810,7 @@ impl Ctl {
                             tab: h.tab,
                             reply: h.reply,
                         };
-                        self.quick_hold_refused(Refusal::NotRunning, whom, &h.text);
+                        self.quick_hold_refused(Refusal::NotRunning, whom, &h.msg);
                     }
                     self.write_state();
                 }
@@ -1666,7 +1821,7 @@ impl Ctl {
                         tab: h.tab,
                         reply: h.reply,
                     };
-                    self.quick_hold_refused(why, whom, &h.text);
+                    self.quick_hold_refused(why, whom, &h.msg);
                 }
             }
         }
@@ -1674,10 +1829,20 @@ impl Ctl {
 
     /// The text for `to` was not sent: the card says why, its button acts on that tab, and it keeps the text for its
     /// "Start". It names the agent that waits, or the one picked in the bar (which "Start" starts).
-    fn quick_refuse(&mut self, why: Refusal, to: To, text: &str) {
+    fn quick_refuse(&mut self, why: Refusal, to: To, text: &Msg) {
         log::info!("a quick message was not sent: {why:?}");
-        self.win.quick.refused = Some((to.tab, text.to_string()));
-        self.win.quick.draft = Some(text.to_string());
+        if text.of_page() {
+            let who = self.agent_name(to.tab);
+            let gone = why != Refusal::Waiting && self.quick_page_start_undo(to.tab);
+            (self.win.quick.refused, self.win.quick.page_start) = (None, None);
+            let open = !gone && self.agent_at(to.tab).1;
+            let mut card = CardModel::page_refused(why, &who, open);
+            card.to = to.tab.filter(|_| open);
+            self.show_card(card);
+            return;
+        }
+        self.win.quick.refused = Some((to.tab, text.clone()));
+        self.win.quick.keep(text);
         let (who, open) = self.agent_at(to.tab);
         if to.reply {
             let mut card = CardModel::reply_refused(why, &who, open);
@@ -1699,6 +1864,22 @@ impl Ctl {
         let mut card = CardModel::refused_for(why, &name);
         card.to = to.tab;
         self.show_card(card);
+    }
+
+    /// The agent that a page's errors started in tab `tab` did not come: the tab closes, and the one that was in front is
+    /// there again. False when it is another tab, or that one is gone.
+    fn quick_page_start_undo(&mut self, tab: Option<u64>) -> bool {
+        let Some((new, was)) = self.win.quick.page_start.take() else {
+            return false;
+        };
+        if Some(new) != tab || !self.agent_at(Some(was)).1 {
+            return false;
+        }
+        let front = front_after(self.front_tab(), new, was);
+        self.close_term_tab(new, front);
+        self.prune_sessions();
+        self.sync_picker();
+        true
     }
 
     /// An agent of this window waits for the person, who is in another window: that one says so too, or the card would
@@ -1941,10 +2122,10 @@ impl Ctl {
                     } else {
                         match self.quick_start_cmd() {
                             Some(start) => {
-                                let typed =
-                                    self.win.term.panel.as_mut().is_some_and(|p| {
-                                        !closed && p.start_in_front(start.clone())
-                                    });
+                                // Not into a program that runs there (a dev server): then a tab of its own.
+                                let typed = self.win.term.panel.as_mut().is_some_and(|p| {
+                                    !closed && !p.front_runs() && p.start_in_front(start.clone())
+                                });
                                 let started = typed || self.start_terminal_hidden(start);
                                 if started {
                                     let prelude = self.quick_start_prelude().is_some();
@@ -1959,7 +2140,7 @@ impl Ctl {
                 match refused {
                     Some((_, text)) if started => {
                         let left = self.win.qwin.text();
-                        self.win.quick.went(&text, &left);
+                        self.win.quick.went(&text.own, &left);
                         let tab = self.front_tab();
                         self.quick_hold(To { tab, reply: false }, &text, prelude);
                     }
@@ -2082,17 +2263,17 @@ mod tests {
         let old = Held {
             tab: Some(1),
             reply: false,
-            text: "one".into(),
+            msg: Msg::own("one"),
             since: t0,
             prelude: Some(claude.clone()),
         };
-        let h = restart_hold(Some(2), Some(old), None, "two", None, later);
+        let h = restart_hold(Some(2), Some(old), None, &Msg::own("two"), None, later);
         assert_eq!(
             h,
             Held {
                 tab: Some(2),
                 reply: false,
-                text: "one\n\ntwo".into(),
+                msg: Msg::own("one\n\ntwo"),
                 since: later,
                 prelude: None
             }
@@ -2108,14 +2289,38 @@ mod tests {
         let h = restart_hold(
             None,
             None,
-            Some("zero".into()),
-            "two",
+            Some(Msg::own("zero")),
+            &Msg::own("two"),
             Some(aider.clone()),
             later,
         );
-        assert_eq!(h.text, "zero\n\ntwo");
+        assert_eq!(h.msg.text, "zero\n\ntwo");
         assert_eq!(h.prelude, Some(aider));
-        assert_eq!(restart_hold(None, None, None, "x", None, later).text, "x");
+        let x = Msg::own("x");
+        assert_eq!(restart_hold(None, None, None, &x, None, later).msg, x);
+    }
+
+    /// Review of PR 192: a page's errors that were held and then refused took the place of the person's kept text.
+    #[test]
+    fn a_page_s_errors_never_become_the_bar_s_text() {
+        let mut q = QuickUi::new();
+        q.draft = Some("mine".into());
+        let page = Msg::page("The page shows 3 errors");
+        q.keep(&page);
+        assert_eq!(q.open_text(""), "mine");
+        // Joined by a text of the person's while they waited: that part alone comes back.
+        let both = page.then(&Msg::own("and this")).then(&Msg::own("too"));
+        assert_eq!(both.text, "The page shows 3 errors\n\nand this\n\ntoo");
+        q.keep(&both);
+        assert_eq!(q.open_text(""), "and this\n\ntoo");
+        assert_eq!(Msg::own("a").then(&page).own, "a");
+        for why in [Refusal::Waiting, Refusal::NotRunning, Refusal::NotLinked] {
+            let c = CardModel::page_refused(why, "Claude", true);
+            assert!(c.verdict.ends_with("errors were not sent."));
+            assert_eq!(c.action, Some(CardAction::OpenTerminal));
+        }
+        let room = CardModel::made_room("Claude", false, false);
+        assert!(!room.verdict.contains("keeps"), "{}", room.verdict);
     }
 
     #[test]

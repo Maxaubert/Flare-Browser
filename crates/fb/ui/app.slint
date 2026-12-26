@@ -365,6 +365,12 @@ export component AppWindow inherits Window {
     callback site-menu-dismissed();
     out property <length> perm-x: bar.perm-x;
     out property <length> perm-w: bar.perm-w;
+    // The errors of the local page in front: the count ("" for none), its tooltip and its place.
+    in property <string> issues;
+    in property <string> issues-tip;
+    callback issues-send();
+    out property <length> issues-x: bar.issues-x;
+    out property <length> issues-w: bar.issues-w;
     in property <string> zoom;
     callback zoom-reset();
     out property <length> zoom-x: bar.zoom-x;
@@ -715,6 +721,14 @@ export component AppWindow inherits Window {
     in-out property <string> term-find-query;
     in property <string> term-find-readout;
     in property <string> term-status;
+    // The local address the terminal shows, offered in its header, and the offer's box.
+    in property <string> term-offer;
+    in property <string> term-offer-tip;
+    callback term-offer-answer(bool);
+    out property <length> term-offer-x: term.offer-x;
+    out property <length> term-offer-y: term.offer-y;
+    out property <length> term-offer-w: term.offer-w;
+    out property <length> term-offer-h: term.offer-h;
     // The terminal's loading cover (PR 30): "Starting <tool>...", "" for none.
     in property <string> term-loading;
     in property <length> page-box-x;
@@ -1470,6 +1484,9 @@ export component AppWindow inherits Window {
                         find-query <=> root.term-find-query;
                         find-readout: root.term-find-readout;
                         status: root.term-status;
+                        offer: root.term-offer;
+                        offer-tip: root.term-offer-tip;
+                        offer-answer(open) => { root.term-offer-answer(open); }
                         loading: root.term-loading;
                         key(t, c, s, a) => { return root.term-key(t, c, s, a); }
                         dock(i) => { root.term-dock(i); }
@@ -1599,6 +1616,9 @@ export component AppWindow inherits Window {
                 suggest-move(d) => { root.suggest-move(d); }
                 blurred => { root.address-blurred(); }
                 star-clicked => { root.star-clicked(); }
+                issues: root.issues;
+                issues-tip: root.issues-tip;
+                issues-send => { root.issues-send(); }
                 zoom: root.zoom;
                 zoom-reset => { root.zoom-reset(); }
                 site-clicked(x, y, h) => { root.site-card(x, y, h); }

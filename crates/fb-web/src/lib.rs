@@ -4,7 +4,8 @@
 //! logic's tests. `backend` is the trait and the events between them and the window. `url` holds the
 //! address rules and the overlay state machine, `walls` the navigation and permission decisions, `slot`
 //! where a view sits, `site` what one site is to the site card, `switches` the engine's Chromium switches,
-//! `favicon` the sharp page icon.
+//! `favicon` the sharp page icon, `page_watch` the errors of a local page, `runtime_use` who has the DevTools Runtime
+//! domain.
 
 pub mod backend;
 #[cfg(windows)]
@@ -18,7 +19,11 @@ pub mod glance;
 #[cfg(windows)]
 pub mod host;
 #[cfg(windows)]
+mod page_watch;
+#[cfg(windows)]
 mod page_zoom;
+#[cfg(windows)]
+mod runtime_use;
 mod scripts;
 pub mod site;
 #[cfg(windows)]

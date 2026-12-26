@@ -1103,6 +1103,11 @@ impl Emulator {
         self.links.lines_scanned()
     }
 
+    /// The marks of the last `link_marks`: what the last painted screen links to.
+    pub fn last_links(&self) -> &[LinkMark] {
+        self.link_last.as_deref().unwrap_or_default()
+    }
+
     /// The mark under a viewport cell, from the last `link_marks` (None before the first scan).
     pub fn link_at_view(&self, row: usize, col: usize) -> Option<LinkMark> {
         let abs = self.viewport_top() + row;

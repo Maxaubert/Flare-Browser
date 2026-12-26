@@ -307,7 +307,7 @@ fn num4(v: &Value) -> [f64; 4] {
 
 /// The store page's button, clicked as the person would: a press and a release through DevTools at its middle
 /// (trusted events, as the app's script asks for).
-fn click_store_button(run: &mut Run) -> Result<(), String> {
+pub(crate) fn click_store_button(run: &mut Run) -> Result<(), String> {
     let r = run.script(
         false,
         "(() => { const r = document.getElementById('store-btn').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()",
@@ -327,6 +327,12 @@ fn click_store_button(run: &mut Run) -> Result<(), String> {
 
 /// The text of the store page's button, and how many clicks reached the page's own handler.
 const STORE_BUTTON_JS: &str = "[document.getElementById('store-btn').textContent.trim(), document.body.dataset.ownClicks || '0']";
+
+/// A store that gives the probe extension: where its package comes from, and its id.
+pub(crate) fn fake_store() -> Result<(String, String), String> {
+    let (crx, id) = probe_crx()?;
+    Ok((serve_crx(crx)?, id))
+}
 
 /// `ext-store-button` (PR 14; it replaces PR 11's `ext-store-add`).
 pub fn store_button(ctx: &Ctx) -> Result<(), String> {

@@ -79,6 +79,8 @@ pub enum Call {
     Cdp(String, u64, String, String),
     /// An answer to the bridge's script: tab, context and the script.
     BridgeReply(String, i64, String),
+    /// `set_local_watch`.
+    LocalWatch(bool),
     /// The app's own site was mapped (host, folder) or unmapped.
     MapSite(String, Option<std::path::PathBuf>),
     /// A view was asked for in a slot that is not a tab's page (an overlay).
@@ -527,6 +529,10 @@ impl WebBackend for FakeWeb {
 
     fn set_page_bridge(&mut self, bridge: Option<PageBridge>) {
         self.state.borrow_mut().bridge = bridge;
+    }
+
+    fn set_local_watch(&mut self, on: bool) {
+        self.state.borrow_mut().calls.push(Call::LocalWatch(on));
     }
 
     fn map_site(&mut self, host: &str, folder: Option<&Path>) {

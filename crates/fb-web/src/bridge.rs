@@ -8,7 +8,8 @@
 //! - At each navigation of the main frame the Runtime domain is turned on when the new address is one the bridge has
 //!   a script for (the binding's calls are reported only then). It is turned off once a new document at another
 //!   address commits (not at the start: a navigation that never commits leaves the store's document and its
-//!   binding in place), so no other site runs with it. `Runtime.addBinding` names the binding for the bridge's
+//!   binding in place), so no other site runs with it for the bridge ([`crate::runtime_use`] shares it with the watch
+//!   of a local page's errors). `Runtime.addBinding` names the binding for the bridge's
 //!   world with each turn on (turning it off drops it).
 //! - Once a main-frame document's DOM is loaded, at such an address, the script runs in a new world of the bridge's in
 //!   it (`Page.createIsolatedWorld`, then `Runtime.evaluate`): one world per document. (Not
@@ -17,7 +18,6 @@
 //!   store's moves inside one document (`history.pushState`) keep the document and its script, which follows them.
 //! - The app answers with `Runtime.evaluate` in that context, never as the person's gesture.
 
-use std::cell::Cell as Flag;
 use std::rc::Rc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -29,17 +29,42 @@ use windows::core::{Interface, PCWSTR, PWSTR};
 
 use crate::backend::{BRIDGE_BINDING, BRIDGE_WORLD, PageBridge, ViewSink, WebEvent};
 use crate::filter::Cell;
+use crate::runtime_use::RuntimeUse;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
+pub(crate) fn get_string(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
     let mut p = PWSTR::null();
     match f(&mut p) {
         Ok(()) => webview2_com::take_pwstr(p),
         Err(_) => String::new(),
     }
+}
+
+/// How much of a long text's end is read with its start.
+const END_READ: usize = 64;
+
+/// [`get_string`], but no more than the first `max` characters (UTF-16) are copied; and when more came, the text's last
+/// ones ([`END_READ`]).
+fn get_start(
+    max: usize,
+    f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>,
+) -> (String, Option<String>) {
+    let mut p = PWSTR::null();
+    if f(&mut p).is_err() || p.is_null() {
+        return (String::new(), None);
+    }
+    // SAFETY: the string is ours until `take_pwstr` frees it, and ends with a NUL.
+    let all = unsafe { p.as_wide() };
+    let end = (all.len() > max)
+        .then(|| String::from_utf16_lossy(&all[all.len().saturating_sub(END_READ)..]));
+    if end.is_some() {
+        // SAFETY: `max` is a place inside the string; `all` is not used any more.
+        unsafe { *p.0.add(max) = 0 };
+    }
+    (webview2_com::take_pwstr(p), end)
 }
 
 /// Calls the DevTools method `method` with `params`; `then` gets the answer's JSON (None: it failed).
@@ -70,6 +95,42 @@ pub(crate) fn call(
             f(None);
         }
     }
+}
+
+/// Hears the DevTools event `name` of the view: `got` has its parameters (JSON), once its domain is on.
+pub(crate) fn hear(
+    webview: &ICoreWebView2,
+    name: &'static str,
+    got: impl Fn(&ICoreWebView2, String) + 'static,
+) {
+    hear_start(webview, name, usize::MAX, move |w, json, _| got(w, json));
+}
+
+/// [`hear`], with no more than the first `max` characters of an event's parameters, and their end when more came.
+pub(crate) fn hear_start(
+    webview: &ICoreWebView2,
+    name: &'static str,
+    max: usize,
+    got: impl Fn(&ICoreWebView2, String, Option<String>) + 'static,
+) {
+    let wide_name = wide(name);
+    // SAFETY: a live view; `wide_name` is NUL-terminated and outlives the call.
+    let receiver = unsafe { webview.GetDevToolsProtocolEventReceiver(PCWSTR(wide_name.as_ptr())) };
+    let Ok(receiver) = receiver else {
+        log::warn!("the DevTools event {name} cannot be heard");
+        return;
+    };
+    let h = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |w, args| {
+        if let (Some(w), Some(args)) = (w, args) {
+            // SAFETY: `args` is the live argument of this callback.
+            let (json, end) = get_start(max, |p| unsafe { args.ParameterObjectAsJson(p) });
+            got(&w, json, end);
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: the receiver and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { receiver.add_DevToolsProtocolEventReceived(&h, &mut token) };
 }
 
 /// The parameters of the binding's add.
@@ -120,16 +181,13 @@ pub fn world_context(json: &str) -> Option<i64> {
 #[derive(Clone)]
 pub(crate) struct DocBridge {
     source: Cell<PageBridge>,
-    /// The view's Runtime domain is on.
-    runtime: Rc<Flag<bool>>,
+    /// The view's Runtime domain, shared with the watch of a local page's errors.
+    runtime: Rc<RuntimeUse>,
 }
 
 impl DocBridge {
-    pub(crate) fn new(source: Cell<PageBridge>) -> Self {
-        Self {
-            source,
-            runtime: Rc::default(),
-        }
+    pub(crate) fn new(source: Cell<PageBridge>, runtime: Rc<RuntimeUse>) -> Self {
+        Self { source, runtime }
     }
 
     /// The script for `url`, when the bridge has one.
@@ -143,31 +201,15 @@ impl DocBridge {
 
     /// The view is new: its binding's calls are heard, and its documents get the script once their DOM is loaded.
     pub(crate) fn hear(&self, webview: &ICoreWebView2, sink: ViewSink) {
-        let name = wide("Runtime.bindingCalled");
-        // SAFETY: a live view; `name` is NUL-terminated and outlives the call.
-        let receiver = unsafe { webview.GetDevToolsProtocolEventReceiver(PCWSTR(name.as_ptr())) };
-        match receiver {
-            Ok(receiver) => {
-                let h =
-                    DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_w, args| {
-                        let Some(args) = args else { return Ok(()) };
-                        // SAFETY: `args` is the live argument of this callback.
-                        let json = get_string(|p| unsafe { args.ParameterObjectAsJson(p) });
-                        if let Some((context, payload)) = called(&json) {
-                            sink.send(|tab| WebEvent::Bridge {
-                                tab,
-                                context,
-                                payload,
-                            });
-                        }
-                        Ok(())
-                    }));
-                let mut token = 0i64;
-                // SAFETY: the receiver and the handler are live COM objects; `token` is a valid out value.
-                let _ = unsafe { receiver.add_DevToolsProtocolEventReceived(&h, &mut token) };
+        hear(webview, "Runtime.bindingCalled", move |_, json| {
+            if let Some((context, payload)) = called(&json) {
+                sink.send(|tab| WebEvent::Bridge {
+                    tab,
+                    context,
+                    payload,
+                });
             }
-            Err(_) => log::warn!("the page bridge's calls cannot be heard"),
-        }
+        });
         let Ok(w2) = webview.cast::<ICoreWebView2_2>() else {
             return;
         };
@@ -192,7 +234,7 @@ impl DocBridge {
     /// turns it off once another document is in place.
     pub(crate) fn navigating(&self, webview: &ICoreWebView2, url: &str) {
         if Self::script(&self.source, url).is_some() {
-            self.set_runtime(webview, true);
+            self.runtime.set_bridge(webview, true);
         }
     }
 
@@ -200,31 +242,7 @@ impl DocBridge {
     /// for it.
     pub(crate) fn committed(&self, webview: &ICoreWebView2, url: &str) {
         let want = Self::script(&self.source, url).is_some();
-        self.set_runtime(webview, want);
-    }
-
-    fn set_runtime(&self, webview: &ICoreWebView2, want: bool) {
-        if want == self.runtime.get() {
-            return;
-        }
-        self.runtime.set(want);
-        let method = if want {
-            "Runtime.enable"
-        } else {
-            "Runtime.disable"
-        };
-        call(webview, method, "{}", move |a| {
-            if a.is_none() {
-                log::warn!("the page bridge's {method} failed");
-            }
-        });
-        if want {
-            call(webview, "Runtime.addBinding", &binding_params(), |answer| {
-                if answer.is_none() {
-                    log::warn!("the page bridge's binding could not be added");
-                }
-            });
-        }
+        self.runtime.committed(webview, url, want);
     }
 }
 
@@ -267,6 +285,21 @@ pub(crate) fn reply(webview: &ICoreWebView2, context: i64, js: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_text_is_read_to_its_limit() {
+        let read = |max| {
+            get_start(max, |p| {
+                // SAFETY: a valid out value; the string is freed by its reader.
+                unsafe { *p = webview2_com::pwstr_from_str("abcdef") };
+                Ok(())
+            })
+        };
+        assert_eq!(read(3), ("abc".to_string(), Some("abcdef".to_string())));
+        for max in [6, 7, usize::MAX] {
+            assert_eq!(read(max), ("abcdef".to_string(), None), "{max}");
+        }
+    }
 
     #[test]
     fn only_a_call_of_our_binding_is_heard() {

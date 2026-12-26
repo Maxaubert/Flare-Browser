@@ -25,6 +25,7 @@ mod glance;
 mod import;
 mod layout;
 mod links;
+mod local;
 mod newtab_preload;
 mod newtab_smooth;
 mod newtab_url;
@@ -256,6 +257,18 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
     ("page-full-keys", page_full::keys, Needs::HiddenDesktop),
     ("permission-icon", permission_icon::dark, Needs::Nothing),
+    ("local-chip", local::chip, Needs::Nothing),
+    ("local-chip-light", local::chip_light, Needs::Nothing),
+    ("local-chip-focus", local::chip_focus, Needs::HiddenDesktop),
+    ("local-sleep", local::sleep, Needs::Nothing),
+    ("local-wait", local::wait, Needs::Nothing),
+    ("local-errors", local::errors, Needs::Nothing),
+    ("local-errors-light", local::errors_light, Needs::Nothing),
+    ("local-bridge", local::bridge, Needs::Nothing),
+    ("local-send", local::send, Needs::Nothing),
+    ("local-send-server", local::send_server, Needs::Nothing),
+    ("local-send-fails", local::send_fails, Needs::Nothing),
+    ("local-link", local::link, Needs::Nothing),
     ("site-card", site_data::card, Needs::Nothing),
     ("site-card-light", site_data::card_light, Needs::Nothing),
     ("site-forget", site_data::forget, Needs::Nothing),
@@ -595,6 +608,13 @@ impl Run {
             .args(flags);
         if std::env::var("FB_E2E_NO_AHEAD").is_ok_and(|v| v == "1") {
             command.arg("--e2e-no-view-ahead");
+        }
+        // Any scenario with the localhost tools on (`local.rs`), as in a normal run.
+        let local = std::ffi::OsStr::new("--e2e-local-tools");
+        if std::env::var("FB_E2E_LOCAL_TOOLS").is_ok_and(|v| v == "1")
+            && !flags.iter().any(|f| f == local)
+        {
+            command.arg(local);
         }
         // No address: the app opens what its session holds.
         if !url.is_empty() {

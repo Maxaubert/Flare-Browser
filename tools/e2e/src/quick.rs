@@ -1381,6 +1381,11 @@ fn bare_shell(ctx: &Ctx) -> Result<(), String> {
         ),
         &s,
     )?;
+    check(
+        tab(&s)["shell_child"] == false,
+        "a bare prompt runs no program, so the card's button may type into it",
+        &s,
+    )?;
     run.key("ctrl+`")?;
     run.wait_for("the panel hidden", WAIT, |s| s["term"]["open"] == false)?;
     open_bar(ctx, &mut run, "quick-send-shell")?;

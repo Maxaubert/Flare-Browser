@@ -385,10 +385,11 @@ impl Shell {
         diag::begin(diag::Kind::NewTab, &id);
         diag::waits(&id);
         // As `make_view` has it for a new tab at this address, but its view is there.
-        let page = PageState {
+        let mut page = PageState {
             ready: true,
             ..PageState::new_start(url)
         };
+        page.own.send(url);
         self.pages.insert(id.clone(), page);
         self.web.set_muted(&id, false);
         // Not `go_to`: that is the person sending the tab somewhere.

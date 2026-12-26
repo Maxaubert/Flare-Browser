@@ -9,6 +9,7 @@ mod events;
 mod ext;
 mod glance;
 mod keys;
+mod local;
 mod nav;
 mod ntp;
 mod omni;

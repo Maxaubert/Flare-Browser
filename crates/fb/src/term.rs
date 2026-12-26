@@ -157,6 +157,8 @@ pub struct TermTab {
     /// The person typed into it, or the bar wrote to it, since the agent's start: the agent list reads its screen for
     /// start prompts only before that (an answer may hold any words). The send gate has its own rule.
     touched: bool,
+    /// The local address on its screen, offered in the header (docs/localhost.md).
+    offers: crate::local_page::Offers,
 }
 
 /// The shell a tab starts: PowerShell 7 when it is installed, else Windows PowerShell (`fb_shells`). The first
@@ -243,6 +245,7 @@ impl TermTab {
             agent_settled: false,
             agent_written: false,
             touched: false,
+            offers: Default::default(),
         })
     }
 
@@ -286,6 +289,7 @@ impl TermTab {
             agent_settled: false,
             agent_written: false,
             touched: false,
+            offers: Default::default(),
         };
         (tab, rx)
     }
@@ -1523,6 +1527,12 @@ impl Panel {
         self.send_key_to(id, key)
     }
 
+    /// A program runs in the shell of the tab in front (a dev server). Looks at the system's processes: not each frame.
+    pub fn front_runs(&self) -> bool {
+        self.active_tab()
+            .is_some_and(|t| !t.ended() && fb_win::proc_watch::has_child(t.pid()))
+    }
+
     /// Types `start` into the tab in front's shell, which waits behind its loading cover again (the card's "Start
     /// Claude"). False when there is no live tab.
     pub fn start_in_front(&mut self, start: StartCmd) -> bool {
@@ -1890,10 +1900,33 @@ impl Panel {
         self.repaint = false;
         let find_open = self.find_open;
         // The lock is let go before the paint (milliseconds): the shell's output goes on meanwhile.
-        let decor = self.view.capture(&mut tab.emu(), focused, find_open);
+        let (decor, links) = {
+            let mut emu = tab.emu();
+            let decor = self.view.capture(&mut emu, focused, find_open);
+            let mut marks: Vec<_> = emu.last_links().iter().collect();
+            marks.sort_by_key(|m| m.pieces.first().map(|p| (p.row, p.col)));
+            let links: Vec<String> = marks
+                .into_iter()
+                .filter_map(|m| link_to_open(&m.target, emu.shown_for(m).as_deref()))
+                .collect();
+            (decor, links)
+        };
+        if let Some(t) = self.tabs.get_mut(self.active) {
+            t.offers.look(&links);
+        }
         let img = self.view.paint(&decor, w, h);
         self.frames += 1;
         Some(img)
+    }
+
+    /// The local address the header offers.
+    pub fn offer(&self) -> Option<&str> {
+        self.tabs.get(self.active)?.offers.offer()
+    }
+
+    /// The offer was opened, or refused with its x: its address.
+    pub fn answer_offer(&mut self, opened: bool) -> Option<String> {
+        self.tabs.get_mut(self.active)?.offers.answer(opened)
     }
 
     /// Ends every shell and waits at most `within` for their threads (a quit never hangs on a console host).
@@ -2162,6 +2195,39 @@ mod tests {
         assert_eq!(p.send_key(b""), None);
         assert_eq!(p.send_key(b"2"), Some(3));
         assert_eq!(rx.try_recv().unwrap(), b"2".to_vec());
+    }
+
+    /// The local address on the painted screen is offered, a wrapped one whole; a site's is not.
+    #[test]
+    fn the_painted_screens_local_address_is_offered() {
+        let mut p = Panel::new(1.0, true);
+        assert_eq!(p.offer(), None);
+        let (tab, _rx) = TermTab::listened(4);
+        p.tabs.push(tab);
+        p.active = 0;
+        p.body = (320, 400);
+        let show = |p: &mut Panel, text: &str| {
+            p.tabs[0].emu().feed(text.as_bytes());
+            assert!(p.frame(true, true).is_some());
+            p.offer().map(str::to_string)
+        };
+        assert_eq!(show(&mut p, "see https://example.com/a\r\n"), None);
+        let cols = p.tabs[0].emu().cols();
+        let long = format!("http://localhost:5173/{}", "a".repeat(cols));
+        assert_eq!(show(&mut p, &format!("{long}\r\n")), Some(long));
+        let vite = "  Local:   http://localhost:5174/\r\n  Network: http://192.168.1.4:5174/\r\n";
+        assert_eq!(
+            show(&mut p, vite).as_deref(),
+            Some("http://localhost:5174/")
+        );
+        // Opened: quiet while it stands there.
+        assert!(p.answer_offer(true).is_some());
+        assert_eq!(show(&mut p, "x"), None);
+        assert_eq!(show(&mut p, "\x1b[2J\x1b[3J\x1b[H"), None);
+        assert_eq!(
+            show(&mut p, vite).as_deref(),
+            Some("http://localhost:5174/")
+        );
     }
 
     /// The quick message bar's send (docs/quick-message.md 2.1): only into a program that asked for bracketed paste,

@@ -506,6 +506,7 @@ impl Ctl {
             "x": app.get_zoom_x(),
             "w": app.get_zoom_w(),
         });
+        state["local"] = self.local_json(&app);
         state["drag"] = self.drag_json();
         // The old keys, from the bar's window (the e2e's scenarios read them).
         let ow = state["omni"]["window"].clone();
@@ -666,6 +667,7 @@ impl Ctl {
         state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
         state["agents"] = self.agents_json();
+        state["terminals"] = self.plain_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
         state["page_keys"] = serde_json::json!({
             "heard": fb_web::host::heard_keys().iter().map(|(k, taken)| serde_json::json!({
@@ -1378,6 +1380,17 @@ impl Ctl {
             Cmd::ZoomChip => {
                 let (x, w) = (app.get_zoom_x(), app.get_zoom_w());
                 click_at(&app, x + w / 2.0, 18.0);
+            }
+            Cmd::IssuesSend => {
+                let (x, w) = (app.get_issues_x(), app.get_issues_w());
+                click_at(&app, x + w / 2.0, 18.0);
+            }
+            Cmd::TermOffer(open) => {
+                let (x, y) = (app.get_term_offer_x(), app.get_term_offer_y());
+                let (w, h) = (app.get_term_offer_w(), app.get_term_offer_h());
+                // The x is the last 22 px of it.
+                let at = if open { x + 20.0 } else { x + w - 11.0 };
+                click_at(&app, at, y + h / 2.0);
             }
             Cmd::FullEdge(on) => self.full_edge(on),
             Cmd::FullBannerClick => self.full_banner_click(),
