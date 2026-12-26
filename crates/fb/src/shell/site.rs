@@ -274,7 +274,10 @@ impl Shell {
         self.site_failed.retain(|o| !site.holds(o));
         panel.failed = self.site_failed.len() < told;
         self.win.site_menu = Some(panel);
-        self.count_site(&site, &tab);
+        // What the site keeps in the person's profile is not this page's.
+        if !self.win.private {
+            self.count_site(&site, &tab);
+        }
         self.follow_overlay(Instant::now());
     }
 
@@ -348,7 +351,9 @@ impl Shell {
             }
             SiteStep::Card => {
                 let busy = self.site_busy(&panel.origin);
-                let facts = if busy {
+                let facts = if self.win.private {
+                    "Kept until private windows close".to_string()
+                } else if busy {
                     "Clearing...".to_string()
                 } else {
                     facts_line(&panel.facts)
@@ -358,7 +363,7 @@ impl Shell {
                 let shield = self.shield.view(&panel.origin, blocked);
                 let mut rows = names;
                 rows.push(note(
-                    match Security::of_page(&panel.origin, &self.cert_errors) {
+                    match Security::of_page(&panel.origin, self.bad_certs()) {
                         Security::Secure => "Connection is secure",
                         Security::Broken => "Not secure: bad certificate",
                         _ => "Not secure: not encrypted",
@@ -374,7 +379,7 @@ impl Shell {
                     (true, n) => format!("{n} requests blocked"),
                 }));
                 rows.extend(self.site_permissions().iter().map(|i| note(&i.label())));
-                if !busy {
+                if !busy && !self.win.private {
                     rows.push((
                         "Clear data and reload".into(),
                         "reload",
@@ -435,7 +440,7 @@ impl Shell {
         }
         // A tab's own storage goes with a script in it: no engine call reaches it.
         let open: Vec<String> = (self.pages.iter())
-            .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id))
+            .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id) && !is_private(id))
             .map(|(id, _)| id.clone())
             .collect();
         for id in open {
@@ -526,7 +531,7 @@ impl Shell {
             self.drop_zooms(|s| !site.origins().iter().any(|o| o == s));
         }
         let open: Vec<String> = (self.pages.iter())
-            .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id))
+            .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id) && !is_private(id))
             // On its way to another site: it is left alone.
             .filter(|(_, p)| {
                 site.holds(&p.url) && (!p.loading || p.heading.is_empty() || site.holds(&p.heading))
@@ -687,7 +692,8 @@ impl Shell {
     }
 
     fn run_clear(&mut self, what: ClearWhat, range_s: Option<(f64, f64)>) {
-        let view = self.win.tabs.reserve_id();
+        // The person's own profile, from a private window too.
+        let view = self.ids.next_id();
         self.clear_job = Some(ClearJob {
             view: view.clone(),
             win: self.win_id,
@@ -703,7 +709,9 @@ impl Shell {
     /// The events of the clear's own view, and its answer. True: `e` was one.
     pub(super) fn clear_event(&mut self, e: &WebEvent) -> bool {
         match e {
-            WebEvent::Ready { tab } if std::mem::take(&mut self.owed_due) => self.pay_owed(tab),
+            WebEvent::Ready { tab } if !is_private(tab) && std::mem::take(&mut self.owed_due) => {
+                self.pay_owed(tab)
+            }
             WebEvent::DataCleared { id, result } if self.owed_came(*id, result) => return true,
             _ => {}
         }

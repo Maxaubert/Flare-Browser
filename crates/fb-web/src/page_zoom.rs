@@ -30,6 +30,7 @@ const SAME: f64 = 0.001;
 /// The zoom of one page's view. The view owns it and the handlers hold it weakly: it holds the controller they are on.
 pub(crate) struct PageZoom {
     controller: ICoreWebView2Controller,
+    tab: String,
     rule: Rc<RefCell<Option<ZoomRule>>>,
     /// The factor the page is to have: the app's, or the person's last.
     asked: Cell<f64>,
@@ -47,11 +48,12 @@ impl PageZoom {
     pub(crate) fn hear(
         controller: &ICoreWebView2Controller,
         webview: &ICoreWebView2,
-        rule: Rc<RefCell<Option<ZoomRule>>>,
+        (tab, rule): (&str, Rc<RefCell<Option<ZoomRule>>>),
         sink: ViewSink,
     ) -> Rc<Self> {
         let zoom = Rc::new(Self {
             controller: controller.clone(),
+            tab: tab.to_string(),
             rule,
             asked: Cell::new(1.0),
             committed: Cell::new(None),
@@ -118,7 +120,7 @@ impl PageZoom {
     /// The zoom of a page at `url`, as the app has it now.
     pub(crate) fn rule_of(&self, url: &str) -> f64 {
         let rule = self.rule.borrow().clone();
-        rule.map_or(1.0, |r| r(url))
+        rule.map_or(1.0, |r| r(&self.tab, url))
     }
 
     /// The engine's zoom now.

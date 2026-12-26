@@ -703,7 +703,7 @@ fn the_choices_and_the_result_stay_while_the_settings_tab_is_open() {
 fn a_clear_goes_on_when_its_window_closes() {
     let (mut s, fake, seen) = at_site();
     let main = s.selected();
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     assert!(s.select(two));
     s.new_tab("https://other.example/2", Place::End, true);
     drain(&mut s, &seen);
@@ -727,7 +727,7 @@ fn a_clear_goes_on_when_its_window_closes() {
     assert_eq!(s.view().clear.state, ClearState::Done);
     assert_eq!(fake.controllers(), before - 1);
     // Another window's end leaves the clear alone.
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     s.clear_act("ask", 0);
     s.clear_act("yes", 0);
     let job = s.clear_job.as_ref().map(|j| format!("{j:?}"));

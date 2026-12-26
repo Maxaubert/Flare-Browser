@@ -307,7 +307,7 @@ fn a_window_closed_takes_its_popup_and_a_popups_downloading_view() {
     let (mut s, fake, seen) = shell_with(Some(dir.path().into()));
     s.open(A, rect(800));
     drain(&mut s, &seen);
-    let w = s.new_window().expect("a second window");
+    let w = s.new_window(false).expect("a second window");
     assert!(s.select(w));
     s.place(rect(800));
     s.new_tab("http://one.example/b", Place::End, true);

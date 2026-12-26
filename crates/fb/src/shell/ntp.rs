@@ -27,7 +27,7 @@ impl Shell {
 
     /// The tab `id` gets the web page: it is in use and the Slint page does not stand in for this tab.
     fn web_ntp_for(&self, id: &str) -> bool {
-        self.web_ntp_on() && !self.ntp_fallback.contains(id)
+        self.web_ntp_on() && !self.ntp_fallback.contains(id) && !is_private(id)
     }
 
     /// What is kept of the page in the tab `id` goes (its view closed: nothing is owed any more).
@@ -57,6 +57,7 @@ impl Shell {
     /// A blank tab shows the new tab page when it is not held for the start's extensions and no page opened it.
     fn ntp_eligible(&self, id: &str) -> bool {
         self.hold_tab.as_deref() != Some(id)
+            && !is_private(id)
             && !self.opening_by_page
             && !self.page_opened.contains(id)
             && self.app_page_of(id).is_none()
@@ -390,7 +391,9 @@ impl Shell {
     /// The new tab page is up for `id`: the tiles are asked for again (a fresh list each time it shows).
     fn set_newtab_hidden(&mut self, id: &str) {
         if self.win.newtab_hidden.as_deref() != Some(id) {
-            self.lib.ask_tiles();
+            if !is_private(id) {
+                self.lib.ask_tiles();
+            }
             self.win.newtab_hidden = Some(id.to_string());
         }
     }

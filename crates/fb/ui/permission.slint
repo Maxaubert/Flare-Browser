@@ -37,6 +37,8 @@ export component PermissionDrawer inherits Rectangle {
     in property <string> letter;
     in property <string> text;
     in property <int> more;
+    // No answer is saved (a private window): "Allow always" is not offered.
+    in property <bool> once-only;
     // 0 Allow once, 1 Allow always, 2 Block.
     callback choose(int);
     // The room above the first line (the window's top row, when it sits over the sidebar).
@@ -108,7 +110,7 @@ export component PermissionDrawer inherits Rectangle {
             label: "Allow once";
             clicked => { root.choose(0); }
         }
-        AnswerButton {
+        if !root.once-only: AnswerButton {
             label: "Allow always";
             clicked => { root.choose(1); }
         }

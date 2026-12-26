@@ -53,7 +53,7 @@ export global SettingsKeys {
     out property <string> ai-glow: "show when ai works in a page glow pointer labelled mark";
     out property <string> prompts: "saved prompts quick message bar slash name text snippets templates reuse ctrl+space";
     out property <string> term-start: "new terminal tabs start with shell codex antigravity agy custom command antigravity helper tool tabs already open";
-    out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt";
+    out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt open a private window incognito ctrl+shift+n";
     out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
     out property <string> clear-data: "clear browsing data delete history cookies cache cached files downloads list last hour day week all time private ctrl+shift+delete";
     out property <string> files: "profile files settings.json session.json browser.db saved profile folder window size place history bookmarks downloads sleep window.json saved in the profile folder";
@@ -1524,6 +1524,18 @@ export component SettingsPage inherits Rectangle {
                             whose: "The quick message key";
                             record(on) => { root.quick-key-record(on); }
                             reset => { root.quick-key-reset(); }
+                        }
+                        Row {
+                            divider: true;
+                            title: "Open a private window";
+                            line: "Also in a tab's right click menu.";
+                            Text {
+                                text: "Ctrl+Shift+N";
+                                font-family: Theme.font-ui;
+                                font-size: 13px;
+                                color: Theme.text-soft;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }

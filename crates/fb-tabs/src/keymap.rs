@@ -47,6 +47,8 @@ pub enum Chord {
     CloseTab,
     /// Ctrl+Shift+T: the tab closed last comes back.
     ReopenTab,
+    /// Ctrl+Shift+N: a private window.
+    PrivateWindow,
     /// Ctrl+Tab: the walk of the used list (most recent first).
     NextTab,
     /// Ctrl+Shift+Tab.
@@ -138,6 +140,7 @@ pub mod vk {
     pub const O: u32 = 0x4f;
     pub const J: u32 = 0x4A;
     pub const L: u32 = 0x4C;
+    pub const N: u32 = 0x4E;
     pub const R: u32 = 0x52;
     pub const T: u32 = 0x54;
     pub const W: u32 = 0x57;
@@ -261,6 +264,7 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
     let chord = match k.vk {
         vk::T if c && !s && !a => Chord::NewTab,
         vk::T if c && s && !a => Chord::ReopenTab,
+        vk::N if c && s && !a => Chord::PrivateWindow,
         vk::W | vk::F4 if c && !s && !a => Chord::CloseTab,
         vk::TAB if c && !a => {
             if s {
@@ -316,6 +320,7 @@ pub fn repeats(chord: Chord) -> bool {
         Chord::NewTab
             | Chord::CloseTab
             | Chord::ReopenTab
+            | Chord::PrivateWindow
             | Chord::Address
             | Chord::Bookmark
             | Chord::History
@@ -339,6 +344,7 @@ impl Chord {
             Chord::NewTab => "a new tab",
             Chord::CloseTab => "closing the tab",
             Chord::ReopenTab => "reopening a closed tab",
+            Chord::PrivateWindow => "a private window",
             Chord::NextTab | Chord::PrevTab | Chord::NextInOrder | Chord::PrevInOrder => {
                 "moving between tabs"
             }
@@ -823,6 +829,8 @@ mod tests {
     fn the_find_and_downloads_keys() {
         assert_eq!(chord_of(&ctrl(vk::F)), Some(Chord::Find));
         assert_eq!(chord_of(&ctrl(vk::J)), Some(Chord::Downloads));
+        let shift_n = Key::new(vk::N, true, true, false);
+        assert_eq!(chord_of(&shift_n), Some(Chord::PrivateWindow));
         assert_eq!(
             chord_of(&Key::new(vk::F3, false, false, false)),
             Some(Chord::FindNext)

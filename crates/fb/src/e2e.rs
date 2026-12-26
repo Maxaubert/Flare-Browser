@@ -278,6 +278,8 @@ pub enum Cmd {
     TermCloseHover(bool),
     /// `WM_CLOSE` to the main window, as its title bar's X or Alt+F4 send it (the real close path).
     CloseWindow,
+    /// Addresses from second launches, one right after the other.
+    HandOff(Vec<String>),
     /// The window at `index` (oldest first) is the one the commands act on, the state describes, and used last.
     FocusWindow(usize),
     /// `WM_CLOSE` to every shown window of the UI thread, winit's own hidden one among them.
@@ -762,6 +764,13 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "term-close-hover" => Cmd::TermCloseHover(!v["off"].as_bool().unwrap_or(false)),
         "close-window" => Cmd::CloseWindow,
+        "hand-off" => Cmd::HandOff(match v["url"].as_array() {
+            Some(urls) => urls
+                .iter()
+                .filter_map(|u| Some(u.as_str()?.to_string()))
+                .collect(),
+            None => vec![v["url"].as_str()?.to_string()],
+        }),
         "focus-window" => Cmd::FocusWindow(index("index")?),
         "close-all-windows" => Cmd::CloseAllWindows,
         "lose-loop-window" => Cmd::LoseLoopWindow,
@@ -1044,6 +1053,7 @@ fn dialog_json(d: Option<&crate::extensions::DialogView>) -> Value {
             json!({"mode": "remove", "id": id, "name": name})
         }
         Some(DialogView::Failed(why)) => json!({"mode": "failed", "error": why}),
+        Some(DialogView::EndDownloads(n)) => json!({"mode": "end-downloads", "count": n}),
     }
 }
 
@@ -1060,6 +1070,7 @@ fn probe_json(probe: Option<&ControllerProbe>) -> Value {
             "memory_low": p.memory_low,
             "muted": p.muted,
             "zoom": p.zoom_milli,
+            "in_private": p.in_private,
         })
     }))
 }
@@ -1333,7 +1344,8 @@ pub fn find_json(shell: &Shell, ui: &UiFacts) -> Value {
 /// The downloads: the folder, the list's rows and the button's mark.
 pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
     let d = shell.downloads();
-    let mark = d.mark();
+    let which = shell.downloads_here();
+    let mark = d.mark(which);
     json!({
         "folder": d.folder().map(|p| p.to_string_lossy().into_owned()),
         "loaded": d.loaded(),
@@ -1343,7 +1355,7 @@ pub fn downloads_json(shell: &Shell, ui: &UiFacts) -> Value {
         "active": mark.active,
         "fraction": mark.fraction,
         "done_mark": mark.done,
-        "items": d.items().iter().map(|i| json!({
+        "items": d.items_for(which).map(|i| json!({
             "id": i.id,
             "file": i.file(),
             "path": i.path.to_string_lossy(),
@@ -1423,7 +1435,7 @@ pub fn extensions_json(shell: &Shell, ui: &UiFacts) -> Value {
             "replaces": p.replaces,
             "icon": p.icon.as_ref().map(|i| i.to_string_lossy().into_owned()),
         })),
-        "dialog": dialog_json(x.dialog().as_ref()),
+        "dialog": dialog_json(if shell.close_asked() { shell.view().ext_dialog } else { x.dialog() }.as_ref()),
         "dialog_drawn": ui.dialog_drawn,
         "dialog_focused": ui.dialog_focused,
         "dialog_yes": ui.dialog_yes,

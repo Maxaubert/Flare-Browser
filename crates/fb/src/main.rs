@@ -631,6 +631,8 @@ struct Ctl {
     profile: std::path::PathBuf,
     /// Windows asked for and not there yet: nothing is saved meanwhile (a restore would lose them).
     opening: usize,
+    /// Addresses from other programs that wait for the normal window being made for them.
+    handing: Vec<String>,
     /// The closes asked for and not yet done (`win_glue`).
     closing: std::collections::BTreeSet<WinId>,
     syncing_all: bool,
@@ -887,6 +889,7 @@ impl Ctl {
     fn apply(&mut self, acts: Vec<UiAct>) {
         for act in acts {
             match act {
+                UiAct::NewPrivateWindow => self.open_private_window(),
                 UiAct::FocusAddress => {
                     // A click made before (on the sidebar's New tab row) is not one on the page that follows.
                     self.page_pressed();
@@ -1255,16 +1258,18 @@ impl Ctl {
         app.set_perm_letter(v.perm_drawer.letter.as_str().into());
         app.set_perm_text(v.perm_drawer.text.as_str().into());
         app.set_perm_more(i32::try_from(v.perm_drawer.more).unwrap_or(i32::MAX));
+        app.set_perm_once_only(v.perm_drawer.once_only);
         self.show_site_permissions(app, v);
+        app.set_private_window(v.private);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
-        if self.win.downloads_shown == Some(d.generation()) {
+        let which = self.shell.downloads_here();
+        if self.win.downloads_shown == Some((d.generation(), which)) {
             return;
         }
-        self.win.downloads_shown = Some(d.generation());
+        self.win.downloads_shown = Some((d.generation(), which));
         let rows: Vec<DownloadItem> = d
-            .items()
-            .iter()
+            .items_for(which)
             .map(|i| DownloadItem {
                 id: i.id.to_string().as_str().into(),
                 file: i.file().as_str().into(),
@@ -1344,7 +1349,15 @@ impl Ctl {
         app.set_extensions_open(v.extensions_open);
         app.set_ext_popup_open(v.ext_popup.is_some());
         let x = self.shell.exts();
+        // The dialog's card is not the list's alone: a private window's close asks in it too.
+        let dialog = (x.generation(), v.ext_dialog.clone());
+        let same_dialog = self.win.dialog_shown.as_ref() == Some(&dialog);
         let key = (x.generation(), v.ext_popup.clone());
+        if !same_dialog {
+            self.win.dialog_shown = Some(dialog);
+            self.show_ext_dialog(app, v.ext_dialog.as_ref());
+        }
+        let x = self.shell.exts();
         if self.win.ext_shown.as_ref() == Some(&key) {
             return;
         }
@@ -1379,7 +1392,8 @@ impl Ctl {
         app.set_ext_message(text.as_str().into());
         app.set_ext_message_error(error);
         app.set_ext_busy(x.busy());
-        let buttons = x.buttons();
+        // Extensions are off in a private window.
+        let buttons = if v.private { Vec::new() } else { x.buttons() };
         let open = v.ext_popup.clone();
         let items: Vec<ExtButtonItem> = buttons
             .iter()
@@ -1397,7 +1411,6 @@ impl Ctl {
             })
             .collect();
         set_rows(&self.win.ext_button_model, items, |a, b| a.title == b.title);
-        self.show_ext_dialog(app, v.ext_dialog.as_ref());
     }
 
     /// Shows the extensions' dialog over the page (PR 14), or hides it.
@@ -1436,6 +1449,10 @@ impl Ctl {
             DialogView::Failed(why) => {
                 app.set_ext_dialog_mode(3);
                 app.set_ext_dialog_error(why.as_str().into());
+            }
+            DialogView::EndDownloads(n) => {
+                app.set_ext_dialog_mode(4);
+                app.set_ext_dialog_error(extensions::end_downloads_text(*n).into());
             }
         }
         let icon = icon_path
@@ -2884,7 +2901,7 @@ impl Ctl {
             .set_window_place(self.win_id, win_glue::place_of(&st));
         // `window.json` is the window used last's.
         let front = self.parked.is_empty() || self.shell.front() == self.win_id;
-        if to_save(&mut self.win.window_saved, &st, front) {
+        if !self.shell.private() && to_save(&mut self.win.window_saved, &st, front) {
             self.win.window_store.save(&st);
         }
         // The session keeps each window's place.
@@ -2902,21 +2919,24 @@ impl Ctl {
             log::warn!("a hand-off came while the window quits: ignored");
             return;
         }
-        if let Some(url) = url {
+        // Never into a private window: the address came from another program.
+        self.handing.extend(url);
+        match self.shell.normal_window() {
+            None => self.open_normal_window(),
+            // The window is still being made: it takes them when it is there.
+            Some(id) if !self.select(id) => {}
+            Some(id) => {
+                self.front_window(id);
+                self.open_handed();
+            }
+        }
+    }
+
+    /// The addresses that wait open in the selected window, a normal one.
+    fn open_handed(&mut self) {
+        for url in std::mem::take(&mut self.handing) {
             let acts = self.shell.open_handed(&url);
             self.apply(acts);
-        }
-        if self.real_focus {
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
-            };
-            // SAFETY: plain calls on our own live window, from its own thread.
-            unsafe {
-                if IsIconic(self.win.hwnd as *mut _) != 0 {
-                    ShowWindow(self.win.hwnd as *mut _, SW_RESTORE);
-                }
-                SetForegroundWindow(self.win.hwnd as *mut _);
-            }
         }
     }
 
@@ -3046,6 +3066,8 @@ impl Ctl {
                     let page = self.shell.page_of(&r.id);
                     let bytes = page.and_then(|p| p.favicon.as_deref());
                     let img = bytes.and_then(|b| icon_image(b, px));
+                    // A private page's icon and colour are its row's alone: neither is kept for its site.
+                    let bytes = bytes.filter(|_| !fb_win::private::is_private(&r.id));
 
                     // The icon is its site's: the site of the address it was seen on (the tab may be on another
                     // by now), kept small. The same icon again changes nothing, so the rows are not rebuilt.

@@ -314,6 +314,10 @@ pub fn loop_waits() {
 
 pub fn begin(kind: Kind, tab: &str) {
     crumb(kind.word());
+    // Nothing of a private window is written down: with no action open, its other marks go nowhere.
+    if crate::private::is_private(tab) {
+        return;
+    }
     let stills = stills_open();
     let note = if stills > 0 {
         format!(" stills_open={stills}")

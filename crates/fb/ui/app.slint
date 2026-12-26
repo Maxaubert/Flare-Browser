@@ -6,7 +6,7 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile, AgentRow, NowCard } from "sidebar.slint";
-import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton, PermIcon } from "bar.slint";
+import { WebBar, NavButtons, ToolRow, PrivateChip, ExtButtonItem, WebButton, PermIcon } from "bar.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
@@ -20,7 +20,7 @@ import { ExtDialog, ExtAddedBubble } from "ext_dialog.slint";
 import { TermPanel } from "term.slint";
 import { FaceLook } from "faces.slint";
 import { PermissionDrawer } from "permission.slint";
-import { NewTabPage, NewTile, NewThumb } from "newtab.slint";
+import { NewTabPage, NewTile, NewThumb, PrivatePage } from "newtab.slint";
 
 // A gap of split view, in device pixels from the page area's corner; `row` stands between panes side by side.
 export struct GapBox {
@@ -399,6 +399,8 @@ export component AppWindow inherits Window {
     // The restore card after a bad end is up (`crash_glue`); it is drawn in a window of its own (`crash_window.rs`).
     in property <bool> crash-open;
     in property <bool> newtab-open;
+    // The window is a private one: a chip in the top row, and a page of its own for a new tab.
+    in property <bool> private-window;
     in property <int> newtab-background;
     in property <bool> newtab-has-picture;
     in property <image> newtab-picture;
@@ -480,6 +482,7 @@ export component AppWindow inherits Window {
     in property <string> perm-letter;
     in property <string> perm-text;
     in property <int> perm-more;
+    in property <bool> perm-once-only;
     callback perm-choose(int);
     in property <[PermIcon]> perm-icons;
     callback perm-icon(int, length, length, length, length);
@@ -1262,6 +1265,7 @@ export component AppWindow inherits Window {
                     letter: root.perm-letter;
                     text: root.perm-text;
                     more: root.perm-more;
+                    once-only: root.perm-once-only;
                     top-pad: root.row-across ? 14px : 40px;
                     choose(i) => { root.perm-choose(i); }
                 }
@@ -1359,7 +1363,7 @@ export component AppWindow inherits Window {
                             y: root.pane-newtab.w > 0 ? (root.page-y - root.page-t + root.pane-newtab.y) * 1phx : 0px;
                             width: root.pane-newtab.w > 0 ? root.pane-newtab.w * 1phx : parent.width;
                             height: root.pane-newtab.w > 0 ? root.pane-newtab.h * 1phx : parent.height;
-                            visible: root.newtab-open;
+                            visible: root.newtab-open && !root.private-window;
                             look: root.newtab-background;
                             has-picture: root.newtab-has-picture;
                             picture: root.newtab-picture;
@@ -1370,6 +1374,13 @@ export component AppWindow inherits Window {
                             hide(u, k) => { root.newtab-hide-tile(u, k); }
                             reorder(a, b) => { root.newtab-reorder-tile(a, b); }
                             add(a) => { root.newtab-add-tile(a); }
+                        }
+                        PrivatePage {
+                            x: newtab.x;
+                            y: newtab.y;
+                            width: newtab.width;
+                            height: newtab.height;
+                            visible: root.newtab-open && root.private-window;
                         }
                         history := HistoryPage {
                             x: root.pane-history.w > 0 ? (root.page-x - root.page-l + root.pane-history.x) * 1phx : 0px;
@@ -1442,6 +1453,7 @@ export component AppWindow inherits Window {
                             count: root.shield-count;
                             site: root.shield-site;
                             site-on: root.shield-site-on;
+                            private: root.private-window;
                             all-on: root.shield-all-on;
                             lists-line: root.shield-lists;
                             credits: root.shield-credits;
@@ -1464,6 +1476,7 @@ export component AppWindow inherits Window {
                             message: root.ext-message;
                             message-error: root.ext-message-error;
                             busy: root.ext-busy;
+                            private: root.private-window;
                             field <=> root.ext-field;
                             store-on: root.ext-store-on;
                             get-extensions => { root.ext-get(); }
@@ -1711,7 +1724,7 @@ export component AppWindow inherits Window {
             // 7.8A: the pill that has the keys widens over the tool buttons, which step aside (a click there then
             // lands on the pill, as in Safari). Only where the pill is centered over the page (the new row).
             property <bool> tools-aside: bar.input-has-focus && root.row-across && !self.tools-in-side;
-            property <length> tools-left: self.tools-aside ? self.width - buttons.width : self.width - buttons.width - tools.width;
+            property <length> tools-left: self.tools-aside ? self.width - buttons.width - (root.private-window ? aside-chip.width + Px.snap(8px) : 0px) : self.width - buttons.width - tools.width;
             property <length> middle: (side.width + self.width) / 2;
             property <length> half: min(self.middle - (self.nav-end + Px.snap(8px)), self.tools-left - Px.snap(8px) - self.middle);
             property <bool> centred: self.half * 2 >= Px.snap(240px);
@@ -1804,6 +1817,15 @@ export component AppWindow inherits Window {
             // Never over the sidebar's controls: in the row, the pinned buttons that do not fit beside the bar
             // with all its buttons and a 120 px field are left out; in the sidebar's top, those that do not fit
             // its width.
+            // While the pill covers the tools, a private window's sign stays at its right.
+            aside-chip := PrivateChip {
+                visible: self.on && parent.tools-aside;
+                x: parent.width - buttons.width - self.width - Px.snap(4px);
+                y: (parent.height - self.height) / 2;
+                on: root.private-window;
+                short: tools.private-short;
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
             tools := ToolRow {
                 visible: !parent.tools-aside;
                 x: parent.tools-in-side ? Px.snap(8px) - side.width : max(0px, parent.width - buttons.width - self.width);
@@ -1811,6 +1833,8 @@ export component AppWindow inherits Window {
                     ? parent.side-pinned
                     : Math.floor((parent.width - buttons.width - self.base-w - Px.snap(8px) - Px.snap(224px) - parent.lead) / Px.snap(28px));
                 height: parent.height;
+                private: root.private-window;
+                private-short: root.width < 860px;
                 dl-active: root.dl-active;
                 dl-fraction: root.dl-fraction;
                 dl-done: root.dl-done;

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use fb_store::{PermissionRow, Read, Write};
 use fb_web::PermissionKind;
+use fb_win::private::is_private;
 
 use crate::library::StoreOp;
 
@@ -58,6 +59,8 @@ pub struct DrawerView {
     pub text: String,
     /// More questions wait behind this one.
     pub more: usize,
+    /// A private page's: no answer of it is saved, so "Allow always" is not offered.
+    pub once_only: bool,
 }
 
 /// How a kind of permission stands for the site in front (its icon in the address field).
@@ -119,6 +122,9 @@ pub struct Permissions {
     grants: Vec<Held>,
     /// Blocked by the person's pick, shown in the address field until the tab leaves the origin.
     blocks: Vec<Held>,
+    /// What the person set in an icon's menu in a private tab (None: it asks), for that tab until it leaves the origin.
+    /// It goes before the saved answer.
+    own: Vec<(Held, Option<bool>)>,
     ops: Vec<StoreOp>,
     answers: Vec<(u64, bool)>,
     /// How many questions were settled, and how the last one was (the e2e reads it: what a page then gets also
@@ -186,7 +192,7 @@ impl Permissions {
             kind,
         };
         if self.loaded
-            && let Some(allow) = self.saved.get(&(origin.to_string(), kind)).copied()
+            && let Some(allow) = self.answer_of(&held)
         {
             self.settle(held, id, allow, false);
             return;
@@ -197,6 +203,22 @@ impl Permissions {
             kind,
             origin: origin.to_string(),
         });
+    }
+
+    /// What a request of `held` gets with no question (None: the person is asked). A private page is let in by the person
+    /// alone: a saved Allow asks again. A saved Block holds, and what was said in the tab holds for the tab.
+    fn answer_of(&self, held: &Held) -> Option<bool> {
+        let saved = (self.saved).get(&(held.origin.clone(), held.kind)).copied();
+        if !is_private(&held.tab) {
+            return saved;
+        }
+        if let Some((_, own)) = self.own.iter().find(|(h, _)| h == held) {
+            return *own;
+        }
+        if self.blocks.contains(held) {
+            return Some(false);
+        }
+        saved.filter(|allow| !allow)
     }
 
     fn settle(&mut self, held: Held, id: u64, allow: bool, by_person: bool) {
@@ -225,8 +247,10 @@ impl Permissions {
             kind: r.kind,
         };
         let allow = choice != Choice::Block;
+        self.own.retain(|(h, _)| *h != held);
         self.settle(held, id, allow, true);
-        if choice == Choice::Once {
+        // Nothing said in a private window is saved, nor answers for another tab.
+        if choice == Choice::Once || is_private(&r.tab) {
             return;
         }
         self.saved.insert((r.origin.clone(), r.kind), allow);
@@ -239,11 +263,11 @@ impl Permissions {
         let same: Vec<Request> = self
             .pending
             .iter()
-            .filter(|q| q.origin == r.origin && q.kind == r.kind)
+            .filter(|q| q.origin == r.origin && q.kind == r.kind && !is_private(&q.tab))
             .cloned()
             .collect();
         self.pending
-            .retain(|q| !(q.origin == r.origin && q.kind == r.kind));
+            .retain(|q| !(q.origin == r.origin && q.kind == r.kind) || is_private(&q.tab));
         for q in same {
             let h = Held {
                 tab: q.tab,
@@ -269,6 +293,7 @@ impl Permissions {
         self.pending.retain(|r| r.tab != tab);
         self.grants.retain(|g| g.tab != tab);
         self.blocks.retain(|g| g.tab != tab);
+        self.own.retain(|(g, _)| g.tab != tab);
     }
 
     /// The tab's page is now at `url` (a navigation began or ended). What belonged to another origin ends: a
@@ -288,6 +313,7 @@ impl Permissions {
         }
         self.grants.retain(|g| g.tab != tab || same(&g.origin));
         self.blocks.retain(|g| g.tab != tab || same(&g.origin));
+        self.own.retain(|(g, _)| g.tab != tab || same(&g.origin));
     }
 
     /// The drawer for `tab`.
@@ -309,6 +335,7 @@ impl Permissions {
                 .unwrap_or_default(),
             text: format!("wants to {}.", verb(r.kind)),
             more: self.pending.iter().filter(|q| q.tab == tab).count() - 1,
+            once_only: is_private(tab),
             site,
         }
     }
@@ -323,7 +350,11 @@ impl Permissions {
         [Camera, Microphone, Location, Clipboard]
             .into_iter()
             .filter_map(|kind| {
-                let saved = self.saved.get(&(origin.to_string(), kind)).copied();
+                let saved = self.answer_of(&Held {
+                    tab: tab.to_string(),
+                    origin: origin.to_string(),
+                    kind,
+                });
                 let granted = has(&self.grants, kind);
                 let state = if granted && self.is_open_now(kind) {
                     State::InUse
@@ -350,7 +381,7 @@ impl Permissions {
     /// that wait are answered. Gives the tabs whose page holds a grant that was taken away: they are to be loaded
     /// again (the engine keeps what it gave until then, and a camera's stream goes on).
     pub fn set(&mut self, origin: &str, kind: PermissionKind, setting: Setting) -> Vec<String> {
-        let of = |h: &Held| h.origin == origin && h.kind == kind;
+        let of = |h: &Held| h.origin == origin && h.kind == kind && !is_private(&h.tab);
         let key = (origin.to_string(), kind);
         let allow = match setting {
             Setting::Allow => Some(true),
@@ -388,7 +419,7 @@ impl Permissions {
         if let Some(allow) = allow {
             let (waiting, rest): (Vec<Request>, Vec<Request>) = std::mem::take(&mut self.pending)
                 .into_iter()
-                .partition(|q| q.origin == origin && q.kind == kind);
+                .partition(|q| q.origin == origin && q.kind == kind && !is_private(&q.tab));
             self.pending = rest;
             for q in waiting {
                 let held = Held {
@@ -400,6 +431,46 @@ impl Permissions {
             }
         }
         reload
+    }
+
+    /// The person's pick in an icon's menu of a private tab: for that tab alone, and nothing is saved. True: it held a
+    /// grant that was taken away, so its page is to be loaded again.
+    pub fn set_in_tab(
+        &mut self,
+        tab: &str,
+        origin: &str,
+        kind: PermissionKind,
+        setting: Setting,
+    ) -> bool {
+        let held = Held {
+            tab: tab.to_string(),
+            origin: origin.to_string(),
+            kind,
+        };
+        let allow = match setting {
+            Setting::Allow => Some(true),
+            Setting::Block => Some(false),
+            Setting::Ask => None,
+        };
+        self.own.retain(|(h, _)| *h != held);
+        self.own.push((held.clone(), allow));
+        self.blocks.retain(|b| *b != held);
+        let lost = allow != Some(true) && self.grants.contains(&held);
+        if lost {
+            self.grants.retain(|g| *g != held);
+        }
+        if let Some(allow) = allow {
+            let of = |q: &Request| q.tab == tab && q.origin == origin && q.kind == kind;
+            let ids: Vec<u64> = (self.pending.iter())
+                .filter(|q| of(q))
+                .map(|q| q.id)
+                .collect();
+            self.pending.retain(|q| !of(q));
+            for id in ids {
+                self.settle(held.clone(), id, allow, false);
+            }
+        }
+        lost
     }
 
     /// The site with these origins is forgotten: its saved answers and grants go, and a question of it is denied.
@@ -479,6 +550,61 @@ mod tests {
         p.take_ops();
         p.on_loaded(Some(Vec::new()));
         p
+    }
+
+    /// The icon says what a request there would get: a saved Allow is not one in a private tab, a saved Block is.
+    #[test]
+    fn a_saved_answer_shows_in_a_private_tab_as_it_counts_there() {
+        let mut p = ready();
+        p.set(A, Camera, Setting::Allow);
+        p.set(A, Microphone, Setting::Block);
+        assert_eq!(
+            labels(&p, "t1", A),
+            ["Camera allowed", "Microphone blocked"]
+        );
+        assert_eq!(labels(&p, "p2", A), ["Microphone blocked"]);
+        p.request("p2", 1, Camera, A);
+        assert!(p.take_answers().is_empty() && p.drawer("p2").once_only);
+        p.choose(1, Choice::Once);
+        assert_eq!(
+            labels(&p, "p2", A),
+            ["Camera allowed for now", "Microphone blocked"]
+        );
+    }
+
+    /// The icon's menu in a private tab: for that tab until it leaves the site, over a saved Block, and never saved.
+    #[test]
+    fn a_pick_in_a_private_tab_counts_there_alone() {
+        let mut p = ready();
+        p.set(A, Location, Setting::Block);
+        p.take_ops();
+        p.request("p2", 1, Camera, A);
+        p.choose(1, Choice::Block);
+        p.request("p2", 2, Camera, A);
+        assert_eq!(p.take_answers(), [(1, false), (2, false)]);
+        // A wrong Block: it asks again.
+        assert!(!p.set_in_tab("p2", A, Camera, Setting::Ask));
+        p.request("p2", 3, Camera, A);
+        assert!(p.take_answers().is_empty());
+        // Allowed from the menu: the question that waits is answered, and so is the next.
+        assert!(!p.set_in_tab("p2", A, Camera, Setting::Allow));
+        p.request("p2", 4, Camera, A);
+        assert_eq!(p.take_answers(), [(3, true), (4, true)]);
+        // Taken back: its page is to load again.
+        assert!(p.set_in_tab("p2", A, Camera, Setting::Block));
+        assert_eq!(labels(&p, "p2", A), ["Camera blocked", "Location blocked"]);
+        // Over the saved Block, here only.
+        assert!(!p.set_in_tab("p2", A, Location, Setting::Allow));
+        p.request("p2", 5, Location, A);
+        p.request("p4", 6, Location, A);
+        p.request("t1", 7, Location, A);
+        assert_eq!(p.take_answers(), [(5, true), (6, false), (7, false)]);
+        assert!(p.take_ops().is_empty(), "nothing is saved");
+        assert_eq!(p.saved(A, Location), Some(false));
+        // It leaves the site: nothing of it holds any more.
+        p.tab_moved("p2", None);
+        p.request("p2", 8, Location, A);
+        assert_eq!(p.take_answers(), [(8, false)]);
     }
 
     #[test]

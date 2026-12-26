@@ -97,6 +97,8 @@ export component ShieldPage inherits Rectangle {
     in property <string> site;
     in property <bool> site-on;
     in property <bool> all-on;
+    // A private window: a site's switch is saved, so it only shows here.
+    in property <bool> private;
     // The lists' state in one line, and the About section's lines.
     in property <string> lists-line;
     in property <[string]> credits;
@@ -189,10 +191,11 @@ export component ShieldPage inherits Rectangle {
             Card {
                 if root.site != "": SwitchRow {
                     title: "Block on " + root.site;
-                    line: !root.all-on ? "Turn blocking on everywhere first."
+                    line: root.private ? "This choice is saved. Change it in a normal window."
+                        : !root.all-on ? "Turn blocking on everywhere first."
                         : root.site-on ? "" : "This site loads everything it asks for.";
                     checked: root.site-on && root.all-on;
-                    enabled: root.all-on;
+                    enabled: root.all-on && !root.private;
                     toggled => { root.site-toggled(); }
                 }
                 SwitchRow {

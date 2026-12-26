@@ -7,6 +7,7 @@
 // button (PR 8). Settings is at the sidebar's foot.
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
+import { Icon } from "page.slint";
 
 // One extension's toolbar button (PR 9): its manifest icon (or a puzzle piece) and title.
 export struct ExtButtonItem {
@@ -739,6 +740,48 @@ export component WebBar inherits Rectangle {
 // since PR 28; the shield's blocked count is on that section's head. The settings cog moved to the sidebar's foot
 // (Max, 2026-12-13).
 // Its width is what they take.
+// A private window's sign in the top row (no width in any other window).
+export component PrivateChip inherits Rectangle {
+    in property <bool> on;
+    in property <bool> short;
+    callback tip(string, length, length, length, length);
+    visible: root.on;
+    width: !root.on ? 0px : root.short ? Px.snap(28px) : chip-row.preferred-width;
+    height: Px.snap(24px);
+    border-radius: self.height / 2;
+    background: Theme.violet-wash-hi;
+    border-width: Px.hair();
+    border-color: Theme.violet-edge;
+    chip-row := HorizontalLayout {
+        x: 0px;
+        width: parent.width;
+        padding-left: root.short ? 0px : 8px;
+        padding-right: root.short ? 0px : 10px;
+        spacing: 6px;
+        alignment: center;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            path: Glyphs.private;
+            ink: Theme.text;
+            stroke-units: 1.8;
+        }
+        if !root.short: Text {
+            text: "Private";
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        changed has-hover => {
+            root.tip(self.has-hover ? "Private window: only downloaded files and bookmarks stay" : "", root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
+    }
+}
+
 export component ToolRow inherits Rectangle {
     // Downloads under way (the button's mark), and how far they are together (below 0: not known).
     in property <int> dl-active;
@@ -771,12 +814,16 @@ export component ToolRow inherits Rectangle {
     in property <bool> shield-open;
     in property <bool> extensions-open;
     in property <bool> settings-open;
+    // A private window: a chip at the row's start says so (a glyph alone in a small window).
+    in property <bool> private;
+    in property <bool> private-short;
+    out property <length> private-w: private-chip.width;
     // The row's width without the pinned buttons: the shown buttons and one 2 px gap between each two.
     property <int> shown-count: (root.show-downloads ? 1 : 0) + (root.show-terminal ? 1 : 0) + (root.show-history ? 1 : 0)
         + (root.show-bookmarks ? 1 : 0)
         + (root.show-shield ? 1 : 0) + (root.show-extensions ? 1 : 0) + (root.show-settings ? 1 : 0);
     out property <length> base-w: dl-btn.width + term-btn.width + hist-btn.width + marks-btn.width + shield-btn.width + ext-btn.width + cog-btn.width
-        + Px.snap(2px) * max(0, root.shown-count - 1) + Px.snap(4px) * 2;
+        + Px.snap(2px) * max(0, root.shown-count - 1) + Px.snap(4px) * 2 + private-chip.room;
     // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
     out property <length> ext-row-x: ext-row.absolute-position.x;
     out property <length> ext-row-y: ext-row.absolute-position.y;
@@ -814,8 +861,16 @@ export component ToolRow inherits Rectangle {
     animate ring-f { duration: Motion.d(150ms); easing: ease-out; }
 
     // The extensions' buttons.
-    ext-row := Rectangle {
+    private-chip := PrivateChip {
+        property <length> room: root.private ? self.width + Px.snap(6px) : 0px;
         x: Px.snap(4px);
+        y: (parent.height - self.height) / 2;
+        on: root.private;
+        short: root.private-short;
+        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+    }
+    ext-row := Rectangle {
+        x: Px.snap(4px) + private-chip.room;
         y: (parent.height - Px.snap(26px)) / 2;
         width: root.pinned-shown * Px.snap(28px);
         height: Px.snap(26px);

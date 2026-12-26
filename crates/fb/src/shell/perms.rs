@@ -174,7 +174,7 @@ impl Shell {
         } else {
             "Reload if it does not retry"
         };
-        Some(SiteMenu {
+        let mut menu = SiteMenu {
             items: vec![
                 item.label(),
                 "Allow".into(),
@@ -190,7 +190,12 @@ impl Shell {
                 "note",
             ],
             wide: false,
-        })
+        };
+        if self.win.private {
+            menu.items.push("For this private tab only".into());
+            menu.glyphs.push("note");
+        }
+        Some(menu)
     }
 
     /// The icon menu closes with no pick.
@@ -224,7 +229,14 @@ impl Shell {
         else {
             return;
         };
-        for tab in self.perms.set(&origin, kind, setting) {
+        let reload = if self.win.private {
+            let tab = self.shown_tab().unwrap_or_default().to_string();
+            let lost = self.perms.set_in_tab(&tab, &origin, kind, setting);
+            if lost { vec![tab] } else { Vec::new() }
+        } else {
+            self.perms.set(&origin, kind, setting)
+        };
+        for tab in reload {
             if self.has_view(&tab) {
                 self.web.go(&tab, Nav::Reload);
             }

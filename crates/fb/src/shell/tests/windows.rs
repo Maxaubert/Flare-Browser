@@ -16,7 +16,7 @@ fn two_windows() -> (Shell, FakeWeb, Seen, WinId) {
     s.set_window_handle(ONE);
     s.restore(&saved(&[A, B], 0), None, rect(800));
     drain(&mut s, &seen);
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     assert!(s.select(two));
     s.set_window_handle(TWO);
     s.place(rect(600));
@@ -217,13 +217,13 @@ fn a_window_not_restored_yet_keeps_its_tabs_in_the_session() {
     };
     // One that no window could be made for, and one whose window is being made.
     s.hold_saved(None, &other);
-    let two = s.new_window().expect("a window");
+    let two = s.new_window(false).expect("a window");
     s.hold_saved(Some(two), &other);
     assert_eq!(s.session().others.len(), 2);
     // Its window never came.
     s.drop_empty_window(two);
     assert_eq!(s.session().others.len(), 2);
-    let three = s.new_window().expect("a window");
+    let three = s.new_window(false).expect("a window");
     s.hold_saved(Some(three), &other);
     assert!(s.select(three));
     s.restore_window(&other, rect(600));
@@ -234,7 +234,7 @@ fn a_window_not_restored_yet_keeps_its_tabs_in_the_session() {
 fn a_download_toasts_in_the_window_it_started_in() {
     let (mut s, _fake, _seen, two) = two_windows();
     assert!(s.select(two));
-    s.download_wins.insert(7, two);
+    s.download_wins.insert(7, (two, false));
     assert!(s.select(MAIN_WINDOW));
     s.download_moved(7, true, true);
     assert_eq!(s.toasts(), 0);
@@ -307,7 +307,7 @@ fn both_windows_are_saved_the_one_used_last_first_and_come_back() {
     let (mut s, fake, seen) = shell();
     s.set_window_handle(ONE);
     s.restore(&back, None, rect(800));
-    let second = s.new_window().expect("a window");
+    let second = s.new_window(false).expect("a window");
     assert!(s.select(second));
     s.set_window_handle(TWO);
     s.restore_window(&back.others[0], rect(600));
@@ -376,7 +376,7 @@ fn the_extensions_dialog_of_a_closed_window_shows_in_one_that_stays() {
     let mut s = s.with_store(Some(StoreSite::real()));
     s.set_window_handle(ONE);
     s.restore(&saved(&[A], 0), None, rect(800));
-    let two = s.new_window().expect("a second window");
+    let two = s.new_window(false).expect("a second window");
     assert!(s.select(two));
     s.set_window_handle(TWO);
     s.ext_install("C:\\x\\ext");

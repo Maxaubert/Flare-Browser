@@ -96,9 +96,9 @@ impl Shell {
         self.lib.suggesting() && self.lib_win == self.win_id
     }
 
-    /// The extensions' dialog is open in this window.
+    /// The extensions' dialog, or the question before a close, is open in this window.
     fn dialog_here(&self) -> bool {
-        self.exts.dialog_open() && self.dialog_win == self.win_id
+        self.win.close_ask || (self.exts.dialog_open() && self.dialog_win == self.win_id)
     }
 
     /// An overlay other than the added bubble is open.
@@ -401,18 +401,27 @@ impl Shell {
     /// Runs the helper's fixed script `js` in the page of the tab `tab`; the answer comes back by `id` (from
     /// [`HELPER_IDS`] up) through [`Shell::take_helper`].
     pub fn helper_script(&mut self, tab: &str, id: u64, js: &str) {
+        if is_private(tab) {
+            return (self.helper_done).push(HelperDone::Script(id, Err(PRIVATE_PAGE.into())));
+        }
         self.web.run_quiet_script(tab, id, js);
     }
 
     /// Asks for a picture of the page of the tab `tab`; it comes back by `token` (from [`HELPER_IDS`] up). The
     /// view and the still's phases are not touched.
     pub fn helper_still(&mut self, tab: &str, token: u64) {
+        if is_private(tab) {
+            return self.helper_done.push(HelperDone::Still(token, None));
+        }
         self.web.capture_still(tab, token);
     }
 
     /// Calls a DevTools Protocol method of the page of the tab `tab` for the helper's actions (PR 24); the answer comes
     /// back by `id` (from [`HELPER_IDS`] up) through [`Shell::take_helper`].
     pub fn helper_cdp(&mut self, tab: &str, id: u64, method: &str, params: &str) {
+        if is_private(tab) {
+            return (self.helper_done).push(HelperDone::Cdp(id, Err(PRIVATE_PAGE.into())));
+        }
         self.web.cdp(tab, id, method, params);
     }
 

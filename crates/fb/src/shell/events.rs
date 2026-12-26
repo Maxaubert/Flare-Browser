@@ -454,7 +454,7 @@ impl Shell {
                 if let Some(p) = self.pages.get_mut(&tab) {
                     p.wait = None;
                 }
-                self.begin_download(id, &file, &url);
+                self.begin_download(id, &tab, &file, &url);
                 // The page stays where it was, so the bar shows its address again, and its count.
                 self.back_to_committed(&tab);
                 self.keep_blocked_count(&tab);
@@ -511,7 +511,8 @@ impl Shell {
                     }
                 }
             }
-            WebEvent::AppLink { scheme, .. } => {
+            WebEvent::AppLink { tab, scheme, .. } => {
+                let scheme = if is_private(&tab) { "private" } else { &scheme };
                 log::info!("an app link ({scheme}) was not opened");
             }
             // A window a page opened ends itself (a sign-in's last step): its tab goes, and the page behind it is
@@ -522,11 +523,16 @@ impl Shell {
             {
                 return self.close_tab(&tab);
             }
-            WebEvent::Note { note, .. } => {
+            WebEvent::Note { tab, note } => {
                 // A refused certificate marks its site: the person may go on past the engine's warning, and
                 // no page of that site, in any tab, may then show as secure.
                 if note.kind() == fb_web::NoteKind::Cert && !note.site().is_empty() {
-                    self.cert_errors.insert(note.site().to_string());
+                    let sites = if is_private(&tab) {
+                        &mut self.private_cert_errors
+                    } else {
+                        &mut self.cert_errors
+                    };
+                    sites.insert(note.site().to_string());
                 }
                 // The kind only: the rest of a note names addresses.
                 log::debug!("web {:?}", note.kind());
@@ -609,6 +615,8 @@ impl Shell {
             _ => {}
         }
         self.flush_perms();
+        // Nothing a private tab does is written down.
+        let keep = !is_private(&tab);
         let probe_tab = self.ext_tab.as_deref() == Some(tab.as_str());
         match &e {
             WebEvent::Ready { .. } => {
@@ -686,7 +694,7 @@ impl Shell {
                     self.ask_extension();
                 }
                 // The profile can be reached now: the start's extensions are brought in step.
-                if self.exts.settle() == Settle::Waiting {
+                if keep && self.exts.settle() == Settle::Waiting {
                     self.exts.engine_ready();
                     self.settle_at.get_or_insert_with(Instant::now);
                     self.flush_ext();
@@ -762,16 +770,19 @@ impl Shell {
                 } else if recordable(&url) && without_fragment(&p.visited) != without_fragment(&url)
                 {
                     p.visited.clone_from(&url);
-                    let title = p.title.clone();
-                    let now = (self.clock)();
-                    self.lib.step_visit(&tab, &url, &title, now);
+                    if keep {
+                        let title = p.title.clone();
+                        let now = (self.clock)();
+                        self.lib.step_visit(&tab, &url, &title, now);
+                    }
                 }
                 p.url = url;
             }
             WebEvent::Title { title, .. } => {
                 p.title = title;
                 // The page already recorded changed its title: the history gets the new one.
-                if !p.visited.is_empty()
+                if keep
+                    && !p.visited.is_empty()
                     && without_fragment(&p.visited) == without_fragment(&p.committed)
                 {
                     let (url, title) = (p.visited.clone(), p.title.clone());
@@ -851,9 +862,11 @@ impl Shell {
                         && without_fragment(&p.visited) != without_fragment(&at)
                     {
                         p.visited.clone_from(&at);
-                        let title = p.title.clone();
-                        let now = (self.clock)();
-                        self.lib.visit(&at, &title, now);
+                        if keep {
+                            let title = p.title.clone();
+                            let now = (self.clock)();
+                            self.lib.visit(&at, &title, now);
+                        }
                     }
                     // A tab woken from level 2 gets its scroll position back on its first good load (not on the
                     // blank page a held tab waits on), only if that load is of the address it slept at.

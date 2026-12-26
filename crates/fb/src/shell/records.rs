@@ -184,7 +184,8 @@ impl Shell {
         if let Some(b) = self.lib.bookmarks() {
             hosts.extend(b.all().iter().map(|m| crate::page_look::host_of(&m.url)));
         }
-        for w in std::iter::once(&self.win).chain(self.parked.values()) {
+        let windows = std::iter::once(&self.win).chain(self.parked.values());
+        for w in windows.filter(|w| !w.private) {
             for id in w.tabs.ids() {
                 if w.tabs.get(&id).is_some_and(|t| t.pinned)
                     && let Some(p) = self.pages.get(&id)
@@ -306,9 +307,12 @@ impl Shell {
     // ---- downloads ----
 
     /// The engine asks about a download (`file` is the name it proposes): it is saved under a clean, unique
-    /// name in the downloads folder, or refused when there is none.
-    pub(super) fn begin_download(&mut self, id: u64, file: &str, url: &str) {
+    /// name in the downloads folder, or refused when there is none. The tab says whether it is a private one: a closed
+    /// popup's page may start one while a window of the other kind is selected.
+    pub(super) fn begin_download(&mut self, id: u64, tab: &str, file: &str, url: &str) {
         let now = (self.clock)();
+        let private = is_private(tab);
+        let win = self.window_of(tab).or_else(|| self.window_for(private));
         // The folder was made at the start, on a worker; it is made here only when it is gone (a download in the
         // first moment, or the folder was deleted), and a folder that cannot be made refuses the download. The free
         // name is looked up here, on the window's thread: at most `COPIES_MAX` + 2 checks, as few as the copies of
@@ -320,36 +324,46 @@ impl Shell {
                     .inspect_err(|e| log::warn!("the downloads folder could not be made: {e}"))
                     .is_ok()
         });
-        let path = if ready {
-            self.downloads.begin(id, url, file, now, Path::exists)
+        // The last private window is gone: nothing could show or end it.
+        let path = if ready && (win.is_some() || !private) {
+            (self.downloads).begin(id, (url, file), private, now, Path::exists)
         } else {
             None
         };
         if path.is_none() {
             log::info!("a download was refused (no folder, or no free name)");
         } else {
-            self.download_wins.insert(id, self.win_id);
-            self.win.toasts += 1;
+            let win = win.unwrap_or(self.front);
+            self.download_wins.insert(id, (win, private));
+            self.toast_in(win);
         }
         self.web.answer_download(id, path);
     }
 
-    /// Download `id` moved on. One that ended well is the toast of the window it started in, or of the window used
-    /// last when that one is gone.
+    /// The window `win`'s downloads toast is asked for.
+    fn toast_in(&mut self, win: WinId) {
+        if win == self.win_id {
+            self.win.toasts += 1;
+        } else if let Some(w) = self.parked.get_mut(&win) {
+            w.toasts += 1;
+        }
+    }
+
+    /// Download `id` moved on. One that ended well is the toast of the window it started in, or when that one is gone of
+    /// the window of its kind used last.
     pub(super) fn download_moved(&mut self, id: u64, ended: bool, finished: bool) {
         if !ended {
             return;
         }
         let from = self.download_wins.remove(&id);
         if finished {
-            let win = from.filter(|w| self.state_of(*w).is_some());
-            let win = win.unwrap_or(self.front);
-            if win == self.win_id {
-                self.win.toasts += 1;
-            } else if let Some(w) = self.parked.get_mut(&win) {
-                w.toasts += 1;
-            }
+            let (win, private) = from.map_or((None, false), |(w, p)| (Some(w), p));
+            let win = (win.filter(|w| self.state_of(*w).is_some()))
+                .or_else(|| self.window_for(private))
+                .unwrap_or(self.front);
+            self.toast_in(win);
         }
+        self.recheck_close_ask();
     }
 
     /// How often this window's downloads toast was asked for.

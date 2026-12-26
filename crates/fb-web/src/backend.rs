@@ -47,7 +47,7 @@ pub type KeyFilter = Rc<dyn Fn(&KeyPress) -> bool>;
 
 /// The zoom a tab's page at an address starts with (1 is 100 %). The host asks as a document commits, inside the
 /// engine's callback, so it must answer at once.
-pub type ZoomRule = Rc<dyn Fn(&str) -> f64>;
+pub type ZoomRule = Rc<dyn Fn(&str, &str) -> f64>;
 
 /// What kind of thing a page asks the network for, as the request filter sees it. A tab's own page (its main
 /// frame's document) is never asked about: only what the page loads.
@@ -119,6 +119,9 @@ pub trait PageScripter {
 
 /// The window's [`PageScripter`].
 pub type PageScripts = Rc<dyn PageScripter>;
+
+/// Why an extension call or a cookie call failed when no view of the person's own profile is live.
+pub const NO_NORMAL_VIEW: &str = "no web view yet";
 
 /// The name of the isolated world the bridge's scripts run in (PR 14). The page's own scripts never see it.
 pub const BRIDGE_WORLD: &str = "fb-bridge";
@@ -868,6 +871,8 @@ pub struct ControllerProbe {
     pub muted: bool,
     /// The page's zoom as the engine has it, in thousandths (1000 is 100 %).
     pub zoom_milli: u32,
+    /// The engine says the view's profile is an InPrivate one.
+    pub in_private: bool,
 }
 
 /// The colour scheme pages are told the person prefers (`prefers-color-scheme`). The app turns "System" into one of

@@ -35,6 +35,7 @@ pub mod page_key;
 pub mod paths;
 pub mod popup_look;
 pub mod power;
+pub mod private;
 pub mod private_file;
 #[cfg(windows)]
 pub mod proc_watch;

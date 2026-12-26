@@ -62,6 +62,8 @@ impl Shell {
                 self.hand_request_filter();
             }
             true
+        } else if self.win.private {
+            false
         } else {
             self.shield.toggle_site(&url)
         };

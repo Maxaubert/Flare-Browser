@@ -55,6 +55,11 @@ pub fn factor(percent: u16) -> f64 {
     }
 }
 
+/// `percent` within the engine's own steps' ends.
+pub fn clamped(percent: u16) -> u16 {
+    percent.clamp(MIN, MAX)
+}
+
 /// The step after `percent`, up or down (the last one stays).
 pub fn step(percent: u16, up: bool) -> u16 {
     if up {

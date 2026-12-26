@@ -61,6 +61,56 @@ export component Wallpaper inherits Rectangle {
     }
 }
 
+// A blank tab of a private window, in place of the new tab page.
+export component PrivatePage inherits Rectangle {
+    background: Theme.ground-solid;
+    clip: true;
+    // It takes the clicks, as the new tab page does.
+    TouchArea { }
+    VerticalLayout {
+        x: (parent.width - self.width) / 2;
+        width: min(parent.width - 32px, 460px);
+        alignment: center;
+        spacing: 10px;
+        HorizontalLayout {
+            alignment: center;
+            padding-bottom: 6px;
+            Rectangle {
+                width: 72px;
+                height: 72px;
+                border-radius: 36px;
+                background: Theme.violet-wash-hi;
+                border-width: Px.hair();
+                border-color: Theme.violet-edge;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 36px;
+                    path: Glyphs.private;
+                    ink: Theme.text;
+                    stroke-units: 1.5;
+                }
+            }
+        }
+        Text {
+            text: "Private window";
+            font-family: Theme.font-ui;
+            font-size: 22px;
+            font-weight: 600;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Pages, searches and cookies are forgotten when you close all private windows. Downloaded files and bookmarks stay. Extensions are off.";
+            font-family: Theme.font-ui;
+            font-size: 15px;
+            color: Theme.text-soft;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component NewTabPage inherits Rectangle {
     // The background (`Wallpaper.look`), and its picture or drawing (cut to the page area's size by the window:
     // nearest-pixel scaling would be coarse).

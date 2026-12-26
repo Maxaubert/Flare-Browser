@@ -162,6 +162,20 @@ pub enum DialogView {
     },
     /// The install could not go on: why (the dialog's only button closes it).
     Failed(String),
+    /// Not an extension's: the last private window is asked to close with this many downloads under way.
+    EndDownloads(usize),
+}
+
+/// What the dialog says about the downloads a close would end.
+pub fn end_downloads_text(n: usize) -> String {
+    if n == 1 {
+        "A file is still coming in. It ends with the last private window and will not be complete."
+            .into()
+    } else {
+        format!(
+            "{n} files are still coming in. They end with the last private window and will not be complete."
+        )
+    }
 }
 
 /// An extension just installed, for the toolbar's bubble (PR 14).
@@ -554,6 +568,17 @@ impl Extensions {
                 }
                 Err(why) => self.say(true, format!("the switch failed: {why}")),
             },
+            // The engine was not reached at all, so it still has it: the list does too.
+            (ExtChange::Removed, Some(id))
+                if result == Err(fb_web::NO_NORMAL_VIEW.to_string())
+                    && !matches!(self.removing.get(&id), Some(Some(_))) =>
+            {
+                self.removing.remove(&id);
+                self.say(
+                    true,
+                    "Not removed. Open a page in a normal window and try again.",
+                );
+            }
             (ExtChange::Removed, Some(id)) => {
                 if let Err(why) = &result {
                     log::warn!("extensions: the engine's remove: {why}");
@@ -648,6 +673,19 @@ impl Extensions {
             return;
         }
         self.install(id);
+    }
+
+    /// The store's button in a private window: the dialog says why nothing is installed there.
+    pub fn refuse_private(&mut self) {
+        self.drop_failed();
+        if !self.dialog_open() {
+            self.asking = Some(Asking::Install);
+            self.dialog_error = Some(
+                "Extensions are off in private windows. Open this page in a normal window to add or remove one."
+                    .into(),
+            );
+            self.changed();
+        }
     }
 
     /// The store page's own Remove button for the installed extension `id`: the dialog asks first.
@@ -1344,6 +1382,24 @@ mod tests {
 
     /// Audit 2026-12-13, 23: the engine's id of `installed` is not the folder id, so an update removes the old
     /// copy first. A Remove in that gap left the install busy until a restart.
+    #[test]
+    fn a_remove_that_did_not_reach_the_engine_keeps_the_extension() {
+        let mut x = installed();
+        let id = x.registry().entries[0].id.clone();
+        x.remove(&id);
+        x.take_engine_ops();
+        x.take_jobs();
+        let failed = Err(fb_web::NO_NORMAL_VIEW.to_string());
+        x.on_changed(EA, ExtChange::Removed, failed);
+        assert!(x.has(&id) && x.take_jobs().is_empty());
+        assert!(x.message().is_some_and(|(error, _)| *error));
+        // The next try works.
+        x.remove(&id);
+        assert_eq!(x.take_engine_ops(), [EngineOp::Remove(EA.into())]);
+        x.on_changed(EA, ExtChange::Removed, Ok(()));
+        assert!(!x.has(&id));
+    }
+
     #[test]
     fn a_remove_while_an_update_waits_for_the_old_copy_ends_the_install() {
         let mut x = installed();

@@ -381,7 +381,9 @@ impl Shell {
                 return vec![UiAct::FocusPage];
             }
             // The host holds a download until it is answered: one from the popup is answered as the page's is.
-            WebEvent::Download { id, file, url, .. } => self.begin_download(id, &file, &url),
+            WebEvent::Download {
+                tab, id, file, url, ..
+            } => self.begin_download(id, &tab, &file, &url),
             _ => {}
         }
         Vec::new()

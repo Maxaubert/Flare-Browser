@@ -38,6 +38,7 @@ mod pages_nav;
 mod permission_icon;
 mod popup_size;
 mod popup_window;
+mod private;
 mod quick;
 mod quick_attach;
 mod quick_flicker;
@@ -366,6 +367,17 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     ("window-restore-two", windows::restore_two, Needs::Nothing),
+    ("private-window", private::window, Needs::Nothing),
+    (
+        "private-leaves-nothing",
+        private::leaves_nothing,
+        Needs::Nothing,
+    ),
+    ("private-extensions", private::extensions, Needs::Nothing),
+    ("private-close-asks", private::close_asks, Needs::Nothing),
+    ("private-popup", private::popup, Needs::Nothing),
+    ("private-handoff", private::handoff, Needs::Nothing),
+    ("private-helper", private::helper, Needs::Nothing),
     (
         "drag-reorder-unchanged",
         split::drag_reorder,

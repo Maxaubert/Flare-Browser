@@ -280,11 +280,13 @@ impl Shell {
         }
     }
 
-    /// What is saved now: every window's tabs, tab in front, sidebar and place, the window used last first, and
+    /// What is saved now: every normal window's tabs, tab in front, sidebar and place, the window used last first, and
     /// the closed tabs.
     pub fn session(&self) -> Session {
         let mut ids = self.windows();
-        ids.sort_by_key(|id| *id != self.front);
+        let first = self.normal_window();
+        ids.retain(|id| !self.private_window(*id));
+        ids.sort_by_key(|id| Some(*id) != first);
         let mut windows = ids
             .into_iter()
             .filter_map(|id| self.state_of(id))
@@ -305,13 +307,14 @@ impl Shell {
     }
 
     /// One window as it is saved.
-    fn saved_window(&self, w: &WinState) -> SavedWindow {
+    pub(super) fn saved_window(&self, w: &WinState) -> SavedWindow {
         // Where each tab stands in the saved list, for the splits.
         let mut saved: BTreeMap<&str, usize> = BTreeMap::new();
         let tabs = w
             .tabs
             .tabs()
             .iter()
+            .filter(|t| !is_private(&t.id))
             .filter(|t| w.app_tabs.kind_of(&t.id).is_some() || self.pages.contains_key(&t.id))
             .inspect(|t| {
                 saved.insert(t.id.as_str(), saved.len());
@@ -388,6 +391,10 @@ impl Shell {
     /// Ctrl+Shift+T: the tab closed last opens again where it stood, in front, with its pinned flag. Its old
     /// title shows until the page says its own.
     pub fn reopen_closed(&mut self) -> Vec<UiAct> {
+        // They are normal tabs.
+        if self.win.private {
+            return Vec::new();
+        }
         let Some(c) = self.closed.pop() else {
             return Vec::new();
         };
@@ -504,7 +511,10 @@ impl Shell {
         match page {
             InternalPage::History => self.lib.open_history(),
             InternalPage::Bookmarks => self.win.bookmarks_open = true,
-            InternalPage::Downloads => self.downloads.set_open(true),
+            InternalPage::Downloads => {
+                self.downloads.set_open(true);
+                self.downloads.note_seen(self.downloads_here());
+            }
             InternalPage::Shield => {
                 self.shield.set_open(true);
                 self.clear.confirm = false;

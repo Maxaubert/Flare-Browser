@@ -95,9 +95,10 @@ pub fn left_for(btn_x: f32, btn_w: f32, win_w: f32) -> f32 {
 
 /// The places (in `items`, newest first) the toast shows: the downloads under way and those that ended in the last
 /// seconds, at most [`MAX_ROWS_TOAST`].
-pub fn toast_rows(items: &[Item], now_ms: i64) -> Vec<usize> {
+pub fn toast_rows<T: std::borrow::Borrow<Item>>(items: &[T], now_ms: i64) -> Vec<usize> {
     items
         .iter()
+        .map(T::borrow)
         .enumerate()
         .filter(|(_, i)| i.status.active() || (i.ended > 0 && now_ms - i.ended <= ENDED_SHOWN_MS))
         .map(|(at, _)| at)
@@ -490,16 +491,16 @@ impl Ctl {
     /// The rows the mode shows, given to the window (a row set in place keeps its bar gliding).
     fn sync_dl_popup_rows(&mut self) {
         let d = self.shell.downloads();
-        let items = d.items();
+        let items: Vec<&downloads::Item> = d.items_for(self.shell.downloads_here()).collect();
         let now = now_ms();
         let picked: Vec<usize> = match self.win.dpop.mode {
-            Mode::Toast => toast_rows(items, now),
+            Mode::Toast => toast_rows(&items, now),
             _ => (0..items.len().min(MAX_ROWS_OPEN)).collect(),
         };
         let rows: Vec<DownloadItem> = picked
             .iter()
             .map(|&at| {
-                let i = &items[at];
+                let i = items[at];
                 DownloadItem {
                     id: i.id.to_string().as_str().into(),
                     file: i.file().as_str().into(),
@@ -802,7 +803,7 @@ impl Ctl {
             "seen": self.win.dpop.seen,
             "steps": self.win.dpop.steps,
             "opened": self.win.dpop.opened,
-            "done_mark": self.shell.downloads().mark().done,
+            "done_mark": self.shell.downloads().mark(self.shell.downloads_here()).done,
         })
     }
 }
@@ -834,7 +835,7 @@ mod tests {
     fn the_toast_shows_what_runs_and_what_just_ended() {
         fn item(status: Status, ended: i64) -> Item {
             let mut d = downloads::Downloads::new(Some(std::path::PathBuf::from(r"C:\dl")));
-            d.begin(1, "u", "a", 1, |_| false);
+            d.begin(1, ("u", "a"), false, 1, |_| false);
             let mut i = d.items()[0].clone();
             i.status = status;
             i.ended = ended;

@@ -504,6 +504,7 @@ fn start(
         args: args.clone(),
         profile: profile.to_path_buf(),
         opening: 0,
+        handing: Vec::new(),
         closing: std::collections::BTreeSet::new(),
         syncing_all: false,
         e2e_window: MAIN_WINDOW,
@@ -825,7 +826,7 @@ impl Ctl {
     /// The last run's windows beside the front one come back, one each.
     pub(crate) fn restore_windows(&mut self, others: &[SavedWindow]) {
         for saved in others {
-            let id = self.shell.new_window();
+            let id = self.shell.new_window(false);
             self.shell.hold_saved(id, saved);
             let Some(id) = id else {
                 continue;

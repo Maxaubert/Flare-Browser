@@ -112,6 +112,8 @@ pub struct TabFacts {
     pub busy: bool,
     /// The tab has no view (level 2 already).
     pub viewless: bool,
+    /// Its view is never closed (a private tab): level 1 is as deep as it goes.
+    pub stays: bool,
 }
 
 /// What the app is to do with a tab.
@@ -189,7 +191,7 @@ impl Sleeper {
             } else {
                 let since = *t.idle_since.get_or_insert(now);
                 let idle = now.saturating_duration_since(since);
-                if idle >= self.cfg.discard_after {
+                if idle >= self.cfg.discard_after && !f.stays {
                     steps.push((id.to_string(), Step::Discard));
                 } else if idle >= self.cfg.suspend_after && !t.suspended {
                     steps.push((id.to_string(), Step::Suspend));
@@ -287,6 +289,25 @@ mod tests {
         s.suspend_asked("a");
         assert!(at(&mut s, t0, 10, behind()).is_empty());
         assert_eq!(at(&mut s, t0, 31, behind()), [Step::Discard]);
+    }
+
+    /// A private tab: asked to suspend once, also after a long gap, and never more, whatever the engine answered.
+    #[test]
+    fn a_tab_whose_view_stays_is_only_suspended() {
+        let stays = TabFacts {
+            stays: true,
+            ..behind()
+        };
+        for gap in [6, 60] {
+            let t0 = Instant::now();
+            let mut s = Sleeper::new(cfg());
+            at(&mut s, t0, 0, stays);
+            assert_eq!(at(&mut s, t0, gap, stays), [Step::Suspend]);
+            s.suspend_asked("a");
+            for t in gap..gap + 100 {
+                assert!(at(&mut s, t0, t, stays).is_empty(), "{t}");
+            }
+        }
     }
 
     #[test]

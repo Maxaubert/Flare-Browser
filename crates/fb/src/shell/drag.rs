@@ -34,6 +34,8 @@ pub(super) struct Carried {
     zone: Option<Zone<String>>,
     /// The other window the pointer is over (step 5): its [`Incoming`] shows where the tab would go.
     across: Option<WinId>,
+    /// The pointer is over a window the tab cannot go to (private to normal, or back): a release changes nothing.
+    refused: bool,
 }
 
 /// A tab carried over this window from another one.
@@ -88,6 +90,8 @@ pub struct DragShown {
     pub preview: Option<(PhysRect, Kind)>,
     /// Carried here from another window: the chip shows over the sidebar too.
     pub foreign: bool,
+    /// Over a window it cannot go to: a release changes nothing.
+    pub refused: bool,
 }
 
 fn opposite(side: Side) -> Side {
@@ -155,6 +159,7 @@ impl Shell {
             over: Over::Sidebar,
             zone: None,
             across: None,
+            refused: false,
         });
         acts
     }
@@ -265,6 +270,11 @@ impl Shell {
                 .is_some_and(|c| c.over == Over::Outside)
         });
         let dest = dest.filter(|(w, _)| *w != self.win_id && self.state_of(*w).is_some());
+        let refused = dest.is_some_and(|(w, _)| self.private_window(w) != self.win.private);
+        if let Some(c) = self.win.carried.as_mut() {
+            c.refused = refused;
+        }
+        let dest = dest.filter(|_| !refused);
         let (Some(id), Some((win, frame))) = (dragged, dest) else {
             let was = self.drag_across_window().is_some();
             self.clear_across();
@@ -331,7 +341,9 @@ impl Shell {
     /// The tab `id` (another window's) lands in the selected window. The acts when it did; none when it did not move.
     pub fn land(&mut self, id: &str, landing: Landing) -> Vec<UiAct> {
         let here = self.win_id;
-        let Some(from) = self.window_of(id).filter(|w| *w != here) else {
+        let Some(from) = (self.window_of(id))
+            .filter(|w| *w != here && self.private_window(*w) == self.win.private)
+        else {
             return Vec::new();
         };
         let (pinned, page) = self.state_of(from).map_or((false, None), |w| {
@@ -434,7 +446,11 @@ impl Shell {
             let id = self.win.drag.carry().map(|c| c.id.clone());
             // Over another window it goes there; over that window's top row, nothing happens.
             let across = self.take_incoming();
+            let refused = self.win.carried.as_ref().is_some_and(|c| c.refused);
             let mut acts = self.drag_cancel();
+            if refused {
+                return acts;
+            }
             let Some(tab) = id else {
                 return acts;
             };
@@ -629,6 +645,7 @@ impl Shell {
                 over: i.over,
                 preview: boxed(&i.zone).filter(|_| i.over == Over::Page),
                 foreign: true,
+                refused: false,
             });
         }
         let carry = self.win.drag.carry().filter(|c| c.live)?;
@@ -644,6 +661,7 @@ impl Shell {
             over: c.over,
             preview: boxed(&c.zone),
             foreign: false,
+            refused: c.refused,
         })
     }
 
