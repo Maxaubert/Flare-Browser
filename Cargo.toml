@@ -53,7 +53,7 @@ embed-resource = "=3.0.12"
 webview2-com = "=0.39.1"
 # Extension packages (fb-ext): the zip body of a CRX, read only (inflate through zlib-rs), and the SHA-256 that
 # makes an extension's id from its public key. The versions are Flare's.
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
