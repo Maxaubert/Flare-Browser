@@ -19,6 +19,8 @@ build that is there already, `-Out <folder>` puts the result elsewhere.
 - It tells Windows that the browser opens `http` and `https` links. It never makes it the default browser.
 - It asks to close the browser first when it runs (the mutex `Local\FlareBrowser.Running`, which every normal run
   holds). A build started from the target folder counts too.
+- A copy that waits with no window ("Stay ready after closing") does not hold that mutex. The setup and the uninstall end
+  it with `--end-standby` before they touch a file.
 - An uninstall removes the files and the keys. The profile in `%APPDATA%\FlareBrowser` stays.
 - It is not signed, so Windows can warn at the first start.
 

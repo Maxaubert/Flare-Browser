@@ -847,6 +847,8 @@ pub struct Shell {
     hold_next: bool,
     /// When the start began to bring the engine in step (for the time-out).
     settle_at: Option<Instant>,
+    /// No window shows yet (`standby.rs`): the first tab stays on `about:blank` until one does.
+    standby: bool,
     /// Tab sleeping: the idle clocks.
     sleeper: Sleeper,
     /// Tabs the engine says are suspended (level 1).
@@ -1057,6 +1059,7 @@ impl Shell {
             hold_tab: None,
             hold_next: false,
             settle_at: None,
+            standby: false,
             sleeper: Sleeper::new(SleepConfig::default()),
             thumbs: crate::thumbs::Thumbs::new(),
             video_asks: BTreeMap::new(),
@@ -1205,7 +1208,7 @@ impl Shell {
             self.hold_tab = Some(id.clone());
             START_PAGE
         } else {
-            self.hold_next = self.exts.must_hold();
+            self.hold_next = self.exts.must_hold() || self.standby;
             url
         };
         self.make_view(&id, first, true);
@@ -1257,7 +1260,7 @@ impl Shell {
         // While another window's page waits for the extensions, this one's front tab stays asleep
         // ([`Shell::tick`] wakes it then).
         let wait = self.hold_tab.is_some();
-        self.hold_next = !wait && self.exts.must_hold();
+        self.hold_next = !wait && (self.exts.must_hold() || self.standby);
         let front = self.adopt_saved(&tabs, saved_active, splits);
         let id = match url {
             Some(u) => {
@@ -1427,12 +1430,13 @@ impl Shell {
     /// extensions (the address is held until they settle).
     fn first_address<'a>(&mut self, id: &str, url: &'a str) -> &'a str {
         // A private tab waits for no extension, and leaves the hold to the next normal one.
-        if is_private(id) || !std::mem::take(&mut self.hold_next) || !self.exts.must_hold() {
+        let exts = self.exts.must_hold();
+        if is_private(id) || !std::mem::take(&mut self.hold_next) || !(exts || self.standby) {
             return url;
         }
         self.hold_tab = Some(id.to_string());
         self.held_url = Some(url.to_string());
-        self.settle_at = Some(Instant::now());
+        self.settle_at = exts.then(Instant::now);
         START_PAGE
     }
 

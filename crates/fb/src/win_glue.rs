@@ -351,7 +351,7 @@ impl Ctl {
             return;
         }
         if self.parked.is_empty() && self.opening == 0 {
-            self.shut_down();
+            self.shut_down_last();
             return;
         }
         if self.closing.is_empty() {
@@ -374,7 +374,7 @@ impl Ctl {
                 self.close_waits = true;
                 return;
             }
-            self.shut_down();
+            self.shut_down_last();
             return;
         }
         for id in asked {

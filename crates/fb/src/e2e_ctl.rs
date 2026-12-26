@@ -655,6 +655,16 @@ impl Ctl {
             "sun_dark": self.theme.sun_dark,
             "note": app.get_appearance_note().to_string(),
         });
+        state["standby"] = serde_json::json!(self.standby.is_some());
+        // SAFETY: a plain question about our own window.
+        state["window_visible"] = serde_json::json!(
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(
+                    self.win.hwnd as *mut _,
+                )
+            } != 0
+        );
+        state["settings"]["stay_ready"] = serde_json::json!(self.stay_ready);
         state["settings"]["tab_switch_effect"] = serde_json::json!({
             "on": self.tab_effect,
             "running": self.win.tab_slide.is_some(),

@@ -8,6 +8,7 @@
 //! and the card never shows.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fb_tabs::restore::{SavedTab, Session};
 use fb_win::atomic::write_atomic;
@@ -17,7 +18,7 @@ use fb_win::names::{RUNNING_FILE, SESSION_CRASHED_FILE};
 pub struct Marker {
     file: PathBuf,
     /// This run wrote it (so this run removes it).
-    written: bool,
+    written: AtomicBool,
 }
 
 impl Marker {
@@ -29,28 +30,39 @@ impl Marker {
             return (
                 Self {
                     file,
-                    written: false,
+                    written: AtomicBool::new(false),
                 },
                 false,
             );
         }
         let unclean = file.exists(); // sync-ok: the start, before the window shows
-        let written = match write_atomic(&file, "running\n") {
-            Ok(()) => true,
-            Err(e) => {
-                log::warn!("the run marker could not be written: {e}");
-                false
-            }
+        let marker = Self {
+            file,
+            written: AtomicBool::new(false),
         };
-        (Self { file, written }, unclean)
+        marker.arm();
+        (marker, unclean)
+    }
+
+    /// The run counts from now on (the waiting copy's, once its window shows).
+    pub fn arm(&self) {
+        match write_atomic(&self.file, "running\n") {
+            Ok(()) => self.written.store(true, Ordering::Relaxed),
+            Err(e) => log::warn!("the run marker could not be written: {e}"),
+        }
     }
 
     /// A clean quit: the marker goes. Safe to call twice and from any thread.
     pub fn clear(&self) {
-        if self.written {
+        if self.written.load(Ordering::Relaxed) {
             let _ = std::fs::remove_file(&self.file); // sync-ok: the quit, after the last save
         }
     }
+}
+
+/// The last run of `profile` ended badly, and nobody was asked yet.
+pub fn left(profile: &Path) -> bool {
+    profile.join(RUNNING_FILE).exists() // sync-ok: the waiting copy's start, no window
 }
 
 /// Every tab of the saved session, of every window and room.

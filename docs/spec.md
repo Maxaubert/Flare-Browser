@@ -398,6 +398,13 @@ whether this is the default browser and opens Windows' own page for the choice. 
 `<profile>\backups` keeps seven daily copies of `browser.db`, `session.json` and `settings.json`, and a delete of
 history reaches them, in the next run when this one ends first.
 
+Stay ready after closing (2026-12-26, off by default, Max's pick): Settings > Advanced. The last window closes as always and
+the program ends. Then a copy starts with `--standby` (`crates/fb/src/standby.rs`): no window, no icon, the engine with one
+empty page. It opens no page and no terminal, and saves nothing. The next start hands over to it, and its window shows. "Quit"
+beside the switch closes everything for good. It ends when its engine does, or when the setup program asks
+(`--end-standby`). A killed one leaves no crash card. After a new build is copied by hand, end the waiting copy first: it holds
+the exe, and the next start would show the old version.
+
 Rooms (2026-12-25, [rooms.md](rooms.md)): a window's tabs can be in named sets, one shown at a time. With no rooms nothing
 changes. `session.json` is version 3 only while a window has rooms, and an older version still opens the room in front.
 

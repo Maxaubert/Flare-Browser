@@ -5,7 +5,7 @@ use fb_tabs::restore::SavedWindow;
 use super::*;
 
 /// How long after the start the terminal's first tab starts in the background, when new tabs start a tool (PR 30).
-const PRESTART_AFTER: Duration = Duration::from_millis(1500);
+pub(crate) const PRESTART_AFTER: Duration = Duration::from_millis(1500);
 /// How long after the start the day's backup is looked at, and how often after that.
 const BACKUP_AFTER: Duration = Duration::from_secs(30);
 const BACKUP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -39,7 +39,11 @@ pub(crate) fn run(
         .on_hit(|text, query| settings_find::hit(&text, &query));
     look::start(&app, &theme_glue::ThemeUi::new(profile, e2e).look());
     fb_win::diag::step("ui");
-    let placed = place_window(&app, profile, e2e);
+    // The waiting copy gets its place when it shows.
+    let placed = place_window(&app, profile, e2e || args.standby).filter(|_| !args.standby);
+    if args.standby {
+        crate::standby::hide_next();
+    }
     wire_winit_events(
         &app,
         placed.clone().filter(|w| !w.maximised),
@@ -312,6 +316,9 @@ fn start(
     let hwnd = hwnd_of(app).ok_or("the window has no HWND")?;
     fb_win::diag::step("window");
     let real_focus = set_window_mode(hwnd, args);
+    if args.standby {
+        crate::standby::hide(hwnd);
+    }
     // The app icon in the title bar, Alt+Tab and the taskbar (again on every DPI change, `wire_winit_events`).
     fb_win::window_icon::set(hwnd);
 
@@ -459,7 +466,7 @@ fn start(
     ));
     // The records' own thread opens `browser.db` (the window never waits on the file).
     let db = Arc::new(Db::open(profile.join(names::DB_FILE)));
-    let (marker, unclean) = crash::Marker::begin(profile, e2e);
+    let (marker, unclean) = crash::Marker::begin(profile, e2e || args.standby);
     let marker = Arc::new(marker);
     let session_end = watch_session_end(&store, &window_store, &db, &marker);
     fb_win::diag::step("stores");
@@ -472,6 +479,9 @@ fn start(
         .then(|| crash_glue::CrashAsk::new(saved.clone()));
     // Before the first layout: a restored split's panes are sized by it.
     shell.set_ui_scale(app.window().scale_factor());
+    if args.standby {
+        shell.stand_by();
+    }
     fb_win::diag::step("session");
     let area = page_rect(app);
     fb_win::diag::step("layout");
@@ -483,11 +493,12 @@ fn start(
     }
     fb_win::diag::step("restored");
     // The first start (look H4): the setup page opens in its own tab, over the page area.
-    if (args.setup && !e2e)
-        || setup_glue::needed(
-            &settings_file::read(&profile.join(names::SETTINGS_FILE)),
-            e2e,
-        )
+    if !args.standby
+        && ((args.setup && !e2e)
+            || setup_glue::needed(
+                &settings_file::read(&profile.join(names::SETTINGS_FILE)),
+                e2e,
+            ))
     {
         log::info!("first start: the setup page opens");
         let _ = shell.open_setup();
@@ -543,6 +554,11 @@ fn start(
         saved: None,
         crash: crash_ask,
         marker,
+        standby: args.standby.then(|| crate::standby::Standby {
+            others: others.clone(),
+        }),
+        stay_ready: crate::standby::enabled(profile),
+        quit_wanted: false,
         ending: false,
         db,
         launched: Vec::new(),
@@ -569,7 +585,7 @@ fn start(
     ctl.borrow_mut().save_mapped_theme();
     // The other windows of the last run come back, unless the restore card asks first. Before the first sync:
     // nothing is saved until they are all there.
-    if !ctl.borrow().crash_pending() {
+    if !args.standby && !ctl.borrow().crash_pending() {
         ctl.borrow_mut().restore_windows(&others);
     }
     fb_win::diag::step("controller");
@@ -581,9 +597,11 @@ fn start(
 
     // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
     // so the window and the page come first.
-    slint::Timer::single_shot(PRESTART_AFTER, || {
-        with_win(MAIN_WINDOW, Ctl::prestart_terminal)
-    });
+    if !args.standby {
+        slint::Timer::single_shot(PRESTART_AFTER, || {
+            with_win(MAIN_WINDOW, Ctl::prestart_terminal)
+        });
+    }
     let timers = start_timers(e2e);
     let server = serve_hand_off(instance);
     Ok(Live {
@@ -674,7 +692,16 @@ fn serve_hand_off(
     let server = single_instance::serve(instance, |h: Handoff| {
         let a = Args::parse(h.args.into_iter().skip(1));
         let url = a.url.as_deref().and_then(args::given_url);
-        let _ = slint::invoke_from_event_loop(move || with_app(move |c| c.handed_off(url)));
+        let _ = slint::invoke_from_event_loop(move || {
+            with_app(move |c| {
+                if !a.end_standby {
+                    c.handed_off(url);
+                } else if c.standby.is_some() {
+                    log::info!("standby: asked to end");
+                    c.shut_down();
+                }
+            })
+        });
     });
     match server {
         Ok(s) => Some(s),
@@ -725,6 +752,10 @@ fn start_timers(e2e: bool) -> Vec<slint::Timer> {
             fb_win::diag::beat();
             with_app(move |c| {
                 let _span = fb_win::diag::span("tick");
+                if c.standby.is_some() {
+                    c.shell.standby_tick(Instant::now());
+                    return;
+                }
                 // The browsing helper's actions (PR 24): waits look again, jobs past their time end.
                 c.helper_tick();
                 c.each_window(Ctl::window_ticks);
@@ -824,6 +855,9 @@ impl Ctl {
     /// A window that moved tells the engine (the popups it draws itself open at the right place); every window's
     /// size and mode are looked at.
     fn windows_moved(&mut self) {
+        if self.standby.is_some() {
+            return;
+        }
         self.each_window(|c| {
             let Some(app) = c.win.app.upgrade() else {
                 return;

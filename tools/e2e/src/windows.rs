@@ -8,6 +8,7 @@
 //!   there (a gap in its sidebar, a preview on its page), and the release moves it without a reload; the window it
 //!   leaves empty closes.
 //! - `window-restore-two`: a quit, and a close of every window at once, bring both windows back.
+//! - `standby-wait`: "Stay ready after closing": the waiting copy, the start that takes it, and its end.
 
 use std::time::Duration;
 
@@ -183,6 +184,70 @@ pub fn between_windows_split(ctx: &Ctx) -> Result<(), String> {
     )?;
     check_park(&s)?;
     run.quit()
+}
+
+/// `standby-wait`: the copy that waits after closing (docs/spec.md, Start and close) has no window, opens no page and
+/// saves nothing; a start hands over to it and both windows are back with the link; `--end-standby` ends it.
+pub fn standby(ctx: &Ctx) -> Result<(), String> {
+    let flag = [std::ffi::OsString::from("--standby")];
+    let (mut run, _) = two_pages(ctx)?;
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.cmd(json!({"do": "menu-pick", "item": NEW_WINDOW}))?;
+    run.wait_for("two windows", BOOT, |s| apart(ctx, s))?;
+    // One with a window does not end for the setup program.
+    let code = run.second_launch_with(ctx, &["--end-standby"])?;
+    check(
+        code == Some(1),
+        "a browser with a window stays",
+        &json!(code),
+    )?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    let saved = |p: &std::path::Path| {
+        let read = |n: &str| std::fs::read(p.join(n)).unwrap_or_default();
+        (read("session.json"), read("window.json"))
+    };
+    let before = saved(profile.path());
+    let mut run = Run::start_on(ctx, "", &flag, profile)?;
+    run.wait_for("a copy that waits", BOOT, |s| {
+        s["standby"] == true && s["controllers"] == 1
+    })?;
+    // Longer than a save takes to be written.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let s = run.state().ok_or("no state")?;
+    check(
+        s["window_visible"] == false && s["controllers"] == 1,
+        "no window, and one empty view",
+        &s,
+    )?;
+    check(saved(run.profile()) == before, "nothing was saved", &s)?;
+    let link = format!("{}/page-c", ctx.base);
+    let code = run.second_launch_with(ctx, &["--open-url", &link])?;
+    check(code == Some(0), "the start was handed over", &json!(code))?;
+    let s = run.wait_for("the window with the link", BOOT, |s| {
+        s["standby"] == false
+            && s["window_visible"] == true
+            && s["windows"].as_array().is_some_and(|w| w.len() == 2)
+            && s.to_string().contains(&link)
+    })?;
+    check_park(&s)?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    let before = saved(profile.path());
+    let mut run = Run::start_on(ctx, "", &flag, profile)?;
+    run.wait_for("it waits again", BOOT, |s| s["standby"] == true)?;
+    let code = run.second_launch_with(ctx, &["--end-standby"])?;
+    check(
+        code == Some(0),
+        "the setup program's flag ends it",
+        &json!(code),
+    )?;
+    run.ended()?;
+    check(
+        saved(run.profile()) == before,
+        "it saved nothing",
+        &json!(null),
+    )
 }
 
 pub fn restore_two(ctx: &Ctx) -> Result<(), String> {
