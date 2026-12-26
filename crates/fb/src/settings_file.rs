@@ -139,8 +139,8 @@ mod tests {
     }
 
     /// PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in tabs, instead let ai
-    /// act in tabs"): no text the settings page and its sections show names Claude. The one exception is the
-    /// "New terminal tabs start with" choice that starts Claude Code, whose label must name the tool.
+    /// act in tabs"): no text the settings page and its sections show names Claude (nor does any
+    /// choice: the setting for what new terminal tabs start with is gone since 2026-12-26).
     #[test]
     fn the_settings_page_names_no_claude() {
         let files = [
@@ -152,18 +152,11 @@ mod tests {
         for (name, src) in files {
             for s in slint_strings(src) {
                 seen += 1;
-                if s.to_lowercase().contains("claude") {
-                    assert_eq!(s, "Claude", "{name}: {s:?}");
-                }
+                assert!(!s.to_lowercase().contains("claude"), "{name}: {s:?}");
             }
         }
         assert!(seen > 50, "the strings were read ({seen})");
         let settings = slint_strings(files[0].1);
-        assert_eq!(
-            settings.iter().filter(|s| *s == "Claude").count(),
-            1,
-            "only the start choice's label"
-        );
         assert!(settings.iter().any(|s| s == "Let AI act in tabs"));
         assert!(settings.iter().any(|s| s == "Show when AI works in a page"));
     }

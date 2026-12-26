@@ -14,6 +14,7 @@ pub const NEW_TAB: i32 = 3;
 pub const SEARCH: i32 = 4;
 pub const SHIELD: i32 = 5;
 pub const EXTENSIONS: i32 = 6;
+#[allow(dead_code)] // named so the list reads whole; tests use them
 pub const TERMINAL: i32 = 7;
 pub const KEYBOARD: i32 = 8;
 #[allow(dead_code)] // named so the list reads whole; tests use them
@@ -43,11 +44,6 @@ pub fn is_page(i: i32) -> bool {
 /// the wait for a new key and the line under it end when they are not.
 pub fn keys_shown(settings_open: bool, sub: i32) -> bool {
     settings_open && sub == KEYBOARD
-}
-
-/// Whether the "Start with" row is on screen (the Terminal and AI section of the open page).
-pub fn start_shown(settings_open: bool, sub: i32) -> bool {
-    settings_open && sub == TERMINAL
 }
 
 /// The settings page's own section for an entry of the list (the entry's number, kept inside the list).
@@ -88,7 +84,6 @@ mod tests {
                 && !keys_shown(true, TERMINAL)
                 && !keys_shown(false, KEYBOARD)
         );
-        assert!(start_shown(true, TERMINAL) && !start_shown(true, KEYBOARD));
         assert_eq!(own_section(-3), 0);
         assert_eq!(own_section(40), 9);
     }

@@ -54,7 +54,7 @@ pub struct TermUi {
     painted_detached: Option<bool>,
     /// The hidden system caret magnifiers follow (PR 27).
     caret: CaretGlue,
-    /// The terminal's key and what a new tab starts with (PR 28, the settings page).
+    /// The terminal's key (PR 28, the settings page).
     pub prefs: crate::term_prefs::TermPrefs,
     /// The settings page is waiting for a new terminal key (PR 28), and its line under the key.
     pub recording: bool,
@@ -62,14 +62,9 @@ pub struct TermUi {
     /// The saved key was refused at the start (Ctrl+Space, taken by the quick message bar since): the line the
     /// Terminal section shows the first time it is opened.
     pub refused_note: Option<String>,
-    /// A failed save of what new tabs start with: the line under "Start with" (review of PR 28, 10).
-    pub start_note: Option<String>,
-    /// The command field's text is not written yet: it is saved a moment after the last keystroke, on Enter, and
-    /// at the quit (review of PR 28, 6: a write per keystroke on the UI thread).
-    custom_unsaved: bool,
-    custom_save: slint::Timer,
-    /// The panel was made at launch, hidden (PR 30), for the e2e.
-    pub prestarted: bool,
+    /// The command that new tabs start with under the e2e: a stand-in for an AI tool (the `term-start` command). A
+    /// normal run has none: a new tab is a plain shell.
+    pub test_start: Option<String>,
     /// What the e2e state last said of a hidden panel's tab ([`crate::term::Panel::state_key`]).
     hidden_key: u64,
     /// The timer stays fast until then, and when its last tick ran.
@@ -77,9 +72,6 @@ pub struct TermUi {
     ticked: Option<Instant>,
     tick_reported: Option<Duration>,
 }
-
-/// How long the command field rests before its text is written to `settings.json`.
-const CUSTOM_SAVE_WAIT: Duration = Duration::from_millis(600);
 
 /// The terminal's system caret (PR 27, `term_caret.rs`): the plan of calls, the window that has the caret, the hold.
 #[derive(Debug, Default)]
@@ -148,12 +140,17 @@ impl TermUi {
             recording: false,
             key_note: None,
             refused_note,
-            start_note: None,
-            custom_unsaved: false,
-            custom_save: slint::Timer::default(),
-            prestarted: false,
+            test_start: None,
             hidden_key: 0,
         }
+    }
+
+    /// What a new tab types into its shell first: nothing, but under the e2e its stand-in.
+    pub fn start_cmd(&self) -> Option<crate::term::StartCmd> {
+        self.test_start.as_ref().map(|c| crate::term::StartCmd {
+            bytes: format!("{c}\r").into_bytes(),
+            name: Some("your command".into()),
+        })
     }
 }
 
@@ -195,60 +192,18 @@ impl Ctl {
         self.sync();
     }
 
-    /// The settings page's "New terminal tabs start with" (PR 28): 0 the shell only, 1 Claude, 2 Codex, 3 Antigravity
-    /// (PR 30), 4 a command of the person's own. Saved at once; tabs already open are left as they are.
-    pub(crate) fn set_term_start(&mut self, which: i32) {
-        if let Some(s) = crate::term_prefs::StartWith::from_index(which) {
-            self.win.term.prefs.start = s;
-            self.save_start();
+    /// The e2e's `term-start`: new tabs start with `command` from now on ("": the shell only). `hidden`: a tab with it
+    /// is made at once with the panel closed, as the quick message bar's first send makes one.
+    pub(crate) fn term_start_e2e(&mut self, command: &str, hidden: bool) {
+        self.win.term.test_start = Some(command.to_string()).filter(|c| !c.is_empty());
+        if let Some(start) = self.win.term.start_cmd().filter(|_| hidden) {
+            self.start_terminal_hidden(start);
         }
-        self.sync();
-    }
-
-    /// The settings page's command field (PR 28): in force as typed (one line), written a moment after the last
-    /// keystroke ([`CUSTOM_SAVE_WAIT`]).
-    pub(crate) fn set_term_custom(&mut self, text: &str) {
-        let win = self.win_id;
-        let clean = crate::term_prefs::clean_command(text);
-        if clean != self.win.term.prefs.custom {
-            self.win.term.prefs.custom = clean;
-            self.win.term.custom_unsaved = true;
-            self.win.term.custom_save.start(
-                slint::TimerMode::SingleShot,
-                CUSTOM_SAVE_WAIT,
-                move || with_win(win, Ctl::flush_term_custom),
-            );
-        }
-        self.sync();
-    }
-
-    /// Enter in the command field: its text is written now.
-    pub(crate) fn term_custom_done(&mut self, text: &str) {
-        self.set_term_custom(text);
-        self.flush_term_custom();
-    }
-
-    /// Writes the command field's text if it is not written yet (its wait ended, Enter, the quit).
-    pub(crate) fn flush_term_custom(&mut self) {
-        if self.win.term.custom_unsaved {
-            self.save_start();
-            self.sync();
-        }
-    }
-
-    /// Writes the start choice and its command; a failure is said under "Start with".
-    fn save_start(&mut self) {
-        self.win.term.start_note = None;
-        self.save_term_prefs(|c, e| {
-            c.win.term.start_note = Some(format!("Not saved: {e}"));
-            c.sync();
-        });
+        self.write_state();
     }
 
     /// The terminal's settings, written off the window's thread; `failed` is told why they were not.
     fn save_term_prefs(&mut self, failed: impl FnOnce(&mut Ctl, String) + Send + 'static) {
-        self.win.term.custom_unsaved = false;
-        self.win.term.custom_save.stop();
         let file = self.win.term.settings_file.clone();
         let prefs = self.win.term.prefs.clone();
         settings_writer::later(
@@ -337,9 +292,8 @@ impl Ctl {
         }
     }
 
-    /// The panel, its first tab, the helper and the timer, made once: at the first open, or at launch in the
-    /// background ([`Ctl::prestart_terminal`]), or hidden by the quick message bar. `body` is the body's size in device
-    /// pixels the first tab's grid takes (None: the open sizes it); `start` what the first tab types first.
+    /// The panel, its first tab, the helper and the timer, made once: at the first open, or hidden
+    /// by the quick message bar's first send. `body` is the body's size in device pixels the first tab's grid takes (None: the open sizes it); `start` what the first tab types first.
     fn make_terminal(
         &mut self,
         app: &AppWindow,
@@ -364,23 +318,6 @@ impl Ctl {
             with_win(win, Ctl::term_tick);
         });
         self.win.term.timer = Some(timer);
-    }
-
-    /// At launch (PR 30; Max, 2026-12-07: "maybe open it in the background immediately on browser launch"): when new
-    /// tabs start a tool (Claude, Codex, Antigravity or the person's command), the panel and its first tab are made
-    /// hidden, so the tool is up when the panel first opens. The shell only starts nothing (spec 10.1, lever 5). The
-    /// panel stays closed: nothing is placed, nothing takes the keys, no window is made.
-    pub(crate) fn prestart_terminal(&mut self) {
-        if self.win.term.panel.is_some() || self.ending {
-            return;
-        }
-        let Some(start) = self.win.term.prefs.start_cmd() else {
-            return;
-        };
-        if self.start_terminal_hidden(start) {
-            self.win.term.prestarted = true;
-            self.write_state();
-        }
     }
 
     /// A tab that types `start` first, made with the panel hidden: the panel too when there is none yet (sized as it
@@ -436,8 +373,8 @@ impl Ctl {
         let Some(app) = self.win.app.upgrade() else {
             return;
         };
+        let start = self.win.term.start_cmd();
         if self.win.term.panel.is_none() {
-            let start = self.win.term.prefs.start_cmd();
             self.make_terminal(&app, None, start);
         } else if self
             .win
@@ -446,7 +383,7 @@ impl Ctl {
             .as_ref()
             .is_some_and(|p| p.tabs.is_empty())
             && let Some(p) = self.win.term.panel.as_mut()
-            && let Err(e) = p.new_tab(self.win.term.prefs.start_cmd())
+            && let Err(e) = p.new_tab(start)
         {
             log::warn!("the terminal: {e}");
         }
@@ -792,7 +729,7 @@ impl Ctl {
         };
         let mut changed = panel.drop_ended();
         // The quick message bar's agents with no hooks: found once up, forgotten once ended.
-        if panel.watch_agents(&self.win.picker.prefs.custom, now) {
+        if panel.watch_agents(now) {
             changed = true;
             // An open bar shows what runs now: its icon and its restart line (at the next turn of the loop: the panel
             // is borrowed).
@@ -1073,7 +1010,7 @@ impl Ctl {
     }
 
     pub(crate) fn term_new_tab(&mut self) {
-        let start = self.win.term.prefs.start_cmd();
+        let start = self.win.term.start_cmd();
         if let Some(panel) = self.win.term.panel.as_mut()
             && let Err(e) = panel.new_tab(start)
         {
@@ -1109,12 +1046,7 @@ impl Ctl {
 
     /// The quit: every shell ends (within a limit), the detached window goes, the dock is written.
     pub(crate) fn close_window_terminal(&mut self) {
-        // The quick message bar's custom agent, if its last edit waits to be written.
-        self.flush_custom_agent();
         self.flush_prompts();
-        if self.win.term.custom_unsaved {
-            self.save_term_prefs(|_, _| {});
-        }
         if self.win.term.settings_due.is_some() || self.win.term.window.is_some() {
             self.save_settings();
         }
@@ -1500,7 +1432,6 @@ impl Ctl {
         serde_json::json!({
             "made": self.win.term.panel.is_some(),
             // Made at launch in the background (PR 30), and the loading cover's text as the window shows it.
-            "prestarted": self.win.term.prestarted,
             "cover": match self.win.term.window.as_ref() {
                 Some(w) => w.get_loading().to_string(),
                 None => app.get_term_loading().to_string(),

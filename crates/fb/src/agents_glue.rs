@@ -19,6 +19,9 @@ use crate::{AgentRow, AppWindow, Ctl, with_win};
 /// How often the tabs are looked at (a look reads the screen of an agent with no hooks).
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
+/// The icon of a terminal with no agent in it (after the agents' own: [`Agent::index`]).
+const PLAIN_ICON: i32 = 3;
+
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Row {
@@ -27,7 +30,6 @@ pub(crate) struct Row {
     window: WinId,
     /// None: a terminal with no agent (a shell, a dev server) beside another tab. Its row is the only way to it.
     agent: Option<Agent>,
-    letter: String,
     name: String,
     task: String,
     state: State,
@@ -86,8 +88,7 @@ impl Row {
         AgentRow {
             id: self.tab.to_string().into(),
             window: self.window.0 as i32,
-            icon: self.agent.unwrap_or(Agent::Custom).index(),
-            letter: self.letter.as_str().into(),
+            icon: self.agent.map_or(PLAIN_ICON, Agent::index),
             line1: line1.as_str().into(),
             line2: line2.as_str().into(),
             needs: self.state == State::NeedsYou,
@@ -104,7 +105,6 @@ fn plain_rows(tabs: Vec<u64>, window: WinId) -> impl Iterator<Item = Row> {
         tab,
         window,
         agent: None,
-        letter: ">".into(),
         name: String::new(),
         task: String::new(),
         state: State::Ready,
@@ -138,7 +138,6 @@ fn look_at(
         .active_tab()
         .map(|t| t.id)
         .filter(|_| looked && ui.term.dock.open);
-    let custom = &ui.picker.prefs.custom;
     let mut rows = Vec::new();
     let mut plain = Vec::new();
     for (tab, agent, facts) in panel.agent_facts() {
@@ -152,8 +151,8 @@ fn look_at(
         }
         ui.quick.adopt(tab);
         let s = ui.quick.session(tab);
-        let name = agent.map(|a| a.name(custom));
-        if s.look(agent.zip(name.as_deref()), &facts, now) {
+        let name = agent.map(Agent::name);
+        if s.look(agent.zip(name), &facts, now) {
             gone.push((id, tab));
         }
         if s.gone() && seen == Some(tab) {
@@ -181,7 +180,6 @@ fn look_at(
             tab,
             window: id,
             agent: Some(agent),
-            letter: custom.shown_letter(),
             name: title,
             task: s.task.clone(),
             state,
@@ -411,7 +409,6 @@ mod tests {
             tab: 7,
             window: WinId(2),
             agent: Some(Agent::Claude),
-            letter: String::new(),
             name: "Claude".into(),
             task: "My secret plan".into(),
             state: State::NeedsYou,

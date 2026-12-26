@@ -14,7 +14,7 @@ use fb_win::names;
 use fb_win::single_instance::{self, Acquired, Handoff, InstanceNames};
 use slint::ComponentHandle;
 
-use crate::{AppWindow, Ctl, DefaultBrowser, settings_file, settings_writer, wiring, with_win};
+use crate::{AppWindow, Ctl, DefaultBrowser, settings_file, settings_writer, wiring};
 use fb_tabs::restore::SavedWindow;
 
 /// The `settings.json` key.
@@ -196,9 +196,6 @@ impl Ctl {
         crate::ask_frame(&app);
         self.shell.leave_standby();
         self.restore_windows(&waited.others);
-        slint::Timer::single_shot(crate::startup::PRESTART_AFTER, || {
-            with_win(crate::MAIN_WINDOW, Ctl::prestart_terminal)
-        });
         self.sync();
         log::info!("stay ready: the window shows ({:?})", t0.elapsed());
     }

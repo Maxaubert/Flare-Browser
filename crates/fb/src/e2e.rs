@@ -395,23 +395,19 @@ pub enum Cmd {
     /// main window made the active one (`Ctl::quick_click_outside_e2e`; no real input, which would reach the person's
     /// desktop).
     QuickClickOutside,
-    /// The quick message bar's pickers (docs/quick-message.md 2.7): the stand-in a built-in agent starts as under the
+    /// The quick message bar's tools (docs/quick-message.md 2.7): the stand-in one starts as under the
     /// e2e (`"agent"`: `claude`, `codex` or `agy`; `"command"`), never the real tool.
     QuickAgent {
         agent: String,
         command: String,
     },
-    /// A pointer on the open bar through its window (`"what"`: `agent` the icon, `chip` the model's name, `row` the
+    /// A pointer on the open bar through its window (`"what"`: `chip` the model's icon and name, `row` the
     /// open menu's row `"n"`, `undo` the restart line's Undo, `pick` the target button, `attach-x` the attachment
-    /// chip's x, `hover-agent` and `hover-pick` the pointer over the icon or the button only).
+    /// chip's x, `hover-chip` and `hover-pick` the pointer over it only).
     QuickClick {
         what: String,
         n: usize,
     },
-    /// The settings page's custom agent, as its fields' callbacks run (each field given: `name`, `letter`,
-    /// `command`, `models` (one per line), `template`; `how`: 0 a start flag, 1 a command in the session), then
-    /// written at once.
-    QuickCustom(serde_json::Value),
     /// The settings page's saved prompts, as its box's callback runs (`"text"`), then written at once.
     QuickPrompts(String),
     /// The pointer over the page area while an element is picked (`"x"`, `"y"`: thousandths of it), and a click there with
@@ -422,11 +418,11 @@ pub enum Cmd {
         click: bool,
         wheel: i32,
     },
-    /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
-    /// when given, its command field's text, as their callbacks run (PR 28).
+    /// What new terminal tabs start with from now on (`"command"`; "" the shell only): a stand-in for an AI tool. With
+    /// `"hidden"`, a tab with it is made at once, the panel closed.
     TermStart {
-        index: i32,
-        command: Option<String>,
+        command: String,
+        hidden: bool,
     },
     /// A choice on the settings page's Backgrounds card (`"row"`: `search` or `quick`; `"index"`: 0 off, 1 dim, 2
     /// blur, 3 both), as its callback runs.
@@ -883,13 +879,12 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             what: v["what"]
                 .as_str()
                 .filter(|w| {
-                    let all = "agent chip row undo hover-agent pick attach-x hover-pick send";
+                    let all = "chip row undo hover-chip pick attach-x hover-pick send";
                     all.split(' ').any(|k| k == *w)
                 })?
                 .to_string(),
             n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
         },
-        "quick-custom" => Cmd::QuickCustom(v.clone()),
         "quick-prompts" => Cmd::QuickPrompts(v["text"].as_str()?.to_string()),
         "guard-click" => Cmd::GuardClick {
             x: u32::try_from(v["x"].as_u64()?).ok()?,
@@ -902,10 +897,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             wheel: i32::try_from(v["wheel"].as_i64().unwrap_or(0)).ok()?,
         },
         "term-start" => Cmd::TermStart {
-            index: i32::try_from(v["index"].as_i64()?)
-                .ok()
-                .filter(|i| (0..=4).contains(i))?,
-            command: v["command"].as_str().map(str::to_string),
+            command: v["command"].as_str()?.to_string(),
+            hidden: v["hidden"].as_bool().unwrap_or(false),
         },
         "backdrop" => Cmd::Backdrop {
             quick: match v["row"].as_str()? {
@@ -2137,16 +2130,16 @@ mod tests {
         );
         assert_eq!(chord_parts("f13"), None);
         assert_eq!(
-            parse_cmd(r#"{"id":6,"do":"term-start","index":4,"command":"echo hi"}"#),
+            parse_cmd(r#"{"id":6,"do":"term-start","command":"echo hi"}"#),
             Some((
                 6,
                 Cmd::TermStart {
-                    index: 4,
-                    command: Some("echo hi".into())
+                    command: "echo hi".into(),
+                    hidden: false
                 }
             ))
         );
-        assert_eq!(parse_cmd(r#"{"id":6,"do":"term-start","index":5}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":6,"do":"term-start"}"#), None);
         assert_eq!(
             parse_cmd(r#"{"id":7,"do":"backdrop","row":"quick","index":3}"#),
             Some((

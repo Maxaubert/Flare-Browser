@@ -603,8 +603,6 @@ impl Ctl {
         state["settings"]["recording"] = serde_json::json!(app.get_key_recording());
         state["settings"]["key_note"] = serde_json::json!(app.get_key_note().to_string());
         state["settings"]["key_note_error"] = serde_json::json!(app.get_key_note_error());
-        state["settings"]["term_start"] = serde_json::json!(app.get_term_start());
-        state["settings"]["term_command"] = serde_json::json!(app.get_term_command().to_string());
         state["settings"]["default_browser"] = self.default_browser_json(&app);
         state["settings"]["quick_key"] = self.quick_key_json(&app);
         state["settings"]["start"] = serde_json::json!({
@@ -1258,33 +1256,12 @@ impl Ctl {
                 let (x, y) = (x as f32 / 1000.0, y as f32 / 1000.0);
                 self.pick_at_e2e(x, y, click, wheel as f32);
             }
-            Cmd::QuickCustom(v) => {
-                // The way first: its choice starts its template over.
-                if let Some(how) = v["how"].as_i64().and_then(|i| i32::try_from(i).ok()) {
-                    self.set_custom_how(how);
-                }
-                for field in ["name", "letter", "command", "models", "template"] {
-                    if let Some(text) = v[field].as_str() {
-                        self.set_custom_field(field, text);
-                    }
-                }
-                self.flush_custom_agent();
-                self.sync_custom_page(true);
-            }
             Cmd::FrontKey => {
                 if !self.post_quick_key() {
                     log::warn!("e2e: the quick message key's message could not be posted");
                 }
             }
-            Cmd::TermStart { index, command } => {
-                if let Some(text) = command {
-                    self.set_term_custom(&text);
-                    if let Some(app) = self.win.app.upgrade() {
-                        app.set_term_command(self.win.term.prefs.custom.as_str().into());
-                    }
-                }
-                self.set_term_start(index);
-            }
+            Cmd::TermStart { command, hidden } => self.term_start_e2e(&command, hidden),
             Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
             Cmd::Card { method, params } => {
                 let done = match method.as_str() {

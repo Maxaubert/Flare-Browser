@@ -1,18 +1,18 @@
-//! The quick message bar's agent and model picks (docs/quick-message.md 2.7; Max's design of 2026-12-09,
-//! `docs/mockups/2026-12-09-agent-model-picker.html`, approved 2026-12-10). Pure: the window's side is
-//! `quick_glue.rs` and `quick_picker.rs`.
+//! The quick message bar's tools and models (docs/quick-message.md 2.7; one list since 2026-12-26). Pure: the window's
+//! side is `quick_glue.rs` and `quick_picker.rs`.
 //!
-//! - Four agents: Claude, Codex, Antigravity (`agy`) and one custom agent from the settings page. The terminal runs
-//!   one agent at a time: picking another restarts the terminal with it, then sends.
-//! - Each agent's models: Claude's four names (Default, Opus, Sonnet, Haiku); Codex's from its own model cache
+//! - Three tools: Claude, Codex and Antigravity (`agy`). The bar lists the models of those this PC has, in one list.
+//!   The terminal runs one of them at a time: picking a model of another restarts the terminal with it, then sends.
+//! - Each tool's models: Claude's names (Fable, Opus, Sonnet, Haiku); Codex's from its own model cache
 //!   (`~/.codex/models_cache.json`, the rows it lists); Antigravity's from `agy models`, one row per model (its
-//!   effort levels merged, Medium kept); the custom agent's from its settings. "Default" means no change.
-//! - What is typed: a start line into the shell (`claude --model opus`, `codex -m <id>`, `agy --model <id>`, the
-//!   custom command with its flag template), or a line into a running session before the message (`/model <id>` for
-//!   Claude, the custom session template). A model id from a file or a program is typed only when it is made of safe
-//!   characters; a model the person typed for the custom agent is quoted for PowerShell when it is not.
+//!   effort levels merged, Medium kept).
+//! - [`DEFAULT`] is no row of the list: it stands for "the model it runs, which the bar does not know" (a session the
+//!   person started by hand).
+//! - What is typed: a start line into the shell (`claude --model opus`, `codex -m <id>`, `agy --model <id>`), or a line
+//!   into a running session before the message (`/model <id>` for Claude). A model id from a file or a program is typed
+//!   only when it is made of safe characters.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// "No change": the session keeps the model it runs.
 pub const DEFAULT: &str = "default";
@@ -20,30 +20,28 @@ pub const DEFAULT: &str = "default";
 pub const MODEL_MAX: usize = 100;
 /// The most models a list keeps.
 pub const MODELS_MAX: usize = 40;
-/// The custom agent's name, at most (characters).
-pub const NAME_MAX: usize = 40;
-/// The custom agent's template, at most (characters).
-pub const TEMPLATE_MAX: usize = 200;
+/// The longest model name kept (characters).
+const NAME_MAX: usize = 40;
+/// Claude's model until the person picks one (Max, 2026-12-26: "by default, it could be like Claude Sonnet").
+const CLAUDE_FIRST: &str = "sonnet";
 
-/// One of the bar's agents.
+/// One of the AI tools the bar can write to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Agent {
     #[default]
     Claude,
     Codex,
     Agy,
-    Custom,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Agy, Agent::Custom];
+    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Agy];
 
     pub fn word(self) -> &'static str {
         match self {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
             Agent::Agy => "agy",
-            Agent::Custom => "custom",
         }
     }
 
@@ -51,27 +49,21 @@ impl Agent {
         Self::ALL.into_iter().find(|a| a.word() == w)
     }
 
-    /// Its place in the agent menu (and the icon the bar draws: 0 Claude, 1 Codex, 2 Antigravity, 3 the letter).
+    /// The icon drawn for it (0 Claude, 1 Codex, 2 Antigravity).
     pub fn index(self) -> i32 {
         match self {
             Agent::Claude => 0,
             Agent::Codex => 1,
             Agent::Agy => 2,
-            Agent::Custom => 3,
         }
     }
 
-    pub fn from_index(i: i32) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.index() == i)
-    }
-
-    /// The name the bar shows (the custom agent's own name from the settings).
-    pub fn name(self, custom: &CustomAgent) -> String {
+    /// The name the bar shows.
+    pub fn name(self) -> &'static str {
         match self {
-            Agent::Claude => "Claude".into(),
-            Agent::Codex => "Codex".into(),
-            Agent::Agy => "Antigravity".into(),
-            Agent::Custom => custom.shown_name(),
+            Agent::Claude => "Claude",
+            Agent::Codex => "Codex",
+            Agent::Agy => "Antigravity",
         }
     }
 
@@ -95,10 +87,6 @@ impl Model {
             id: id.into(),
             name: name.into(),
         }
-    }
-
-    fn default_row() -> Self {
-        Model::new(DEFAULT, "Default")
     }
 }
 
@@ -131,19 +119,6 @@ fn quote_always(s: &str) -> String {
 /// of a native command's argument, so the agent would read it as a flag of its own.
 fn model_arg(m: &str) -> Option<String> {
     (!m.trim_start().starts_with('-')).then(|| quote_ps(m))
-}
-
-/// The custom agent's flag template with the model in it: quoted once (a template that quotes `{model}` itself gets
-/// the model in single quotes, its own quotes replaced).
-pub(crate) fn fill_flag(template: &str, m: &str) -> Option<String> {
-    let arg = model_arg(m)?;
-    let quoted = quote_always(m);
-    Some(
-        template
-            .replace("'{model}'", &quoted)
-            .replace("\"{model}\"", &quoted)
-            .replace("{model}", &arg),
-    )
 }
 
 /// A command line split as PowerShell reads its words: spaces apart, single quotes (a doubled quote in them is one)
@@ -216,10 +191,10 @@ fn one_line(s: &str, max: usize) -> String {
         .to_string()
 }
 
-/// Claude's models (Max, 2026-12-09): the names Claude Code takes for `--model` and `/model`.
+/// Claude's models: the names Claude Code takes for `--model` and `/model` (2.1.358, 2026-12-26).
 pub fn claude_models() -> Vec<Model> {
     vec![
-        Model::default_row(),
+        Model::new("fable", "Fable"),
         Model::new("opus", "Opus"),
         Model::new("sonnet", "Sonnet"),
         Model::new("haiku", "Haiku"),
@@ -228,8 +203,7 @@ pub fn claude_models() -> Vec<Model> {
 
 /// Codex's models when its cache cannot be read (as listed on this PC, 2026-12-09).
 pub fn codex_fallback() -> Vec<Model> {
-    let mut v = vec![Model::default_row()];
-    for (id, name) in [
+    [
         ("gpt-6.2-sol", "GPT-6.2-Sol"),
         ("gpt-6.2-astra", "GPT-6.2-Astra"),
         ("gpt-6.1-terra", "GPT-6.1 Terra"),
@@ -238,29 +212,26 @@ pub fn codex_fallback() -> Vec<Model> {
         ("gpt-6-sol", "GPT-6-Sol"),
         ("gpt-6-luna", "GPT-6-Luna"),
         ("gpt-5.6-luna", "GPT-5.6-Luna"),
-    ] {
-        v.push(Model::new(id, name));
-    }
-    v
+    ]
+    .map(|(id, name)| Model::new(id, name))
+    .to_vec()
 }
 
 /// Antigravity's models when `agy models` gives nothing (as listed on this PC, 2026-12-09).
 pub fn agy_fallback() -> Vec<Model> {
-    let mut v = vec![Model::default_row()];
-    for (id, name) in [
+    [
         ("gemini-4-neon-medium", "Gemini 4 Neon"),
         ("gemini-4-carbon-medium", "Gemini 4 Carbon"),
         ("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen"),
         ("claude-opus-5-5-medium", "Claude Opus 5.5"),
         ("claude-sonnet-5-5-medium", "Claude Sonnet 5.5"),
-    ] {
-        v.push(Model::new(id, name));
-    }
-    v
+    ]
+    .map(|(id, name)| Model::new(id, name))
+    .to_vec()
 }
 
-/// Codex's model cache (`~/.codex/models_cache.json`): the rows it lists (`visibility` "list"), by `priority`, with
-/// Default first. None when the file is not such a cache or lists none.
+/// Codex's model cache (`~/.codex/models_cache.json`): the rows it lists (`visibility` "list"), by `priority`.
+/// None when the file is not such a cache or lists none.
 pub fn parse_codex_cache(bytes: &[u8]) -> Option<Vec<Model>> {
     let cache: Value = serde_json::from_slice(bytes).ok()?;
     let mut rows: Vec<(f64, usize, Model)> = cache["models"]
@@ -286,9 +257,7 @@ pub fn parse_codex_cache(bytes: &[u8]) -> Option<Vec<Model>> {
         return None;
     }
     rows.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let mut out = vec![Model::default_row()];
-    out.extend(rows.into_iter().map(|r| r.2).take(MODELS_MAX));
-    Some(out)
+    Some(rows.into_iter().map(|r| r.2).take(MODELS_MAX).collect())
 }
 
 /// The effort levels `agy models` lists each model at, in its names' last brackets.
@@ -296,7 +265,7 @@ const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
 /// `agy models`' output (an id, a tab, a name per line, as "Gemini 4 Neon (High)"): one row per model, its effort
 /// levels merged into the Medium one (else the first listed), in the order first seen. Rows with no effort level in
-/// their name stay as they are. Default first; an empty list when no row could be read.
+/// their name stay as they are. An empty list when no row could be read.
 pub fn parse_agy_models(text: &str) -> Vec<Model> {
     // (base name, chosen id, the chosen row is Medium)
     let mut merged: Vec<(String, String, bool)> = Vec::new();
@@ -335,170 +304,14 @@ pub fn parse_agy_models(text: &str) -> Vec<Model> {
             None => merged.push((base, id.to_string(), medium)),
         }
     }
-    if merged.is_empty() {
-        return Vec::new();
-    }
-    let mut out = vec![Model::default_row()];
-    out.extend(
-        merged
-            .into_iter()
-            .take(MODELS_MAX)
-            .map(|(name, id, _)| Model { id, name }),
-    );
-    out
+    merged
+        .into_iter()
+        .take(MODELS_MAX)
+        .map(|(name, id, _)| Model { id, name })
+        .collect()
 }
 
-/// How the custom agent picks a model.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum How {
-    /// A start flag: a model change restarts its command with the template added (`--model {model}`).
-    #[default]
-    Flag,
-    /// A command typed into the running session before the message (`/model {model}`).
-    Session,
-}
-
-impl How {
-    pub fn word(self) -> &'static str {
-        match self {
-            How::Flag => "flag",
-            How::Session => "session",
-        }
-    }
-
-    pub fn index(self) -> i32 {
-        match self {
-            How::Flag => 0,
-            How::Session => 1,
-        }
-    }
-
-    pub fn from_index(i: i32) -> Option<Self> {
-        match i {
-            0 => Some(How::Flag),
-            1 => Some(How::Session),
-            _ => None,
-        }
-    }
-
-    /// The template a new pick of this way starts with.
-    pub fn template(self) -> &'static str {
-        match self {
-            How::Flag => "--model {model}",
-            How::Session => "/model {model}",
-        }
-    }
-}
-
-/// The custom agent, as the settings page defines it (`settings.json` `quick_message.custom`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CustomAgent {
-    pub name: String,
-    pub letter: String,
-    pub command: String,
-    pub models: Vec<String>,
-    pub how: How,
-    pub template: String,
-}
-
-impl Default for CustomAgent {
-    fn default() -> Self {
-        CustomAgent {
-            name: String::new(),
-            letter: String::new(),
-            command: String::new(),
-            models: Vec::new(),
-            how: How::Flag,
-            template: How::Flag.template().to_string(),
-        }
-    }
-}
-
-impl CustomAgent {
-    /// It can be picked: it has a name and a command.
-    pub fn defined(&self) -> bool {
-        !self.name.trim().is_empty() && !self.command.trim().is_empty()
-    }
-
-    /// The name the menu and the tooltip show.
-    pub fn shown_name(&self) -> String {
-        match self.name.trim() {
-            "" => "Custom".into(),
-            n => n.to_string(),
-        }
-    }
-
-    /// The letter the bar draws as its icon: its own letter, else its name's first, upper case; `?` when neither.
-    pub fn shown_letter(&self) -> String {
-        self.letter
-            .trim()
-            .chars()
-            .chain(self.name.trim().chars())
-            .find(|c| !c.is_whitespace())
-            .map(|c| c.to_uppercase().collect())
-            .unwrap_or_else(|| "?".to_string())
-    }
-
-    /// Its models with Default first; none when it lists none (the bar shows no chip).
-    pub fn model_list(&self) -> Vec<Model> {
-        if self.models.is_empty() {
-            return Vec::new();
-        }
-        let mut v = vec![Model::default_row()];
-        v.extend(self.models.iter().map(|m| Model::new(m, m)));
-        v
-    }
-
-    /// The models as typed into the settings field: one per line, each line cleaned, empty lines dropped, at most
-    /// [`MODELS_MAX`].
-    pub fn models_from_text(text: &str) -> Vec<String> {
-        text.lines()
-            .map(|l| one_line(l, MODEL_MAX))
-            .filter(|l| !l.is_empty() && l != DEFAULT)
-            .take(MODELS_MAX)
-            .collect()
-    }
-
-    pub fn to_json(&self) -> Value {
-        json!({
-            "name": self.name,
-            "letter": self.letter,
-            "command": self.command,
-            "models": self.models,
-            "how": self.how.word(),
-            "template": self.template,
-        })
-    }
-
-    /// From `settings.json`; anything missing or broken keeps its default.
-    pub fn from_json(v: &Value) -> Self {
-        let mut c = CustomAgent::default();
-        let text = |k: &str, max: usize| v[k].as_str().map(|s| one_line(s, max));
-        if let Some(n) = text("name", NAME_MAX) {
-            c.name = n;
-        }
-        if let Some(l) = text("letter", 4) {
-            c.letter = l.chars().take(1).collect();
-        }
-        if let Some(cmd) = v["command"].as_str() {
-            c.command = crate::term_prefs::clean_command(cmd);
-        }
-        if let Some(list) = v["models"].as_array() {
-            let joined: Vec<&str> = list.iter().filter_map(Value::as_str).collect();
-            c.models = Self::models_from_text(&joined.join("\n"));
-        }
-        if v["how"].as_str() == Some("session") {
-            c.how = How::Session;
-            c.template = How::Session.template().to_string();
-        }
-        if let Some(t) = text("template", TEMPLATE_MAX) {
-            c.template = t;
-        }
-        c
-    }
-}
-
-/// The bar's pick: an agent and its model (an id from its list, or [`DEFAULT`]).
+/// The bar's pick: a tool and its model (an id from its list, or [`DEFAULT`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pick {
     pub agent: Agent,
@@ -509,38 +322,74 @@ impl Default for Pick {
     fn default() -> Self {
         Pick {
             agent: Agent::Claude,
-            model: DEFAULT.into(),
+            model: CLAUDE_FIRST.into(),
         }
     }
 }
 
-/// The bar's saved choices (`settings.json` `quick_message`): the last pick and the custom agent.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AgentPrefs {
-    /// None until the person picked once.
-    pub pick: Option<Pick>,
-    pub custom: CustomAgent,
+/// The last pick as `settings.json`'s `quick_message` object holds it. None when nothing was picked, or by a tool the
+/// bar no longer knows (the custom agent, gone since 2026-12-26). A model that may not be typed ([`safe_id`]) is
+/// [`DEFAULT`].
+pub fn saved_pick(v: &Value) -> Option<Pick> {
+    let agent = v["agent"].as_str().and_then(Agent::from_word)?;
+    let model = v["model"]
+        .as_str()
+        .map(|m| one_line(m, MODEL_MAX))
+        .filter(|m| safe_id(m))
+        .unwrap_or_else(|| DEFAULT.into());
+    Some(Pick { agent, model })
 }
 
-impl AgentPrefs {
-    /// From the `quick_message` object; a missing or broken value keeps its default. A saved model is kept only when it
-    /// may be typed: a safe id ([`safe_id`]) for the built-in agents, one of its own list for the custom agent (it is
-    /// quoted when typed); else Default.
-    pub fn from_json(v: &Value) -> Self {
-        let custom = CustomAgent::from_json(&v["custom"]);
-        let pick = v["agent"].as_str().and_then(Agent::from_word).map(|agent| {
-            let model = v["model"]
-                .as_str()
-                .map(|m| one_line(m, MODEL_MAX))
-                .filter(|m| match agent {
-                    Agent::Custom => custom.models.iter().any(|c| c == m),
-                    _ => safe_id(m),
-                })
-                .unwrap_or_else(|| DEFAULT.into());
-            Pick { agent, model }
-        });
-        AgentPrefs { pick, custom }
+/// One row of the bar's list: a model of a tool this PC has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListRow {
+    pub agent: Agent,
+    pub model: Model,
+}
+
+impl ListRow {
+    pub fn is(&self, pick: &Pick) -> bool {
+        self.agent == pick.agent && self.model.id == pick.model
     }
+}
+
+/// The bar's list: every model of the `tools` this PC has, one tool after the other.
+pub fn list_rows(tools: &[Agent], models: impl Fn(Agent) -> Vec<Model>) -> Vec<ListRow> {
+    Agent::ALL
+        .into_iter()
+        .filter(|a| tools.contains(a))
+        .flat_map(|agent| {
+            models(agent)
+                .into_iter()
+                .map(move |model| ListRow { agent, model })
+        })
+        .collect()
+}
+
+/// The pick with nothing running: the last one while its tool is there, else Claude Sonnet, else the first model of
+/// the first tool this PC has. A model its list (`models`) does not hold gives way to that tool's first one, unless
+/// the list is empty (not read yet).
+pub fn first_pick(
+    saved: Option<&Pick>,
+    tools: &[Agent],
+    models: impl Fn(Agent) -> Vec<Model>,
+) -> Pick {
+    let has = |a: Agent| tools.contains(&a);
+    let agent = saved
+        .map(|p| p.agent)
+        .filter(|a| has(*a))
+        .or_else(|| Agent::ALL.into_iter().find(|a| has(*a)))
+        .unwrap_or_default();
+    let list = models(agent);
+    let known = |m: &str| list.iter().any(|x| x.id == m);
+    let model = saved
+        .filter(|p| p.agent == agent && p.model != DEFAULT)
+        .map(|p| p.model.clone())
+        .filter(|m| list.is_empty() || known(m))
+        .or_else(|| (agent == Agent::Claude).then(|| CLAUDE_FIRST.into()))
+        .or_else(|| list.first().map(|m| m.id.clone()))
+        .unwrap_or_else(|| DEFAULT.into());
+    Pick { agent, model }
 }
 
 /// What runs in the terminal's tab: an agent and the model it was started with or switched to.
@@ -551,7 +400,7 @@ pub struct Running {
 }
 
 /// The model `pick` names is one Enter would change to: not Default, and not what runs (a pick of another agent:
-/// any model but Default). The chip is outlined then.
+/// any model but [`DEFAULT`]). The chip is outlined then.
 pub fn model_changes(pick: &Pick, running: Option<&Running>) -> bool {
     if pick.model == DEFAULT {
         return false;
@@ -562,48 +411,24 @@ pub fn model_changes(pick: &Pick, running: Option<&Running>) -> bool {
     }
 }
 
-/// What starts an agent, with a model (or Default): the line typed into the shell. An error for a custom agent that is
-/// not defined, or a model that would read as a flag.
-pub fn start_line(pick: &Pick, custom: &CustomAgent) -> Result<String, NoPlan> {
-    let m = (pick.model != DEFAULT).then_some(pick.model.as_str());
-    let arg = |m: &str| model_arg(m).ok_or(NoPlan::BadModel);
-    Ok(match (pick.agent, m) {
-        (Agent::Claude, None) => "claude".into(),
-        (Agent::Claude, Some(m)) => format!("claude --model {}", arg(m)?),
-        (Agent::Codex, None) => "codex".into(),
-        (Agent::Codex, Some(m)) => format!("codex -m {}", arg(m)?),
-        (Agent::Agy, None) => "agy".into(),
-        (Agent::Agy, Some(m)) => format!("agy --model {}", arg(m)?),
-        (Agent::Custom, m) => {
-            if !custom.defined() {
-                return Err(NoPlan::CustomUndefined);
-            }
-            let cmd = custom.command.trim();
-            match (m, custom.how) {
-                (Some(m), How::Flag) => format!(
-                    "{cmd} {}",
-                    fill_flag(&custom.template, m).ok_or(NoPlan::BadModel)?
-                ),
-                _ => cmd.to_string(),
-            }
-        }
-    })
+/// What starts a tool, with a model (or [`DEFAULT`]: none named): the line typed into the shell. An error for a model
+/// that would read as a flag.
+pub fn start_line(pick: &Pick) -> Result<String, BadModel> {
+    let (cmd, flag) = match pick.agent {
+        Agent::Claude => ("claude", "--model"),
+        Agent::Codex => ("codex", "-m"),
+        Agent::Agy => ("agy", "--model"),
+    };
+    if pick.model == DEFAULT {
+        return Ok(cmd.into());
+    }
+    let model = model_arg(&pick.model).ok_or(BadModel)?;
+    Ok(format!("{cmd} {flag} {model}"))
 }
 
-/// The line typed into a session the bar just started (or restarted) before the text: the custom agent's session
-/// template when it picks a model that way (its start line cannot name the model). None for every other pick.
-pub fn start_prelude(pick: &Pick, custom: &CustomAgent) -> Option<String> {
-    (pick.agent == Agent::Custom && custom.how == How::Session && pick.model != DEFAULT)
-        .then(|| session_line(custom, &pick.model))
-}
-
-/// The custom agent's session template with the model in it, as one line.
-fn session_line(custom: &CustomAgent, m: &str) -> String {
-    one_line(
-        &custom.template.replace("{model}", m),
-        TEMPLATE_MAX + MODEL_MAX,
-    )
-}
+/// The model starts with `-`: on a start line it would read as a flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadModel;
 
 /// What Enter does before the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -619,31 +444,19 @@ pub enum Plan {
     Start(String),
 }
 
-/// Why no plan could be made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NoPlan {
-    /// The custom agent is picked but has no name or no command.
-    CustomUndefined,
-    /// The model starts with `-`: on a start line it would read as a flag.
-    BadModel,
-}
-
-/// What Enter does for `pick` with `running` in the terminal (None: no agent runs, or a shell only).
+/// What Enter does for `pick` with `running` in the terminal (None: no tool runs, or a shell only).
 ///
-/// - Another agent than the one that runs: restart with the pick's start line (its model as a start flag).
-/// - The same agent, another model: Claude gets `/model <id>` typed first; Codex restarts with `-m <id>` (its
+/// - Another tool than the one that runs: restart with the pick's start line (its model as a start flag).
+/// - The same tool, another model: Claude gets `/model <id>` typed first; Codex restarts with `-m <id>` (its
 ///   `/model` opens a chooser, it takes no name); Antigravity restarts with `--continue --model <id>`, so the
-///   conversation goes on; the custom agent restarts with its flag or gets its session template typed.
+///   conversation goes on.
 /// - Nothing runs: the pick's start line.
-///
-/// A restart or a start of a custom agent that picks its model in the session also types [`start_prelude`] first.
-pub fn plan(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) -> Result<Plan, NoPlan> {
-    let start = || start_line(pick, custom);
+pub fn plan(pick: &Pick, running: Option<&Running>) -> Result<Plan, BadModel> {
     let Some(r) = running else {
-        return start().map(Plan::Start);
+        return start_line(pick).map(Plan::Start);
     };
     if r.agent != pick.agent {
-        return start().map(Plan::Restart);
+        return start_line(pick).map(Plan::Restart);
     }
     if !model_changes(pick, running) {
         return Ok(Plan::Send);
@@ -651,45 +464,26 @@ pub fn plan(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) -> Res
     let m = pick.model.as_str();
     Ok(match pick.agent {
         Agent::Claude => Plan::Prelude(format!("/model {m}")),
-        Agent::Codex => Plan::Restart(start()?),
+        Agent::Codex => Plan::Restart(start_line(pick)?),
         Agent::Agy => Plan::Restart(format!(
             "agy --continue --model {}",
-            model_arg(m).ok_or(NoPlan::BadModel)?
+            model_arg(m).ok_or(BadModel)?
         )),
-        Agent::Custom => match custom.how {
-            How::Flag => Plan::Restart(start()?),
-            How::Session => {
-                if !custom.defined() {
-                    return Err(NoPlan::CustomUndefined);
-                }
-                Plan::Prelude(session_line(custom, m))
-            }
-        },
     })
 }
 
-/// Enter restarts the terminal for `pick` (another agent, or a model the agent takes only at its start): the bar
-/// shows the restart line with Undo.
-pub fn restarts(pick: &Pick, running: Option<&Running>, custom: &CustomAgent) -> bool {
-    matches!(plan(pick, running, custom), Ok(Plan::Restart(_)))
+/// Enter restarts the terminal for `pick` (another tool, or a model the tool takes only at its start): the bar shows
+/// the restart line with Undo.
+pub fn restarts(pick: &Pick, running: Option<&Running>) -> bool {
+    matches!(plan(pick, running), Ok(Plan::Restart(_)))
 }
 
-/// The agent a command line starts (the "New terminal tabs start with" choice, or what the bar typed): its first
-/// word, `claude`, `codex` or `agy` (with `.exe`, `.cmd`, `.ps1` or a folder before it), or the custom agent's own
-/// command's first word; with the model its flag names (`--model x`, `-m x`, `--model=x`, `-m=x`, quoted or not, read
-/// as PowerShell reads it: [`split_ps`]), else Default.
-pub fn agent_of_command(line: &str, custom: &CustomAgent) -> Option<Running> {
+/// The tool a command line starts (what the bar typed): its first word, `claude`, `codex` or `agy` (with `.exe`,
+/// `.cmd`, `.ps1` or a folder before it); with the model its flag names (`--model x`, `-m x`, `--model=x`, `-m=x`,
+/// quoted or not, read as PowerShell reads it: [`split_ps`]), else [`DEFAULT`].
+pub fn agent_of_command(line: &str) -> Option<Running> {
     let words = split_ps(line);
-    let first = words.first()?;
-    let custom_first = split_ps(&custom.command).first().map(|w| program_stem(w));
-    let agent = match program_stem(first).as_str() {
-        _ if custom.defined() && custom.command.trim() == line.trim() => Agent::Custom,
-        "claude" => Agent::Claude,
-        "codex" => Agent::Codex,
-        "agy" => Agent::Agy,
-        w if custom.defined() && custom_first.as_deref() == Some(w) => Agent::Custom,
-        _ => return None,
-    };
+    let agent = Agent::from_word(&program_stem(words.first()?))?;
     let mut model = None;
     for (i, w) in words.iter().enumerate().skip(1) {
         let inline = ["--model=", "-m="]
@@ -727,6 +521,7 @@ pub fn program_stem(w: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn pick(agent: Agent, model: &str) -> Pick {
         Pick {
@@ -742,14 +537,11 @@ mod tests {
         }
     }
 
-    fn aider() -> CustomAgent {
-        CustomAgent {
-            name: "Aider".into(),
-            letter: "A".into(),
-            command: "aider".into(),
-            models: vec!["sonnet".into(), "gpt 6".into()],
-            how: How::Flag,
-            template: "--model {model}".into(),
+    fn fallbacks(a: Agent) -> Vec<Model> {
+        match a {
+            Agent::Claude => claude_models(),
+            Agent::Codex => codex_fallback(),
+            Agent::Agy => agy_fallback(),
         }
     }
 
@@ -765,9 +557,9 @@ mod tests {
         ]}"#;
         let m = parse_codex_cache(cache).unwrap();
         let ids: Vec<&str> = m.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["default", "gpt-a", "gpt-b", "gpt-c"]);
-        assert_eq!(m[1].name, "GPT A");
-        assert_eq!(m[3].name, "gpt-c", "no display name: its id");
+        assert_eq!(ids, ["gpt-a", "gpt-b", "gpt-c"]);
+        assert_eq!(m[0].name, "GPT A");
+        assert_eq!(m[2].name, "gpt-c", "no display name: its id");
         assert_eq!(parse_codex_cache(b"not json"), None);
         assert_eq!(parse_codex_cache(br#"{"models": []}"#), None);
         assert_eq!(
@@ -794,7 +586,6 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("default", "Default"),
                 ("gemini-4-neon-medium", "Gemini 4 Neon"),
                 ("gemini-4-carbon-low", "Gemini 4 Carbon"),
                 ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
@@ -802,38 +593,81 @@ mod tests {
             ]
         );
         assert!(parse_agy_models("").is_empty());
-        assert!(parse_agy_models("Fetching available models...\n").is_empty());
-    }
-
-    #[test]
-    fn the_lists_start_with_default() {
-        for list in [claude_models(), codex_fallback(), agy_fallback()] {
-            assert_eq!(list[0].id, DEFAULT);
-            assert!(list.iter().skip(1).all(|m| safe_id(&m.id)));
-        }
-        assert_eq!(
-            claude_models()
-                .iter()
-                .map(|m| m.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Default", "Opus", "Sonnet", "Haiku"]
-        );
         assert!(
-            CustomAgent::default().model_list().is_empty(),
-            "no models: no chip"
+            parse_agy_models(
+                "Fetching available models...\nError: Please sign in to view available models.\n"
+            )
+            .is_empty()
         );
-        let names: Vec<String> = aider().model_list().into_iter().map(|m| m.name).collect();
-        assert_eq!(names, ["Default", "sonnet", "gpt 6"]);
     }
 
     #[test]
-    fn model_ids_are_typed_only_when_safe_and_the_person_s_are_quoted() {
+    fn the_list_holds_every_model_of_the_tools_found_and_no_default() {
+        let all = list_rows(&Agent::ALL, fallbacks);
+        assert!(
+            all.iter()
+                .all(|r| safe_id(&r.model.id) && r.model.id != DEFAULT)
+        );
+        let tools: Vec<Agent> = all.iter().map(|r| r.agent).collect();
+        assert!(tools.is_sorted_by_key(|a| a.index()), "one tool at a time");
+        assert_eq!(
+            all.len(),
+            claude_models().len() + codex_fallback().len() + agy_fallback().len()
+        );
+        // Whatever order they were found in.
+        let two = list_rows(&[Agent::Agy, Agent::Claude], fallbacks);
+        assert_eq!(two[0].model.name, "Fable");
+        assert!(two.iter().all(|r| r.agent != Agent::Codex));
+        assert!(list_rows(&[], fallbacks).is_empty());
+        // The same model name of two tools is two rows: only the tool's own is the pick.
+        let p = pick(Agent::Claude, "sonnet");
+        assert_eq!(all.iter().filter(|r| r.is(&p)).count(), 1);
+    }
+
+    #[test]
+    fn the_first_pick_is_the_last_one_else_claude_sonnet_else_the_first_tool() {
+        let all = &Agent::ALL;
+        let sonnet = pick(Agent::Claude, "sonnet");
+        assert_eq!(first_pick(None, all, fallbacks), sonnet);
+        assert_eq!(Pick::default(), sonnet);
+        let luna = pick(Agent::Codex, "gpt-6-luna");
+        assert_eq!(first_pick(Some(&luna), all, fallbacks), luna);
+        // Its tool is gone from the PC.
+        assert_eq!(first_pick(Some(&luna), &[Agent::Claude], fallbacks), sonnet);
+        // No Claude: the first tool's first model.
+        assert_eq!(
+            first_pick(None, &[Agent::Agy, Agent::Codex], fallbacks),
+            pick(Agent::Codex, "gpt-6.2-sol")
+        );
+        // Saved as Default by an older version.
+        assert_eq!(
+            first_pick(Some(&pick(Agent::Claude, DEFAULT)), all, fallbacks),
+            sonnet
+        );
+        // A model the tool no longer lists; kept while the list is not read.
+        let gone = pick(Agent::Codex, "gpt-1");
+        assert_eq!(
+            first_pick(Some(&gone), all, fallbacks),
+            pick(Agent::Codex, "gpt-6.2-sol")
+        );
+        assert_eq!(first_pick(Some(&gone), all, |_| Vec::new()), gone);
+        assert_eq!(
+            first_pick(None, &[Agent::Agy], |_| Vec::new()),
+            pick(Agent::Agy, DEFAULT)
+        );
+        // Nothing found at all: Claude, whose start then says what is missing.
+        assert_eq!(first_pick(None, &[], fallbacks), sonnet);
+    }
+
+    #[test]
+    fn model_ids_are_typed_only_when_safe_else_quoted() {
         assert!(
             safe_id("gpt-6.1-sol") && safe_id("claude-opus-5-5-medium") && safe_id("org/model:v2")
         );
         for bad in [
             "",
             "-rf",
+            "@args",
             "a b",
             "a;b",
             "a`b",
@@ -851,114 +685,33 @@ mod tests {
     }
 
     #[test]
-    fn each_agent_starts_with_its_model_as_a_start_flag() {
-        let c = aider();
-        assert_eq!(
-            start_line(&pick(Agent::Claude, DEFAULT), &c).unwrap(),
-            "claude"
-        );
-        assert_eq!(
-            start_line(&pick(Agent::Claude, "opus"), &c).unwrap(),
-            "claude --model opus"
-        );
-        assert_eq!(
-            start_line(&pick(Agent::Codex, "gpt-6.1-sol"), &c).unwrap(),
-            "codex -m gpt-6.1-sol"
-        );
-        assert_eq!(
-            start_line(&pick(Agent::Codex, DEFAULT), &c).unwrap(),
-            "codex"
-        );
-        assert_eq!(
-            start_line(&pick(Agent::Agy, "gemini-4-neon-medium"), &c).unwrap(),
-            "agy --model gemini-4-neon-medium"
-        );
-        assert_eq!(
-            start_line(&pick(Agent::Custom, "gpt 6"), &c).unwrap(),
-            "aider --model 'gpt 6'"
-        );
-        assert_eq!(
-            start_line(&pick(Agent::Custom, DEFAULT), &c).unwrap(),
-            "aider"
-        );
-        let session = CustomAgent {
-            how: How::Session,
-            template: "/model {model}".into(),
-            ..aider()
-        };
-        assert_eq!(
-            start_line(&pick(Agent::Custom, "sonnet"), &session).unwrap(),
-            "aider",
-            "a session template is not a start flag"
-        );
-        assert_eq!(
-            start_line(&pick(Agent::Custom, DEFAULT), &CustomAgent::default()),
-            Err(NoPlan::CustomUndefined)
-        );
+    fn each_tool_starts_with_its_model_as_a_start_flag() {
+        for (p, line) in [
+            (pick(Agent::Claude, DEFAULT), "claude"),
+            (pick(Agent::Claude, "opus"), "claude --model opus"),
+            (pick(Agent::Codex, "gpt-6.1-sol"), "codex -m gpt-6.1-sol"),
+            (pick(Agent::Codex, DEFAULT), "codex"),
+            (
+                pick(Agent::Agy, "gemini-4-neon-medium"),
+                "agy --model gemini-4-neon-medium",
+            ),
+            (pick(Agent::Codex, "@args"), "codex -m '@args'"),
+        ] {
+            assert_eq!(start_line(&p).as_deref(), Ok(line));
+        }
     }
 
     /// Review of PR 52: a model that starts with `-` would reach the agent as a flag (PowerShell drops the quotes of a
-    /// native command's argument); `@name` would be splatting; a template that quotes `{model}` itself is not quoted
-    /// twice.
+    /// native command's argument).
     #[test]
-    fn a_model_never_becomes_a_flag_or_a_splat() {
-        let c = aider();
+    fn a_model_never_becomes_a_flag() {
         for bad in ["-rf", "--help", " -x"] {
+            assert_eq!(start_line(&pick(Agent::Codex, bad)), Err(BadModel));
             assert_eq!(
-                start_line(&pick(Agent::Codex, bad), &c),
-                Err(NoPlan::BadModel)
-            );
-            assert_eq!(
-                start_line(&pick(Agent::Custom, bad), &c),
-                Err(NoPlan::BadModel)
-            );
-            assert_eq!(
-                plan(&pick(Agent::Agy, bad), Some(&run(Agent::Agy, DEFAULT)), &c),
-                Err(NoPlan::BadModel)
+                plan(&pick(Agent::Agy, bad), Some(&run(Agent::Agy, DEFAULT))),
+                Err(BadModel)
             );
         }
-        assert!(!safe_id("@args"));
-        assert_eq!(
-            start_line(&pick(Agent::Codex, "@args"), &c).unwrap(),
-            "codex -m '@args'"
-        );
-        let quoted = CustomAgent {
-            template: "--model '{model}'".into(),
-            ..aider()
-        };
-        assert_eq!(
-            start_line(&pick(Agent::Custom, "gpt 6"), &quoted).unwrap(),
-            "aider --model 'gpt 6'"
-        );
-        let dquoted = CustomAgent {
-            template: "--model \"{model}\"".into(),
-            ..aider()
-        };
-        assert_eq!(
-            start_line(&pick(Agent::Custom, "it's"), &dquoted).unwrap(),
-            "aider --model 'it''s'"
-        );
-    }
-
-    /// Review of PR 52: a custom agent that picks its model in the session gets its line typed after a start or a
-    /// restart too (its start line cannot name the model).
-    #[test]
-    fn a_session_custom_agent_gets_its_model_line_after_a_start() {
-        let session = CustomAgent {
-            how: How::Session,
-            template: "/model {model}".into(),
-            ..aider()
-        };
-        let p = pick(Agent::Custom, "sonnet");
-        assert_eq!(plan(&p, None, &session), Ok(Plan::Start("aider".into())));
-        assert_eq!(
-            plan(&p, Some(&run(Agent::Claude, DEFAULT)), &session),
-            Ok(Plan::Restart("aider".into()))
-        );
-        assert_eq!(start_prelude(&p, &session), Some("/model sonnet".into()));
-        assert_eq!(start_prelude(&pick(Agent::Custom, DEFAULT), &session), None);
-        assert_eq!(start_prelude(&p, &aider()), None, "a flag names it");
-        assert_eq!(start_prelude(&pick(Agent::Claude, "opus"), &session), None);
     }
 
     #[test]
@@ -974,257 +727,121 @@ mod tests {
         assert_eq!(split_ps("x\"`\"y\""), ["x\"y"]);
     }
 
-    /// Review of PR 52: what the bar types is read back as the same agent and model, so a tab it started never shows a
+    /// Review of PR 52: what the bar types is read back as the same tool and model, so a tab it started never shows a
     /// model change it does not have.
     #[test]
     fn a_start_line_reads_back_as_its_pick() {
-        let c = aider();
         for p in [
             pick(Agent::Claude, "opus"),
             pick(Agent::Codex, "gpt-6.1-sol"),
             pick(Agent::Agy, "gemini-4-neon-medium"),
-            pick(Agent::Custom, "gpt 6"),
-            pick(Agent::Custom, "sonnet"),
             pick(Agent::Codex, DEFAULT),
         ] {
-            let line = start_line(&p, &c).unwrap();
-            assert_eq!(
-                agent_of_command(&line, &c),
-                Some(run(p.agent, &p.model)),
-                "{line}"
-            );
+            let line = start_line(&p).unwrap();
+            assert_eq!(agent_of_command(&line), Some(run(p.agent, &p.model)));
         }
-        assert_eq!(
-            agent_of_command("aider --model=gpt-x", &c),
-            Some(run(Agent::Custom, "gpt-x"))
-        );
-        assert_eq!(
-            agent_of_command("codex -m=o9", &c),
-            Some(run(Agent::Codex, "o9"))
-        );
-        assert_eq!(
-            agent_of_command("'C:\\Program Files\\x\\agy.exe' --continue", &c),
-            Some(run(Agent::Agy, DEFAULT))
-        );
+        for (line, agent, model) in [
+            ("codex -m=o9", Agent::Codex, "o9"),
+            ("C:\\bin\\codex.cmd -m gpt-6-sol", Agent::Codex, "gpt-6-sol"),
+            (
+                "'C:\\Program Files\\x\\agy.exe' --continue",
+                Agent::Agy,
+                DEFAULT,
+            ),
+            ("claude --model=opus", Agent::Claude, "opus"),
+        ] {
+            assert_eq!(agent_of_command(line), Some(run(agent, model)), "{line}");
+        }
+        assert_eq!(agent_of_command("pwsh -c echo"), None);
+        assert_eq!(agent_of_command(""), None);
     }
 
     #[test]
     fn the_restart_decision() {
-        let c = aider();
         let claude = run(Agent::Claude, DEFAULT);
-        // The same agent, Default: only the message.
+        let codex = run(Agent::Codex, DEFAULT);
+        // A session whose model is not known, nothing picked: only the message.
         assert_eq!(
-            plan(&pick(Agent::Claude, DEFAULT), Some(&claude), &c),
+            plan(&pick(Agent::Claude, DEFAULT), Some(&claude)),
             Ok(Plan::Send)
         );
-        // Another agent: a restart, with its model as a start flag.
+        // Another tool: a restart, with its model as a start flag.
+        let sol = pick(Agent::Codex, "gpt-6-sol");
         assert_eq!(
-            plan(&pick(Agent::Codex, DEFAULT), Some(&claude), &c),
-            Ok(Plan::Restart("codex".into()))
-        );
-        assert_eq!(
-            plan(&pick(Agent::Codex, "gpt-6-sol"), Some(&claude), &c),
+            plan(&sol, Some(&claude)),
             Ok(Plan::Restart("codex -m gpt-6-sol".into()))
         );
-        assert!(restarts(&pick(Agent::Codex, DEFAULT), Some(&claude), &c));
-        let codex = Running {
-            agent: Agent::Codex,
-            model: DEFAULT.into(),
-        };
+        assert!(restarts(&sol, Some(&claude)));
         assert!(
-            restarts(&pick(Agent::Codex, "gpt-6-sol"), Some(&codex), &c),
+            restarts(&sol, Some(&codex)),
             "Codex takes a model only at its start: the restart line shows"
         );
-        assert!(!restarts(&pick(Agent::Claude, "opus"), Some(&claude), &c));
+        assert!(!restarts(&pick(Agent::Claude, "opus"), Some(&claude)));
         assert!(
-            !restarts(&pick(Agent::Codex, DEFAULT), None, &c),
+            !restarts(&sol, None),
             "nothing runs: a start, no restart line"
         );
-        // Claude, another model: /model first.
+        // Claude, another model: /model first; the one that runs already: nothing more.
+        let opus = pick(Agent::Claude, "opus");
         assert_eq!(
-            plan(&pick(Agent::Claude, "opus"), Some(&claude), &c),
+            plan(&opus, Some(&claude)),
             Ok(Plan::Prelude("/model opus".into()))
         );
-        // The model that runs already: nothing more.
         assert_eq!(
-            plan(
-                &pick(Agent::Claude, "opus"),
-                Some(&run(Agent::Claude, "opus")),
-                &c
-            ),
+            plan(&opus, Some(&run(Agent::Claude, "opus"))),
             Ok(Plan::Send)
         );
-        assert!(!model_changes(
-            &pick(Agent::Claude, "opus"),
-            Some(&run(Agent::Claude, "opus"))
-        ));
-        assert!(model_changes(&pick(Agent::Codex, "x"), Some(&claude)));
-        // Codex takes a model only at its start; Antigravity goes on with its conversation.
-        assert_eq!(
-            plan(
-                &pick(Agent::Codex, "gpt-6-sol"),
-                Some(&run(Agent::Codex, DEFAULT)),
-                &c
-            ),
-            Ok(Plan::Restart("codex -m gpt-6-sol".into()))
-        );
+        assert!(!model_changes(&opus, Some(&run(Agent::Claude, "opus"))));
+        assert!(model_changes(&sol, Some(&claude)));
+        // Antigravity goes on with its conversation.
         assert_eq!(
             plan(
                 &pick(Agent::Agy, "gemini-4-neon-medium"),
-                Some(&run(Agent::Agy, DEFAULT)),
-                &c
+                Some(&run(Agent::Agy, DEFAULT))
             ),
             Ok(Plan::Restart(
                 "agy --continue --model gemini-4-neon-medium".into()
             ))
         );
-        // The custom agent: by its flag, or its session template.
-        assert_eq!(
-            plan(
-                &pick(Agent::Custom, "sonnet"),
-                Some(&run(Agent::Custom, DEFAULT)),
-                &c
-            ),
-            Ok(Plan::Restart("aider --model sonnet".into()))
-        );
-        let session = CustomAgent {
-            how: How::Session,
-            template: "/model {model}".into(),
-            ..aider()
-        };
-        assert_eq!(
-            plan(
-                &pick(Agent::Custom, "gpt 6"),
-                Some(&run(Agent::Custom, DEFAULT)),
-                &session
-            ),
-            Ok(Plan::Prelude("/model gpt 6".into()))
-        );
         // Nothing runs: a start.
         assert_eq!(
-            plan(&pick(Agent::Claude, "haiku"), None, &c),
+            plan(&pick(Agent::Claude, "haiku"), None),
             Ok(Plan::Start("claude --model haiku".into()))
         );
-        // A custom agent with no command cannot run.
+    }
+
+    #[test]
+    fn the_saved_pick_is_read_with_care() {
+        let read = |v: Value| saved_pick(&v);
         assert_eq!(
-            plan(
-                &pick(Agent::Custom, DEFAULT),
-                Some(&claude),
-                &CustomAgent::default()
-            ),
-            Err(NoPlan::CustomUndefined)
+            read(json!({"key": "Ctrl+Space", "agent": "codex", "model": "gpt-6-sol"})),
+            Some(pick(Agent::Codex, "gpt-6-sol"))
+        );
+        assert_eq!(read(json!({"agent": "gemini"})), None);
+        assert_eq!(read(Value::Null), None);
+        // The custom agent of an older version.
+        assert_eq!(
+            read(json!({"agent": "custom", "model": "m", "custom": {"command": "aider"}})),
+            None
+        );
+        assert_eq!(
+            read(json!({"agent": "agy"})),
+            Some(pick(Agent::Agy, DEFAULT))
+        );
+        // A model that may not be typed.
+        assert_eq!(
+            read(json!({"agent": "claude", "model": "opus; rm x"})),
+            Some(pick(Agent::Claude, DEFAULT))
         );
     }
 
     #[test]
-    fn a_command_line_names_its_agent() {
-        let c = aider();
-        assert_eq!(
-            agent_of_command("claude", &c),
-            Some(run(Agent::Claude, DEFAULT))
-        );
-        assert_eq!(
-            agent_of_command("claude --model opus", &c),
-            Some(run(Agent::Claude, "opus"))
-        );
-        assert_eq!(
-            agent_of_command("C:\\bin\\codex.cmd -m gpt-6-sol", &c),
-            Some(run(Agent::Codex, "gpt-6-sol"))
-        );
-        assert_eq!(
-            agent_of_command("agy.exe", &c),
-            Some(run(Agent::Agy, DEFAULT))
-        );
-        assert_eq!(
-            agent_of_command("aider --model 'gpt 6'", &c).map(|r| r.agent),
-            Some(Agent::Custom)
-        );
-        assert_eq!(agent_of_command("pwsh -c echo", &c), None);
-        assert_eq!(agent_of_command("", &c), None);
-        assert_eq!(agent_of_command("aider", &CustomAgent::default()), None);
-        // The custom agent's whole command, whatever its first word.
-        let node = CustomAgent {
-            command: "node fake.js".into(),
-            ..aider()
-        };
-        assert_eq!(
-            agent_of_command("node fake.js", &node).map(|r| r.agent),
-            Some(Agent::Custom)
-        );
-    }
-
-    #[test]
-    fn the_settings_round_trip_and_bad_values_keep_the_defaults() {
-        let c = CustomAgent {
-            how: How::Session,
-            template: "/model {model}".into(),
-            ..aider()
-        };
-        assert_eq!(CustomAgent::from_json(&c.to_json()), c);
-        assert_eq!(CustomAgent::from_json(&Value::Null), CustomAgent::default());
-        let bad = CustomAgent::from_json(&json!({
-            "name": 5, "letter": "xyz", "command": "a\nb", "models": ["a", 3, "", "default", " b "],
-            "how": "telepathy", "template": null,
-        }));
-        assert_eq!(bad.letter, "x");
-        assert_eq!(
-            bad.command, "a b",
-            "one line: a line break cannot run a second command"
-        );
-        assert_eq!(bad.models, ["a", "b"]);
-        assert_eq!(
-            (bad.how, bad.template.as_str()),
-            (How::Flag, "--model {model}")
-        );
-        assert_eq!(CustomAgent::default().shown_letter(), "?");
-        assert_eq!(
-            CustomAgent {
-                name: "aider".into(),
-                ..CustomAgent::default()
-            }
-            .shown_letter(),
-            "A"
-        );
-        assert_eq!(CustomAgent::default().shown_name(), "Custom");
-        assert!(!CustomAgent::default().defined() && aider().defined());
-        let p = AgentPrefs::from_json(
-            &json!({"key": "Ctrl+Space", "agent": "codex", "model": "gpt-6-sol"}),
-        );
-        assert_eq!(p.pick, Some(pick(Agent::Codex, "gpt-6-sol")));
-        let p = AgentPrefs::from_json(&json!({"agent": "gemini"}));
-        assert_eq!(p.pick, None);
-        let p = AgentPrefs::from_json(&json!({"agent": "agy"}));
-        assert_eq!(p.pick, Some(pick(Agent::Agy, DEFAULT)));
-        // A saved model that may not be typed is Default: not a safe id for a built-in agent, not in the custom list.
-        let p = AgentPrefs::from_json(&json!({"agent": "claude", "model": "opus; rm x"}));
-        assert_eq!(p.pick, Some(pick(Agent::Claude, DEFAULT)));
-        let p = AgentPrefs::from_json(&json!({"agent": "custom", "model": "gpt 6",
-            "custom": {"name": "Aider", "command": "aider", "models": ["gpt 6"]}}));
-        assert_eq!(p.pick, Some(pick(Agent::Custom, "gpt 6")));
-        let p = AgentPrefs::from_json(&json!({"agent": "custom", "model": "other",
-            "custom": {"name": "Aider", "command": "aider", "models": ["gpt 6"]}}));
-        assert_eq!(p.pick, Some(pick(Agent::Custom, DEFAULT)));
-        assert_eq!(
-            CustomAgent::models_from_text("a\n\n  b  \r\nc\u{7}d"),
-            ["a", "b", "c d"]
-        );
-    }
-
-    #[test]
-    fn the_agents_and_their_numbers() {
+    fn the_tools_and_their_words() {
         for a in Agent::ALL {
             assert_eq!(Agent::from_word(a.word()), Some(a));
-            assert_eq!(Agent::from_index(a.index()), Some(a));
         }
-        assert!(
-            Agent::Claude.hooks()
-                && !Agent::Codex.hooks()
-                && !Agent::Agy.hooks()
-                && !Agent::Custom.hooks()
-        );
-        assert_eq!(Agent::Agy.name(&aider()), "Antigravity");
-        assert_eq!(Agent::Custom.name(&aider()), "Aider");
-        assert_eq!(How::from_index(1), Some(How::Session));
-        assert_eq!(How::from_index(2), None);
+        assert_eq!(Agent::ALL.map(Agent::index), [0, 1, 2]);
+        assert!(Agent::Claude.hooks() && !Agent::Codex.hooks() && !Agent::Agy.hooks());
+        assert_eq!(Agent::Agy.name(), "Antigravity");
     }
 }

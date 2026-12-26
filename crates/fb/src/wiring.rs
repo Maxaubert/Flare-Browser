@@ -878,7 +878,6 @@ fn wire_settings(app: &AppWindow, win: WinId) {
     app.on_quick_key_record(move |on| with_win(win, move |c| c.quick_key_record(on)));
     app.on_quick_key_reset(move || with_win(win, |c| c.quick_key_reset()));
     app.on_term_focus_changed(move || with_win(win, |c| c.quick_key_term_focus()));
-    app.on_start_picked(move |i| with_win(win, move |c| c.set_term_start(i)));
     app.on_appearance_picked(move |i| with_win(win, move |c| c.set_appearance(i)));
     app.on_setup_finish(move || with_win(win, |c| c.setup_end()));
     app.on_setup_skip(move || with_win(win, |c| c.setup_end()));
@@ -934,21 +933,7 @@ fn wire_settings(app: &AppWindow, win: WinId) {
         let url = u.to_string();
         with_win(win, move |c| c.newtab_open_tile(&url));
     });
-    app.on_command_edited(move |t| {
-        let t = t.to_string();
-        with_win(win, move |c| c.set_term_custom(&t))
-    });
-    app.on_command_done(move |t| {
-        let t = t.to_string();
-        with_win(win, move |c| c.term_custom_done(&t))
-    });
-    // The quick message bar's custom agent (`quick_picker.rs`).
-    app.on_custom_edited(move |f, t| {
-        let (f, t) = (f.to_string(), t.to_string());
-        with_win(win, move |c| c.set_custom_field(&f, &t))
-    });
-    app.on_custom_how_picked(move |i| with_win(win, move |c| c.set_custom_how(i)));
-    // Its saved prompts, and an element picked on the page (`quick_prompts.rs`, `quick_attach.rs`).
+    // The quick message bar's saved prompts, and an element picked on the page (`quick_prompts.rs`, `quick_attach.rs`).
     app.on_prompts_edited(move |t| {
         let t = t.to_string();
         with_win(win, move |c| c.prompts_edited(&t))

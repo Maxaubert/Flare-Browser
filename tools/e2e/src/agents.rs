@@ -72,7 +72,7 @@ fn one_agent(ctx: &Ctx) -> Result<(Run, u64), String> {
 
 /// Claude's stand-in in the first terminal tab of the window the commands go to.
 fn add_window_agent(ctx: &Ctx, run: &mut Run) -> Result<u64, String> {
-    run.cmd(json!({"do": "term-start", "index": 4, "command": claude(ctx)}))?;
+    run.cmd(json!({"do": "term-start", "command": claude(ctx)}))?;
     run.key("ctrl+`")?;
     let s = run.wait_for("the agent's row", BOOT, |s| agents(s).len() == 1)?;
     check(
@@ -512,12 +512,12 @@ fn restart_with_codex(ctx: &Ctx, run: &mut Run, text: &str) -> Result<(u64, u64)
     // A terminal with the keys keeps Ctrl+Space.
     run.cmd(json!({"do": "term-hide"}))?;
     open_bar(ctx, run, "agents-restart")?;
-    chord(run, "alt+a")?;
-    run.cmd(json!({"do": "press", "key": "down"}))?;
-    run.cmd(json!({"do": "press", "key": "enter"}))?;
-    run.wait_for("Codex picked", WAIT, |s| {
-        s["quick"]["picker"]["agent"] == "codex" && s["quick"]["picker"]["menu"] == 0
-    })?;
+    let rows = run.state().ok_or("no state")?["quick"]["picker"]["rows"].clone();
+    let model = (rows.as_array().into_iter().flatten())
+        .find(|r| r[0] == "codex")
+        .and_then(|r| r[1].as_str())
+        .ok_or("no Codex model in the list")?;
+    crate::quick::choose(run, "codex", model)?;
     run.cmd(json!({"do": "type-here", "text": text}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     let s = run.wait_for("the restart", WAIT, |s| !s["quick"]["restart"].is_null())?;

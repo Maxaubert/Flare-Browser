@@ -943,7 +943,7 @@ fn start_line_of(bytes: &[u8]) -> String {
 }
 
 /// An AI session the quick message bar may write to runs in tab `t` (docs/quick-message.md 2.1 and 2.7). Claude Code:
-/// the helper's MCP server said so and still runs. An agent with no hooks (Codex, Antigravity, the custom agent):
+/// the helper's MCP server said so and still runs. An agent with no hooks (Codex, Antigravity):
 /// [`agent_live`]. Never bracketed paste alone.
 pub fn tab_live(t: &TermTab) -> bool {
     t.ai.iter().any(fb_win::proc_watch::ProcWatch::alive) || agent_live(t)
@@ -1581,10 +1581,10 @@ impl Panel {
     }
 
     /// The agents with no hooks in the tabs (docs/quick-message.md 2.7), at each tick: a tab whose start command
-    /// is up gets the agent its start line names (`custom`: the custom agent's command), unless the bar said which;
+    /// is up gets the agent its start line names (`claude`, `codex` or `agy`), unless the bar said which;
     /// once up, the shell's child process is that agent's, watched from then on; when it ends (or none came within
     /// [`AGENT_LOOK`]) the tab runs no agent any more. True when a tab changed.
-    pub fn watch_agents(&mut self, custom: &crate::quick_agent::CustomAgent, now: Instant) -> bool {
+    pub fn watch_agents(&mut self, now: Instant) -> bool {
         let mut changed = false;
         for t in &mut self.tabs {
             if t.ended() || t.loading.is_some() {
@@ -1596,7 +1596,7 @@ impl Panel {
                     t.agent = t
                         .start_line
                         .as_deref()
-                        .and_then(|l| crate::quick_agent::agent_of_command(l, custom));
+                        .and_then(crate::quick_agent::agent_of_command);
                     changed |= t.agent.is_some();
                 }
             }

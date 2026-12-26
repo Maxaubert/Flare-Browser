@@ -4,6 +4,7 @@
 // button. Collapsed, the sidebar is one column of icons. Rust owns the drag (`fb_tabs::tab_drag`); the
 // rows only report the pointer.
 import { Theme, Px, Motion } from "theme.slint";
+import { AgentIcon } from "agent_icon.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
 import { SiteMark } from "page.slint";
@@ -808,9 +809,8 @@ export struct AgentRow {
     // Its terminal tab, and that tab's window.
     id: string,
     window: int,
-    // 0 Claude, 1 Codex, 2 Antigravity, 3 the custom agent's letter.
+    // As `AgentIcon` numbers them.
     icon: int,
-    letter: string,
     // The task (its name when there is none); its name, what it does and for how long.
     line1: string,
     line2: string,
@@ -873,31 +873,7 @@ component AgentLine inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 18px;
             height: 18px;
-            if root.agent.icon == 0 || root.agent.icon == 2: Image {
-                width: 18px;
-                height: 18px;
-                source: root.agent.icon == 0 ? @image-url("quick/agent-claude.svg") : @image-url("quick/agent-agy.svg");
-            }
-            // One colour: it follows the theme.
-            if root.agent.icon == 1: Image {
-                width: 18px;
-                height: 18px;
-                source: @image-url("quick/agent-openai.svg");
-                colorize: Theme.text;
-            }
-            if root.agent.icon == 3: Rectangle {
-                border-radius: 5px;
-                background: Theme.text-soft;
-                Text {
-                    text: root.agent.letter;
-                    font-family: Theme.font-ui;
-                    font-size: 11px;
-                    font-weight: 700;
-                    color: Theme.ground-solid;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
+            AgentIcon { icon: root.agent.icon; }
             if root.agent.needs: Rectangle {
                 x: parent.width - 8px;
                 y: -5px;

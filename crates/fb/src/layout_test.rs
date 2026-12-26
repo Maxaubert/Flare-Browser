@@ -1832,7 +1832,7 @@ fn h3_settings_pictures() {
                 continue;
             }
             cards_pictures(&t, tone, w, h);
-            // The place list open, the search, Advanced opened, and a narrow window (the list across the top).
+            // The place list open, the search, and a narrow window (the list across the top).
             let app = h3_settings_window(&t, w, h, 0);
             app.set_settings_place_open(true);
             app.set_settings_scroll_y(-(app.get_layout_facts().page_h * 0.28));
@@ -1846,10 +1846,6 @@ fn h3_settings_pictures() {
                 app.set_settings_query(q.into());
                 save_png(&format!("h3-{tone}-{w}x{h}-{n}"), &app);
             }
-            let app = h3_settings_window(&t, w, h, 9);
-            save_png(&format!("h3-{tone}-{w}x{h}-advanced-folded"), &app);
-            app.set_settings_agent_open(true);
-            save_png(&format!("h3-{tone}-{w}x{h}-advanced-open"), &app);
         }
         for section in [0, 3, 7] {
             let app = h3_settings_window(&t, 560, 560, section);
@@ -3649,6 +3645,96 @@ fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
     assert!(save_win(&format!("h5-{tone}-menu-tools"), menu.window()) > 1000);
 }
 
+/// The quick message bar's model list (docs/quick-message.md 2.7): the chip with its tool's icon, and the open list, dark
+/// and light, wide and narrow: all inside the window, the chip always there (its icon alone in a narrow one).
+#[test]
+fn quick_model_list_pictures() {
+    use crate::quick_agent::{self as qa, Agent};
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    let list = qa::list_rows(&Agent::ALL, |a| match a {
+        Agent::Claude => qa::claude_models(),
+        Agent::Codex => qa::codex_fallback(),
+        Agent::Agy => qa::agy_fallback(),
+    });
+    for (tone, dark) in [("dark", true), ("light", false)] {
+        let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(dark));
+        let l = t.look();
+        for (size, width) in [("wide", 608u32), ("narrow", 330), ("tiny", 250)] {
+            for (what, on, open, pending) in [
+                ("sonnet", 2usize, false, false),
+                ("list", 2, true, false),
+                ("codex-restart", 4, false, true),
+                ("list-end", list.len() - 1, true, false),
+            ] {
+                let q = crate::QuickWindow::new().expect("quick bar");
+                crate::look::set_all(&q, &l.palette);
+                q.set_open(true);
+                for set in [
+                    crate::QuickWindow::set_o_wide,
+                    crate::QuickWindow::set_o_tall,
+                    crate::QuickWindow::set_o_fill,
+                    crate::QuickWindow::set_o_content,
+                    crate::QuickWindow::set_o_ring,
+                ] {
+                    set(&q, 1.0);
+                }
+                q.set_has_models(true);
+                q.set_can_pick(true);
+                q.set_agent_icon(list[on].agent.index());
+                q.set_agent_name(list[on].agent.name().into());
+                q.set_to_name(list[on].agent.name().into());
+                q.set_model_name(list[on].model.name.as_str().into());
+                q.set_model_on(on as i32);
+                q.set_pending(pending);
+                q.set_note_text("Restarts the terminal with Codex".into());
+                let rows: Vec<_> = (list.iter().enumerate())
+                    .map(|(i, r)| crate::PickRow {
+                        name: r.model.name.as_str().into(),
+                        on: i == on,
+                        hint: "".into(),
+                        icon: r.agent.index(),
+                        first: i > 0 && list[i - 1].agent != r.agent,
+                    })
+                    .collect();
+                q.set_model_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
+                if open {
+                    q.set_menu(2);
+                }
+                let h = q.get_tallest() + q.get_extra_h();
+                q.window()
+                    .set_size(slint::PhysicalSize::new(width, h.ceil() as u32));
+                q.show().expect("shown");
+                settle();
+                if open {
+                    // As the keys open it: the row in use is in view.
+                    q.set_menu(0);
+                    q.invoke_open_models();
+                    settle();
+                }
+                let name = format!("models-{tone}-{size}-{what}");
+                assert!(save_win(&name, q.window()) > 100);
+                let (w, h) = (width as f32, h + SLACK);
+                assert!(
+                    q.get_chip_cx() > q.get_full_x() && q.get_chip_cx() < q.get_send_cx(),
+                    "{name}: the chip is in the bar"
+                );
+                if open {
+                    let (x, y) = (q.get_menu_x(), q.get_menu_y());
+                    assert!(x >= 0.0 && x + q.get_menu_w() <= w, "{name}: {x}");
+                    assert!(y >= 0.0 && y + q.get_menu_h() <= h, "{name}: {y}");
+                    assert_eq!(q.get_hi(), on as i32, "{name}");
+                    let row = q.get_row0_cy() + q.get_row_h() * on as f32;
+                    assert!(
+                        row > y && row < y + q.get_menu_h(),
+                        "{name}: the row in use is in view"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The quick message bar's attachment chip, its target button and the saved prompts' menu (docs/quick-message.md 2.9),
 /// the outline on the page and the settings page's box, dark and light, wide and narrow.
 #[test]
@@ -3658,8 +3744,9 @@ fn quick_attach_pictures() {
     let row = |name: &str, hint: &str| crate::PickRow {
         name: name.into(),
         on: false,
-        dim: false,
         hint: hint.into(),
+        icon: -1,
+        first: false,
     };
     for (tone, dark) in [("dark", true), ("light", false)] {
         let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(dark));
@@ -3930,8 +4017,9 @@ fn the_quick_bar_s_attach_and_prompt_keys() {
     let row = |name: &str| crate::PickRow {
         name: name.into(),
         on: false,
-        dim: false,
         hint: "x".into(),
+        icon: -1,
+        first: false,
     };
     q.set_prompt_rows(slint::ModelRc::new(slint::VecModel::from(vec![
         row("/one"),

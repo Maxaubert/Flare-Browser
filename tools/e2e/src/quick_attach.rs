@@ -66,7 +66,7 @@ fn start(ctx: &Ctx) -> Result<Run, String> {
     })?;
     // The launch's background start of a terminal is over by then (see `quick-send`).
     std::thread::sleep(Duration::from_secs(2));
-    let s = run.cmd(json!({"do": "term-start", "index": 4, "command": lines(ctx)}))?;
+    let s = run.cmd(json!({"do": "term-start", "command": lines(ctx)}))?;
     check_park(&s)?;
     Ok(run)
 }

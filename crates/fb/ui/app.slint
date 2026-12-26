@@ -587,30 +587,12 @@ export component AppWindow inherits Window {
     in property <bool> key-recording;
     in property <string> key-note;
     in property <bool> key-note-error;
-    in property <int> term-start;
-    in-out property <string> term-command;
-    in property <string> start-note;
     callback key-record(bool);
     callback key-reset();
-    callback start-picked(int);
-    callback command-edited(string);
-    callback command-done(string);
-    // The quick message bar's custom agent (settings, Terminal; `quick_picker.rs`).
-    in-out property <string> custom-name;
-    in-out property <string> custom-letter;
-    in property <string> custom-letter-shown: "?";
-    in-out property <string> custom-command;
-    in-out property <string> custom-models;
-    in property <int> custom-how;
-    in-out property <string> custom-template: "--model {model}";
-    in property <string> custom-example;
-    in property <string> custom-note;
-    callback custom-edited(string, string);
     // The quick message bar's saved prompts, one per line (`quick_prompts.rs`), and what is wrong with them.
     in-out property <string> prompts-box;
     in property <string> prompts-note;
     callback prompts-edited(string);
-    callback custom-how-picked(int);
     // The Appearance card (General): see SettingsPage.
     in property <int> appearance: 0;
     in property <string> appearance-note;
@@ -651,7 +633,6 @@ export component AppWindow inherits Window {
     in-out property <string> settings-query <=> settings.query;
     in-out property <bool> settings-place-open <=> settings.place-open;
     in-out property <bool> settings-zoom-open <=> settings.zoom-open;
-    in-out property <bool> settings-agent-open <=> settings.agent-open;
     in-out property <bool> settings-look-more <=> settings.look-more;
     in-out property <bool> settings-newtab-more <=> settings.newtab-more;
     in-out property <bool> settings-credits-open <=> shield.credits-open;
@@ -1537,8 +1518,6 @@ export component AppWindow inherits Window {
                             recording: root.key-recording;
                             key-note: root.key-note;
                             key-note-error: root.key-note-error;
-                            term-start: root.term-start;
-                            term-command <=> root.term-command;
                             key-record(on) => { root.key-record(on); }
                             key-reset => { root.key-reset(); }
                             quick-key: root.quick-key-label;
@@ -1548,24 +1527,9 @@ export component AppWindow inherits Window {
                             quick-key-note-error: root.quick-key-note-error;
                             quick-key-record(on) => { root.quick-key-record(on); }
                             quick-key-reset => { root.quick-key-reset(); }
-                            start-picked(i) => { root.start-picked(i); }
-                            command-edited(t) => { root.command-edited(t); }
-                            command-done(t) => { root.command-done(t); }
-                            start-note: root.start-note;
-                            custom-name <=> root.custom-name;
-                            custom-letter <=> root.custom-letter;
-                            custom-letter-shown: root.custom-letter-shown;
-                            custom-command <=> root.custom-command;
-                            custom-models <=> root.custom-models;
-                            custom-how: root.custom-how;
-                            custom-template <=> root.custom-template;
-                            custom-example: root.custom-example;
-                            custom-note: root.custom-note;
-                            custom-edited(f, t) => { root.custom-edited(f, t); }
                             prompts-box <=> root.prompts-box;
                             prompts-note: root.prompts-note;
                             prompts-edited(t) => { root.prompts-edited(t); }
-                            custom-how-picked(i) => { root.custom-how-picked(i); }
                             appearance: root.appearance;
                             appearance-note: root.appearance-note;
                             appearance-picked(i) => { root.appearance-picked(i); }
