@@ -16,6 +16,8 @@
 
 mod act_job;
 mod act_web;
+mod agents;
+mod agents_glue;
 mod ambient;
 mod args;
 mod autofill;
@@ -23,6 +25,7 @@ mod backdrop_glue;
 mod backdrop_prefs;
 mod card_body;
 mod card_glue;
+mod card_queue;
 mod crash;
 mod crash_glue;
 mod crash_window;
@@ -78,6 +81,8 @@ mod tab_motion;
 mod tab_slide;
 mod win_ui;
 // The version resource text is built by `build.rs`; its tests run here.
+#[cfg(test)]
+mod agents_test;
 #[cfg(test)]
 mod chip_test;
 mod claude_args;
@@ -652,6 +657,8 @@ struct Ctl {
     ntp: ntp_glue::NtpGlue,
     /// The theme choice and Windows' mode (`theme_glue`).
     theme: theme_glue::ThemeUi,
+    /// The AI agents of every window's terminal tabs, for the sidebars' list (`agents_glue`).
+    agents: agents_glue::AgentList,
     /// The last e2e command done.
     cmd_done: u64,
     /// `session.json`, and the session last handed to it (a save happens only when it changed).

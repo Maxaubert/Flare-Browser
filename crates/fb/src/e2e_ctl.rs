@@ -11,6 +11,10 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "tab_list_y": f.tab_list_y,
         "tab_rows_y": f.tab_rows_y,
         "new_tab_y": f.new_tab_y,
+        "agents_y": f.agents_y,
+        "agents_h": f.agents_h,
+        "agents_scroll": f.agents_scroll,
+        "foot_y": f.foot_y,
         "field_x": f.field_x,
         "field_w": f.field_w,
         "bar_folded": f.bar_folded,
@@ -649,6 +653,7 @@ impl Ctl {
         state["quick"]["picker"] = self.picker_json();
         state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
+        state["agents"] = self.agents_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
         state["page_keys"] = serde_json::json!({
             "heard": fb_web::host::heard_keys().iter().map(|(k, taken)| serde_json::json!({
@@ -983,6 +988,7 @@ impl Ctl {
             }
             Cmd::TermDock(i) => self.term_dock(i),
             Cmd::TermNewTab => self.term_new_tab(),
+            Cmd::AgentClick { term } => self.open_agent(term),
             Cmd::TermButton => app.invoke_terminal_clicked(),
             Cmd::TermCloseTab(i) => self.term_close_tab(i),
             Cmd::TermPickTab(i) => self.term_pick_tab(i),
@@ -1188,10 +1194,19 @@ impl Ctl {
             Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
             Cmd::Card { method, params } => {
                 let done = match method.as_str() {
-                    "card" => self.helper_card(&params),
-                    "question" => self.helper_question(&params),
+                    "card" => self.in_sender(&params, |c| {
+                        let tab = c.sender_tab(&params);
+                        c.helper_card(tab, &params)
+                    }),
+                    "question" => self.in_sender(&params, |c| {
+                        let tab = c.sender_tab(&params);
+                        c.helper_question(tab, &params)
+                    }),
                     "notice" => {
-                        self.helper_notice(&params);
+                        self.in_sender(&params, |c| {
+                            let tab = c.sender_tab(&params);
+                            c.helper_notice(tab, &params);
+                        });
                         Ok(())
                     }
                     // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
@@ -1202,7 +1217,11 @@ impl Ctl {
                         Ok(())
                     }
                     _ => {
-                        self.quick_turn_stop(&params);
+                        self.in_sender(&params, |c| {
+                            if let Some(tab) = c.sender_tab(&params) {
+                                c.quick_turn_stop(tab, &params);
+                            }
+                        });
                         Ok(())
                     }
                 };

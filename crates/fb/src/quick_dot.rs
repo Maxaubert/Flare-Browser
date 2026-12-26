@@ -704,6 +704,15 @@ impl DotUi {
     }
 }
 
+/// The window in front of all is `hwnd`, or one it owns (the bar, a card, the detached terminal).
+pub(crate) fn in_front(hwnd: isize) -> bool {
+    // SAFETY: plain queries of the window in front and its owner.
+    unsafe {
+        let front = GetForegroundWindow();
+        !front.is_null() && GetAncestor(front, GA_ROOTOWNER) as isize == hwnd
+    }
+}
+
 impl Ctl {
     fn dot_reduce(&self) -> bool {
         self.win
@@ -910,12 +919,7 @@ impl Ctl {
         let Some(h) = self.win.qdot.hwnd else {
             return;
         };
-        // SAFETY: plain queries of the window in front and its owner.
-        let ours = unsafe {
-            let front = GetForegroundWindow();
-            !front.is_null() && GetAncestor(front, GA_ROOTOWNER) as isize == self.win.hwnd
-        };
-        if !ours {
+        if !in_front(self.win.hwnd) {
             return;
         }
         // SAFETY: our own overlay, moved in the order only, without activation.

@@ -215,11 +215,11 @@ fn quick_shot_until(
     }
 }
 
-fn quick_closed(s: &Value) -> bool {
+pub(crate) fn quick_closed(s: &Value) -> bool {
     s["quick"]["state"] == "closed" && s["overlay"]["phase"] == "live"
 }
 
-fn card_title(s: &Value) -> String {
+pub(crate) fn card_title(s: &Value) -> String {
     s["quick"]["card"]["title"]
         .as_str()
         .unwrap_or_default()
@@ -449,7 +449,7 @@ pub fn glow(ctx: &Ctx) -> Result<(), String> {
 const MODES: [&str; 4] = ["off", "dim", "blur", "both"];
 
 /// Opens the bar through the window's own key path and waits until it is drawn whole (shot `name`).
-fn open_bar(ctx: &Ctx, run: &mut Run, name: &str) -> Result<Value, String> {
+pub(crate) fn open_bar(ctx: &Ctx, run: &mut Run, name: &str) -> Result<Value, String> {
     run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
     quick_shot_until(ctx, run, name, quick_shown)
 }
@@ -884,7 +884,7 @@ fn exe_path(ctx: &Ctx) -> String {
 /// as `got <n>: <line>`, the escape character shown as `^[`, so the paste's marks show. Its marks are built from two
 /// halves, so the echoed command never reads as them. Node is on the CI's Windows image; [`send`] says so when it is
 /// missing.
-fn lines(ctx: &Ctx) -> String {
+pub(crate) fn lines(ctx: &Ctx) -> String {
     format!(
         "node -e \"process.stdin.setRawMode(true); let n = 0, b = ''; \
     globalThis.mcp = require('child_process').spawn('{}', ['--helper-mcp'], {{ stdio: ['pipe', 'ignore', 'ignore'] }}); \
@@ -913,7 +913,7 @@ fn keys(ctx: &Ctx) -> String {
 const UNLINKED: &str = "[Console]::Write([char]27 + '[?2004h'); 'stand' + '-in ready'";
 
 /// The row the line-reading stand-in printed for its `n`th line.
-fn got(s: &Value, n: usize) -> Option<String> {
+pub(crate) fn got(s: &Value, n: usize) -> Option<String> {
     let mark = format!("got {n}: ");
     crate::term::screen(s)
         .into_iter()
@@ -1088,7 +1088,7 @@ fn send_for_dot_as(
 }
 
 /// A helper request through the helper's whole path (the e2e's `card` command).
-fn helper(run: &mut Run, method: &str, params: Value) -> Result<Value, String> {
+pub(crate) fn helper(run: &mut Run, method: &str, params: Value) -> Result<Value, String> {
     run.cmd(json!({"do": "card", "method": method, "params": params}))
 }
 
@@ -1426,7 +1426,7 @@ fn bare_shell(ctx: &Ctx) -> Result<(), String> {
 }
 
 /// Takes the corner card's shot `name` until `done` holds for its state.
-fn card_shot(
+pub(crate) fn card_shot(
     ctx: &Ctx,
     run: &mut Run,
     name: &str,
@@ -2168,7 +2168,7 @@ fn picked(s: &Value, agent: &str, model: &str) -> bool {
 }
 
 /// A chord through the window that holds the keys (the bar's while it is open).
-fn chord(run: &mut Run, key: &str) -> Result<Value, String> {
+pub(crate) fn chord(run: &mut Run, key: &str) -> Result<Value, String> {
     run.cmd(json!({"do": "chord", "key": key}))
 }
 
@@ -2183,7 +2183,7 @@ fn click(run: &mut Run, what: &str, n: usize) -> Result<Value, String> {
 /// The custom agent's stand-in in `quick-pick`: a Node program with no hooks (no helper session, as Codex or Aider)
 /// that turns bracketed paste on, prints the flags it was started with (`args: ...`), says it is ready, then prints
 /// each line it reads as `got <n>: <line>` (see [`lines`]). Written as a file, so its flags reach it as arguments.
-const ECHO_AGENT: &str = "process.stdin.setRawMode(true); let n = 0, b = ''; \
+pub(crate) const ECHO_AGENT: &str = "process.stdin.setRawMode(true); let n = 0, b = ''; \
 process.stdin.on('data', d => { for (const c of d.toString()) { if (c === '\\r') { n++; \
 console.log('go' + 't ' + n + ': ' + b.split(String.fromCharCode(27)).join('^[')); \
 if (b.includes('qu' + 'it')) setTimeout(() => process.exit(0), 200); b = ''; } else { b += c; } } }); \

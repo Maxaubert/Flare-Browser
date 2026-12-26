@@ -16,6 +16,7 @@
 
 mod adblock;
 mod address_fill;
+mod agents;
 mod downloads;
 mod ext;
 mod ext_install;
@@ -278,6 +279,12 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("quick-glow", quick::glow, Needs::Nothing),
     ("quick-flicker", quick_flicker::flicker, Needs::Nothing),
     ("quick-tone-cost", quick_flicker::cost, Needs::Nothing),
+    ("agents-list", agents::list, Needs::Nothing),
+    ("agents-hookless", agents::hookless, Needs::Nothing),
+    ("agents-queue", agents::queue, Needs::Nothing),
+    ("agents-refused", agents::refused, Needs::Nothing),
+    ("agents-restart", agents::restart, Needs::Nothing),
+    ("agents-windows", agents::windows, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-pick", quick::pick, Needs::Nothing),
     ("quick-card", quick::card, Needs::Nothing),

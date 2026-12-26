@@ -300,9 +300,6 @@ pub struct Host {
     /// `settings.json` `helper.show_work`, on by default).
     pub glow: glow::Glow,
     pub show_glow: bool,
-    /// A turn of Claude's runs: from its prompt hook to its stop hook, whatever the glow's switch says and with no
-    /// idle end (the glow's turn has both). The quick message bar says "Queued" for a text sent meanwhile.
-    pub turn_on: bool,
     /// Claude's pointer (device px of the page area) and where it is asked to go next (CSS px, a press).
     pub pointer: glow::Pointer,
     pointer_goes: Vec<(f64, f64, bool)>,
@@ -322,7 +319,6 @@ impl Host {
         Self {
             glow: glow::Glow::new(glow::reduced_motion()),
             show_glow: glow_allowed(&file),
-            turn_on: false,
             pointer: glow::Pointer::default(),
             pointer_goes: Vec::new(),
             pointer_asks: HashMap::new(),
@@ -655,9 +651,8 @@ fn op_of(method: &str, p: &Value) -> Result<Op, String> {
 }
 
 impl Ctl {
-    /// One helper request on the UI thread; the answer goes to `tx` now or when the engine answers.
     /// Runs `f` on the window whose terminal the request came from (a closed or unnamed one: the window selected).
-    fn in_sender<T>(&mut self, params: &Value, f: impl FnOnce(&mut Self) -> T) -> T {
+    pub(crate) fn in_sender<T>(&mut self, params: &Value, f: impl FnOnce(&mut Self) -> T) -> T {
         let back = self.win_id;
         if let Some(n) = helper::sender_window(params) {
             self.select(crate::shell::WinId(n));
@@ -667,6 +662,7 @@ impl Ctl {
         r
     }
 
+    /// One helper request on the UI thread; the answer goes to `tx` now or when the engine answers.
     pub(crate) fn helper_request(&mut self, method: &str, params: &Value, tx: Sender<String>) {
         let host = &mut self.helper;
         host.served += 1;
@@ -700,7 +696,7 @@ impl Ctl {
             self.glow_kick();
         }
         // Claude's first browser action after a quick message: its send dot bursts into the glow (or fades with
-        // the glow turned off). Like the glow, it is not tied to a session: the helper's requests carry no tab, so a
+        // the glow turned off). Like the glow, it is not tied to a session: a browser action carries no tab, so a
         // second Claude tab at work in the browser also ends an armed dot's wait (docs/quick-message.md 2.2).
         if works {
             self.quick_dot_work(glow);
@@ -713,12 +709,8 @@ impl Ctl {
                 let host = &mut self.helper;
                 let now = host.glow_now();
                 match params["phase"].as_str() {
-                    Some("start") => {
-                        host.turn_on = true;
-                        host.turn_begin();
-                    }
+                    Some("start") => host.turn_begin(),
                     Some("stop") => {
-                        host.turn_on = false;
                         host.glow.turn_stop(now, "stop");
                         // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
                         host.pointer_goes.clear();
@@ -730,10 +722,19 @@ impl Ctl {
                 }
                 let on = host.glow.on();
                 self.glow_kick();
-                if params["phase"] == "stop" {
+                // The turn is its own tab's; a request out of a closed tab changes no other agent's.
+                let stop = params["phase"] == "stop";
+                self.in_sender(params, |c| match c.sender_tab(params) {
                     // The quick message bar's turn ends: its card from Claude's last message when none came.
-                    self.in_sender(params, |c| c.quick_turn_stop(params));
-                }
+                    Some(tab) if stop => c.quick_turn_stop(tab, params),
+                    Some(tab) => {
+                        let s = c.win.quick.session(tab);
+                        s.turn_on = true;
+                        s.done = false;
+                        c.agents_changed();
+                    }
+                    None => {}
+                });
                 helper::answer_ok(json!({ "glow": on }))
             }
             "page" => {
@@ -743,13 +744,18 @@ impl Ctl {
                 let host = &mut self.helper;
                 let start = params["turn"] == "start";
                 if start {
-                    host.turn_on = true;
                     host.turn_begin();
                     self.glow_kick();
                 }
                 // Whether the quick message bar sent this prompt: its note then asks for the card.
                 let quick = start
-                    && self.in_sender(params, |c| c.quick_turn_start(params["prompt"].as_str()));
+                    && self.in_sender(params, |c| {
+                        c.sender_tab(params).is_some_and(|tab| {
+                            let (prompt, task) =
+                                (params["prompt"].as_str(), params["task"].as_str());
+                            c.quick_turn_start(tab, prompt, task)
+                        })
+                    });
                 let p = self.shell.page();
                 helper::answer_ok(json!({
                     "tab": front,
@@ -761,16 +767,25 @@ impl Ctl {
                     "quick": quick,
                 }))
             }
-            "card" => match self.in_sender(params, |c| c.helper_card(params)) {
+            "card" => match self.in_sender(params, |c| {
+                let tab = c.sender_tab(params);
+                c.helper_card(tab, params)
+            }) {
                 Ok(()) => helper::answer_ok(json!({ "shown": true })),
                 Err(e) => helper::answer_err(&e),
             },
-            "question" => match self.in_sender(params, |c| c.helper_question(params)) {
+            "question" => match self.in_sender(params, |c| {
+                let tab = c.sender_tab(params);
+                c.helper_question(tab, params)
+            }) {
                 Ok(()) => helper::answer_ok(json!({})),
                 Err(e) => helper::answer_err(&e),
             },
             "notice" => {
-                self.in_sender(params, |c| c.helper_notice(params));
+                self.in_sender(params, |c| {
+                    let tab = c.sender_tab(params);
+                    c.helper_notice(tab, params);
+                });
                 helper::answer_ok(json!({}))
             }
             "session" => match self.helper_session(params) {

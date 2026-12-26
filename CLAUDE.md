@@ -267,6 +267,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `--e2e` only stand-ins start (`quick-agent-cmd`, the custom agent's command) and no model list is read; e2e `quick-pick`.
   Its glow is drawn in Rust under the snapshot (`quick_glow.rs`, page colour `quick_tone.rs`, e2e `quick-glow`, `quick-flicker`: never a clipped or scaled capture, it flashes the page; `quick-tone-cost`). With
   HDR on, DWM blends layered windows in linear light: translucent pixels look stronger on dark pages (`fb_win::advanced_color`, 2.2).
+- Agent list and card queue (docs/quick-message.md 2.8): one `agents.rs` `Session` per terminal tab, keyed by its id
+  (`FB_TERM_ID`, `Ctl::sender_tab`); every delayed write to a terminal names its tab. `agents_glue.rs` (sidebar rows,
+  click), `card_queue.rs`. The typed-answer guess is for the list only, never for the send gate; no task text in logs.
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
 - Tab sleeping (PR 10, spec 10.1): `fb-tabs/src/sleep.rs` is the policy (idle clocks, never-sleep guards), driven from

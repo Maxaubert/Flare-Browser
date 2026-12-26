@@ -154,6 +154,9 @@ pub struct TermTab {
     agent_settled: bool,
     /// The bar wrote to this agent start: its start screen is over, and its screen is not read for start prompts.
     agent_written: bool,
+    /// The person typed into it, or the bar wrote to it, since the agent's start: the agent list reads its screen for
+    /// start prompts only before that (an answer may hold any words). The send gate has its own rule.
+    touched: bool,
 }
 
 /// The shell a tab starts: PowerShell 7 when it is installed, else Windows PowerShell (`fb_shells`). The first
@@ -239,6 +242,7 @@ impl TermTab {
             paste_since: None,
             agent_settled: false,
             agent_written: false,
+            touched: false,
         })
     }
 
@@ -281,6 +285,7 @@ impl TermTab {
             paste_since: None,
             agent_settled: false,
             agent_written: false,
+            touched: false,
         };
         (tab, rx)
     }
@@ -302,6 +307,7 @@ impl TermTab {
         self.paste_since = None;
         self.agent_settled = false;
         self.agent_written = false;
+        self.touched = false;
     }
 
     /// The agent with no hooks in this tab shows one of its start prompts on the screen's last rows.
@@ -1303,6 +1309,7 @@ impl Panel {
                     Some(b) => {
                         tab.write(b);
                         tab.mark_dirty();
+                        self.touch(self.active);
                     }
                     None => return false,
                 }
@@ -1344,6 +1351,14 @@ impl Panel {
         };
         let bracketed = tab.emu().mode().bracketed_paste;
         tab.write(paste_bytes(&text, bracketed));
+        self.touch(self.active);
+    }
+
+    /// The person typed into the tab at `index`: its agent's start screen is taken as answered by the agent list.
+    fn touch(&mut self, index: usize) {
+        if let Some(t) = self.tabs.get_mut(index).filter(|t| t.loading.is_none()) {
+            t.touched = true;
+        }
     }
 
     /// A hash of what the e2e state says of the tab in front (its last rows, its bracketed paste) and of the tab count:
@@ -1365,8 +1380,16 @@ impl Panel {
     }
 
     /// What the quick message bar's send needs to know of the tab in front (`quick_send.rs`).
+    #[cfg(test)]
     pub fn send_facts(&self) -> crate::quick_send::TabFacts {
-        match self.active_tab() {
+        self.active_tab()
+            .map(|t| self.send_facts_of(t.id))
+            .unwrap_or_default()
+    }
+
+    /// The same of tab `id` (no tab of that id: no facts).
+    pub fn send_facts_of(&self, id: u64) -> crate::quick_send::TabFacts {
+        match self.tabs.iter().find(|t| t.id == id) {
             None => crate::quick_send::TabFacts::default(),
             Some(t) => {
                 // An agent with no hooks: no hook says when it is ready, so its screen is read.
@@ -1410,15 +1433,43 @@ impl Panel {
         }
     }
 
-    /// The quick message bar's text into the tab in front, as one bracketed paste with no Enter (the caller sends
+    /// What each tab's agent does, for the agent list (`agents.rs`): its id, the agent that runs in it, and the facts.
+    pub fn agent_facts(
+        &self,
+    ) -> Vec<(u64, Option<crate::quick_agent::Agent>, crate::agents::Facts)> {
+        self.tabs
+            .iter()
+            .map(|t| {
+                let hooked = !t.ended() && t.hooked();
+                let hookless = !hooked && agent_live(t);
+                let agent = if hooked {
+                    Some(crate::quick_agent::Agent::Claude)
+                } else {
+                    t.agent.as_ref().filter(|_| hookless).map(|a| a.agent)
+                };
+                // Each its own statement: the emulator's lock is not held while the next one takes it.
+                let bracketed = t.emu().mode().bracketed_paste;
+                let start_prompt = hookless && !t.touched && t.agent_prompt();
+                let facts = crate::agents::Facts {
+                    hooked,
+                    live: hooked || hookless,
+                    start_prompt,
+                    bracketed,
+                };
+                (t.id, agent, facts)
+            })
+            .collect()
+    }
+
+    /// The quick message bar's text into tab `id`, as one bracketed paste with no Enter (the caller sends
     /// [`crate::quick_send::SUBMIT`] a moment later, [`Panel::send_enter`]): only to a Claude Code session that runs in
     /// the tab ([`Panel::ai_started`]) and asked for bracketed paste, in a tab that is not starting or ended
     /// (`quick_send::ready`), so the text can never run as a shell command. The selection ends and the view comes back to the prompt, as typing does. Gives the tab's id.
-    pub fn send_text(&mut self, text: &str) -> Option<u64> {
-        if !crate::quick_send::ready(&self.send_facts()) {
+    pub fn send_text_to(&mut self, id: u64, text: &str) -> Option<u64> {
+        if !crate::quick_send::ready(&self.send_facts_of(id)) {
             return None;
         }
-        let tab = self.tabs.get_mut(self.active)?;
+        let tab = self.tabs.iter_mut().find(|t| t.id == id)?;
         {
             let mut emu = tab.emu();
             emu.sel_clear();
@@ -1428,7 +1479,15 @@ impl Panel {
         tab.mark_dirty();
         // Past its start screen: its answers may hold any words, so the start prompts are not looked for any more.
         tab.agent_written = true;
+        tab.touched = true;
         Some(tab.id)
+    }
+
+    /// [`Panel::send_text_to`] the tab in front.
+    #[cfg(test)]
+    pub fn send_text(&mut self, text: &str) -> Option<u64> {
+        let id = self.active_tab()?.id;
+        self.send_text_to(id, text)
     }
 
     /// The Enter after a send, into the tab `id` (not another one that came to the front since, and not one whose
@@ -1444,17 +1503,24 @@ impl Panel {
         }
     }
 
-    /// A question card's pick: `key` as typed keys (no paste marks) into the tab in front, only when
+    /// A question card's pick: `key` as typed keys (no paste marks) into tab `id`, only when
     /// [`crate::quick_send::ready`] holds. Gives the tab's id.
-    pub fn send_key(&mut self, key: &[u8]) -> Option<u64> {
-        if key.is_empty() || !crate::quick_send::ready(&self.send_facts()) {
+    pub fn send_key_to(&mut self, id: u64, key: &[u8]) -> Option<u64> {
+        if key.is_empty() || !crate::quick_send::ready(&self.send_facts_of(id)) {
             return None;
         }
-        let tab = self.tabs.get(self.active)?;
+        let tab = self.tabs.iter().find(|t| t.id == id)?;
         tab.emu().sel_clear();
         tab.write(key.to_vec());
         tab.mark_dirty();
         Some(tab.id)
+    }
+
+    /// [`Panel::send_key_to`] the tab in front.
+    #[cfg(test)]
+    pub fn send_key(&mut self, key: &[u8]) -> Option<u64> {
+        let id = self.active_tab()?.id;
+        self.send_key_to(id, key)
     }
 
     /// Types `start` into the tab in front's shell, which waits behind its loading cover again (the card's "Start

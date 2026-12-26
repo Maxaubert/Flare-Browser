@@ -424,7 +424,7 @@ impl Ctl {
             .is_some_and(|p| !p.tabs.is_empty())
     }
 
-    fn show_terminal(&mut self) {
+    pub(crate) fn show_terminal(&mut self) {
         let Some(app) = self.win.app.upgrade() else {
             return;
         };
@@ -739,6 +739,9 @@ impl Ctl {
     /// the magnifiers' caret follows the cursor.
     pub(crate) fn term_tick(&mut self) {
         self.term_tick_inner();
+        // A closed tab's session goes with it, and its cards.
+        self.prune_sessions();
+        self.sync_agents(false);
         // A quick message held until its session is ready goes now, or gives up (its loading cover was looked at).
         self.quick_hold_tick();
         self.sync_caret();
@@ -792,9 +795,6 @@ impl Ctl {
             }
         }
         if changed && panel.tabs.is_empty() {
-            // The session ended with its shell: no turn of it runs any more, and no menu of it waits.
-            self.helper.turn_on = false;
-            self.win.quick.session_ended();
             // A send dot that waits for that session fades (at the next turn of the loop: the panel is borrowed).
             slint::Timer::single_shot(std::time::Duration::ZERO, move || {
                 with_win(win, Ctl::quick_dot_turn_over);
@@ -948,6 +948,7 @@ impl Ctl {
         };
         let was_find = panel.find_open;
         let taken = panel.key(text, ctrl, shift, alt);
+        let front = panel.active_tab().map(|t| t.id);
         if taken {
             // A key opens the caret hold's window: its echo holds the caret on the line being typed.
             self.win
@@ -955,15 +956,22 @@ impl Ctl {
                 .caret
                 .follower
                 .on_key(crate::term_caret::now_ms());
-            if text == "\u{1b}" && !ctrl && !shift && !alt {
-                // Escape closes the AI's menu or stops its turn (no stop hook comes then): the quick bar sends again.
-                self.win.quick.escaped();
-                // Nor is a send after it "Queued" behind a turn that no longer runs.
-                self.helper.turn_on = false;
-                // A send dot that waits for that turn fades (at the next turn of the loop: the panel is borrowed).
-                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                    crate::with_win(win, Ctl::quick_dot_turn_over);
-                });
+            if let Some(tab) = front.filter(|_| !ctrl && !shift && !alt) {
+                if text == "\u{1b}" {
+                    // Escape closes the AI's menu or stops its turn (no stop hook comes then): the quick bar sends
+                    // again, and a send after it is not "Queued" (at the next turn of the loop: the panel is borrowed).
+                    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                        crate::with_win(win, move |c| c.quick_escaped(tab));
+                    });
+                } else if self.win.quick.session(tab).typed(text) {
+                    // What may be the answer to a permission prompt: the list and the card take it as answered.
+                    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                        crate::with_win(win, move |c| {
+                            c.drop_blocking(tab);
+                            c.agents_changed();
+                        });
+                    });
+                }
             }
         }
         if panel.find_open && !was_find {

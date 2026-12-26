@@ -228,6 +228,10 @@ pub enum Cmd {
     TermDock(i32),
     /// The panel's New, a tab's close button, and Hide.
     TermNewTab,
+    /// A click on an agent's row in the sidebar's list, by its terminal tab's id.
+    AgentClick {
+        term: u64,
+    },
     /// The bar's terminal button, through its Slint callback.
     TermButton,
     TermCloseTab(usize),
@@ -683,6 +687,9 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             _ => return None,
         }),
         "term-new-tab" => Cmd::TermNewTab,
+        "agent-click" => Cmd::AgentClick {
+            term: v["term"].as_u64()?,
+        },
         "term-button" => Cmd::TermButton,
         "term-close-tab" => Cmd::TermCloseTab(index("index")?),
         "term-pick-tab" => Cmd::TermPickTab(index("index")?),

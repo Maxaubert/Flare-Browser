@@ -800,6 +800,127 @@ component SideRow inherits Rectangle {
     }
 }
 
+// An AI agent of a terminal tab, of any window (`agents_glue.rs`).
+export struct AgentRow {
+    // Its terminal tab.
+    id: string,
+    // 0 Claude, 1 Codex, 2 Antigravity, 3 the custom agent's letter.
+    icon: int,
+    letter: string,
+    // The task (its name when there is none); its name, what it does and for how long.
+    line1: string,
+    line2: string,
+    // It waits for the person.
+    needs: bool,
+}
+
+// An agent's row: its icon and two lines, or the icon alone in the rail (both lines are its tooltip then). An accent
+// dot on the icon says it needs the person, beside the words.
+component AgentLine inherits Rectangle {
+    in property <AgentRow> agent;
+    in property <bool> collapsed;
+    callback open();
+    callback tip(string, length, length, length, length);
+    // It waits for the person since now; the pointer came or left.
+    callback asks();
+    callback hovered(bool);
+    property <bool> needs: root.agent.needs;
+    changed needs => {
+        if (self.needs) { root.asks(); }
+    }
+
+    card := Rectangle {
+        x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
+        width: root.collapsed ? 32px : parent.width - 12px;
+        height: parent.height - 2px;
+        border-radius: Theme.radius-row;
+        background: ta.pressed ? Theme.wash-2e : ta.has-hover ? Theme.wash-12 : transparent;
+        accessible-role: button;
+        accessible-label: root.agent.line1 + ", " + root.agent.line2;
+        accessible-action-default => { root.open(); }
+        icon := Rectangle {
+            x: root.collapsed ? (parent.width - self.width) / 2 : 7px;
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            height: 18px;
+            if root.agent.icon == 0 || root.agent.icon == 2: Image {
+                width: 18px;
+                height: 18px;
+                source: root.agent.icon == 0 ? @image-url("quick/agent-claude.svg") : @image-url("quick/agent-agy.svg");
+            }
+            // One colour: it follows the theme.
+            if root.agent.icon == 1: Image {
+                width: 18px;
+                height: 18px;
+                source: @image-url("quick/agent-openai.svg");
+                colorize: Theme.text;
+            }
+            if root.agent.icon == 3: Rectangle {
+                border-radius: 5px;
+                background: Theme.text-soft;
+                Text {
+                    text: root.agent.letter;
+                    font-family: Theme.font-ui;
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: Theme.ground-solid;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            if root.agent.needs: Rectangle {
+                x: parent.width - 8px;
+                y: -5px;
+                width: 11px;
+                height: 11px;
+                border-radius: 5.5px;
+                background: Theme.accent-line();
+                border-width: 1.5px;
+                border-color: Theme.side;
+            }
+        }
+        if !root.collapsed: Text {
+            x: 32px;
+            y: 5px;
+            width: max(0px, parent.width - 32px - 8px);
+            height: 17px;
+            text: root.agent.line1;
+            font-family: Theme.font-ui;
+            font-size: 12.5px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.collapsed: Text {
+            x: 32px;
+            y: 22px;
+            width: max(0px, parent.width - 32px - 8px);
+            height: 16px;
+            text: root.agent.line2;
+            font-family: Theme.font-ui;
+            font-size: 12px;
+            font-weight: root.agent.needs ? 600 : 400;
+            color: root.agent.needs ? Theme.accent-ink : Theme.text-soft;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        ta := TouchArea {
+            clicked => { root.open(); }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+            }
+            changed has-hover => {
+                root.hovered(self.has-hover);
+                if (self.has-hover) {
+                    root.tip(root.agent.line1 + "\n" + root.agent.line2, card.absolute-position.x, card.absolute-position.y, card.width, card.height);
+                } else {
+                    root.tip("", 0px, 0px, 0px, 0px);
+                }
+            }
+        }
+    }
+}
+
 export component Sidebar inherits Rectangle {
     in property <[TabRow]> rows;
     // Tab row motion (G1): the rows that are not in the list now, and how far the list's end is from its slots.
@@ -859,6 +980,29 @@ export component Sidebar inherits Rectangle {
     out property <length> cog-y: dock.box-y;
     out property <length> cog-w: dock.box-w;
     out property <length> cog-h: dock.box-h;
+
+    // The AI agents, between the tab list and the foot: at most 4 rows and 40 % of the room there (one row at least);
+    // the rest scrolls. No room at all with no agents.
+    in property <[AgentRow]> agents;
+    callback agent-open(string);
+    property <length> agent-slot: root.collapsed ? 36px : 46px;
+    property <int> agents-shown: max(1, min(4, min(root.agents.length, floor(body.height * 0.4 / root.agent-slot))));
+    out property <length> agents-h: root.agents.length == 0 ? 0px : root.agents-shown * root.agent-slot + 9px;
+    out property <length> agents-y: agents-box.absolute-position.y;
+    // How far the agents are scrolled, for the tests.
+    out property <length> agents-scroll: -agent-list.content-y;
+    // The agent row under the pointer (-1: none): nothing scrolls under it.
+    property <int> agent-hov: -1;
+    // Row `i` waits for the person since now: it scrolls into sight.
+    function agent-in-sight(i: int) {
+        if (root.agent-hov >= 0) { return; }
+        if (i * root.agent-slot < -agent-list.content-y) {
+            agent-list.content-y = -i * root.agent-slot;
+        } else if ((i + 1) * root.agent-slot > agent-list.height - agent-list.content-y) {
+            agent-list.content-y = agent-list.height - (i + 1) * root.agent-slot;
+        }
+    }
+    out property <length> foot-y: dock.absolute-position.y;
 
     // Under the top, the tab list (its new tab row at its end) takes the whole body; the foot is under it. No
     // bookmarks block here (Max, 2026-12-15, round H1): bookmarks live in the address bar's list and the pages.
@@ -952,7 +1096,7 @@ export component Sidebar inherits Rectangle {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
-                height: max(0px, body.height);
+                height: max(0px, body.height - root.agents-h);
                 // An opening row's negative tail is left out: the scroll to the end (`changed row-count`) runs once, while
                 // that row still grows, and must land where the list ends when it is done.
                 content-height: max(self.height, root.rows.length * 32px + max(0px, root.tab-tail) + 32px + 4px);
@@ -1112,6 +1256,65 @@ export component Sidebar inherits Rectangle {
                             }
                         }
                     }
+                }
+            }
+            agents-box := Rectangle {
+                x: 0px;
+                y: body.height - root.agents-h;
+                width: parent.width;
+                height: root.agents-h;
+                visible: root.agents.length > 0;
+                clip: true;
+                Rectangle {
+                    x: root.collapsed ? (parent.width - 24px) / 2 : 12px;
+                    y: 3px;
+                    width: root.collapsed ? 24px : parent.width - 24px;
+                    height: Px.hair();
+                    background: Theme.wash-1f;
+                }
+                agent-list := Flickable {
+                    y: 8px;
+                    width: parent.width;
+                    height: max(0px, parent.height - 9px);
+                    content-height: root.agents.length * root.agent-slot;
+                    mouse-drag-pan-enabled: false;
+                    for a[i] in root.agents: AgentLine {
+                        y: i * root.agent-slot;
+                        width: parent.width;
+                        height: root.agent-slot;
+                        agent: a;
+                        collapsed: root.collapsed;
+                        open => { root.agent-open(a.id); }
+                        asks => { root.agent-in-sight(i); }
+                        hovered(on) => {
+                            if (on) {
+                                root.agent-hov = i;
+                            } else if (root.agent-hov == i) {
+                                root.agent-hov = -1;
+                            }
+                        }
+                        tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+                    }
+                }
+                // It rests in sight when rows are out of sight: the list says there is more.
+                if agent-list.content-height > agent-list.height + 1px: Rectangle {
+                    x: parent.width - self.width - 2px;
+                    y: agent-list.y - agent-list.content-y / agent-list.content-height * agent-list.height;
+                    width: Px.snap(4px);
+                    height: max(12px, agent-list.height * agent-list.height / agent-list.content-height);
+                    border-radius: 2px;
+                    background: Theme.text.with-alpha(0.3);
+                }
+                // Where in the whole list the ones are that wait for the person, on the same track: seen also when their
+                // rows are not.
+                for a[i] in root.agents: Rectangle {
+                    visible: a.needs && agent-list.content-height > agent-list.height + 1px;
+                    x: parent.width - self.width - 1px;
+                    y: agent-list.y + (i + 0.5) / root.agents.length * agent-list.height - self.height / 2;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.accent-line();
                 }
             }
         }

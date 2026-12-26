@@ -228,6 +228,7 @@ pub(crate) fn wire_window(app: &AppWindow, win: WinId) {
     wire_extensions(app, win);
     toolbar_glue::wire_toolbar(app, win);
     foot_dock_glue::wire_dock(app, win);
+    agents_glue::wire_agents(app, win);
     wire_settings(app, win);
     term_glue::wire_term(app, win);
     app.on_close_clicked(move || {

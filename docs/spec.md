@@ -473,6 +473,8 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
 - Mouse reporting (PR 18): xterm modes 1000 (clicks), 1002 (drags), 1003 (any motion) and 1006 (SGR) go to the app in the terminal, wheel included, at the cell under the pointer at any scale. Shift held keeps the selection for the person. Mode 1015 (urxvt) is not done, as in Flare.
 - The panel header has a close (X) icon button at its right end, with a tooltip. It only hides the panel, as Ctrl+` does: tabs and shells stay and come back as they were.
 - Everything agent-specific in `flare-term` is removed: agent state hooks, remote PTY, dev-server detection.
+- Several agents (2026-12-25): each terminal tab's agent has its own turn, questions and cards; a question waits in a
+  queue behind an open card. Full design: [quick-message.md](quick-message.md) 2.4 and 2.8.
 - Open point: `flare-render` uses wgpu and cosmic-text, which cost RAM. If the measured cost is too high, the CPU path (`cpu.rs`) drawn into a Slint image is the fallback.
 
 ## 12. Extensions
@@ -508,6 +510,8 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
 - Tab rows show no state marks (Max, 2026-12-12: "remove the dot and moon that shows in the tab bar to indicate loading
   or sleeping and other stuff if there's that too"): no loading dot, no sleep crescent, no dimmed icon or title. Only
   the pin and the close button stay. Loading shows in the address field's foot line; sleep in the tab menu.
+- The agents in the terminal have rows of their own under the tabs (2026-12-25, look not approved yet): task, name,
+  state and time. A click opens the agent's terminal tab. No agent, no room taken.
 
 ## 14. Open points for Max
 
