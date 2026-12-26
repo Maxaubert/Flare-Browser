@@ -14,6 +14,8 @@
 //!   typed, its row goes back to it, and a next click goes to the agent that runs. The card's button types nothing into
 //!   the server either.
 //! - `local-send-fails`: an agent that does not come leaves the terminal as it was, and a card says so.
+//! - `local-send-waits`: one that runs but waits for the person keeps its tab, and the next click starts no other.
+//! - `local-send-coming`: one that was just started gets the errors once it is connected, in its own tab.
 //! - `local-link`: a page's link to a server that is not there is no wait.
 
 use std::ffi::OsString;
@@ -432,7 +434,7 @@ fn store_answers(run: &mut Run, page: &str, id: &str) -> Result<(), String> {
     run.wait_for("the store page's bridge", Duration::from_secs(30), |s| {
         s["extensions"]["store_page"] == id
             && s["title"] == crate::server::STORE_TITLE
-            && s["loading"] != true
+            && s["loading"].is_null()
             && s["extensions"]["store_bridged"]
                 .as_array()
                 .is_some_and(|b| b.iter().any(|t| *t == s["active"]))
@@ -484,8 +486,8 @@ pub fn link(ctx: &Ctx) -> Result<(), String> {
 // ---- the send ----
 
 /// The page with errors and, in the terminal, a server that says what is typed into it. Gives its terminal tab.
-fn with_server(ctx: &Ctx) -> Result<Run, String> {
-    let mut run = start(ctx, &format!("{}/broken", ctx.base), "dark")?;
+fn with_server(ctx: &Ctx, look: &str) -> Result<Run, String> {
+    let mut run = start(ctx, &format!("{}/broken", ctx.base), look)?;
     run.wait_for("the three errors", START, three)?;
     std::thread::sleep(Duration::from_secs(2));
     crate::term::open(&mut run)?;
@@ -527,7 +529,7 @@ fn sent_is(s: &Value, n: usize) -> bool {
 }
 
 pub fn send_server(ctx: &Ctx) -> Result<(), String> {
-    let mut run = with_server(ctx)?;
+    let mut run = with_server(ctx, "dark")?;
     run.cmd(json!({"do": "term-start", "index": 4, "command": crate::quick::lines(ctx)}))?;
     run.cmd(json!({"do": "issues-send"}))?;
     let s = run.wait_for("the agent in a tab of its own", WAIT, |s| {
@@ -548,7 +550,7 @@ pub fn send_server(ctx: &Ctx) -> Result<(), String> {
     back_to_server(&mut run)?;
     run.quit()?;
     // The bar's own text with the server in front: refused, and the card's button starts beside it.
-    let mut run = with_server(ctx)?;
+    let mut run = with_server(ctx, "dark")?;
     run.cmd(json!({"do": "term-start", "index": 4, "command": crate::quick::lines(ctx)}))?;
     hide_terminal(&mut run)?;
     crate::quick::open_bar(ctx, &mut run, "local-send-bar")?;
@@ -582,7 +584,7 @@ pub fn send_server(ctx: &Ctx) -> Result<(), String> {
 }
 
 pub fn send_fails(ctx: &Ctx) -> Result<(), String> {
-    let mut run = with_server(ctx)?;
+    let mut run = with_server(ctx, "dark")?;
     run.cmd(json!({"do": "term-start", "index": 4, "command": "echo no-agent"}))?;
     run.cmd(json!({"do": "issues-send"}))?;
     run.wait_for("the agent's tab", WAIT, |s| term_tabs(s).len() == 2)?;
@@ -601,10 +603,91 @@ pub fn send_fails(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     shot(ctx, &mut run, "local-send-fails")?;
+    crate::quick::card_shot(ctx, &mut run, "local-send-fails-card", |_| true)?;
     hide_terminal(&mut run)?;
     run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
     let s = run.wait_for("the bar", WAIT, |s| s["quick"]["state"] == "open")?;
     check(s["quick"]["text"] == "", "the bar opens empty", &s)?;
+    run.quit()
+}
+
+/// A stand-in for Claude Code under its own name (Node's program copied): `js` runs in it. The name's halves are apart,
+/// so that nothing on the screen is taken for the program's own words.
+fn named_claude(run: &Run, js: &str) -> Result<String, String> {
+    let node = std::process::Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .map_err(|e| format!("node: {e}"))?;
+    let node = String::from_utf8_lossy(&node.stdout).trim().to_string();
+    let to = run.profile().join("claude.exe");
+    std::fs::copy(&node, &to).map_err(|e| format!("{node}: {e}"))?;
+    Ok(format!("& '{}' -e \"{js}\"", to.display()))
+}
+
+pub fn send_waits(ctx: &Ctx) -> Result<(), String> {
+    let mut run = with_server(ctx, "light")?;
+    let asks = named_claude(
+        &run,
+        "console.log('sign' + ' in please'); setInterval(() => 0, 1000)",
+    )?;
+    run.cmd(json!({"do": "term-start", "index": 4, "command": asks}))?;
+    run.cmd(json!({"do": "issues-send"}))?;
+    let not_ready = |s: &Value| {
+        s["quick"]["card"]["title"] == "Claude is not ready"
+            && s["quick"]["card"]["action"] == "Open terminal"
+            && s["quick"]["held"].is_null()
+    };
+    let s = run.wait_for(
+        "the card that it is not ready",
+        Duration::from_secs(40),
+        not_ready,
+    )?;
+    let kept = |s: &Value| {
+        term_tabs(s).len() == 2 && crate::term::has_row(s, "sign in please") && sent_is(s, 0)
+    };
+    check(kept(&s), "its tab stays in front", &s)?;
+    shot(ctx, &mut run, "local-send-waits")?;
+    crate::quick::card_shot(ctx, &mut run, "local-send-waits-card", |_| true)?;
+    run.cmd(json!({"do": "issues-send"}))?;
+    let s = run.wait_for("the errors wait for it", WAIT, |s| {
+        s["quick"]["held"].is_string()
+    })?;
+    check(term_tabs(&s).len() == 2, "no third tab", &s)?;
+    let s = run.wait_for("the card again", Duration::from_secs(30), not_ready)?;
+    check(kept(&s), "its tab stays again", &s)?;
+    run.quit()
+}
+
+pub fn send_coming(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, &format!("{}/broken", ctx.base), "dark")?;
+    run.wait_for("the three errors", START, three)?;
+    std::thread::sleep(Duration::from_secs(2));
+    // It draws at once, and connects its helper later.
+    let js = crate::quick::lines(ctx)
+        .trim_start_matches("node -e \"")
+        .trim_end_matches('"')
+        .replace(
+            "globalThis.mcp =",
+            "console.log('up' + ' now'); setTimeout(() => globalThis.mcp =",
+        )
+        .replace("'ignore'] });", "'ignore'] }), 5000);");
+    let late = named_claude(&run, &js)?;
+    run.cmd(json!({"do": "term-start", "index": 4, "command": late}))?;
+    run.key("ctrl+`")?;
+    let s = run.wait_for("the agent's first words", Duration::from_secs(40), |s| {
+        crate::term::has_row(s, "up now") && s["term"]["panel"]["tabs"][0]["loading"].is_null()
+    })?;
+    check(term_tabs(&s).len() == 1, "one tab", &s)?;
+    run.cmd(json!({"do": "issues-send"}))?;
+    let s = run.wait_for("the errors wait", WAIT, |s| s["quick"]["held"].is_string())?;
+    check(term_tabs(&s).len() == 1, "no second agent", &s)?;
+    let s = run.wait_for("the errors sent", Duration::from_secs(40), |s| {
+        sent_is(s, 1)
+    })?;
+    check(term_tabs(&s).len() == 1, "in its own tab", &s)?;
+    run.wait_for("it read them", WAIT, |s| {
+        crate::quick::got(s, 1).is_some_and(|r| r.contains("The page"))
+    })?;
     run.quit()
 }
 
@@ -621,8 +704,8 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
         "nothing sent",
         &s,
     )?;
-    run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
-    let s = run.wait_for("the bar", WAIT, |s| s["quick"]["state"] == "open")?;
+    // Drawn and with the keys: only then its own key closes it.
+    let s = crate::quick::open_bar(ctx, &mut run, "local-send-empty")?;
     check(s["quick"]["text"] == "", "the bar opens empty", &s)?;
     run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
     run.wait_for("the bar gone", WAIT, |s| s["quick"]["state"] == "closed")?;
@@ -640,7 +723,10 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
         .to_string();
     println!("{text}");
     for part in [
-        "/broken\" shows 3 errors. ",
+        "The page on 127.0.0.1:",
+        " shows 3 errors. ",
+        "\npage: \"http://127.0.0.1:",
+        "/broken\"\n",
         "console: \"a console error 7\"",
         "uncaught: \"Uncaught Error: the first error\"",
         "request failed: ",

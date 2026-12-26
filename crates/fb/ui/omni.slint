@@ -433,8 +433,8 @@ export component OmniBar inherits Rectangle {
                     root.move(1);
                     return accept;
                 }
-                // The app's chords from the window's field (Ctrl+L again, Ctrl+T, ...): the main window's own handler.
-                if (root.windowed && event.modifiers.control && root.chord(event.text, true, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
+                // The app's chords from the window's field (Ctrl+L again, Ctrl+T, F11, ...): the main window's own handler.
+                if (root.windowed && root.chord(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
                     return accept;
                 }
                 reject

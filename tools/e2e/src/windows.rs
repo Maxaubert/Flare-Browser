@@ -2,7 +2,8 @@
 //! `focus-window` names another) and lists every window's tabs under `windows`.
 //!
 //! - `window-tear-off`: a tab let go outside the window gets a window of its own; its page is not loaded again.
-//! - `window-menu-move`: the tab menu's "Move to new window"; then that window closes and the first stays.
+//! - `window-menu-move`: the tab menu's "Move to new window"; then that window goes into full screen (square page
+//!   corners, there only) and closes, and the first stays.
 //! - `drag-between-windows`, `drag-between-windows-split`: a tab carried over the other window shows its place
 //!   there (a gap in its sidebar, a preview on its page), and the release moves it without a reload; the window it
 //!   leaves empty closes.
@@ -97,9 +98,20 @@ pub fn menu_move(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "menu", "index": 0}))?;
     run.cmd(json!({"do": "menu-pick", "item": NEW_WINDOW}))?;
     check_moved(ctx, &mut run)?;
+    let round = |s: &Value| !tabs(s)[0]["region"].is_null();
+    run.wait_for("a rounded page in the new window", WAIT, round)?;
+    run.key("f11")?;
+    run.wait_for("a square page in full screen", WAIT, |s| {
+        s["full"]["bars_hidden"] == true && !round(s)
+    })?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    run.wait_for("the first window's page still rounded", WAIT, |s| {
+        alone(s, "t2") && round(s)
+    })?;
+    run.cmd(json!({"do": "focus-window", "index": 1}))?;
     run.cmd(json!({"do": "close-window"}))?;
     let s = run.wait_for("the first window alone", WAIT, |s| {
-        by_window(s).len() == 1 && alone(s, "t2")
+        by_window(s).len() == 1 && alone(s, "t2") && round(s)
     })?;
     check_park(&s)?;
     run.quit()

@@ -3,7 +3,7 @@
 //! takes a shot of Slint's own drawing for the eye (`--shots <folder>` keeps them).
 //!
 //! - `layout-small`: with history, ten bookmark folders, a download and three extensions pinned to the toolbar, at 560 x
-//!   400 (the smallest window), 560 x 720 (portrait), 900 x 400 (short) and 900 x 640: the tools never cover the sidebar
+//!   416 (the smallest window), 560 x 720 (portrait), 900 x 416 (short) and 900 x 640: the tools never cover the sidebar
 //!   and the address field keeps its room (pinned buttons that do not fit are left out: 2 of 3 on the smallest window,
 //!   and a widening window never shows fewer; review of PR 20), the tab list keeps most of its room
 //!   beside the bookmarks, the find bar's Close stays right of Next, each internal page's close button (and the
@@ -495,7 +495,7 @@ fn check_omni(run: &mut Run, dir: &Path, name: &str, lh: f64) -> Result<(), Stri
         &s,
     )?;
     let scrolls = l["omni_scrolls"] == true;
-    if lh <= 400.0 {
+    if lh <= 416.0 {
         check(
             scrolls,
             &format!("{name}: the bar's list of {n} rows scrolls on a window {lh} tall"),
@@ -681,7 +681,7 @@ fn check_widths(run: &mut Run) -> Result<(), String> {
     for lw in [
         560.0, 600.0, 640.0, 680.0, 700.0, 720.0, 760.0, 800.0, 900.0,
     ] {
-        let s = resize(run, lw, 400.0)?;
+        let s = resize(run, lw, 416.0)?;
         let name = format!("sweep-{lw}");
         check_top_row(&s, &name)?;
         let l = lay(&s);
@@ -830,9 +830,9 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
 
     // Where the history's head must scroll with its visits: never on a tall page.
     for (name, lw, lh, want_short) in [
-        ("min", 560.0, 400.0, None),
+        ("min", 560.0, 416.0, None),
         ("portrait", 560.0, 720.0, Some(false)),
-        ("short", 900.0, 400.0, None),
+        ("short", 900.0, 416.0, None),
         ("wide", 900.0, 640.0, Some(false)),
     ] {
         let s = resize(&mut run, lw, lh)?;
@@ -901,7 +901,7 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
     })?;
     for (name, lw, lh, want_short) in [
         ("term-wide", 900.0, 640.0, Some(false)),
-        ("term-min", 560.0, 400.0, None),
+        ("term-min", 560.0, 416.0, None),
     ] {
         resize(&mut run, lw, lh)?;
         run.cmd(json!({"do": "term-dock", "place": "right"}))?;
@@ -919,7 +919,7 @@ pub fn small(ctx: &Ctx) -> Result<(), String> {
         }
     }
     // Docked at the bottom of a short window: a page 140 px tall, its history's head scrolls with the visits.
-    resize(&mut run, 900.0, 400.0)?;
+    resize(&mut run, 900.0, 416.0)?;
     run.cmd(json!({"do": "term-dock", "place": "bottom"}))?;
     let s = run.wait_for("term-short: docked at the bottom", WAIT, |s| {
         s["term"]["place"] == "bottom" && s["term"]["docked"] == true
@@ -957,7 +957,7 @@ pub fn fit(ctx: &Ctx) -> Result<(), String> {
                 .is_some_and(|b| b.len() > n)
         })?;
     }
-    let s = resize(&mut run, 560.0, 400.0)?;
+    let s = resize(&mut run, 560.0, 416.0)?;
     let (_, lh) = logical(&s);
     let page_row = s["records"]["bookmarks"]
         .as_array()
@@ -1013,7 +1013,7 @@ pub fn fit(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "press", "key": "escape"}))?;
 
     // Settings on a page area too short for its column.
-    resize(&mut run, 900.0, 400.0)?;
+    resize(&mut run, 900.0, 416.0)?;
     run.key("ctrl+`")?;
     run.wait_for("the terminal", SHELL_WAIT, |s| {
         s["term"]["open"] == true && s["term"]["docked"] == true
@@ -1060,7 +1060,7 @@ pub fn about(ctx: &Ctx) -> Result<(), String> {
     }
     let mut run = start(ctx, "/boot", "fb-e2e boot")?;
     let dir = shots_dir(ctx, &run)?;
-    for (lw, lh, name) in [(1000.0, 700.0, "about"), (560.0, 400.0, "about-small")] {
+    for (lw, lh, name) in [(1000.0, 700.0, "about"), (560.0, 416.0, "about-small")] {
         resize(&mut run, lw, lh)?;
         run.cmd(json!({"do": "shield"}))?;
         run.wait_for(&format!("{name}: the shield page"), WAIT, |s| {

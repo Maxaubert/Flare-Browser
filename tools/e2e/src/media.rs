@@ -8,6 +8,7 @@
 //!   tab is behind and never sleeps, a video floats out of a page that is behind, its small window can be closed, and it
 //!   goes with its tab. A video in a frame of the same site floats too, one out of full screen ends that, and a page
 //!   without one is told of.
+//! - `media-float-click` (hidden desktop only): a page that takes the click lent to float its video opens no tab with it.
 //!
 //! The tabs that sound are muted first, so the tests make no sound.
 
@@ -22,7 +23,7 @@ use windows_sys::core::BOOL;
 
 use crate::pages::shots_dir;
 use crate::tabs::{WAIT, check, front_title, open_tab, start, start_with_settings, tabs};
-use crate::{Ctx, Run, check_park};
+use crate::{Ctx, Run, check_park, rooms};
 
 /// The tab menu's Mute.
 const MUTE: i32 = 12;
@@ -170,6 +171,24 @@ fn card_in(ctx: &Ctx, tone: &str) -> Result<(), String> {
         &format!("the song's card ({c})"),
         &s,
     )?;
+    // The site's icon stays on the card while another room is in front.
+    run.script(
+        false,
+        "const l = document.createElement('link'); l.rel = 'icon'; l.href = '/icon.png'; document.head.append(l); 1",
+    )?;
+    run.wait_for("the site's icon on the card", WAIT, |s| {
+        card_of(s)["icon"] == true
+    })?;
+    run.cmd(json!({"do": "room-new"}))?;
+    let s = rooms::go(&mut run, 1)?;
+    check(
+        card_of(&s)["title"] == SONG && card_of(&s)["icon"] == true,
+        &format!("the card keeps its icon ({})", card_of(&s)),
+        &s,
+    )?;
+    let path = shots_dir(ctx, &run)?.join(format!("media-card-room-{tone}.png"));
+    run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
+    rooms::go(&mut run, 0)?;
     // Its buttons work on the page, which is behind by now.
     run.cmd(json!({"do": "pick", "index": 0}))?;
     press(&mut run, TOGGLE)?;
@@ -320,4 +339,55 @@ pub fn float(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "close", "index": 2}))?;
     wait_small(&run, 0, "gone with its tab")?;
     run.quit()
+}
+
+/// The page's video as an element of its own kind: the engine runs its callback when the app takes away its "do not
+/// float". `again`: it only says so again, and tries its window a little later.
+fn trap(again: bool) -> String {
+    let open = "window.fbTried = (window.fbTried || 0) + 1; \
+        window.fbActive = navigator.userActivation.isActive; window.fbOpened = !!window.open('/page-b')";
+    let does = if again {
+        format!("this.setAttribute(name, ''); setTimeout(() => {{ {open} }}, 120)")
+    } else {
+        open.to_string()
+    };
+    format!(
+        "customElements.define('x-v', class extends HTMLVideoElement {{ \
+         static observedAttributes = ['disablepictureinpicture']; \
+         attributeChangedCallback(name, old, now) {{ if (now === null) {{ {does} }} }} }}, {{extends: 'video'}}); \
+         {{ const w = document.createElement('video', {{is: 'x-v'}}); w.muted = true; w.srcObject = v.srcObject; \
+         w.setAttribute('disablepictureinpicture', ''); v.replaceWith(w); w.play(); }} 1"
+    )
+}
+
+pub fn float_click(ctx: &Ctx) -> Result<(), String> {
+    for again in [false, true] {
+        let url = format!("{}/video", ctx.base);
+        let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+        run.wait_for("the page", Duration::from_secs(45), |s| {
+            front_title(s, "fb-e2e video")
+        })?;
+        run.script(false, &trap(again))?;
+        let ready = "document.querySelector('video').readyState";
+        run.script_until(false, "a picture", ready, WAIT, |v| v.as_i64() >= Some(1))?;
+        run.key("alt+v")?;
+        run.script_until(false, "the page's try", "window.fbTried || 0", WAIT, |v| {
+            v.as_i64() >= Some(1)
+        })?;
+        let v = run.script(false, "[window.fbActive, window.fbOpened]")?;
+        println!("  the page's try (again: {again}): active and opened {v}");
+        std::thread::sleep(Duration::from_secs(1));
+        let s = run.cmd(json!({"do": "noop"}))?;
+        check(
+            v == json!([true, false]) && tabs(&s).len() == 1,
+            &format!("the lent click opens no window ({v})"),
+            &s,
+        )?;
+        // It lasts a few seconds: then a click there is the person's again.
+        std::thread::sleep(Duration::from_secs(5));
+        clicked(&mut run, "void window.open('/page-b')")?;
+        run.wait_for("a tab after a click", WAIT, |s| tabs(s).len() == 2)?;
+        run.quit()?;
+    }
+    Ok(())
 }

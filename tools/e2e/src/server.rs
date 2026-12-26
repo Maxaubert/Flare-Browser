@@ -492,6 +492,8 @@ let x=2463534242;for(let i=0;i<d.length;i+=4){x^=x<<13;x^=x>>>17;x^=x<<5;d[i]=x&
 d[i+2]=(x>>>16)&255;d[i+3]=255;}g.putImageData(img,0,0);\
 </script></body></html>";
 
+/// `/part`'s title.
+pub const PART: &str = "fb-e2e part";
 /// `/login`'s title.
 pub const LOGIN_DONE: &str = "fb-e2e login done";
 
@@ -518,6 +520,16 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
                 String::new(),
                 html(COOKIE_ECHO, &format!("<pre id=\"hdr\">{shown}</pre>")),
             )
+        }
+        // A cookie kept apart for each site around the page (`set`: its name). In a frame it says when it is there.
+        "/part" => {
+            let set = query(path, "set").map_or(String::new(), |name| {
+                format!(
+                    "Set-Cookie: {name}=1; Max-Age=9999; Path=/; Secure; SameSite=None; Partitioned\r\n"
+                )
+            });
+            let says = "<script>parent.postMessage('here', '*');</script>";
+            ("200 OK", set, html(PART, says))
         }
         "/whoami" => {
             let logged_in = cookie.split(';').any(|c| c.trim() == LOGIN_COOKIE);

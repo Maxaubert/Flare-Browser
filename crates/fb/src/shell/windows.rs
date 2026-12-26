@@ -321,6 +321,10 @@ impl Shell {
         if let Some(p) = page {
             self.win.app_tabs.adopt(id, p);
         }
+        if self.has_view(id) {
+            self.web
+                .set_view_corners(&Slot::page(id), self.win.page_corners);
+        }
         self.front_changed(before.as_deref());
         true
     }

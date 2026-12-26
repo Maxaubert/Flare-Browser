@@ -6,7 +6,8 @@
 //! A suggestion question that a newer one has already followed in the queue is skipped (its reply is never
 //! called): each keystroke asks one, and only the newest answer is shown.
 //!
-//! What a delete leaves to do in the backups waits until no job does, one backup at a time.
+//! What a delete leaves to do (the file's log, the backups) waits until no job does, one backup at a time. A file that
+//! has to be written anew waits for a quiet moment ([`SHRINK_AFTER`]).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -20,6 +21,12 @@ use crate::{Answer, Read, Store, Write};
 
 /// Where a read's answer goes. It is called on the store's thread.
 pub type Reply = Box<dyn FnOnce(Answer) + Send>;
+
+/// How long no job came before the live file is written anew (once in the life of a file, seldom more): it can take a
+/// second, and a suggestion would wait for it.
+const SHRINK_AFTER: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5000 });
+/// How long a quit goes on with the backups: the next run does the rest. A quit waits for it on the window's thread.
+const CLOSE_BUDGET: Duration = Duration::from_millis(200);
 
 enum Job {
     Write(Write),
@@ -209,7 +216,17 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
                     if store.as_ref().is_some_and(Store::forget_step) {
                         continue;
                     }
-                    rx.recv().map_err(|_| TryRecvError::Disconnected)
+                    match store.as_ref().filter(|s| s.unshrunk()) {
+                        Some(s) => match rx.recv_timeout(SHRINK_AFTER) {
+                            Err(RecvTimeoutError::Timeout) => {
+                                s.shrink_left();
+                                continue;
+                            }
+                            Err(RecvTimeoutError::Disconnected) => Err(TryRecvError::Disconnected),
+                            Ok(job) => Ok(job),
+                        },
+                        None => rx.recv().map_err(|_| TryRecvError::Disconnected),
+                    }
                 }
                 next => next,
             };
@@ -263,7 +280,7 @@ fn run(opener: Opener, rx: Receiver<Job>, failed: &AtomicUsize) {
     }
     let t0 = Instant::now();
     if let Some(s) = store {
-        s.close();
+        s.close(CLOSE_BUDGET);
     }
     log::debug!("the store closed in {:?}", t0.elapsed());
 }

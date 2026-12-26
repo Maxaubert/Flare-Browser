@@ -63,6 +63,13 @@ pub(crate) fn count(db: &Path, table: &str) -> i64 {
         .unwrap()
 }
 
+/// What is in the backups' folder beside the steps to put one back.
+fn copies(root: &Path) -> Vec<String> {
+    let mut all = names(root);
+    all.retain(|n| n != HELP);
+    all
+}
+
 /// The files of a folder, sorted: a log or a journal left behind shows here.
 pub(crate) fn names(dir: &Path) -> Vec<String> {
     let mut all: Vec<String> = fs::read_dir(dir)
@@ -108,7 +115,7 @@ fn a_copy_has_the_wal_rows_the_version_and_the_files() {
     assert!(fs::metadata(p.file("browser.db-wal")).unwrap().len() > 0);
     assert!(p.backup(&s, "2026-12-24"));
     let day = p.root().join("2026-12-24");
-    assert_eq!(names(&p.root()), ["2026-12-24"]);
+    assert_eq!(copies(&p.root()), ["2026-12-24"]);
     assert_eq!(names(&day), [DB, SESSION, SETTINGS]);
     assert_eq!(count(&day.join(DB), "visits"), 1);
     let copy = Connection::open(day.join(DB)).unwrap();
@@ -140,7 +147,7 @@ fn a_backup_that_fails_leaves_nothing_and_an_unfinished_one_goes() {
         s.backup("2026-12-24", &[p.dir.path().to_path_buf()])
             .is_err()
     );
-    assert_eq!(names(&p.root()), Vec::<String>::new());
+    assert_eq!(copies(&p.root()), Vec::<String>::new());
     assert!(p.backup(&s, "2026-12-24"), "the next look makes it");
 }
 
@@ -149,12 +156,49 @@ fn an_older_file_is_copied_before_its_migration() {
     let p = Place::new();
     old_file(&p.file(DB), 1);
     drop(p.open());
-    let made = names(&p.root());
+    let made = copies(&p.root());
     assert_eq!(made.len(), 1);
     assert!(made[0].starts_with("before-v1-") && before_day(&made[0]).is_some());
     let copy = Connection::open(p.root().join(&made[0]).join(DB)).unwrap();
     assert_eq!(version(&copy), Ok(1));
     assert_eq!(count(&p.file(DB), "visits"), 2);
+}
+
+#[test]
+fn the_steps_to_put_a_copy_back_are_beside_the_copies() {
+    let p = Place::new();
+    let s = p.open();
+    let help = p.root().join(HELP);
+    assert!(p.backup(&s, "2026-12-01") && help.is_file());
+    // Lost or changed: the next look writes it again, also when the day has its copy.
+    fs::write(&help, "x").unwrap();
+    assert!(!p.backup(&s, "2026-12-01"));
+    let text = fs::read_to_string(&help).unwrap();
+    for (n, says) in [
+        "Close every window",
+        "folder of the day",
+        "Copy its files",
+        "profile folder",
+        "Delete browser.db-wal and browser.db-shm",
+        "Paste",
+        "Start the browser",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let step = format!("{}. ", n + 1);
+        assert!(
+            text.lines()
+                .any(|l| l.starts_with(&step) && l.contains(says)),
+            "{step}{says}: {text}"
+        );
+    }
+    // The old copies go, it stays.
+    for d in 10..=19 {
+        p.backup(&s, &format!("2026-12-{d}"));
+    }
+    assert_eq!(copies(&p.root()).len(), KEEP_DAILY);
+    assert!(help.is_file());
 }
 
 #[test]
@@ -186,7 +230,7 @@ fn prune_keeps_seven_and_leaves_other_names() {
     for d in 10..=19 {
         assert!(p.backup(&s, &format!("2026-12-{d}")));
     }
-    let left = names(&p.root());
+    let left = copies(&p.root());
     let days: Vec<&String> = left.iter().filter(|n| is_day(n)).collect();
     assert_eq!(days.len(), KEEP_DAILY);
     assert_eq!(days[0], "2026-12-13");
@@ -206,7 +250,7 @@ fn a_deleted_address_leaves_every_copy_and_the_bookmarks_stay() {
     p.backup(&s, "2026-12-23");
     p.backup(&s, "2026-12-24");
     s.apply(&Write::DeleteUrl(A.into())).unwrap();
-    let all = names(&p.root());
+    let all = copies(&p.root());
     assert_eq!(all.len(), 3);
     for name in &all {
         let db = p.root().join(name).join(DB);
@@ -279,7 +323,7 @@ fn clear_removes_the_session_copies_and_the_downloads_go_by_their_own_clear() {
     // The version 1 copy has no downloads: it is left whole.
     s.apply(&Write::ClearDownloads { from: 0, to: 10 }).unwrap();
     assert_eq!(count(&day.join(DB), "downloads"), 0);
-    for name in names(&p.root()) {
+    for name in copies(&p.root()) {
         assert!(p.root().join(name).join(DB).exists());
     }
 }
@@ -310,12 +354,68 @@ fn damage_keeps_the_last_good_copy() {
         s.answer(&Read::Visited { limit: 9 }),
         Answer::Visited(vec![])
     );
-    assert_eq!(names(&p.root()), ["2026-12-23", "damaged-2026-12-24"]);
+    assert_eq!(copies(&p.root()), ["2026-12-23", "damaged-2026-12-24"]);
     for d in 10..=25 {
         p.backup(&s, &format!("2027-01-{d}"));
     }
     let kept = p.root().join("damaged-2026-12-24").join(DB);
     assert_eq!(count(&kept, "visits"), 1);
+}
+
+/// The room on the drive while `days` holds more than one copy, and when it holds one or none.
+fn full_until(root: &Path, left: usize, then: u64) -> impl Fn() -> Option<u64> {
+    move || {
+        let days = folders(root).iter().filter(|n| is_day(n)).count();
+        Some(if days > left { 1000 } else { then })
+    }
+}
+
+fn five_days(p: &Place) -> Connection {
+    let s = p.open();
+    visit(&s, A, 1);
+    for d in 10..15 {
+        assert!(p.backup(&s, &format!("2026-12-{d}")));
+    }
+    fs::create_dir_all(p.root().join("before-v3-2026-01-02")).unwrap();
+    fs::create_dir_all(p.root().join("damaged-2026-01-01")).unwrap();
+    drop(s);
+    Connection::open(p.file(DB)).unwrap()
+}
+
+#[test]
+fn a_nearly_full_disk_takes_no_copy_and_keeps_only_the_newest() {
+    let p = Place::new();
+    let conn = five_days(&p);
+    fs::create_dir_all(p.root().join("2026-12-15.tmp")).unwrap();
+    let files = [p.file(SESSION)];
+    // One byte short of the reserve and the copy.
+    let need = size_of(&conn).unwrap() + fs::metadata(&files[0]).unwrap().len() + RESERVE;
+    let short = || Some(need - 1);
+    assert!(daily(&conn, &p.root(), "2026-12-24", &files, &short).is_err());
+    let left = ["2026-12-14", "before-v3-2026-01-02", "damaged-2026-01-01"];
+    assert_eq!(copies(&p.root()), left);
+    let none = || Some(RESERVE);
+    assert!(before_migration(&conn, &p.root(), 2, "2026-12-24", &none).is_err());
+    assert_eq!(copies(&p.root()), left);
+    assert_eq!(count(&p.root().join(left[0]).join(DB), "visits"), 1);
+    // Just enough, and a drive that does not say.
+    assert!(daily(&conn, &p.root(), "2026-12-24", &files, &|| Some(need)).unwrap());
+    assert!(daily(&conn, &p.root(), "2026-12-25", &files, &|| None).unwrap());
+    assert_eq!(copies(&p.root()).len(), 5);
+}
+
+#[test]
+fn only_as_many_old_days_go_as_the_new_copy_needs() {
+    let p = Place::new();
+    let conn = five_days(&p);
+    let root = p.root();
+    let free = full_until(&root, 3, u64::MAX);
+    assert!(daily(&conn, &root, "2026-12-24", &[], &free).unwrap());
+    let days: Vec<String> = names(&root).into_iter().filter(|n| is_day(n)).collect();
+    assert_eq!(
+        days,
+        ["2026-12-12", "2026-12-13", "2026-12-14", "2026-12-24"]
+    );
 }
 
 /// By hand: `cargo test -p fb-store --release -- --ignored --nocapture the_cost`.

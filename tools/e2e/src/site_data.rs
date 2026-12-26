@@ -14,8 +14,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::omni::shot_path;
-use crate::server::{LOGGED_IN, LOGGED_OUT, LOGIN_DONE};
-use crate::tabs::{WAIT, check, front_title, start_with_settings};
+use crate::server::{COOKIE_ECHO, LOGGED_IN, LOGGED_OUT, LOGIN_DONE, PART};
+use crate::tabs::{WAIT, check, front_title, open_tab, start_with_settings};
 use crate::{Ctx, Run};
 
 const KEEP: &str =
@@ -36,9 +36,12 @@ fn start(ctx: &Ctx, appearance: &str) -> Result<Run, String> {
 }
 
 fn go(run: &mut Run, url: &str, title: &str) -> Result<(), String> {
+    let loads = |s: &Value| s["loaded"].as_u64().unwrap_or(0);
+    let before = loads(&run.cmd(json!({"do": "noop"}))?);
     run.cmd(json!({"do": "address", "text": url}))?;
     run.wait_for(&format!("{url}: {title}"), WAIT, |s| {
-        front_title(s, title) && s["url"] == url
+        // Loaded to its end: only then it is a visit, and the page before can have the same title.
+        front_title(s, title) && s["url"] == url && loads(s) > before
     })?;
     Ok(())
 }
@@ -99,8 +102,21 @@ pub fn card_light(ctx: &Ctx) -> Result<(), String> {
 
 fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     let mut run = start(ctx, appearance)?;
+    // Another page of the site, behind.
+    let page_b = "fb-e2e page b";
+    go(&mut run, &format!("{}/page-b", ctx.base), page_b)?;
+    open_tab(&mut run, ctx, "/page-b", page_b)?;
+    // Two cookies with a partition: the site's own, and one of its frame in another site.
+    go(&mut run, &format!("{}/part?set=own", ctx.base), PART)?;
     // Another site with a login of its own.
     go(&mut run, &format!("{}/login", ctx.ad_base), LOGIN_DONE)?;
+    let frame = format!(
+        "addEventListener('message', () => {{ window.fbFramed = 1 }}); \
+         const f = document.createElement('iframe'); f.src = '{}/part?set=framed'; document.body.append(f); 1",
+        ctx.base
+    );
+    run.script(false, &frame)?;
+    run.script_until(false, "the frame", "window.fbFramed || 0", WAIT, |v| v == 1)?;
     let who = format!("{}/whoami", ctx.base);
     go(&mut run, &who, LOGGED_IN)?;
     run.script(false, KEEP)?;
@@ -111,9 +127,9 @@ fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     let s = open_card(&mut run)?;
     check(
         items(&s)[0].starts_with("127.0.0.1:")
-            && items(&s)[2].starts_with("1 cookie, ")
+            && items(&s)[2].starts_with("3 cookies, ")
             && items(&s)[2].ends_with(" stored"),
-        &format!("the card names the site and its cookie ({:?})", items(&s)),
+        &format!("the card names the site and its cookies ({:?})", items(&s)),
         &s,
     )?;
     println!("    the card: {:?}", items(&s));
@@ -130,9 +146,12 @@ fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
         "snapshot",
     )?;
     pick(&mut run, "Clear data and reload")?;
-    run.wait_for("the question", WAIT, |s| {
+    let s = run.wait_for("the question", WAIT, |s| {
         items(s).iter().any(|i| i == "Clear data")
     })?;
+    for says in ["Signs you out, reloads 2 tabs", "Cookies of all ports go"] {
+        check(items(&s).iter().any(|i| i == says), says, &s)?;
+    }
     shot(
         ctx,
         &mut run,
@@ -168,6 +187,11 @@ fn card_in(ctx: &Ctx, appearance: &str) -> Result<(), String> {
     pick(&mut run, "Cancel")?;
     run.wait_for("no card", WAIT, |s| items(s).is_empty())?;
     go(&mut run, &format!("{}/whoami", ctx.ad_base), LOGGED_IN)?;
+    go(&mut run, &format!("{}/cookie-echo", ctx.base), COOKIE_ECHO)?;
+    let got = run.script(false, "document.getElementById('hdr').textContent")?;
+    if got != "" {
+        return Err(format!("the site still gets {got}"));
+    }
     run.quit()
 }
 

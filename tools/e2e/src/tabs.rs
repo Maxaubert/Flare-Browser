@@ -659,7 +659,7 @@ pub fn toolbar_right(ctx: &Ctx) -> Result<(), String> {
     let mut run = start_with_toolbar_tools(ctx, "/page-a", "fb-e2e page a")?;
     // Each width: the tools' left end, their width and the window's width (logical).
     let mut seen: Vec<(f64, f64, f64)> = Vec::new();
-    // 900 x 600 and 720 x 480 logical pixels (above the 560 x 400 floor, inside a small screen), in device pixels. Under
+    // 900 x 600 and 720 x 480 logical pixels (above the 560 x 416 floor, inside a small screen), in device pixels. Under
     // about 692 px with the sidebar open the row cannot hold the tools beside the whole bar, and the tools move to the
     // sidebar's top (`layout-small` checks that; review of PR 20, 2).
     let scale = run

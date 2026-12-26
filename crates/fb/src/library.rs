@@ -238,12 +238,24 @@ pub struct Library {
     tiles_token: Option<u64>,
     /// The question about the sites left after a delete, and its answer until it is taken.
     remaining_token: Option<u64>,
-    remaining: Option<BTreeSet<String>>,
+    remaining: Option<Remaining>,
+    /// The question waits behind a delete from the history.
+    history_cut: bool,
     tiles: Vec<HistoryEntry>,
     /// The Shopping searches widget's question (the newest visits) and the store's answer, as (address, time).
     shop_token: Option<u64>,
     shop_rows: Vec<(String, i64)>,
     shop_loaded: bool,
+}
+
+/// The sites the history still holds: asked after a delete from it, and after a site stopped being kept (a bookmark or a
+/// pin gone).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Remaining {
+    pub hosts: BTreeSet<String>,
+    /// The history lost something, and the store said what is left. Only then do the zooms of other sites go: a zoomed
+    /// site need not be in the history.
+    pub cut: bool,
 }
 
 /// One tile of the new tab: a site, shown once, by its most visited address.
@@ -428,7 +440,7 @@ impl Library {
                 // Which sites are left is unknown after a delete: fail closed, no saved icon stays for history's sake.
                 if self.remaining_token == Some(token) {
                     self.remaining_token = None;
-                    self.remaining = Some(BTreeSet::new());
+                    self.set_remaining(BTreeSet::new(), false);
                 }
                 if self.shop_token == Some(token) {
                     self.shop_token = None;
@@ -444,11 +456,8 @@ impl Library {
             }
             Answer::Visited(rows) if self.remaining_token == Some(token) => {
                 self.remaining_token = None;
-                self.remaining = Some(
-                    rows.iter()
-                        .map(|r| crate::page_look::host_of(&r.url))
-                        .collect(),
-                );
+                let hosts = rows.iter().map(|r| crate::page_look::host_of(&r.url));
+                self.set_remaining(hosts.collect(), true);
                 true
             }
             Answer::Visited(rows) if self.tiles_token == Some(token) => {
@@ -647,6 +656,7 @@ impl Library {
         }
         self.write(vec![Write::DeleteUrl(url)]);
         self.refresh_history();
+        self.history_cut = true;
         self.ask_remaining();
         true
     }
@@ -678,6 +688,7 @@ impl Library {
         self.drop_steps();
         self.write(vec![Write::DeleteRange { from, to }]);
         self.refresh_history();
+        self.history_cut = true;
         self.ask_remaining();
     }
 
@@ -690,9 +701,19 @@ impl Library {
         self.remaining_token = Some(token);
     }
 
-    /// The hosts the history holds, once after each delete's answer.
-    pub fn take_remaining(&mut self) -> Option<BTreeSet<String>> {
+    /// What the history holds, once after each answer.
+    pub fn take_remaining(&mut self) -> Option<Remaining> {
         self.remaining.take()
+    }
+
+    /// The answer to [`Library::ask_remaining`] (`known`: the store could say). One nobody took yet counts on.
+    fn set_remaining(&mut self, hosts: BTreeSet<String>, known: bool) {
+        let cut = std::mem::take(&mut self.history_cut);
+        let before = self.remaining.take().is_some_and(|r| r.cut);
+        self.remaining = Some(Remaining {
+            hosts,
+            cut: known && (cut || before),
+        });
     }
 
     /// Deletes all history.
@@ -706,7 +727,8 @@ impl Library {
         self.refresh_history();
         // Nothing is left to ask about: the icons go now, without waiting for the store.
         self.remaining_token = None;
-        self.remaining = Some(BTreeSet::new());
+        self.history_cut = true;
+        self.set_remaining(BTreeSet::new(), true);
     }
 
     /// The address of the history page's row at `index`.
@@ -1568,10 +1590,25 @@ mod tests {
         let (token, _) = last_read(&mut l);
         assert!(l.take_remaining().is_none(), "the answer is not in yet");
         assert!(l.on_answer(token, Answer::Failed("disk full".into())));
+        // The zooms stay: nobody knows that their sites are gone.
         assert_eq!(l.take_remaining(), Some(Default::default()));
         // All of it cleared: nothing to wait for.
         l.clear_history();
-        assert_eq!(l.take_remaining(), Some(Default::default()));
+        let none_left = Remaining {
+            cut: true,
+            ..Remaining::default()
+        };
+        assert_eq!(l.take_remaining(), Some(none_left));
+        // A delete whose question another one replaces still counts.
+        l.delete_range(0, 1);
+        l.ask_remaining();
+        let (token, _) = last_read(&mut l);
+        assert!(l.on_answer(token, Answer::Visited(Vec::new())));
+        assert!(l.take_remaining().is_some_and(|r| r.cut));
+        l.ask_remaining();
+        let (token, _) = last_read(&mut l);
+        assert!(l.on_answer(token, Answer::Visited(Vec::new())));
+        assert!(l.take_remaining().is_some_and(|r| !r.cut));
     }
 
     /// Audit 2026-12-07, finding 17: a store that cannot open answers every read with `Failed`. The history page is

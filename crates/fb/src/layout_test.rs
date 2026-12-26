@@ -79,9 +79,50 @@ pub(crate) fn window(
     app.set_ext_buttons(slint::ModelRc::new(slint::VecModel::from(
         (0..pinned).map(ext).collect::<Vec<_>>(),
     )));
+    foot_dock(&app);
     app.window().set_size(slint::PhysicalSize::new(w, h));
     app.show().expect("shown");
     app
+}
+
+/// The sidebar's foot row holds its buttons as in the app, in the theme's own look.
+fn foot_dock(app: &crate::AppWindow) {
+    use fb_theme::look::{Appearance, Palette};
+    let (a, p) = if app.global::<crate::Theme>().get_light() {
+        (Appearance::Light, Palette::light())
+    } else {
+        (Appearance::Dark, Palette::dark())
+    };
+    let style = crate::dock_style::Styles::default().get(a);
+    let [r, g, b, _] = p.accent;
+    app.set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
+        crate::dock_style::slint_tiles(&crate::foot_dock::DockList::default(), a, style, [r, g, b]),
+    )));
+}
+
+/// The foot row with no buttons draws nothing: its plate alone would be a small empty pill.
+#[test]
+fn an_empty_foot_row_draws_nothing() {
+    for collapsed in [false, true] {
+        let app = window(1, 900, 600, collapsed, 0, true);
+        app.global::<crate::Motion>().set_reduce(true);
+        let (x, w) = (0usize, app.get_layout_facts().side_right as usize);
+        let kinds = |app: &crate::AppWindow| {
+            settle();
+            let shot = app.window().take_snapshot().expect("a snapshot");
+            let mut seen = std::collections::HashSet::new();
+            for y in 540..590 {
+                for x in x + 3..w - 3 {
+                    let p = shot.as_slice()[y * 900 + x];
+                    seen.insert([p.r, p.g, p.b]);
+                }
+            }
+            seen.len()
+        };
+        assert!(kinds(&app) > 10, "collapsed {collapsed}: the buttons");
+        app.set_dock_tiles(slint::ModelRc::default());
+        assert_eq!(kinds(&app), 1, "collapsed {collapsed}: nothing");
+    }
 }
 
 /// The e2e's `check_top_row`: the tools between the sidebar and the window buttons (or in the sidebar's top), the field
@@ -240,6 +281,7 @@ fn settle() {
 }
 
 fn save_png(name: &str, app: &crate::AppWindow) {
+    foot_dock(app);
     settle();
     let shot = app.window().take_snapshot().expect("a snapshot");
     let (w, h) = (shot.width(), shot.height());
@@ -314,7 +356,7 @@ fn the_permission_drawer_and_icons_draw() {
             .collect::<Vec<_>>(),
     )));
     save_png("permission-drawer", &app);
-    app.set_private_window(true);
+    crate::look::set_private(&app, true);
     app.set_perm_once_only(true);
     save_png("permission-drawer-private", &app);
 }
@@ -331,9 +373,14 @@ fn the_question_before_a_private_window_closes_draws() {
         for (w, h) in [(1100u32, 700u32), (560, 400)] {
             let app = window(1, w, h, false, 0, true);
             crate::look::join(&app, &app);
-            app.set_private_window(true);
+            crate::look::set_private(&app, true);
             app.set_ext_dialog_mode(4);
-            app.set_ext_dialog_error(crate::extensions::end_downloads_text(2).into());
+            app.set_ext_dialog_error(
+                crate::extensions::end_downloads_text(&[
+                    "Kitchen renovation offers, spring 2027 (final version).pdf".into(),
+                ])
+                .into(),
+            );
             app.set_ext_dialog_open(true);
             save_png(&format!("private-close-{tone}-{w}x{h}"), &app);
             assert!(app.get_ext_dialog_yes_w() > 60.0 && app.get_ext_dialog_no_w() > 60.0);
@@ -532,6 +579,28 @@ fn with_the_bars_hidden_the_page_has_the_whole_window() {
     }
 }
 
+/// In F11 a private window keeps a violet line along its top, over the page and not under it; a page's own full screen
+/// (a film) has the whole window.
+#[test]
+fn a_private_window_in_f11_keeps_a_line() {
+    let app = window(1, 1100, 700, false, 1, true);
+    crate::look::apply_theme(&fb_theme::look::Palette::dark(), true, false);
+    crate::look::join(&app, &app);
+    crate::look::set_private(&app, true);
+    app.set_bars_hidden(true);
+    save_png("private-f11", &app);
+    let f = app.get_layout_facts();
+    let at = [f.page_x, f.page_y, f.page_w, f.page_h];
+    assert_eq!(at, [0.0, 4.0, 1100.0, 696.0]);
+    let shot = app.window().take_snapshot().expect("a snapshot");
+    for x in [0usize, 550, 1099] {
+        let p = shot.as_slice()[1100 + x];
+        assert_eq!((p.r, p.g, p.b), (0x7a, 0x5c, 0xff), "at {x}");
+    }
+    app.set_page_full(true);
+    assert_eq!(app.get_layout_facts().page_h, 700.0);
+}
+
 /// Look picks 10.3E and 10.7A: the new tab page draws its eight backgrounds and the tiles in the page area.
 #[test]
 fn the_new_tab_page_draws_each_background_and_its_tiles() {
@@ -621,21 +690,99 @@ fn a_private_window_shows_its_chip_and_page() {
     ] {
         crate::look::apply_theme(&pal, dark, false);
         for look in 0..3 {
-            for (w, h) in [(1200u32, 700u32), (900, 600), (700, 480), (560, 400)] {
-                let app = window(look, w, h, false, 2, true);
+            for (w, h) in [(1200u32, 700u32), (853, 600), (700, 480), (560, 400)] {
+                // No extension's button: they are off there.
+                let app = window(look, w, h, false, 0, true);
                 crate::look::join(&app, &app);
+                assert_eq!(app.global::<crate::Theme>().get_light(), !dark);
                 app.set_newtab_open(true);
                 settle();
                 let plain = app.window().take_snapshot().expect("a snapshot");
-                app.set_private_window(true);
+                crate::look::set_private(&app, true);
                 let name = format!("private-{tone}-{look}-{w}x{h}");
                 save_png(&name, &app);
                 let shot = app.window().take_snapshot().expect("a snapshot");
                 assert_ne!(plain.as_bytes(), shot.as_bytes(), "{name}");
                 check_top_row(&app, &name);
+                // The word stays at every size, and white reads on its ground, which stands out from the row's.
+                assert!(!app.get_private_short(), "{name}: no word");
+                let f = app.get_layout_facts();
+                let at = |x: f32, y: f32| {
+                    let p = shot.as_slice()[y as usize * w as usize + x as usize];
+                    [p.r, p.g, p.b]
+                };
+                let chip = at(f.tools_x + 8.0, 18.0);
+                let row = at(f.tools_x + 1.0, 18.0);
+                assert!(contrast(chip, [255; 3]) >= 4.5, "{name}: {chip:?}");
+                assert!(contrast(chip, row) >= 3.0, "{name}: {chip:?} on {row:?}");
             }
         }
     }
+    // Every tool in the row, in the smallest window: the glyph alone.
+    let app = window(1, 560, 400, false, 0, true);
+    crate::look::set_private(&app, true);
+    app.set_show_history(true);
+    app.set_show_bookmarks(true);
+    app.set_show_shield(true);
+    app.set_show_extensions(true);
+    app.set_show_settings(true);
+    assert!(app.get_private_short());
+}
+
+/// The quiet text and the glyphs still read on a private window's violet frame, in every look, and are as before in a
+/// normal window.
+#[test]
+fn quiet_text_reads_on_a_private_windows_frame() {
+    use fb_theme::look::Appearance;
+    let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
+    let app = window(1, 900, 560, false, 0, true);
+    crate::look::join(&app, &app);
+    let t = app.global::<crate::Theme>();
+    for a in Appearance::ALL {
+        let l = a.resolve();
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        let plain = [t.get_dim(), t.get_icon()];
+        crate::look::set_private(&app, true);
+        let inks = [t.get_dim(), t.get_icon()];
+        // A theme change in a private window keeps them.
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        assert_eq!(inks, [t.get_dim(), t.get_icon()], "{a:?}");
+        for ground in [t.get_side(), t.get_title()] {
+            let ground = t.invoke_frame(ground);
+            for ink in inks {
+                let c = contrast(rgb(ink), rgb(ground));
+                assert!(c >= 4.5, "{a:?}: {ink:?} on {ground:?}: {c}");
+            }
+        }
+        crate::look::set_private(&app, false);
+        assert_eq!(plain, [t.get_dim(), t.get_icon()], "{a:?}");
+    }
+}
+
+/// The Page zoom row keeps its words in few lines in the smallest window (they had 66 px beside a wide button).
+#[test]
+fn the_zoom_row_is_low_in_a_small_window() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    let l = t.look();
+    crate::look::apply_theme(&l.palette, l.dark, false);
+    let tall = |w: u32, open: bool| {
+        let app = h3_settings_window(&t, w, 560, 0);
+        app.set_settings_query("page zoom".into());
+        app.set_settings_zoom_open(open);
+        settle();
+        save_png(&format!("find-zoom-{w}-{open}"), &app);
+        app.get_settings_content_h()
+    };
+    for open in [false, true] {
+        let (small, wide) = (tall(560, open), tall(900, open));
+        assert!(small <= wide + 45.0, "open {open}: {small}, {wide}");
+    }
+}
+
+fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let hex = fb_theme::custom::to_hex;
+    fb_theme::ansi::contrast_ratio(&hex(a), &hex(b))
 }
 
 /// Where tile `i` of `n` sits in the window (logical pixels): the page area's origin and the page's own layout rule.
@@ -1515,9 +1662,10 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
         "uBlock Origin authors".into(),
     ])));
     save_png(&name("s5-shield"), &app);
-    app.set_private_window(true);
+    crate::look::set_private(&app, true);
+    app.invoke_shield_show_clear();
     save_png(&name("s5-shield-private"), &app);
-    app.set_private_window(false);
+    crate::look::set_private(&app, false);
     let clear = app.global::<crate::ClearData>();
     clear.set_history(true);
     clear.set_cache(true);
@@ -1526,7 +1674,16 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     save_png(&name("s5-clear"), &app);
     clear.set_range(3);
     clear.set_confirm(true);
-    clear.set_note("This cannot be undone.".into());
+    let asks = |range, picks| {
+        let form = crate::shell::ClearForm {
+            range,
+            picks,
+            confirm: true,
+            ..Default::default()
+        };
+        slint::SharedString::from(form.note())
+    };
+    clear.set_note(asks(3, [true, false, true, false]));
     save_png(&name("s5-clear-ask"), &app);
     assert!(
         app.get_shield_clear_top() < 300.0,
@@ -1547,7 +1704,10 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     clear.set_history(true);
     clear.set_can(true);
     clear.set_confirm(true);
-    clear.set_note("This cannot be undone.".into());
+    clear.set_cookies(true);
+    clear.set_cache(true);
+    clear.set_downloads(true);
+    clear.set_note(asks(2, [true; 4]));
     narrow.invoke_shield_show_clear();
     save_png(&name("s5-clear-narrow"), &narrow);
     narrow.invoke_shield_scroll_to_end();
@@ -1572,10 +1732,34 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     ])));
     save_png(&name("s6-extensions"), &app);
     let rows = app.get_layout_facts().ext_switch_right;
-    app.set_private_window(true);
+    crate::look::set_private(&app, true);
     app.set_ext_store_on(true);
     save_png(&name("s6-extensions-private"), &app);
     assert_eq!(app.get_layout_facts().ext_switch_right, rows);
+}
+
+/// In a window too small for the whole group, the question brings its buttons into view.
+#[test]
+fn the_clear_question_keeps_its_buttons_in_view() {
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    crate::look::apply_theme(&t.look().palette, true, false);
+    let app = h3_settings_window(&t, 560, 400, 0);
+    app.set_settings_open(false);
+    app.set_shield_open(true);
+    let clear = app.global::<crate::ClearData>();
+    clear.set_history(true);
+    clear.set_can(true);
+    app.invoke_shield_show_clear();
+    settle();
+    assert!(app.get_shield_clear_foot() > 0.0, "it does not fit");
+    clear.set_confirm(true);
+    clear.set_note("Delete history from the last hour? This cannot be undone.".into());
+    save_png("clear-ask-small", &app);
+    settle();
+    let foot = app.get_shield_clear_foot();
+    assert!((-40.0..=0.0).contains(&foot), "{foot}");
 }
 
 /// Round H3: the settings page inside the real window, every section, as pictures (the harness that looks at it).
@@ -1709,6 +1893,11 @@ fn the_default_browser_row_has_its_button_only_when_registered() {
                     "{name}: the button ends at {}",
                     x + wide
                 );
+                if wide > 0.0 {
+                    // Beside the text on a wide page, under it on a narrow one.
+                    let list = app.get_layout_facts().page_x;
+                    assert_eq!(x > list + 200.0, w > 600, "{name}: the button at {x}");
+                }
                 tall.push(app.get_settings_content_h());
             }
             crate::default_glue::show(&app, Some(Status::Registered), true);
@@ -3400,6 +3589,19 @@ fn menu_pictures(menu: &crate::PopupMenu, tone: &str) {
     ]));
     menu.window().set_size(slint::PhysicalSize::new(248, 176));
     assert!(save_win(&format!("h5-{tone}-menu-site-long"), menu.window()) > 1000);
+    // The card of a site with a bad certificate: what is wrong, and what can be done, stand out.
+    menu.set_items(strings(&[
+        "shop.example",
+        "Not secure: bad certificate",
+        "2 cookies, 4.0 KB stored",
+        "3 requests blocked",
+        "Clear data and reload",
+        "Forget this site",
+    ]));
+    menu.set_glyphs(strings(&[
+        "head", "warn", "note", "note", "reload", "trash",
+    ]));
+    assert!(save_win(&format!("h5-{tone}-menu-site-warn"), menu.window()) > 1000);
     menu.set_wide(false);
     let dock = [
         "left",

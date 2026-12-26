@@ -363,6 +363,14 @@ impl Downloads {
             .collect()
     }
 
+    /// Their files' names.
+    pub fn private_files(&self) -> Vec<String> {
+        (self.items_for(Shown::Private))
+            .filter(|i| i.engine.is_some())
+            .map(Item::file)
+            .collect()
+    }
+
     /// The last private window closed: its downloads leave the list (the files stay).
     pub fn forget_private(&mut self) {
         if self.items.iter().any(|i| i.private) {

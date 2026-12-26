@@ -66,7 +66,7 @@ fn shot(ctx: &Ctx, run: &mut Run, name: &str, what: &str) -> Result<(), String> 
 }
 
 /// Picks the room at `k` in the room row's list.
-fn go(run: &mut Run, k: usize) -> Result<Value, String> {
+pub(crate) fn go(run: &mut Run, k: usize) -> Result<Value, String> {
     run.cmd(json!({"do": "room-menu"}))?;
     run.wait_for("the rooms' list", WAIT, |s| {
         s["tool_menu"].as_array().map(Vec::len) == Some(rooms_of(s).len() + 1)

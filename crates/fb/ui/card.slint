@@ -390,7 +390,7 @@ export component CardWindow inherits Window {
     in property <string> foot-note;
     // Whose card it is ("" for one agent and no other card): the full reply says it at its head and in its field.
     in property <string> agent-name;
-    property <length> foot-h: root.foot-note == "" || root.mode == 1 ? 0px : 24px;
+    property <length> foot-h: root.foot-note == "" || root.mode == 1 ? 0px : 32px;
     // The host of the table link under the pointer ("" for none), shown at the card's top left.
     in-out property <string> link-hint;
     // The window's height as its content wants it (the window sizes itself to it, up to a cap).
@@ -793,17 +793,20 @@ export component CardWindow inherits Window {
         if root.foot-h > 0px: Rectangle {
             y: root.height - root.foot-h;
             height: root.foot-h;
+            // In line with the words above it.
+            property <length> inset: root.mode == 2 ? 16px : 14px;
             Rectangle {
-                x: 14px;
+                x: parent.inset;
                 y: 0px;
-                width: parent.width - 28px;
+                width: parent.width - 2 * parent.inset;
                 height: 1px;
                 background: Theme.wash-14;
             }
             Text {
-                x: 14px;
-                width: parent.width - 28px;
-                height: parent.height - 2px;
+                x: parent.inset;
+                y: 1px;
+                width: parent.width - 2 * parent.inset;
+                height: 25px;
                 text: root.foot-note;
                 font-family: Theme.font-ui;
                 font-size: 12px;

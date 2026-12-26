@@ -66,11 +66,13 @@ const ECHO_ROWS: usize = 6;
 /// The last row of the command's echo: the first row where the screen's text, joined with the rows above it (a
 /// wrapped line goes on in the next row), ends with the whole command. A banner or a profile line that only holds the
 /// command's word (`ai` in "available") is not the echo, and a wrapped echo's tail is not the tool's output (review
-/// of PR 30).
+/// of PR 30). Spaces do not count: a row's text has none at its end, so a line that wraps at a space lost it.
 fn echo_end(rows: &[String], line: &str) -> Option<usize> {
+    let bare = |s: &str| s.split_whitespace().collect::<String>();
+    let line = bare(line);
+    let rows: Vec<String> = rows.iter().map(|r| bare(r)).collect();
     (0..rows.len()).find(|&j| {
-        (j.saturating_sub(ECHO_ROWS - 1)..=j)
-            .any(|i| rows[i..=j].concat().trim_end().ends_with(line))
+        (j.saturating_sub(ECHO_ROWS - 1)..=j).any(|i| rows[i..=j].concat().ends_with(&line))
     })
 }
 
@@ -137,6 +139,14 @@ mod tests {
             "",
         ]);
         assert_eq!(step(false, &r, cmd, false), (true, true));
+        // Wrapped at a space: the row's text does not have it.
+        let r = rows(&[
+            "PS C:\\Users\\me> Start-Sleep -Milliseconds",
+            "2500; Write-Output ok",
+            "ok",
+        ]);
+        assert_eq!(step(false, &r, cmd, false), (true, true));
+        assert_eq!(step(false, &r[..2], cmd, false), (true, false));
     }
 
     #[test]

@@ -39,7 +39,9 @@ Built 2026-12-25. The look is not approved yet.
 - The script runs in the app's own isolated world of the page (`Page.createIsolatedWorld`, kept for the document), so the
   page's scripts cannot change what it calls or answers.
 - The engine floats a video only on a person's click, so the float is sent as one. The page is asked without it first
-  (`Verb::CanFloat`): only a page that has a video to float gets it.
+  (`Verb::CanFloat`): only a page that has a video to float gets it. The page's own code can run in that click, or use it
+  within the 5 s it lasts, so the host opens no window with it (`WebBackend::cdp_click`, `fb-web/src/lent.rs`). A press of
+  the mouse, Enter or Space in that time makes the page's clicks the person's again.
 - The small window is the engine's own picture in picture. The engine says nothing when it is closed, so a floating
   tab is read every 2 s.
 - The card is `NowPlayingCard` in `ui/sidebar.slint`. Nothing is saved.
@@ -56,4 +58,4 @@ Built 2026-12-25. The look is not approved yet.
 
 ## Tests
 Unit: `media_script.rs`, `shell/tests/media.rs`, `now_card_test.rs`. e2e: `media-none`, `media-card`, `media-card-light`,
-`media-float-dry`, `media-float` (hidden desktop).
+`media-float-dry`, `media-float`, `media-float-click` (both on the hidden desktop).

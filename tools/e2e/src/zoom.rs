@@ -401,6 +401,20 @@ pub fn browser(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("a new tab and the centered bar", WAIT, |s| {
         tabs(s).len() == 2 && s["omni"]["state"] == "open" && s["full"]["bars_hidden"] == true
     })?;
+    // F11 typed in the bar's own window leaves.
+    run.cmd(json!({"do": "press", "key": "f11"}))?;
+    run.wait_for("out of full screen from the bar", WAIT, |s| {
+        s["full"]["f11"] == false && s["full"]["bars_hidden"] == false
+    })?;
+    run.key("f11")?;
+    run.key("ctrl+l")?;
+    // A zoom key in it changes the page and leaves the bar.
+    run.wait_for("the bar in full screen", WAIT, |s| {
+        s["omni"]["state"] == "open" && s["full"]["bars_hidden"] == true
+    })?;
+    let s = run.key("ctrl+plus")?;
+    check(s["omni"]["state"] == "open", "the bar stays", &s)?;
+    run.key("ctrl+0")?;
     run.key("esc")?;
     run.key("ctrl+w")?;
     run.wait_for("the first page, whole", WAIT, |s| {

@@ -473,9 +473,12 @@ impl Permissions {
         lost
     }
 
-    /// The site with these origins is forgotten: its saved answers and grants go, and a question of it is denied.
-    pub fn forget(&mut self, origins: &[String]) {
+    /// The site with these origins is forgotten: its saved answers and grants go, and a question of it is denied. What
+    /// private tabs hold is theirs. The page of a tab in `later` is still there, and what it holds goes with it.
+    pub fn forget(&mut self, origins: &[String], later: &[String]) {
         let of = |o: &String| origins.contains(o);
+        let gone_from =
+            |tab: &String, o: &String| of(o) && !is_private(tab) && !later.contains(tab);
         let gone: Vec<(String, PermissionKind)> =
             (self.saved.keys().filter(|(o, _)| of(o)).cloned()).collect();
         for key in gone {
@@ -487,13 +490,14 @@ impl Permissions {
         }
         let answers = &mut self.answers;
         self.pending.retain(|q| {
-            if of(&q.origin) {
+            let goes = gone_from(&q.tab, &q.origin);
+            if goes {
                 answers.push((q.id, false));
             }
-            !of(&q.origin)
+            !goes
         });
-        self.grants.retain(|g| !of(&g.origin));
-        self.blocks.retain(|g| !of(&g.origin));
+        self.grants.retain(|g| !gone_from(&g.tab, &g.origin));
+        self.blocks.retain(|g| !gone_from(&g.tab, &g.origin));
     }
 
     /// Does any tab hold a camera or microphone grant? Only then is the consent store read (once a second).
@@ -803,5 +807,27 @@ mod tests {
         p.set(A, Camera, Setting::Block);
         assert_eq!(p.take_answers(), [(5, false)]);
         assert!(!p.drawer("t1").open);
+    }
+
+    #[test]
+    fn a_forgotten_site_leaves_private_tabs_and_pages_still_there_alone() {
+        let mut p = ready();
+        for (tab, id) in [("t1", 1), ("t2", 2), ("p3", 3)] {
+            p.request(tab, id, Camera, A);
+            p.choose(id, Choice::Once);
+            p.request(tab, id + 10, Microphone, A);
+        }
+        p.take_answers();
+        p.forget(&[A.to_string()], &["t2".to_string()]);
+        assert_eq!(p.take_answers(), [(11, false)]);
+        assert!(!p.holds("t1") && p.site("t1", A).is_empty());
+        for tab in ["t2", "p3"] {
+            assert_eq!(labels(&p, tab, A), ["Camera allowed for now"]);
+            assert!(p.drawer(tab).open);
+        }
+        // The page of t2 is gone now.
+        p.tab_moved("t2", None);
+        assert_eq!(p.take_answers(), [(12, false)]);
+        assert!(!p.holds("t2") && p.holds("p3"));
     }
 }

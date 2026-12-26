@@ -270,6 +270,7 @@ impl Shell {
             p.ready = false;
             p.loading = false;
             p.wait = None;
+            p.late_reload = None;
             p.issues = Default::default();
             match xy {
                 Some((x, y)) => self.restore.insert(id.to_string(), (p.url.clone(), x, y)),

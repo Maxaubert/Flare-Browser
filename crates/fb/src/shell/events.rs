@@ -265,10 +265,10 @@ impl Shell {
             WebEvent::Note { tab, note }
                 if of_glance(self, tab) && note.kind() == fb_web::NoteKind::CloseIgnored =>
             {
-                return self.close_glance();
+                return self.glance_ends();
             }
             WebEvent::Gone { tab, .. } | WebEvent::Failed { tab, .. } if of_glance(self, tab) => {
-                return self.close_glance();
+                return self.glance_ends();
             }
             _ => {}
         }
@@ -418,6 +418,12 @@ impl Shell {
             WebEvent::NewTab {
                 tab, url, behind, ..
             } => {
+                // A closed popup's page lives on for its download. It opens nothing: the window in front is not its own,
+                // and may be of the other kind (private).
+                if self.window_of(&tab).is_none() || is_private(&tab) != self.win.private {
+                    log::info!("a page with no tab asked for a window: refused");
+                    return Vec::new();
+                }
                 if let Some(p) = self.pages.get_mut(&tab) {
                     p.opened += 1;
                 }
@@ -462,7 +468,7 @@ impl Shell {
                 // A popup whose link was a file has nothing to show.
                 let empty = self.pages.get(&tab).is_some_and(|p| p.committed.is_empty());
                 if empty && self.glance().is_some_and(|(g, _)| g == tab) {
-                    return self.close_glance();
+                    return self.glance_ends();
                 }
                 if empty {
                     return self.empty_tab_downloads(&tab, id);
@@ -517,12 +523,12 @@ impl Shell {
                 log::info!("an app link ({scheme}) was not opened");
             }
             // A window a page opened ends itself (a sign-in's last step): its tab goes, and the page behind it is
-            // in front again.
+            // in front again. The page may do so at any time later: it never closes the window, and what else is in it.
             WebEvent::Note { tab, note }
                 if note.kind() == fb_web::NoteKind::CloseIgnored
                     && self.pages.get(&tab).is_some_and(|p| p.window) =>
             {
-                return self.close_tab(&tab);
+                return self.close_by_itself(&tab);
             }
             WebEvent::Note { tab, note } => {
                 // A refused certificate marks its site: the person may go on past the engine's warning, and
@@ -605,6 +611,7 @@ impl Shell {
         // The page went to another origin, or its process ended: what was asked of it, or allowed it, ends.
         match &e {
             WebEvent::Url { url, .. } => {
+                self.cleared_page_left(&tab, url);
                 self.perms
                     .tab_moved(&tab, fb_web::walls::origin_of(url).as_deref());
                 self.site_menu_moved(&tab, Some(url));
@@ -702,6 +709,7 @@ impl Shell {
                 }
                 if self.win.focus_when_ready.as_deref() == Some(tab.as_str()) {
                     self.win.focus_when_ready = None;
+                    self.win.ready_if_free = None;
                     if self.active() == Some(tab.as_str()) {
                         // An untouched new tab: its field may hold typed text by now, kept as it is.
                         if p_untouched {
@@ -709,6 +717,10 @@ impl Shell {
                         }
                         return vec![self.focus_front()];
                     }
+                }
+                let free = self.win.ready_if_free.take_if(|t| *t == tab);
+                if free.is_some() && self.active() == Some(tab.as_str()) {
+                    return vec![UiAct::KeysIfFree];
                 }
             }
             WebEvent::Failed {
@@ -733,7 +745,7 @@ impl Shell {
                 if p.nav != nav && p.wait.as_ref().is_some_and(|w| w.url != url) {
                     p.wait = None;
                 }
-                p.own.began(&url, p.nav != nav, &p.heading);
+                p.own.began(&url, p.nav != nav, &p.heading, &p.committed);
                 p.nav = nav;
                 if let Some(q) = &mut p.quiet {
                     q.began(nav, &url);
@@ -748,8 +760,10 @@ impl Shell {
                 // A new document: the count since the navigation began is its own.
                 p.blocked_kept = None;
                 p.moves_to(&url);
+                p.own.came();
                 p.committed.clone_from(&url);
                 p.url = url;
+                p.asked_url.clear();
                 // It took its site's zoom as it came.
                 self.wheeled.remove(&tab);
             }
@@ -838,8 +852,13 @@ impl Shell {
                     // and the bar shows where the page is again.
                     p.restore_blocked();
                     p.back_to_committed();
+                    if !p.committed.is_empty() {
+                        p.own.stayed(&p.heading);
+                    }
                 }
                 let failed = nav == p.nav && !ok && waits;
+                // The load that took the tab away from a cleared site brought no new page.
+                let stayed = nav == p.nav && p.late_reload.is_some();
                 if let Some(q) = &mut p.quiet {
                     q.ended(nav, clock);
                 }
@@ -904,6 +923,9 @@ impl Shell {
                     let how = crate::local_page::failed_as(&status);
                     self.local_failed(&tab, how, Instant::now());
                 }
+                if stayed {
+                    self.reload_late(&tab);
+                }
             }
             WebEvent::Gone { why, .. } => {
                 // The page's process or the whole browser ended: the page no longer works. A reload makes a
@@ -913,6 +935,7 @@ impl Shell {
                 p.loading = false;
                 p.failed = Some(why);
                 p.wait = None;
+                p.late_reload = None;
                 p.issues = Default::default();
                 // The page's title is no longer shown, so a later page with the same title shows it again.
                 p.title.clear();

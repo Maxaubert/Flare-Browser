@@ -91,8 +91,16 @@ impl Ctl {
             log::warn!("no window for the addresses from another program: they are dropped");
             self.handing.clear();
         }
-        self.opening = self.opening.saturating_sub(1);
         self.shell.drop_empty_window(id);
+        self.opening_done();
+    }
+
+    /// A window that was being made is there, or could not be made: the closes that waited for it are done.
+    fn opening_done(&mut self) {
+        self.opening = self.opening.saturating_sub(1);
+        if std::mem::take(&mut self.close_waits) {
+            slint::Timer::single_shot(Duration::ZERO, || with_app(Ctl::close_asked));
+        }
     }
 
     /// The new window has its native window: its glue joins the others.
@@ -121,7 +129,8 @@ impl Ctl {
             self.open_failed(id);
             return;
         }
-        self.agents.show_in(app);
+        let private = self.shell.private_window(id);
+        self.agents.show_in(app, id, private);
         self.shell.set_window_handle(hwnd);
         self.shell.set_ui_scale(app.window().scale_factor());
         self.shell.place(page_rect(app));
@@ -129,7 +138,7 @@ impl Ctl {
         if let Some(p) = place {
             self.shell.set_window_place(id, p);
         }
-        self.opening = self.opening.saturating_sub(1);
+        self.opening_done();
     }
 
     /// Brings a window forward (a normal run only) and notes it as the one used last.
@@ -253,7 +262,8 @@ impl Ctl {
             log::warn!("no more windows");
             return;
         };
-        let place = self.place_like(&app, None);
+        // The closed one's own place: this is that window again.
+        let place = (self.shell.held_place()).unwrap_or_else(|| self.place_like(&app, None));
         self.open_window(
             id,
             Some(place),
@@ -332,7 +342,7 @@ impl Ctl {
 
     /// The window `id`'s close was asked for (its button, Alt+F4, its last tab).
     pub(crate) fn ask_close(&mut self, id: WinId) {
-        if !self.ending && self.select(id) && self.shell.ask_private_close() {
+        if !self.ending && self.select(id) && self.shell.ask_private_close(&self.closing) {
             // It may be behind, or minimised (closed from the taskbar).
             self.front_window(id);
             // The card's words first: no caller of this syncs the window.
@@ -340,7 +350,7 @@ impl Ctl {
             self.apply(vec![UiAct::FocusDialog]);
             return;
         }
-        if self.parked.is_empty() {
+        if self.parked.is_empty() && self.opening == 0 {
             self.shut_down();
             return;
         }
@@ -351,10 +361,19 @@ impl Ctl {
     }
 
     fn close_asked(&mut self) {
+        if self.ending {
+            return;
+        }
         let asked = std::mem::take(&mut self.closing);
         let mut open: Vec<WinId> = self.parked.keys().copied().collect();
         open.push(self.win_id);
         if closes_all(&asked, &open) {
+            if self.opening > 0 {
+                // One more is being made, and may have an address of another program: these close beside it.
+                self.closing = asked;
+                self.close_waits = true;
+                return;
+            }
             self.shut_down();
             return;
         }
@@ -423,6 +442,8 @@ impl Ctl {
             let oldest = self.parked.keys().copied().chain([self.win_id]).min();
             if let Some(id) = oldest
                 && self.select(id)
+                // One the shell knows is still being opened: it is selected as soon as it is there.
+                && !self.shell.windows().contains(&self.e2e_window)
             {
                 self.e2e_window = id;
             }

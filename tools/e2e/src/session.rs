@@ -63,7 +63,7 @@ pub fn restore(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "menu-pick", "item": 2}))?;
     run.cmd(json!({"do": "pick", "index": 1}))?;
     run.cmd(json!({"do": "sidebar"}))?;
-    // 720 x 540 logical pixels (above the 560 x 400 floor at any scale), in device pixels.
+    // 720 x 540 logical pixels (above the 560 x 416 floor at any scale), in device pixels.
     let scale = run
         .state()
         .and_then(|s| s["ui"]["scale"].as_f64())

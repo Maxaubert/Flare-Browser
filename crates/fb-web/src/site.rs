@@ -9,6 +9,7 @@ pub struct Site {
     label: String,
     origins: Vec<String>,
     hosts: Vec<String>,
+    ports: bool,
 }
 
 impl Site {
@@ -19,6 +20,7 @@ impl Site {
         let parsed = url::Url::parse(&origin).ok()?;
         let host = parsed.host_str()?.to_string();
         let port = parsed.port().map_or(String::new(), |p| format!(":{p}"));
+        let named = matches!(parsed.host(), Some(url::Host::Domain(d)) if d != "localhost");
         let mut hosts = vec![host.clone()];
         // An address of numbers and a name with no dot (localhost) have no twin.
         if matches!(parsed.host(), Some(url::Host::Domain(_))) {
@@ -38,6 +40,7 @@ impl Site {
             label: rest.to_string(),
             origins,
             hosts,
+            ports: !named || !port.is_empty(),
         })
     }
 
@@ -52,6 +55,11 @@ impl Site {
     /// The hosts whose cookies are the site's (a cookie has no port).
     pub fn hosts(&self) -> &[String] {
         &self.hosts
+    }
+
+    /// Other sites may well be at other ports of its host: they share its cookies.
+    pub fn has_port_neighbours(&self) -> bool {
+        self.ports
     }
 
     /// Whether the page at `url` is one of the site's.
@@ -73,9 +81,54 @@ pub fn cookie_reaches(domain: &str, hosts: &[String]) -> bool {
     }
 }
 
+/// The parameters of DevTools' `Network.deleteCookies` for each partitioned cookie sent to one of `hosts`, out of the
+/// answer to `Storage.getCookies`. The cookie manager does not know partitions, so it cannot remove these. The key goes
+/// back as it came: its form is the engine's own.
+pub fn partitioned_deletes(answer: &str, hosts: &[String]) -> Vec<String> {
+    let v: serde_json::Value = serde_json::from_str(answer).unwrap_or_default();
+    let all = v["cookies"].as_array().map_or(&[][..], Vec::as_slice);
+    all.iter()
+        .filter(|c| !c["partitionKey"].is_null())
+        .filter(|c| (c["domain"].as_str()).is_some_and(|d| cookie_reaches(d, hosts)))
+        .map(|c| {
+            serde_json::json!({
+                "name": c["name"], "domain": c["domain"], "path": c["path"], "partitionKey": c["partitionKey"],
+            })
+            .to_string()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_site_s_partitioned_cookies_are_removed_by_their_key() {
+        let key =
+            serde_json::json!({"topLevelSite": "https://b.com", "hasCrossSiteAncestor": true});
+        let answer = serde_json::json!({"cookies": [
+            {"name": "plain", "value": "1", "domain": "a.com", "path": "/"},
+            {"name": "part", "value": "1", "domain": ".a.com", "path": "/x", "partitionKey": key},
+            {"name": "old", "value": "1", "domain": "a.com", "path": "/", "partitionKey": "https://b.com"},
+            {"name": "other", "value": "1", "domain": "c.com", "path": "/", "partitionKey": key},
+        ]});
+        let got: Vec<serde_json::Value> =
+            partitioned_deletes(&answer.to_string(), &["a.com".to_string()])
+                .iter()
+                .map(|p| serde_json::from_str(p).unwrap())
+                .collect();
+        assert_eq!(
+            got,
+            [
+                serde_json::json!({"name": "part", "domain": ".a.com", "path": "/x", "partitionKey": key}),
+                serde_json::json!({"name": "old", "domain": "a.com", "path": "/", "partitionKey": "https://b.com"}),
+            ]
+        );
+        for odd in ["", "[]", "{}", r#"{"cookies":{}}"#] {
+            assert!(partitioned_deletes(odd, &["a.com".to_string()]).is_empty());
+        }
+    }
 
     #[test]
     fn a_site_is_both_schemes_and_the_www_twin_at_one_port() {
@@ -121,6 +174,17 @@ mod tests {
         );
         assert_eq!(Site::of("http://[::1]/").unwrap().hosts(), ["[::1]"]);
         assert_eq!(Site::of("https://www.com/").unwrap().hosts(), ["www.com"]);
+        let ports = |url: &str| Site::of(url).unwrap().has_port_neighbours();
+        for yes in [
+            "http://localhost/",
+            "http://localhost:3000/",
+            "http://192.168.1.1/",
+            "http://[::1]/",
+            "https://shop.example:8443/",
+        ] {
+            assert!(ports(yes), "{yes}");
+        }
+        assert!(!ports("https://shop.example/") && !ports("https://shop.example:443/"));
         for none in [
             "about:blank",
             "fb:settings",

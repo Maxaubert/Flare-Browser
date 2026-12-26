@@ -3,7 +3,7 @@
 // (spec section 13).
 
 export global Theme {
-    // A light ground: lines on it take the darker accent ink (split view's ring and group bar).
+    // A light ground: lines on it take the darker accent ink (split view's ring and group bar). Set with the palette.
     in property <bool> light;
     public pure function accent-line() -> color { return self.light ? self.accent-ink : self.accent; }
     // Every colour the windows draw. The values here are the dark palette; `look::apply_theme` sets them from
@@ -85,6 +85,10 @@ export global Theme {
     in property <color> ok: #3ecf8e;
     in property <color> ok-ink: #0c2a1c;
     in property <color> fail: #ff5c5c;
+    // A private window: its frame (the top row and the sidebar) leans to violet, so it is no other window at a glance.
+    // `look::set_private` sets it, and makes `dim` and `icon` strong enough for that ground.
+    in-out property <bool> private;
+    public pure function frame(c: color) -> color { return self.private ? c.mix(self.violet, self.light ? 0.9 : 0.84) : c; }
     out property <length> bar-height: 36px;
     out property <length> radius-button: 4px;
     out property <length> radius-row: 6px;

@@ -290,7 +290,9 @@ export component ExtDialog inherits Rectangle {
                 height: yes-btn.height;
                 visible: root.has-yes;
                 yes-btn := TextButton {
-                    kind: 1;
+                    // Mode 4: this one loses the file, so the other has the accent.
+                    kind: root.mode == 4 ? 0 : 1;
+                    danger: root.mode == 4;
                     label: root.mode == 4 ? "Close window" : root.mode == 2 ? "Remove" : "Add extension";
                     clicked => { root.confirm(); }
                 }
@@ -299,7 +301,7 @@ export component ExtDialog inherits Rectangle {
                 width: no-btn.width;
                 height: no-btn.height;
                 no-btn := TextButton {
-                    kind: 0;
+                    kind: root.mode == 4 ? 1 : 0;
                     label: root.mode == 4 ? "Keep open" : root.mode == 3 ? "Close" : "Cancel";
                     clicked => { root.cancel(); }
                 }

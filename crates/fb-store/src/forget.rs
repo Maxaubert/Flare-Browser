@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use serde_json::{Value, json};
 
 use crate::backup::{
@@ -41,6 +41,11 @@ fn to_value(w: &Write) -> Option<Value> {
         | Write::PutDownload(_)
         | Write::PutPermission(_) => return None,
     })
+}
+
+/// Whether `w` takes something out that the person wants gone.
+pub(crate) fn deletes(w: &Write) -> bool {
+    to_value(w).is_some() || matches!(w, Write::RemoveBookmark(_))
 }
 
 fn from_value(v: &Value) -> Option<Write> {
@@ -81,6 +86,8 @@ pub(crate) struct Owed {
     begun: BTreeSet<String>,
     /// The copies that could be neither changed nor removed: left until the next delete, or the next run.
     stuck: BTreeSet<String>,
+    /// `owed.json` has every debt: a copy may wait for the next run.
+    noted: bool,
 }
 
 impl Owed {
@@ -90,6 +97,7 @@ impl Owed {
             debts: Vec::new(),
             begun: BTreeSet::new(),
             stuck: BTreeSet::new(),
+            noted: true,
             root,
         };
         let file = owed.root.join(OWED);
@@ -136,7 +144,7 @@ impl Owed {
             write: w.clone(),
             copies,
         });
-        self.save();
+        self.noted = self.save();
     }
 
     /// Does all that one copy owes. False: there is nothing left to do now.
@@ -148,7 +156,8 @@ impl Owed {
             return false;
         };
         let again = !self.begun.insert(name.clone());
-        self.save();
+        // One that fails leaves the file as it was, with the debts it had.
+        self.noted |= self.save();
         let writes: Vec<&Write> = (self.debts.iter())
             .filter(|d| d.copies.contains(&name))
             .map(|d| &d.write)
@@ -157,7 +166,7 @@ impl Owed {
         let mut done = true;
         for dir in [&name, &damaged_name(&name)].map(|n| self.root.join(n)) {
             if dir.is_dir() {
-                done &= forget_copy(&dir, &writes, again);
+                done &= forget_copy(&dir, &writes, again, self.noted, forget_in);
             }
         }
         if done {
@@ -173,29 +182,51 @@ impl Owed {
         true
     }
 
-    fn save(&self) {
+    /// False: the file is as it was before.
+    fn save(&self) -> bool {
         let file = self.root.join(OWED);
         if self.debts.is_empty() {
-            remove(&file);
-            return;
+            return remove(&file);
         }
         let list: Vec<Value> = (self.debts.iter())
             .map(|d| json!({ "delete": to_value(&d.write), "copies": d.copies }))
             .collect();
-        if let Err(e) = write_json(&file, &json!({ "debts": list, "begun": self.begun })) {
+        let saved = write_json(&file, &json!({ "debts": list, "begun": self.begun }));
+        if let Err(e) = &saved {
             log::warn!("what the backups still have to delete could not be saved: {e}");
         }
+        saved.is_ok()
     }
 }
 
-/// Does `writes` in the copy at `dir`. A file that cannot be changed is removed, never left as it was. `again`: this was
-/// begun before. False: something is still to do.
-fn forget_copy(dir: &Path, writes: &[&Write], again: bool) -> bool {
+/// Whether a copy could not be changed only because the disk is full. It keeps its bookmarks and owes the delete until
+/// there is room again.
+fn no_room(e: &rusqlite::Error) -> bool {
+    e.sqlite_error_code() == Some(ErrorCode::DiskFull)
+}
+
+/// Does `writes` in the copy at `dir`, those in its database with `forget` ([`forget_in`]). A file that cannot be
+/// changed is removed, never left as it was; only a database with [`no_room`] waits, when the debt is `noted` for the
+/// next run. `again`: this was begun before. False: something is still to do.
+fn forget_copy(
+    dir: &Path,
+    writes: &[&Write],
+    again: bool,
+    noted: bool,
+    forget: impl Fn(&Path, &[&Write]) -> rusqlite::Result<bool>,
+) -> bool {
     let db = dir.join(DB);
     let mut done = true;
     if db.exists() {
-        let changed = match forget_in(&db, writes) {
+        let mut waits = false;
+        let changed = match forget(&db, writes) {
             Ok(changed) => changed,
+            Err(e) if noted && no_room(&e) => {
+                log::warn!("a delete waits for room on the disk to reach a backup: {e}");
+                waits = true;
+                done = false;
+                false
+            }
             Err(e) => {
                 log::warn!("a delete did not reach a backup, which is removed: {e}");
                 done = remove(&db) && remove(&dir.join(format!("{DB}-journal")));
@@ -203,6 +234,7 @@ fn forget_copy(dir: &Path, writes: &[&Write], again: bool) -> bool {
             }
         };
         if (changed || again)
+            && !waits
             && db.exists()
             && let Err(e) = write_anew(&db)
         {

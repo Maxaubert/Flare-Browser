@@ -182,7 +182,8 @@ fn the_page_has_the_zoom_keys_first() {
     assert!(!takes(vk::KEY_0, true));
 }
 
-/// After a delete from the history the sites it no longer holds lose their zoom, as their icons go.
+/// After a delete from the history the sites it no longer holds lose their zoom, as their icons go, but for the sites
+/// that are open.
 #[test]
 fn a_cleared_history_forgets_the_zooms_but_of_the_sites_kept() {
     let (mut s, fake, _seen) = three_sites();
@@ -191,18 +192,51 @@ fn a_cleared_history_forgets_the_zooms_but_of_the_sites_kept() {
     s.pick("t3");
     s.on_key(&ctrl(vk::OEM_MINUS), false);
     s.take_zoom_save();
-    s.forget_zooms(&["127.0.0.1".to_string(), "127.0.0.2".to_string()].into());
-    assert!(s.take_zoom_save().is_none());
     s.forget_zooms(&["127.0.0.2".to_string()].into());
+    assert!(s.take_zoom_save().is_none());
     assert_eq!(
         ["t1", "t2", "t3"].map(|t| percent(&fake, t)),
-        [100, 100, 90]
+        [110, 110, 90]
     );
+    // Closed.
+    s.close_tab("t1");
+    s.close_tab("t2");
+    s.forget_zooms(&["127.0.0.1".to_string()].into());
+    assert!(s.take_zoom_save().is_none());
+    s.forget_zooms(&["127.0.0.2".to_string()].into());
     let saved = s.take_zoom_save().expect("something to save");
     assert_eq!(
         saved["sites"],
         serde_json::json!({"http://127.0.0.2:1": 90})
     );
+}
+
+/// A bookmark or a pin gone asks about the history too, for the icons: the zooms are not its business.
+#[test]
+fn a_bookmark_removed_takes_no_zoom_away() {
+    for lost in [false, true] {
+        let (mut s, _fake, _seen) = three_sites();
+        answer_bookmarks(&mut s, Vec::new());
+        s.pick("t1");
+        s.on_key(&ctrl(vk::OEM_PLUS), false);
+        s.close_tab("t1");
+        s.close_tab("t2");
+        s.take_zoom_save();
+        assert_eq!(s.toggle_star(), Some(true));
+        assert_eq!(s.toggle_star(), Some(false));
+        let (token, read) = last_read(&mut s);
+        assert!(matches!(read, Read::Visited { .. }));
+        s.on_store(
+            token,
+            if lost {
+                Answer::Failed("disk full".into())
+            } else {
+                Answer::Visited(Vec::new())
+            },
+        );
+        let left = s.take_remaining().expect("an answer");
+        assert!(!left.cut, "the window drops icons only");
+    }
 }
 
 #[test]
@@ -291,4 +325,31 @@ fn closing_the_centered_bar_over_f11_does_not_ask_for_the_hidden_field() {
     assert_eq!(s.omni(), Omni::Open);
     let acts = s.close_omni(true);
     assert!(!acts.contains(&UiAct::FocusAddress), "{acts:?}");
+}
+
+/// Audit 2026-12-25: a zoom key closed the centered bar and the quick message bar.
+#[test]
+fn a_zoom_key_in_a_bar_changes_the_page_behind_it_and_leaves_the_bar() {
+    for quick in [false, true] {
+        let (mut s, fake, seen) = three_sites();
+        if quick {
+            s.open_quick();
+        } else {
+            s.open_omni();
+        }
+        drain(&mut s, &seen);
+        for (key, want) in [
+            (vk::OEM_PLUS, 110),
+            (vk::OEM_MINUS, 100),
+            (vk::OEM_MINUS, 90),
+            (u32::from(b'0'), 100),
+        ] {
+            assert!(s.on_key(&ctrl(key), false).is_empty(), "the keys stay");
+            assert_eq!(percent(&fake, "t3"), want);
+            assert_eq!(
+                (s.quick() == Omni::Open, s.omni() == Omni::Open),
+                (quick, !quick)
+            );
+        }
+    }
 }

@@ -112,7 +112,6 @@ impl Ctl {
 
     /// Hands the split to the window: the ring, the panes' grounds and each browser page's box.
     pub(crate) fn show_split(&self, app: &AppWindow, split: Option<&SplitShown>) {
-        app.global::<Theme>().set_light(!self.tint_ground.dark);
         let none = PaneBox::default();
         let mut history = none.clone();
         let mut bookmarks = none.clone();

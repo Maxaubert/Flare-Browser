@@ -72,6 +72,25 @@ fn the_card_keeps_clear_of_the_rest() {
     }
 }
 
+/// Audit 2026-12-25: the smallest window's rail had room for one tab and a half beside a room and an agent.
+#[test]
+fn the_smallest_rail_keeps_two_tab_rows() {
+    let (w, h) = fb_win::window_state::MIN_WINDOW;
+    let p = fb_theme::look::Palette::dark();
+    for look in 0..3 {
+        let app = window(look, w as u32, h as u32, true, 0, false);
+        app.global::<Motion>().set_reduce(true);
+        crate::rooms_test::set(&app, &p, &["Work", "Home"], 0);
+        for n in [1, 6] {
+            set(&app, some(n));
+            app.set_now_card(card());
+            let f = app.get_layout_facts();
+            assert!(f.agents_h >= 36.0, "look {look}, {n}: the agent stays");
+            assert!(f.tab_list_h >= 64.0, "look {look}, {n}: {}", f.tab_list_h);
+        }
+    }
+}
+
 #[test]
 fn the_cards_buttons() {
     let clicks = |collapsed: bool, c: NowCard, at: &[(f32, f32)]| {
@@ -127,6 +146,46 @@ fn the_cards_buttons() {
         ..paused
     };
     assert_eq!(clicks(false, up, &close), [3]);
+}
+
+/// The tooltip of one button never lies over another one (it stood 8 px right of its button, on the next).
+#[test]
+fn a_buttons_tooltip_covers_no_other_button() {
+    for (w, h) in [(560u32, 720u32), (900, 640)] {
+        let app = window(1, w, h, false, 0, false);
+        app.global::<Motion>().set_reduce(true);
+        app.set_now_card(card());
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let g = std::rc::Rc::clone(&got);
+        app.on_tip(move |t, x, y, w, h| {
+            if !t.is_empty() {
+                g.borrow_mut().push((t.to_string(), (x, y, w, h)));
+            }
+        });
+        let f = app.get_layout_facts();
+        let xs = [48.0, 82.0, 116.0, f.side_right - 26.0];
+        for (x, says) in xs.into_iter().zip(["Back", "Pause", "Forward", "Float"]) {
+            let position = slint::LogicalPosition::new(x, f.now_y + 60.0);
+            app.window()
+                .dispatch_event(WindowEvent::PointerMoved { position });
+            turn(&app);
+            let (words, b) = got.borrow().last().cloned().expect("a tooltip");
+            assert!(words.starts_with(says), "{words}");
+            let bubble = (100.0, 26.0);
+            let side = (f.side_right, 36.0);
+            let (tx, ty, _) = crate::tip_place(b, bubble, (w as f32, h as f32), side);
+            for other in xs {
+                let clear = tx >= other + 15.0
+                    || tx + bubble.0 <= other - 15.0
+                    || ty + bubble.1 <= f.now_y + 45.0
+                    || ty >= f.now_y + 75.0;
+                assert!(
+                    clear,
+                    "{w}: {words} at {tx}, {ty} is on the button at {other}"
+                );
+            }
+        }
+    }
 }
 
 /// A page that counts in its title, or whose player stops, while a button is held down: the click still counts.

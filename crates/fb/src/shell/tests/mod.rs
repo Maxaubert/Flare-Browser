@@ -981,7 +981,8 @@ fn a_delete_from_the_history_asks_which_sites_are_left() {
     // All of it cleared: nothing is left to ask about, the icons go at once.
     drain(&mut s, &seen);
     s.history_clear();
-    assert_eq!(s.take_remaining(), Some(Default::default()));
+    let left = s.take_remaining().expect("at once");
+    assert!(left.hosts.is_empty() && left.cut);
     {
         let delete = |s: &mut Shell| s.history_delete_last(60);
         drain(&mut s, &seen);
@@ -1008,7 +1009,9 @@ fn a_delete_from_the_history_asks_which_sites_are_left() {
             }]),
         );
         let left = s.take_remaining().expect("the answer");
-        assert_eq!(left.into_iter().collect::<Vec<_>>(), ["left.example"]);
+        assert!(left.cut);
+        let hosts: Vec<_> = left.hosts.into_iter().collect();
+        assert_eq!(hosts, ["left.example"]);
         assert!(s.take_remaining().is_none());
     }
 }

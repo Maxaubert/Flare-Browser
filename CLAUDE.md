@@ -30,7 +30,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - `crates/fb-store`: `browser.db` (SQLite, WAL, `user_version` migrations): history, bookmarks (folders one level
   deep), suggestion ranking. `Db` is its own thread: every read and write goes through it, the UI never waits.
   New tables go as a new entry at the end of `schema::MIGRATIONS`, never an edit of a shipped one. A quit closes
-  `Db` with a time limit (`close_within`), never an unbounded join. Addresses read from the file reach the
+  `Db` with a time limit (`close_within`), never an unbounded join. A delete leaves no bytes in the file or its log
+  (`secure_delete`, the log cut when idle); backups and costs: docs/installer.md. Addresses read from the file reach the
   engine only through `shell::from_records` (http and https only).
 - `crates/fb/src/library.rs`: the shell's side of the records (bookmark copy in memory, suggestions, history
   page); it queues `StoreOp`s that `main.rs` hands to `Db`. A visit is a good load at a new http(s) address

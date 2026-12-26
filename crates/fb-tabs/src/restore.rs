@@ -47,7 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
-use crate::rooms::{COLOURS, Label, clean_name, unlike};
+use crate::rooms::{COLOURS, Label, MAX_ROOMS, clean_name, unlike};
 use crate::sidebar::SidebarMode;
 use crate::split::{Axis, MAX_PANES, Node, Part, WHOLE};
 
@@ -59,12 +59,12 @@ pub const ROOMS_VERSION: u64 = 3;
 const MAX_ROOMS_READ: usize = 400;
 /// Most windows a saved session keeps.
 pub const MAX_WINDOWS: usize = 32;
-/// The most `session.json` may hold: 500 tabs of the longest address and title and 25 closed ones fit several
-/// times over. A larger file is damage and is never read; a session that would be larger is written without
-/// its icons.
+/// The most `session.json` may hold: thousands of tabs with usual addresses fit, or about 1000 with the longest address and
+/// title. A larger file is damage and is never read; a session that would be larger is written without its icons.
 pub const SESSION_FILE_MAX: u64 = 8 * 1024 * 1024;
-/// Most tabs a saved session keeps: a sanity cap on a damaged or hand-edited file.
-pub const MAX_TABS: usize = 500;
+/// Most tabs read for one list: a sanity cap on a damaged or hand-edited file. Every room of a window can be moved into
+/// one list, so it is far above what one room holds.
+pub const MAX_TABS: usize = 500 * MAX_ROOMS;
 /// Most closed tabs kept for Ctrl+Shift+T (plan, PR 4).
 pub const MAX_CLOSED: usize = 25;
 /// The longest address kept (the engine's own limit, `fb_web::url::TARGET_MAX`).
@@ -113,6 +113,9 @@ pub struct SavedTab {
     /// The person said "keep awake" for it: it never sleeps (spec section 10.1). Written only when set, so a file
     /// without it is still version 1.
     pub awake: bool,
+    /// Another site sent the tab to its local address, not the person: it is not waited for (docs/localhost.md).
+    /// Written only when set.
+    pub by_page: bool,
     /// The page's icon (PNG, at most [`ICON_MAX`] bytes) and the colour its site gave the row, so a sleeping tab
     /// that comes back with the session has both at once. Only open tabs carry them (never the closed list).
     pub icon: Option<Vec<u8>>,
@@ -228,6 +231,7 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
                     .unwrap_or_default(),
                 pinned: o.get("pinned").and_then(Value::as_bool) == Some(true),
                 awake: o.get("awake").and_then(Value::as_bool) == Some(true),
+                by_page: o.get("by_page").and_then(Value::as_bool) == Some(true),
                 icon: o
                     .get("icon")
                     .and_then(Value::as_str)
@@ -618,6 +622,9 @@ fn tab_json(t: &SavedTab) -> Value {
     let mut v = json!({"url": t.url, "title": t.title, "pinned": t.pinned});
     if t.awake {
         v["awake"] = json!(true);
+    }
+    if t.by_page {
+        v["by_page"] = json!(true);
     }
     v
 }
@@ -1013,6 +1020,16 @@ mod tests {
         assert!(!parse_session(old).unwrap().session.tabs[0].awake);
     }
 
+    #[test]
+    fn a_tab_another_site_sent_somewhere_is_saved_as_one() {
+        let mut s = sample();
+        assert!(!session_json(&s).contains("by_page"));
+        s.tabs[1].by_page = true;
+        assert_eq!(parse_session(&session_json(&s)).unwrap().session, s);
+        let old = r#"{"version":1,"tabs":[{"url":"http://localhost:1/"}],"active":0}"#;
+        assert!(!parse_session(old).unwrap().session.tabs[0].by_page);
+    }
+
     // ---- splits ----
 
     fn pane(tab: usize) -> Node<usize> {
@@ -1328,9 +1345,9 @@ mod tests {
         t.icon = Some(png(ICON_MAX));
         t.icon_url = "https://a.example/f.png".into();
         let s = Session {
-            tabs: vec![t.clone(); MAX_TABS],
+            tabs: vec![t.clone(); 500],
             others: vec![SavedWindow {
-                tabs: vec![t; MAX_TABS],
+                tabs: vec![t; 500],
                 ..SavedWindow::default()
             }],
             ..Session::default()
@@ -1338,7 +1355,7 @@ mod tests {
         let text = session_json(&s);
         assert!(text.len() as u64 <= SESSION_FILE_MAX);
         let back = parse_session(&text).unwrap().session;
-        assert_eq!(back.tabs.len(), MAX_TABS);
-        assert_eq!(back.others[0].tabs.len(), MAX_TABS);
+        assert_eq!(back.tabs.len(), 500);
+        assert_eq!(back.others[0].tabs.len(), 500);
     }
 }

@@ -85,6 +85,13 @@ impl CardQueue {
         }
     }
 
+    /// What the last card's click did took until `now`: a second click made meanwhile is still that one's.
+    pub fn click_done(&mut self, now: Instant) {
+        if let Some(at) = &mut self.from_queue_at {
+            *at = now;
+        }
+    }
+
     /// Tab `tab` waits for nothing any more: its question and "needs you" cards go. True when the one on show did.
     pub fn drop_blocking(&mut self, tab: u64, now: Instant) -> bool {
         let gone = |c: &CardModel| c.blocking && c.from == Some(tab);
@@ -155,6 +162,25 @@ mod tests {
 
     fn shown(q: &CardQueue) -> Option<u64> {
         q.shown.as_ref().and_then(|c| c.from)
+    }
+
+    #[test]
+    fn a_click_whose_work_took_long_still_keeps_the_second_one_off_the_next_card() {
+        let t0 = Instant::now();
+        let mut q = CardQueue::default();
+        q.push(needs(1));
+        q.push(needs(2));
+        q.close(t0);
+        let opened = t0 + Duration::from_millis(900);
+        assert!(q.may_click(false, opened), "the test proves nothing");
+        q.click_done(opened);
+        assert!(!q.may_click(false, opened + Duration::from_millis(100)));
+        assert!(q.may_click(false, opened + CARD_CLICK_AFTER));
+        // A card that came by itself has no wait.
+        let mut q = CardQueue::default();
+        q.push(needs(1));
+        q.click_done(t0);
+        assert!(q.may_click(false, t0));
     }
 
     #[test]

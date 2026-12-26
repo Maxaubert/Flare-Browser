@@ -94,8 +94,10 @@ impl Shell {
         self.dismiss_bubble();
         // Another chord from the centered bar or the quick message bar closes it at once (no fade: the chord's own
         // result shows), and the page takes the keys unless the chord gives them to something else. A bar's own key
-        // gives it the keys again.
-        let own = (chord == Chord::Address && self.win.omni != Omni::Closed)
+        // gives it the keys again, and a zoom key changes the page behind it.
+        let zoom = matches!(chord, Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset);
+        let own = zoom
+            || (chord == Chord::Address && self.win.omni != Omni::Closed)
             || (chord == Chord::QuickMessage && self.win.quick != Omni::Closed);
         if own || (self.win.omni == Omni::Closed && self.win.quick == Omni::Closed) {
             return self.on_chord(chord);

@@ -114,6 +114,15 @@ fn names(dir: &std::path::Path) -> Vec<String> {
     all
 }
 
+/// The copies in the backups' folder; the steps to put one back must be beside them.
+fn copies(run: &Run) -> Result<Vec<String>, String> {
+    let mut all = names(&root(run));
+    let help = (all.iter().position(|n| n == "How to restore.txt"))
+        .ok_or_else(|| format!("no steps to put a copy back: {all:?}"))?;
+    all.remove(help);
+    Ok(all)
+}
+
 /// A run with its session and its settings on disk, and the day's backup made: its folder.
 fn backed_up(ctx: &Ctx) -> Result<(Run, PathBuf), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
@@ -126,7 +135,7 @@ fn backed_up(ctx: &Ctx) -> Result<(Run, PathBuf), String> {
         std::fs::read_to_string(&session).is_ok_and(|t| t.contains("/page-a"))
     })?;
     run.cmd(json!({"do": "backup-now"}))?;
-    let days = names(&root(&run));
+    let days = copies(&run)?;
     let [day] = days.as_slice() else {
         return Err(format!("not one folder in the backups: {days:?}"));
     };
@@ -152,7 +161,7 @@ pub fn daily(ctx: &Ctx) -> Result<(), String> {
         std::fs::read_to_string(&session).is_ok_and(|t| t.contains("/page-b"))
     })?;
     run.cmd(json!({"do": "backup-now"}))?;
-    if names(&root(&run)).len() != 1 || before != (read("browser.db")?, read("session.json")?) {
+    if copies(&run)?.len() != 1 || before != (read("browser.db")?, read("session.json")?) {
         return Err("a second backup the same day changed something".into());
     }
     let file = run.profile().join("browser.db");

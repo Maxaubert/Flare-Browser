@@ -6,8 +6,9 @@
 //! The guard is a window of its own over the page area for that wait: a layered pop-up owned by the main window (so
 //! always just above it and the page's view), almost fully see-through (alpha 1 of 255, so the eye sees the page but
 //! the system still sends it the pointer), that never takes the focus (`WS_EX_NOACTIVATE`, `MA_NOACTIVATE`), off the
-//! taskbar. A click on it is dropped. It exists only while the shell's phase is `Capturing` or `Covering`
-//! ([`wanted`]), and goes with its value (`Drop`).
+//! taskbar. A click on it is dropped. It exists only while the shell's phase is `Capturing` or `Covering`, or while the
+//! page scrolls as an element of it is picked ([`wanted`]), and goes with its value (`Drop`). For a pick its click and
+//! its wheel count (`quick_attach.rs`): the page is live for the scroll only, and must not get either.
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
@@ -15,16 +16,69 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_OWNER, GetAncestor, GetWindow,
     GetWindowRect, HWND_TOP, IDC_ARROW, IsWindowVisible, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
-    RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetLayeredWindowAttributes, SetWindowPos,
-    ShowWindow, WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_POPUP, WindowFromPoint,
+    PostMessageW, RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetLayeredWindowAttributes,
+    SetWindowPos, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL,
+    WM_MOUSEWHEEL, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    WindowFromPoint,
 };
 
 use fb_web::url::Phase;
 
-/// The guard is wanted in this phase: the page's view is shown while the window waits for its still.
-pub fn wanted(phase: Phase) -> bool {
-    matches!(phase, Phase::Capturing(_) | Phase::Covering(_))
+/// The guard is wanted in this phase: the page's view is shown while the window waits for its still, or while it scrolls
+/// for a pick (`scrolls`).
+pub fn wanted(phase: Phase, scrolls: bool) -> bool {
+    match phase {
+        Phase::Capturing(_) | Phase::Covering(_) => true,
+        Phase::Live => scrolls,
+        Phase::Still | Phase::Hidden => false,
+    }
+}
+
+/// What the pointer did on the guard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Did {
+    Click,
+    /// The wheel turned, in Slint's px (up and left are more than 0).
+    Wheel(f32, f32),
+}
+
+/// The low and high words of a message's number, as signed ones.
+fn words(v: isize) -> (i32, i32) {
+    (
+        i32::from(v as u16 as i16),
+        i32::from((v >> 16) as u16 as i16),
+    )
+}
+
+/// What the message says, or None. Slint takes a notch (120) as 60 px, and the other way round to the side.
+fn did(msg: u32, w: WPARAM) -> Option<Did> {
+    let turn = words(w as isize).1 as f32 / 120.0 * 60.0;
+    match msg {
+        WM_LBUTTONDOWN => Some(Did::Click),
+        WM_MOUSEWHEEL => Some(Did::Wheel(0.0, turn)),
+        WM_MOUSEHWHEEL => Some(Did::Wheel(-turn, 0.0)),
+        _ => None,
+    }
+}
+
+/// Hands what the pointer did on the guard `hwnd` to its window's pick, with its place as shares of the page area.
+fn tell(hwnd: HWND, msg: u32, l: LPARAM, what: Did) {
+    // SAFETY: plain queries on our own window.
+    let (r, owner) = unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(hwnd, &raw mut r);
+        (r, GetWindow(hwnd, GW_OWNER) as isize)
+    };
+    // A click's place is the guard's own, a wheel's the screen's.
+    let (x, y) = match (msg, words(l)) {
+        (WM_LBUTTONDOWN, at) => at,
+        (_, (x, y)) => (x - r.left, y - r.top),
+    };
+    let share = |v: i32, span: i32| v as f32 / span.max(1) as f32;
+    let at = (share(x, r.right - r.left), share(y, r.bottom - r.top));
+    let _ = slint::invoke_from_event_loop(move || {
+        crate::with_hwnd(owner, move |c| c.pick_guarded(at, what));
+    });
 }
 
 const CLASS: &[u16] = &[
@@ -39,10 +93,13 @@ const CLASS: &[u16] = &[
 ];
 
 /// A click on the guard never makes it (or the app) the active window; everything else is the default (a click
-/// is dropped).
+/// is dropped), but a pick hears of it.
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if msg == WM_MOUSEACTIVATE {
         return MA_NOACTIVATE as LRESULT;
+    }
+    if let Some(what) = did(msg, w) {
+        tell(hwnd, msg, l, what);
     }
     // SAFETY: the default handling of our own window's message.
     unsafe { DefWindowProcW(hwnd, msg, w, l) }
@@ -140,6 +197,17 @@ impl ClickGuard {
         ok
     }
 
+    /// A click at the shares `x`, `y` of it, as Windows delivers one (e2e).
+    pub fn click_e2e(&self, x: f32, y: f32) {
+        let px = |share: f32, span: i32| ((share * span as f32) as i32 & 0xFFFF) as isize;
+        let l = px(x, self.area.2) | (px(y, self.area.3) << 16);
+        // SAFETY: a posted message to our own window.
+        unsafe {
+            PostMessageW(self.hwnd, WM_LBUTTONDOWN, 1, l);
+            PostMessageW(self.hwnd, WM_LBUTTONUP, 0, l);
+        }
+    }
+
     /// What the e2e reads: the area (client px), the window's box, its owner, whether it shows, and whether the
     /// pointer at its middle would reach it (`hit`: the system's own hit test, so an alpha that lets clicks through
     /// would show here).
@@ -180,10 +248,23 @@ mod tests {
 
     #[test]
     fn the_guard_is_up_only_while_the_view_waits_for_its_still() {
-        assert!(wanted(Phase::Capturing(3)));
-        assert!(wanted(Phase::Covering(3)));
-        assert!(!wanted(Phase::Live));
-        assert!(!wanted(Phase::Still));
-        assert!(!wanted(Phase::Hidden));
+        assert!(wanted(Phase::Capturing(3), false));
+        assert!(wanted(Phase::Covering(3), false));
+        assert!(!wanted(Phase::Live, false));
+        assert!(!wanted(Phase::Still, false));
+        assert!(!wanted(Phase::Hidden, false));
+        // Live for a pick's scroll: the page must not get the click. The still has the pick's own layer.
+        assert!(wanted(Phase::Live, true));
+        assert!(!wanted(Phase::Still, true));
+    }
+
+    #[test]
+    fn the_wheel_on_the_guard_is_slint_s() {
+        let turn = |d: i16| (d as u16 as usize) << 16;
+        assert_eq!(did(WM_MOUSEWHEEL, turn(-120)), Some(Did::Wheel(0.0, -60.0)));
+        assert_eq!(did(WM_MOUSEHWHEEL, turn(120)), Some(Did::Wheel(-60.0, 0.0)));
+        assert_eq!(did(WM_LBUTTONDOWN, 1), Some(Did::Click));
+        assert_eq!(did(WM_MOUSEACTIVATE, 0), None);
+        assert_eq!(words(0xFFFE_0005_u32 as i32 as isize), (5, -2));
     }
 }

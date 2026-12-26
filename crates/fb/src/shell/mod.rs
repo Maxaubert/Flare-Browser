@@ -295,6 +295,8 @@ pub struct PageState {
     pub opened: u32,
     /// It is a window its opener page asked for, with a link to that page: `window.close()` closes its tab.
     pub window: bool,
+    /// Where that window is to go, until its first page comes (`url` is blank so long).
+    pub asked_url: String,
     /// The address the engine last said it shows (`url` runs ahead of it while a typed address loads).
     pub committed: String,
     /// The number of the navigation that began last.
@@ -313,6 +315,8 @@ pub struct PageState {
     pub heading: String,
     /// The site was forgotten and its page loads again: what it does by itself is no visit.
     pub quiet: Option<site::Quiet>,
+    /// Its site's data went while it was on its way to another one: its page loads again if it stays.
+    pub late_reload: Option<site::LateReload>,
     /// The errors of its page, one this PC serves itself, and the wait for the server of such a page (`local.rs`).
     pub issues: crate::local_page::Issues,
     pub wait: Option<crate::local_page::Wait>,
@@ -321,6 +325,15 @@ pub struct PageState {
 }
 
 impl PageState {
+    /// The address to open again for this tab: a page's window that shows nothing yet has the one it was asked for.
+    fn address(&self) -> &str {
+        if self.committed.is_empty() && !self.asked_url.is_empty() {
+            &self.asked_url
+        } else {
+            &self.url
+        }
+    }
+
     /// A navigation left the document in front in place (a download, a failure, a step inside the page): it
     /// gets its count back, with what was blocked for it since.
     fn restore_blocked(&mut self) {
@@ -529,8 +542,6 @@ pub struct RowView {
     pub loading: bool,
     /// The carry's offset of this row along the sidebar (logical pixels).
     pub offset: f32,
-    pub favicon_gen: u64,
-    pub has_favicon: bool,
     /// How deep it sleeps ([`Level::number`]).
     pub sleep: i32,
     /// The person keeps it awake.
@@ -953,8 +964,6 @@ pub struct Shell {
     glance_lingering: BTreeMap<u64, (WinId, String)>,
     /// The tabs whose page has the pinned link rule.
     linked: BTreeSet<String>,
-    /// The radius of the pages' corners (`set_page_corners`).
-    page_corners: f64,
     /// The site card's calls so far, the clears under way and the sites whose last one failed with no card to say so (`site.rs`).
     site_seq: u64,
     site_jobs: Vec<site::SiteJob>,
@@ -1101,7 +1110,6 @@ impl Shell {
             glance_keys: Rc::default(),
             glance_lingering: BTreeMap::new(),
             linked: BTreeSet::new(),
-            page_corners: 0.0,
             site_seq: 0,
             site_jobs: Vec::new(),
             site_failed: BTreeSet::new(),
@@ -1326,6 +1334,7 @@ impl Shell {
                         String::new()
                     },
                     tint: t.tint.filter(|_| icon_ok || t.icon.is_none()),
+                    own: led_if(t.by_page),
                     ..PageState::default()
                 },
             );
@@ -1385,8 +1394,13 @@ impl Shell {
         p.loading = true;
         p.ready = false;
         p.failed = None;
-        let url = p.url.clone();
-        p.own.send(&url);
+        let url = p.address().to_string();
+        p.url.clone_from(&url);
+        p.asked_url.clear();
+        // Asleep or not since the last start, the address is as much the person's choice as it was.
+        if !p.own.is_led() {
+            p.own.send(&url);
+        }
         let area = self.pane_of(id).unwrap_or(self.win.bounds);
         self.placed.insert(id.to_string(), area);
         let first = self.first_address(id, &url);
@@ -1395,7 +1409,7 @@ impl Shell {
         let front = self.active() == Some(id) || !self.is_visible(id);
         let visible = visible && !self.newtab_blocks(id, first, front) && !self.blank_pane(id);
         diag::waits(id);
-        self.web.open(id, first, area, visible);
+        self.open_page_view(id, first, area, visible);
         self.keep_muted(id);
         self.sync_link_glance();
         if visible {
@@ -1435,10 +1449,11 @@ impl Shell {
                 }
             },
         );
-        if !self.opening_by_page
-            && let Some(p) = self.pages.get_mut(id)
-        {
-            p.own.send(url);
+        if let Some(p) = self.pages.get_mut(id) {
+            p.own = led_if(self.opening_by_page);
+            if !self.opening_by_page {
+                p.own.send(url);
+            }
         }
         let visible = front && self.win.air.phase == Phase::Live;
         let area = self.pane_of(id).unwrap_or(self.win.bounds);
@@ -1449,7 +1464,7 @@ impl Shell {
         if front {
             diag::waits(id);
         }
-        self.web.open(id, first, area, visible);
+        self.open_page_view(id, first, area, visible);
         // The window a page asked for, unless the start holds the tab on another address.
         if self.opening_by_page
             && first == url
@@ -1461,6 +1476,7 @@ impl Shell {
                 // Its opener can write into it until its first page comes, and the address it asked for may never: the
                 // bar shows where the window is, not where it is said to go.
                 p.url = START_PAGE.to_string();
+                p.asked_url = url.to_string();
             }
         }
         self.keep_muted(id);
@@ -1471,6 +1487,15 @@ impl Shell {
         }
         // Behind the front tab or not, whether an overlay hides it now or not.
         self.web.set_background(id, !front);
+    }
+
+    /// Makes a page's view, its corners as this window has them.
+    fn open_page_view(&mut self, id: &str, url: &str, area: PhysRect, visible: bool) {
+        self.web.open(id, url, area, visible);
+        if self.win.page_corners > 0.0 {
+            self.web
+                .set_view_corners(&Slot::page(id), self.win.page_corners);
+        }
     }
 
     // ---- reading ----
@@ -1521,6 +1546,7 @@ impl Shell {
             new_tab: false,
             opened: 0,
             window: false,
+            asked_url: String::new(),
             committed: String::new(),
             nav: 0,
             visited: String::new(),
@@ -1529,6 +1555,7 @@ impl Shell {
             doc_gen: 0,
             heading: String::new(),
             quiet: None,
+            late_reload: None,
             issues: crate::local_page::Issues::NONE,
             wait: None,
             own: crate::local_page::Own::NONE,
@@ -1622,8 +1649,6 @@ impl Shell {
                     } else {
                         self.win.drag.offset(&t.id, i) as f32
                     },
-                    favicon_gen: page.map_or(0, |p| p.favicon_gen),
-                    has_favicon: page.is_some_and(|p| p.favicon.is_some()),
                     sleep: self.sleep_level(&t.id).number(),
                     keep_awake: self.keep_awake.contains(&t.id),
                     can_sleep: self.can_sleep_now(&t.id),
@@ -1732,9 +1757,7 @@ impl Shell {
             setup_open: self.win.setup_open,
             ext_popup: self.win.ext_popup.as_ref().map(|(_, id, _)| id.clone()),
             ext_dialog: if self.win.close_ask {
-                Some(DialogView::EndDownloads(
-                    self.downloads.private_running().len(),
-                ))
+                Some(DialogView::EndDownloads(self.downloads.private_files()))
             } else {
                 (self.exts.dialog()).filter(|_| self.dialog_win == self.win_id)
             },
@@ -2043,6 +2066,7 @@ impl Shell {
                             title: saved_title(&page),
                             pinned,
                             awake: self.keep_awake.contains(id),
+                            by_page: page.own.is_led(),
                             ..SavedTab::default()
                         },
                         index,
@@ -2425,10 +2449,34 @@ impl Shell {
         self.web.set_page_look(look);
     }
 
-    /// Rounds the corners of the pages' views to `radius` device pixels (the window look with a page card, P4).
+    /// Rounds the corners of this window's pages to `radius` device pixels, those open now and those made later (the
+    /// window look with a page card, P4). Per window: one in full screen has square ones, the others keep theirs.
     pub fn set_page_corners(&mut self, radius: f64) {
-        self.page_corners = radius;
-        self.web.set_page_corners(radius);
+        self.win.page_corners = radius;
+        let mut ids = self.win.tabs.all_ids();
+        ids.extend(self.win.spare.as_ref().map(|s| s.tab.clone()));
+        for id in ids {
+            if self.has_view(&id) {
+                self.web.set_view_corners(&Slot::page(&id), radius);
+            }
+        }
+    }
+}
+
+/// The keys go where `acts` say only when nothing has them.
+fn if_free(acts: Vec<UiAct>) -> Vec<UiAct> {
+    let free = |act| match act {
+        UiAct::FocusPage | UiAct::FocusAddress => UiAct::KeysIfFree,
+        act => act,
+    };
+    acts.into_iter().map(free).collect()
+}
+
+fn led_if(led: bool) -> crate::local_page::Own {
+    if led {
+        crate::local_page::Own::LED
+    } else {
+        crate::local_page::Own::NONE
     }
 }
 

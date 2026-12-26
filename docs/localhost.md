@@ -16,7 +16,10 @@ https, at any port. Your home network and names such as `app.localhost` are not 
   failed load of ours doubles up to 10 seconds and stays so while the wait lasts. Only an address that you or the app
   chose is waited for: typed, offered, a bookmark, a restored tab, or your reload of a page that loaded. A page's link,
   form or new tab to a server that is not there gets the engine's own tries and no more, as a load of the wait looks
-  like a typed one to the server. The wait ends with a good load, another address, a stop, a download, a crash, level 2 sleep or the tab's end. A server that
+  like a typed one to the server. That stays so when the tab sleeps, comes back after a restart (`by_page` in
+  `session.json`) or crashes: a local address that another site opened is waited for only once you send the tab there.
+  A download from your own local page changes nothing: the page stays yours.
+  The wait ends with a good load, another address, a stop, a download, a crash, level 2 sleep or the tab's end. A server that
   stops while its page is open changes nothing until the page is loaded again.
 - **The errors.** A red count in the address field, left of the permission icons: failed `console.error` and
   `console.assert` calls, uncaught exceptions and failed requests of the page in front. Not warnings, a missing
@@ -24,12 +27,15 @@ https, at any port. Your home network and names such as `app.localhost` are not 
   once: the one in the tab in front, else one in another terminal tab of the window. When none runs, the picked one
   starts in a terminal tab of its own, in front; a server or a shell that was there goes on, gets nothing typed, and is
   the "Terminal" row under the agents ([quick-message.md](quick-message.md) 2.8). When the agent does not come, its tab
-  closes again and a card says so. The next click on the same page counts after 2 seconds. In a narrow field
+  closes again and a card says so. One that runs but does not connect in 15 s (it may ask you to sign in, or to trust the
+  folder) keeps its tab, and so does a tab you typed into: the card then goes to it. Claude Code that was just started, or
+  waits like that, gets the errors once it is connected; no second one starts. The next click on the same page counts after 2 seconds. In a narrow field
   the zoom and the icons go before the count does.
 
 ## How it works
 - `local_page.rs` holds the rules with no window or engine: `Offers`, `Wait`, `Issues`, and `message` (what the AI gets:
-  at most 10 different errors, each quoted and cut to 200 characters, between the marks every page text has, then "And N
+  at most 10 different errors, each quoted and cut to 200 characters, between the marks every page text has (the page's whole
+  address too: the sentence before them names only the server, and an `@` in any of it names no file), then "And N
   more."). `shell/local.rs` is the shell's part, `local_glue.rs` the window's.
 - The offer reads the link marks of the last painted frame (`Emulator::last_links`), so it costs no scan of its own, and
   an address that scrolls past between two frames is missed.
@@ -65,4 +71,4 @@ https, at any port. Your home network and names such as `app.localhost` are not 
 
 Tests: units beside the code, `shell/tests/local.rs`; e2e `local-chip`, `local-chip-light`, `local-chip-focus` (hidden
 desktop), `local-wait`, `local-errors`, `local-errors-light`, `local-bridge`, `local-send`, `local-send-server`,
-`local-send-fails`, `local-link`, `local-sleep`.
+`local-send-fails`, `local-send-waits`, `local-send-coming`, `local-link`, `local-sleep`.

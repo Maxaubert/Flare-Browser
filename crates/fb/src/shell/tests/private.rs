@@ -103,9 +103,20 @@ fn nothing_of_it_reaches_the_records_or_the_session() {
 #[test]
 fn the_last_normal_window_closed_beside_it_comes_back() {
     let (mut s, _, _, _) = with_private(None);
+    assert_eq!(s.held_place(), None);
+    let place = fb_tabs::restore::WindowPlace {
+        width: 900,
+        height: 700,
+        x: Some(40),
+        y: Some(30),
+        maximised: true,
+        scale_pct: 150,
+    };
+    s.set_window_place(MAIN_WINDOW, place);
     let before = s.session();
     assert!(s.close_window(MAIN_WINDOW));
     assert_eq!(s.normal_window(), None);
+    assert_eq!(s.held_place(), Some(place), "it comes back where it was");
     let now = s.session();
     assert_eq!(now.tabs, before.tabs, "a quit now keeps its tabs");
     assert!(now.closed.is_empty(), "not twice");
@@ -113,6 +124,7 @@ fn the_last_normal_window_closed_beside_it_comes_back() {
     let next = s.new_window(false).expect("a window");
     let held = s.take_held(next).expect("the held window");
     assert!(s.take_held(next).is_none(), "one window takes them");
+    assert_eq!(s.held_place(), None);
     assert!(s.select(next));
     s.place(rect(800));
     s.restore_window(&held, rect(800));
@@ -263,37 +275,207 @@ fn a_download_is_of_its_tabs_kind_whatever_window_is_in_front() {
     assert!(fake.calls().contains(&refused), "{:?}", fake.calls().last());
 }
 
+/// The page of a closed popup whose download goes on asked for a window: it came in the window in front, with that
+/// one's cookies and history.
+#[test]
+fn a_page_with_no_tab_opens_nothing_in_any_window() {
+    let dir = tempfile::tempdir().unwrap();
+    for from_private in [true, false] {
+        for same_kind in [true, false] {
+            for behind in [true, false] {
+                let (mut s, fake, seen, private) = with_private(Some(dir.path().to_path_buf()));
+                let (win, page) = if from_private {
+                    (private, "p2")
+                } else {
+                    (MAIN_WINDOW, "t1")
+                };
+                assert!(s.select(win));
+                s.on_event(WebEvent::Glance {
+                    tab: page.into(),
+                    url: SECRET.into(),
+                    asked: true,
+                });
+                drain(&mut s, &seen);
+                let popup = s.glance().expect("a popup").0.to_string();
+                download(&mut s, &popup, 7);
+                // Its first page was the file: the popup is gone and its view waits.
+                assert!(s.glance().is_none());
+                assert!(fake.view(&fb_web::Slot::page(&popup)).is_some());
+                let here = if from_private == same_kind {
+                    private
+                } else {
+                    MAIN_WINDOW
+                };
+                assert!(s.select(here));
+                let before = s.all_tab_ids();
+                let acts = s.on_event(WebEvent::NewTab {
+                    tab: popup.clone(),
+                    url: SECRET.into(),
+                    behind,
+                    ask: Some(5),
+                });
+                assert!(acts.is_empty(), "{acts:?}");
+                assert_eq!(s.all_tab_ids(), before);
+                assert!(fake.calls().contains(&Call::Window(5, None)));
+                assert!(!s.session().tabs.iter().any(|t| t.url == SECRET));
+            }
+        }
+    }
+}
+
+/// "Forget this site" in a normal window is about the person's own profile.
+#[test]
+fn a_site_forgotten_elsewhere_changes_nothing_there() {
+    let (mut s, fake, seen, private) = with_private(None);
+    fake.state.borrow_mut().cdp = Some(Box::new(|_, _| Ok("{}".into())));
+    let origin = "http://127.0.0.1:1";
+    let ask = |s: &mut Shell, tab: &str, id: u64, kind| {
+        s.on_event(WebEvent::Permission {
+            tab: tab.into(),
+            id,
+            kind,
+            origin: origin.into(),
+        });
+    };
+    ask(&mut s, "p2", 1, Camera);
+    let _ = s.view();
+    s.permission_choose(1);
+    ask(&mut s, "p2", 2, fb_web::PermissionKind::Microphone);
+    s.on_event(WebEvent::Url {
+        tab: "p2".into(),
+        url: SECRET.into(),
+    });
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: A.into(),
+    });
+    s.open_site_card();
+    let card = s.view().site_menu.expect("a card").items;
+    assert!(s.select(MAIN_WINDOW));
+    // The engine does not clear it all: that is said here, not in the private window's card.
+    fake.state.borrow_mut().site_cookies = Some(Err("no".into()));
+    s.open_site_card();
+    for word in ["Forget this site", "Forget"] {
+        let rows = s.view().site_menu.expect("a card").items;
+        s.site_menu_pick(rows.iter().position(|r| r == word).expect(word));
+    }
+    drain(&mut s, &seen);
+    let failed = "Some data could not be cleared".to_string();
+    assert!(s.view().site_menu.expect("a card").items.contains(&failed));
+    assert!(s.select(private));
+    assert_eq!(s.view().site_menu.expect("a card").items, card);
+    assert!(card.contains(&"Camera allowed for now".to_string()));
+    assert!(s.perms.front_request("p2").is_some());
+    let reloaded = |tab: &str| fake.calls().contains(&Call::Go(tab.into(), Nav::Reload));
+    assert!(reloaded("t1") && !reloaded("p2"));
+    // A failure with no card to say it waits for a card in a normal window.
+    s.site_failed.insert(origin.into());
+    s.close_site_menu();
+    s.open_site_card();
+    assert!(!s.view().site_menu.expect("a card").items.contains(&failed));
+    assert!(!s.site_failed.is_empty());
+}
+
 #[test]
 fn the_last_private_window_asks_before_it_ends_a_download() {
     let dir = tempfile::tempdir().unwrap();
     let (mut s, _, _, private) = with_private(Some(dir.path().to_path_buf()));
-    assert!(!s.ask_private_close(), "nothing comes in");
+    let none = BTreeSet::new();
+    assert!(!s.ask_private_close(&none), "nothing comes in");
     download(&mut s, "p2", 7);
     // Not while another private window stays, nor in a normal one.
     let other = s.new_window(true).expect("a window");
-    assert!(!s.ask_private_close());
+    assert!(!s.ask_private_close(&none));
     s.drop_empty_window(other);
     assert!(s.select(MAIN_WINDOW));
-    assert!(!s.ask_private_close());
+    assert!(!s.ask_private_close(&none));
     assert!(s.select(private));
-    assert!(s.ask_private_close());
-    assert_eq!(s.view().ext_dialog, Some(DialogView::EndDownloads(1)));
+    assert!(s.ask_private_close(&none));
+    let Some(DialogView::EndDownloads(files)) = s.view().ext_dialog else {
+        panic!("no question");
+    };
+    assert_eq!(files, s.downloads().private_files());
+    assert_eq!(files.len(), 1);
+    assert!(crate::extensions::end_downloads_text(&files).contains(&files[0]));
     assert!(s.overlay_open());
     // Keep open.
     assert!(!s.ext_dialog(false).contains(&UiAct::CloseWindow));
     assert!(s.view().ext_dialog.is_none() && !s.overlay_open());
     // Close: the next ask goes through.
-    assert!(s.ask_private_close());
+    assert!(s.ask_private_close(&none));
     assert_eq!(s.ext_dialog(true), [UiAct::CloseWindow]);
-    assert!(!s.ask_private_close());
+    assert!(!s.ask_private_close(&none));
     // The file came in while it asked: nothing to ask, and the window stays.
-    assert!(s.ask_private_close());
+    assert!(s.ask_private_close(&none));
     assert!(s.select(MAIN_WINDOW));
     ended(&mut s, 7, DownloadState::Done);
     assert_eq!(s.selected(), MAIN_WINDOW);
     assert!(s.select(private));
     assert!(!s.close_asked() && !s.overlay_open());
-    assert!(!s.ask_private_close());
+    assert!(!s.ask_private_close(&none));
+}
+
+/// "Close all windows": every window is asked, one right after the other.
+#[test]
+fn the_last_of_several_private_windows_closed_at_once_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _, _, private) = with_private(Some(dir.path().to_path_buf()));
+    download(&mut s, "p2", 7);
+    let other = s.new_window(true).expect("a window");
+    let mut closing = BTreeSet::from([MAIN_WINDOW]);
+    assert!(s.select(private));
+    assert!(!s.ask_private_close(&closing), "the other one stays");
+    closing.insert(private);
+    assert!(s.select(other));
+    assert!(s.ask_private_close(&closing));
+    assert!(s.close_asked());
+}
+
+#[test]
+fn the_close_question_names_one_file_and_counts_more() {
+    use crate::extensions::end_downloads_text;
+    let names = |v: &[&str]| v.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert!(end_downloads_text(&names(&["report.pdf"])).starts_with("\"report.pdf\" is still"));
+    assert!(end_downloads_text(&names(&["a", "b"])).starts_with("2 files are still"));
+    // A long name keeps its beginning and its kind.
+    let long = format!("holiday{}.zip", "x".repeat(200));
+    let text = end_downloads_text(&[long]);
+    let name = text.split('"').nth(1).unwrap();
+    assert_eq!(name.chars().count(), 40);
+    assert!(name.starts_with("holiday") && name.ends_with(".zip"));
+}
+
+/// What "Clear browsing data" clears is the normal windows', so a private window's page clears nothing and changes
+/// nothing there.
+#[test]
+fn a_private_window_clears_no_normal_data() {
+    let (mut s, fake, seen, private) = with_private(None);
+    s.open_clear();
+    let form = s.view().clear;
+    for (op, i) in [("pick", 1), ("range", 3), ("ask", 0), ("yes", 0)] {
+        assert!(!s.clear_act(op, i), "{op}");
+        assert_eq!(s.view().clear, form, "{op}");
+    }
+    drain(&mut s, &seen);
+    assert!(s.take_store_ops().is_empty());
+    let clears = |f: &FakeWeb| {
+        (f.calls().iter())
+            .filter(|c| matches!(c, Call::ClearData(..)))
+            .count()
+    };
+    assert_eq!(clears(&fake), 0);
+    // A question in the normal window stays as it is while the private one opens its page.
+    assert!(s.select(MAIN_WINDOW));
+    s.open_clear();
+    s.clear_act("ask", 0);
+    assert!(s.select(private));
+    s.open_clear();
+    s.clear_act("cancel", 0);
+    assert!(s.select(MAIN_WINDOW));
+    assert!(s.view().clear.confirm);
+    s.clear_act("yes", 0);
+    drain(&mut s, &seen);
+    assert_eq!(clears(&fake), 1);
 }
 
 #[test]

@@ -34,7 +34,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow, WS_EX_TRANSPARENT,
 };
 
-use crate::shell::Said;
+use crate::shell::{Omni, Said};
 use crate::term_glue::hwnd_of_window;
 use crate::{AppWindow, Ctl, with_win};
 use fb_win::layered;
@@ -45,6 +45,8 @@ const STAY_MS: u64 = 3_800;
 const OUT_MS: u64 = 700;
 /// How long a word about what the person just did stays.
 const SAY_MS: u64 = 1_200;
+/// How long a sentence stays that nothing else in the window says: it has to be noticed first.
+const TELL_MS: u64 = 5_000;
 /// The top edge that brings F11's banner back, and how far under the banner the pointer may go (logical px).
 const EDGE: f32 = 2.0;
 const NEAR: f32 = 24.0;
@@ -68,6 +70,8 @@ const SITE_MAX: usize = 60;
 
 const F11_WORDS: &str = "To exit full screen, press";
 const F11_CLICK_WORDS: &str = "Click here to exit full screen, or press";
+/// What F11's banners say first in a private window: its sign in the top row is hidden.
+const PRIVATE_WORDS: &str = "Private window \u{2013} ";
 
 const CLASS: &[u16] = &[b'F' as u16, b'b' as u16, b'F' as u16, b's' as u16, 0];
 
@@ -87,6 +91,8 @@ pub(crate) struct FullUi {
     page: Option<String>,
     banner: Option<Banner>,
     timer: slint::Timer,
+    /// The full screen ends for the terminal, which takes the keys once the window is back.
+    for_terminal: bool,
     /// The screen is black, or on its way there, for a change of the window.
     black: bool,
     /// The next step of that: the window's change, then the black's way out.
@@ -129,6 +135,8 @@ enum Kind {
     Click,
     /// What the person just did.
     Say,
+    /// The same, as a sentence that nothing else says.
+    Tell,
 }
 
 impl Kind {
@@ -137,8 +145,27 @@ impl Kind {
             Kind::Leave => STAY_MS,
             Kind::Click => 0,
             Kind::Say => SAY_MS,
+            Kind::Tell => TELL_MS,
         }
     }
+
+    /// The kind of the banner for `s`.
+    fn of(s: Said) -> Self {
+        match s {
+            Said::Zoom(_) | Said::Bookmark(_) => Kind::Say,
+            Said::CannotFloat | Said::WindowLimit | Said::RoomsCame => Kind::Tell,
+        }
+    }
+
+    fn says(self) -> bool {
+        matches!(self, Kind::Say | Kind::Tell)
+    }
+}
+
+/// F11's `words`, in a private window with its sign.
+fn f11_words(words: &str, private: bool) -> String {
+    let sign = if private { PRIVATE_WORDS } else { "" };
+    format!("{sign}{words}")
 }
 
 /// Whether the pointer at `(x, y)` of a window `w` wide wants F11's banner: at the top edge, or, while it shows, not far
@@ -536,6 +563,12 @@ impl Ctl {
         );
     }
 
+    /// The full screen that just ended did so for the docked terminal: it is out of sight until the window is back, and
+    /// takes the keys then.
+    pub(crate) fn full_leaves_for_terminal(&mut self) {
+        self.win.full.for_terminal = self.win.full.on;
+    }
+
     /// The window goes into or out of full screen, as the shell says now.
     fn full_swap(&mut self, app: &AppWindow) {
         let on = self.shell.page_full().is_some();
@@ -548,10 +581,13 @@ impl Ctl {
         if wide != was_wide && !self.e2e {
             app.window().set_fullscreen(wide);
         }
-        if on != was_on {
+        if std::mem::take(&mut self.win.full.for_terminal) && was_on && !on {
+            self.win.full.page = None;
+            self.focus_terminal();
+        } else if on != was_on {
             // On the way out the page takes the keys only when nothing else has them by now; typed address text stays.
             let page_has_keys = on || {
-                let taken = self.keys_taken(app);
+                let taken = self.keys_taken(app) || self.keys_in_own_window();
                 let was = self.win.full.page.take();
                 was.is_some_and(|id| self.shell.page_keys_after_full(&id, taken))
             };
@@ -579,12 +615,26 @@ impl Ctl {
         detached || crate::address_held(app) || app.get_find_focused() || app.get_term_focused()
     }
 
+    /// The person types in one of this window's own small windows: the centered bar, the quick message bar, or an agent's
+    /// card (its reply, its Other field). An open bar counts with another app in front too: it gets the keys back.
+    pub(crate) fn keys_in_own_window(&self) -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+        // SAFETY: only reads which of this thread's windows is active.
+        let active = unsafe { GetActiveWindow() } as isize;
+        [self.shell.omni(), self.shell.quick()].contains(&Omni::Open)
+            || self.win.card.has_keys(active)
+    }
+
     /// The banner for the page in full screen now, if any, or for F11's full screen that just began.
     fn show_full_banner(&mut self, app: &AppWindow) {
         let greet = std::mem::take(&mut self.win.full.greet);
         let what = match &self.win.full.told {
             Some((_, site)) => (Kind::Leave, words(site), "Esc"),
-            None if greet => (Kind::Leave, F11_WORDS.to_string(), "F11"),
+            None if greet => (
+                Kind::Leave,
+                f11_words(F11_WORDS, self.shell.private()),
+                "F11",
+            ),
             None => return,
         };
         self.show_banner(app, what);
@@ -598,15 +648,15 @@ impl Ctl {
         };
         let hidden = self.win.full.wide && !self.win.full.black;
         let no_chip = matches!(s, Said::Zoom(_)) && !app.get_zoom_fits();
-        let always = matches!(s, Said::CannotFloat | Said::WindowLimit | Said::RoomsCame);
+        let always = Kind::of(s) == Kind::Tell;
         let named = self.win.full.told.is_some()
             && (self.win.full.banner.as_ref()).is_some_and(|b| b.kind == Kind::Leave);
         if !(hidden || no_chip || always) || named {
             return;
         }
         // The next step of a zoom takes the place of the one before, with no new way in.
-        let again = (self.win.full.banner.as_ref()).is_some_and(|b| b.kind == Kind::Say);
-        self.show_banner(app, (Kind::Say, said(s), ""));
+        let again = (self.win.full.banner.as_ref()).is_some_and(|b| b.kind.says());
+        self.show_banner(app, (Kind::of(s), said(s), ""));
         if let Some(b) = self.win.full.banner.as_mut().filter(|_| again) {
             b.hold();
             b.step();
@@ -619,7 +669,10 @@ impl Ctl {
             return;
         }
         // SAFETY: a plain query.
-        let front = unsafe { GetForegroundWindow() } as isize == self.win.hwnd;
+        let front = unsafe { GetForegroundWindow() } as isize;
+        // The window's own bars are windows too, in front while they are open.
+        let front = front == self.win.hwnd
+            || [self.win.owin.hwnd, self.win.qwin.hwnd].contains(&Some(front));
         let at = pointer_in(self.win.hwnd).filter(|_| front);
         let banner = self.win.full.banner.as_ref();
         let foot = banner
@@ -642,7 +695,8 @@ impl Ctl {
             }
             b.near = near;
         } else if near && let Some(app) = self.win.app.upgrade() {
-            self.show_banner(&app, (Kind::Click, F11_CLICK_WORDS.to_string(), "F11"));
+            let words = f11_words(F11_CLICK_WORDS, self.shell.private());
+            self.show_banner(&app, (Kind::Click, words, "F11"));
             self.write_state();
         }
     }
@@ -748,6 +802,28 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_stays_longer_than_a_zoom() {
+        for (s, ms) in [
+            (Said::Zoom(125), 1_200),
+            (Said::Bookmark(true), 1_200),
+            (Said::CannotFloat, 5_000),
+            (Said::WindowLimit, 5_000),
+            (Said::RoomsCame, 5_000),
+        ] {
+            assert_eq!(Kind::of(s).stay(), ms, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn f11_says_that_a_window_is_private() {
+        assert_eq!(f11_words(F11_WORDS, false), F11_WORDS);
+        assert_eq!(
+            f11_words(F11_WORDS, true),
+            "Private window \u{2013} To exit full screen, press"
+        );
+    }
+
+    #[test]
     fn the_top_edge_brings_the_banner_and_the_pointer_near_it_keeps_it() {
         let at = |x, y, foot| at_edge((x, y), 1000, foot, 1.5);
         assert!(at(0, 0, None) && at(999, 3, None));
@@ -766,6 +842,10 @@ mod tests {
                 .expect("a picture");
             let click =
                 Picture::draw(F11_CLICK_WORDS, "F11", "Segoe UI", scale).expect("a picture");
+            let private =
+                Picture::draw(&f11_words(F11_CLICK_WORDS, true), "F11", "Segoe UI", scale)
+                    .expect("a picture");
+            assert!(private.w > click.w);
             let zoom = Picture::draw(&said(Said::Zoom(125)), "", "Segoe UI", scale)
                 .expect("a picture with no key");
             assert_eq!([f11.h, click.h, zoom.h], [p.h; 3]);
@@ -773,7 +853,12 @@ mod tests {
             assert!(f11.w > f11.h * 4 && f11.w < p.w);
             if let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") {
                 // BGRA to RGBA, on the picture's own dark.
-                for (name, pic) in [("f11", &f11), ("click", &click), ("zoom", &zoom)] {
+                for (name, pic) in [
+                    ("f11", &f11),
+                    ("click", &click),
+                    ("private", &private),
+                    ("zoom", &zoom),
+                ] {
                     let px: Vec<u8> = (pic.px.as_chunks::<4>().0.iter())
                         .flat_map(|c| [c[2], c[1], c[0], c[3]])
                         .collect();

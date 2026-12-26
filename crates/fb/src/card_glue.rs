@@ -249,6 +249,14 @@ fn close_from(alpha: u8) -> Duration {
     CLOSE_FOR.mul_f32(p.clamp(0.0, 1.0))
 }
 
+impl CardUi {
+    /// The person types in the card. `active`: the window that is active on this thread (the card's own word of its keys
+    /// may still be on its way).
+    pub(crate) fn has_keys(&self, active: isize) -> bool {
+        self.shown && (self.had_keys || self.hwnd == Some(active))
+    }
+}
+
 impl Default for CardUi {
     fn default() -> Self {
         Self::new()
@@ -792,7 +800,10 @@ impl Ctl {
                 SetWindowLongPtrW(h as HWND, GWL_EXSTYLE, new as isize);
             }
         }
-        if on && self.real_focus {
+        if on && self.e2e {
+            // On the hidden desktop Windows refuses the foreground and moves the keys about instead.
+            crate::quick_window::take_keys(h);
+        } else if on && self.real_focus {
             fb_win::window_park::activate(h);
         }
     }
@@ -824,7 +835,9 @@ impl Ctl {
             return;
         }
         let size = card_size(w.get_mode(), w.get_want_h(), page);
-        if size != self.win.card.size {
+        // A size asked for while the window still has the card before may be lost: it is asked for until it is there.
+        let has = w.window().size().height as f32;
+        if size != self.win.card.size || (has - size.1 * scale).abs() > 2.0 {
             self.win.card.size = size;
             w.window()
                 .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(
@@ -1145,9 +1158,8 @@ impl Ctl {
         let shown = self.win.quick.cards;
         let from = self.win.quick.queue.shown.as_ref().and_then(|c| c.from);
         match self.quick_reply(from, &text) {
-            // A refused send put its own card in this one's place: the bar opens with the text.
-            Sent::Refused => self.win.quick.draft = Some(text.clone()),
             Sent::Now { .. } | Sent::Held if self.win.quick.cards == shown => self.close_card(true),
+            // A refused send put its own card in this one's place: the bar keeps the text.
             _ => {}
         }
         self.write_state();

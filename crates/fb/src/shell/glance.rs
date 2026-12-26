@@ -252,6 +252,19 @@ impl Shell {
         }
     }
 
+    /// The tab `tab` goes by itself, not by the person, who may be typing elsewhere by then: the keys move only when they
+    /// are free, at once and when the next page's view is there. The window stays, with a new tab in place of its last.
+    pub(super) fn close_by_itself(&mut self, tab: &str) -> Vec<UiAct> {
+        self.win.focus_when_ready.take_if(|t| t == tab);
+        let asked = self.win.focus_when_ready.clone();
+        self.pass_last_behind(tab);
+        let acts = self.close_tab_here(tab);
+        if self.win.focus_when_ready != asked {
+            self.win.ready_if_free = std::mem::replace(&mut self.win.focus_when_ready, asked);
+        }
+        if_free(acts)
+    }
+
     /// The popup's view and records go. Nothing else moves: [`Shell::close_glance`] brings the page back.
     pub(super) fn drop_glance(&mut self) -> bool {
         let Some(g) = self.win.glance.take() else {
@@ -293,26 +306,18 @@ impl Shell {
     pub(super) fn empty_tab_downloads(&mut self, tab: &str, id: u64) -> Vec<UiAct> {
         if let Some(p) = self.pages.get_mut(tab) {
             p.url = START_PAGE.to_string();
+            p.asked_url.clear();
             p.title.clear();
         }
         if !self.page_opened.contains(tab) || self.win.tabs.get_any(tab).is_none() {
             return Vec::new();
-        }
-        if self.win.focus_when_ready.as_deref() == Some(tab) {
-            self.win.focus_when_ready = None;
         }
         // Not for a refused download: no end of it is told.
         if self.download_wins.contains_key(&id) {
             self.glance_lingering
                 .insert(id, (self.win_id, tab.to_string()));
         }
-        self.pass_last_behind(tab);
-        // The server answers when it likes: the person may be typing elsewhere by then.
-        let keys = |act| match act {
-            UiAct::FocusPage | UiAct::FocusAddress => UiAct::KeysIfFree,
-            act => act,
-        };
-        self.close_tab_here(tab).into_iter().map(keys).collect()
+        self.close_by_itself(tab)
     }
 
     /// The tab `tab` goes by itself. Was it the last one its page opened behind it, the one before it is that now, so
@@ -344,6 +349,11 @@ impl Shell {
         for tab in gone {
             self.web.close(&tab);
         }
+    }
+
+    /// The popup goes by itself: the page under it takes the keys only when they are free.
+    pub(super) fn glance_ends(&mut self) -> Vec<UiAct> {
+        if_free(self.close_glance())
     }
 
     /// Ends the popup: back to the page under it, which takes the keys.
@@ -435,7 +445,7 @@ impl Shell {
             self.end_full();
         }
         self.web
-            .set_view_corners(&Slot::page(&id), self.page_corners);
+            .set_view_corners(&Slot::page(&id), self.win.page_corners);
         self.front_changed(Some(&g.owner));
         // It was on the screen already: no switch effect.
         self.win.switch = None;

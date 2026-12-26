@@ -500,7 +500,7 @@ fn start(
     // Both settable keys are read first, together: the terminal's settings below see the quick message key.
     let win = WinUi::new(app, hwnd, profile, e2e, Arc::clone(&window_store));
     let agents = agents_glue::AgentList::default();
-    agents.show_in(app);
+    agents.show_in(app, shell.selected(), false);
     let ctl = Rc::new(RefCell::new(Ctl {
         win,
         agents,
@@ -509,6 +509,7 @@ fn start(
         opening: 0,
         handing: Vec::new(),
         closing: std::collections::BTreeSet::new(),
+        close_waits: false,
         syncing_all: false,
         e2e_window: MAIN_WINDOW,
         win_id: MAIN_WINDOW,

@@ -162,18 +162,35 @@ pub enum DialogView {
     },
     /// The install could not go on: why (the dialog's only button closes it).
     Failed(String),
-    /// Not an extension's: the last private window is asked to close with this many downloads under way.
-    EndDownloads(usize),
+    /// Not an extension's: the last private window is asked to close with these files under way.
+    EndDownloads(Vec<String>),
 }
 
+/// The longest file name the question names whole; of a longer one the middle goes.
+const FILE_NAME_MAX: usize = 40;
+
 /// What the dialog says about the downloads a close would end.
-pub fn end_downloads_text(n: usize) -> String {
-    if n == 1 {
-        "A file is still coming in. It ends with the last private window and will not be complete."
-            .into()
+pub fn end_downloads_text(files: &[String]) -> String {
+    if let [file] = files {
+        let letters: Vec<char> = file.chars().collect();
+        let half = FILE_NAME_MAX / 2;
+        let name = if letters.len() > FILE_NAME_MAX {
+            let part = |l: &[char]| l.iter().collect::<String>();
+            format!(
+                "{}\u{2026}{}",
+                part(&letters[..half]),
+                part(&letters[letters.len() - half + 1..])
+            )
+        } else {
+            file.clone()
+        };
+        format!(
+            "\"{name}\" is still coming in. It ends with the last private window and will not be complete."
+        )
     } else {
         format!(
-            "{n} files are still coming in. They end with the last private window and will not be complete."
+            "{} files are still coming in. They end with the last private window and will not be complete.",
+            files.len()
         )
     }
 }

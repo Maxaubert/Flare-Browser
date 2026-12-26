@@ -745,35 +745,32 @@ export component PrivateChip inherits Rectangle {
     in property <bool> on;
     in property <bool> short;
     callback tip(string, length, length, length, length);
+    // Its width with the word, whatever it shows now.
+    out property <length> long-w: 8px + 16px + 6px + word.preferred-width + 10px;
     visible: root.on;
-    width: !root.on ? 0px : root.short ? Px.snap(28px) : chip-row.preferred-width;
+    width: !root.on ? 0px : root.short ? Px.snap(28px) : root.long-w;
     height: Px.snap(24px);
     border-radius: self.height / 2;
-    background: Theme.violet-wash-hi;
-    border-width: Px.hair();
-    border-color: Theme.violet-edge;
-    chip-row := HorizontalLayout {
-        x: 0px;
-        width: parent.width;
-        padding-left: root.short ? 0px : 8px;
-        padding-right: root.short ? 0px : 10px;
-        spacing: 6px;
-        alignment: center;
-        Icon {
-            y: (parent.height - self.height) / 2;
-            size: 16px;
-            path: Glyphs.private;
-            ink: Theme.text;
-            stroke-units: 1.8;
-        }
-        if !root.short: Text {
-            text: "Private";
-            font-family: Theme.font-ui;
-            font-size: 13px;
-            font-weight: 600;
-            color: Theme.text;
-            vertical-alignment: center;
-        }
+    // Solid, a little darker than the violet: white reads on it in every look.
+    background: Theme.violet.darker(8%);
+    Icon {
+        x: root.short ? (parent.width - self.width) / 2 : 8px;
+        y: (parent.height - self.height) / 2;
+        size: 16px;
+        path: Glyphs.private;
+        ink: Theme.on-strong;
+        stroke-units: 1.8;
+    }
+    word := Text {
+        x: 30px;
+        height: parent.height;
+        visible: !root.short;
+        text: "Private";
+        font-family: Theme.font-ui;
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.on-strong;
+        vertical-alignment: center;
     }
     TouchArea {
         changed has-hover => {
@@ -817,13 +814,15 @@ export component ToolRow inherits Rectangle {
     // A private window: a chip at the row's start says so (a glyph alone in a small window).
     in property <bool> private;
     in property <bool> private-short;
-    out property <length> private-w: private-chip.width;
+    // The room the chip takes with its word (0: no private window), and what the row takes without the chip.
+    out property <length> private-long-w: root.private ? private-chip.long-w + Px.snap(6px) : 0px;
     // The row's width without the pinned buttons: the shown buttons and one 2 px gap between each two.
     property <int> shown-count: (root.show-downloads ? 1 : 0) + (root.show-terminal ? 1 : 0) + (root.show-history ? 1 : 0)
         + (root.show-bookmarks ? 1 : 0)
         + (root.show-shield ? 1 : 0) + (root.show-extensions ? 1 : 0) + (root.show-settings ? 1 : 0);
-    out property <length> base-w: dl-btn.width + term-btn.width + hist-btn.width + marks-btn.width + shield-btn.width + ext-btn.width + cog-btn.width
-        + Px.snap(2px) * max(0, root.shown-count - 1) + Px.snap(4px) * 2 + private-chip.room;
+    out property <length> base-w: root.bare-w + private-chip.room;
+    out property <length> bare-w: dl-btn.width + term-btn.width + hist-btn.width + marks-btn.width + shield-btn.width + ext-btn.width + cog-btn.width
+        + Px.snap(2px) * max(0, root.shown-count - 1) + Px.snap(4px) * 2;
     // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
     out property <length> ext-row-x: ext-row.absolute-position.x;
     out property <length> ext-row-y: ext-row.absolute-position.y;

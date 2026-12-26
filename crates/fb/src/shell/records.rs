@@ -172,8 +172,8 @@ impl Shell {
         self.lib.clear_history();
     }
 
-    /// The sites the history still holds, once after each delete from it ([`Library::take_remaining`]).
-    pub fn take_remaining(&mut self) -> Option<BTreeSet<String>> {
+    /// The sites the history still holds, once after each question about them ([`Library::take_remaining`]).
+    pub fn take_remaining(&mut self) -> Option<crate::library::Remaining> {
         self.lib.take_remaining()
     }
 

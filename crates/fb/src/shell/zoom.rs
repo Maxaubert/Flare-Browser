@@ -155,9 +155,16 @@ impl Shell {
     }
 
     /// After a delete from the history: only the sites whose host is in `keep` keep their zoom, as with their icons. A
-    /// page of another one that is open goes to the default.
+    /// site with an open tab keeps its zoom too: its page is in use, and would jump.
     pub fn forget_zooms(&mut self, keep: &BTreeSet<String>) {
-        self.drop_zooms(|s| keep.contains(&crate::page_look::host_of(s)));
+        let open: BTreeSet<String> = (self.pages.keys())
+            .filter(|id| !is_private(id))
+            .map(|id| crate::page_look::host_of(self.zoom_url(id)))
+            .collect();
+        self.drop_zooms(|s| {
+            let host = crate::page_look::host_of(s);
+            keep.contains(&host) || open.contains(&host)
+        });
     }
 
     /// Only the sites that `stays` says yes to keep their zoom.

@@ -56,6 +56,9 @@ pub(super) struct WinState {
     pub(super) browser_full: bool,
     /// The tab whose page takes the keys once its view exists (the first tab, a pop-up's tab).
     pub(super) focus_when_ready: Option<String>,
+    /// The same for a tab that came to the front by itself: only when the keys are free by then
+    /// ([`UiAct::KeysIfFree`]).
+    pub(super) ready_if_free: Option<String>,
     /// A web tab that took the front from a page tab: its view shows once the window has drawn the page area
     /// without that page ([`Shell::reveal`]).
     pub(super) reveal: Option<Reveal>,
@@ -108,6 +111,8 @@ pub(super) struct WinState {
     pub(super) bubble: Option<(String, Instant)>,
     /// The window's scale (device pixels per logical pixel), for the popup's size.
     pub(super) ui_scale: f32,
+    /// The radius of its pages' corners, in device pixels ([`Shell::set_page_corners`]).
+    pub(super) page_corners: f64,
     /// The browser's own pages open as tabs, one tab per page (Max, 2026-12-12).
     pub(super) app_tabs: AppTabs<AppPage>,
     /// The person typed in the address field while an internal page was up: Enter on the page's name is then a
@@ -149,6 +154,7 @@ impl WinState {
             full: None,
             browser_full: false,
             focus_when_ready: None,
+            ready_if_free: None,
             reveal: None,
             hold: None,
             overlay_held: false,
@@ -193,6 +199,7 @@ impl WinState {
             uncovered_hide: false,
             bubble: None,
             ui_scale: 1.0,
+            page_corners: 0.0,
             app_tabs: AppTabs::new(),
             typed_over_page: false,
             newtab_hidden: None,

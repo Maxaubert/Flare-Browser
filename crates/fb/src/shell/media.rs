@@ -344,8 +344,17 @@ impl Shell {
     fn media_call(&mut self, ask: MediaAsk, method: &str, params: &str) {
         self.own_seq += 1;
         let tab = ask.tab.clone();
+        let click = matches!(
+            (ask.want.verb, ask.step),
+            (Verb::Float { .. }, Step::Eval { .. })
+        );
         self.media_asks.insert(self.own_seq, ask);
-        self.web.cdp(&tab, self.own_seq, method, params);
+        if click {
+            // What the page does with the click is not the person's doing.
+            self.web.cdp_click(&tab, self.own_seq, method, params);
+        } else {
+            self.web.cdp(&tab, self.own_seq, method, params);
+        }
     }
 
     /// The page did not say what it plays. True when the window says so.

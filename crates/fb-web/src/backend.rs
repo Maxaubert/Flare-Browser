@@ -1022,6 +1022,9 @@ pub trait WebBackend {
     /// caller's `id`, posted from the browser's completion and never waited for. A tab with no view
     /// answers at once with an error.
     fn cdp(&mut self, tab: &str, id: u64, method: &str, params: &str);
+    /// [`WebBackend::cdp`] for a call that counts as the person's click in the page (`userGesture`). A window that the
+    /// page asks for with that click is refused, as one asked for with no click.
+    fn cdp_click(&mut self, tab: &str, id: u64, method: &str, params: &str);
     /// Sets the browser's own zoom of the tab's page.
     fn set_zoom(&mut self, tab: &str, factor: f64) {
         self.set_view_zoom(&Slot::page(tab), factor);
@@ -1031,13 +1034,10 @@ pub trait WebBackend {
     fn set_view_zoom(&mut self, slot: &Slot, factor: f64);
     /// The zoom each page starts with, for the views made later. Before the first view.
     fn set_zoom_rule(&mut self, rule: ZoomRule);
-    /// Rounds the corners of the overlay view in `slot` to `radius` device pixels (a window region on the view's own
-    /// window, that follows its box; 0: square again). PR 17: the toolbar popup's frame. A page view follows
-    /// `set_page_corners`.
+    /// Rounds the corners of the view in `slot` to `radius` device pixels (a window region on the view's own window, that
+    /// follows its box; 0: square again), also of a view that is still being made. PR 17: the toolbar popup's frame; look
+    /// plan P4: the inset page card.
     fn set_view_corners(&mut self, _slot: &Slot, _radius: f64) {}
-    /// Rounds the corners of every page view to `radius` device pixels, those open now and those made later (look
-    /// plan P4: the inset page card; 0: square again). The default does nothing (an engine without the support).
-    fn set_page_corners(&mut self, _radius: f64) {}
     /// The rounded region the view in `slot` has now, `[left, top, right, bottom]` in its window's pixels (the e2e
     /// reads it). None: no region, or no window known.
     fn view_region(&self, _slot: &Slot) -> Option<[i32; 4]> {
@@ -1397,25 +1397,6 @@ mod tests {
         let calls = fake.calls();
         assert_eq!(calls[0], Call::PageLook(light));
         assert_eq!(calls[1], Call::PageLook(PageLook::default()));
-    }
-
-    #[test]
-    fn page_corners_reach_the_views_open_and_the_views_made_later() {
-        let (sink, _seen) = collecting();
-        let mut web = FakeWeb::new(sink);
-        let r = PhysRect {
-            x: 0,
-            y: 0,
-            w: 10,
-            h: 10,
-        };
-        web.open("t1", "https://a.example/", r, true);
-        web.set_page_corners(12.0);
-        web.open("t2", "https://b.example/", r, false);
-        let s = web.state.borrow();
-        assert_eq!(s.views[&Slot::page("t1")].corners, 12.0);
-        assert_eq!(s.views[&Slot::page("t2")].corners, 12.0);
-        assert!(s.calls.contains(&Call::PageCorners(12.0)));
     }
 
     #[test]

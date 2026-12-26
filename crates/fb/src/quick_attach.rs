@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 use slint::ComponentHandle as _;
 
 use crate::act_web;
-use crate::helper::{self, clean_lines_cut, clean_text, quoted};
+use crate::click_guard::Did;
+use crate::helper::{self, clean_lines_cut, clean_text, no_mentions};
 use crate::png_image::Rgba;
 use crate::shell;
 use crate::still_cover::StillPixels;
@@ -133,7 +134,7 @@ impl Attachment {
 
     /// What the message carries for it: the page's words between the helper's fence, then the picture's path.
     pub fn block(&self) -> String {
-        let q = |s: &str, max: usize| no_mentions(&quoted(s, max));
+        let q = |s: &str, max: usize| helper::quoted_plain(s, max);
         let mut out = format!(
             "Attached from the page (picked by the person):\n{}\nTitle: {}\nAddress: {}\n",
             helper::BEGIN,
@@ -205,20 +206,6 @@ fn plain_label(tag: &str, name: &str) -> String {
         _ => "part of the page",
     };
     element_label(word, name)
-}
-
-/// A blank after each `@` that begins a word: in an agent's input `@name` stands for a file.
-fn no_mentions(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut before = ' ';
-    for c in s.chars() {
-        out.push(c);
-        if c == '@' && !before.is_alphanumeric() {
-            out.push(' ');
-        }
-        before = c;
-    }
-    out
 }
 
 /// A text the agent takes as a command of its own (`/clear`, `!ls`): it goes alone, with nothing of the page.
@@ -534,6 +521,9 @@ pub struct Attach {
     left: bool,
     /// The page scrolled under the point: what is there now is asked for once it stands still.
     again: bool,
+    /// A click while the page scrolled, or before it stood still again (shares of the page area): the element is taken
+    /// once the still is there.
+    clicked: Option<(f32, f32)>,
     /// How far the page was scrolled at the last look.
     scrolled: f64,
     /// Why nothing was picked, for the bar, and that nothing was under the last click.
@@ -899,7 +889,7 @@ impl Ctl {
         }
         let at = &mut self.win.quick.attach;
         (at.ask, at.next, at.hover, at.taking) = (None, None, None, None);
-        (at.point, at.note, at.miss) = (None, None, None);
+        (at.point, at.note, at.miss, at.clicked) = (None, None, None, None);
         (at.keys, at.left, at.again) = (false, false, false);
         at.error.clear();
         if let Some(w) = self.win.qwin.component() {
@@ -987,6 +977,42 @@ impl Ctl {
             // Another pane of a split, or the gap.
             (false, true) => self.quick_pick_back(),
             (false, false) => self.quick_pick_left(),
+        }
+    }
+
+    /// The pointer at `at` (shares of the page area) on the click guard, which is over the page while it scrolls for a
+    /// pick and until it stands still again. (The first still is no scroll's: a double click on the target button picks
+    /// nothing.)
+    pub(crate) fn pick_guarded(&mut self, at: (f32, f32), what: Did) {
+        let pick = &self.win.quick.attach;
+        if !self.shell.picking() || pick.clicked.is_some() || pick.taking.is_some() {
+            return;
+        }
+        match what {
+            Did::Wheel(dx, dy) => {
+                self.quick_pick_at(at.0, at.1, false);
+                self.quick_pick_wheel(dx, dy);
+            }
+            Did::Click if pick.again || self.shell.pick_scrolling().is_some() => {
+                self.win.quick.attach.clicked = Some(at);
+                self.shell.pick_settle();
+                self.sync();
+            }
+            Did::Click => {}
+        }
+    }
+
+    /// The click that waited for the page to stand still, once its still is on show.
+    fn pick_clicked_tick(&mut self) {
+        let at = &self.win.quick.attach;
+        let still = self.shell.phase() == fb_web::url::Phase::Still
+            && self.win.still.0 == self.shell.still().1
+            && self.win.still.1.is_some();
+        if still
+            && at.ask.is_none()
+            && let Some((x, y)) = self.win.quick.attach.clicked.take()
+        {
+            self.quick_pick_at(x, y, true);
         }
     }
 
@@ -1127,6 +1153,7 @@ impl Ctl {
         if at.miss.take_if(|t| t.elapsed() > MISS_FOR).is_some() {
             self.show_pick();
         }
+        self.pick_clicked_tick();
         self.pick_scroll_tick();
         let late = (self.win.quick.attach.taking).is_some_and(|t| t.elapsed() > TAKE_FOR);
         let blank = self.shell.phase() == fb_web::url::Phase::Still

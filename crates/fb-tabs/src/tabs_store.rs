@@ -104,7 +104,8 @@ impl SessionStore {
     /// The rooms an older build put aside (module docs) join `s`. The file is written with them before the copy is
     /// deleted, so a run that ends in between loses nothing; a copy beside a file that has rooms is then an old one and
     /// is only deleted, else rooms the person removed would come back. It is not kept: it has the addresses of every
-    /// tab, and "Clear browsing data" would not reach it. A damaged one is left alone.
+    /// tab, and "Clear browsing data" would not reach it. A damaged one is left alone. When the write fails, `s` has the
+    /// rooms all the same: every save of this run then holds them, and with no save the next start merges again.
     fn rooms_back(&self, version: u64, s: &mut Session) {
         let copy = self.beside(&format!(".v{ROOMS_VERSION}"));
         let old = match open_text_capped(&copy, SESSION_FILE_MAX) {
@@ -115,13 +116,12 @@ impl SessionStore {
         if version != ROOMS_VERSION {
             let mut merged = s.clone();
             if bring_rooms_back(&mut merged, old.session) {
-                if let Err(e) = write_atomic(&self.file, &session_json(&merged)) {
-                    // Tried again at the next start.
-                    log::warn!("the rooms of an older session could not be brought back: {e}");
+                *s = merged;
+                if let Err(e) = write_atomic(&self.file, &session_json(s)) {
+                    log::warn!("the rooms of an older session could not be saved yet: {e}");
                     return;
                 }
                 log::info!("the rooms an older build put aside are back");
-                *s = merged;
             }
         }
         if let Err(e) = std::fs::remove_file(&copy) {
@@ -404,6 +404,28 @@ mod tests {
         older_build(d.path(), "https://two/");
         assert_eq!(store(d.path()).load().rooms, with_rooms().rooms);
         assert!(!v3.exists());
+    }
+
+    #[test]
+    fn rooms_whose_first_write_fails_are_in_the_run_and_in_its_saves() {
+        let d = tempfile::tempdir().unwrap();
+        let v3 = d.path().join("session.json.v3");
+        save_to(d.path(), &with_rooms());
+        older_build(d.path(), "https://new/");
+        // A folder where the new file would be written first.
+        let tmp = d.path().join("session.json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let mut s = store(d.path()).load();
+        assert_eq!(s.rooms, with_rooms().rooms);
+        assert!(v3.exists());
+        // Nothing was saved: the next start does the same.
+        assert_eq!(store(d.path()).load(), s);
+        std::fs::remove_dir(&tmp).unwrap();
+        s.rooms.push(room("Third", &["https://t/"]));
+        save_to(d.path(), &s);
+        assert_eq!(store(d.path()).load(), s);
+        assert!(!v3.exists());
+        assert_eq!(store(d.path()).load(), s);
     }
 
     #[test]

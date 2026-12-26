@@ -3,6 +3,7 @@
 
 use fb_web::ClearWhat;
 use fb_web::site::Site;
+use fb_web::walls::origin_of;
 
 use super::*;
 use crate::downloads::size_text;
@@ -14,6 +15,7 @@ const SITE_LIMIT: Duration = Duration::from_secs(15);
 /// The longest "Clear browsing data" waits (a large profile takes a while).
 const CLEAR_LIMIT: Duration = Duration::from_secs(120);
 /// What a site keeps beside its cookies (all but the HTTP cache, which no engine call clears by site).
+const CLEAR_SESSION: &str = "try { sessionStorage.clear() } catch (e) {}";
 const STORAGE: &str = "file_systems,indexeddb,local_storage,websql,service_workers,cache_storage";
 /// How long after its reload landed a forgotten site's page writes no visits: its script may still send it on (a sign-in
 /// page). And the longest the reload itself is waited for. In ms.
@@ -24,6 +26,7 @@ const NAME_ROW: usize = 28;
 const NAME_ROWS: usize = 3;
 /// The ranges of "Clear browsing data" in minutes (0: all time), in the order of the page's control.
 const RANGES: [i64; 4] = [60, 24 * 60, 7 * 24 * 60, 0];
+const RANGE_WORDS: [&str; 4] = ["the last hour", "the last day", "the last week", "all time"];
 
 /// The menu open under the address field: whose, which, and what the card knows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +122,18 @@ impl Quiet {
     }
 }
 
+/// The longest a page of a cleared site stays because its tab is on its way to another site.
+const LEAVE_LIMIT: Duration = Duration::from_secs(15);
+
+/// The page of a cleared site whose tab was on its way to another one at the end: it loads again if it stays, or it
+/// could write everything back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LateReload {
+    site: Site,
+    forget: bool,
+    since: Instant,
+}
+
 /// A site's data on its way out.
 #[derive(Debug)]
 pub(super) struct SiteJob {
@@ -128,6 +143,8 @@ pub(super) struct SiteJob {
     waiting: BTreeSet<u64>,
     failed: bool,
     since: Instant,
+    /// The second clear, after the page of this tab outlived the first ([`Shell::clear_again`]).
+    again: Option<String>,
 }
 
 /// A row of the card that acts.
@@ -176,16 +193,31 @@ impl ClearForm {
         self.picks.contains(&true)
     }
 
-    /// The line beside the button.
-    pub fn note(&self) -> &'static str {
+    /// The line beside the button. The question names what goes and from when: in a small window neither is in sight.
+    pub fn note(&self) -> String {
         match self.state {
-            _ if self.confirm => "This cannot be undone.",
+            _ if self.confirm => return self.question(),
             ClearState::Busy => "Clearing...",
             _ if !self.any() => "Nothing is picked.",
             ClearState::Done => "Cleared.",
             ClearState::Failed => "Some data could not be cleared.",
             ClearState::Idle => "Ctrl+Shift+Delete opens this.",
         }
+        .into()
+    }
+
+    fn question(&self) -> String {
+        let names = ["history", "cookies", "cached files", "the downloads list"];
+        let picked: Vec<&str> = (names.iter().zip(self.picks))
+            .filter_map(|(n, on)| on.then_some(*n))
+            .collect();
+        let what = match picked.as_slice() {
+            [] => return String::new(),
+            [one] => (*one).to_string(),
+            [most @ .., last] => format!("{} and {last}", most.join(", ")),
+        };
+        let when = RANGE_WORDS[self.range.min(RANGES.len() - 1)];
+        format!("Delete {what} from {when}? This cannot be undone.")
     }
 }
 
@@ -269,10 +301,12 @@ impl Shell {
         self.end_suggest();
         self.menu_opens();
         let mut panel = SitePanel::new(origin, SiteStep::Card);
-        // A failure nobody was told of (the card was closed) is said once.
-        let told = self.site_failed.len();
-        self.site_failed.retain(|o| !site.holds(o));
-        panel.failed = self.site_failed.len() < told;
+        // A failure nobody was told of (the card was closed) is said once, where the data was cleared.
+        if !self.win.private {
+            let told = self.site_failed.len();
+            self.site_failed.retain(|o| !site.holds(o));
+            panel.failed = self.site_failed.len() < told;
+        }
         self.win.site_menu = Some(panel);
         // What the site keeps in the person's profile is not this page's.
         if !self.win.private {
@@ -309,17 +343,28 @@ impl Shell {
     /// that led to it, and the question is never shorter than the card: a double click's second press lands on a row
     /// that does nothing, not on an answer and not on the page behind.
     fn card_rows(&self, panel: &SitePanel) -> Vec<(String, &'static str, Option<Act>)> {
-        let label = Site::of(&panel.origin).map_or(String::new(), |s| s.label().to_string());
+        let site = Site::of(&panel.origin);
+        let label = site
+            .as_ref()
+            .map_or(String::new(), |s| s.label().to_string());
         let names: Vec<_> = (name_rows(&label).into_iter())
             .map(|t| (t, "head", None))
             .collect();
         let note = |t: &str| (t.to_string(), "note", None);
+        let warn = |t: &str| (t.to_string(), "warn", None);
         match panel.step {
             SiteStep::Permission(_) => Vec::new(),
             SiteStep::AskClear | SiteStep::AskForget => {
+                // The pages that load again may be out of sight, with something typed in them.
+                let tabs = site.as_ref().map_or(0, |s| self.site_tabs(s).0.len());
+                let signs_out = if tabs > 1 {
+                    format!("Signs you out, reloads {tabs} tabs")
+                } else {
+                    "Signs you out, then reloads".to_string()
+                };
                 let (ask, yes, notes) = if panel.step == SiteStep::AskClear {
                     let notes = [
-                        "Signs you out, then reloads",
+                        signs_out.as_str(),
                         "Keeps history and zoom",
                         "Keeps permission answers",
                     ];
@@ -327,7 +372,7 @@ impl Shell {
                 } else {
                     let notes = [
                         "Data, history, zoom, permissions",
-                        "Signs you out, then reloads",
+                        signs_out.as_str(),
                         "Keeps bookmarks and downloads",
                     ];
                     ("Forget", "Forget", notes)
@@ -343,6 +388,9 @@ impl Shell {
                 rows.push((yes.into(), "danger", Some(Act::Start)));
                 rows.push(("Cancel".into(), "close", Some(Act::Cancel)));
                 rows.extend(notes.map(note));
+                if site.is_some_and(|s| s.has_port_neighbours()) {
+                    rows.push(note("Cookies of all ports go"));
+                }
                 let card = SitePanel::new(panel.origin.clone(), SiteStep::Card);
                 while rows.len() < self.card_rows(&card).len() + usize::from(panel.failed) {
                     rows.push(note(""));
@@ -362,13 +410,11 @@ impl Shell {
                     (self.shown_tab().and_then(|t| self.pages.get(t))).map_or(0, |p| p.blocked);
                 let shield = self.shield.view(&panel.origin, blocked);
                 let mut rows = names;
-                rows.push(note(
-                    match Security::of_page(&panel.origin, self.bad_certs()) {
-                        Security::Secure => "Connection is secure",
-                        Security::Broken => "Not secure: bad certificate",
-                        _ => "Not secure: not encrypted",
-                    },
-                ));
+                rows.push(match Security::of_page(&panel.origin, self.bad_certs()) {
+                    Security::Secure => note("Connection is secure"),
+                    Security::Broken => warn("Not secure: bad certificate"),
+                    _ => warn("Not secure: not encrypted"),
+                });
                 rows.push(note(&facts));
                 if panel.failed && !busy {
                     rows.push(note("Some data could not be cleared"));
@@ -445,21 +491,29 @@ impl Shell {
             .collect();
         for id in open {
             self.own_seq += 1;
-            self.web.run_quiet_script(
-                &id,
-                self.own_seq,
-                "try { sessionStorage.clear() } catch (e) {}",
-            );
+            self.web.run_quiet_script(&id, self.own_seq, CLEAR_SESSION);
         }
+        if forget {
+            self.owe_history();
+        }
+        self.clear_engine(&site, origin, &tab, forget, None);
+    }
+
+    /// The engine clears `site`, its storage through the view of `tab`.
+    fn clear_engine(
+        &mut self,
+        site: &Site,
+        origin: &str,
+        tab: &str,
+        forget: bool,
+        again: Option<String>,
+    ) {
         let id = self.site_id();
         let stores: Vec<(u64, String)> = site
             .origins()
             .iter()
             .map(|o| (self.site_id(), o.clone()))
             .collect();
-        if forget {
-            self.owe_history();
-        }
         // The job is there before the first answer.
         self.site_jobs.push(SiteJob {
             waiting: stores.iter().map(|(i, _)| *i).chain([id]).collect(),
@@ -468,12 +522,13 @@ impl Shell {
             forget,
             failed: false,
             since: Instant::now(),
+            again,
         });
         self.web.site_cookies(id, site.hosts(), true);
         for (id, origin) in stores {
             let params = serde_json::json!({ "origin": origin, "storageTypes": STORAGE });
             self.web
-                .cdp(&tab, id, "Storage.clearDataForOrigin", &params.to_string());
+                .cdp(tab, id, "Storage.clearDataForOrigin", &params.to_string());
         }
     }
 
@@ -523,34 +578,37 @@ impl Shell {
     /// load again.
     fn finish_site_job(&mut self, job: &SiteJob) {
         let site = &job.site;
+        if let Some(tab) = &job.again {
+            return self.cleared_again(job, tab);
+        }
+        let (open, later) = self.site_tabs(site);
         if job.forget {
             self.lib.forget_site(site);
-            self.perms.forget(site.origins());
+            self.perms.forget(site.origins(), &later);
             self.flush_perms();
             self.closed.retain(|c| !site.holds(&c.tab.url));
             self.drop_zooms(|s| !site.origins().iter().any(|o| o == s));
         }
-        let open: Vec<String> = (self.pages.iter())
-            .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id) && !is_private(id))
-            // On its way to another site: it is left alone.
-            .filter(|(_, p)| {
-                site.holds(&p.url) && (!p.loading || p.heading.is_empty() || site.holds(&p.heading))
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        let now = (self.clock)();
-        for id in open {
-            if job.forget
-                && let Some(p) = self.pages.get_mut(&id)
-            {
-                p.quiet = Some(Quiet::new(site.clone(), p.nav, now));
+        for id in &later {
+            self.quiet_page(id, job.forget, site);
+            if let Some(p) = self.pages.get_mut(id) {
+                p.late_reload = Some(LateReload {
+                    site: site.clone(),
+                    forget: job.forget,
+                    since: Instant::now(),
+                });
             }
-            self.web.go(&id, Nav::Reload);
+        }
+        for id in &open {
+            self.quiet_page(id, job.forget, site);
+            self.web.go(id, Nav::Reload);
         }
         let back = self.win_id;
         let mut told = false;
         for id in self.windows() {
+            // A card in a private window is about what that window has.
             if !self.select(id)
+                || self.win.private
                 || !(self.win.site_menu.as_ref())
                     .is_some_and(|p| p.step == SiteStep::Card && site.holds(&p.origin))
             {
@@ -574,6 +632,121 @@ impl Shell {
         }
     }
 
+    /// The open tabs at `site`, private ones aside: those its clear loads again, and those on their way to another site.
+    fn site_tabs(&self, site: &Site) -> (Vec<String>, Vec<String>) {
+        (self.pages.iter())
+            .filter(|(id, p)| site.holds(&p.committed) && self.has_view(id) && !is_private(id))
+            .map(|(id, _)| id.clone())
+            .partition(|id| {
+                (self.pages.get(id)).is_some_and(|p| {
+                    site.holds(&p.url)
+                        && (!p.loading || p.heading.is_empty() || site.holds(&p.heading))
+                })
+            })
+    }
+
+    /// After a Forget what the page of `id` does by itself is no visit.
+    fn quiet_page(&mut self, id: &str, forget: bool, site: &Site) {
+        let now = (self.clock)();
+        if forget && let Some(p) = self.pages.get_mut(id) {
+            p.quiet = Some(Quiet::new(site.clone(), p.nav, now));
+        }
+    }
+
+    /// The page of the tab `id` outlived the clear of its site and could write data in that time, so the site is cleared
+    /// once more. Not when another tab is at the site, nor long after: the person may have signed in there again.
+    /// `at` is an address of the site. False: no second clear.
+    fn clear_again(&mut self, id: &str, late: &LateReload, at: &str) -> bool {
+        let site = &late.site;
+        let elsewhere = (self.pages.iter()).any(|(t, p)| {
+            t != id
+                && !is_private(t)
+                && self.has_view(t)
+                && (site.holds(&p.committed) || site.holds(&p.url))
+        });
+        let Some(origin) = origin_of(at) else {
+            return false;
+        };
+        if elsewhere
+            || late.since.elapsed() > 2 * LEAVE_LIMIT
+            || !self.has_view(id)
+            || self.site_busy(&origin)
+        {
+            return false;
+        }
+        self.clear_engine(site, &origin, id, late.forget, Some(id.to_string()));
+        true
+    }
+
+    /// The second clear is done: the page that was still there loads again, unless the person sent its tab away since.
+    fn cleared_again(&mut self, job: &SiteJob, id: &str) {
+        if job.failed {
+            self.site_failed.insert(job.origin.clone());
+        }
+        if !self.has_view(id) {
+            return;
+        }
+        let Some(p) = self.pages.get_mut(id) else {
+            return;
+        };
+        if !job.site.holds(&p.committed) {
+            return;
+        }
+        let late = LateReload {
+            site: job.site.clone(),
+            forget: job.forget,
+            since: Instant::now(),
+        };
+        if job.site.holds(&p.url) {
+            self.load_cleared(id, &late);
+        } else {
+            p.late_reload = Some(late);
+        }
+    }
+
+    /// The cleared page of the tab `id` is still there: it loads again, after what it wrote is cleared too.
+    pub(super) fn reload_late(&mut self, id: &str) {
+        let Some(late) = (self.pages.get_mut(id)).and_then(|p| p.late_reload.take()) else {
+            return;
+        };
+        let at = (self.pages.get(id)).map_or(String::new(), |p| p.committed.clone());
+        self.own_seq += 1;
+        self.web.run_quiet_script(id, self.own_seq, CLEAR_SESSION);
+        if !self.clear_again(id, &late, &at) {
+            self.load_cleared(id, &late);
+        }
+    }
+
+    fn load_cleared(&mut self, id: &str, late: &LateReload) {
+        if late.forget {
+            self.perms.tab_moved(id, None);
+            self.flush_perms();
+        }
+        self.quiet_page(id, late.forget, &late.site);
+        self.web.go(id, Nav::Reload);
+    }
+
+    /// A new page came in the tab `id`, at `url`: a cleared one that was still there is gone.
+    pub(super) fn cleared_page_left(&mut self, id: &str, url: &str) {
+        let Some(p) = self.pages.get_mut(id) else {
+            return;
+        };
+        let Some(late) = p.late_reload.take() else {
+            return;
+        };
+        // At another site what follows is the person's again.
+        let gone = !late.site.holds(url);
+        if gone {
+            p.quiet = None;
+        }
+        if late.forget {
+            self.perms.tab_moved(id, None);
+        }
+        if gone && let Some(at) = late.site.origins().first().cloned() {
+            self.clear_again(id, &late, &at);
+        }
+    }
+
     /// The tab `id` shows in some window: the person can act in it.
     pub(super) fn on_screen(&self, id: &str) -> bool {
         self.win.shown.contains(id) || self.parked.values().any(|w| w.shown.contains(id))
@@ -583,7 +756,9 @@ impl Shell {
 
     /// Ctrl+Shift+Delete: the settings tab at "Clear browsing data".
     pub fn open_clear(&mut self) -> Vec<UiAct> {
-        self.clear.confirm = false;
+        if !self.win.private {
+            self.clear.confirm = false;
+        }
         let mut acts = self.open_page(InternalPage::Shield);
         acts.push(UiAct::ShowClear);
         acts
@@ -597,9 +772,9 @@ impl Shell {
         }
     }
 
-    /// A settings tab is open in some window.
+    /// A settings tab is open in some normal window (a private one says nothing of a clear).
     pub(super) fn settings_tab_open(&self) -> bool {
-        let has = |w: &WinState| w.app_tabs.id_of(AppPage::Settings).is_some();
+        let has = |w: &WinState| !w.private && w.app_tabs.id_of(AppPage::Settings).is_some();
         has(&self.win) || self.parked.values().any(has)
     }
 
@@ -625,9 +800,10 @@ impl Shell {
 
     /// The page's controls: "range" and "pick" (with a place), "ask", "yes" and "cancel".
     ///
-    /// True when what pages left behind is cleared now (more than the downloads list).
+    /// True when what pages left behind is cleared now (more than the downloads list). A private window's page has none
+    /// of them: what they clear is the normal windows'.
     pub fn clear_act(&mut self, op: &str, index: usize) -> bool {
-        if self.clear.state == ClearState::Busy {
+        if self.win.private || self.clear.state == ClearState::Busy {
             return false;
         }
         let asked = std::mem::take(&mut self.clear.confirm);
@@ -692,7 +868,7 @@ impl Shell {
     }
 
     fn run_clear(&mut self, what: ClearWhat, range_s: Option<(f64, f64)>) {
-        // The person's own profile, from a private window too.
+        // The person's own profile, also when only a private window is left to go on in.
         let view = self.ids.next_id();
         self.clear_job = Some(ClearJob {
             view: view.clone(),
@@ -830,6 +1006,18 @@ impl Shell {
             let mut job = self.site_jobs.remove(at);
             job.failed = true;
             self.finish_site_job(&job);
+            changed = true;
+        }
+        // A page can keep a load going that never ends. An address the person typed gets all the time it needs.
+        let stays: Vec<String> = (self.pages.iter())
+            .filter(|(_, p)| {
+                (p.late_reload.as_ref())
+                    .is_some_and(|l| late(l.since, LEAVE_LIMIT) && l.site.holds(&p.url))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stays {
+            self.reload_late(&id);
             changed = true;
         }
         if (self.clear_job.as_ref()).is_some_and(|j| late(j.since, CLEAR_LIMIT)) {

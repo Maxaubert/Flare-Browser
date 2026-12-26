@@ -273,8 +273,9 @@ fn glow_read(s: &Value, c: [f64; 3]) -> bool {
 /// Opens and closes the bar once: pages are read ahead only from the bar's first open of a run.
 pub(crate) fn use_bar_once(run: &mut Run) -> Result<(), String> {
     run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    // On the screen, not only on its way: until then the main window has the keys.
     run.wait_for("the bar's first open", WAIT, |s| {
-        s["quick"]["state"] == "open"
+        s["quick"]["state"] == "open" && s["quick"]["window"]["shown"] == true
     })?;
     run.cmd(json!({"do": "press", "key": "escape"}))?;
     run.wait_for("the bar closed again", WAIT, |s| {
@@ -1993,6 +1994,58 @@ fn posted_clicks(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &s,
     )?;
     Ok(())
+}
+
+/// `quick-card-keys` (hidden desktop, `--e2e-focus`): a reply is open in full, its field with the keys, as the window the
+/// page in front was opened as closes itself. The card keeps the keys: they went to the page that came in front, and
+/// the card with them.
+pub fn card_keys(ctx: &Ctx) -> Result<(), String> {
+    let flags = vec!["--e2e-focus".into()];
+    let mut run = Run::start_with(ctx, &format!("{}/signin", ctx.base), &flags, |_| Ok(()))?;
+    run.wait_for("the page that signs in", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e signin")
+    })?;
+    run.cdp(
+        "Runtime.evaluate",
+        &json!({"expression": "window.open('/page-b', 'b', 'width=400,height=400'); 1", "userGesture": true}),
+    )?;
+    run.wait_for("its window in front", WAIT, |s| {
+        front_title(s, "fb-e2e page b")
+    })?;
+    run.cmd(json!({"do": "card", "method": "card", "params": reply()}))?;
+    run.wait_for("the card", WAIT, |s| {
+        s["card"]["shown"] == true && s["card"]["motion"] == "still"
+    })?;
+    // The page ends itself a while after the script, with the person at the card's field by then.
+    run.script(false, "setTimeout(() => window.close(), 2500); 1")?;
+    run.cmd(json!({"do": "card-press", "what": "read-all"}))?;
+    let has = |s: &Value| {
+        s["card"]["shown"] == true
+            && s["card"]["mode"] == "full"
+            && s["card"]["field_focused"] == true
+            && s["keys_class"] == "Window Class"
+            && s["keys_in_main"] == false
+    };
+    let s = run.wait_for("the card's field with the keys", WAIT, has)?;
+    check(
+        crate::tabs::tabs(&s).len() == 2,
+        "the window is still open",
+        &s,
+    )?;
+    run.wait_for("the opener in front", WAIT, |s| {
+        crate::tabs::tabs(s).len() == 1 && front_title(s, "fb-e2e signin")
+    })?;
+    std::thread::sleep(Duration::from_millis(700));
+    let s = fresh_state(&mut run)?;
+    check(
+        has(&s),
+        &format!(
+            "the card keeps the keys ({}, {})",
+            s["card"], s["keys_class"]
+        ),
+        &s,
+    )?;
+    run.quit()
 }
 
 /// `quick-card-click` (Max, 2026-12-09: "not time based but you remove them by clicking them or clicking something on

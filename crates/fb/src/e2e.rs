@@ -73,6 +73,11 @@ pub enum Cmd {
     Clear(String, usize),
     /// In F11's full screen: the pointer is at the window's top edge, or no more; a click on the banner it brings.
     FullEdge(bool),
+    /// A click on the page area's click guard at `x`, `y` (thousandths of it), as Windows delivers one.
+    GuardClick {
+        x: u32,
+        y: u32,
+    },
     FullBannerClick,
     /// Text typed into the address field, then Enter.
     Address(String),
@@ -278,8 +283,8 @@ pub enum Cmd {
     TermCloseHover(bool),
     /// `WM_CLOSE` to the main window, as its title bar's X or Alt+F4 send it (the real close path).
     CloseWindow,
-    /// Addresses from second launches, one right after the other.
-    HandOff(Vec<String>),
+    /// Addresses from second launches, one right after the other; with `"close"` the window's close at once after.
+    HandOff(Vec<String>, bool),
     /// The window at `index` (oldest first) is the one the commands act on, the state describes, and used last.
     FocusWindow(usize),
     /// `WM_CLOSE` to every shown window of the UI thread, winit's own hidden one among them.
@@ -666,6 +671,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
                     | "enter"
                     | "escape"
                     | "backspace"
+                    | "f11"
             ) {
                 return None;
             }
@@ -782,13 +788,16 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "term-close-hover" => Cmd::TermCloseHover(!v["off"].as_bool().unwrap_or(false)),
         "close-window" => Cmd::CloseWindow,
-        "hand-off" => Cmd::HandOff(match v["url"].as_array() {
-            Some(urls) => urls
-                .iter()
-                .filter_map(|u| Some(u.as_str()?.to_string()))
-                .collect(),
-            None => vec![v["url"].as_str()?.to_string()],
-        }),
+        "hand-off" => Cmd::HandOff(
+            match v["url"].as_array() {
+                Some(urls) => urls
+                    .iter()
+                    .filter_map(|u| Some(u.as_str()?.to_string()))
+                    .collect(),
+                None => vec![v["url"].as_str()?.to_string()],
+            },
+            v["close"] == true,
+        ),
         "focus-window" => Cmd::FocusWindow(index("index")?),
         "close-all-windows" => Cmd::CloseAllWindows,
         "backup-now" => Cmd::BackupNow,
@@ -869,7 +878,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             what: v["what"]
                 .as_str()
                 .filter(|w| {
-                    let all = "agent chip row undo hover-agent pick attach-x hover-pick";
+                    let all = "agent chip row undo hover-agent pick attach-x hover-pick send";
                     all.split(' ').any(|k| k == *w)
                 })?
                 .to_string(),
@@ -877,6 +886,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         },
         "quick-custom" => Cmd::QuickCustom(v.clone()),
         "quick-prompts" => Cmd::QuickPrompts(v["text"].as_str()?.to_string()),
+        "guard-click" => Cmd::GuardClick {
+            x: u32::try_from(v["x"].as_u64()?).ok()?,
+            y: u32::try_from(v["y"].as_u64()?).ok()?,
+        },
         "pick-at" => Cmd::PickAt {
             x: u32::try_from(v["x"].as_u64()?).ok()?,
             y: u32::try_from(v["y"].as_u64()?).ok()?,
@@ -1088,7 +1101,9 @@ fn dialog_json(d: Option<&crate::extensions::DialogView>) -> Value {
             json!({"mode": "remove", "id": id, "name": name})
         }
         Some(DialogView::Failed(why)) => json!({"mode": "failed", "error": why}),
-        Some(DialogView::EndDownloads(n)) => json!({"mode": "end-downloads", "count": n}),
+        Some(DialogView::EndDownloads(files)) => {
+            json!({"mode": "end-downloads", "count": files.len()})
+        }
     }
 }
 
@@ -1255,6 +1270,7 @@ pub fn tabs_json(shell: &Shell) -> Value {
                 v["start_icon"] = json!(shell.start_icon(&t.id));
                 v["asleep"] = json!(shell.is_asleep(&t.id));
                 v["sleep"] = json!(shell.sleep_level(&t.id).word());
+                v["region"] = json!(shell.web().view_region(&fb_web::Slot::page(&t.id)));
                 v["keep_awake"] = json!(shell.kept_awake(&t.id));
                 v["audio"] = json!(shell.playing(&t.id));
                 // The small picture of the page is made (the Ctrl+Tab switcher's).
@@ -2359,7 +2375,7 @@ mod tests {
             ))
         );
         assert_eq!(
-            parse_cmd(r#"{"id":4,"do":"quick-click","what":"send"}"#),
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"sent"}"#),
             None
         );
         assert_eq!(

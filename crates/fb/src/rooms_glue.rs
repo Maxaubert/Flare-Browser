@@ -56,6 +56,18 @@ impl RoomsUi {
     }
 }
 
+/// The room's mark in the narrow sidebar, where its name has no room: the number the name ends in ("Room 7"), else its
+/// first letter. The colour alone tells no two rooms apart: there are six, and a person may give one twice.
+pub(crate) fn mark(name: &str) -> String {
+    let last = name.split_whitespace().last().unwrap_or_default();
+    let number = !last.is_empty() && last.len() <= 2 && last.bytes().all(|b| b.is_ascii_digit());
+    if number {
+        return last.to_string();
+    }
+    let first = name.trim_start().chars().next();
+    first.map_or(String::new(), |c| c.to_uppercase().collect())
+}
+
 /// What Remove asks about the room `k`: where its tabs would go, and what else goes.
 fn remove_words(tabs: &fb_tabs::model::TabModel, k: usize) -> String {
     let rooms = tabs.rooms();
@@ -109,6 +121,7 @@ impl Ctl {
                 RoomItem {
                     id: r.id() as i32,
                     name: r.label.name.as_str().into(),
+                    mark: mark(&r.label.name).into(),
                     fill: ui.colour(r.label.colour),
                     colour: r.label.colour.into(),
                     tabs: n as i32,

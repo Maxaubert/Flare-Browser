@@ -675,7 +675,11 @@ impl Ctl {
         state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
         state["agents"] = self.agents_json();
+        state["agent_front"] = serde_json::json!(app.get_agent_front().as_str());
         state["media"] = self.shell.media_json();
+        if !state["media"]["card"].is_null() {
+            state["media"]["card"]["icon"] = app.get_now_card().has_icon.into();
+        }
         state["terminals"] = self.plain_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
         state["page_keys"] = serde_json::json!({
@@ -879,6 +883,7 @@ impl Ctl {
                     "page-down" => Key::PageDown,
                     "enter" => Key::Return,
                     "backspace" => Key::Backspace,
+                    "f11" => Key::F11,
                     _ => Key::Escape,
                 };
                 let target = match (self.keys_window(), self.win.term.window.as_ref()) {
@@ -1061,9 +1066,12 @@ impl Ctl {
                     self.select(id);
                 }
             }
-            Cmd::HandOff(urls) => {
+            Cmd::HandOff(urls, close) => {
                 for url in urls {
                     self.handed_off(Some(url));
+                }
+                if close && let Some(hwnd) = hwnd_of(&app) {
+                    fb_win::loop_window::post_close(hwnd);
                 }
             }
             Cmd::CloseWindow => {
@@ -1229,6 +1237,10 @@ impl Ctl {
                 self.flush_prompts();
                 self.sync_prompts_page(true);
             }
+            Cmd::GuardClick { x, y } => match self.win.click_guard.as_ref() {
+                Some(g) => g.click_e2e(x as f32 / 1000.0, y as f32 / 1000.0),
+                None => log::warn!("e2e: no click guard to click"),
+            },
             Cmd::PickAt { x, y, click, wheel } => {
                 let (x, y) = (x as f32 / 1000.0, y as f32 / 1000.0);
                 self.pick_at_e2e(x, y, click, wheel as f32);
