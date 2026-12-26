@@ -79,9 +79,50 @@ pub(crate) fn window(
     app.set_ext_buttons(slint::ModelRc::new(slint::VecModel::from(
         (0..pinned).map(ext).collect::<Vec<_>>(),
     )));
+    foot_dock(&app);
     app.window().set_size(slint::PhysicalSize::new(w, h));
     app.show().expect("shown");
     app
+}
+
+/// The sidebar's foot row holds its buttons as in the app, in the theme's own look.
+fn foot_dock(app: &crate::AppWindow) {
+    use fb_theme::look::{Appearance, Palette};
+    let (a, p) = if app.global::<crate::Theme>().get_light() {
+        (Appearance::Light, Palette::light())
+    } else {
+        (Appearance::Dark, Palette::dark())
+    };
+    let style = crate::dock_style::Styles::default().get(a);
+    let [r, g, b, _] = p.accent;
+    app.set_dock_tiles(slint::ModelRc::new(slint::VecModel::from(
+        crate::dock_style::slint_tiles(&crate::foot_dock::DockList::default(), a, style, [r, g, b]),
+    )));
+}
+
+/// The foot row with no buttons draws nothing: its plate alone would be a small empty pill.
+#[test]
+fn an_empty_foot_row_draws_nothing() {
+    for collapsed in [false, true] {
+        let app = window(1, 900, 600, collapsed, 0, true);
+        app.global::<crate::Motion>().set_reduce(true);
+        let (x, w) = (0usize, app.get_layout_facts().side_right as usize);
+        let kinds = |app: &crate::AppWindow| {
+            settle();
+            let shot = app.window().take_snapshot().expect("a snapshot");
+            let mut seen = std::collections::HashSet::new();
+            for y in 540..590 {
+                for x in x + 3..w - 3 {
+                    let p = shot.as_slice()[y * 900 + x];
+                    seen.insert([p.r, p.g, p.b]);
+                }
+            }
+            seen.len()
+        };
+        assert!(kinds(&app) > 10, "collapsed {collapsed}: the buttons");
+        app.set_dock_tiles(slint::ModelRc::default());
+        assert_eq!(kinds(&app), 1, "collapsed {collapsed}: nothing");
+    }
 }
 
 /// The e2e's `check_top_row`: the tools between the sidebar and the window buttons (or in the sidebar's top), the field
@@ -240,6 +281,7 @@ fn settle() {
 }
 
 fn save_png(name: &str, app: &crate::AppWindow) {
+    foot_dock(app);
     settle();
     let shot = app.window().take_snapshot().expect("a snapshot");
     let (w, h) = (shot.width(), shot.height());

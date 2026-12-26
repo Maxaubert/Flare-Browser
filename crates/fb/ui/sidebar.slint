@@ -1630,6 +1630,8 @@ export component Sidebar inherits Rectangle {
             padding-top: 2px;
             padding-bottom: 4px;
             dock := FootDock {
+                // (With no button at all its plate would be a small empty pill.)
+                visible: root.dock-tiles.length > 0;
                 height: root.collapsed ? 228px : 54px;
                 vertical: root.collapsed;
                 tiles: root.dock-tiles;
