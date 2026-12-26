@@ -1430,6 +1430,8 @@ const RECOMMENDED: &str = "(recommended)";
 pub const PROMPT_KEY_MAX: usize = 400;
 /// The key's start of the line Claude Code shows in its box for a long paste.
 const PASTED_KEY: &str = "[Pastedtext#";
+/// The longest line read as one of Claude Code's tags around a pasted text ([`unwrap_pasted`]), in bytes.
+const PASTED_TAG_MAX: usize = 64;
 /// How long a text the bar wrote waits for its prompt hook, and how many wait at most.
 const BAR_SENT_MAX: Duration = Duration::from_secs(600);
 const BAR_SENT_KEPT: usize = 4;
@@ -1575,10 +1577,28 @@ pub fn card_params(args: &Value) -> Result<Value, String> {
     Ok(p)
 }
 
+/// A prompt without the tags Claude Code puts around a pasted text: `<pasted_content id="b8c4">` and
+/// `</pasted_content id="b8c4">`, each on a line of its own (seen with 2.1.358, 2026-12-26: a message of the bar with
+/// a picked element was not known as the bar's, so its reply had no card).
+fn unwrap_pasted(s: &str) -> std::borrow::Cow<'_, str> {
+    let tag = |l: &str| {
+        let l = l.trim();
+        (l.starts_with("<pasted_content id=\"") || l.starts_with("</pasted_content"))
+            && l.ends_with('>')
+            && l.len() <= PASTED_TAG_MAX
+    };
+    if !s.lines().any(tag) {
+        return s.into();
+    }
+    let kept: Vec<&str> = s.lines().filter(|l| !tag(l)).collect();
+    kept.join("\n").into()
+}
+
 /// A prompt as the bar's match compares it: no white space, control or invisible characters (line ends and spaces
 /// change on the way through the terminal), at most [`PROMPT_KEY_MAX`] characters.
 pub fn prompt_key(s: &str) -> String {
-    s.chars()
+    unwrap_pasted(s)
+        .chars()
         .filter(|c| !(c.is_whitespace() || c.is_control() || invisible(*c)))
         .take(PROMPT_KEY_MAX)
         .collect()
@@ -1590,7 +1610,7 @@ pub fn prompt_params(input: &Value) -> Value {
     let mut p = json!({"turn": "start"});
     if let Some(prompt) = input["prompt"].as_str() {
         p["prompt"] = json!(prompt_key(prompt));
-        if let Some(task) = crate::agents::task_of(prompt) {
+        if let Some(task) = crate::agents::task_of(&unwrap_pasted(prompt)) {
             p["task"] = json!(task);
         }
     }
@@ -2389,6 +2409,28 @@ mod tests {
 
     /// Max, 2026-12-09: a product table whose names link to their shop pages. A link's address does not count toward
     /// a cell's 40 characters or the verdict's 240, is never cut, and the app's second check gives the same card.
+    #[test]
+    fn a_pasted_message_of_the_bar_is_known_by_its_words() {
+        let sent = "is this video good\n\nAttached from the page (picked):\nBEGIN PAGE CONTENT\nEND PAGE CONTENT";
+        let seen =
+            format!("\n\n<pasted_content id=\"b8c4\">\n{sent}\n</pasted_content id=\"b8c4\">\n");
+        let p = prompt_params(&json!({"prompt": seen}));
+        let now = std::time::Instant::now();
+        let mut b = BarSends::default();
+        b.sent(sent, now, false);
+        assert!(b.take(p["prompt"].as_str(), now), "the reply gets its card");
+        // The agent list names the task by the person's words, not by the tag.
+        assert_eq!(p["task"], prompt_params(&json!({"prompt": sent}))["task"]);
+        // Words about the tag inside a line stay.
+        let about = "what is <pasted_content id=\"x\"> for?";
+        assert_eq!(unwrap_pasted(about), about);
+        b.sent("another", now, false);
+        assert!(
+            !b.take(p["prompt"].as_str(), now),
+            "not a text the bar did not write"
+        );
+    }
+
     #[test]
     fn show_card_keeps_links_to_web_pages() {
         let url = "https://www.komplett.no/product/1234567/anker-prime-100w-gan-charger-3-port";
