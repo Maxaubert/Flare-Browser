@@ -395,6 +395,81 @@ pub fn keeps_the_keys(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// Back goes to the first page a tab had: a tab opened behind the front one, a restored tab woken by a pick, and the
+/// first new tab at the person's own address. The engine dropped that page when the view was sent to it too early.
+pub fn first_page_back(ctx: &Ctx) -> Result<(), String> {
+    let opener = format!("{}/opener", ctx.base);
+    let behind = |s: &Value| {
+        (s["tabs"].as_array()).is_some_and(|t| t.len() == 2 && t[1]["title"] == "fb-e2e opener")
+    };
+
+    let mut run = Run::start(ctx, &opener)?;
+    let shown = |s: &Value| front_title(s, "fb-e2e opener");
+    run.wait_for("the first page", Duration::from_secs(45), shown)?;
+    for round in 0..3 {
+        link_to(&mut run, &opener)?;
+        crate::glance::press(&mut run, "blank", "left", 2)?;
+        run.wait_for("a tab behind", WAIT, behind)?;
+        run.cmd(json!({"do": "pick", "index": 1}))?;
+        there_and_back(ctx, &mut run, &format!("a tab opened behind, {round}"))?;
+        run.key("ctrl+w")?;
+        run.wait_for("one tab", WAIT, |s| {
+            s["tabs"].as_array().map_or(0, Vec::len) == 1 && shown(s)
+        })?;
+    }
+    run.quit()?;
+
+    let profile = run.take_profile()?;
+    let tabs = json!([{"url": opener, "title": "x"}, {"url": opener, "title": "y"}]);
+    let session = json!({"version": 1, "tabs": tabs, "active": 0}).to_string();
+    std::fs::write(profile.path().join("session.json"), session).map_err(|e| e.to_string())?;
+    let mut run = Run::start_on(ctx, "", &[], profile)?;
+    run.wait_for("the restored tab", Duration::from_secs(45), shown)?;
+    run.cmd(json!({"do": "pick", "index": 1}))?;
+    run.wait_for("the woken tab", WAIT, |s| {
+        shown(s) && s["tabs"][1]["active"] == true
+    })?;
+    there_and_back(ctx, &mut run, "a woken tab")?;
+    run.quit()?;
+
+    let settings = json!({"new_tab_address": {"custom": true, "address": opener}});
+    let mut run = start_with_settings(ctx, "/page-a", "fb-e2e page a", settings)?;
+    run.key("ctrl+t")?;
+    there_and_back(ctx, &mut run, "the first new tab")?;
+    run.quit()
+}
+
+/// The link of the test page goes to `url` in its own tab. Not as a click: that alone would keep the page for Back.
+fn link_to(run: &mut Run, url: &str) -> Result<(), String> {
+    let js = format!(
+        "(a => {{ a.removeAttribute('target'); a.href = {}; }})(document.getElementById('blank'))",
+        json!(url)
+    );
+    run.cdp(
+        "Runtime.evaluate",
+        &json!({"expression": js, "userGesture": false}),
+    )?;
+    Ok(())
+}
+
+/// Follows a link in the front tab's first page, and goes Back to that page.
+fn there_and_back(ctx: &Ctx, run: &mut Run, what: &str) -> Result<(), String> {
+    run.wait_for(&format!("{what}: its first page"), WAIT, |s| {
+        front_title(s, "fb-e2e opener") && s["loading"] != true
+    })?;
+    link_to(run, &format!("{}/page-b", ctx.base))?;
+    crate::glance::click(run, "blank", 0)?;
+    run.wait_for(&format!("{what}: the link's page"), WAIT, |s| {
+        front_title(s, "fb-e2e page b")
+    })?;
+    run.key("alt+left")?;
+    run.wait_for(&format!("{what}: Back to its first page"), WAIT, |s| {
+        front_title(s, "fb-e2e opener")
+    })?;
+    println!("  {what}: Back goes to its first page");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{at_first_paint, shown};
