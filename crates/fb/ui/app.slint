@@ -5,7 +5,7 @@
 // from Flare's `app.slint`.
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
-import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile, AgentRow } from "sidebar.slint";
+import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile, AgentRow, NowCard } from "sidebar.slint";
 import { WebBar, NavButtons, ToolRow, ExtButtonItem, WebButton, PermIcon } from "bar.slint";
 import { Tip } from "tip.slint";
 import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
@@ -199,6 +199,9 @@ export struct LayoutFacts {
     agents-h: length,
     // How far they are scrolled.
     agents-scroll: length,
+    // The now playing card's room (0: none).
+    now-y: length,
+    now-h: length,
     foot-y: length,
     field-x: length,
     field-w: length,
@@ -752,6 +755,9 @@ export component AppWindow inherits Window {
     // The AI agents of every window's terminal tabs (`agents_glue.rs`), and a click on one (its terminal tab's id).
     in property <[AgentRow]> agents;
     callback agent-open(string);
+    // The tab that plays (`shell/media.rs`), and a button of its card (`MediaAct::of_index`).
+    in property <NowCard> now-card;
+    callback media(int);
     out property <LayoutFacts> layout-facts: {
         side-right: side.width,
         tab-list-h: side.list-h,
@@ -761,6 +767,8 @@ export component AppWindow inherits Window {
         agents-y: side.agents-y,
         agents-h: side.agents-h,
         agents-scroll: side.agents-scroll,
+        now-y: side.now-y,
+        now-h: side.now-h,
         foot-y: side.foot-y,
         field-x: bar.field-x,
         field-w: bar.field-w,
@@ -1224,6 +1232,8 @@ export component AppWindow inherits Window {
                     settings-menu(x, y, w, h) => { root.tool-menu(2, x, y, w, h); }
                     agents: root.agents;
                     agent-open(id) => { root.agent-open(id); }
+                    now-card: root.now-card;
+                    media(i) => { root.media(i); }
                     dock-tiles: root.dock-tiles;
                     dock-menu(k, x, y, w, h) => { root.dock-menu(k, x, y, w, h); }
                     dock-reorder(k, to) => { root.dock-reorder(k, to); }

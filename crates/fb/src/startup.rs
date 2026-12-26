@@ -361,6 +361,7 @@ fn start(
         },
     );
     let start = start_page::read(&profile.join(names::SETTINGS_FILE));
+    let float_real = !args.e2e || fb_win::window_park::on_test_desktop();
     let mut shell = Shell::new(Box::new(host), downloads_folder)
         .with_sleep(sleep)
         .with_start_page(start)
@@ -376,6 +377,7 @@ fn start(
         tab_colour::Ground::of(&l.palette, l.dark)
     };
     shell.set_page_look(theme_glue::page_look(&theme_ui.look()));
+    shell.set_float_real(float_real);
     if args.probe_flags_ignored() {
         log::warn!(
             "--load-extension and --ext-popup work only with --e2e and --user-data-dir: ignored"

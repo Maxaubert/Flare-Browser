@@ -154,6 +154,7 @@ fn said(s: Said) -> String {
         Said::Zoom(percent) => format!("Zoom {percent}%"),
         Said::Bookmark(true) => "Bookmark added".into(),
         Said::Bookmark(false) => "Bookmark removed".into(),
+        Said::CannotFloat => "No video here can float".into(),
     }
 }
 
@@ -588,16 +589,17 @@ impl Ctl {
     }
 
     /// What the person just did, when nothing else in the window says it: the bars are hidden, or, for the zoom, the
-    /// address field has no room for its chip. Never in place of the banner that names a page in full screen.
+    /// address field has no room for its chip. That no video can float is said in any case. Never in place of the banner that names a page in full screen.
     pub(crate) fn say_in_full(&mut self, app: &AppWindow) {
         let Some(s) = self.shell.take_said() else {
             return;
         };
         let hidden = self.win.full.wide && !self.win.full.black;
         let no_chip = matches!(s, Said::Zoom(_)) && !app.get_zoom_fits();
+        let always = s == Said::CannotFloat;
         let named = self.win.full.told.is_some()
             && (self.win.full.banner.as_ref()).is_some_and(|b| b.kind == Kind::Leave);
-        if !(hidden || no_chip) || named {
+        if !(hidden || no_chip || always) || named {
             return;
         }
         // The next step of a zoom takes the place of the one before, with no new way in.

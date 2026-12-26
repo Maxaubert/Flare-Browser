@@ -276,6 +276,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Agent list and card queue (docs/quick-message.md 2.8): one `agents.rs` `Session` per terminal tab, keyed by its id
   (`FB_TERM_ID`, `Ctl::sender_tab`); every delayed write to a terminal names its tab. `agents_glue.rs` (sidebar rows,
   click), `card_queue.rs`. The typed-answer guess is for the list only, never for the send gate; no task text in logs.
+- Now playing card and floating video ([docs/now-playing.md](docs/now-playing.md)): `shell/media.rs`, `media_script.rs`,
+  `NowPlayingCard` in `ui/sidebar.slint`, Alt+V. The engine's small window is on top of everything: a video really floats
+  under `--e2e` only on the hidden desktop (`Shell::set_float_real`). Never float one through `run.cdp` elsewhere.
 - ConPTY: `pwsh -NoProfile -File tools/fetch-conpty.ps1` before the first build (CI does it too); `crates/fb/build.rs`
   copies `conpty.dll` and `OpenConsole.exe` next to the exe, and `fb-term` checks their SHA-256 again at load.
 - Tab sleeping (PR 10, spec 10.1): `fb-tabs/src/sleep.rs` is the policy (idle clocks, never-sleep guards), driven from

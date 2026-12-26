@@ -97,6 +97,8 @@ pub enum Chord {
     ZoomReset,
     /// F11: the window covers its monitor with no bars, or comes back.
     FullScreen,
+    /// Alt+V: the video floats over other windows, or goes back into its page.
+    FloatVideo,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -300,6 +302,7 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
         vk::OEM_MINUS | vk::SUBTRACT if c && !s && !a => Chord::ZoomOut,
         vk::KEY_0 | vk::NUMPAD0 if c && !s && !a => Chord::ZoomReset,
         vk::F11 if !c && !s && !a => Chord::FullScreen,
+        vk::V if a && !c && !s => Chord::FloatVideo,
         _ => return None,
     };
     Some(chord)
@@ -325,6 +328,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::ClearData
             | Chord::ZoomReset
             | Chord::FullScreen
+            | Chord::FloatVideo
     )
 }
 
@@ -354,6 +358,7 @@ impl Chord {
             Chord::ClearData => "clearing browsing data",
             Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => "the page's zoom",
             Chord::FullScreen => "full screen",
+            Chord::FloatVideo => "floating the video",
         }
     }
 }
@@ -406,12 +411,22 @@ impl KeyRefusal {
 
 /// Whether `k` may be the terminal's key: [`check_key`] against the quick message bar's key as it is set now.
 pub fn check_terminal_key(k: &Key) -> Result<(), KeyRefusal> {
+    check_new(k, terminal_key())?;
     check_key(k, (Chord::QuickMessage, quick_key()))
 }
 
 /// Whether `k` may be the quick message bar's key: [`check_key`] against the terminal's key as it is set now.
 pub fn check_quick_key(k: &Key) -> Result<(), KeyRefusal> {
+    check_new(k, quick_key())?;
     check_key(k, (Chord::Terminal, terminal_key()))
+}
+
+/// Alt+V came later than the settable keys: who has it as `own` keeps it, but it is not set anew.
+fn check_new(k: &Key, own: Key) -> Result<(), KeyRefusal> {
+    if *k != own && fixed_chord(k) == Some(Chord::FloatVideo) {
+        return Err(KeyRefusal::Browser(Chord::FloatVideo));
+    }
+    Ok(())
 }
 
 /// Whether `k` may be one of the keys the person sets (the terminal's, the quick message bar's): a key the app can
@@ -439,7 +454,8 @@ fn check_settable(k: &Key) -> Result<(), KeyRefusal> {
     if vk_name(k.vk).is_none() {
         return Err(KeyRefusal::Unnamed);
     }
-    if let Some(c) = fixed_chord(k) {
+    // Alt+V when it is saved already ([`check_new`]): the table reads the person's keys first.
+    if let Some(c) = fixed_chord(k).filter(|c| *c != Chord::FloatVideo) {
         return Err(KeyRefusal::Browser(c));
     }
     Ok(())
@@ -696,6 +712,27 @@ mod tests {
         }
         assert!(repeats(Chord::ZoomIn) && repeats(Chord::ZoomOut));
         assert!(!repeats(Chord::ZoomReset) && !repeats(Chord::FullScreen));
+    }
+
+    #[test]
+    fn alt_v_floats_the_video_unless_the_person_set_it() {
+        let k = Key::new(vk::V, false, false, true);
+        assert_eq!(chord_of(&k), Some(Chord::FloatVideo));
+        assert!(!repeats(Chord::FloatVideo));
+        // Paste and AltGr are not it.
+        for k in [ctrl(vk::V), Key::new(vk::V, true, false, true)] {
+            assert_eq!(chord_of(&k), None);
+        }
+        // Set before the browser had it: it stays, but nobody can set it now.
+        assert_eq!(
+            check_key(&k, (Chord::QuickMessage, DEFAULT_QUICK_KEY)),
+            Ok(())
+        );
+        assert_eq!(check_new(&k, k), Ok(()));
+        for check in [check_terminal_key, check_quick_key] {
+            assert_eq!(check(&k), Err(KeyRefusal::Browser(Chord::FloatVideo)));
+        }
+        assert_eq!(chord_with(&k, k, DEFAULT_QUICK_KEY), Some(Chord::Terminal));
     }
 
     #[test]

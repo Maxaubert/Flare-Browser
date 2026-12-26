@@ -9,6 +9,8 @@ use crate::site_zoom::{self, NO_SITE, SiteZoom};
 pub enum Said {
     Zoom(u16),
     Bookmark(bool),
+    /// No video could float: nothing in the bars says that, so it is always said.
+    CannotFloat,
 }
 
 impl Shell {
@@ -69,9 +71,10 @@ impl Shell {
         }
     }
 
-    /// What to say over the page, once.
+    /// What to say over the selected window's page, once.
     pub fn take_said(&mut self) -> Option<Said> {
-        self.said.take()
+        let here = self.win_id;
+        self.said.take_if(|(win, _)| *win == here).map(|(_, s)| s)
     }
 
     /// How much the page shown is zoomed (1.0: not).
@@ -105,7 +108,7 @@ impl Shell {
         let was = self.zoom.borrow().of_site(site);
         let changed = self.zoom.borrow_mut().set(site, percent);
         let now = self.zoom.borrow().of_site(site);
-        self.said = Some(Said::Zoom(now));
+        self.said = Some((self.win_id, Said::Zoom(now)));
         self.zoom_unsaved |= changed;
         if now == was {
             return;

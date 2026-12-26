@@ -795,6 +795,7 @@ fn wire_settings(app: &AppWindow, win: WinId) {
             c.apply(acts);
         })
     });
+    app.on_media(move |i| with_win(win, move |c| c.media_action(i)));
     app.on_foot_downloads(move || {
         with_win(win, |c| {
             c.hide_tip();

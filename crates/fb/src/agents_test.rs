@@ -20,7 +20,7 @@ fn agent(id: u64, icon: i32, line1: &str, line2: &str, needs: bool) -> AgentRow 
     }
 }
 
-fn some(n: usize) -> Vec<AgentRow> {
+pub(crate) fn some(n: usize) -> Vec<AgentRow> {
     let all = [
         agent(
             1,
@@ -51,11 +51,11 @@ fn some(n: usize) -> Vec<AgentRow> {
     all.into_iter().take(n).collect()
 }
 
-fn set(app: &AppWindow, rows: Vec<AgentRow>) {
+pub(crate) fn set(app: &AppWindow, rows: Vec<AgentRow>) {
     app.set_agents(slint::ModelRc::new(slint::VecModel::from(rows)));
 }
 
-fn save(name: &str, w: &slint::Window) {
+pub(crate) fn save(name: &str, w: &slint::Window) {
     std::thread::sleep(std::time::Duration::from_millis(200));
     slint::platform::update_timers_and_animations();
     let shot = w.take_snapshot().expect("a snapshot");

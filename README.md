@@ -35,6 +35,9 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
   and a field to reply. Claude's questions show there too, with numbered picks.
 - **Agent list:** the AI tools in your terminal tabs have rows in the sidebar: the task, and whether each one works,
   is done or needs you. A click opens its terminal tab. Questions from several agents wait their turn.
+- **Now playing:** a tab that plays sound gets a card in the sidebar, with play, pause and skip where the page's player
+  can be reached. Alt+V floats the video
+  in a small window over the others, and puts it back.
 - **Settings:** one page behind the cog in the title bar (Ctrl+,), with General, Terminal, Extensions, Ad
   blocking and Toolbar sections.
 

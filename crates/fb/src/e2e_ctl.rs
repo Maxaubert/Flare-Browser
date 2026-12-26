@@ -13,6 +13,8 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "new_tab_y": f.new_tab_y,
         "agents_y": f.agents_y,
         "agents_h": f.agents_h,
+        "now_y": f.now_y,
+        "now_h": f.now_h,
         "agents_scroll": f.agents_scroll,
         "foot_y": f.foot_y,
         "field_x": f.field_x,
@@ -668,6 +670,7 @@ impl Ctl {
         state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
         state["agents"] = self.agents_json();
+        state["media"] = self.shell.media_json();
         state["terminals"] = self.plain_json();
         // The keys the page engine's accelerator hook heard (and whether the app took each), and the e2e's typed keys.
         state["page_keys"] = serde_json::json!({
@@ -1006,6 +1009,7 @@ impl Ctl {
             Cmd::TermDock(i) => self.term_dock(i),
             Cmd::TermNewTab => self.term_new_tab(),
             Cmd::AgentClick { term } => self.open_agent(term),
+            Cmd::Media(i) => self.media_action(i),
             Cmd::TermButton => app.invoke_terminal_clicked(),
             Cmd::TermCloseTab(i) => self.term_close_tab(i),
             Cmd::TermPickTab(i) => self.term_pick_tab(i),
