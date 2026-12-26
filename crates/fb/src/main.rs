@@ -407,10 +407,36 @@ fn e2e_attributes(
 /// (`keymap::layout_free_vk`): Slint gives no scan code, so the key's state is read. Call it in Slint's own key
 /// callback, while the key is down.
 pub(crate) fn slint_vk(text: &str, ctrl: bool) -> Option<u32> {
-    if ctrl && fb_win::keyboard::scan_down(keymap::BACKQUOTE_SCAN) {
+    slint_vk_with(text, ctrl, || {
+        fb_win::keyboard::scan_down(keymap::BACKQUOTE_SCAN)
+    })
+}
+
+/// [`slint_vk`], told whether the key left of 1 is held. A modifier key alone is no key: Slint reports the held ones
+/// when the window gets the keys, so a Ctrl+` that opened the terminal from a page closed it again (2026-12-26).
+fn slint_vk_with(text: &str, ctrl: bool, backquote_held: impl Fn() -> bool) -> Option<u32> {
+    if keymap::is_lone_modifier(text) {
+        return None;
+    }
+    if ctrl && backquote_held() {
         return Some(keymap::vk::OEM_3);
     }
     keymap::vk_of_slint(text)
+}
+
+#[cfg(test)]
+mod slint_vk_test {
+    use super::{keymap, slint_vk_with};
+
+    #[test]
+    fn a_held_modifier_is_not_the_terminals_key_again() {
+        // The window gets the keys while Ctrl+` is still down: Slint reports the Ctrl by itself.
+        assert_eq!(slint_vk_with("\u{11}", true, || true), None);
+        assert_eq!(slint_vk_with("\u{10}", true, || true), None);
+        // The key itself, as a Norwegian layout types it.
+        assert_eq!(slint_vk_with("|", true, || true), Some(keymap::vk::OEM_3));
+        assert_eq!(slint_vk_with("t", true, || false), Some(keymap::vk::T));
+    }
 }
 
 /// The app's own job's handle (0: none), for the e2e's look at what is in it.
