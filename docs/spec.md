@@ -267,7 +267,7 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   and keeps the keys (the page's autofocus does not take them), that load is no history visit and Ctrl+Shift+T does
   not reopen it; other tabs' suggestions do not offer it as an open tab. Restored tabs,
   links and duplicates are ordinary tabs.
-- Links on that page (Max, 2026-12-26): one that asks for a new tab opens in the page's own tab, so no "New tab" stays behind
+- Links on that page (Max, 2026-12-26): one of the page itself (not of a frame in it) that asks for a new tab opens in its own tab, so no "New tab" stays behind
   in the list ("Open its links in the same tab", on by default; `links_same_tab`). Ctrl+click, the middle button, a window
   with a size or a blank one (sign-ins) and a pinned tab's links open another tab as ever. A form sent to a new tab by POST
   arrives without its data (the engine does not say that it was one); switch the setting off for such a page.
