@@ -382,6 +382,7 @@ fn what_a_spare_asks_for_is_refused() {
         tab: spare.clone(),
         url: "https://example.com/".into(),
         behind: false,
+        link: false,
         ask: None,
     });
     s.on_event(WebEvent::Permission {

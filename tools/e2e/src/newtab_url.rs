@@ -4,6 +4,8 @@
 //! - `newtab-url`: the address is set through the settings page's New tab section; a new tab opens it with an empty
 //!   address field that has the keys, no frame of the page area is empty on the way, the load is no visit, a click on
 //!   the page or Escape shows the address, Enter takes the tab elsewhere, and a restart keeps the setting.
+//! - `newtab-links`: a link that asks for a new tab takes over the new tab page's own tab; Ctrl+click, and every link
+//!   with the setting off, opens another.
 //! - `newtab-first-paint`: a page that loads long shows as soon as it has something to show.
 //! - `newtab-url-focus` (hidden desktop, `--e2e-focus`): the page grabs for the keys (`autofocus`, late `focus()`);
 //!   typed keys, delivered as Windows delivers them, still land in the address field.
@@ -114,6 +116,44 @@ pub fn shows_at_first_paint(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("{bare} empty frames while a new tab came up"));
     }
     at_first_paint(&shown)
+}
+
+pub fn links(ctx: &Ctx) -> Result<(), String> {
+    let home = format!("{}/opener", ctx.base);
+    let target = format!("{}/popup-target", ctx.base);
+    for same in [true, false] {
+        // The setting is on when nothing is saved for it.
+        let mut start = json!({"custom": true, "address": home});
+        if !same {
+            start["links_same_tab"] = json!(false);
+        }
+        let settings = json!({"new_tab_address": start});
+        let mut run = start_with_settings(ctx, "/page-a", "fb-e2e page a", settings)?;
+        run.key("ctrl+t")?;
+        let opener = |s: &Value| front_title(s, "fb-e2e opener") && s["loading"] != true;
+        run.wait_for("the new tab page", WAIT, opener)?;
+        let count = |s: &Value| s["tabs"].as_array().map_or(0, Vec::len);
+        let there = |s: &Value| front_url(s) == target && front_title(s, "fb-e2e popup target");
+        crate::glance::click(&mut run, "blank", 0)?;
+        let s = run.wait_for("the link's page", WAIT, there)?;
+        let want = if same { 2 } else { 3 };
+        check(count(&s) == want, &format!("{want} tabs"), &s)?;
+        if same {
+            // Back, and with Ctrl. The click the app lent the page is over by then: the test's own clicks are not the
+            // mouse's, so they would pass for it.
+            std::thread::sleep(Duration::from_secs(6));
+            run.key("alt+left")?;
+            run.wait_for("the new tab page again", WAIT, opener)?;
+            crate::glance::press(&mut run, "blank", "left", 2)?;
+            let s = run.wait_for("a tab behind", WAIT, |s| count(s) == 3)?;
+            check(front_url(&s) == home, "the page stays in front", &s)?;
+            crate::glance::click(&mut run, "blank", 0)?;
+            let s = run.wait_for("the link's page again", WAIT, there)?;
+            check(count(&s) == 3, "no further tab", &s)?;
+        }
+        run.quit()?;
+    }
+    Ok(())
 }
 
 pub fn set_and_use(ctx: &Ctx) -> Result<(), String> {

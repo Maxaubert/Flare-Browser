@@ -416,12 +416,20 @@ impl Shell {
                 );
             }
             WebEvent::NewTab {
-                tab, url, behind, ..
+                tab,
+                url,
+                behind,
+                link,
+                ..
             } => {
                 // A closed popup's page lives on for its download. It opens nothing: the window in front is not its own,
                 // and may be of the other kind (private).
                 if self.window_of(&tab).is_none() || is_private(&tab) != self.win.private {
                     log::info!("a page with no tab asked for a window: refused");
+                    return Vec::new();
+                }
+                if link && !behind && self.start_keeps_links(&tab) {
+                    self.page_follows(&tab, &url);
                     return Vec::new();
                 }
                 if let Some(p) = self.pages.get_mut(&tab) {

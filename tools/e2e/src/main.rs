@@ -302,6 +302,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     ("sidebar-newtab", tabs::new_tab_row, Needs::Nothing),
+    ("newtab-links", newtab_url::links, Needs::Nothing),
     ("newtab-url", newtab_url::set_and_use, Needs::Nothing),
     ("newtab-url-fast", newtab_smooth::url_fast, Needs::Nothing),
     (

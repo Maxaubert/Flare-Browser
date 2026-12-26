@@ -260,6 +260,7 @@ fn links_and_duplicates_are_ordinary_tabs_and_the_default_is_unchanged() {
         tab: id,
         url: "http://127.0.0.1:1/link".into(),
         behind: false,
+        link: false,
         ask: None,
     });
     assert!(!s.is_untouched(s.active().unwrap()));
@@ -267,6 +268,56 @@ fn links_and_duplicates_are_ordinary_tabs_and_the_default_is_unchanged() {
     s.new_blank_tab();
     assert_eq!(s.page().url, START_PAGE);
     assert!(!s.is_untouched(s.active().unwrap()));
+}
+
+#[test]
+fn a_link_on_the_new_tab_page_opens_in_its_tab() {
+    let (mut s, fake, seen, id) = open_new();
+    drain(&mut s, &seen);
+    let home = s.start_page().url().unwrap();
+    // The site moves it on by itself (a sign-in): still the new tab page.
+    let landed = "http://127.0.0.1:1/dash".to_string();
+    land(&mut s, &id, &landed);
+    s.touch(&id);
+    let link = |s: &mut Shell, tab: &str, link: bool, behind: bool| {
+        let before = s.tabs().len();
+        s.on_event(WebEvent::NewTab {
+            tab: tab.into(),
+            url: "http://127.0.0.1:1/link".into(),
+            behind,
+            link,
+            ask: None,
+        });
+        s.tabs().len() - before
+    };
+    assert_eq!(link(&mut s, &id, true, false), 0);
+    // The page goes there by itself, and the address stays the page's until the new one is there.
+    let sent = fake.calls().iter().any(|c| {
+        matches!(c, Call::Cdp(t, _, method, params) if *t == id && method == "Runtime.evaluate"
+            && params.contains(r#"location.assign(\"http://127.0.0.1:1/link\")"#))
+    });
+    assert!(sent);
+    assert_eq!(
+        (s.active(), s.page().url.as_str()),
+        (Some(id.as_str()), landed.as_str())
+    );
+    // From the page it led to, a link gets its tab as ever.
+    land(&mut s, &id, "http://127.0.0.1:1/link");
+    assert_eq!(link(&mut s, &id, true, false), 1);
+    // Back on the page, or at the address itself: the same again.
+    for at in [landed.as_str(), home.as_str()] {
+        land(&mut s, &id, at);
+        assert_eq!(link(&mut s, &id, true, false), 0, "{at}");
+    }
+    // Ctrl+click, and a window that works with the page (a sign-in), get their tab.
+    land(&mut s, &id, &home);
+    assert_eq!(link(&mut s, &id, true, true), 1);
+    assert_eq!(link(&mut s, &id, false, false), 1);
+    // Switched off.
+    let mut start = s.start_page().clone();
+    start.links_apart = true;
+    s.set_start_page(start);
+    assert_eq!(link(&mut s, &id, true, false), 1);
 }
 
 #[test]

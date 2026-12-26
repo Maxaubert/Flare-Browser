@@ -51,7 +51,7 @@ export global SettingsKeys {
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
     out property <string> rooms: "rooms room project projects workspace group tabs sets switch new room name colour remove ctrl+shift+page down up";
     out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
-    out property <string> nt-start: "new tab page custom address url default home start page open website icon home spark flame compass grid window coffee";
+    out property <string> nt-start: "new tab page custom address url default home start page open website links same tab icon home spark flame compass grid window coffee";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
     out property <string> nt-pic: "new tab picture wallpaper choose file image photo dark layer";
     out property <string> nt-count: "new tab tiles how many sites most visited 4 8 12 hide x add plus your added";
@@ -955,6 +955,9 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> start-address;
     in property <string> start-error;
     callback start-mode-picked(int);
+    // Links on the custom address's page open in its own tab.
+    in property <bool> start-links: true;
+    callback start-links-toggled();
     // The icon of a new tab: 0 the site's own (a custom address only), then as `Glyphs.page` from 11.
     in property <int> start-icon;
     // The first letter of the custom address's site, on the "Site's own" tile.
@@ -1422,6 +1425,13 @@ export component SettingsPage inherits Rectangle {
                                     escape => { root.close(); }
                                 }
                             }
+                        }
+                        if root.start-custom: SwitchRow {
+                            divider: true;
+                            title: "Open its links in the same tab";
+                            line: "A link on your new tab page takes over that tab. Ctrl+click still opens another one.";
+                            checked: root.start-links;
+                            toggled => { root.start-links-toggled(); }
                         }
                         StackRow {
                             divider: true;

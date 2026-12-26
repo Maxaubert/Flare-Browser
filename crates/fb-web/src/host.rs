@@ -2522,6 +2522,20 @@ fn hear_audio(webview: &ICoreWebView2, sink: ViewSink) {
     let _ = unsafe { w8.add_IsDocumentPlayingAudioChanged(&h, &mut token) };
 }
 
+/// The page itself asked for the window, not a frame in it (an ad, a widget of another site). False when the Runtime
+/// cannot say.
+fn from_main_frame(args: &ICoreWebView2NewWindowRequestedEventArgs) -> bool {
+    let mut kind = COREWEBVIEW2_FRAME_KIND::default();
+    // SAFETY: `args` are the live arguments of the callback; `kind` is a valid out value.
+    let told = unsafe {
+        args.cast::<ICoreWebView2NewWindowRequestedEventArgs3>()
+            .and_then(|a3| a3.OriginalSourceFrameInfo())
+            .and_then(|f| f.cast::<ICoreWebView2FrameInfo2>())
+            .and_then(|f| f.FrameKind(&mut kind))
+    };
+    told.is_ok() && kind == COREWEBVIEW2_FRAME_KIND_MAIN_FRAME
+}
+
 /// A page's answer to a request for a window ([`popup_plan`]): one after the person's click opens as a new
 /// tab beside the page ([`WebEvent::NewTab`]); a request no click started, or an address that may not open,
 /// opens nothing. The new tab keeps its link to the page (`window.opener`, a sign-in needs it) through `asks`; without
@@ -2609,6 +2623,7 @@ fn take_new_windows(
             .filter(|_| route == WindowRoute::NewTab && !behind)
             .and_then(|a| a.hold(&args));
         let blank = uri.trim().is_empty() || uri.trim().eq_ignore_ascii_case("about:blank");
+        let link = !(features || blank || blob) && from_main_frame(&args);
         match route {
             // A blank window is for the page that asked to write into or to send somewhere: without its link to
             // the page it shows nothing, ever.
@@ -2617,6 +2632,7 @@ fn take_new_windows(
                 tab,
                 url: if blank { "about:blank".into() } else { uri },
                 behind,
+                link,
                 ask,
             }),
             WindowRoute::InPlace => {
