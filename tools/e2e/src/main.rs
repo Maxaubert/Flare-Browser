@@ -221,6 +221,11 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         ext_install::popup_focus,
         Needs::HiddenDesktop,
     ),
+    (
+        "first-page-back",
+        newtab_url::first_page_back,
+        Needs::Nothing,
+    ),
     ("pages-tabs", pages_nav::tabs_scenario, Needs::Nothing),
     ("favicon-sharp", pages_nav::favicon_sharp, Needs::Nothing),
     (
