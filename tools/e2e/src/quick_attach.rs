@@ -373,8 +373,8 @@ pub fn again(ctx: &Ctx) -> Result<(), String> {
     run.script(false, select)?;
     chord(&mut run, "ctrl+space")?;
     shot(ctx, &mut run, "attach-buy", |s| chip(s) == "Buy now")?;
-    // The agent's name over its icon stays clear of the chip.
-    click(&mut run, "hover-agent", 0)?;
+    // The tip over the model's chip stays clear of the attachment's.
+    click(&mut run, "hover-chip", 0)?;
     shot(ctx, &mut run, "attach-tip", |s| {
         s["quick"]["picker"]["tip_shown"] == true
     })?;
@@ -853,7 +853,7 @@ pub fn prompts(ctx: &Ctx) -> Result<(), String> {
         s["quick"]["text"] == "Text 3. and more"
     })?;
     send(&mut run, "", 2)?;
-    // The send button does what Enter does, also after the agent menu was opened and shut over the list.
+    // The send button does what Enter does, also after the model list was opened and shut over the list.
     chord(&mut run, "ctrl+space")?;
     run.wait_for("the bar", WAIT, |s| {
         bar_open(s) && s["quick"]["shown"] == 1.0
@@ -861,7 +861,7 @@ pub fn prompts(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "type-here", "text": "/p3"}))?;
     run.wait_for("the menu for /p3", WAIT, |s| menu(s) == 3)?;
     chord(&mut run, "alt+a")?;
-    run.wait_for("the agent menu", WAIT, |s| menu(s) == 1)?;
+    run.wait_for("the model list", WAIT, |s| menu(s) == 2)?;
     press(&mut run, "escape")?;
     run.wait_for("the prompts' menu is back", WAIT, |s| menu(s) == 3)?;
     run.cmd(json!({"do": "quick-click", "what": "send"}))?;

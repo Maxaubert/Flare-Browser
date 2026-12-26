@@ -269,12 +269,7 @@ pub fn hookless(ctx: &Ctx) -> Result<(), String> {
     let command = format!("node '{}'", script.to_string_lossy().replace('\\', "/"));
     run.cmd(json!({"do": "quick-agent-cmd", "agent": "codex", "command": command}))?;
     open_bar(ctx, &mut run, "agents-hookless")?;
-    chord(&mut run, "alt+a")?;
-    run.cmd(json!({"do": "press", "key": "down"}))?;
-    run.cmd(json!({"do": "press", "key": "enter"}))?;
-    run.wait_for("Codex picked", WAIT, |s| {
-        s["quick"]["picker"]["agent"] == "codex" && s["quick"]["picker"]["menu"] == 0
-    })?;
+    choose_codex(&mut run)?;
     run.cmd(json!({"do": "type-here", "text": TASK}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     let s = run.wait_for("Codex read the text", BOOT, |s| got(s, 1).is_some())?;
@@ -507,17 +502,22 @@ pub fn refused(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// The bar opens on the tab in front, and a text goes with Codex picked: a restart, while its slow start runs.
-fn restart_with_codex(ctx: &Ctx, run: &mut Run, text: &str) -> Result<(u64, u64), String> {
-    // A terminal with the keys keeps Ctrl+Space.
-    run.cmd(json!({"do": "term-hide"}))?;
-    open_bar(ctx, run, "agents-restart")?;
+/// Picks the first Codex model of the open bar's list.
+fn choose_codex(run: &mut Run) -> Result<(), String> {
     let rows = run.state().ok_or("no state")?["quick"]["picker"]["rows"].clone();
     let model = (rows.as_array().into_iter().flatten())
         .find(|r| r[0] == "codex")
         .and_then(|r| r[1].as_str())
         .ok_or("no Codex model in the list")?;
-    crate::quick::choose(run, "codex", model)?;
+    crate::quick::choose(run, "codex", model)
+}
+
+/// The bar opens on the tab in front, and a text goes with Codex picked: a restart, while its slow start runs.
+fn restart_with_codex(ctx: &Ctx, run: &mut Run, text: &str) -> Result<(u64, u64), String> {
+    // A terminal with the keys keeps Ctrl+Space.
+    run.cmd(json!({"do": "term-hide"}))?;
+    open_bar(ctx, run, "agents-restart")?;
+    choose_codex(run)?;
     run.cmd(json!({"do": "type-here", "text": text}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     let s = run.wait_for("the restart", WAIT, |s| !s["quick"]["restart"].is_null())?;
