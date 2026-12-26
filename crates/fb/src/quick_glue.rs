@@ -664,6 +664,11 @@ fn restart_hold(
     }
 }
 
+/// The tabs with an Enter owed, parted: those that still ask the person, and those whose Enter goes now.
+fn still_owed(owed: &[u64], asks: impl Fn(u64) -> bool) -> (Vec<u64>, Vec<u64>) {
+    owed.iter().partition(|&&id| asks(id))
+}
+
 /// The tab in front once `gone` closed and `stays` took its place: the person who went to another tab meanwhile stays
 /// there.
 fn front_after(front: Option<u64>, gone: u64, stays: u64) -> Option<u64> {
@@ -724,6 +729,9 @@ pub struct QuickUi {
     enter_then_text: bool,
     /// When the first look at the screen after that line was, and whether its "Switch model?" got its Yes.
     line_since: Option<Instant>,
+    /// The tabs whose Enter waits until the person answered what they ask ([`Ctl::quick_enter`]).
+    enters_owed: Vec<u64>,
+    owed_timer: slint::Timer,
     line_said_yes: bool,
     /// The lines typed before a text (e2e).
     preludes: Vec<String>,
@@ -753,6 +761,8 @@ impl QuickUi {
             after_prelude: None,
             enter_then_text: false,
             line_since: None,
+            enters_owed: Vec::new(),
+            owed_timer: slint::Timer::default(),
             line_said_yes: false,
             preludes: Vec::new(),
             restart: None,
@@ -1625,21 +1635,9 @@ impl Ctl {
         true
     }
 
-    /// The Enter after a paste is due: into its tab, and after a line's Enter the text behind it a moment later. A
-    /// permission prompt or a question that opened since the paste would take it for its answer: it waits until the
-    /// person gave theirs.
+    /// The Enter after a paste is due: into its tab, and after a line's Enter the text behind it a moment later.
     fn quick_enter_due(&mut self) {
         let win = self.win_id;
-        let to = self.win.quick.enter_for;
-        if to.is_some() && self.session_facts(to).waiting {
-            self.win
-                .quick
-                .enter_timer
-                .start(slint::TimerMode::SingleShot, LINE_LOOK, move || {
-                    with_win(win, Ctl::quick_enter_due)
-                });
-            return;
-        }
         if let Some(id) = self.win.quick.enter_for.take() {
             self.quick_enter(id);
             if std::mem::take(&mut self.win.quick.enter_then_text) {
@@ -1822,7 +1820,18 @@ impl Ctl {
     }
 
     /// The Enter after a paste, into the tab it went to (if that tab is still there and its shell has not ended).
+    ///
+    /// Every Enter of the bar's goes through here. A permission prompt or a question that opened in that tab since the
+    /// paste would take it for its answer: the Enter is owed to the tab until the person gave theirs.
     fn quick_enter(&mut self, id: u64) {
+        if self.session_facts(Some(id)).waiting {
+            log::info!("the quick message's Enter waits: terminal tab {id} asks the person");
+            if !self.win.quick.enters_owed.contains(&id) {
+                self.win.quick.enters_owed.push(id);
+            }
+            self.quick_owed_soon();
+            return;
+        }
         let written = self
             .win
             .term
@@ -1831,6 +1840,29 @@ impl Ctl {
             .is_some_and(|p| p.send_enter(id));
         if !written {
             log::info!("the quick message's Enter found no tab {id}");
+        }
+    }
+
+    fn quick_owed_soon(&mut self) {
+        let win = self.win_id;
+        self.win
+            .quick
+            .owed_timer
+            .start(slint::TimerMode::SingleShot, LINE_LOOK, move || {
+                with_win(win, Ctl::quick_owed_enters)
+            });
+    }
+
+    /// The Enters owed ([`Ctl::quick_enter`]) go to the tabs that ask no more; a tab that closed or ended gets none.
+    fn quick_owed_enters(&mut self) {
+        let owed = std::mem::take(&mut self.win.quick.enters_owed);
+        let (wait, go) = still_owed(&owed, |id| self.session_facts(Some(id)).waiting);
+        self.win.quick.enters_owed = wait;
+        for id in go {
+            self.quick_enter(id);
+        }
+        if !self.win.quick.enters_owed.is_empty() {
+            self.quick_owed_soon();
         }
     }
 
@@ -2471,6 +2503,14 @@ mod tests {
         q.keep(&Msg::page("errors"));
         assert_eq!(q.open_text(""), "mine");
         assert_eq!(q.attach.list.len(), 1);
+    }
+
+    /// Security review of PR 210: a tab that asks the person gets no Enter, whatever another tab does.
+    #[test]
+    fn an_enter_owed_waits_for_its_own_tab_s_answer() {
+        assert_eq!(still_owed(&[1, 2, 3], |id| id == 2), (vec![2], vec![1, 3]));
+        assert_eq!(still_owed(&[2], |_| true), (vec![2], vec![]));
+        assert_eq!(still_owed(&[], |_| true), (vec![], vec![]));
     }
 
     /// Review of PR 52: a line held for the old agent (Claude's `/model opus`) never reaches the new one, and the new
