@@ -364,6 +364,9 @@ fn start(
     let mut shell = Shell::new(Box::new(host), downloads_folder)
         .with_sleep(sleep)
         .with_start_page(start)
+        .with_zoom(site_zoom::SiteZoom::from_value(
+            &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(site_zoom::SETTINGS_KEY),
+        ))
         .with_blank_ahead(!(args.e2e && args.e2e_no_view_ahead));
     // The theme the profile chose, told to the engine before its first view.
     let theme_ui = theme_glue::ThemeUi::new(profile, args.e2e);
@@ -510,6 +513,7 @@ fn start(
             let _ = slint::invoke_from_event_loop(move || with_app(|c| c.icons_loaded(list)));
         }),
         saved_icons: HashMap::new(),
+        zoom_file: Default::default(),
         saved_marks: Default::default(),
         tint_prefs: tab_colour::Prefs::from_value(
             &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_colour::SETTINGS_KEY),
@@ -752,6 +756,7 @@ impl Ctl {
         self.quick_win_tick();
         self.omni_window_tick();
         self.dl_popup_tick();
+        self.full_edge_tick();
         // The restore card is the first window's.
         if self.win_id == MAIN_WINDOW {
             self.crash_win_tick();

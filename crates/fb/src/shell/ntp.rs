@@ -360,7 +360,7 @@ impl Shell {
     }
 
     /// The tab `id` is a blank one the built-in new tab page would stand in for, in front or not.
-    fn blank_fallback(&self, id: &str) -> bool {
+    pub(super) fn blank_fallback(&self, id: &str) -> bool {
         !self.web_ntp_for(id)
             && self.app_page_of(id).is_none()
             && self

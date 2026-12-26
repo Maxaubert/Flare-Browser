@@ -115,8 +115,8 @@ impl Ctl {
         app.set_window_look(l.index());
         app.set_hide_forward(self.win.window_look.hide_forward);
         app.set_window_look_note(self.win.window_look.note.clone().unwrap_or_default().into());
-        // A page in full screen reaches the monitor's corners.
-        let radius = if self.shell.page_full().is_some() {
+        // In full screen the page reaches the monitor's corners.
+        let radius = if self.shell.bars_hidden() {
             0.0
         } else {
             (l.card_radius() * f64::from(app.window().scale_factor())).round()

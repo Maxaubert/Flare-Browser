@@ -17,6 +17,8 @@ pub mod filter;
 pub mod glance;
 #[cfg(windows)]
 pub mod host;
+#[cfg(windows)]
+mod page_zoom;
 mod scripts;
 #[cfg(windows)]
 pub mod sizer;

@@ -45,6 +45,10 @@ pub struct KeyPress {
 /// Escape). The hook cannot wait: WebView2 needs the answer before it returns.
 pub type KeyFilter = Rc<dyn Fn(&KeyPress) -> bool>;
 
+/// The zoom a tab's page at an address starts with (1 is 100 %). The host asks as a document commits, inside the
+/// engine's callback, so it must answer at once.
+pub type ZoomRule = Rc<dyn Fn(&str) -> f64>;
+
 /// What kind of thing a page asks the network for, as the request filter sees it. A tab's own page (its main
 /// frame's document) is never asked about: only what the page loads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,6 +373,12 @@ pub enum WebEvent {
         tab: String,
         on: bool,
     },
+    /// The person zoomed the tab's page with the wheel or a key the page let be; `url` is the page's address, `percent` its zoom now.
+    Zoom {
+        tab: String,
+        url: String,
+        percent: u16,
+    },
     /// The engine answered a `suspend` of the tab's page: `ok` when the page is suspended now (level 1 of tab
     /// sleeping, spec section 10.1).
     Suspended {
@@ -486,6 +496,7 @@ impl WebEvent {
             | WebEvent::Key { tab, .. }
             | WebEvent::Focus { tab, .. }
             | WebEvent::FullScreen { tab, .. }
+            | WebEvent::Zoom { tab, .. }
             | WebEvent::Suspended { tab, .. }
             | WebEvent::Resumed { tab, .. }
             | WebEvent::Audio { tab, .. }
@@ -672,6 +683,7 @@ impl WebEvent {
             WebEvent::Key { .. } => "Key",
             WebEvent::Focus { .. } => "Focus",
             WebEvent::FullScreen { .. } => "FullScreen",
+            WebEvent::Zoom { .. } => "Zoom",
             WebEvent::Suspended { .. } => "Suspended",
             WebEvent::Resumed { .. } => "Resumed",
             WebEvent::Audio { .. } => "Audio",
@@ -789,6 +801,8 @@ pub struct ControllerProbe {
     pub memory_low: bool,
     /// The engine says the page is silenced (`IsMuted`).
     pub muted: bool,
+    /// The page's zoom as the engine has it, in thousandths (1000 is 100 %).
+    pub zoom_milli: u32,
 }
 
 /// The colour scheme pages are told the person prefers (`prefers-color-scheme`). The app turns "System" into one of
@@ -943,6 +957,8 @@ pub trait WebBackend {
     /// Sets the browser's own zoom of the view in `slot` (PR 17: a toolbar popup taller than the page area is
     /// zoomed out to fit, so nothing of it is cut).
     fn set_view_zoom(&mut self, slot: &Slot, factor: f64);
+    /// The zoom each page starts with, for the views made later. Before the first view.
+    fn set_zoom_rule(&mut self, rule: ZoomRule);
     /// Rounds the corners of the overlay view in `slot` to `radius` device pixels (a window region on the view's own
     /// window, that follows its box; 0: square again). PR 17: the toolbar popup's frame. A page view follows
     /// `set_page_corners`.
@@ -1080,6 +1096,13 @@ mod tests {
             result: Err("private words".into()),
         };
         assert_eq!(format!("{found:?}"), "WebEvent::Found");
+        let z = WebEvent::Zoom {
+            tab: "t1".into(),
+            url: "https://private.example/?token=abc".into(),
+            percent: 125,
+        };
+        assert_eq!(format!("{z:?}"), "WebEvent::Zoom");
+        assert_eq!(z.tab(), Some("t1"));
     }
 
     #[test]

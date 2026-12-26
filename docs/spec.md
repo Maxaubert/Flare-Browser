@@ -319,7 +319,22 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   (350 ms in, 3.8 s there, 700 ms out). It also ends with another tab in front, a permission question, a bar or page
   opened by its key, or a closed or failed page. Out of it, the page takes the keys back, but never from a field, bar
   or tab that has them by then (Ctrl+T, Ctrl+L, Ctrl+F), nor from the terminal, docked or in its own window. The link popup's page can do the same; Escape then ends the full screen
-  first, the popup next. F11 for the whole browser is not built.
+  first, the popup next. F11 does the same for
+  the whole browser: the sidebar and the top row go, the find bar and the docked terminal stay, and the banner says "To
+  exit full screen, press F11". Escape stays the page's. A video in it comes back to it; F11 over a video ends both.
+  Ctrl+T and Ctrl+L open the centered bar, as the address field is hidden. It is per window and never saved. The
+  pointer at the top edge brings the banner back for as long as it is near, and a click on it leaves. A new zoom and a
+  bookmark by its key are said in the banner's place for a moment, and a download shows its card at the top right. F11 is
+  the app's in every page, as Ctrl+F is.
+- Page zoom (2026-12-24): Ctrl+plus and Ctrl+minus go a step (25 to 500 %, the engine's own steps), Ctrl+0 back to the
+  default, and Ctrl and the wheel is the engine's. A page gets these keys first and may use them itself, but for Ctrl+0
+  while it is zoomed. A zoom is kept per site (scheme, name and port) and reaches every open
+  page of it, in every window; a suspended one takes it as it shows. The default is Settings, Look, "Page zoom" (50 to
+  500 %); a site zoomed by hand keeps its own. While a page is not at the default, a chip left of the star says the
+  percent; a click resets it. It hides before a permission icon does. Saved as `page_zoom` in `settings.json`, 300 sites at most. A delete
+  from the history takes the zooms of the sites it no longer holds, as their icons. The new tab page and the other pages
+  with no site share a zoom of their own, 100 % to begin with whatever the default is. Known: going to a site with another zoom, the first frame is often drawn at the old one (the
+  engine puts a zoom on after the page has started).
 - Session: the tab list, order, pinned state, active tab and window placement are saved on change. On start, tabs come back. Only the active tab loads. The others start asleep and load on first click. This is also the first RAM lever.
 - Pop-ups and new-window requests follow Flare's `popups.rs` plan: open as a new tab, or block. The tab opens beside its
   page, in front. A link clicked with Ctrl or the middle button opens behind it, after the ones opened so before

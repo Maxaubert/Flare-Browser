@@ -15,13 +15,19 @@ impl Shell {
 
     // ---- keys ----
 
-    /// Hands the page's key hook the chord table: a chord never reaches the page.
+    /// Hands the page's key hook the chord table: a chord never reaches the page, but for the zoom keys
+    /// ([`Shell::takes_zoom_key`]).
     pub fn take_keys(&mut self) {
         let glance = std::rc::Rc::clone(&self.glance_keys);
+        let zoom = std::rc::Rc::clone(&self.zoom_key);
         self.web
             .set_key_filter(std::rc::Rc::new(move |k: &fb_web::KeyPress| {
-                Shell::takes_key(&Key::new(page_vk(k), k.ctrl, k.shift, k.alt))
-                    || Shell::popup_takes(k)
+                chord_of(&Key::new(page_vk(k), k.ctrl, k.shift, k.alt)).is_some_and(|c| match c {
+                    Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => {
+                        Shell::takes_zoom_key(&zoom, c)
+                    }
+                    _ => true,
+                }) || Shell::popup_takes(k)
                     || (glance.get()
                         && k.vk == fb_tabs::keymap::vk::ESCAPE
                         && !(k.ctrl || k.shift || k.alt))
@@ -33,8 +39,7 @@ impl Shell {
         k.overlay && k.vk == fb_tabs::keymap::vk::ESCAPE
     }
 
-    /// Whether the app takes this key from the page (the page's key hook asks, and must be answered at
-    /// once).
+    /// Whether this key is the app's while the window has the keys.
     pub fn takes_key(k: &Key) -> bool {
         chord_of(k).is_some()
     }
@@ -92,6 +97,10 @@ impl Shell {
     fn on_chord(&mut self, chord: Chord) -> Vec<UiAct> {
         self.close_menu();
         self.close_bookmark_menu();
+        if chord == Chord::FullScreen {
+            self.toggle_browser_full();
+            return Vec::new();
+        }
         // The bars, the pages and the terminal have no room beside a page in full screen: it ends for them. (A new
         // front tab ends it too, in `front_changed`.)
         if !matches!(
@@ -102,6 +111,9 @@ impl Shell {
                 | Chord::NextTab
                 | Chord::PrevTab
                 | Chord::CloseTab
+                | Chord::ZoomIn
+                | Chord::ZoomOut
+                | Chord::ZoomReset
         ) {
             self.end_full();
         }
@@ -146,7 +158,9 @@ impl Shell {
             Chord::Back => return self.go(Nav::Back),
             Chord::Forward => return self.go(Nav::Forward),
             Chord::Bookmark => {
-                self.toggle_star();
+                if let Some(on) = self.toggle_star() {
+                    self.said = Some(Said::Bookmark(on));
+                }
             }
             Chord::History => return self.toggle_history(),
             Chord::Bookmarks => return self.toggle_bookmarks(),
@@ -154,6 +168,9 @@ impl Shell {
             Chord::Terminal => return vec![UiAct::ToggleTerminal],
             Chord::Settings => return self.toggle_settings(),
             Chord::QuickMessage => return self.open_quick(),
+            Chord::ZoomIn | Chord::ZoomOut => self.zoom_step(chord == Chord::ZoomIn),
+            Chord::ZoomReset => self.zoom_reset(),
+            Chord::FullScreen => {}
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.win.find.open || self.win.find.query.is_empty() {

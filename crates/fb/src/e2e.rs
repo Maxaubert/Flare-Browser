@@ -63,6 +63,12 @@ pub enum Cmd {
     },
     /// Ctrl let go (ends a Ctrl+Tab walk).
     CtrlUp,
+    /// A click on the zoom chip; the choice at a place of Settings' "Page zoom".
+    ZoomChip,
+    ZoomDefault(usize),
+    /// In F11's full screen: the pointer is at the window's top edge, or no more; a click on the banner it brings.
+    FullEdge(bool),
+    FullBannerClick,
     /// Text typed into the address field, then Enter.
     Address(String),
     /// A click on the tab row at `index`.
@@ -216,6 +222,8 @@ pub enum Cmd {
     /// A key typed into the window that has the keys, as Windows delivers it (`fb_win::page_key`): only under
     /// `--e2e-focus` on the hidden desktop, where the page engine's own window can hold the keys.
     OsKey(Key),
+    /// Ctrl and one notch of the wheel, sent to the page as `OsKey` sends a key.
+    OsWheel(bool),
     /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
     TermDock(i32),
     /// The panel's New, a tab's close button, and Hide.
@@ -466,6 +474,8 @@ pub fn parse_key(text: &str) -> Option<Key> {
             "space" => k.vk = vk::SPACE,
             "`" | "backtick" => k.vk = vk::OEM_3,
             "comma" => k.vk = vk::OEM_COMMA,
+            "plus" => k.vk = vk::OEM_PLUS,
+            "minus" => k.vk = vk::OEM_MINUS,
             f if f.len() >= 2 && f.starts_with('f') && f[1..].parse::<u32>().is_ok() => {
                 let n: u32 = f[1..].parse().ok()?;
                 if !(1..=12).contains(&n) {
@@ -643,6 +653,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "settings" => Cmd::Settings,
         "settings-actions" => Cmd::SettingsActions,
         "settings-close" => Cmd::SettingsClose,
+        "zoom-chip" => Cmd::ZoomChip,
+        "full-edge" => Cmd::FullEdge(v["on"].as_bool()?),
+        "full-banner-click" => Cmd::FullBannerClick,
+        "zoom-default" => Cmd::ZoomDefault(index("index")?),
         "extensions" => Cmd::Extensions,
         "ext-close" => Cmd::ExtClose,
         "ext-install" => Cmd::ExtInstall(v["text"].as_str()?.to_string()),
@@ -659,6 +673,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             _ => return None,
         }),
         "popup-key" => Cmd::PopupKey(parse_key(v["key"].as_str()?)?),
+        "os-wheel" => Cmd::OsWheel(v["up"].as_bool()?),
         "os-key" => Cmd::OsKey(parse_key(v["key"].as_str()?)?),
         "term-dock" => Cmd::TermDock(match v["place"].as_str()? {
             "right" => 0,
@@ -993,6 +1008,7 @@ fn probe_json(probe: Option<&ControllerProbe>) -> Value {
             "suspended": p.suspended,
             "memory_low": p.memory_low,
             "muted": p.muted,
+            "zoom": p.zoom_milli,
         })
     }))
 }

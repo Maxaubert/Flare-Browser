@@ -87,6 +87,14 @@ pub enum Chord {
     /// Ctrl+Space by default, or the key set on the settings page: the quick message bar opens over the page. A focused
     /// terminal keeps the key (Ctrl+Space types NUL there).
     QuickMessage,
+    /// Ctrl++ (the numpad's too): the page's site a step larger.
+    ZoomIn,
+    /// Ctrl+-.
+    ZoomOut,
+    /// Ctrl+0: the site back at the default zoom.
+    ZoomReset,
+    /// F11: the window covers its monitor with no bars, or comes back.
+    FullScreen,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -111,6 +119,9 @@ pub mod vk {
     pub const KEY_0: u32 = 0x30;
     pub const KEY_1: u32 = 0x31;
     pub const KEY_9: u32 = 0x39;
+    pub const NUMPAD0: u32 = 0x60;
+    pub const ADD: u32 = 0x6B;
+    pub const SUBTRACT: u32 = 0x6D;
     pub const A: u32 = 0x41;
     pub const C: u32 = 0x43;
     pub const V: u32 = 0x56;
@@ -131,6 +142,7 @@ pub mod vk {
     pub const F4: u32 = 0x73;
     pub const F5: u32 = 0x74;
     pub const F6: u32 = 0x75;
+    pub const F11: u32 = 0x7A;
     pub const F24: u32 = 0x87;
     pub const BROWSER_BACK: u32 = 0xA6;
     pub const BROWSER_FORWARD: u32 = 0xA7;
@@ -141,6 +153,8 @@ pub mod vk {
     pub const OEM_3: u32 = 0xC0;
     /// The comma key (VK_OEM_COMMA), the settings page's chord.
     pub const OEM_COMMA: u32 = 0xBC;
+    /// The plus key (= and + on a US layout).
+    pub const OEM_PLUS: u32 = 0xBB;
     /// The minus and the full stop keys (the same keys on the usual layouts).
     pub const OEM_MINUS: u32 = 0xBD;
     pub const OEM_PERIOD: u32 = 0xBE;
@@ -278,6 +292,11 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
         vk::RIGHT if a && !c && !s => Chord::Forward,
         vk::BROWSER_BACK => Chord::Back,
         vk::BROWSER_FORWARD => Chord::Forward,
+        // Shift too: + is Shift+= on a US layout.
+        vk::OEM_PLUS | vk::ADD if c && !a => Chord::ZoomIn,
+        vk::OEM_MINUS | vk::SUBTRACT if c && !s && !a => Chord::ZoomOut,
+        vk::KEY_0 | vk::NUMPAD0 if c && !s && !a => Chord::ZoomReset,
+        vk::F11 if !c && !s && !a => Chord::FullScreen,
         _ => return None,
     };
     Some(chord)
@@ -300,6 +319,8 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::Terminal
             | Chord::Settings
             | Chord::QuickMessage
+            | Chord::ZoomReset
+            | Chord::FullScreen
     )
 }
 
@@ -326,6 +347,8 @@ impl Chord {
             Chord::Terminal => "the terminal",
             Chord::Settings => "the settings",
             Chord::QuickMessage => "the quick message bar",
+            Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => "the page's zoom",
+            Chord::FullScreen => "full screen",
         }
     }
 }
@@ -543,6 +566,7 @@ pub fn vk_of_slint(text: &str) -> Option<u32> {
         ',' => Some(vk::OEM_COMMA),
         '.' => Some(vk::OEM_PERIOD),
         '-' => Some(vk::OEM_MINUS),
+        '+' | '=' => Some(vk::OEM_PLUS),
         // Ctrl+letter as a control character (U+0001 is A); Tab, Return and the like are matched above.
         '\u{1}'..='\u{1a}' => Some(code - 1 + 0x41),
         _ => None,
@@ -631,7 +655,42 @@ mod tests {
                 Some(Chord::Jump(n))
             );
         }
-        assert_eq!(chord_of(&ctrl(vk::KEY_0)), None);
+    }
+
+    #[test]
+    fn the_zoom_keys_and_full_screen() {
+        for (keys, chord) in [
+            ([vk::OEM_PLUS, vk::ADD], Chord::ZoomIn),
+            ([vk::OEM_MINUS, vk::SUBTRACT], Chord::ZoomOut),
+            ([vk::KEY_0, vk::NUMPAD0], Chord::ZoomReset),
+        ] {
+            for k in keys {
+                assert_eq!(chord_of(&ctrl(k)), Some(chord), "{k:#x}");
+                assert_eq!(chord_of(&Key::new(k, false, false, false)), None);
+                // Ctrl+Alt is AltGr.
+                assert_eq!(chord_of(&Key::new(k, true, false, true)), None);
+            }
+        }
+        // Ctrl and the + of a US layout.
+        assert_eq!(
+            chord_of(&Key::new(vk::OEM_PLUS, true, true, false)),
+            Some(Chord::ZoomIn)
+        );
+        assert_eq!(vk_of_slint("+"), Some(vk::OEM_PLUS));
+        assert_eq!(vk_of_slint("="), Some(vk::OEM_PLUS));
+        assert_eq!(
+            chord_of(&Key::new(vk::F11, false, false, false)),
+            Some(Chord::FullScreen)
+        );
+        for k in [
+            Key::new(vk::F11, true, false, false),
+            Key::new(vk::F11, false, true, false),
+            Key::new(vk::F11, false, false, true),
+        ] {
+            assert_eq!(chord_of(&k), None);
+        }
+        assert!(repeats(Chord::ZoomIn) && repeats(Chord::ZoomOut));
+        assert!(!repeats(Chord::ZoomReset) && !repeats(Chord::FullScreen));
     }
 
     #[test]
@@ -924,7 +983,15 @@ mod tests {
         assert_eq!(ok(DEFAULT_TERMINAL_KEY), Ok(()));
         assert_eq!(ok(Key::new(vk::H + 3, true, true, false)), Ok(()));
         assert_eq!(ok(Key::new(vk::F1 + 1, false, false, true)), Ok(()));
-        assert_eq!(ok(Key::new(vk::OEM_MINUS, true, false, false)), Ok(()));
+        assert_eq!(ok(Key::new(vk::OEM_PERIOD, true, false, false)), Ok(()));
+        assert_eq!(
+            ok(Key::new(vk::OEM_MINUS, true, false, false)),
+            Err(KeyRefusal::Browser(Chord::ZoomOut))
+        );
+        assert_eq!(
+            ok(Key::new(vk::F11, false, false, false)),
+            Err(KeyRefusal::Browser(Chord::FullScreen))
+        );
         // A key alone (or with Shift) that types or edits text is refused; an F key alone is fine.
         for k in [
             Key::new(vk::H + 3, false, false, false),

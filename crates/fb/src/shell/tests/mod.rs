@@ -24,6 +24,7 @@ mod split;
 mod start;
 mod switch;
 mod windows;
+mod zoom;
 
 type Seen = Arc<Mutex<Vec<WebEvent>>>;
 

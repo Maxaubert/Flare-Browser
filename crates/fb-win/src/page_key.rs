@@ -79,6 +79,32 @@ pub fn release(p: &Pressed) {
     }
 }
 
+/// One notch of the wheel over the middle of the window `p` went to, with Ctrl as [`press`] set it.
+#[cfg(windows)]
+pub fn wheel(p: &Pressed, up: bool) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, PostMessageW, WM_MOUSEWHEEL};
+    const MK_CONTROL: u32 = 0x0008;
+    if p.hwnd == 0 {
+        return;
+    }
+    let delta: i16 = if up { 120 } else { -120 };
+    let mut r = RECT::default();
+    // SAFETY: the window may be gone (both calls then fail); `r` is a valid out value.
+    unsafe {
+        GetWindowRect(p.hwnd as _, &mut r);
+        let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        let wparam = (u32::from(delta as u16) << 16) | MK_CONTROL;
+        let lparam = ((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF);
+        PostMessageW(
+            p.hwnd as _,
+            WM_MOUSEWHEEL,
+            wparam as usize,
+            lparam as i32 as isize,
+        );
+    }
+}
+
 /// The class name of the window that has the keys in this thread's input (empty: none).
 #[cfg(windows)]
 pub fn focused_class() -> String {
@@ -110,6 +136,9 @@ pub fn press(vk: u32, _ctrl: bool, _shift: bool, _alt: bool) -> Pressed {
 
 #[cfg(not(windows))]
 pub fn release(_p: &Pressed) {}
+
+#[cfg(not(windows))]
+pub fn wheel(_p: &Pressed, _up: bool) {}
 
 #[cfg(not(windows))]
 pub fn focused_class() -> String {

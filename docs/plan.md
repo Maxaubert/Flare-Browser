@@ -1343,8 +1343,8 @@ Tests:
 Known gaps:
 - Max's "wake squeeze" (the page scaled to 0.975 at the start) is not done: the page is the engine's window, so it
   would have to be resized (it lays itself out again) or hidden behind a still.
-- The pointer's place uses the window's scale, not a page zoom (Ctrl and the wheel): on a zoomed page it is off by the
-  zoom.
+- (Closed 2026-12-24: the pointer's place counts the page's zoom. A DevTools click on a page at 150 % lands where the
+  page says the element is, e2e `zoom-site`.)
 - The glow follows the page area, not a tab: if the person brings another tab to the front during a turn, the glow
   shows around that one.
 - One turn for the app: two `claude` sessions in two terminal tabs share it (the first stop ends it).
@@ -2254,6 +2254,9 @@ pointer, the chip and preview there), the fade, and a maximised one-tab window d
 
 ## Open decisions for Max
 
+- Page zoom and F11 (2026-12-25), built without mockups: the zoom chip, the "Page zoom" row, F11's banner with its click and
+  its short words. Two more to say: F11 never reaches a page (a web editor may use it; the engine does not tell whether a
+  page used a key, so giving it the key first needs a script in every page), and Settings has no list of the zoomed sites.
 - Chrome Web Store installs: decided yes (Max, 2026-12-05) and on since PR 11. The store's terms for a browser that is
   not Chrome were not checked.
 - The pages' design (PR 12) was made straight in code, not through mockups Max picks from (the PR 12 task said so;
@@ -2276,8 +2279,9 @@ pointer, the chip and preview there), the fade, and a maximised one-tab window d
 - PR 28: the settings page's sections, the cog and the dock list were built in code, not through mockups: Max to say
   if the look stands. The refused keys for the terminal include Ctrl+A/C/V/X/Y/Z (copy and paste), Ctrl with the
   arrows, Home, End, Delete and Insert, Ctrl+Shift+F, Alt+F4, Alt+Tab and Alt+Space; Max to say if any should be
-  allowed. The page's own Ctrl+0, Ctrl+-, Ctrl+P and Ctrl+S (zoom, print, save) are still allowed, and the key would
-  take them from every page: Max to say if they should be refused too (review of PR 28, 3). A panel too narrow for
+  allowed. The page's own Ctrl+P and Ctrl+S (print, save) are still allowed, and the key would take them from every
+  page: Max to say if they should be refused too (review of PR 28, 3). The zoom keys and F11 are the app's since
+  2026-12-24 and are refused. A panel too narrow for
   "+" (under 100 px of header slot) has no New-tab control, and the Hide chip is gone (the close button and the key
   remain): Max to say if that stands.
 - PR 30: the Toolbar section, the toolbar menus and the loading cover were built in code, not through mockups: Max to

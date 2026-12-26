@@ -105,6 +105,7 @@ mod shell;
 mod shield;
 mod side_slide;
 mod site_icons;
+mod site_zoom;
 mod sleep_settings;
 mod split_glue;
 mod start_page;
@@ -451,7 +452,7 @@ fn show_page_address(app: &AppWindow, address: &str) {
 /// The page's view in device pixels, as the window lays it out now: the page area less the window's resize band
 /// where the area reaches the window's edge (none while the window is maximised or full screen).
 fn page_rect(app: &AppWindow) -> fb_web::url::PhysRect {
-    let band = if app.get_page_full() {
+    let band = if app.get_bars_hidden() {
         0
     } else {
         hwnd_of(app)
@@ -636,6 +637,8 @@ struct Ctl {
     /// The icons saved on disk (`site-icons.bin`), and as read from it at the start, by host.
     icon_store: fb_store::IconStore,
     saved_icons: HashMap<String, Vec<u8>>,
+    /// The zooms on their way to `settings.json`.
+    zoom_file: settings_writer::Latest,
     /// The marks drawn from `saved_icons`, made as each is first shown, at a row's size in device px.
     saved_marks: std::cell::RefCell<HashMap<(String, u32), Option<MarkIcons>>>,
     /// Coloured tabs (look T1): the two choices, each site's colour (memory only, never on disk), the colours the
@@ -755,7 +758,11 @@ impl Ctl {
                 self.shell.touch(tab);
             } else {
                 log::debug!("a new tab's page took the keys by itself: taken back tab={tab}");
-                self.keys_back();
+                if self.shell.browser_full() && self.shell.omni() == shell::Omni::Open {
+                    self.omni_window_keys();
+                } else {
+                    self.keys_back();
+                }
                 return;
             }
         }
@@ -856,10 +863,18 @@ impl Ctl {
                     self.page_pressed();
                     // The window takes the keys from the page's child window first.
                     self.keys_back();
-                    if let Some(app) = self.win.app.upgrade() {
+                    if self.shell.browser_full() {
+                        // The field is hidden: the centered bar is where an address is typed.
+                        if self.shell.omni() != shell::Omni::Open {
+                            let acts = self.shell.open_omni();
+                            self.apply(acts);
+                        }
+                    } else if let Some(app) = self.win.app.upgrade() {
                         app.invoke_focus_address();
                     }
                 }
+                // The centered bar has the keys then.
+                UiAct::HoldAddress if self.shell.browser_full() => {}
                 UiAct::HoldAddress => {
                     self.keys_back();
                     if let Some(app) = self.win.app.upgrade()
@@ -901,7 +916,7 @@ impl Ctl {
                 UiAct::KeysIfFree => {
                     let taken = (self.win.app.upgrade()).is_some_and(|app| self.keys_taken(&app));
                     if self.shell.front() == self.win_id && !taken {
-                        let act = self.shell.focus_front();
+                        let act = self.shell.focus_in_front();
                         self.apply(vec![act]);
                     }
                 }
@@ -1140,10 +1155,21 @@ impl Ctl {
         }
     }
 
-    /// The address field's permission icons and the open icon's menu (each set only when it changed: a new model
+    /// The zoom chip and the default zoom's row; the address field's permission icons and the open icon's menu (each set only when it changed: a new model
     /// makes new buttons, which would drop a hover).
     fn show_site_permissions(&mut self, app: &AppWindow, v: &ShellView) {
         use slint::Model;
+        let percent = |p: u16| slint::SharedString::from(format!("{p}%"));
+        app.set_zoom(v.zoom.map(percent).unwrap_or_default());
+        let default = self.shell.default_zoom();
+        let chosen = site_zoom::CHOICES.iter().position(|&c| c == default);
+        let g = app.global::<SettingsSections>();
+        g.set_zoom_chosen(chosen.unwrap_or(site_zoom::CHOICES.len()) as i32);
+        g.set_zoom_extra(if chosen.is_none() {
+            percent(default)
+        } else {
+            Default::default()
+        });
         let icons: Vec<PermIcon> = v
             .site_perms
             .iter()
@@ -1565,11 +1591,14 @@ impl Ctl {
         };
         let scale = app.window().scale_factor();
         let s = f64::from(scale);
+        // The points are the page's own pixels.
+        let of_page = s * self.shell.shown_zoom();
         let host = &mut self.helper;
         for (x, y, press) in host.take_pointer_goes() {
             // A first point comes in from the right edge's middle, where the glow comes in.
             let enter = (f64::from(p.w) - 1.0, f64::from(p.h) / 2.0);
-            host.pointer.go(now, (x * s, y * s), press, enter, reduced);
+            host.pointer
+                .go(now, (x * of_page, y * of_page), press, enter, reduced);
         }
         if !host.glow.on() {
             host.pointer.hide();
@@ -1727,8 +1756,8 @@ impl Ctl {
         self.each_window(Ctl::sync);
     }
 
-    /// After a delete from the history: the icons of the sites it no longer holds go, in memory and on disk, bar the
-    /// bookmarked, pinned and added ones.
+    /// After a delete from the history: the icons and the zooms of the sites it no longer holds go, in memory and on
+    /// disk, bar the bookmarked, pinned and added ones.
     fn forget_icons(&mut self) {
         let Some(mut keep) = self.shell.take_remaining() else {
             return;
@@ -1745,6 +1774,7 @@ impl Ctl {
         self.saved_icons.retain(|h, _| keep.contains(h));
         self.site_icons.retain(|h| keep.contains(h));
         self.ntp.keep_icons(&keep);
+        self.shell.forget_zooms(&keep);
         self.icon_store.retain(keep);
         self.saved_marks.borrow_mut().clear();
         self.site_icons_gen += 1;
@@ -2292,6 +2322,8 @@ impl Ctl {
         self.dispatch_adblock();
         self.sync_menu_window();
         self.persist();
+        self.save_zoom();
+        self.say_in_full(&app);
         {
             // Only under `--e2e`: apart, so a `sync` time can be read without it.
             let _span = self.hook.is_some().then(|| diag::span("e2e-state"));
@@ -2745,11 +2777,21 @@ impl Ctl {
         }
     }
 
+    /// Hands a changed zoom to the settings' writer.
+    fn save_zoom(&mut self) {
+        if let Some(value) = self.shell.take_zoom_save() {
+            let file = self.profile.join(names::SETTINGS_FILE);
+            self.zoom_file.save("the page zoom", value, move |v| {
+                settings_file::update(&file, site_zoom::SETTINGS_KEY, v)
+            });
+        }
+    }
+
     /// Looks at the window's size, place and mode: its normal bounds are saved when they changed. The e2e
     /// window is parked, so its place and mode are never saved (only its size).
     fn observe_window(&mut self) {
         // In full screen the place, the size and "maximised" saved last stay: the window comes back to them.
-        if self.ending || self.win.full.on {
+        if self.ending || self.win.full.wide || self.shell.bars_hidden() {
             return;
         }
         let Some(app) = self.win.app.upgrade() else {

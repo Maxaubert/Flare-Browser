@@ -307,6 +307,8 @@ impl Shell {
 
     /// A closed tab's sleep state goes.
     pub(super) fn forget_sleep(&mut self, id: &str) {
+        self.zoom_late.remove(id);
+        self.wheeled.remove(id);
         self.suspended.remove(id);
         self.keep_awake.remove(id);
         self.audio.remove(id);

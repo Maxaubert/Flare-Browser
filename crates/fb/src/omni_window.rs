@@ -458,7 +458,7 @@ impl Ctl {
     }
 
     /// The window takes the keys for real (not under a plain e2e: Slint's focus is in its field already).
-    fn omni_window_keys(&mut self) {
+    pub(crate) fn omni_window_keys(&mut self) {
         if !self.real_focus {
             return;
         }
