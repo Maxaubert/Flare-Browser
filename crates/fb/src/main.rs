@@ -959,7 +959,8 @@ impl Ctl {
                     }
                 }
                 UiAct::KeysIfFree => {
-                    let taken = (self.win.app.upgrade()).is_some_and(|app| self.keys_taken(&app));
+                    let taken = (self.win.app.upgrade())
+                        .is_some_and(|app| self.keys_taken(&app) || self.keys_in_own_window());
                     if self.shell.front() == self.win_id && !taken {
                         let act = self.shell.focus_in_front();
                         self.apply(vec![act]);
@@ -1273,7 +1274,7 @@ impl Ctl {
         app.set_perm_more(i32::try_from(v.perm_drawer.more).unwrap_or(i32::MAX));
         app.set_perm_once_only(v.perm_drawer.once_only);
         self.show_site_permissions(app, v);
-        app.set_private_window(v.private);
+        crate::look::set_private(app, v.private);
         let d = self.shell.downloads();
         app.set_downloads_loaded(d.loaded());
         let which = self.shell.downloads_here();

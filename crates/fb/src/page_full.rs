@@ -34,7 +34,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow, WS_EX_TRANSPARENT,
 };
 
-use crate::shell::Said;
+use crate::shell::{Omni, Said};
 use crate::term_glue::hwnd_of_window;
 use crate::{AppWindow, Ctl, with_win};
 use fb_win::layered;
@@ -587,7 +587,7 @@ impl Ctl {
         } else if on != was_on {
             // On the way out the page takes the keys only when nothing else has them by now; typed address text stays.
             let page_has_keys = on || {
-                let taken = self.keys_taken(app);
+                let taken = self.keys_taken(app) || self.keys_in_own_window();
                 let was = self.win.full.page.take();
                 was.is_some_and(|id| self.shell.page_keys_after_full(&id, taken))
             };
@@ -613,6 +613,16 @@ impl Ctl {
                 || hwnd_of_window(w.window()).is_some_and(fb_win::system_caret::has_focus)
         });
         detached || crate::address_held(app) || app.get_find_focused() || app.get_term_focused()
+    }
+
+    /// The person types in one of this window's own small windows: the centered bar, the quick message bar, or an agent's
+    /// card (its reply, its Other field). An open bar counts with another app in front too: it gets the keys back.
+    pub(crate) fn keys_in_own_window(&self) -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+        // SAFETY: only reads which of this thread's windows is active.
+        let active = unsafe { GetActiveWindow() } as isize;
+        [self.shell.omni(), self.shell.quick()].contains(&Omni::Open)
+            || self.win.card.has_keys(active)
     }
 
     /// The banner for the page in full screen now, if any, or for F11's full screen that just began.

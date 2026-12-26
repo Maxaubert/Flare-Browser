@@ -267,13 +267,14 @@ pub fn quoted(s: &str, max: usize) -> String {
     serde_json::to_string(&unfence(&clean_text(s, max))).unwrap_or_else(|_| "\"\"".to_string())
 }
 
-/// A blank after each `@` that begins a word: in an agent's input `@name` stands for a file.
+/// A blank after each `@` that begins a word: in an agent's input `@name` stands for a file. One after a slash is inside
+/// a path (`/@fs/`, `node_modules/@scope`), which has to stay as it is.
 pub fn no_mentions(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut before = ' ';
     for c in s.chars() {
         out.push(c);
-        if c == '@' && !before.is_alphanumeric() {
+        if c == '@' && before != '/' && !before.is_alphanumeric() {
             out.push(' ');
         }
         before = c;

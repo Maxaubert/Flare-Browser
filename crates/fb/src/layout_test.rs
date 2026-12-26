@@ -314,7 +314,7 @@ fn the_permission_drawer_and_icons_draw() {
             .collect::<Vec<_>>(),
     )));
     save_png("permission-drawer", &app);
-    app.set_private_window(true);
+    crate::look::set_private(&app, true);
     app.set_perm_once_only(true);
     save_png("permission-drawer-private", &app);
 }
@@ -331,7 +331,7 @@ fn the_question_before_a_private_window_closes_draws() {
         for (w, h) in [(1100u32, 700u32), (560, 400)] {
             let app = window(1, w, h, false, 0, true);
             crate::look::join(&app, &app);
-            app.set_private_window(true);
+            crate::look::set_private(&app, true);
             app.set_ext_dialog_mode(4);
             app.set_ext_dialog_error(
                 crate::extensions::end_downloads_text(&[
@@ -544,7 +544,7 @@ fn a_private_window_in_f11_keeps_a_line() {
     let app = window(1, 1100, 700, false, 1, true);
     crate::look::apply_theme(&fb_theme::look::Palette::dark(), true, false);
     crate::look::join(&app, &app);
-    app.set_private_window(true);
+    crate::look::set_private(&app, true);
     app.set_bars_hidden(true);
     save_png("private-f11", &app);
     let f = app.get_layout_facts();
@@ -652,10 +652,11 @@ fn a_private_window_shows_its_chip_and_page() {
                 // No extension's button: they are off there.
                 let app = window(look, w, h, false, 0, true);
                 crate::look::join(&app, &app);
+                assert_eq!(app.global::<crate::Theme>().get_light(), !dark);
                 app.set_newtab_open(true);
                 settle();
                 let plain = app.window().take_snapshot().expect("a snapshot");
-                app.set_private_window(true);
+                crate::look::set_private(&app, true);
                 let name = format!("private-{tone}-{look}-{w}x{h}");
                 save_png(&name, &app);
                 let shot = app.window().take_snapshot().expect("a snapshot");
@@ -677,13 +678,64 @@ fn a_private_window_shows_its_chip_and_page() {
     }
     // Every tool in the row, in the smallest window: the glyph alone.
     let app = window(1, 560, 400, false, 0, true);
-    app.set_private_window(true);
+    crate::look::set_private(&app, true);
     app.set_show_history(true);
     app.set_show_bookmarks(true);
     app.set_show_shield(true);
     app.set_show_extensions(true);
     app.set_show_settings(true);
     assert!(app.get_private_short());
+}
+
+/// The quiet text and the glyphs still read on a private window's violet frame, in every look, and are as before in a
+/// normal window.
+#[test]
+fn quiet_text_reads_on_a_private_windows_frame() {
+    use fb_theme::look::Appearance;
+    let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
+    let app = window(1, 900, 560, false, 0, true);
+    crate::look::join(&app, &app);
+    let t = app.global::<crate::Theme>();
+    for a in Appearance::ALL {
+        let l = a.resolve();
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        let plain = [t.get_dim(), t.get_icon()];
+        crate::look::set_private(&app, true);
+        let inks = [t.get_dim(), t.get_icon()];
+        // A theme change in a private window keeps them.
+        crate::look::apply_theme(&l.palette, l.dark, false);
+        assert_eq!(inks, [t.get_dim(), t.get_icon()], "{a:?}");
+        for ground in [t.get_side(), t.get_title()] {
+            let ground = t.invoke_frame(ground);
+            for ink in inks {
+                let c = contrast(rgb(ink), rgb(ground));
+                assert!(c >= 4.5, "{a:?}: {ink:?} on {ground:?}: {c}");
+            }
+        }
+        crate::look::set_private(&app, false);
+        assert_eq!(plain, [t.get_dim(), t.get_icon()], "{a:?}");
+    }
+}
+
+/// The Page zoom row keeps its words in few lines in the smallest window (they had 66 px beside a wide button).
+#[test]
+fn the_zoom_row_is_low_in_a_small_window() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    let l = t.look();
+    crate::look::apply_theme(&l.palette, l.dark, false);
+    let tall = |w: u32, open: bool| {
+        let app = h3_settings_window(&t, w, 560, 0);
+        app.set_settings_query("page zoom".into());
+        app.set_settings_zoom_open(open);
+        settle();
+        save_png(&format!("find-zoom-{w}-{open}"), &app);
+        app.get_settings_content_h()
+    };
+    for open in [false, true] {
+        let (small, wide) = (tall(560, open), tall(900, open));
+        assert!(small <= wide + 45.0, "open {open}: {small}, {wide}");
+    }
 }
 
 fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
@@ -1568,10 +1620,10 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
         "uBlock Origin authors".into(),
     ])));
     save_png(&name("s5-shield"), &app);
-    app.set_private_window(true);
+    crate::look::set_private(&app, true);
     app.invoke_shield_show_clear();
     save_png(&name("s5-shield-private"), &app);
-    app.set_private_window(false);
+    crate::look::set_private(&app, false);
     let clear = app.global::<crate::ClearData>();
     clear.set_history(true);
     clear.set_cache(true);
@@ -1638,7 +1690,7 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     ])));
     save_png(&name("s6-extensions"), &app);
     let rows = app.get_layout_facts().ext_switch_right;
-    app.set_private_window(true);
+    crate::look::set_private(&app, true);
     app.set_ext_store_on(true);
     save_png(&name("s6-extensions-private"), &app);
     assert_eq!(app.get_layout_facts().ext_switch_right, rows);

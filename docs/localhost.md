@@ -18,6 +18,7 @@ https, at any port. Your home network and names such as `app.localhost` are not 
   form or new tab to a server that is not there gets the engine's own tries and no more, as a load of the wait looks
   like a typed one to the server. That stays so when the tab sleeps, comes back after a restart (`by_page` in
   `session.json`) or crashes: a local address that another site opened is waited for only once you send the tab there.
+  A download from your own local page changes nothing: the page stays yours.
   The wait ends with a good load, another address, a stop, a download, a crash, level 2 sleep or the tab's end. A server that
   stops while its page is open changes nothing until the page is loaded again.
 - **The errors.** A red count in the address field, left of the permission icons: failed `console.error` and

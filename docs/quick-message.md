@@ -831,6 +831,8 @@ shows its card and leaves the bar's own unsent text as it was (`Msg::own` is wha
    - `quick-card`: a fake reply injected through the same host path as `show_card` shows a gist card at the corner
      over the live page (the view stays shown); Read all opens the full card with the field; a page click closes it;
      a question card offers no picks while the picker's keys are not confirmed (a pick types nothing).
+   - `quick-card-keys` (2026-12-26, hidden desktop): a page that closes itself does not take the keys from the full
+     card's reply field.
    - `quick-card-click` (2026-12-09, was `quick-card-time`): an older file's `card_close_s: 1` is ignored and left in the
      file; a reply comes in and stays past it; a click in the main window closes it with its fade before its window
      hides; a click on a reply, a question (its wait kept) and a permission notice closes them, a question stays on a

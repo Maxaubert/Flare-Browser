@@ -215,6 +215,9 @@ pub struct Own {
     good: bool,
     /// Another site led the tab to the local server it is at.
     led: bool,
+    /// `at` and `led` of the page in front, while a navigation is under way that may leave it there (a download).
+    page_at: Option<String>,
+    page_led: bool,
 }
 
 impl Own {
@@ -223,11 +226,14 @@ impl Own {
         at: None,
         good: false,
         led: false,
+        page_at: None,
+        page_led: false,
     };
 
     /// Of a tab a page opened, or one saved as [`Own::is_led`].
     pub const LED: Own = Own {
         led: true,
+        page_led: true,
         ..Own::NONE
     };
 
@@ -249,16 +255,32 @@ impl Own {
         }
     }
 
-    /// A navigation to `url` began (`new`; the tab went to `from` before), or is redirected there from `from`. A new one
-    /// that nobody sent is the page's, but for the same page once more (a reload, the engine's own tries).
-    pub fn began(&mut self, url: &str, new: bool, from: &str) {
+    /// A navigation to `url` began (`new`; the tab went to `from` before, and shows the page at `page`, empty for none),
+    /// or is redirected there from `from`. A new one that nobody sent is the page's, but for the same page once more (a
+    /// reload, the engine's own tries).
+    pub fn began(&mut self, url: &str, new: bool, from: &str, page: &str) {
         let sent = new && self.sent.as_deref().is_some_and(|s| same_address(s, url));
         let to = local_origin(url);
-        self.led = !sent && to.is_some() && (self.led || to != local_origin(from));
+        let retry = new && !sent && self.is(from) && same_address(from, url);
+        // The page in front loads again, whatever it tried to go to in between.
+        let page_again = new
+            && !sent
+            && (self.page_at.as_deref())
+                .is_some_and(|a| same_address(a, page) && same_address(a, url));
+        // A new one comes from the page in front, not from where the last one went.
+        let (led, before) = if new && !page.is_empty() {
+            (self.page_led, page)
+        } else {
+            (self.led, from)
+        };
+        self.led =
+            !sent && !retry && !page_again && to.is_some() && (led || to != local_origin(before));
         if new {
             if sent {
                 self.at = self.sent.take();
-            } else if !(self.is(from) && same_address(from, url)) {
+            } else if page_again {
+                self.at = Some(url.to_string());
+            } else if !retry {
                 self.at = None;
             }
         } else if self.is(from) && local_origin(from) == local_origin(url) {
@@ -271,10 +293,30 @@ impl Own {
         if self.is(from) {
             self.at = Some(to.to_string());
         }
+        if (self.page_at.as_deref()).is_some_and(|a| same_address(a, from)) {
+            self.page_at = Some(to.to_string());
+        }
+    }
+
+    /// The navigation's page is in front now (the engine's error page counts).
+    pub fn came(&mut self) {
+        self.page_at.clone_from(&self.at);
+        self.page_led = self.led;
     }
 
     pub fn ended(&mut self, ok: bool) {
         self.good = ok;
+        if ok {
+            self.came();
+        }
+    }
+
+    /// The navigation to `heading` failed with the page before it still in front (a download, a 204). One the person
+    /// chose is still theirs: it may be waited for.
+    pub fn stayed(&mut self, heading: &str) {
+        if !self.is(heading) {
+            self.led = self.page_led;
+        }
     }
 
     pub fn is(&self, url: &str) -> bool {
@@ -520,47 +562,94 @@ mod tests {
             "http://localhost:5173/reset?all=1",
         );
         let mut o = Own::NONE;
-        o.began(a, true, "");
+        o.began(a, true, "", "");
         assert!(!o.is(a), "a page's own");
         o.send("http://localhost:5173");
         // The page before it went on once more in between.
-        o.began("https://example.com/", true, "");
+        o.began("https://example.com/", true, "", "");
         assert!(!o.is(a));
-        o.began(a, true, "https://example.com/");
+        o.began(a, true, "https://example.com/", "");
         assert!(o.is(a) && o.is("http://localhost:5173/#top"));
         // Its server sends it on; a page's link does not count, and the page's own step does.
-        o.began("http://localhost:5173/login", false, a);
+        o.began("http://localhost:5173/login", false, a, "");
         assert!(o.is("http://localhost:5173/login") && !o.is(a));
-        o.began(b, true, "http://localhost:5173/login");
+        o.began(b, true, "http://localhost:5173/login", "");
         assert!(!o.is(b));
         // A page the person was on before, and a site's link back to it.
         o.send(a);
-        o.began(a, true, b);
-        o.began(a, true, a);
+        o.began(a, true, b, "");
+        o.began(a, true, a, "");
         assert!(o.is(a), "the same page once more");
         o.send("https://example.com/");
-        o.began("https://example.com/", true, a);
-        o.began(a, true, "https://example.com/");
+        o.began("https://example.com/", true, a, "");
+        o.began(a, true, "https://example.com/", "");
         assert!(!o.is(a));
         // The page's own step.
         o.send(a);
-        o.began(a, true, a);
+        o.began(a, true, a, "");
         o.moved(a, "http://localhost:5173/home");
         assert!(o.is("http://localhost:5173/home"));
         // A site sends it here: not the address the person chose.
         let mut o = Own::NONE;
         o.send("https://example.com/");
-        o.began("https://example.com/", true, "");
-        o.began(b, false, "https://example.com/");
+        o.began("https://example.com/", true, "", "");
+        o.began(b, false, "https://example.com/", "");
         assert!(!o.is(b));
         // The person loads a page again that they saw, or one that never came.
         o.reload(b);
-        o.began(b, true, b);
+        o.began(b, true, b, "");
         assert!(!o.is(b));
         o.ended(true);
         o.reload(b);
-        o.began(b, true, b);
+        o.began(b, true, b, "");
         assert!(o.is(b));
+    }
+
+    /// A download leaves the page in front: that one loads again as whose it was.
+    #[test]
+    fn a_navigation_that_brought_no_page_changes_nothing_of_the_one_in_front() {
+        let app = "http://localhost:5173/";
+        for file in ["https://example.com/f", "http://localhost:3000/f"] {
+            let mut o = Own::NONE;
+            o.send(app);
+            o.began(app, true, "", "");
+            o.came();
+            o.ended(true);
+            o.began(file, true, app, app);
+            o.ended(false);
+            o.stayed(file);
+            assert!(!o.is_led(), "{file}");
+            o.began(app, true, file, app);
+            assert!(!o.is_led() && o.is(app), "{file}");
+            // A site's page whose link failed: its next link here is still its choice.
+            let site = "https://example.org/";
+            let mut o = Own::NONE;
+            o.send(site);
+            o.began(site, true, "", "");
+            o.came();
+            o.ended(true);
+            for from in [site, app] {
+                o.began(app, true, from, site);
+                assert!(o.is_led() && !o.is(app));
+                o.ended(false);
+                o.stayed(app);
+            }
+            // The error page came at the new address: led there.
+            o.began(app, true, app, site);
+            o.came();
+            o.ended(false);
+            assert!(o.is_led());
+            o.began(app, true, app, app);
+            assert!(o.is_led() && !o.is(app));
+        }
+        // A typed address that failed with the page before still there: the engine's own tries keep it.
+        let (mut o, site) = (Own::NONE, "https://example.org/");
+        o.send(app);
+        o.began(app, true, site, site);
+        o.ended(false);
+        o.stayed(app);
+        o.began(app, true, app, site);
+        assert!(o.is(app) && !o.is_led());
     }
 
     #[test]
@@ -686,5 +775,24 @@ mod tests {
         // An address that names no server of this PC's (a login in it) says none.
         let m = message("http://words@localhost:5173/", &i);
         assert!(m.starts_with("The page shows 1 error."), "{m}");
+    }
+
+    /// The paths of a local server and of packages stay whole: the agent looks for them.
+    #[test]
+    fn an_at_sign_inside_a_path_is_sent_as_it_is() {
+        let mut i = Issues::default();
+        i.hear(IssueNews::Add(PageIssue {
+            url: "http://localhost:5173/@fs/C:/proj/src/a.js".into(),
+            ..issue("node_modules/@scope/pkg failed, not '@/lib/x'")
+        }));
+        let m = message("http://localhost:5173/@vite/client", &i);
+        for whole in [
+            "5173/@fs/C:/proj/src/a.js\"",
+            "node_modules/@scope/pkg failed",
+            "5173/@vite/client\"",
+            "'@ /lib/x'",
+        ] {
+            assert!(m.contains(whole), "{whole}: {m}");
+        }
     }
 }

@@ -493,7 +493,8 @@ component DropdownRow inherits Rectangle {
             line: root.line;
             divider: root.divider;
             Rectangle {
-                width: 190px;
+                // In a narrow card the row's words need the room.
+                width: root.width < 420px ? 96px : 190px;
                 height: 32px;
                 border-radius: Theme.radius-row;
                 background: btn.has-hover || root.open ? Theme.hover-hi : Theme.wash-0f;

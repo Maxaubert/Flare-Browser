@@ -745,7 +745,7 @@ impl Shell {
                 if p.nav != nav && p.wait.as_ref().is_some_and(|w| w.url != url) {
                     p.wait = None;
                 }
-                p.own.began(&url, p.nav != nav, &p.heading);
+                p.own.began(&url, p.nav != nav, &p.heading, &p.committed);
                 p.nav = nav;
                 if let Some(q) = &mut p.quiet {
                     q.began(nav, &url);
@@ -760,6 +760,7 @@ impl Shell {
                 // A new document: the count since the navigation began is its own.
                 p.blocked_kept = None;
                 p.moves_to(&url);
+                p.own.came();
                 p.committed.clone_from(&url);
                 p.url = url;
                 p.asked_url.clear();
@@ -851,6 +852,9 @@ impl Shell {
                     // and the bar shows where the page is again.
                     p.restore_blocked();
                     p.back_to_committed();
+                    if !p.committed.is_empty() {
+                        p.own.stayed(&p.heading);
+                    }
                 }
                 let failed = nav == p.nav && !ok && waits;
                 // The load that took the tab away from a cleared site brought no new page.

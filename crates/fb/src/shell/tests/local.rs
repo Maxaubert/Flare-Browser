@@ -418,6 +418,46 @@ fn a_tab_behind_that_has_the_page_comes_beside_and_a_pinned_page_gets_a_tab() {
     assert_eq!(s.page().url, APP);
 }
 
+/// A download, or a link that failed, leaves the person's local page in front: it is still theirs, whatever loads it again.
+#[test]
+fn a_download_does_not_make_the_persons_own_local_page_another_sites() {
+    for file in [
+        "https://example.com/app.zip",
+        "http://localhost:3000/app.zip",
+    ] {
+        for by_key in [false, true] {
+            let (mut s, _fake, _seen, id) = local(APP);
+            loading(&mut s, &id, APP, 1);
+            loaded(&mut s, &id, APP, 1, "ok");
+            loading(&mut s, &id, file, 2);
+            // No new page: no `Url`.
+            s.on_event(WebEvent::Loaded {
+                tab: id.clone(),
+                url: file.into(),
+                ok: false,
+                status: "9".into(),
+                nav: 2,
+            });
+            assert!(!s.session().tabs[0].by_page, "{file}: at once");
+            if by_key {
+                s.reload(&id);
+            }
+            // Its server is gone by now: the tab waits.
+            failed(&mut s, &id, APP, 3, "12");
+            assert!(!s.session().tabs[0].by_page, "{file}, by key {by_key}");
+            assert!(wait_of(&s, &id).is_some(), "{file}, by key {by_key}");
+        }
+    }
+    // Another site's link to a local server with nothing there is still that site's choice.
+    let (mut s, _fake, _seen, id) = local("https://example.com/");
+    loading(&mut s, &id, "https://example.com/", 1);
+    loaded(&mut s, &id, "https://example.com/", 1, "ok");
+    failed(&mut s, &id, APP, 2, "12");
+    failed(&mut s, &id, APP, 3, "12");
+    assert!(s.session().tabs[0].by_page);
+    assert!(wait_of(&s, &id).is_none());
+}
+
 #[test]
 fn the_address_field_counts_the_errors_of_the_page_it_shows() {
     let (mut s, _fake, seen, id) = local(APP);

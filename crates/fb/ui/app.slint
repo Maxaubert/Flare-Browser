@@ -408,7 +408,6 @@ export component AppWindow inherits Window {
     // The window is a private one: a violet frame, a chip in the top row (in F11, a line along the top edge), and a page
     // of its own for a new tab.
     in property <bool> private-window;
-    changed private-window => { Theme.private = root.private-window; }
     in property <int> newtab-background;
     in property <bool> newtab-has-picture;
     in property <image> newtab-picture;
@@ -1217,7 +1216,6 @@ export component AppWindow inherits Window {
     changed scale => { Px.scale = root.scale; }
     init => {
         Px.scale = root.scale;
-        Theme.private = root.private-window;
     }
 
     // The app's chords, wherever the keys are in the window (the page's own keys come through its hook).

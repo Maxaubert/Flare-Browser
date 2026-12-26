@@ -1036,6 +1036,8 @@ component NowPlayingCard inherits Rectangle {
         border-radius: Theme.radius-row;
         background: Theme.wash-12;
         clip: true;
+        // A button's tooltip belongs to the row from it to the card's end: beside the button it would cover the next ones.
+        pure function tip-w(x: length) -> length { return self.absolute-position.x + self.width - x; }
         if root.collapsed: SideButton {
             size: 32px;
             glyph: 18px;
@@ -1137,7 +1139,7 @@ component NowPlayingCard inherits Rectangle {
             text: "\u{2212}10";
             label: "Back 10 seconds";
             clicked => { root.media(1); }
-            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, card.tip-w(x), h); }
         }
         NowButton {
             visible: self.on;
@@ -1147,7 +1149,7 @@ component NowPlayingCard inherits Rectangle {
             filled: !root.now.playing;
             label: root.play-label;
             clicked => { root.media(0); }
-            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, card.tip-w(x), h); }
         }
         NowButton {
             visible: self.on && root.now.skip;
@@ -1156,7 +1158,7 @@ component NowPlayingCard inherits Rectangle {
             text: "+10";
             label: "Forward 10 seconds";
             clicked => { root.media(2); }
-            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, card.tip-w(x), h); }
         }
         NowButton {
             visible: self.on && root.now.can-float;
@@ -1167,7 +1169,7 @@ component NowPlayingCard inherits Rectangle {
             label: root.float-label;
             key: root.now.float-key;
             clicked => { root.media(4); }
-            tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            tip(t, x, y, w, h) => { root.tip(t, x, y, card.tip-w(x), h); }
         }
     }
 }

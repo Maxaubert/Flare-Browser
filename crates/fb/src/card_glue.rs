@@ -249,6 +249,14 @@ fn close_from(alpha: u8) -> Duration {
     CLOSE_FOR.mul_f32(p.clamp(0.0, 1.0))
 }
 
+impl CardUi {
+    /// The person types in the card. `active`: the window that is active on this thread (the card's own word of its keys
+    /// may still be on its way).
+    pub(crate) fn has_keys(&self, active: isize) -> bool {
+        self.shown && (self.had_keys || self.hwnd == Some(active))
+    }
+}
+
 impl Default for CardUi {
     fn default() -> Self {
         Self::new()
@@ -792,7 +800,10 @@ impl Ctl {
                 SetWindowLongPtrW(h as HWND, GWL_EXSTYLE, new as isize);
             }
         }
-        if on && self.real_focus {
+        if on && self.e2e {
+            // On the hidden desktop Windows refuses the foreground and moves the keys about instead.
+            crate::quick_window::take_keys(h);
+        } else if on && self.real_focus {
             fb_win::window_park::activate(h);
         }
     }

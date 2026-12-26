@@ -5,7 +5,8 @@ the key). A new tab there is a short page that says what is forgotten, and the w
 
 What says that it is private (2026-12-25, after an audit: one faint chip was easy to miss):
 
-- the top row and the sidebar lean to violet in every theme (`Theme.frame`);
+- the top row and the sidebar lean to violet in every theme (`Theme.frame`), and the quiet text and glyphs
+  on them are made strong enough to read there (4.5:1, `look::set_private`);
 - a solid violet **Private** chip in the top row. It keeps its word at every window size with the usual tools; only with
   so many tools that the address field would get under 120 px is it a glyph alone (`chip-short` in `app.slint`);
 - in F11 (no bars) a violet line of 4 px along the top edge, for as long as it lasts, and F11's banners begin with

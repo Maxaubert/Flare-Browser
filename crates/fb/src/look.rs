@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
+use fb_theme::custom::{contrast, luminance};
 use fb_theme::look::Palette;
 use slint::{ComponentHandle, Global};
 
@@ -25,6 +26,38 @@ where
         };
     }
     fb_theme::palette_tokens!(set);
+    let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
+    let light = luminance(rgb(colour(p.side))) > 0.2;
+    t.set_light(light);
+    if t.get_private() {
+        // The violet takes contrast from the quiet text and the glyphs on the frame.
+        let grounds = [p.side, p.title].map(|c| rgb(t.invoke_frame(colour(c))));
+        let text = rgb(colour(p.text));
+        let ink = |c| readable(rgb(colour(c)), text, &grounds);
+        let set = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
+        t.set_dim(set(ink(p.dim)));
+        t.set_icon(set(ink(p.icon)));
+    }
+}
+
+/// `c`, or the first step from it towards `text` that reads on every one of `grounds` (4.5:1, for small text).
+fn readable(c: [u8; 3], text: [u8; 3], grounds: &[[u8; 3]]) -> [u8; 3] {
+    let step = |i: u16| {
+        let one = |k: usize| ((u16::from(c[k]) * (20 - i) + u16::from(text[k]) * i) / 20) as u8;
+        [one(0), one(1), one(2)]
+    };
+    let reads = |c: &[u8; 3]| grounds.iter().all(|g| contrast(*c, *g) >= 4.5);
+    (0..=20).map(step).find(reads).unwrap_or(text)
+}
+
+/// The window is a private one (`on`) from now on, or a normal one: its frame and the inks on it.
+pub(crate) fn set_private(app: &crate::AppWindow, on: bool) {
+    app.set_private_window(on);
+    let t = app.global::<Theme>();
+    if t.get_private() != on {
+        t.set_private(on);
+        set_all(app, &WINDOWS.with(|ws| ws.borrow().shown.clone()));
+    }
 }
 
 /// Applies a palette to one window; the flag is true for the palette a change ends on, false for a step of a fade.
