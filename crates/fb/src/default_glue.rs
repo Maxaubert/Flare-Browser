@@ -61,6 +61,7 @@ impl Ctl {
             self.ask_default_browser();
         }
         self.win.settings_seen = settings_open;
+        self.show_stay_ready(app);
         show(app, self.default_browser, self.default_failed);
     }
 

@@ -53,6 +53,25 @@ Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#ExeName}"; AppUserModelID:
 [Run]
 Filename: "{app}\{#ExeName}"; Description: "Start {#AppName}"; Flags: postinstall nowait skipifsilent
 
+[UninstallRun]
+; A copy that waits with no window (Stay ready after closing) ends before its files go.
+Filename: "{app}\{#ExeName}"; Parameters: "--end-standby"; RunOnceId: "EndStandby"
+
+[Code]
+{ The same for an update: called before Setup looks for files in use. A browser with a window never ends for this
+  (AppMutex asks for that one), and one that waits does not hold that mutex. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: String;
+  Code: Integer;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\{#ExeName}');
+  if FileExists(Exe) then
+    if Exec(Exe, '--end-standby', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code <> 0) then
+      Result := '{#AppName} is still running. Close it, then try again.';
+end;
+
 [Registry]
 ; What opens a link. After --open-url nothing is read as a flag, whatever the link holds.
 Root: HKCU; Subkey: "Software\Classes\{#ProgId}"; ValueType: string; ValueData: "{#AppName} link"; Flags: uninsdeletekey

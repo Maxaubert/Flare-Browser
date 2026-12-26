@@ -8,6 +8,8 @@
 //!   there (a gap in its sidebar, a preview on its page), and the release moves it without a reload; the window it
 //!   leaves empty closes.
 //! - `window-restore-two`: a quit, and a close of every window at once, bring both windows back.
+//! - `standby-quit`: with two windows, a close asks for a waiting copy, and Quit or the switch off asks for none.
+//! - `standby-wait`: "Stay ready after closing": the waiting copy, the start that takes it, and its end.
 
 use std::time::Duration;
 
@@ -182,6 +184,105 @@ pub fn between_windows_split(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     check_park(&s)?;
+    run.quit()
+}
+
+/// `standby-wait`: the copy that waits after closing (docs/spec.md, section 7) has no window, opens no page and
+/// saves nothing; a start hands over to it and both windows are back with the link; `--end-standby` ends it.
+pub fn standby(ctx: &Ctx) -> Result<(), String> {
+    let flag = [std::ffi::OsString::from("--standby")];
+    let (mut run, _) = two_pages(ctx)?;
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.cmd(json!({"do": "menu-pick", "item": NEW_WINDOW}))?;
+    run.wait_for("two windows", BOOT, |s| apart(ctx, s))?;
+    // One with a window does not end for the setup program.
+    let code = run.second_launch_with(ctx, &["--end-standby"])?;
+    check(
+        code == Some(1),
+        "a browser with a window stays",
+        &json!(code),
+    )?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    let saved = |p: &std::path::Path| {
+        let read = |n: &str| std::fs::read(p.join(n)).unwrap_or_default();
+        (read("session.json"), read("window.json"))
+    };
+    let before = saved(profile.path());
+    let mut run = Run::start_on(ctx, "", &flag, profile)?;
+    run.wait_for("a copy that waits", BOOT, |s| {
+        s["standby"] == true && s["controllers"] == 1
+    })?;
+    // Longer than a save takes to be written.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let s = run.state().ok_or("no state")?;
+    check(
+        s["window_visible"] == false && s["controllers"] == 1,
+        "no window, and one empty view",
+        &s,
+    )?;
+    check(saved(run.profile()) == before, "nothing was saved", &s)?;
+    let link = format!("{}/page-c", ctx.base);
+    let code = run.second_launch_with(ctx, &["--open-url", &link])?;
+    check(code == Some(0), "the start was handed over", &json!(code))?;
+    let s = run.wait_for("the window with the link", BOOT, |s| {
+        s["standby"] == false
+            && s["window_visible"] == true
+            && s["windows"].as_array().is_some_and(|w| w.len() == 2)
+            && s.to_string().contains(&link)
+    })?;
+    check_park(&s)?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    let before = saved(profile.path());
+    let mut run = Run::start_on(ctx, "", &flag, profile)?;
+    run.wait_for("it waits again", BOOT, |s| s["standby"] == true)?;
+    let code = run.second_launch_with(ctx, &["--end-standby"])?;
+    check(
+        code == Some(0),
+        "the setup program's flag ends it",
+        &json!(code),
+    )?;
+    run.ended()?;
+    check(
+        saved(run.profile()) == before,
+        "it saved nothing",
+        &json!(null),
+    )
+}
+
+/// `standby-quit`. Under `--e2e` no copy starts, the log says when one would.
+pub fn standby_quit(ctx: &Ctx) -> Result<(), String> {
+    let (mut run, _) = two_pages(ctx)?;
+    run.cmd(json!({"do": "menu", "index": 0}))?;
+    run.cmd(json!({"do": "menu-pick", "item": NEW_WINDOW}))?;
+    run.wait_for("two windows", BOOT, |s| apart(ctx, s))?;
+    let mut seen = 0;
+    // The switch before the close (it is off at first), how the run ends, and whether a copy is wanted after it.
+    for (flip, end, wanted) in [
+        (true, "close-all-windows", true),
+        (false, "quit-for-real", false),
+        (true, "close-all-windows", false),
+    ] {
+        if flip {
+            let was = run.state().ok_or("no state")?["settings"]["stay_ready"] == true;
+            run.cmd(json!({"do": "stay-ready"}))?;
+            run.wait_for("the switch", WAIT, |s| s["settings"]["stay_ready"] == !was)?;
+        }
+        // The app may end before its answer is read.
+        let _ = run.cmd(json!({"do": end}));
+        run.ended()?;
+        let log = fb_win::paths::log_dir(run.profile()).join("fb.log");
+        let log = std::fs::read_to_string(log).map_err(|e| e.to_string())?;
+        let now = log.matches("a copy waits after it").count();
+        let what = format!("{end}: a copy after it is {}", now > seen);
+        check((now > seen) == wanted, &what, &json!(null))?;
+        seen = now;
+        let profile = run.take_profile()?;
+        run = Run::start_on(ctx, "", &[], profile)?;
+        let s = run.wait_for("both windows back", BOOT, |s| apart(ctx, s))?;
+        check_park(&s)?;
+    }
     run.quit()
 }
 

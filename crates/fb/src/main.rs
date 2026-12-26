@@ -125,6 +125,7 @@ mod site_icons;
 mod site_zoom;
 mod sleep_settings;
 mod split_glue;
+mod standby;
 mod start_page;
 mod startup;
 mod still_blur;
@@ -277,8 +278,14 @@ fn main() -> ExitCode {
         return import_run::run(file, dry_run, &profile, job.as_deref());
     }
     let instance = single_instance::instance_names(&profile);
-    let _guard = match single_instance::acquire(&instance) {
+    if args.end_standby {
+        let ended = standby::end(&instance);
+        return flushed(ExitCode::from(u8::from(!ended)));
+    }
+    let guard = match single_instance::acquire(&instance) {
         Ok(Acquired::First(guard)) => Some(guard),
+        // The person was faster: a window is there, or comes.
+        Ok(Acquired::Second) if args.standby => return flushed(ExitCode::SUCCESS),
         Ok(Acquired::Second) => match hand_off(&instance) {
             SecondLaunch::HandedOff => return flushed(ExitCode::SUCCESS),
             SecondLaunch::Failed(_) => return flushed(ExitCode::FAILURE),
@@ -294,11 +301,20 @@ fn main() -> ExitCode {
             None
         }
     };
-    if !args.e2e {
+    // Switched off meanwhile, or a last run that ended badly: the next start asks about that itself.
+    if args.standby && !args.e2e && (!standby::enabled(&profile) || crash::left(&profile)) {
+        log::info!("standby: not wanted");
+        return flushed(ExitCode::SUCCESS);
+    }
+    if !args.e2e && !args.standby {
         single_instance::hold_running_mutex();
     }
     let code = match run(&args, &profile, &instance, job.as_deref()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            drop(guard);
+            standby::start_if_wanted(args.user_data_dir.as_deref());
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             log::error!("{e}");
             ExitCode::FAILURE
@@ -430,6 +446,7 @@ fn window_attributes(
         || downloads_popup::take_next()
         || crash_window::take_next()
         || switcher_glue::take_next()
+        || standby::take_next()
     {
         attributes
             .with_active(false)
@@ -697,6 +714,11 @@ struct Ctl {
     crash: Option<crash_glue::CrashAsk>,
     /// The run marker (`crash`), removed at a clean quit.
     marker: Arc<crash::Marker>,
+    /// This is the copy that waits with no window (`standby.rs`).
+    standby: Option<standby::Standby>,
+    /// The setting, and that this end is for real whatever it says.
+    stay_ready: bool,
+    quit_wanted: bool,
     /// The window is ending: nothing more is saved (the views' last words must not write a session).
     ending: bool,
     /// `browser.db`'s thread.
@@ -782,6 +804,12 @@ fn set_rows<T: Clone + PartialEq + 'static>(
 impl Ctl {
     fn on_event(&mut self, e: WebEvent) {
         // An event of a tab is handled in the window that has the tab.
+        // A copy that waits is of no use without its engine: the next start is a plain one.
+        if self.standby.is_some() && matches!(e, WebEvent::Gone { .. } | WebEvent::Failed { .. }) {
+            log::warn!("standby: its engine is gone: it ends");
+            self.shut_down();
+            return;
+        }
         if let Some(win) = e.tab().and_then(|t| self.shell.window_of(t)) {
             self.select(win);
         }
@@ -2854,7 +2882,7 @@ impl Ctl {
 
     /// Hands the session to its store when it changed since the last save (written on a short delay).
     fn persist(&mut self) {
-        if self.ending || self.opening > 0 {
+        if self.ending || self.opening > 0 || self.standby.is_some() {
             return;
         }
         if self.crash_pending() {
@@ -2892,7 +2920,7 @@ impl Ctl {
     /// window is parked, so its place and mode are never saved (only its size).
     fn observe_window(&mut self) {
         // In full screen the place, the size and "maximised" saved last stay: the window comes back to them.
-        if self.ending || self.win.full.wide || self.shell.bars_hidden() {
+        if self.ending || self.standby.is_some() || self.win.full.wide || self.shell.bars_hidden() {
             return;
         }
         let Some(app) = self.win.app.upgrade() else {
@@ -2944,6 +2972,7 @@ impl Ctl {
             log::warn!("a hand-off came while the window quits: ignored");
             return;
         }
+        self.leave_standby();
         // Never into a private window: the address came from another program.
         self.handing.extend(url);
         match self.shell.normal_window() {

@@ -31,6 +31,10 @@ export global DefaultBrowser {
     callback open();
     // Profile files > Open folder.
     callback open-profile();
+    // Stay ready after closing (`standby.rs`), and Quit beside it.
+    in property <bool> stay;
+    callback stay-toggled();
+    callback quit();
 }
 
 // What each searchable row answers to, besides its title: the words a person may type.
@@ -70,6 +74,7 @@ export global SettingsKeys {
     out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
     out property <string> clear-data: "clear browsing data delete history cookies cache cached files downloads list last hour day week all time private ctrl+shift+delete";
     out property <string> default-browser: "make set use as my the default main standard browser change choose windows web links http https open settings install";
+    out property <string> stay-ready: "stay ready after closing keep running background faster start quit exit close resident memory";
     out property <string> files: "profile files backup backups copy copies restore every day settings.json session.json browser.db saved profile open folder put back window size place history bookmarks downloads sleep window.json saved in the profile folder";
 }
 
@@ -1042,7 +1047,7 @@ export component SettingsPage inherits Rectangle {
     // the wait for a new key ends when they go.
     property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
     property <bool> default-shown: root.shows(9, SettingsKeys.default-browser);
-    property <bool> g-advanced: root.default-shown || root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
+    property <bool> g-advanced: root.default-shown || root.shows(9, SettingsKeys.stay-ready) || root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
     property <bool> any-match: root.start-shows || root.g-theme || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
         || root.g-prompts || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.clear-shown || root.shows(4, SettingsKeys.downloads);
     // The heading of a group: with a search on, it names its section too.
@@ -1823,6 +1828,27 @@ export component SettingsPage inherits Rectangle {
                                     clicked => { DefaultBrowser.open(); }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            if root.shows(9, SettingsKeys.stay-ready): VerticalLayout {
+                padding-bottom: 10px;
+                Card {
+                    tinted: root.query != "";
+                    SwitchRow {
+                        title: "Stay ready after closing";
+                        line: "The browser waits with no window, so the next start is faster. It uses about 90 MB. Pages and terminals end as always.";
+                        checked: DefaultBrowser.stay;
+                        toggled => { DefaultBrowser.stay-toggled(); }
+                    }
+                    if DefaultBrowser.stay: Row {
+                        divider: true;
+                        title: "Quit the browser";
+                        line: "Closes every window, and nothing stays.";
+                        TextButton {
+                            label: "Quit";
+                            clicked => { DefaultBrowser.quit(); }
                         }
                     }
                 }

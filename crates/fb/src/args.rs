@@ -36,6 +36,8 @@
 //! the address, never a flag: a link comes from any program, and one with a quote in it would otherwise end its own
 //! argument and add flags. Only a web address opens. A second launch hands it over as one argument ([`whole_link`]).
 //!
+//! `--standby` starts the copy that waits with no window, and `--end-standby` ends it (`standby.rs`).
+//!
 //! `--user-data-dir` gives a separate profile, and with it a separate mutex, pipe and AUMID (spec
 //! section 5). `--e2e` is the test mode: the window is parked off-screen and unfocusable, and the e2e
 //! hook writes the page's state into `<profile>\e2e\` (see `e2e.rs`). A `--user-data-dir` value may
@@ -48,6 +50,10 @@ use std::path::PathBuf;
 pub struct Args {
     pub user_data_dir: Option<PathBuf>,
     pub e2e: bool,
+    /// `--standby`: start with no window and wait to be wanted (`standby.rs`).
+    pub standby: bool,
+    /// `--end-standby`: a waiting copy ends; nothing starts.
+    pub end_standby: bool,
     /// `--load-extension <folder>`: an unpacked extension to add before the first page loads.
     pub load_extension: Option<PathBuf>,
     /// `--ext-popup`: open the loaded extension's popup in a second small view.
@@ -104,6 +110,10 @@ impl Args {
                 out.url = Some(link.replace(' ', "%20")).filter(|u| fb_store::web_address(u));
             } else if a == "--e2e" {
                 out.e2e = true;
+            } else if a == crate::standby::FLAG {
+                out.standby = true;
+            } else if a == crate::standby::END_FLAG {
+                out.end_standby = true;
             } else if a == "--ext-popup" {
                 out.ext_popup = true;
             } else if a == "--no-request-filter" {
@@ -376,6 +386,13 @@ mod tests {
 
     fn parse(a: &[&str]) -> Args {
         Args::parse(a.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn a_link_is_never_a_standby_flag() {
+        assert!(parse(&["--standby"]).standby && parse(&["--end-standby"]).end_standby);
+        let link = parse(&["--open-url", "https://a.example/", "--end-standby"]);
+        assert!(!link.end_standby && !link.standby);
     }
 
     #[test]

@@ -55,6 +55,9 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   baseline. `crates/fb/src/shield.rs` is the shell's side (the shield page, switches, credits); the engine asks it
   through `RequestFilter`/`PageScripts` on `WebBackend`, with `try_borrow` only. Notices: `THIRD-PARTY-NOTICES.md`.
   `tools/check-no-lists.sh` keeps lists out of the repo and the build.
+- Stay ready after closing (2026-12-26, off by default, spec section 7): `standby.rs`. The run ends as always, then a
+  copy with `--standby` waits hidden and saves nothing; a start hands over to it (`Ctl::leave_standby`). Before you copy a new
+  exe over the installed one, run it with `--end-standby`. Never spawned under `--e2e`; e2e `standby-wait`.
 - Third-party notices (PR 21): after any crate change (a dependabot bump too) run `tools/notices/gen-notices.ps1` and
   commit `THIRD-PARTY-CRATES.md`; non-crate code (Slint, ConPTY, WebView2 loader, SQLite) is in
   `THIRD-PARTY-NOTICES.md` by hand. A bump of `slint*`, `webview2-com-sys` (its loader SHA-256 and SDK version),

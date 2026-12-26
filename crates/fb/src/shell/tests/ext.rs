@@ -633,6 +633,34 @@ fn the_first_page_waits_until_the_saved_extensions_are_in_the_engine() {
     );
 }
 
+/// Stay ready after closing: no page is asked for until the window shows, with extensions to settle and without.
+#[test]
+fn a_waiting_copy_opens_its_first_page_only_when_the_window_shows() {
+    for with_ext in [false, true] {
+        let (mut s, fake, seen) = if with_ext {
+            installed_shell(true)
+        } else {
+            shell()
+        };
+        let page = "http://127.0.0.1:1/page";
+        let went = |f: &FakeWeb| {
+            (f.calls().iter()).any(|c| matches!(c, Call::Navigate(_, u) if u == page))
+        };
+        s.stand_by();
+        s.open(page, rect(800));
+        drain(&mut s, &seen);
+        assert!(matches!(&fake.calls()[0], Call::Open { url, .. } if url == START_PAGE));
+        assert!(
+            !s.standby_tick(Instant::now()),
+            "the extensions have settled"
+        );
+        assert!(!went(&fake), "with an extension: {with_ext}");
+        s.leave_standby();
+        assert!(went(&fake), "with an extension: {with_ext}");
+        assert!(s.held().is_none() && s.hold_tab.is_none());
+    }
+}
+
 #[test]
 fn a_turned_off_extension_is_off_in_the_engine_before_the_first_page() {
     let (mut s, fake, seen) = installed_shell(false);

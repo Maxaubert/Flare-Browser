@@ -64,9 +64,32 @@ impl Shell {
     /// The start's extensions are in step with the engine (or it gave up): a held first tab loads now.
     pub(super) fn settled(&mut self) {
         self.settle_at = None;
-        if self.ext.is_none() {
+        if self.ext.is_none() && !self.standby {
             self.release_held();
         }
+    }
+
+    /// The first tab waits for [`Shell::leave_standby`], on an empty page. Before the restore.
+    pub fn stand_by(&mut self) {
+        self.standby = true;
+    }
+
+    /// The window shows: the first tab goes to its address, or does once the extensions have settled.
+    pub fn leave_standby(&mut self) {
+        self.standby = false;
+        if self.settle_at.is_none() {
+            self.settled();
+        }
+    }
+
+    /// The waiting copy's tick: only the extensions' time-out. True while they settle.
+    pub fn standby_tick(&mut self, now: Instant) -> bool {
+        let late = |at| now.saturating_duration_since(at) >= EXT_TIMEOUT;
+        if self.settle_at.is_some_and(late) {
+            self.exts.give_up();
+            self.settled();
+        }
+        self.settle_at.is_some()
     }
 
     /// What the extensions' thread is to do now (taken, so each is done once).

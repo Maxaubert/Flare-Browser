@@ -289,6 +289,9 @@ pub enum Cmd {
     FocusWindow(usize),
     /// `WM_CLOSE` to every shown window of the UI thread, winit's own hidden one among them.
     CloseAllWindows,
+    /// Settings > Advanced: the switch "Stay ready after closing", and Quit under it.
+    StayReady,
+    QuitForReal,
     /// The day's backup, done when the command is.
     BackupNow,
     /// Settings > Advanced > Profile files > Open folder.
@@ -800,6 +803,8 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         ),
         "focus-window" => Cmd::FocusWindow(index("index")?),
         "close-all-windows" => Cmd::CloseAllWindows,
+        "stay-ready" => Cmd::StayReady,
+        "quit-for-real" => Cmd::QuitForReal,
         "backup-now" => Cmd::BackupNow,
         "open-profile" => Cmd::OpenProfile,
         "default-state" => Cmd::DefaultState(
@@ -1968,6 +1973,8 @@ mod tests {
             ("open-profile", Cmd::OpenProfile),
             ("close-window", Cmd::CloseWindow),
             ("close-all-windows", Cmd::CloseAllWindows),
+            ("stay-ready", Cmd::StayReady),
+            ("quit-for-real", Cmd::QuitForReal),
             ("lose-loop-window", Cmd::LoseLoopWindow),
             ("term-close-click", Cmd::TermCloseClick { stay: false }),
             ("term-close-hover", Cmd::TermCloseHover(true)),
