@@ -18,7 +18,7 @@ researches the protocols, the terms and a shared crate; its results are needed b
 | Extras | Pictures and files; slash commands and skills; another tool in the middle of a chat (a shortened copy goes along) |
 | Basics | Streaming answers, stop, permission questions, the model list, old chats |
 | Cut | The change view (no projects, so it would be nearly empty) |
-| Mockups | HTML, with the `impeccable` skill, 3 looks, opened in Zen |
+| Look | "3 Float" ([mockup](mockups/2026-12-27-chat-panel.html), its shop pictures are left out here): a rounded card that floats beside the page, light bubbles for the person, dark ones for the answers, the accent on the send button only, the model chip in the middle of the top, the text field floating at the foot. Shown on OLED with the person's own accent; it must follow every theme. |
 
 ## What the research found (Flare session, 2026-12-27)
 
@@ -46,4 +46,3 @@ Open:
 - What "send to the agent" on a localhost page does, now that chats have no project folder.
 - Test before the spec is final: MCP servers for one run in all three tools, permission questions in agy, deleting an agy
   session.
-- The look: [mockup](mockups/2026-12-27-chat-panel.html), Max has not picked yet.
