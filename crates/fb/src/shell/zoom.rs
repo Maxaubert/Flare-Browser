@@ -13,6 +13,8 @@ pub enum Said {
     CannotFloat,
     /// No window more can open: always said too.
     WindowLimit,
+    /// A window with rooms closed, and they are in this one now: always said.
+    RoomsCame,
 }
 
 /// The site of `url` ([`NO_SITE`] for one with none).

@@ -284,6 +284,18 @@ pub enum Cmd {
     FocusWindow(usize),
     /// `WM_CLOSE` to every shown window of the UI thread, winit's own hidden one among them.
     CloseAllWindows,
+    /// Settings > Tabs > New room.
+    RoomNew,
+    /// The room row is pressed: its list opens.
+    RoomMenu,
+    /// A row of the menu that is open is picked (the rooms' list, a tool's).
+    ToolPick(usize),
+    /// The settings page's row of the room at this place: a name typed, a colour picked, Remove.
+    RoomName(usize, String),
+    RoomColour(usize, u8),
+    RoomRemove(usize),
+    /// Remove's "Close tabs".
+    RoomClose(usize),
     /// winit's own window is destroyed: no wake-up of the event loop arrives after this.
     LoseLoopWindow,
     /// The detached window's own close (its title bar's X).
@@ -472,7 +484,7 @@ pub fn chord_parts(text: &str) -> Option<(bool, bool, bool, String)> {
     // A lone "+" splits into empties: not a chord.
     let key = key.filter(|k| !k.is_empty())?;
     let known = key.chars().count() == 1
-        || matches!(key.as_str(), "esc" | "space" | "enter")
+        || matches!(key.as_str(), "esc" | "space" | "enter" | "pgdn" | "pgup")
         || key
             .strip_prefix('f')
             .and_then(|n| n.parse::<u8>().ok())
@@ -773,6 +785,15 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         }),
         "focus-window" => Cmd::FocusWindow(index("index")?),
         "close-all-windows" => Cmd::CloseAllWindows,
+        "room-new" => Cmd::RoomNew,
+        "room-menu" => Cmd::RoomMenu,
+        "tool-pick" => Cmd::ToolPick(index("item")?),
+        "room-name" => Cmd::RoomName(index("index")?, v["text"].as_str()?.to_string()),
+        "room-colour" => {
+            Cmd::RoomColour(index("index")?, u8::try_from(v["colour"].as_u64()?).ok()?)
+        }
+        "room-remove" => Cmd::RoomRemove(index("index")?),
+        "room-close" => Cmd::RoomClose(index("index")?),
         "lose-loop-window" => Cmd::LoseLoopWindow,
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {
@@ -870,7 +891,9 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "card" => Cmd::Card {
             method: match v["method"].as_str()? {
                 m @ ("card" | "question" | "notice" | "stop" | "tabs" | "page_text" | "hello"
-                | "page" | "turn") => m.to_string(),
+                | "page" | "turn" | "navigate" | "open_tab" | "switch_tab" | "close_tab") => {
+                    m.to_string()
+                }
                 _ => return None,
             },
             params: v["params"].clone(),
@@ -2131,10 +2154,7 @@ mod tests {
                 }
             ))
         );
-        assert_eq!(
-            parse_cmd(r#"{"id":9,"do":"card","method":"navigate"}"#),
-            None
-        );
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"card","method":"click"}"#), None);
         // A look at the tab list (PR 37: no action on a page, it lights no glow and ends no send dot's wait), and a
         // read of the page (a browser action: it lights the glow and ends the dot's wait).
         assert_eq!(

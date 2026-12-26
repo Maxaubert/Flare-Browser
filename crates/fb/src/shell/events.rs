@@ -179,10 +179,10 @@ impl Shell {
     /// True when something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         // Pictures made since the last look come in; those of closed tabs go.
-        let mut ids = self.win.tabs.ids();
+        let mut ids = self.win.tabs.all_ids();
         let mut used = self.win.tabs.mru().to_vec();
         for w in self.parked.values() {
-            ids.extend(w.tabs.ids());
+            ids.extend(w.tabs.all_ids());
             used.extend_from_slice(w.tabs.mru());
         }
         self.thumbs.drain(&ids, &used);
@@ -421,8 +421,9 @@ impl Shell {
                 if let Some(p) = self.pages.get_mut(&tab) {
                     p.opened += 1;
                 }
-                // A link clicked with Ctrl or the middle button is for later: the page stays, with the keys.
-                if behind {
+                // A link clicked with Ctrl or the middle button is for later: the page stays, with the keys. So does
+                // the room in front when a page of another one opens a window.
+                if behind || self.win.tabs.is_hidden(&tab) {
                     self.new_tab_behind(&url, tab);
                     return Vec::new();
                 }
@@ -671,7 +672,7 @@ impl Shell {
         }
         let seen = self.on_screen(&tab);
         // Only a tab waits for a server (not the link popup).
-        let waits = self.local_tools && self.win.tabs.index_of(&tab).is_some();
+        let waits = self.local_tools && self.win.tabs.get_any(&tab).is_some();
         // A closed tab's last words are dropped.
         let Some(p) = self.pages.get_mut(&tab) else {
             return Vec::new();

@@ -116,6 +116,8 @@ pub(super) struct WinState {
     /// The blank tab whose view is hidden under the new tab page, or that was kept from showing by it (the view
     /// shows again, through [`Shell::reveal`], once the tab leaves the blank page).
     pub(super) newtab_hidden: Option<String>,
+    /// The list shows another room's tabs since the window last asked: its rows do not move there one by one.
+    pub(super) room_switched: bool,
     /// The link popup over the front tab (`glance.rs`).
     pub(super) glance: Option<super::glance::Glance>,
 }
@@ -194,6 +196,7 @@ impl WinState {
             app_tabs: AppTabs::new(),
             typed_over_page: false,
             newtab_hidden: None,
+            room_switched: false,
             glance: None,
         }
     }
@@ -221,7 +224,7 @@ impl Shell {
     /// The window that has the tab `tab` (None: no window's list has it).
     pub fn window_of(&self, tab: &str) -> Option<WinId> {
         let has = |w: &WinState| {
-            w.tabs.get(tab).is_some()
+            w.tabs.get_any(tab).is_some()
                 || w.spare.as_ref().is_some_and(|s| s.tab == tab)
                 || w.glance.as_ref().is_some_and(|g| g.tab == tab)
         };

@@ -292,6 +292,8 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
 - Engine switches (`AdditionalBrowserArguments`): only the list in `fb-web/src/switches.rs`. E2E-only flags
   `--sleep-after-ms`, `--discard-after-ms`, `--engine-switch-off <name>`, `--ram-baseline` (stock WebView2).
 - `tools/e2e`: `fb-e2e`, the headless end-to-end runner with its own tiny HTTP server.
+- Rooms ([docs/rooms.md](docs/rooms.md)): `Shell::tabs()` is the room in front only; code about every tab uses `all_tabs`,
+  `all_ids` or `get_any`. `session.json` is version 3 only while a window has rooms. e2e `rooms*`.
 - `tools/ram`: `fb-ram`, the RAM tool (private working set of the job's processes, `fb_win::mem`). Run by hand before a
   merge that touches the engine, tabs or terminal: `fb-ram --exe target/release/FlareBrowser.exe --runs 3 --out <tmp>`,
   then copy the table into `docs/ram.md`. CI runs `--quick` only. Results: [docs/ram.md](docs/ram.md).

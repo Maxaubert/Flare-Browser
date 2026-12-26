@@ -16,7 +16,7 @@ pub struct ToolbarUi {
     pub pins: toolbar::Pins,
     file: PathBuf,
     /// Where the menu opens (logical pixels, window coordinates).
-    menu_at: (f32, f32),
+    pub(crate) menu_at: (f32, f32),
     /// The menu's rows as last handed to the window.
     menu_shown: Vec<slint::SharedString>,
     /// The Toolbar section's rows, kept as one model so a box's hover lives through an update.
@@ -86,6 +86,11 @@ impl Ctl {
                 self.settings_section(crate::settings_nav::EXTENSIONS);
                 return;
             }
+            Some((_, MenuAct::RoomSettings)) => {
+                self.open_room_settings();
+                return;
+            }
+            Some((tool, MenuAct::Room(id))) => self.room_picked(&tool, id),
             Some((tool, act)) => self.dock_act(&tool, act),
             None => {}
         }

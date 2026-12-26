@@ -295,7 +295,7 @@ impl Shell {
             p.url = START_PAGE.to_string();
             p.title.clear();
         }
-        if !self.page_opened.contains(tab) || self.win.tabs.index_of(tab).is_none() {
+        if !self.page_opened.contains(tab) || self.win.tabs.get_any(tab).is_none() {
             return Vec::new();
         }
         if self.win.focus_when_ready.as_deref() == Some(tab) {
@@ -448,7 +448,7 @@ impl Shell {
     pub(super) fn sync_link_glance(&mut self) {
         let want: BTreeSet<String> = std::iter::once(&self.win)
             .chain(self.parked.values())
-            .flat_map(|w| w.tabs.tabs())
+            .flat_map(|w| w.tabs.all_tabs())
             .filter(|t| t.pinned && self.has_view(&t.id))
             .map(|t| t.id.clone())
             .collect();

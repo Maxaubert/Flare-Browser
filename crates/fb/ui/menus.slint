@@ -74,7 +74,6 @@ global MenuGlyph {
             : name == "terminal" ? Glyphs.terminal
             : name == "extensions" ? Glyphs.puzzle
             : name == "bookmarks" ? Glyphs.bookmark
-            : name == "check" ? Glyphs.check
             : name == "reload" ? Glyphs.reload
             : name == "close" ? Glyphs.menu-close
             : name == "trash" || name == "danger" ? Glyphs.trash
@@ -115,26 +114,33 @@ export component PopupMenu inherits Window {
     in property <bool> web-tab;
     in property <bool> has-link;
     in property <bool> muted;
+    // The window has other rooms: "Move to room..." shows.
+    in property <bool> can-room;
     // The site card: wider, for its words.
     in property <bool> wide;
     in property <[string]> items;
-    // Each item's icon, by name.
+    // Each item's icon, by name ("room" and "room-front": its dot of `dots`, by row, and a check mark at the end of the one
+    // in front).
     in property <[string]> glyphs;
+    in property <[color]> dots;
+    // The width a list of rooms wants for its names (0: none).
+    in property <float> rooms-w;
     // The main window's size: the panel is never wider or taller than fits it.
     in property <length> max-w: 1280px;
     in property <length> max-h: 800px;
-    out property <length> want-w: root.tab ? 188px : min(root.wide ? 248px : 208px, root.max-w - 8px);
+    out property <length> want-w: root.tab ? 188px : min(root.wide ? 248px : max(208px, root.rooms-w * 1px), root.max-w - 8px);
     // The tab menu's rows (counted here: a layout's preferred height does not follow its `if` rows before it is
     // drawn): six always, and the ones the flags add. 28 px a row, the line and the padding 17 px.
     property <int> tab-count: 6 + (root.web-tab ? 2 : 0) + (root.has-link ? 1 : 0) + (root.can-sleep ? 1 : 0)
-        + (root.can-split ? 1 : 0) + (root.in-split ? 2 : 0) + (root.can-move ? 1 : 0);
+        + (root.can-split ? 1 : 0) + (root.in-split ? 2 : 0) + (root.can-move ? 1 : 0)
+        + (root.can-room ? 1 : 0);
     property <length> tab-h: root.tab-count * 28px + 17px;
     out property <length> want-h: root.tab ? min(root.tab-h, max(36px, root.max-h - 8px)) : MenuFit.panel-h(root.items.length, root.max-h);
     out property <length> rows-content-h: root.items.length * 28px;
     out property <length> rows-view-h: root.want-h - 8px;
     // The tab menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep,
     // 6 split with current tab, 7 remove from split, 8 separate all, 9 move to new window, 10 duplicate, 11 copy link,
-    // 12 mute or unmute, 13 new private window.
+    // 12 mute or unmute, 13 new private window, 14 move to room.
     callback tab-picked(int);
     callback picked(int);
 
@@ -204,6 +210,11 @@ export component PopupMenu inherits Window {
                     icon: Glyphs.window-new;
                     picked => { root.tab-picked(9); }
                 }
+                if root.can-room: MenuItem {
+                    label: "Move to room...";
+                    icon: Glyphs.door;
+                    picked => { root.tab-picked(14); }
+                }
                 if root.can-split: MenuItem {
                     label: "Split with current tab";
                     icon: Glyphs.split;
@@ -256,6 +267,8 @@ export component PopupMenu inherits Window {
                 // A head or a note (a permission icon's menu) says something: it is not picked.
                 property <string> mark: i < root.glyphs.length ? root.glyphs[i] : "";
                 property <bool> words: self.mark == "head" || self.mark == "note";
+                property <bool> front: self.mark == "room-front";
+                property <bool> room: self.mark == "room" || self.front;
                 x: 4px;
                 y: i * 28px;
                 width: parent.width - 8px;
@@ -264,21 +277,34 @@ export component PopupMenu inherits Window {
                 background: ita.has-hover && !self.words ? Theme.hover-hi : transparent;
                 accessible-role: button;
                 accessible-enabled: !self.words;
-                accessible-label: item;
+                accessible-label: self.front ? item + ", in front" : item;
                 accessible-action-default => { if (!self.words) { root.picked(i); } }
                 MenuIcon {
                     icon: MenuGlyph.of(parent.mark);
                     lit: ita.has-hover;
                     danger: parent.mark == "danger";
                 }
+                if self.room: Rectangle {
+                    x: 11px;
+                    y: (parent.height - self.height) / 2;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: i < root.dots.length ? root.dots[i] : transparent;
+                }
+                if self.front: MenuIcon {
+                    x: parent.width - 24px - self.stroke-width / 2;
+                    icon: Glyphs.check;
+                    lit: true;
+                }
                 Text {
                     x: parent.words ? 10px : 32px;
-                    width: parent.width - self.x - 8px;
+                    width: parent.width - self.x - (parent.front ? 30px : 8px);
                     height: parent.height;
                     text: item;
                     font-family: Theme.font-ui;
                     font-size: root.wide ? 13px : 12px;
-                    font-weight: parent.mark == "head" ? 600 : 400;
+                    font-weight: parent.mark == "head" || parent.front ? 600 : 400;
                     color: parent.mark == "danger" ? Theme.danger : parent.mark == "note" ? (root.wide ? Theme.text-soft : Theme.dim) : parent.mark == "head" || ita.has-hover ? Theme.text : Theme.text-soft;
                     vertical-alignment: center;
                     overflow: elide;

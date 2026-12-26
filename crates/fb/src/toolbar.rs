@@ -18,6 +18,9 @@ use crate::foot_dock::Item;
 /// The `settings.json` key.
 pub const SETTINGS_KEY: &str = "toolbar";
 
+/// A room in a menu: its number, name and colour.
+pub type RoomEntry = (u32, fb_tabs::rooms::Label);
+
 /// A tool of the toolbar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -38,6 +41,16 @@ pub enum Tool {
     DockAdd(Vec<Item>),
     /// A button of this toolbar for a tool the dock does not hold (History, Bookmarks, Shield, Extensions): it can go back.
     Bar(Item),
+    /// The switcher above the tab list: the window's rooms, and the one in front.
+    Rooms {
+        rooms: Vec<RoomEntry>,
+        front: u32,
+    },
+    /// The tab menu's "Move to room...": the tab and the other rooms.
+    TabToRoom {
+        tab: String,
+        rooms: Vec<RoomEntry>,
+    },
 }
 
 /// What a row of a tool's menu does.
@@ -56,20 +69,24 @@ pub enum MenuAct {
     MoveRight,
     /// Puts a tool in the foot dock (it leaves this toolbar).
     AddToDock(Item),
+    /// The room with this number: it comes to the front, or the tab goes there.
+    Room(u32),
+    /// Opens the settings page's Tabs section, where the rooms are.
+    RoomSettings,
 }
 
 /// The rows of `tool`'s menu: what each does and its words.
-pub fn menu(tool: &Tool) -> Vec<(MenuAct, &'static str)> {
+pub fn menu(tool: &Tool) -> Vec<(MenuAct, String)> {
     match tool {
         Tool::Downloads | Tool::Terminal => vec![
-            (MenuAct::Unpin, "Unpin from the toolbar"),
-            (MenuAct::ToolbarSettings, "Toolbar settings"),
+            (MenuAct::Unpin, "Unpin from the toolbar".into()),
+            (MenuAct::ToolbarSettings, "Toolbar settings".into()),
         ],
         // The cog stays: its menu only leads to the section that pins the others back.
-        Tool::Settings => vec![(MenuAct::ToolbarSettings, "Toolbar settings")],
+        Tool::Settings => vec![(MenuAct::ToolbarSettings, "Toolbar settings".into())],
         Tool::Ext(_) => vec![
-            (MenuAct::Unpin, "Unpin from the toolbar"),
-            (MenuAct::Manage, "Manage in Settings"),
+            (MenuAct::Unpin, "Unpin from the toolbar".into()),
+            (MenuAct::Manage, "Manage in Settings".into()),
         ],
         Tool::Dock {
             item,
@@ -79,34 +96,68 @@ pub fn menu(tool: &Tool) -> Vec<(MenuAct, &'static str)> {
         } => {
             let mut rows = Vec::new();
             if *left {
-                rows.push((MenuAct::MoveLeft, "Move left"));
+                rows.push((MenuAct::MoveLeft, "Move left".into()));
             }
             if *right {
-                rows.push((MenuAct::MoveRight, "Move right"));
+                rows.push((MenuAct::MoveRight, "Move right".into()));
             }
-            rows.push((MenuAct::RemoveFromDock, "Remove from the dock"));
+            rows.push((MenuAct::RemoveFromDock, "Remove from the dock".into()));
             if *item == Item::Settings {
-                rows.push((MenuAct::ToolbarSettings, "Toolbar settings"));
+                rows.push((MenuAct::ToolbarSettings, "Toolbar settings".into()));
             }
-            rows.extend(add.iter().map(|i| (MenuAct::AddToDock(*i), i.add_label())));
+            rows.extend(
+                add.iter()
+                    .map(|i| (MenuAct::AddToDock(*i), i.add_label().into())),
+            );
             rows
         }
         Tool::DockAdd(add) => add
             .iter()
-            .map(|i| (MenuAct::AddToDock(*i), i.add_label()))
+            .map(|i| (MenuAct::AddToDock(*i), i.add_label().into()))
             .collect(),
         Tool::Bar(item) => vec![
-            (MenuAct::AddToDock(*item), "Move to the dock"),
-            (MenuAct::ToolbarSettings, "Toolbar settings"),
+            (MenuAct::AddToDock(*item), "Move to the dock".into()),
+            (MenuAct::ToolbarSettings, "Toolbar settings".into()),
         ],
+        Tool::Rooms { rooms, .. } => {
+            let mut rows = room_rows(rooms);
+            rows.push((MenuAct::RoomSettings, "Room settings".into()));
+            rows
+        }
+        Tool::TabToRoom { rooms, .. } => room_rows(rooms),
     }
+}
+
+fn room_rows(rooms: &[RoomEntry]) -> Vec<(MenuAct, String)> {
+    (rooms.iter())
+        .map(|(id, l)| (MenuAct::Room(*id), l.name.clone()))
+        .collect()
+}
+
+/// The rooms of `tool`'s menu, its first rows: each row's icon is its room's colour.
+pub fn rooms_of(tool: &Tool) -> &[RoomEntry] {
+    match tool {
+        Tool::Rooms { rooms, .. } | Tool::TabToRoom { rooms, .. } => rooms,
+        _ => &[],
+    }
+}
+
+/// How wide a menu with these rooms wants to be (logical px; 0: as every menu): a long name shows whole. About 7 px a
+/// character, and 66 for the dot, the check mark and the padding.
+pub fn rooms_width(rooms: &[RoomEntry]) -> f32 {
+    let longest = rooms.iter().map(|(_, l)| l.name.chars().count()).max();
+    longest.map_or(0.0, |n| 66.0 + 7.0 * n as f32)
 }
 
 /// The name of the icon each row of `tool`'s menu shows (`ui/menus.slint`, `MenuGlyph`), in [`menu`]'s order.
 pub fn glyphs(tool: &Tool) -> Vec<&'static str> {
+    let in_front = |id| matches!(tool, Tool::Rooms { front, .. } if *front == id);
     menu(tool)
         .into_iter()
         .map(|(act, _)| match act {
+            MenuAct::Room(id) if in_front(id) => "room-front",
+            MenuAct::Room(_) => "room",
+            MenuAct::RoomSettings => "settings",
             MenuAct::Unpin => "unpin",
             MenuAct::ToolbarSettings => "toolbar",
             MenuAct::Manage => "manage",
@@ -363,8 +414,8 @@ mod tests {
         assert_eq!(
             menu(&Tool::DockAdd(vec![Item::History, Item::Terminal])),
             [
-                (MenuAct::AddToDock(Item::History), "Add History"),
-                (MenuAct::AddToDock(Item::Terminal), "Add Terminal")
+                (MenuAct::AddToDock(Item::History), "Add History".into()),
+                (MenuAct::AddToDock(Item::Terminal), "Add Terminal".into())
             ]
         );
         assert!(menu(&Tool::DockAdd(vec![])).is_empty());
@@ -405,11 +456,42 @@ mod tests {
             Tool::Ext("x".into()),
             Tool::DockAdd(Item::ALL.to_vec()),
             Tool::Bar(Item::History),
+            Tool::Rooms {
+                rooms: two_rooms(),
+                front: 2,
+            },
         ] {
             let g = glyphs(&t);
             assert_eq!(g.len(), menu(&t).len(), "{t:?}");
             assert!(g.iter().all(|g| !g.is_empty()));
         }
         assert_eq!(glyphs(&Tool::Bar(Item::History))[0], "dock");
+    }
+
+    fn two_rooms() -> Vec<RoomEntry> {
+        let label = |name: &str, colour| fb_tabs::rooms::Label {
+            name: name.into(),
+            colour,
+        };
+        vec![(1, label("Work", 0)), (2, label("Home", 5))]
+    }
+
+    #[test]
+    fn a_room_list_marks_the_one_in_front_and_makes_room_for_its_names() {
+        let list = Tool::Rooms {
+            rooms: two_rooms(),
+            front: 2,
+        };
+        assert_eq!(glyphs(&list), ["room", "room-front", "settings"]);
+        let to = Tool::TabToRoom {
+            tab: "t1".into(),
+            rooms: two_rooms(),
+        };
+        assert_eq!(glyphs(&to), ["room", "room"]);
+        assert_eq!(rooms_of(&to)[1].1.colour, 5);
+        assert!(rooms_of(&Tool::Downloads).is_empty() && rooms_width(&[]) < 1.0);
+        let mut long = two_rooms();
+        long[0].1.name = "x".repeat(fb_tabs::rooms::NAME_MAX);
+        assert!(rooms_width(&long) > 340.0);
     }
 }

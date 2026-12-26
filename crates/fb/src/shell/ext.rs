@@ -281,7 +281,7 @@ impl Shell {
     pub(super) fn tell_store_pages(&mut self) {
         let tabs: Vec<String> = self.store_tabs.keys().cloned().collect();
         for tab in tabs {
-            if self.win.tabs.index_of(&tab).is_some() {
+            if self.win.tabs.get_any(&tab).is_some() {
                 self.tell_store_page(&tab);
             } else {
                 self.store_tabs.remove(&tab);

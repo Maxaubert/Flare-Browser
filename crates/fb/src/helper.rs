@@ -301,6 +301,19 @@ pub fn with_term(method: &str, mut params: Value, term: Option<&str>) -> Value {
     params
 }
 
+/// The methods that make or read tab numbers.
+const NUMBERED: [&str; 3] = ["tabs", "switch_tab", "close_tab"];
+
+/// `params` with the process that asks (`from`: the session's MCP server), for the methods with tab numbers: each
+/// session's numbers are from its own list. Not `term`, which is about the terminal's window, and which a session
+/// outside a terminal of ours does not have.
+pub fn with_sender(method: &str, mut params: Value, pid: u32) -> Value {
+    if NUMBERED.contains(&method) && params.is_object() {
+        params["from"] = json!(pid);
+    }
+    params
+}
+
 /// The number of the window whose terminal sent the request (None: it did not say).
 pub fn sender_window(params: &Value) -> Option<u32> {
     let id = params["term"].as_u64().filter(|&id| id > 0)?;
@@ -1904,6 +1917,11 @@ mod tests {
         for bad in [None, Some(""), Some("x")] {
             assert_eq!(sender_window(&with_term("card", json!({}), bad)), None);
         }
+        // The methods with tab numbers name their session, not its window.
+        let p = with_sender("close_tab", json!({"numbers": [1]}), 42);
+        assert_eq!(p, json!({"numbers": [1], "from": 42}));
+        assert_eq!(sender_window(&p), None);
+        assert_eq!(with_sender("click", json!({}), 42), json!({}));
     }
 
     #[test]

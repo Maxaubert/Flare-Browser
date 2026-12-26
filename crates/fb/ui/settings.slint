@@ -13,7 +13,8 @@ import { SwitchRow, ClearData } from "shield.slint";
 import { Segmented, FloatField, Slider } from "controls.slint";
 import { WallpaperPicker, NewThumb } from "newtab.slint";
 import { Accordion } from "accordion.slint";
-import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow } from "appearance.slint";
+import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow, DotGrid } from "appearance.slint";
+import { RoomList, RoomItem } from "rooms.slint";
 
 // The settings search (pick 6.4A): whether every word of the query is in a text (a case-blind substring match). Rust
 // answers it (`settings_find.rs`): Slint's strings have no "contains".
@@ -37,6 +38,7 @@ export global SettingsKeys {
     out property <string> tab-slide: "tab switch effect slide fade animation another tab page rises fades switch";
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
+    out property <string> rooms: "rooms room project projects workspace group tabs sets switch new room name colour remove ctrl+shift+page down up";
     out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
     out property <string> nt-start: "new tab page custom address url default home start page open website icon home globe star";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
@@ -324,6 +326,107 @@ component StackRow inherits Rectangle {
             line-error: root.line-error;
         }
         @children
+    }
+}
+
+// A room on the settings page: its name to type in, how many tabs it has, its colour, and Remove, which asks first.
+component RoomRow inherits Rectangle {
+    in property <RoomItem> room;
+    // It is to be in view (its top in the window, its height).
+    callback look(length, length);
+    // The room Remove was pressed for: a row can become another room's.
+    property <int> asked;
+    property <bool> asking: root.asked == root.room.id && root.room.ask != "";
+    property <bool> look-due;
+    // A moment later: the page has its new height then.
+    Timer {
+        interval: 16ms;
+        running: root.look-due || RoomList.find == root.room.id;
+        triggered => {
+            root.look-due = false;
+            if (RoomList.find == root.room.id) {
+                RoomList.find = 0;
+                name.focus-in();
+            }
+            root.look(root.absolute-position.y, root.height);
+        }
+    }
+    Rectangle {
+        x: 18px;
+        y: 0px;
+        width: parent.width - 18px;
+        height: Px.hair();
+        background: Ink.line;
+    }
+    VerticalLayout {
+        padding: 16px;
+        padding-left: 18px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            name := FloatField {
+                horizontal-stretch: 1;
+                min-width: 80px;
+                placeholder: "Name";
+                text: root.room.name;
+                edited(t) => { RoomList.renamed(root.room.id, t); }
+                // An empty name is not kept.
+                changed focused => { if (!self.focused) { self.text = root.room.name; } }
+            }
+            Text {
+                text: root.room.line;
+                font-family: Theme.font-ui;
+                font-size: 12.5px;
+                color: Theme.text-soft;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                TextButton {
+                    kind: 2;
+                    label: "Remove";
+                    clicked => {
+                        if (root.room.ask == "") {
+                            RoomList.removed(root.room.id);
+                        } else {
+                            root.asked = root.asking ? 0 : root.room.id;
+                            root.look-due = root.asking;
+                        }
+                    }
+                }
+            }
+        }
+        if root.asking: Text {
+            text: root.room.ask;
+            font-family: Theme.font-ui;
+            font-size: 12.5px;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.asking: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            TextButton {
+                label: root.room.tabs == 0 ? "Remove room" : "Move tabs";
+                clicked => { RoomList.removed(root.room.id); }
+            }
+            if root.room.tabs > 0: TextButton {
+                danger: true;
+                label: "Close tabs";
+                clicked => { RoomList.closed(root.room.id); }
+            }
+            TextButton {
+                kind: 2;
+                label: "Cancel";
+                clicked => { root.asked = 0; }
+            }
+        }
+        DotGrid {
+            fills: RoomList.colours;
+            names: RoomList.colour-names;
+            chosen: root.room.colour;
+            picked(i) => { RoomList.coloured(root.room.id, i); }
+        }
     }
 }
 
@@ -824,7 +927,8 @@ export component SettingsPage inherits Rectangle {
         || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place)));
     property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd)
         || root.shows(0, SettingsKeys.zoom);
-    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep);
+    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep)
+        || root.shows(2, SettingsKeys.rooms);
     property <bool> n-edit: root.newtab-web && root.shows(3, SettingsKeys.nt-edit);
     property <bool> n-above-count: root.n-edit
         || (!root.newtab-web && (root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic)));
@@ -1159,6 +1263,37 @@ export component SettingsPage inherits Rectangle {
                     divider: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours);
                     title: "Tab sleeping";
                     line: "Unused tabs sleep to save memory. Times: settings.json, under sleep.";
+                }
+            }
+            if root.shows(2, SettingsKeys.rooms): GroupTitle { text: root.heading("Tabs", "Rooms"); }
+            if root.shows(2, SettingsKeys.rooms): Card {
+                tinted: root.query != "";
+                rooms-top := StackRow {
+                    Timer {
+                        interval: 16ms;
+                        running: RoomList.find == -1;
+                        triggered => {
+                            RoomList.find = 0;
+                            // With the group's title over it.
+                            let up = rooms-top.absolute-position.y - list.absolute-position.y - 48px;
+                            list.content-y = min(0px, max(list.height - list.content-height, list.content-y - up));
+                        }
+                    }
+                    title: "Rooms";
+                    line: RoomList.private ? "A private window has no rooms."
+                        : RoomList.rooms.length == 0 ? "A room is a set of tabs, for one project. The window shows one room at a time. Your tabs now become the first room."
+                        : "Ctrl+Shift+Page Down and Page Up go to the next and the previous room." + (RoomList.can-add ? "" : " A window has at most " + RoomList.most + " rooms.");
+                    HorizontalLayout {
+                        alignment: start;
+                        if RoomList.can-add && !RoomList.private: TextButton {
+                            label: "New room";
+                            clicked => { RoomList.add(); }
+                        }
+                    }
+                }
+                for r in RoomList.rooms: RoomRow {
+                    room: r;
+                    look(y, h) => { root.keep-in-view(y, h); }
                 }
             }
 

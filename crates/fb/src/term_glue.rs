@@ -944,6 +944,16 @@ impl Ctl {
             self.apply(acts);
             return true;
         }
+        // The rooms' keys, from the detached window: the main window's own key handler does not see those. The room's
+        // page gets the keys, as from the docked panel.
+        if let Some(vk) = fb_tabs::keymap::vk_of_slint(text) {
+            use fb_tabs::keymap::{Chord, Key, chord_of};
+            let chord = chord_of(&Key::new(vk, ctrl, shift, alt));
+            if matches!(chord, Some(Chord::NextRoom | Chord::PrevRoom)) {
+                self.slint_key(vk, (ctrl, shift, alt), false);
+                return true;
+            }
+        }
         let Some(panel) = self.win.term.panel.as_mut() else {
             return false;
         };

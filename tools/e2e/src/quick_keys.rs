@@ -250,7 +250,7 @@ fn close_bar(run: &mut Run) -> Result<(), String> {
 }
 
 /// Starts a hidden-desktop run on the key trap page, `settings` (if any) written as its `settings.json` first.
-fn start(ctx: &Ctx, settings: Option<Value>) -> Result<Run, String> {
+pub(crate) fn start(ctx: &Ctx, settings: Option<Value>) -> Result<Run, String> {
     let host = ctx.ad_base.trim_start_matches("http://").to_string();
     let url = format!("{}/keytrap?ad={host}", ctx.base);
     let flags: Vec<OsString> = vec!["--e2e-focus".into()];
@@ -272,7 +272,7 @@ fn start(ctx: &Ctx, settings: Option<Value>) -> Result<Run, String> {
     Ok(run)
 }
 
-fn focus_field(run: &mut Run) -> Result<(), String> {
+pub(crate) fn focus_field(run: &mut Run) -> Result<(), String> {
     run.script(false, "document.getElementById('field').focus(); 'ok'")?;
     std::thread::sleep(Duration::from_millis(300));
     Ok(())

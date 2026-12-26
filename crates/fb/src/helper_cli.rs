@@ -39,6 +39,7 @@ impl Link {
     fn ask(&self, method: &str, params: Value, wait: Duration) -> Result<Value, String> {
         let term = std::env::var(names::ENV_TERM_ID).ok();
         let params = helper::with_term(method, params, term.as_deref());
+        let params = helper::with_sender(method, params, std::process::id());
         let line = helper::request_within(&self.token, method, params)?;
         match fb_win::helper_pipe::call(&self.pipe, self.pid, &line, wait) {
             Ok(a) => helper::parse_answer(&a),

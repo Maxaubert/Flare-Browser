@@ -167,7 +167,8 @@ impl Ctl {
         let scale = app.window().scale_factor();
         // The tab row ends up under the pointer, about where it was taken.
         let corner = at.map(|(x, y)| (x - (100.0 * scale) as i32, y - (20.0 * scale) as i32));
-        if self.shell.tabs().len() < 2 {
+        // The tabs of every room: with others in the window the only one of this room goes alone.
+        if self.shell.tabs().all_tabs().count() < 2 {
             if let (Some((x, y)), Some(at), false) = (corner, at, self.e2e) {
                 let w = app.window();
                 let other = fb_win::monitors::other_screen(self.win.hwnd, at);
@@ -284,6 +285,7 @@ impl Ctl {
         if let Some(from) = from
             && self.select(from)
         {
+            self.shell.refill();
             if self.shell.tabs().is_empty() {
                 self.close_window_now(from);
             } else {
@@ -312,6 +314,7 @@ impl Ctl {
         if let Some(from) = from
             && self.select(from)
         {
+            self.shell.refill();
             if self.shell.tabs().is_empty() {
                 self.close_window_now(from);
             } else {

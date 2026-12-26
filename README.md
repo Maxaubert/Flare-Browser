@@ -20,6 +20,8 @@ It has a style of its own and reuses code from [Flare](https://github.com/Maxaub
   history page (Ctrl+H).
 - **Your data:** click the lock to see what a site keeps, clear it or forget the site; Ctrl+Shift+Delete clears
   history, cookies, cached files and the downloads list for a time you pick.
+- **Rooms:** named sets of tabs, one per project, in one window. Make them in Settings > Tabs; Ctrl+Shift+Page Down
+  goes to the next one.
 - **Private windows:** Ctrl+Shift+N. History, cookies and logins there are forgotten when the last one closes;
   extensions are off in them.
 - **Downloads and find:** a downloads list (Ctrl+J) and find in page (Ctrl+F, F3).

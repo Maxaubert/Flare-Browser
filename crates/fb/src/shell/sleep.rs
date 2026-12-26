@@ -67,7 +67,7 @@ impl Shell {
 
     /// What the shell knows of the tab `id` for its sleep (None: no such tab).
     fn sleep_facts(&self, id: &str) -> Option<TabFacts> {
-        let t = self.win.tabs.get(id)?;
+        let t = self.win.tabs.get_any(id)?;
         let page = self.pages.get(id)?;
         Some(TabFacts {
             front: self.active() == Some(id),
@@ -141,7 +141,7 @@ impl Shell {
         let mut facts: Vec<(String, TabFacts)> = Vec::new();
         for win in self.windows() {
             if self.select(win) {
-                for id in self.win.tabs.ids() {
+                for id in self.win.tabs.all_ids() {
                     if let Some(f) = self.sleep_facts(&id) {
                         facts.push((id, f));
                     }
@@ -247,7 +247,7 @@ impl Shell {
 
     /// Level 2: the tab's view is closed; its address, title, icon and scroll position `xy` stay, and it wakes as a
     /// restored tab does (on its first click). True when it had a view.
-    fn discard(&mut self, id: &str, xy: Option<(f64, f64)>) -> bool {
+    pub(super) fn discard(&mut self, id: &str, xy: Option<(f64, f64)>) -> bool {
         if !self.has_view(id) || self.is_visible(id) {
             return false;
         }

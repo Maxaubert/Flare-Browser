@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_tabs::restore::Session;
+use fb_tabs::restore::{SavedTab, Session};
 use fb_win::atomic::write_atomic;
 use fb_win::names::{RUNNING_FILE, SESSION_CRASHED_FILE};
 
@@ -53,12 +53,17 @@ impl Marker {
     }
 }
 
+/// Every tab of the saved session, of every window and room.
+fn all_tabs(saved: &Session) -> impl Iterator<Item = &SavedTab> {
+    let rooms = (saved.rooms.iter()).chain(saved.others.iter().flat_map(|w| &w.rooms));
+    (saved.tabs.iter())
+        .chain(saved.others.iter().flat_map(|w| &w.tabs))
+        .chain(rooms.flat_map(|r| &r.tabs))
+}
+
 /// How many tabs of the saved session the card promises (the ones that would come back).
 pub fn restorable_tabs(saved: &Session) -> usize {
-    saved
-        .tabs
-        .iter()
-        .chain(saved.others.iter().flat_map(|w| &w.tabs))
+    all_tabs(saved)
         .filter(|t| {
             crate::shell::AppPage::from_saved(&t.url).is_some()
                 || crate::shell::restorable(&t.url).is_some()
@@ -70,15 +75,11 @@ pub fn restorable_tabs(saved: &Session) -> usize {
 /// alone are nothing: they come back without a question.
 pub fn should_ask(unclean: bool, saved: &Session) -> bool {
     unclean
-        && saved
-            .tabs
-            .iter()
-            .chain(saved.others.iter().flat_map(|w| &w.tabs))
-            .any(|t| {
-                crate::shell::AppPage::from_saved(&t.url).is_some()
-                    || crate::shell::restorable(&t.url)
-                        .is_some_and(|url| url != crate::shell::START_PAGE)
-            })
+        && all_tabs(saved).any(|t| {
+            crate::shell::AppPage::from_saved(&t.url).is_some()
+                || crate::shell::restorable(&t.url)
+                    .is_some_and(|url| url != crate::shell::START_PAGE)
+        })
 }
 
 /// Start fresh: `session.json` is copied to `session.crashed.json` (a copy made beside it first and renamed over
