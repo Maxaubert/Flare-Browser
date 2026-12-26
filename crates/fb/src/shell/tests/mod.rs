@@ -15,6 +15,7 @@ mod ntp;
 mod omni;
 mod painted;
 mod perms;
+mod pick;
 mod popup;
 mod quick;
 mod records;

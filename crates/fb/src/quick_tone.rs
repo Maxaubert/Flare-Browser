@@ -65,7 +65,7 @@ use base64::Engine as _;
 use slint::ComponentHandle as _;
 
 use crate::quick_glow::{self, Blend, FALLBACK};
-use crate::shell::{HELPER_IDS, TONE_IDS};
+use crate::shell::{PICK_IDS, TONE_IDS};
 use crate::{Ctl, with_win};
 
 /// How often the colour is read again while the bar is open, and how long a new colour takes to come in.
@@ -270,7 +270,7 @@ impl Tone {
     }
 
     fn next_id(&mut self) -> u64 {
-        self.seq = (self.seq + 1) % (HELPER_IDS - TONE_IDS);
+        self.seq = (self.seq + 1) % (PICK_IDS - TONE_IDS);
         TONE_IDS + self.seq
     }
 

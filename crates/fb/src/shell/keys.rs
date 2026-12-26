@@ -52,6 +52,23 @@ impl Shell {
         {
             return acts;
         }
+        // An element is being picked: Escape and the bar's own key go back to the bar, another chord ends the pick.
+        if self.picking() {
+            let chord = chord_of(k);
+            let esc = k.vk == fb_tabs::keymap::vk::ESCAPE && !(k.ctrl || k.shift || k.alt);
+            if repeat || (!esc && chord.is_none()) {
+                return Vec::new();
+            }
+            if esc || chord == Some(Chord::QuickMessage) {
+                return self.pick_return();
+            }
+            self.drop_pick();
+            let mut acts = self.on_key(k, false);
+            if acts.is_empty() {
+                acts.push(self.keys_to_front());
+            }
+            return acts;
+        }
         // The keys are in the window, not in the page (which leaves full screen by itself on Escape).
         if k.vk == fb_tabs::keymap::vk::ESCAPE
             && !(k.ctrl || k.shift || k.alt)

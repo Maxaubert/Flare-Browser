@@ -102,6 +102,7 @@ mod nav;
 mod ntp;
 mod omni;
 mod perms;
+mod pick;
 mod popup;
 mod quick;
 mod records;
@@ -170,9 +171,12 @@ struct Reveal {
 /// The browsing helper's scripts and stills (PR 18) have ids and tokens from here up: their answers are kept for the
 /// window to hand on ([`Shell::take_helper`]), never seen by the e2e's answers or the still's phases.
 pub const HELPER_IDS: u64 = 1 << 56;
-/// The quick bar's reads of the page's colour under it (`quick_tone.rs`) have ids from here up to [`HELPER_IDS`]:
+/// The quick bar's reads of the page's colour under it (`quick_tone.rs`) have ids from here up to [`PICK_IDS`]:
 /// their answers go to the bar only ([`Shell::take_tone`]), never to the e2e's answers.
 pub const TONE_IDS: u64 = 1 << 52;
+/// What the quick bar asks the page for its attachments (`quick_attach.rs`) has ids from here up to [`HELPER_IDS`]
+/// ([`Shell::take_pick`]).
+pub const PICK_IDS: u64 = 1 << 54;
 /// The longest text the quick message bar sends (characters; the rest is cut).
 pub const QUICK_TEXT_MAX: usize = 20_000;
 /// What the window is to do now, beyond showing [`Shell::view`]. Each says who takes the keys.
@@ -845,6 +849,9 @@ pub struct Shell {
     helper_done: Vec<HelperDone>,
     /// The quick bar's page colour reads that came back (id, the DevTools answer).
     tone_done: Vec<(u64, Result<String, String>)>,
+    /// The answers for the quick bar's attachments, and the last call's number (`pick.rs`).
+    pick_done: Vec<(u64, Result<String, String>)>,
+    pick_seq: u64,
     /// The last shows and hides of the tabs' views (see [Shell::shown_log]), and their count in the run.
     shown_log: Vec<(u64, String, bool)>,
     shown_seq: u64,
@@ -1015,6 +1022,8 @@ impl Shell {
             own_seq: OWN_SCRIPTS,
             helper_done: Vec::new(),
             tone_done: Vec::new(),
+            pick_done: Vec::new(),
+            pick_seq: 0,
             shown_log: Vec::new(),
             hide_log: Vec::new(),
             shown_seq: 0,
@@ -2048,9 +2057,10 @@ impl Shell {
         // `close_pages_quiet` and `sync_panes` below close the page only when it goes.)
         self.lib.end_suggest();
         // The centered bar belonged to the page before too (a tab it switched to, Ctrl+T from it), and so did the
-        // quick message bar.
+        // quick message bar and a pick on the page.
         self.win.omni = Omni::Closed;
         self.win.quick = Omni::Closed;
+        self.win.pick = None;
         // The internal pages are pages of the tab before (PR 16): another tab shows its own page. The pages of a
         // split's panes are kept in step by `sync_panes`.
         if !self.front_in_split() {

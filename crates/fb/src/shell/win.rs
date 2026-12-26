@@ -94,6 +94,9 @@ pub(super) struct WinState {
     /// (`quick_window.rs`): only a background set to Blur or Both needs the page's still (`quick_still`).
     pub(super) quick: Omni,
     pub(super) quick_still: bool,
+    /// An element of the page is being picked for the bar, and the bar that opens next comes back from that (`pick.rs`).
+    pub(super) pick: Option<super::pick::Pick>,
+    pub(super) pick_back: bool,
     /// The view hid with no cover since the window last asked ([`Shell::take_uncovered_hide`]).
     pub(super) uncovered_hide: bool,
     /// The bubble for an extension just added, and when it showed (PR 14).
@@ -175,6 +178,8 @@ impl WinState {
             omni: Omni::Closed,
             quick: Omni::Closed,
             quick_still: false,
+            pick: None,
+            pick_back: false,
             uncovered_hide: false,
             bubble: None,
             ui_scale: 1.0,

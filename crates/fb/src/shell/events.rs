@@ -337,7 +337,10 @@ impl Shell {
             WebEvent::Cdp { id, result, .. } if id >= HELPER_IDS => {
                 self.helper_done.push(HelperDone::Cdp(id, result));
             }
-            WebEvent::Cdp { id, result, .. } if (TONE_IDS..HELPER_IDS).contains(&id) => {
+            WebEvent::Cdp { id, result, .. } if (PICK_IDS..HELPER_IDS).contains(&id) => {
+                self.pick_answer(id, result);
+            }
+            WebEvent::Cdp { id, result, .. } if (TONE_IDS..PICK_IDS).contains(&id) => {
                 self.tone_done.push((id, result));
             }
             WebEvent::Cdp { id, result, .. } if (SITE_IDS..TONE_IDS).contains(&id) => {

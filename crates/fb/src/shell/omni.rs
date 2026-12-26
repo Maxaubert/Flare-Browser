@@ -71,6 +71,7 @@ impl Shell {
         self.lib.end_suggest();
         self.close_menu();
         self.close_bookmark_menu();
+        self.drop_pick();
         self.win.quick = Omni::Closed;
         self.win.omni = Omni::Open;
         // Its list starts with the recent pages and the bookmarks (the field holds the page's address, selected, not

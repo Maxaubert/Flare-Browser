@@ -186,7 +186,7 @@ fn hides(s: &Value) -> usize {
 }
 
 /// Takes the bar window's shot `name` (its own window, with its alpha) until `done` holds for its state.
-fn quick_shot_until(
+pub(crate) fn quick_shot_until(
     ctx: &Ctx,
     run: &mut Run,
     name: &str,
@@ -227,7 +227,7 @@ pub(crate) fn card_title(s: &Value) -> String {
 }
 
 /// The texts the bar wrote into the terminal, oldest first.
-fn sent(s: &Value) -> Vec<String> {
+pub(crate) fn sent(s: &Value) -> Vec<String> {
     s["quick"]["sent"]
         .as_array()
         .into_iter()
@@ -238,7 +238,7 @@ fn sent(s: &Value) -> Vec<String> {
 
 /// A state written now: a harmless command (the look panel stays off) is answered with the state written right
 /// after it, so a hidden terminal's screen in it is read from the emulator at that moment.
-fn fresh_state(run: &mut Run) -> Result<Value, String> {
+pub(crate) fn fresh_state(run: &mut Run) -> Result<Value, String> {
     run.cmd(json!({"do": "face-look", "on": false}))
 }
 
@@ -2177,11 +2177,11 @@ pub(crate) fn chord(run: &mut Run, key: &str) -> Result<Value, String> {
     run.cmd(json!({"do": "chord", "key": key}))
 }
 
-fn press(run: &mut Run, key: &str) -> Result<Value, String> {
+pub(crate) fn press(run: &mut Run, key: &str) -> Result<Value, String> {
     run.cmd(json!({"do": "press", "key": key}))
 }
 
-fn click(run: &mut Run, what: &str, n: usize) -> Result<Value, String> {
+pub(crate) fn click(run: &mut Run, what: &str, n: usize) -> Result<Value, String> {
     run.cmd(json!({"do": "quick-click", "what": what, "n": n}))
 }
 

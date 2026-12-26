@@ -1446,6 +1446,7 @@ version = "0.2.0"
 dependencies = [
  "fb-ext",
  "fb-win",
+ "png",
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",

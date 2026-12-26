@@ -544,6 +544,7 @@ fn start(
         ntp: ntp_glue::NtpGlue::new(profile, e2e),
         theme: theme_ui,
         helper: helper_host::Host::new(profile),
+        prompts: quick_prompts::Prompts::new(profile),
         ext_worker,
         ext_icons: HashMap::new(),
         tab_effect: tab_slide::enabled_from(
@@ -565,6 +566,8 @@ fn start(
     fb_win::diag::step("controller");
     ctl.borrow_mut().sync();
     ctl.borrow().sync_custom_page(true);
+    ctl.borrow().sync_prompts_page(true);
+    drop(quick_attach::empty_pictures(profile));
     fb_win::diag::step("synced");
 
     // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),

@@ -163,6 +163,7 @@ impl Shell {
 
     /// Opens `url` in a popup over the tab `owner`. In a page area too small for a card it opens as a tab.
     pub(super) fn open_glance(&mut self, owner: &str, url: &str) -> Vec<UiAct> {
+        self.drop_pick();
         self.focus_pane(owner);
         if self.active() != Some(owner) {
             return Vec::new();

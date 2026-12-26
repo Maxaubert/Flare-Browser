@@ -503,12 +503,14 @@ pub const ASK_TOOL: &str = "AskUserQuestion";
 /// `settings.json` for Claude Code: the prompt hook, the stop hook, the question hooks, the permission hook and the
 /// notification hook (exec
 /// form: no shell, so a path with spaces works under Git Bash and PowerShell alike) and the [`PRE_ALLOWED`] tools
-/// allowed. None of the hooks decides anything: Claude's own picker and prompts work as ever.
-pub fn settings_json(exe: &Path) -> String {
-    let allow: Vec<String> = PRE_ALLOWED
+/// allowed, and the pictures of picked elements in the helper's folder `dir` may be read (`quick_attach.rs`: only our
+/// own files are there). None of the hooks decides anything: Claude's own picker and prompts work as ever.
+pub fn settings_json(exe: &Path, dir: &Path) -> String {
+    let mut allow: Vec<String> = PRE_ALLOWED
         .iter()
         .map(|t| format!("mcp__{}__{t}", fb_win::names::HELPER_MCP_NAME))
         .collect();
+    allow.extend(picks_rule(dir));
     let hook = |kind: Option<&str>| {
         let mut args = vec!["--helper-hook"];
         args.extend(kind);
@@ -618,13 +620,23 @@ exec \"$real\" --mcp-config {} --settings {} --append-system-prompt-file {} \"$@
     )
 }
 
+/// The permission rule that lets Claude Code read the picked elements' pictures: an absolute path there is
+/// `//c/folder` (none for a path with no drive letter).
+fn picks_rule(dir: &Path) -> Option<String> {
+    let p = dir.join(crate::quick_attach::PICKS);
+    let p = p.to_string_lossy().replace('\\', "/");
+    let (drive, rest) = p.split_once(":/")?;
+    let drive = drive.chars().last().filter(char::is_ascii_alphabetic)?;
+    Some(format!("Read(//{}/{rest}/**)", drive.to_ascii_lowercase()))
+}
+
 /// Writes the helper's files (all of them, every start: a new exe path or setting is picked up).
 pub fn write_files(profile: &Path, exe: &Path, actions: bool) -> std::io::Result<()> {
     let dir = folder(profile);
     let bin = bin_folder(profile);
     std::fs::create_dir_all(&bin)?;
     std::fs::write(dir.join("mcp.json"), mcp_json(exe))?;
-    std::fs::write(dir.join("settings.json"), settings_json(exe))?;
+    std::fs::write(dir.join("settings.json"), settings_json(exe, &dir))?;
     std::fs::write(dir.join("system-prompt.md"), system_prompt(actions))?;
     // Without it `claude` is the person's own one, which has no tools of ours: the rest still works.
     if let Err(e) = put_launcher(exe, &bin) {
@@ -1959,7 +1971,8 @@ mod tests {
             exe.to_string_lossy().as_ref()
         );
         assert_eq!(m["mcpServers"]["flare-browser"]["args"][0], "--helper-mcp");
-        let s: Value = serde_json::from_str(&settings_json(exe)).unwrap();
+        let dir = Path::new(r"C:\My Data\FB Test\helper");
+        let s: Value = serde_json::from_str(&settings_json(exe, dir)).unwrap();
         let h = &s["hooks"]["UserPromptSubmit"][0]["hooks"][0];
         assert_eq!(h["args"][0], "--helper-hook");
         assert_eq!(h["args"].as_array().map(Vec::len), Some(1));
@@ -1973,7 +1986,9 @@ mod tests {
             .iter()
             .map(|a| a.as_str().unwrap())
             .collect();
-        assert_eq!(allow.len(), 10);
+        assert_eq!(allow.len(), 11);
+        assert_eq!(allow[10], "Read(//c/My Data/FB Test/helper/picks/**)");
+        assert_eq!(picks_rule(Path::new(r"\\host\share\helper")), None);
         assert!(allow.contains(&"mcp__flare-browser__navigate"));
         // The reply card never asks.
         assert!(allow.contains(&"mcp__flare-browser__show_card"));

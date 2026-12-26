@@ -372,7 +372,8 @@ pub enum Cmd {
         command: String,
     },
     /// A pointer on the open bar through its window (`"what"`: `agent` the icon, `chip` the model's name, `row` the
-    /// open menu's row `"n"`, `undo` the restart line's Undo, `hover-agent` the pointer over the icon only).
+    /// open menu's row `"n"`, `undo` the restart line's Undo, `pick` the target button, `attach-x` the attachment
+    /// chip's x, `hover-agent` and `hover-pick` the pointer over the icon or the button only).
     QuickClick {
         what: String,
         n: usize,
@@ -381,6 +382,16 @@ pub enum Cmd {
     /// `command`, `models` (one per line), `template`; `how`: 0 a start flag, 1 a command in the session), then
     /// written at once.
     QuickCustom(serde_json::Value),
+    /// The settings page's saved prompts, as its box's callback runs (`"text"`), then written at once.
+    QuickPrompts(String),
+    /// The pointer over the page area while an element is picked (`"x"`, `"y"`: thousandths of it), and a click there with
+    /// `"click"` or a wheel's turn (`"wheel"`: logical pixels, up positive), through the window's own pointer events.
+    PickAt {
+        x: u32,
+        y: u32,
+        click: bool,
+        wheel: i32,
+    },
     /// The settings page's "New terminal tabs start with" (`"index"`: 0 shell, 1 Claude, 2 Codex, 3 custom) and,
     /// when given, its command field's text, as their callbacks run (PR 28).
     TermStart {
@@ -623,7 +634,15 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
             let key = v["key"].as_str()?;
             if !matches!(
                 key,
-                "down" | "up" | "home" | "end" | "enter" | "escape" | "backspace"
+                "down"
+                    | "up"
+                    | "home"
+                    | "end"
+                    | "page-up"
+                    | "page-down"
+                    | "enter"
+                    | "escape"
+                    | "backspace"
             ) {
                 return None;
             }
@@ -804,11 +823,21 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "quick-click" => Cmd::QuickClick {
             what: v["what"]
                 .as_str()
-                .filter(|w| matches!(*w, "agent" | "chip" | "row" | "undo" | "hover-agent"))?
+                .filter(|w| {
+                    let all = "agent chip row undo hover-agent pick attach-x hover-pick";
+                    all.split(' ').any(|k| k == *w)
+                })?
                 .to_string(),
             n: usize::try_from(v["n"].as_u64().unwrap_or(0)).ok()?,
         },
         "quick-custom" => Cmd::QuickCustom(v.clone()),
+        "quick-prompts" => Cmd::QuickPrompts(v["text"].as_str()?.to_string()),
+        "pick-at" => Cmd::PickAt {
+            x: u32::try_from(v["x"].as_u64()?).ok()?,
+            y: u32::try_from(v["y"].as_u64()?).ok()?,
+            click: v["click"].as_bool().unwrap_or(false),
+            wheel: i32::try_from(v["wheel"].as_i64().unwrap_or(0)).ok()?,
+        },
         "term-start" => Cmd::TermStart {
             index: i32::try_from(v["index"].as_i64()?)
                 .ok()
@@ -2283,6 +2312,32 @@ mod tests {
         assert_eq!(
             parse_cmd(r#"{"id":4,"do":"quick-click","what":"send"}"#),
             None
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":4,"do":"quick-click","what":"attach-x"}"#),
+            Some((
+                4,
+                Cmd::QuickClick {
+                    what: "attach-x".into(),
+                    n: 0
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":5,"do":"pick-at","x":500,"y":250,"click":true}"#),
+            Some((
+                5,
+                Cmd::PickAt {
+                    x: 500,
+                    y: 250,
+                    click: true,
+                    wheel: 0
+                }
+            ))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"id":6,"do":"quick-prompts","text":"a: b"}"#),
+            Some((6, Cmd::QuickPrompts("a: b".into())))
         );
         assert_eq!(
             parse_cmd(r#"{"id":14,"do":"click-suggestion","index":0}"#),

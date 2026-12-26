@@ -81,6 +81,7 @@ impl Shell {
         [
             (self.win.omni != Omni::Closed, "centered bar"),
             (self.quick_covers(), "quick message bar"),
+            (self.pick_covers(), "element pick"),
             (self.suggesting_here(), "suggestions"),
             (self.dialog_here(), "dialog"),
             (self.win.bubble.is_some(), "bubble"),
@@ -106,6 +107,7 @@ impl Shell {
         // it shows is its own, not the toolbar field's. The menus are too (`menu_window.rs`): the page stays live
         // and keeps moving under them.
         self.quick_covers()
+            || self.pick_covers()
             || (self.suggesting_here() && self.win.omni == Omni::Closed)
             || self.dialog_here()
     }

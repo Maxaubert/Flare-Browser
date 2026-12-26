@@ -351,12 +351,14 @@ impl Ctl {
                         name: "Custom (set up in Settings)".into(),
                         on: false,
                         dim: true,
+                        hint: "".into(),
                     }
                 } else {
                     PickRow {
                         name: a.name(custom).into(),
                         on: a == pick.agent,
                         dim: false,
+                        hint: "".into(),
                     }
                 }
             })
@@ -367,6 +369,7 @@ impl Ctl {
                 name: m.name.as_str().into(),
                 on: m.id == pick.model,
                 dim: false,
+                hint: "".into(),
             })
             .collect();
         let model_on = models.iter().position(|m| m.id == pick.model).unwrap_or(0);
@@ -643,12 +646,14 @@ impl Ctl {
             "agent" | "hover-agent" => (w.get_agent_cx(), w.get_agent_cy()),
             "chip" => (w.get_chip_cx(), w.get_chip_cy()),
             "row" => (w.get_row0_cx(), w.get_row0_cy() + row_h * n as f32),
+            "pick" | "hover-pick" => (w.get_pick_cx(), w.get_pick_cy()),
+            "attach-x" => (w.get_att_x_cx(), w.get_att_y() + w.get_att_h() / 2.0),
             _ => (w.get_undo_cx(), w.get_undo_cy()),
         };
         let win = w.window();
         let position = slint::LogicalPosition::new(x, y);
         win.dispatch_event(WindowEvent::PointerMoved { position });
-        if what != "hover-agent" {
+        if !what.starts_with("hover-") {
             for press in [true, false] {
                 let button = PointerEventButton::Left;
                 win.dispatch_event(if press {

@@ -51,6 +51,7 @@ export global SettingsKeys {
     out property <string> downloads: "downloads folder files where saved ctrl+j list open show in folder saved in your downloads folder";
     out property <string> ai-actions: "let ai act in tabs browse click type fill forms read buy pay send sign in delete open pages terminal";
     out property <string> ai-glow: "show when ai works in a page glow pointer labelled mark";
+    out property <string> prompts: "saved prompts quick message bar slash name text snippets templates reuse ctrl+space";
     out property <string> term-start: "new terminal tabs start with shell codex antigravity agy custom command antigravity helper tool tabs already open";
     out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt";
     out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
@@ -841,12 +842,13 @@ export component SettingsPage inherits Rectangle {
     // The boxes the e2e reads are made always and shown (or kept at no height) by these.
     property <bool> toolbar-shown: root.shows(1, SettingsKeys.toolbar);
     property <bool> start-shown: root.shows(7, SettingsKeys.term-start);
+    property <bool> g-prompts: root.shows(7, SettingsKeys.prompts);
     // The keys show in their own section, and in a search from any section when the query matches them (look K4);
     // the wait for a new key ends when they go.
     property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
     property <bool> g-advanced: root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
     property <bool> any-match: root.start-shows || root.g-theme || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
-        || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.clear-shown || root.shows(4, SettingsKeys.downloads);
+        || root.g-prompts || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.clear-shown || root.shows(4, SettingsKeys.downloads);
     // The heading of a group: with a search on, it names its section too.
     pure function heading(section-name: string, text: string) -> string {
         return root.query == "" ? text : section-name + ": " + text;
@@ -871,6 +873,10 @@ export component SettingsPage inherits Rectangle {
     in property <string> custom-example;
     in property <string> custom-note;
     callback custom-edited(string, string);
+    // The quick message bar's saved prompts, one per line, and what is wrong with them or their save.
+    in-out property <string> prompts-box;
+    in property <string> prompts-note;
+    callback prompts-edited(string);
     callback custom-how-picked(int);
     callback close();
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
@@ -916,6 +922,14 @@ export component SettingsPage inherits Rectangle {
     // Five start choices in a row need about 110 px each (PR 30 added Antigravity), else they stack.
     property <bool> narrow: body.width < 580px;
 
+    // Scrolls the page so that the `h` high line at `y` (in the window) is in view.
+    function keep-in-view(y: length, h: length) {
+        if (y < list.absolute-position.y + 8px) {
+            list.content-y = min(0px, list.content-y + list.absolute-position.y + 8px - y);
+        } else if (y + h > list.absolute-position.y + list.height - 8px) {
+            list.content-y -= y + h - list.absolute-position.y - list.height + 8px;
+        }
+    }
     list := Flickable {
         width: parent.width;
         height: parent.height;
@@ -1360,6 +1374,65 @@ export component SettingsPage inherits Rectangle {
                     line: "A glow and a pointer on the page.";
                     checked: root.helper-glow;
                     toggled => { root.helper-glow-toggled(); }
+                }
+            }
+            if root.g-prompts: GroupTitle { text: root.heading("Terminal and AI", "Quick message"); }
+            if root.g-prompts: Card {
+                tinted: root.query != "";
+                StackRow {
+                    title: "Saved prompts";
+                    line: root.prompts-note != "" ? root.prompts-note
+                        : "One per line: a name, a colon and the text. Type / in the quick message bar to use one.";
+                    line-error: root.prompts-note != "";
+                    Rectangle {
+                        height: max(96px, prompts-input.preferred-height + 16px);
+                        border-radius: 8px;
+                        background: prompts-input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
+                        border-width: Px.hair();
+                        border-color: prompts-input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.divider;
+                        clip: true;
+                        if prompts-input.text == "": Text {
+                            x: 11px;
+                            y: 8px;
+                            width: parent.width - 22px;
+                            text: "summary: Sum up this page in five short points.\nsimple: Explain this in plain words.";
+                            font-family: Theme.font-ui;
+                            font-size: 14px;
+                            color: Theme.dim;
+                            wrap: word-wrap;
+                        }
+                        prompts-input := TextInput {
+                            x: 11px;
+                            y: 8px;
+                            width: parent.width - 22px;
+                            height: parent.height - 16px;
+                            single-line: false;
+                            wrap: word-wrap;
+                            font-family: Theme.font-ui;
+                            font-size: 14px;
+                            color: Theme.text;
+                            selection-background-color: Theme.accent.with-alpha(0.35);
+                            text <=> root.prompts-box;
+                            accessible-label: "Saved prompts, one per line";
+                            edited => { root.prompts-edited(self.text); }
+                            // The box grows with its text and the page scrolls: the line with the caret stays in view.
+                            cursor-position-changed(p) => {
+                                if (!self.has-focus) {
+                                    return;
+                                }
+                                // With room for what is wrong, said under the box.
+                                root.keep-in-view(self.absolute-position.y + p.y, root.prompts-note != "" ? 60px : 20px);
+                            }
+                        }
+                    }
+                    // The line over a long box is out of sight while its foot is typed in: said there too.
+                    if root.prompts-note != "" && prompts-input.preferred-height > 220px: Text {
+                        text: root.prompts-note;
+                        font-family: Theme.font-ui;
+                        font-size: 13px;
+                        color: Theme.danger;
+                        wrap: word-wrap;
+                    }
                 }
             }
             // Made always (the command field's focus is read), at no height while another section shows.

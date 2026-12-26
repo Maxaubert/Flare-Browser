@@ -1090,6 +1090,7 @@ impl Ctl {
     pub(crate) fn close_window_terminal(&mut self) {
         // The quick message bar's custom agent, if its last edit waits to be written.
         self.flush_custom_agent();
+        self.flush_prompts();
         if self.win.term.custom_unsaved {
             self.save_term_prefs(|_, _| {});
         }

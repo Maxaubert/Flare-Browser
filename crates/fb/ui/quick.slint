@@ -16,6 +16,8 @@
 // The software renderer draws a gradient in a rounded box with square corners, so the ring is four corner arcs (SVG,
 // drawn by resvg) joined by straight gradient strips: the pill can take any width and height.
 import { Theme, Px } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { Icon } from "page.slint";
 
 export global QuickLook {
     // The pill's widest, its height on one line, how far it sits above the page area's foot, a line's height and the
@@ -42,12 +44,69 @@ export global QuickLook {
     out property <length> note-lift: 18px;
 }
 
-// A row of a picker's menu: its name, the one in use (the check), and a row that cannot be picked yet (the custom
-// agent with nothing set up, drawn dim).
+// A row of a picker's menu: its name, the one in use (the check), a row that cannot be picked yet (the custom
+// agent with nothing set up, drawn dim), and a saved prompt's first words after its name.
 export struct PickRow {
     name: string,
     on: bool,
     dim: bool,
+    hint: string,
+}
+
+// A control's name and key over it, a moment after the pointer comes to it.
+component KeyTip inherits Rectangle {
+    in property <string> name;
+    in property <string> key;
+    in property <bool> on;
+    width: tip-row.preferred-width;
+    height: 22px;
+    border-radius: 6px;
+    background: Theme.side-flat;
+    border-width: 1px;
+    border-color: Theme.wash-12;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.shadow-card;
+    opacity: 0;
+    states [
+        on when root.on: {
+            opacity: 1;
+            in {
+                animate opacity { delay: 350ms; duration: 100ms; }
+            }
+            out {
+                animate opacity { duration: 100ms; }
+            }
+        }
+    ]
+    tip-row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+        Text {
+            text: root.name;
+            font-family: Theme.font-ui;
+            font-size: 12px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            y: (22px - 16px) / 2;
+            height: 16px;
+            width: key-cap.preferred-width + 8px;
+            border-radius: 4px;
+            background: Theme.wash-12;
+            key-cap := Text {
+                text: root.key;
+                font-family: Theme.font-mono;
+                font-size: 10.5px;
+                color: Theme.dim;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
 }
 
 // The rainbow ring around a box `width` by `height` with round ends 26 px wide, or half the height when less tall
@@ -170,7 +229,33 @@ export component QuickBar inherits Rectangle {
     // The row in use in each menu (where the keyboard ring starts).
     in property <int> agent-on;
     in property <int> model-on;
-    // The menu open (0 none, 1 the agent's, 2 the model's), the row the keys are on, and whether the keys moved it
+    // The saved prompts the field's `/...` names (docs/quick-message.md 2.9), filled in by a pick.
+    in property <[PickRow]> prompt-rows;
+    callback prompt-picked(int);
+    // The person typed: the field's text now.
+    callback typed(string);
+    // Escape closed the prompts' menu.
+    callback prompts-closed();
+    // What goes with the message (the chip over the pill; "" none): the page's selected text or a picked element.
+    // Whether an element of the page can be picked now (the target button, Alt+P).
+    in property <string> attach-label;
+    in property <bool> attach-element;
+    in property <bool> can-pick;
+    // Why nothing was picked: said in the chip's place for a while ("" nothing).
+    in property <string> attach-note;
+    callback attach-remove();
+    callback pick();
+    out property <length> att-x: att.x;
+    out property <length> att-y: att.y;
+    out property <length> att-w: root.att-on ? att.width : 0px;
+    out property <length> att-h: root.att-on ? att.height : 0px;
+    out property <length> att-x-cx: att.x + att.width - 13px;
+    out property <length> pick-cx: root.pick-on ? pill.x + pick-btn.x + pick-btn.width / 2 : 0px;
+    out property <length> pick-cy: pill.y + pick-btn.y + pick-btn.height / 2;
+    property <bool> att-on: (root.attach-label != "" || root.attach-note != "") && root.open && !root.sent;
+    // The room the chip takes over the pill.
+    property <length> att-lift: root.att-on ? 34px : 0px;
+    // The menu open (0 none, 1 the agent's, 2 the model's, 3 the prompts'), the row the keys are on, and whether the keys moved it
     // (the ring).
     in-out property <int> menu;
     in-out property <int> hi;
@@ -189,7 +274,8 @@ export component QuickBar inherits Rectangle {
     out property <length> note-y: note.y;
     out property <length> note-w: root.note-on ? note.width : 0px;
     out property <length> note-h: root.note-on ? note.height : 0px;
-    out property <length> extra-h: (root.menu != 0 && root.open ? root.menu-full-h + 16px : 0px) + (root.note-on ? QuickLook.note-lift : 0px);
+    out property <length> extra-h: (root.menu != 0 && root.open ? root.menu-full-h + 16px : 0px) + (root.note-on ? QuickLook.note-lift : 0px)
+        + root.att-lift;
     // Where the e2e clicks (window coordinates): the agent's icon, the chip, the first row of the open menu, and Undo.
     out property <length> agent-cx: pill.x + agent-btn.x + agent-btn.width / 2;
     out property <length> agent-cy: pill.y + agent-btn.y + agent-btn.height / 2;
@@ -203,17 +289,20 @@ export component QuickBar inherits Rectangle {
     out property <string> tip-text: root.agent-name + "  Alt+A";
 
     property <bool> note-on: root.pending && root.open && !root.sent;
-    property <[PickRow]> rows: root.menu == 1 ? root.agent-rows : root.model-rows;
+    property <[PickRow]> rows: root.menu == 1 ? root.agent-rows : root.menu == 2 ? root.model-rows : root.prompt-rows;
     // The height from the page area's foot up to the screen's work area (`quick_window.rs`): an open menu stays on
     // the screen and scrolls, with one row at the least.
     in property <length> menu-room: 10000px;
     property <length> menu-full-h: min(min(root.rows.length, QuickLook.max-rows) * QuickLook.row-h + 8px,
-        max(QuickLook.row-h + 8px, root.menu-room - QuickLook.foot - (root.note-on ? QuickLook.note-lift : 0px) - root.full-h - 6px));
+        max(QuickLook.row-h + 8px, root.menu-room - QuickLook.foot - (root.note-on ? QuickLook.note-lift : 0px) - root.full-h - root.att-lift - 6px));
     // The chip takes the room the field can spare (the field keeps 96 px), up to 150 px, and goes when that is too
     // little to read a name in (a narrow page area; Ctrl+M still opens the model menu).
     property <length> chip-room: root.full-w - 50px - 32px - 18px - 6px - 96px;
     property <bool> chip-on: root.has-models && root.chip-room >= 60px;
     property <length> chip-w: min(150px, min(chip-measure.preferred-width + 34px, max(0px, root.chip-room)));
+    // The target button comes when the field keeps 96 px beside it too.
+    property <length> chip-takes: root.chip-on ? root.chip-w + 6px : 0px;
+    property <bool> pick-on: root.can-pick && root.full-w - 50px - 32px - 18px - root.chip-takes - 34px >= 96px;
     chip-measure := Text {
         visible: false;
         text: root.model-name;
@@ -239,6 +328,13 @@ export component QuickBar inherits Rectangle {
         // The keys stay in the field while a menu is open.
         input.focus();
     }
+    // The saved prompts' rows are shown from their top, `row` under the keys' ring (-1: none, Enter sends the text).
+    public function show-prompts(row: int) {
+        root.menu = 3;
+        root.hi = row;
+        root.kb = row >= 0;
+        menu-list.content-y = 0px;
+    }
     // The row under the keys stays in view (a list longer than the menu scrolls).
     function show-hi() {
         if (root.hi * QuickLook.row-h < -menu-list.content-y) {
@@ -248,7 +344,9 @@ export component QuickBar inherits Rectangle {
         }
     }
     function pick-row(i: int) {
-        if (root.menu == 1) {
+        if (root.menu == 3) {
+            root.prompt-picked(i);
+        } else if (root.menu == 1) {
             root.agent-picked(i);
         } else if (root.menu == 2) {
             root.model-picked(i);
@@ -265,6 +363,12 @@ export component QuickBar inherits Rectangle {
         root.kb = false;
         input.focus();
         input.select-all();
+    }
+    // `text` (`len` bytes long) goes into the field, the caret after it.
+    public function fill(text: string, len: int) {
+        input.text = text;
+        input.set-selection-offsets(len, len);
+        input.focus();
     }
     // Open already: the keys come back to its field; its text stays.
     public function refocus() {
@@ -398,7 +502,7 @@ export component QuickBar inherits Rectangle {
             field := Rectangle {
                 x: Px.snap(50px);
                 y: Px.snap((parent.height - root.text-h) / 2);
-                width: max(0px, root.full-w - self.x - 32px - 18px - (root.chip-on ? root.chip-w + 6px : 0px));
+                width: max(0px, root.full-w - self.x - 32px - 18px - root.chip-takes - (root.pick-on ? 34px : 0px));
                 height: root.text-h;
                 clip: true;
                 FocusScope {
@@ -421,26 +525,42 @@ export component QuickBar inherits Rectangle {
                             }
                             return accept;
                         }
+                        // Alt+P: the bar hides and the next click on the page takes an element of it (or it says why not).
+                        if (event.modifiers.alt && !event.modifiers.control && (event.text == "p" || event.text == "P")) {
+                            if (!event.repeat) {
+                                root.pick();
+                            }
+                            return accept;
+                        }
+                        // Backspace with nothing typed takes the chip away (not a held one: it was clearing the text).
+                        if (event.text == Key.Backspace && input.text == "" && root.attach-label != "" && !event.repeat) {
+                            root.attach-remove();
+                            return accept;
+                        }
                         // A menu open: Up, Down, Home and End move, Enter picks, Escape closes the menu (not the bar).
                         if (root.menu != 0) {
                             if (event.text == Key.DownArrow || event.text == Key.UpArrow) {
                                 root.kb = true;
                                 root.hi = event.text == Key.DownArrow ? Math.mod(root.hi + 1, root.rows.length)
-                                    : Math.mod(root.hi + root.rows.length - 1, root.rows.length);
+                                    : Math.mod(max(root.hi, 0) + root.rows.length - 1, root.rows.length);
                                 root.show-hi();
                                 return accept;
                             }
-                            if (event.text == Key.Home || event.text == Key.End) {
+                            // (The prompts' menu leaves these two to the field, which is still typed in.)
+                            if (root.menu != 3 && (event.text == Key.Home || event.text == Key.End)) {
                                 root.kb = true;
                                 root.hi = event.text == Key.Home ? 0 : root.rows.length - 1;
                                 root.show-hi();
                                 return accept;
                             }
-                            if (event.text == Key.Return) {
+                            if (event.text == Key.Return && (root.menu != 3 || (root.hi >= 0 && !event.modifiers.shift && !event.modifiers.control))) {
                                 root.pick-row(root.hi);
                                 return accept;
                             }
                             if (event.text == Key.Escape) {
+                                if (root.menu == 3) {
+                                    root.prompts-closed();
+                                }
                                 root.menu = 0;
                                 return accept;
                             }
@@ -477,6 +597,7 @@ export component QuickBar inherits Rectangle {
                         width: field.width;
                         height: max(field.height, self.preferred-height);
                         text <=> root.text;
+                        edited => { root.typed(self.text); }
                         font-family: Theme.font-ui;
                         font-size: 15px;
                         color: Theme.text;
@@ -553,6 +674,31 @@ export component QuickBar inherits Rectangle {
                     clicked => { root.open-menu(2, false); }
                 }
             }
+            // Left of it: pick an element of the page (Alt+P). None where there is no page to pick from.
+            pick-btn := Rectangle {
+                visible: root.pick-on;
+                x: (root.chip-on ? chip.x : send.x) - 6px - self.width;
+                y: send.y + 2px;
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: pick-ta.has-hover ? Theme.hover-hi : transparent;
+                accessible-role: button;
+                accessible-label: "Pick a part of the page to send along (Alt+P)";
+                accessible-action-default => { if (root.pick-on) { root.pick(); } }
+                Icon {
+                    x: 5px;
+                    y: 5px;
+                    size: 18px;
+                    path: Glyphs.target;
+                    ink: pick-ta.has-hover ? Theme.text : Theme.text-soft;
+                }
+                pick-ta := TouchArea {
+                    enabled: root.open && root.pick-on;
+                    mouse-cursor: pointer;
+                    clicked => { root.pick(); }
+                }
+            }
             // The send button: grey and dim while the field is empty, the rainbow once there is text.
             send := Rectangle {
                 x: parent.width - Px.snap(10px) - 32px;
@@ -602,69 +748,106 @@ export component QuickBar inherits Rectangle {
             source: @image-url("quick/dot.svg");
         }
     }
-    // The agent's name and key over its icon, a moment after the pointer comes to it (none while a menu is open).
-    tip := Rectangle {
-        x: pill.x + agent-btn.x + agent-btn.width / 2 - self.width / 2;
-        y: pill.y + agent-btn.y - 8px - self.height;
-        width: tip-row.preferred-width;
-        height: 22px;
-        border-radius: 6px;
+    // What goes with the message, over the pill's field: the page's selected text, or the picked element. Its x or
+    // Backspace in the empty field takes it away.
+    att := Rectangle {
+        visible: root.att-on;
+        opacity: root.o-content;
+        x: Px.snap(pill.x + 42px);
+        y: Px.snap(root.foot-y - root.full-h - 8px - self.height);
+        width: Px.snap(min(min(root.attach-note != "" ? 440px : 360px, root.full-w - 42px), att-text.preferred-width + 29px + att.end));
+        height: 26px;
+        border-radius: 13px;
         background: Theme.side-flat;
         border-width: 1px;
-        border-color: Theme.wash-12;
+        border-color: Theme.edge-text;
         drop-shadow-blur: 18px;
         drop-shadow-offset-y: 6px;
         drop-shadow-color: Theme.shadow-card;
-        opacity: 0;
-        states [
-            on when agent-ta.has-hover && root.menu == 0 && root.open && !root.sent: {
-                opacity: 1;
-                in {
-                    animate opacity { delay: 350ms; duration: 100ms; }
-                }
-                out {
-                    animate opacity { duration: 100ms; }
-                }
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.attach-note != "" ? root.attach-note
+            : (root.attach-element ? "With this part of the page: " : "With the selected text: ") + root.attach-label;
+        accessible-live-region: polite;
+        property <length> end: root.attach-note != "" ? 12px : 28px;
+        // Clicks on the chip stay on it.
+        TouchArea { }
+        Icon {
+            x: 9px;
+            y: 6px;
+            size: 14px;
+            path: root.attach-note != "" ? "M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17M12 8v5M12 16v.3"
+                : root.attach-element ? Glyphs.target : "M4 6.5h16M4 12h16M4 17.5h9";
+            ink: Theme.text-soft;
+        }
+        att-text := Text {
+            x: 29px;
+            width: parent.width - 29px - att.end;
+            height: parent.height;
+            text: root.attach-note != "" ? root.attach-note : root.attach-label;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.attach-note == "": Rectangle {
+            x: parent.width - 24px;
+            y: 2px;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: att-x-ta.has-hover ? Theme.hover-hi : transparent;
+            accessible-role: button;
+            accessible-label: "Do not send this along";
+            accessible-action-default => { root.attach-remove(); }
+            Icon {
+                x: 5px;
+                y: 5px;
+                size: 12px;
+                path: Glyphs.close;
+                ink: att-x-ta.has-hover ? Theme.text : Theme.text-soft;
+                stroke-units: 2.2;
             }
-        ]
-        tip-row := HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            spacing: 6px;
-            alignment: center;
-            Text {
-                text: root.agent-name;
-                font-family: Theme.font-ui;
-                font-size: 12px;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-            Rectangle {
-                y: (22px - 16px) / 2;
-                height: 16px;
-                width: key-cap.preferred-width + 8px;
-                border-radius: 4px;
-                background: Theme.wash-12;
-                key-cap := Text {
-                    text: "Alt+A";
-                    font-family: Theme.font-mono;
-                    font-size: 10.5px;
-                    color: Theme.dim;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+            att-x-ta := TouchArea {
+                enabled: root.att-on;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.attach-remove();
+                    input.focus();
                 }
             }
         }
+    }
+    // The agent's name and key over its icon, a moment after the pointer comes to it (none while a menu is open). Over
+    // the chip when there is one.
+    property <length> tip-foot: root.att-on ? pill.y - root.att-lift - 4px : pill.y + agent-btn.y - 8px;
+    tip := KeyTip {
+        x: max(4px, pill.x + agent-btn.x + agent-btn.width / 2 - self.width / 2);
+        y: root.tip-foot - self.height;
+        name: root.agent-name;
+        key: "Alt+A";
+        on: agent-ta.has-hover && root.menu == 0 && root.open && !root.sent;
+    }
+    KeyTip {
+        x: min(pill.x + pick-btn.x + pick-btn.width / 2 - self.width / 2, root.width - self.width - 4px);
+        y: min(root.tip-foot, pill.y + pick-btn.y - 8px) - self.height;
+        name: "Pick a part of the page";
+        key: "Alt+P";
+        on: pick-ta.has-hover && root.menu == 0 && root.open && !root.sent;
     }
 
     // A picker's drop-up menu: names and a check, nothing else (no icons). The agent's opens over its icon on the
     // left, the model's over the chip and send, right-aligned. A list longer than the menu scrolls.
     menu-box := Rectangle {
         visible: root.menu != 0 && root.open;
-        width: QuickLook.menu-w;
+        width: root.menu == 3 ? min(360px, root.full-w - 16px) : QuickLook.menu-w;
         height: root.menu-full-h;
-        x: root.menu == 1 ? pill.x + agent-btn.x - 2px : pill.x + pill.width - 8px - self.width;
-        y: root.menu == 1 ? pill.y + agent-btn.y - 12px - self.height : pill.y + chip.y - 2px - 12px - self.height;
+        x: root.menu == 1 ? pill.x + agent-btn.x - 2px
+            : root.menu == 3 ? pill.x + max(8px, min(42px, root.full-w - 8px - self.width))
+            : pill.x + pill.width - 8px - self.width;
+        y: root.menu == 2 ? pill.y + chip.y - 2px - 12px - self.height
+            : root.menu == 3 ? pill.y - root.att-lift - 2px - self.height
+            : pill.y + agent-btn.y - 12px - self.height;
         border-radius: 10px;
         background: Theme.side-flat;
         border-width: 1px;
@@ -673,7 +856,7 @@ export component QuickBar inherits Rectangle {
         drop-shadow-offset-y: 12px;
         drop-shadow-color: Theme.shadow-pop;
         accessible-role: list;
-        accessible-label: root.menu == 1 ? "Agent" : "Model";
+        accessible-label: root.menu == 1 ? "Agent" : root.menu == 2 ? "Model" : "Saved prompts";
         // Clicks on the menu stay on it.
         TouchArea { }
         menu-list := Flickable {
@@ -694,9 +877,21 @@ export component QuickBar inherits Rectangle {
                 accessible-label: row.name;
                 accessible-checked: row.on;
                 accessible-action-default => { root.pick-row(i); }
-                Text {
+                if row.hint != "": Text {
+                    x: 10px + row-name.width + 12px;
+                    width: parent.width - self.x - 10px;
+                    height: parent.height;
+                    text: row.hint;
+                    font-family: Theme.font-ui;
+                    font-size: 13px;
+                    // The dim ink is too weak on the lit row, the one that Enter takes.
+                    color: i == root.hi || row-ta.has-hover ? Theme.text-soft : Theme.dim;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                row-name := Text {
                     x: 10px;
-                    width: parent.width - 10px - 34px;
+                    width: row.hint != "" ? min(self.preferred-width, parent.width * 0.5) : parent.width - 10px - 34px;
                     height: parent.height;
                     text: row.name;
                     font-family: Theme.font-ui;
@@ -867,6 +1062,26 @@ export component QuickWindow inherits Window {
     callback key(string, bool, bool, bool, bool) -> bool;
     public function show-bar() { bar.show(); }
     public function refocus() { bar.refocus(); }
+    public function fill(text: string, len: int) { bar.fill(text, len); }
+    public function show-prompts(row: int) { bar.show-prompts(row); }
+    // The saved prompts, what goes with the message and the pick (see `QuickBar`).
+    in property <[PickRow]> prompt-rows;
+    callback prompt-picked(int);
+    callback typed(string);
+    callback prompts-closed();
+    in property <string> attach-label;
+    in property <bool> attach-element;
+    in property <bool> can-pick;
+    in property <string> attach-note;
+    callback attach-remove();
+    callback pick();
+    out property <length> att-x: bar.att-x;
+    out property <length> att-y: bar.att-y;
+    out property <length> att-w: bar.att-w;
+    out property <length> att-h: bar.att-h;
+    out property <length> att-x-cx: bar.att-x-cx;
+    out property <length> pick-cx: bar.pick-cx;
+    out property <length> pick-cy: bar.pick-cy;
     // The pickers (see `QuickBar`).
     in property <int> agent-icon;
     in property <string> agent-letter;
@@ -932,6 +1147,16 @@ export component QuickWindow inherits Window {
         agent-picked(i) => { root.agent-picked(i); }
         model-picked(i) => { root.model-picked(i); }
         undo => { root.undo(); }
+        prompt-rows: root.prompt-rows;
+        prompt-picked(i) => { root.prompt-picked(i); }
+        typed(t) => { root.typed(t); }
+        prompts-closed => { root.prompts-closed(); }
+        attach-label: root.attach-label;
+        attach-element: root.attach-element;
+        can-pick: root.can-pick;
+        attach-note: root.attach-note;
+        attach-remove => { root.attach-remove(); }
+        pick => { root.pick(); }
         width: root.width;
         height: root.height;
         open: root.open;
