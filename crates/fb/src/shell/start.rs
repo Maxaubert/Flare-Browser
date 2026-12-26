@@ -105,7 +105,8 @@ impl Shell {
     pub(super) fn page_follows(&mut self, id: &str, url: &str) {
         self.own_seq += 1;
         let script = format!("location.assign({})", serde_json::Value::from(url));
-        self.web.run_quiet_script(id, self.own_seq, &script);
+        // As the person's click, which it is: without one the engine leaves the page out of what Back goes to.
+        self.web.run_script(id, self.own_seq, &script);
     }
 
     /// The title the row of the web tab `id` has.
