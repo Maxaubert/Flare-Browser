@@ -241,6 +241,8 @@ pub enum UiAct {
     CloseQuick,
     /// Ctrl+Shift+N: a private window opens.
     NewPrivateWindow,
+    /// To the AI tool that needs the person (Ctrl+Shift+A).
+    AgentJump,
     /// The window's last tab was closed while other windows are open: it closes ([`Shell::close_window`]).
     CloseWindow,
     /// A link goes to the clipboard (the tab menu, a tile's menu).

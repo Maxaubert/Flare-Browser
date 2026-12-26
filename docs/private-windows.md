@@ -12,7 +12,7 @@ What says that it is private (2026-12-25, after an audit: one faint chip was eas
 - in F11 (no bars) a violet line of 4 px along the top edge, for as long as it lasts, and F11's banners begin with
   "Private window". A page's own full screen (a film) has no line.
 
-The look is not approved by Max yet.
+Max approved the look on 2026-12-26.
 
 ## What it does
 

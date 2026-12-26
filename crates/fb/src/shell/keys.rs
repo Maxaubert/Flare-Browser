@@ -170,6 +170,7 @@ impl Shell {
             }
             Chord::ReopenTab => return self.reopen_closed(),
             Chord::PrivateWindow => return vec![UiAct::NewPrivateWindow],
+            Chord::AgentJump => return vec![UiAct::AgentJump],
             Chord::CloseTab => {
                 return match before {
                     Some(id) => self.close_tab(&id),

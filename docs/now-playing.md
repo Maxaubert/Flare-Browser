@@ -1,6 +1,6 @@
 # Now playing and the floating video
 
-Built 2026-12-25. The look is not approved yet.
+Built 2026-12-25. Max approved the look on 2026-12-26.
 
 ## What you see
 - **The card.** A tab that has made sound for 3 seconds gets a card at the foot of the sidebar, above the dock: the tab's

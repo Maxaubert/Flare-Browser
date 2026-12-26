@@ -11,6 +11,8 @@ pub enum Said {
     Bookmark(bool),
     /// No video could float: nothing in the bars says that, so it is always said.
     CannotFloat,
+    /// Ctrl+Shift+A with no AI tool in a terminal tab: always said.
+    NoAgent,
     /// No window more can open: always said too.
     WindowLimit,
     /// A window with rooms closed, and they are in this one now: always said.

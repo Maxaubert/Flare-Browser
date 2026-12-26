@@ -250,6 +250,11 @@ impl Session {
         (s, now.saturating_duration_since(self.since))
     }
 
+    /// Since when the row says what it says.
+    pub fn since(&self) -> Instant {
+        self.since
+    }
+
     /// Its name with its number: "Claude", then "Claude 2".
     pub fn title(&self) -> String {
         match self.agent.as_ref() {
@@ -303,6 +308,21 @@ pub fn free_number(taken: &[u32]) -> u32 {
     (1..).find(|n| !taken.contains(n)).unwrap_or(1)
 }
 
+/// Where Ctrl+Shift+A goes, of the agents as (tab, state, since when) in the list's order: the one that has needed the
+/// person longest, or the next such one when that tab is in `front`; with none, the one that changed last. None: no
+/// agent runs.
+pub fn jump(rows: &[(u64, State, Instant)], front: Option<u64>) -> Option<u64> {
+    let mut asks: Vec<_> = rows.iter().filter(|r| r.1 == State::NeedsYou).collect();
+    asks.sort_by_key(|r| r.2);
+    if let Some(first) = asks.first() {
+        let at = asks.iter().position(|r| Some(r.0) == front);
+        let next = at.and_then(|i| asks.get(i + 1));
+        return Some(next.unwrap_or(first).0);
+    }
+    let runs = rows.iter().filter(|r| r.1 != State::Gone);
+    runs.max_by_key(|r| r.2).map(|r| r.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,6 +372,26 @@ mod tests {
         // Claude's idle notice a minute later ends no more than a turn.
         s.quiet(t0 + secs(60));
         assert_eq!(s.state(&HOOKED), State::Done);
+    }
+
+    #[test]
+    fn the_key_goes_to_who_waited_longest_then_to_the_next() {
+        let t0 = Instant::now();
+        let row = |id, state, at| (id, state, t0 + secs(at));
+        let mut rows = vec![
+            row(1, State::Working, 9),
+            row(2, State::NeedsYou, 5),
+            row(3, State::NeedsYou, 2),
+            row(4, State::Gone, 20),
+        ];
+        assert_eq!(jump(&rows, Some(1)), Some(3));
+        assert_eq!(jump(&rows, Some(3)), Some(2));
+        assert_eq!(jump(&rows, Some(2)), Some(3), "round again");
+        rows.retain(|r| r.1 != State::NeedsYou);
+        rows.push(row(5, State::Done, 4));
+        assert_eq!(jump(&rows, None), Some(1), "none asks: the last active");
+        assert_eq!(jump(&[row(4, State::Gone, 20)], None), None);
+        assert_eq!(jump(&[], None), None);
     }
 
     #[test]

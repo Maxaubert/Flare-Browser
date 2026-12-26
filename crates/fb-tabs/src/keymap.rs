@@ -49,6 +49,8 @@ pub enum Chord {
     ReopenTab,
     /// Ctrl+Shift+N: a private window.
     PrivateWindow,
+    /// The AI tool that needs the person, else the one that did something last.
+    AgentJump,
     /// Ctrl+Tab: the walk of the used list (most recent first).
     NextTab,
     /// Ctrl+Shift+Tab.
@@ -287,6 +289,7 @@ fn fixed_chord(k: &Key) -> Option<Chord> {
         vk::T if c && !s && !a => Chord::NewTab,
         vk::T if c && s && !a => Chord::ReopenTab,
         vk::N if c && s && !a => Chord::PrivateWindow,
+        vk::A if c && s && !a => Chord::AgentJump,
         vk::W | vk::F4 if c && !s && !a => Chord::CloseTab,
         vk::TAB if c && !a => {
             if s {
@@ -343,6 +346,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::CloseTab
             | Chord::ReopenTab
             | Chord::PrivateWindow
+            | Chord::AgentJump
             | Chord::NextRoom
             | Chord::PrevRoom
             | Chord::Address
@@ -369,6 +373,7 @@ impl Chord {
             Chord::CloseTab => "closing the tab",
             Chord::ReopenTab => "reopening a closed tab",
             Chord::PrivateWindow => "a private window",
+            Chord::AgentJump => "the AI tool that needs you",
             Chord::NextTab | Chord::PrevTab | Chord::NextInOrder | Chord::PrevInOrder => {
                 "moving between tabs"
             }
@@ -452,12 +457,17 @@ pub fn check_quick_key(k: &Key) -> Result<(), KeyRefusal> {
     check_key(k, (Chord::Terminal, terminal_key()))
 }
 
-/// Alt+V came later than the settable keys: who has it as `own` keeps it, but it is not set anew.
+/// The browser's own chords that came later than the settable keys (Alt+V, Ctrl+Shift+A).
+fn came_later(c: Chord) -> bool {
+    matches!(c, Chord::FloatVideo | Chord::AgentJump)
+}
+
+/// Who has a key that [`came_later`] as `own` keeps it, but it is not set anew.
 fn check_new(k: &Key, own: Key) -> Result<(), KeyRefusal> {
-    if *k != own && fixed_chord(k) == Some(Chord::FloatVideo) {
-        return Err(KeyRefusal::Browser(Chord::FloatVideo));
+    match fixed_chord(k).filter(|c| came_later(*c)) {
+        Some(c) if *k != own => Err(KeyRefusal::Browser(c)),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Whether `k` may be one of the keys the person sets (the terminal's, the quick message bar's): a key the app can
@@ -485,8 +495,8 @@ fn check_settable(k: &Key) -> Result<(), KeyRefusal> {
     if vk_name(k.vk).is_none() {
         return Err(KeyRefusal::Unnamed);
     }
-    // Alt+V when it is saved already ([`check_new`]): the table reads the person's keys first.
-    if let Some(c) = fixed_chord(k).filter(|c| *c != Chord::FloatVideo) {
+    // One that came later may be saved already ([`check_new`]): the table reads the person's keys first.
+    if let Some(c) = fixed_chord(k).filter(|c| !came_later(*c)) {
         return Err(KeyRefusal::Browser(c));
     }
     Ok(())
@@ -762,6 +772,20 @@ mod tests {
         assert_eq!(check_new(&k, k), Ok(()));
         for check in [check_terminal_key, check_quick_key] {
             assert_eq!(check(&k), Err(KeyRefusal::Browser(Chord::FloatVideo)));
+        }
+        assert_eq!(chord_with(&k, k, DEFAULT_QUICK_KEY), Some(Chord::Terminal));
+    }
+
+    #[test]
+    fn ctrl_shift_a_goes_to_an_agent_unless_the_person_set_it() {
+        let k = Key::new(vk::A, true, true, false);
+        assert_eq!(chord_of(&k), Some(Chord::AgentJump));
+        assert!(!repeats(Chord::AgentJump));
+        // Select all is not it.
+        assert_eq!(chord_of(&ctrl(vk::A)), None);
+        assert_eq!(check_new(&k, k), Ok(()));
+        for check in [check_terminal_key, check_quick_key] {
+            assert_eq!(check(&k), Err(KeyRefusal::Browser(Chord::AgentJump)));
         }
         assert_eq!(chord_with(&k, k, DEFAULT_QUICK_KEY), Some(Chord::Terminal));
     }

@@ -31,6 +31,8 @@ pub(crate) struct Row {
     name: String,
     task: String,
     state: State,
+    /// Since when it is in this state.
+    since: Instant,
     hooks: bool,
     line1: String,
     line2: String,
@@ -161,6 +163,7 @@ fn look_at(
             name: title,
             task: s.task.clone(),
             state,
+            since: s.since(),
             hooks: facts.hooked,
             line1,
             line2,
@@ -177,6 +180,7 @@ fn look_at(
             name: String::new(),
             task: String::new(),
             state: State::Ready,
+            since: now,
             hooks: false,
             line1: if n == 1 {
                 "Terminal".into()
@@ -302,6 +306,24 @@ impl Ctl {
         self.agents_changed();
     }
 
+    /// Ctrl+Shift+A: as a click on the row of the agent that needs the person ([`agents::jump`]).
+    pub(crate) fn jump_to_agent(&mut self) {
+        if self.ending {
+            return;
+        }
+        self.sync_agents(true);
+        let rows = self.agents.rows.iter().filter(|r| r.agent.is_some());
+        let rows: Vec<_> = rows.map(|r| (r.tab, r.state, r.since)).collect();
+        // Only a tab the person can see counts as the one in front.
+        let term = &self.win.term;
+        let panel = term.panel.as_ref().filter(|_| term.dock.open);
+        let front = panel.and_then(|p| p.active_tab()).map(|t| t.id);
+        match agents::jump(&rows, front) {
+            Some(tab) => self.open_agent(tab),
+            None => self.shell.say(crate::shell::Said::NoAgent),
+        }
+    }
+
     /// The e2e state's `terminals`: the tabs of the rows with no agent.
     pub(crate) fn plain_json(&self) -> serde_json::Value {
         let rows = self.agents.rows.iter();
@@ -360,6 +382,7 @@ mod tests {
             name: "Claude".into(),
             task: "My secret plan".into(),
             state: State::NeedsYou,
+            since: Instant::now(),
             hooks: true,
             line1: line1.clone(),
             line2: line2.clone(),
