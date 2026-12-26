@@ -320,6 +320,17 @@ impl CardModel {
         )
     }
 
+    /// Agent `who` asked the person something between the bar's paste and its Enter: what was pasted is still in the
+    /// terminal, and the person looks there. `open`: its tab is still there.
+    fn no_enter(who: &str, open: bool) -> Self {
+        Self::notice(
+            Mood::Sad,
+            &format!("{who} asked you something first"),
+            "Your message was not sent. Part of it may still be in the terminal's input line.",
+            open.then_some(CardAction::OpenTerminal),
+        )
+    }
+
     /// What the window in front shows for this card of an agent in another window ("Claude 2" is `who`): that it waits,
     /// with the button that goes there.
     /// `hush`: its window is private and the one in front is not, so what it asks stays there.
@@ -664,11 +675,6 @@ fn restart_hold(
     }
 }
 
-/// The tabs with an Enter owed, parted: those that still ask the person, and those whose Enter goes now.
-fn still_owed(owed: &[u64], asks: impl Fn(u64) -> bool) -> (Vec<u64>, Vec<u64>) {
-    owed.iter().partition(|&&id| asks(id))
-}
-
 /// The tab in front once `gone` closed and `stays` took its place: the person who went to another tab meanwhile stays
 /// there.
 fn front_after(front: Option<u64>, gone: u64, stays: u64) -> Option<u64> {
@@ -729,9 +735,6 @@ pub struct QuickUi {
     enter_then_text: bool,
     /// When the first look at the screen after that line was, and whether its "Switch model?" got its Yes.
     line_since: Option<Instant>,
-    /// The tabs whose Enter waits until the person answered what they ask ([`Ctl::quick_enter`]).
-    enters_owed: Vec<u64>,
-    owed_timer: slint::Timer,
     line_said_yes: bool,
     /// The lines typed before a text (e2e).
     preludes: Vec<String>,
@@ -761,8 +764,6 @@ impl QuickUi {
             after_prelude: None,
             enter_then_text: false,
             line_since: None,
-            enters_owed: Vec::new(),
-            owed_timer: slint::Timer::default(),
             line_said_yes: false,
             preludes: Vec::new(),
             restart: None,
@@ -1639,8 +1640,8 @@ impl Ctl {
     fn quick_enter_due(&mut self) {
         let win = self.win_id;
         if let Some(id) = self.win.quick.enter_for.take() {
-            self.quick_enter(id);
-            if std::mem::take(&mut self.win.quick.enter_then_text) {
+            let went = self.quick_enter(id);
+            if std::mem::take(&mut self.win.quick.enter_then_text) && went {
                 slint::Timer::single_shot(PRELUDE_GAP, move || {
                     with_win(win, Ctl::quick_after_prelude)
                 });
@@ -1653,13 +1654,13 @@ impl Ctl {
         let win = self.win_id;
         if let Some(id) = self.win.quick.enter_for.take() {
             self.win.quick.enter_timer.stop();
-            if std::mem::take(&mut self.win.quick.enter_then_text) {
+            let went = self.quick_enter(id);
+            if std::mem::take(&mut self.win.quick.enter_then_text) && went {
                 // The text behind the line still waits its gap.
                 slint::Timer::single_shot(PRELUDE_GAP, move || {
                     with_win(win, Ctl::quick_after_prelude)
                 });
             }
-            self.quick_enter(id);
         }
     }
 
@@ -1712,7 +1713,9 @@ impl Ctl {
                 if seen == ModelLine::AsksYes && !self.win.quick.line_said_yes {
                     log::info!("the session asks before it switches the model: yes");
                     self.win.quick.line_said_yes = true;
-                    self.quick_enter(id);
+                    if !self.quick_enter(id) {
+                        return;
+                    }
                 }
                 let win = self.win_id;
                 slint::Timer::single_shot(LINE_LOOK, move || {
@@ -1822,15 +1825,23 @@ impl Ctl {
     /// The Enter after a paste, into the tab it went to (if that tab is still there and its shell has not ended).
     ///
     /// Every Enter of the bar's goes through here. A permission prompt or a question that opened in that tab since the
-    /// paste would take it for its answer: the Enter is owed to the tab until the person gave theirs.
-    fn quick_enter(&mut self, id: u64) {
+    /// paste would take it for its answer: no Enter goes then, now or later (by then the input line may hold something
+    /// else), a text behind it stays with the bar, and the card says so. False then.
+    fn quick_enter(&mut self, id: u64) -> bool {
         if self.session_facts(Some(id)).waiting {
-            log::info!("the quick message's Enter waits: terminal tab {id} asks the person");
-            if !self.win.quick.enters_owed.contains(&id) {
-                self.win.quick.enters_owed.push(id);
+            log::info!("no Enter for the quick message: terminal tab {id} asks the person");
+            self.win.quick.line_since = None;
+            self.win.quick.line_said_yes = false;
+            if let Some((_, text)) = (self.win.quick.after_prelude).take_if(|(t, _)| *t == id) {
+                self.win.quick.keep(&text);
             }
-            self.quick_owed_soon();
-            return;
+            let (who, open) = self.agent_at(Some(id));
+            let mut card = CardModel::no_enter(&who, open);
+            card.to = Some(id);
+            self.show_card(card);
+            self.quick_dot_turn_over();
+            self.write_state();
+            return false;
         }
         let written = self
             .win
@@ -1841,29 +1852,7 @@ impl Ctl {
         if !written {
             log::info!("the quick message's Enter found no tab {id}");
         }
-    }
-
-    fn quick_owed_soon(&mut self) {
-        let win = self.win_id;
-        self.win
-            .quick
-            .owed_timer
-            .start(slint::TimerMode::SingleShot, LINE_LOOK, move || {
-                with_win(win, Ctl::quick_owed_enters)
-            });
-    }
-
-    /// The Enters owed ([`Ctl::quick_enter`]) go to the tabs that ask no more; a tab that closed or ended gets none.
-    fn quick_owed_enters(&mut self) {
-        let owed = std::mem::take(&mut self.win.quick.enters_owed);
-        let (wait, go) = still_owed(&owed, |id| self.session_facts(Some(id)).waiting);
-        self.win.quick.enters_owed = wait;
-        for id in go {
-            self.quick_enter(id);
-        }
-        if !self.win.quick.enters_owed.is_empty() {
-            self.quick_owed_soon();
-        }
+        true
     }
 
     /// A text that waited for tab `was`'s session makes room for one of another tab: it was not sent, and the card says
@@ -2503,14 +2492,6 @@ mod tests {
         q.keep(&Msg::page("errors"));
         assert_eq!(q.open_text(""), "mine");
         assert_eq!(q.attach.list.len(), 1);
-    }
-
-    /// Security review of PR 210: a tab that asks the person gets no Enter, whatever another tab does.
-    #[test]
-    fn an_enter_owed_waits_for_its_own_tab_s_answer() {
-        assert_eq!(still_owed(&[1, 2, 3], |id| id == 2), (vec![2], vec![1, 3]));
-        assert_eq!(still_owed(&[2], |_| true), (vec![2], vec![]));
-        assert_eq!(still_owed(&[], |_| true), (vec![], vec![]));
     }
 
     /// Review of PR 52: a line held for the old agent (Claude's `/model opus`) never reaches the new one, and the new
