@@ -914,6 +914,7 @@ fn wire_settings(app: &AppWindow, win: WinId) {
         .on_open_profile(move || with_win(win, |c| c.open_profile_folder()));
     app.on_start_mode_picked(move |i| with_win(win, move |c| c.set_start_mode(i)));
     app.on_start_icon_picked(move |i| with_win(win, move |c| c.set_start_icon(i)));
+    app.on_start_links_toggled(move || with_win(win, |c| c.toggle_start_links()));
     app.on_start_address_edited(move |_| with_win(win, |c| c.set_start_address()));
     app.on_newtab_unhide(move || with_win(win, |c| c.newtab_unhide()));
     app.on_newtab_customize(move || with_win(win, |c| c.ntp_settings_customize()));

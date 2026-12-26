@@ -1,6 +1,6 @@
 //! What a new blank tab opens: the blank new tab page, or the person's own address (the settings page's "New tab
 //! page" row). Kept in `settings.json` under its own key, `new_tab_address`:
-//! `{"custom": true, "address": "example.com"}`. The text is kept as typed; it counts only while it reads as a web
+//! `{"custom": true, "address": "example.com", "links_same_tab": true}`. The text is kept as typed; it counts only while it reads as a web
 //! address, by the address field's own rule, else new tabs are as by default. `icon` in the same object is the icon a
 //! new tab's row has, whichever page it opens ([`StartIcon`]).
 
@@ -82,6 +82,8 @@ pub struct StartPage {
     /// The field's text.
     pub address: String,
     pub icon: StartIcon,
+    /// Links on that page that ask for a new tab get one (off: they open in the page's own tab).
+    pub links_apart: bool,
 }
 
 /// The web address `text` names, as the address field would open it. None for anything it would search for or
@@ -131,11 +133,17 @@ impl StartPage {
             custom: v["custom"].as_bool().unwrap_or(false),
             address: v["address"].as_str().unwrap_or_default().to_string(),
             icon: StartIcon::from_word(v["icon"].as_str().unwrap_or_default()),
+            links_apart: v["links_same_tab"] == false,
         }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({ "custom": self.custom, "address": self.address, "icon": self.icon.word() })
+        json!({
+            "custom": self.custom,
+            "address": self.address,
+            "icon": self.icon.word(),
+            "links_same_tab": !self.links_apart,
+        })
     }
 }
 
@@ -186,6 +194,7 @@ mod tests {
             custom: true,
             address: "cat videos".into(),
             icon: StartIcon::Coffee,
+            links_apart: false,
         };
         assert_eq!((p.url(), p.error()), (None, BAD_ADDRESS));
         p.address.clear();
@@ -205,6 +214,7 @@ mod tests {
             assert_eq!((icon.index(), StartIcon::from_index(i)), (i, *icon));
             let p = StartPage {
                 icon: *icon,
+                links_apart: i % 2 == 0,
                 ..StartPage::default()
             };
             assert_eq!(StartPage::from_json(&p.to_json()), p);

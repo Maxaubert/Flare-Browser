@@ -612,6 +612,7 @@ impl Ctl {
             "address": app.get_start_address().to_string(),
             "error": app.get_start_error().to_string(),
             "icon": app.get_start_icon(),
+            "links": app.get_start_links(),
             "icon_box": [app.get_start_icon_x(), app.get_start_icon_y(), app.get_start_icon_w(), app.get_start_icon_h()],
             "mode_box": [app.get_start_mode_x(), app.get_start_mode_y(), app.get_start_mode_w(), app.get_start_mode_h()],
             "field_box": [app.get_start_field_x(), app.get_start_field_y(), app.get_start_field_w(), app.get_start_field_h()],
@@ -1036,7 +1037,7 @@ impl Ctl {
             }
             Cmd::TermDock(i) => self.term_dock(i),
             Cmd::TermNewTab => self.term_new_tab(),
-            Cmd::AgentClick { term } => self.open_agent(term),
+            Cmd::AgentClick { term } => self.agent_clicked(term),
             Cmd::Media(i) => self.media_action(i),
             Cmd::TermButton => app.invoke_terminal_clicked(),
             Cmd::TermCloseTab(i) => self.term_close_tab(i),

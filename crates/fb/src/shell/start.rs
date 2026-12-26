@@ -25,8 +25,16 @@ impl PageState {
             && !self.committed.is_empty()
             && without_fragment(&self.committed) != without_fragment(url)
         {
-            self.new_tab = false;
+            self.end_new_tab();
         }
+    }
+
+    /// The tab goes elsewhere: a new tab no longer. Back brings it to where it was.
+    pub(super) fn end_new_tab(&mut self) {
+        if self.new_tab {
+            self.start_home.clone_from(&self.committed);
+        }
+        self.new_tab = false;
     }
 }
 
@@ -75,6 +83,21 @@ impl Shell {
         self.opening_start = false;
         diag::note(&id, ahead);
         id
+    }
+
+    /// A link on the page of the tab `id` that asks for a tab of its own opens in this one: the page is the person's new
+    /// tab page, so a tab left there is one more "New tab" in the list. Off in the settings, and never for a pinned tab.
+    pub(super) fn start_keeps_links(&self, id: &str) -> bool {
+        if self.start_page.links_apart || self.win.tabs.get(id).is_none_or(|t| t.pinned) {
+            return false;
+        }
+        let Some(p) = self.pages.get(id) else {
+            return false;
+        };
+        let at = |home: &str| {
+            !home.is_empty() && without_fragment(home) == without_fragment(&p.committed)
+        };
+        p.new_tab || at(&p.start_home) || self.start_page.url().is_some_and(|u| at(&u))
     }
 
     /// The title the row of the web tab `id` has.

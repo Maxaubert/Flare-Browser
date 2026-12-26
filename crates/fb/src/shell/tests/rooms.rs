@@ -153,6 +153,7 @@ fn a_page_of_another_room_opens_its_tab_there() {
         tab: "t2".into(),
         url: "http://127.0.0.1:1/new".into(),
         behind: false,
+        link: false,
         ask: None,
     });
     drain(&mut s, &seen);
@@ -171,6 +172,7 @@ fn tabs_a_hidden_page_opens_stay_in_their_order() {
             tab: "t2".into(),
             url: url.clone(),
             behind: false,
+            link: false,
             ask: None,
         });
     }

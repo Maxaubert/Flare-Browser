@@ -283,7 +283,7 @@ impl Ctl {
         found.map(|(id, _)| *id)
     }
 
-    /// A click on an agent's row (or "Open terminal" on its card): its window comes forward with its terminal tab in
+    /// An agent's terminal is asked for (its row, the key, "Open terminal" on its card): its window comes forward with its terminal tab in
     /// front in the open panel, which takes the keys. Never shuts the panel. Its question and "needs you" cards go: the
     /// person sees the question itself.
     pub(crate) fn open_agent(&mut self, id: u64) {
@@ -309,6 +309,22 @@ impl Ctl {
         }
         self.drop_blocking(id);
         self.agents_changed();
+    }
+
+    /// A click on a row of the list: its terminal, or, when that is in front in the open panel already, the panel hides.
+    /// Not a terminal in a window of its own: it may be behind this one, so a click brings it forward.
+    pub(crate) fn agent_clicked(&mut self, id: u64) {
+        let term = &self.win.term;
+        let docked = matches!(term.dock.place, crate::dock::Place::Docked(_));
+        let front = (term.panel.as_ref())
+            .and_then(|p| p.active_tab())
+            .is_some_and(|t| t.id == id);
+        if term.dock.open && docked && front && !self.ending && !self.crash_pending() {
+            self.hide_tip();
+            self.toggle_terminal();
+        } else {
+            self.open_agent(id);
+        }
     }
 
     /// Ctrl+Shift+A: as a click on the row of the agent that needs the person ([`agents::jump`]).
@@ -367,7 +383,7 @@ impl Ctl {
 pub(crate) fn wire_agents(app: &AppWindow, win: WinId) {
     app.on_agent_open(move |id| {
         if let Ok(id) = id.parse::<u64>() {
-            with_win(win, move |c| c.open_agent(id));
+            with_win(win, move |c| c.agent_clicked(id));
         }
     });
 }

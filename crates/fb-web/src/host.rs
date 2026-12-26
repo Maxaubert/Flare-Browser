@@ -2583,6 +2583,7 @@ fn take_new_windows(
             .filter(|_| route == WindowRoute::NewTab && !behind)
             .and_then(|a| a.hold(&args));
         let blank = uri.trim().is_empty() || uri.trim().eq_ignore_ascii_case("about:blank");
+        let link = !(features || blank || blob);
         match route {
             // A blank window is for the page that asked to write into or to send somewhere: without its link to
             // the page it shows nothing, ever.
@@ -2591,6 +2592,7 @@ fn take_new_windows(
                 tab,
                 url: if blank { "about:blank".into() } else { uri },
                 behind,
+                link,
                 ask,
             }),
             WindowRoute::InPlace => {

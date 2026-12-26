@@ -267,6 +267,10 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
   and keeps the keys (the page's autofocus does not take them), that load is no history visit and Ctrl+Shift+T does
   not reopen it; other tabs' suggestions do not offer it as an open tab. Restored tabs,
   links and duplicates are ordinary tabs.
+- Links on that page (Max, 2026-12-26): one that asks for a new tab opens in the page's own tab, so no "New tab" stays behind
+  in the list ("Open its links in the same tab", on by default; `links_same_tab`). Ctrl+click, the middle button, a window
+  with a size or a blank one (sign-ins) and a pinned tab's links open another tab as ever. A form sent to a new tab by POST
+  arrives without its data (the engine does not say that it was one); switch the setting off for such a page.
 - Text typed in the address field, in any tab, stays when another app takes the keys (Alt+Tab) or a new tab's page
   tries to: the next letter goes on after it. So does text that an Enter refused (an address that may not open).
   An Enter that is taken, Escape, a click on the page, the centered bar, another part of the window taking the keys
@@ -551,7 +555,7 @@ Design work comes later, through mockups. v1 only fixes the frame so the layout 
   or sleeping and other stuff if there's that too"): no loading dot, no sleep crescent, no dimmed icon or title. Only
   the pin and the close button stay. Loading shows in the address field's foot line; sleep in the tab menu.
 - The agents in the terminal have rows of their own under the tabs (2026-12-25, look approved 2026-12-26): task, name,
-  state and time. A click opens the agent's terminal tab. No agent, no room taken.
+  state and time. A click opens the agent's terminal tab, a click on the one in front hides the docked panel again. No agent, no room taken.
 
 ## 14. Open points for Max
 

@@ -174,7 +174,7 @@ impl Shell {
             if p.start_load {
                 p.untouched = false;
                 p.start_load = false;
-                p.new_tab = false;
+                p.end_new_tab();
                 p.visited.clear();
             }
         }
