@@ -293,8 +293,8 @@ fn a_link_on_the_new_tab_page_opens_in_its_tab() {
     assert_eq!(link(&mut s, &id, true, false), 0);
     // The page goes there by itself, and the address stays the page's until the new one is there.
     let sent = fake.calls().iter().any(|c| {
-        matches!(c, Call::Script(t, _, js)
-            if *t == id && js == r#"location.assign("http://127.0.0.1:1/link")"#)
+        matches!(c, Call::Cdp(t, _, method, params) if *t == id && method == "Runtime.evaluate"
+            && params.contains(r#"location.assign(\"http://127.0.0.1:1/link\")"#))
     });
     assert!(sent);
     assert_eq!(

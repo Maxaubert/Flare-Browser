@@ -139,7 +139,9 @@ pub fn links(ctx: &Ctx) -> Result<(), String> {
         let want = if same { 2 } else { 3 };
         check(count(&s) == want, &format!("{want} tabs"), &s)?;
         if same {
-            // Back, and with Ctrl.
+            // Back, and with Ctrl. The click the app lent the page is over by then: the test's own clicks are not the
+            // mouse's, so they would pass for it.
+            std::thread::sleep(Duration::from_secs(6));
             run.key("alt+left")?;
             run.wait_for("the new tab page again", WAIT, opener)?;
             crate::glance::press(&mut run, "blank", "left", 2)?;

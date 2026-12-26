@@ -105,8 +105,11 @@ impl Shell {
     pub(super) fn page_follows(&mut self, id: &str, url: &str) {
         self.own_seq += 1;
         let script = format!("location.assign({})", serde_json::Value::from(url));
-        // As the person's click, which it is: without one the engine leaves the page out of what Back goes to.
-        self.web.run_script(id, self.own_seq, &script);
+        // As a click: without one the engine leaves the page out of what Back goes to. A lent one, so the page opens no
+        // window with it.
+        let params = serde_json::json!({"expression": script, "userGesture": true}).to_string();
+        self.web
+            .cdp_click(id, self.own_seq, "Runtime.evaluate", &params);
     }
 
     /// The title the row of the web tab `id` has.
