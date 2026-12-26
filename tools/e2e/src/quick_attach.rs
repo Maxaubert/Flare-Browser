@@ -626,8 +626,9 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
         s["drag"]["over"] == "outside"
     })?;
     run.cmd(json!({"do": "drag-drop"}))?;
-    run.wait_for("two windows", WAIT, |s| {
-        s["windows"].as_array().map_or(0, Vec::len) == 2
+    // (The new window comes to the front a moment later, which would end a pick in the first one.)
+    run.wait_for("two windows, the new one in front", WAIT, |s| {
+        s["windows"].as_array().map_or(0, Vec::len) == 2 && s["windows"][1]["front"] == true
     })?;
     run.cmd(json!({"do": "focus-window", "index": 0}))?;
     run.wait_for("the first window", WAIT, |s| front_title(s, TITLE))?;
