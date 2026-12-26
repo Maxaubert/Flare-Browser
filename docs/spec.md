@@ -410,6 +410,9 @@ beside the switch closes everything for good. It ends when its engine does, or w
 the exe, and the next start would show the old version. Measured 2026-12-26 (release build, one small local page, median of 5):
 the page is loaded 99 ms after the start with a waiting copy, 413 ms without. The copy uses about 85 MiB (an empty browser 92)
 and next to no processor time.
+Looked at on a real screen (2026-12-26, EVO-X2, recorded at 60 frames a second, a small local page): the window comes to the
+front, its first frame has the page in it, no flash. 12 restarts from 0 to 2.5 s after the close and three killed waiting
+copies: the tabs came back each time, with no crash card. Not checked: sign-out, and a slow or heavy page.
 
 Rooms (2026-12-25, [rooms.md](rooms.md)): a window's tabs can be in named sets, one shown at a time. With no rooms nothing
 changes. `session.json` is version 3 only while a window has rooms, and an older version still opens the room in front.

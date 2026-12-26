@@ -54,7 +54,9 @@ Built 2026-12-25. Max approved the look on 2026-12-26.
 - It works from the isolated world, for a video in a frame of the same site, and out of full screen.
 - Closing the small window or the tab ends it, and no window is left after a quit.
 - `IsDocumentPlayingAudio` comes and goes within 0.2 s, and stays on for a tab muted in the tab menu.
-- Not checked: real sites (YouTube, Spotify, Netflix), and what the small window's own "back to tab" button does.
+- YouTube, real screen (2026-12-26, EVO-X2, build of `aac50d5`): the card has all its buttons, Alt+V floats the video, it plays
+  on over a new tab, and Alt+V there puts it back.
+- Not checked: other real sites (Spotify, Netflix), and what the small window's own "back to tab" button does.
 
 ## Tests
 Unit: `media_script.rs`, `shell/tests/media.rs`, `now_card_test.rs`. e2e: `media-none`, `media-card`, `media-card-light`,
