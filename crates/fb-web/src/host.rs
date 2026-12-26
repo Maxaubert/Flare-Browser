@@ -199,6 +199,26 @@ impl Live {
     }
 }
 
+/// The first address of a new view, waiting for the view's empty first document. A view sent on before that document
+/// is there loses its first page from the history: the page after it takes its place, and Back does not go to it (seen
+/// 2026-12-26 with links opened behind, woken tabs and new tabs). Empty: nowhere yet. None: the view was sent.
+type FirstAddress = Rc<RefCell<Option<String>>>;
+
+/// Sends a new view to the address that waits, once: the first call takes it.
+fn send_first(webview: &ICoreWebView2, first: &FirstAddress) {
+    let Some(url) = first.borrow_mut().take().filter(|u| !u.is_empty()) else {
+        return;
+    };
+    let url = wide(&url);
+    // SAFETY: a live view; `url` is NUL-terminated and outlives the call.
+    if let Err(e) = unsafe { webview.Navigate(PCWSTR(url.as_ptr())) } {
+        log::warn!(
+            "a view's first address could not be opened: {}",
+            e.message()
+        );
+    }
+}
+
 struct View {
     /// Which of the slot's views this is (`State::generations`): a callback carries it, and one for an
     /// earlier view of the slot is let go.
@@ -206,6 +226,8 @@ struct View {
     creating: bool,
     live: Option<Live>,
     url: String,
+    /// The address the view goes to once its empty first document is there ([`FirstAddress`]).
+    first: Option<FirstAddress>,
     bounds: PhysRect,
     visible: bool,
     /// A page behind the front tab (`set_background`): its memory target is Low.
@@ -1452,8 +1474,6 @@ impl WebHost {
     /// Puts the view where it was asked to be and sends it to its address (an empty one: nowhere).
     /// A page's own window ([`WindowAsk`]) is sent there by the engine.
     fn go_live(view: &mut View, live: Live, low_memory: bool, overlay: bool) {
-        let url = wide(&view.url);
-        let blank = view.url.is_empty();
         // SAFETY: `live` holds live COM objects owned here.
         unsafe {
             let _ = live.controller.SetBounds(to_rect(view.bounds));
@@ -1470,26 +1490,24 @@ impl WebHost {
                 z.put(want);
             }
         }
-        let go = {
-            let webview = live.webview.clone();
-            move || {
-                if blank {
-                    return;
-                }
-                // SAFETY: a live view; `url` is NUL-terminated and outlives the call.
-                if let Err(e) = unsafe { webview.Navigate(PCWSTR(url.as_ptr())) } {
-                    log::warn!(
-                        "a view's first address could not be opened: {}",
-                        e.message()
-                    );
-                }
-            }
-        };
+        let first: FirstAddress = Rc::new(RefCell::new(Some(view.url.clone())));
         // An overlay (a toolbar popup) is readied first: its first document must get the popup's scripts (PR 17).
         if overlay {
-            crate::sizer::prepare(&live.webview, go);
+            let webview = live.webview.clone();
+            crate::sizer::prepare(&live.webview, move || send_first(&webview, &first));
         } else if !view.ask.take().is_some_and(|ask| ask.give(&live.webview)) {
-            go();
+            // An answer from the page, not only from the engine: the document is there. With no answer to come it is
+            // sent as it is. The view gone, so is the address.
+            let (webview, waits) = (live.webview.clone(), Rc::downgrade(&first));
+            let asked = evaluate(&live.webview, "0", move |_| {
+                if let Some(first) = waits.upgrade() {
+                    send_first(&webview, &first);
+                }
+            });
+            if asked.is_err() {
+                send_first(&live.webview, &first);
+            }
+            view.first = Some(first);
         }
         if low_memory {
             set_memory_low(&live.webview, view.background);
@@ -2209,6 +2227,7 @@ impl WebHost {
                 creating: false,
                 live: None,
                 url: url.to_string(),
+                first: None,
                 bounds,
                 visible,
                 background: slot.is_page() && !visible,
@@ -2236,6 +2255,13 @@ impl WebHost {
             .insert(slot.clone(), url.to_string());
         if let Some(v) = self.state.views.get_mut(slot) {
             v.url = url.to_string();
+            // Still waiting for its empty document: it goes here in place of where it was to go.
+            if let Some(mut first) = v.first.as_ref().map(|f| f.borrow_mut())
+                && first.is_some()
+            {
+                *first = Some(url.to_string());
+                return;
+            }
         }
         if let Some(l) = self.awake(slot) {
             let u = wide(url);
@@ -3001,6 +3027,12 @@ impl WebBackend for WebHost {
 
     fn go(&mut self, tab: &str, nav: Nav) {
         let _span = diag::span("engine-go");
+        // A view still waiting to go to its first address goes there now, so a stop or a reload has a load to act on.
+        if let Some(v) = self.state.views.get(&Slot::page(tab))
+            && let (Some(l), Some(first)) = (&v.live, &v.first)
+        {
+            send_first(&l.webview, first);
+        }
         if let Some(l) = self.awake(&Slot::page(tab)) {
             // SAFETY: `webview` is a live COM object.
             let _ = unsafe {
