@@ -2275,6 +2275,8 @@ impl Ctl {
                 }
             }
         }
+        // The terminal can take its time to open, and the clicks made meanwhile wait.
+        self.win.quick.queue.click_done(Instant::now());
         self.sync_card();
         self.write_state();
     }

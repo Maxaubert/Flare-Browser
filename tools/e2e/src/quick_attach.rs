@@ -768,7 +768,11 @@ pub fn prompts(ctx: &Ctx) -> Result<(), String> {
     let s = run.cmd(json!({"do": "type-here", "text": "i"}))?;
     check(
         menu(&s) == 0 && s["quick"]["state"] == "open",
-        "Escape closes the menu, not the bar",
+        &format!(
+            "Escape closes the menu, not the bar (menu {}, {})",
+            menu(&s),
+            s["quick"]["state"]
+        ),
         &s,
     )?;
     for _ in 0..3 {

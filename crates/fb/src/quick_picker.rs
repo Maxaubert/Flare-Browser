@@ -482,10 +482,10 @@ impl Ctl {
 
     /// A menu opened or closed (0 none, 1 agent, 2 model): the window grows for it and its shape takes it in.
     pub(crate) fn picker_menu(&mut self, m: i32) {
-        self.win.picker.menu = m;
+        let was = std::mem::replace(&mut self.win.picker.menu, m);
         self.quick_window_reshape();
         // The agent menu shut over a prompt's name: its list comes back, so Enter takes the prompt again.
-        if m == 0
+        if (was, m) == (1, 0)
             && self.shell.quick() == crate::shell::Omni::Open
             && !self.win.quick.slash_shut
             && (self.win.qwin.component()).is_some_and(|w| w.get_text().starts_with('/'))

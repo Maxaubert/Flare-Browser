@@ -273,8 +273,9 @@ fn glow_read(s: &Value, c: [f64; 3]) -> bool {
 /// Opens and closes the bar once: pages are read ahead only from the bar's first open of a run.
 pub(crate) fn use_bar_once(run: &mut Run) -> Result<(), String> {
     run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
+    // On the screen, not only on its way: until then the main window has the keys.
     run.wait_for("the bar's first open", WAIT, |s| {
-        s["quick"]["state"] == "open"
+        s["quick"]["state"] == "open" && s["quick"]["window"]["shown"] == true
     })?;
     run.cmd(json!({"do": "press", "key": "escape"}))?;
     run.wait_for("the bar closed again", WAIT, |s| {
