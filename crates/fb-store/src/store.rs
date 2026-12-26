@@ -24,7 +24,8 @@ use crate::{Answer, Read, Write, backup, bookmarks, downloads, history, permissi
 /// The backups' folder, beside the file.
 const BACKUPS: &str = "backups";
 /// The `application_id` of a file whose free space never held a deleted row, as all of it was written with
-/// `secure_delete` on. SQLite keeps the number through a vacuum and into the copies, and an older version ignores it.
+/// `secure_delete` on. SQLite keeps the number through a vacuum and into the copies, and an older version ignores it: one
+/// that deletes rows after the mark leaves their bytes, and nothing in the file tells (docs/installer.md).
 const CLEAN: i32 = 0x4642_5344;
 
 /// The most bookmarks read at the start.

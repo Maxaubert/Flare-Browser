@@ -73,7 +73,8 @@ What you delete is deleted in the copies too (`fb-store/src/forget.rs`):
 - clearing all history also removes the copies of `session.json` (the tabs).
 
 Bookmarks stay in the copies, also ones you remove. A database copy that cannot be changed is removed; when only the
-disk is full it stays, and the delete is tried again at the next one or in the next run.
+disk is full it stays, and the delete is tried again at the next one or in the next run. The copy's other files do not
+wait. If the disk is too full to write down what the copy owes (`owed.json`), its database is removed too.
 
 A version of the browser from before the backups knows nothing of them: what you delete in it stays in the copies made
 before, and its bytes can stay in the free space of `browser.db`. To be rid of the copies, close the browser and delete

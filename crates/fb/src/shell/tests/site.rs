@@ -396,6 +396,52 @@ fn a_cleared_page_that_does_not_leave_is_loaded_again() {
     assert!(!camera(&s));
 }
 
+fn clears(fake: &FakeWeb) -> usize {
+    let is = |c: &&Call| matches!(c, Call::SiteCookies(_, _, true));
+    fake.calls().iter().filter(is).count()
+}
+
+/// What it wrote after the clear goes too, before it loads again.
+#[test]
+fn a_page_that_outlived_the_clear_is_cleared_once_more_when_no_other_tab_is_there() {
+    let alone = || {
+        let (mut s, fake, seen) = at_site();
+        goes(&mut s, "t1", "https://third.example/");
+        s.take_store_ops();
+        s.open_site_card();
+        pick(&mut s, "Clear data and reload");
+        pick(&mut s, "Clear data");
+        begins(&mut s, "t3", "https://hangs.example/", 30);
+        drain(&mut s, &seen);
+        assert_eq!((clears(&fake), reloads(&fake).len()), (1, 0));
+        (s, fake, seen)
+    };
+    // It stays: cleared, and loaded again only at the answer.
+    let (mut s, fake, seen) = alone();
+    ends(&mut s, "t3", "https://hangs.example/", 30, false);
+    assert_eq!((clears(&fake), reloads(&fake).len()), (2, 0));
+    drain(&mut s, &seen);
+    assert_eq!((clears(&fake), reloads(&fake)), (2, vec!["t3".into()]));
+    // It leaves: cleared, and the new page is let be.
+    let (mut s, fake, seen) = alone();
+    ends(&mut s, "t3", "https://hangs.example/", 30, true);
+    drain(&mut s, &seen);
+    assert_eq!((clears(&fake), reloads(&fake).len()), (2, 0));
+    // The person types another address before the second answer: that load is not taken away.
+    let (mut s, fake, seen) = alone();
+    ends(&mut s, "t3", "https://hangs.example/", 30, false);
+    s.go_to("t3", "https://slow.example/");
+    begins(&mut s, "t3", "https://slow.example/", 31);
+    drain(&mut s, &seen);
+    assert_eq!((clears(&fake), reloads(&fake).len()), (2, 0));
+    // Another tab went to the site meanwhile: the person may have signed in there.
+    let (mut s, fake, seen) = alone();
+    goes(&mut s, "t1", &format!("{ORIGIN}/account"));
+    ends(&mut s, "t3", "https://hangs.example/", 30, false);
+    drain(&mut s, &seen);
+    assert_eq!((clears(&fake), reloads(&fake)), (1, vec!["t3".into()]));
+}
+
 #[test]
 fn the_question_says_how_many_tabs_load_again_and_whose_cookies_go() {
     let reloads_two = "Signs you out, reloads 2 tabs".to_string();

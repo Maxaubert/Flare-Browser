@@ -3,6 +3,7 @@
 
 use fb_web::ClearWhat;
 use fb_web::site::Site;
+use fb_web::walls::origin_of;
 
 use super::*;
 use crate::downloads::size_text;
@@ -14,6 +15,7 @@ const SITE_LIMIT: Duration = Duration::from_secs(15);
 /// The longest "Clear browsing data" waits (a large profile takes a while).
 const CLEAR_LIMIT: Duration = Duration::from_secs(120);
 /// What a site keeps beside its cookies (all but the HTTP cache, which no engine call clears by site).
+const CLEAR_SESSION: &str = "try { sessionStorage.clear() } catch (e) {}";
 const STORAGE: &str = "file_systems,indexeddb,local_storage,websql,service_workers,cache_storage";
 /// How long after its reload landed a forgotten site's page writes no visits: its script may still send it on (a sign-in
 /// page). And the longest the reload itself is waited for. In ms.
@@ -141,6 +143,8 @@ pub(super) struct SiteJob {
     waiting: BTreeSet<u64>,
     failed: bool,
     since: Instant,
+    /// The second clear, after the page of this tab outlived the first ([`Shell::clear_again`]).
+    again: Option<String>,
 }
 
 /// A row of the card that acts.
@@ -487,21 +491,29 @@ impl Shell {
             .collect();
         for id in open {
             self.own_seq += 1;
-            self.web.run_quiet_script(
-                &id,
-                self.own_seq,
-                "try { sessionStorage.clear() } catch (e) {}",
-            );
+            self.web.run_quiet_script(&id, self.own_seq, CLEAR_SESSION);
         }
+        if forget {
+            self.owe_history();
+        }
+        self.clear_engine(&site, origin, &tab, forget, None);
+    }
+
+    /// The engine clears `site`, its storage through the view of `tab`.
+    fn clear_engine(
+        &mut self,
+        site: &Site,
+        origin: &str,
+        tab: &str,
+        forget: bool,
+        again: Option<String>,
+    ) {
         let id = self.site_id();
         let stores: Vec<(u64, String)> = site
             .origins()
             .iter()
             .map(|o| (self.site_id(), o.clone()))
             .collect();
-        if forget {
-            self.owe_history();
-        }
         // The job is there before the first answer.
         self.site_jobs.push(SiteJob {
             waiting: stores.iter().map(|(i, _)| *i).chain([id]).collect(),
@@ -510,12 +522,13 @@ impl Shell {
             forget,
             failed: false,
             since: Instant::now(),
+            again,
         });
         self.web.site_cookies(id, site.hosts(), true);
         for (id, origin) in stores {
             let params = serde_json::json!({ "origin": origin, "storageTypes": STORAGE });
             self.web
-                .cdp(&tab, id, "Storage.clearDataForOrigin", &params.to_string());
+                .cdp(tab, id, "Storage.clearDataForOrigin", &params.to_string());
         }
     }
 
@@ -565,6 +578,9 @@ impl Shell {
     /// load again.
     fn finish_site_job(&mut self, job: &SiteJob) {
         let site = &job.site;
+        if let Some(tab) = &job.again {
+            return self.cleared_again(job, tab);
+        }
         let (open, later) = self.site_tabs(site);
         if job.forget {
             self.lib.forget_site(site);
@@ -637,11 +653,71 @@ impl Shell {
         }
     }
 
-    /// The cleared page of the tab `id` is still there: it loads again now.
+    /// The page of the tab `id` outlived the clear of its site and could write data in that time, so the site is cleared
+    /// once more. Not when another tab is at the site, nor long after: the person may have signed in there again.
+    /// `at` is an address of the site. False: no second clear.
+    fn clear_again(&mut self, id: &str, late: &LateReload, at: &str) -> bool {
+        let site = &late.site;
+        let elsewhere = (self.pages.iter()).any(|(t, p)| {
+            t != id
+                && !is_private(t)
+                && self.has_view(t)
+                && (site.holds(&p.committed) || site.holds(&p.url))
+        });
+        let Some(origin) = origin_of(at) else {
+            return false;
+        };
+        if elsewhere
+            || late.since.elapsed() > 2 * LEAVE_LIMIT
+            || !self.has_view(id)
+            || self.site_busy(&origin)
+        {
+            return false;
+        }
+        self.clear_engine(site, &origin, id, late.forget, Some(id.to_string()));
+        true
+    }
+
+    /// The second clear is done: the page that was still there loads again, unless the person sent its tab away since.
+    fn cleared_again(&mut self, job: &SiteJob, id: &str) {
+        if job.failed {
+            self.site_failed.insert(job.origin.clone());
+        }
+        if !self.has_view(id) {
+            return;
+        }
+        let Some(p) = self.pages.get_mut(id) else {
+            return;
+        };
+        if !job.site.holds(&p.committed) {
+            return;
+        }
+        let late = LateReload {
+            site: job.site.clone(),
+            forget: job.forget,
+            since: Instant::now(),
+        };
+        if job.site.holds(&p.url) {
+            self.load_cleared(id, &late);
+        } else {
+            p.late_reload = Some(late);
+        }
+    }
+
+    /// The cleared page of the tab `id` is still there: it loads again, after what it wrote is cleared too.
     pub(super) fn reload_late(&mut self, id: &str) {
         let Some(late) = (self.pages.get_mut(id)).and_then(|p| p.late_reload.take()) else {
             return;
         };
+        let at = (self.pages.get(id)).map_or(String::new(), |p| p.committed.clone());
+        self.own_seq += 1;
+        self.web.run_quiet_script(id, self.own_seq, CLEAR_SESSION);
+        if !self.clear_again(id, &late, &at) {
+            self.load_cleared(id, &late);
+        }
+    }
+
+    fn load_cleared(&mut self, id: &str, late: &LateReload) {
         if late.forget {
             self.perms.tab_moved(id, None);
             self.flush_perms();
@@ -659,11 +735,15 @@ impl Shell {
             return;
         };
         // At another site what follows is the person's again.
-        if !late.site.holds(url) {
+        let gone = !late.site.holds(url);
+        if gone {
             p.quiet = None;
         }
         if late.forget {
             self.perms.tab_moved(id, None);
+        }
+        if gone && let Some(at) = late.site.origins().first().cloned() {
+            self.clear_again(id, &late, &at);
         }
     }
 

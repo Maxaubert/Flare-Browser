@@ -30,7 +30,9 @@ before it says a cookie stayed. A cookie with a partition (kept apart for each s
 with a script in each open tab. The engine has 15 s, then the pages load again and the card says it failed.
 Every open page of the site loads again, in all windows and rooms: with more than one the question says how many. A tab on
 its way to another site is not loaded again, unless its old page is still there when that load ends, or after 15 s: it
-could write everything back. An address you typed gets all the time it needs. After a Forget such a page keeps its
+could write everything back. When no other tab is at the site, the site is cleared once more before that load, or when
+the old page is gone; with another tab there you may have signed in again, so it is not. An address you typed gets all
+the time it needs. After a Forget such a page keeps its
 permissions, and the icon that shows them, until it is gone.
 Private windows have their own data: their pages, permissions and cards stay as they are.
 

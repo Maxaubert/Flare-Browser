@@ -422,6 +422,49 @@ fn only_a_full_disk_lets_a_copy_wait() {
     assert!(!no_room(&of(rusqlite::ffi::SQLITE_IOERR)));
 }
 
+/// The rest of the copy does not wait with its database, and nothing waits that the next run would not know of.
+#[test]
+fn a_full_disk_holds_up_only_the_copy_s_database() {
+    let full = |_: &Path, _: &[&Write]| -> rusqlite::Result<bool> {
+        Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+            None,
+        ))
+    };
+    let site = Write::DeleteSite(vec![SITE.into()]);
+    for w in [Write::ClearHistory, site] {
+        for noted in [true, false] {
+            let p = Place::new();
+            let s = p.open();
+            visit(&s, A, 1);
+            fs::write(p.file(SESSION), format!(r#"{{"tabs":["{A}"]}}"#)).unwrap();
+            p.backup(&s, DAY);
+            let day = p.root().join(DAY);
+            assert!(day.join(SESSION).exists(), "the test proves nothing");
+            assert_eq!(forget_copy(&day, &[&w], false, noted, full), !noted);
+            assert!(!day.join(SESSION).exists(), "{w:?}");
+            assert_eq!(day.join(DB).exists(), noted, "{w:?}");
+        }
+    }
+}
+
+/// A folder in the way of `owed.json` stands for the full disk.
+#[test]
+fn a_debt_that_could_not_be_written_down_is_known() {
+    let p = Place::new();
+    let s = p.open();
+    visit(&s, A, 1);
+    p.backup(&s, DAY);
+    let mut owed = Owed::load(p.root());
+    let file = p.root().join(OWED);
+    fs::create_dir(&file).unwrap();
+    owed.add(&Write::ClearHistory);
+    assert!(!owed.noted);
+    fs::remove_dir(&file).unwrap();
+    owed.add(&Write::ClearHistory);
+    assert!(owed.noted);
+}
+
 #[test]
 fn an_origin_is_named_only_whole() {
     let site = "http://localhost";
