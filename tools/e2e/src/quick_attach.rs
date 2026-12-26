@@ -225,11 +225,8 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     press(&mut run, "escape")?;
-    let back = |s: &Value| {
-        s["quick"]["state"] == "open"
-            && attach(s)["picking"] == false
-            && s["overlay"]["phase"] == "live"
-    };
+    let back =
+        |s: &Value| bar_open(s) && attach(s)["picking"] == false && s["overlay"]["phase"] == "live";
     let s = run.wait_for("the bar back", WAIT, back)?;
     check(
         s["quick"]["text"] == "is this good?"
@@ -342,7 +339,7 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
     )?;
     run.cmd(json!({"do": "pick-at", "x": 250, "y": 200, "click": true}))?;
     let s = run.wait_for("the element on the chip", WAIT, |s| {
-        s["quick"]["state"] == "open" && attach(s)["list"][0]["picture"].is_string()
+        bar_open(s) && attach(s)["list"][0]["picture"].is_string()
     })?;
     let picture = attach(&s)["list"][0]["picture"]
         .as_str()
@@ -455,11 +452,16 @@ pub fn again(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// The bar is open and its window is there: only then the keys go to it.
+fn bar_open(s: &Value) -> bool {
+    s["quick"]["state"] == "open" && s["quick"]["window"]["shown"] == true
+}
+
 /// `quick-attach-ends`.
 pub fn ends(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx)?;
     let ready = |s: &Value| attach(s)["ready"] == true;
-    let back = |s: &Value| s["quick"]["state"] == "open" && attach(s)["picking"] == false;
+    let back = |s: &Value| bar_open(s) && attach(s)["picking"] == false;
     let begin = |run: &mut Run| {
         chord(run, "alt+p")?;
         run.wait_for("the page stands still", WAIT, ready)
@@ -490,8 +492,8 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
     let asks = |s: &Value| attach(s)["asks"].as_u64().unwrap_or(0);
     let s = run.cmd(json!({"do": "pick-at", "x": 300, "y": 300}))?;
     let before = asks(&s);
-    let s = run.cmd(json!({"do": "hover-at", "x": 60, "y": 400}))?;
-    check(attach(&s)["box"][2] == 0, "no outline", &s)?;
+    run.cmd(json!({"do": "hover-at", "x": 60, "y": 400}))?;
+    run.wait_for("no outline", WAIT, |s| attach(s)["box"][2] == 0)?;
     let s = run.wait_for("the late answer", WAIT, |s| asks(s) > before)?;
     check(attach(&s)["box"][2] == 0, "no outline after it", &s)?;
 
@@ -549,12 +551,12 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
     check(pictures() == 1, "one picture", &s)?;
     run.cmd(json!({"do": "clear", "op": "pick", "index": 1}))?;
     run.cmd(json!({"do": "clear", "op": "ask"}))?;
-    let s = run.cmd(json!({"do": "clear", "op": "yes"}))?;
-    check(
-        attach(&s)["list"][0]["picture"].is_null(),
-        "the picture is forgotten",
-        &s,
-    )?;
+    run.cmd(json!({"do": "clear", "op": "yes"}))?;
+    // The click is queued behind the command that made it, so the command's own answer can come first.
+    run.wait_for("the picture is forgotten", WAIT, |s| {
+        attach(s)["list"][0]["label"] == "button \"Buy now\""
+            && attach(s)["list"][0]["picture"].is_null()
+    })?;
     let gone = std::time::Instant::now();
     while pictures() > 0 {
         if gone.elapsed() > WAIT {
@@ -591,7 +593,9 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
     )?;
     press(&mut run, "escape")?;
     chord(&mut run, "ctrl+space")?;
-    run.wait_for("the text is kept", WAIT, |s| s["quick"]["text"] == "kept")?;
+    run.wait_for("the text is kept", WAIT, |s| {
+        bar_open(s) && s["quick"]["text"] == "kept"
+    })?;
 
     // The same for the terminal, and for another window.
     press(&mut run, "escape")?;
@@ -605,7 +609,9 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
         s["term"]["focused"] == false
     })?;
     chord(&mut run, "ctrl+space")?;
-    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    run.wait_for("the bar", WAIT, |s| {
+        bar_open(s) && s["quick"]["shown"] == 1.0
+    })?;
     begin(&mut run)?;
     run.cmd(json!({"do": "term-focus"}))?;
     let over = |s: &Value| attach(s)["picking"] == false && quick_closed(s);
@@ -626,21 +632,27 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "focus-window", "index": 0}))?;
     run.wait_for("the first window", WAIT, |s| front_title(s, TITLE))?;
     chord(&mut run, "ctrl+space")?;
-    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    run.wait_for("the bar", WAIT, |s| {
+        bar_open(s) && s["quick"]["shown"] == 1.0
+    })?;
     begin(&mut run)?;
     run.cmd(json!({"do": "focus-window", "index": 1}))?;
     std::thread::sleep(Duration::from_millis(300));
     run.cmd(json!({"do": "focus-window", "index": 0}))?;
     run.wait_for("the pick is over in the first window", WAIT, over)?;
     chord(&mut run, "ctrl+space")?;
-    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    run.wait_for("the bar", WAIT, |s| {
+        bar_open(s) && s["quick"]["shown"] == 1.0
+    })?;
 
     // A page of the browser's own: the bar says that there is nothing to pick.
     press(&mut run, "escape")?;
     run.wait_for("the bar gone", WAIT, quick_closed)?;
     run.cmd(json!({"do": "settings"}))?;
     chord(&mut run, "ctrl+space")?;
-    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    run.wait_for("the bar", WAIT, |s| {
+        bar_open(s) && s["quick"]["shown"] == 1.0
+    })?;
     chord(&mut run, "alt+p")?;
     let s = run.wait_for("why not", WAIT, |s| {
         attach(s)["note"] == "Nothing can be picked here."
@@ -842,7 +854,9 @@ pub fn prompts(ctx: &Ctx) -> Result<(), String> {
     send(&mut run, "", 2)?;
     // The send button does what Enter does, also after the agent menu was opened and shut over the list.
     chord(&mut run, "ctrl+space")?;
-    run.wait_for("the bar", WAIT, |s| s["quick"]["shown"] == 1.0)?;
+    run.wait_for("the bar", WAIT, |s| {
+        bar_open(s) && s["quick"]["shown"] == 1.0
+    })?;
     run.cmd(json!({"do": "type-here", "text": "/p3"}))?;
     run.wait_for("the menu for /p3", WAIT, |s| menu(s) == 3)?;
     chord(&mut run, "alt+a")?;
@@ -890,7 +904,7 @@ pub fn scroll_click(ctx: &Ctx) -> Result<(), String> {
     check(attach(&s)["picking"] == true, "the pick goes on", &s)?;
     run.cmd(json!({"do": "guard-click", "x": share(0), "y": share(1)}))?;
     let s = run.wait_for("the clicked button on the chip", WAIT, |s| {
-        s["quick"]["state"] == "open" && chip(s) == "button \"Buy now\""
+        bar_open(s) && chip(s) == "button \"Buy now\""
     })?;
     check(s["overlay"]["click_guard"].is_null(), "no guard stays", &s)?;
     let hits = run.script(false, "hits")?;

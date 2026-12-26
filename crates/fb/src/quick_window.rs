@@ -2234,6 +2234,31 @@ mod tests {
         (shot.as_bytes().to_vec(), shot.width() as usize, b)
     }
 
+    /// Slint drops a key, and takes the focus, when the field with the focus is cut away whole. A key or a turn of the
+    /// pointer while the bar is still a line loses neither: what is typed then is in the field.
+    #[test]
+    fn a_key_in_the_first_moment_of_the_open_is_kept() {
+        use slint::platform::WindowEvent;
+        for t in [0.0, 0.02, 0.05, 0.2] {
+            let q = headless_bar_at(1.0, t);
+            let w = q.window.as_ref().expect("a window");
+            w.set_text("".into());
+            w.invoke_show_bar();
+            let key = |k: &str| {
+                w.window()
+                    .dispatch_event(WindowEvent::KeyPressed { text: k.into() });
+                w.window()
+                    .dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+            };
+            key("x");
+            w.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(300.0, 100.0),
+            });
+            key("y");
+            assert_eq!(w.get_text(), "xy", "{t}");
+        }
+    }
+
     /// Max, 2026-12-12: "the blue dot appears super quick then disappears and doesn't flow well with the bar". The
     /// open's early frames are a clean thin rainbow line: every device row of the pill's box is drawn along its middle
     /// (no see-through row between the ring's two 1.5 px strips), its round ends are drawn, nothing is drawn beside

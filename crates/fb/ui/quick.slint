@@ -459,8 +459,10 @@ export component QuickBar inherits Rectangle {
         }
         // The content: the mark, the field and the send button. It fades in at the end of the open at its full size
         // about the pill's middle (cut to the pill's width), and squeezes out first in the pinch.
+        // (Its box is the full pill's all through the open, when nothing of it is seen before the pill is that wide: a
+        // field cut away whole would lose the key that comes then, and the focus with it.)
         content := Rectangle {
-            width: parent.width;
+            width: root.sent ? parent.width : root.full-w;
             height: root.sent ? parent.height : root.full-h;
             y: root.sent ? 0 : (parent.height - root.full-h) / 2;
             clip: true;
