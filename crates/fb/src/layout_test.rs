@@ -1525,6 +1525,8 @@ pub(crate) fn h3_settings_window(
     app.set_sun_place(12);
     app.set_start_custom(true);
     app.set_start_address("example.com".into());
+    app.set_start_letter("E".into());
+    app.set_start_icon(2);
     app.set_newtab_hidden(2);
     app.set_newtab_line("Your picture: holiday.jpg".into());
     fill_newtab_thumbs(&app);
@@ -1736,6 +1738,26 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     app.set_ext_store_on(true);
     save_png(&name("s6-extensions-private"), &app);
     assert_eq!(app.get_layout_facts().ext_switch_right, rows);
+}
+
+/// The new tab's icon tiles: eight in a row, two rows of four on a narrow page, and without the site's own (the
+/// default page). Pictures for the eye.
+#[test]
+fn the_new_tab_icon_tiles_draw() {
+    let _ = slint::platform::set_platform(Box::new(Headless));
+    let dir = tempfile::tempdir().unwrap();
+    let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
+    crate::look::apply_theme(&t.look().palette, true, false);
+    for (w, high) in [(1280, 64.0), (640, 136.0)] {
+        for own in [true, false] {
+            let app = h3_settings_window(&t, w, 700, 3);
+            app.set_start_custom(own);
+            app.set_start_icon(if own { 0 } else { 2 });
+            settle();
+            assert_eq!(app.get_start_icon_h(), high, "{w} {own}");
+            save_png(&format!("start-icons-{w}-{own}"), &app);
+        }
+    }
 }
 
 /// In a window too small for the whole group, the question brings its buttons into view.

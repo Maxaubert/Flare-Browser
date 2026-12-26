@@ -23,17 +23,25 @@ pub enum StartIcon {
     #[default]
     Site,
     Home,
-    Globe,
-    Star,
+    Spark,
+    Flame,
+    Compass,
+    Grid,
+    Window,
+    Coffee,
 }
 
 impl StartIcon {
-    /// In the order of the settings page's choices.
-    const ALL: [(StartIcon, &'static str); 4] = [
+    /// In the order of the settings page's choices. A word no longer here (`globe`, `star`) reads as the default.
+    const ALL: [(StartIcon, &'static str); 8] = [
         (StartIcon::Site, "site"),
         (StartIcon::Home, "home"),
-        (StartIcon::Globe, "globe"),
-        (StartIcon::Star, "star"),
+        (StartIcon::Spark, "spark"),
+        (StartIcon::Flame, "flame"),
+        (StartIcon::Compass, "compass"),
+        (StartIcon::Grid, "grid"),
+        (StartIcon::Window, "window"),
+        (StartIcon::Coffee, "coffee"),
     ];
 
     pub fn from_index(i: i32) -> StartIcon {
@@ -61,10 +69,8 @@ impl StartIcon {
     /// The number the window draws it by (`Glyphs.page`, after the browser's own pages'); 0: the site's icon.
     pub fn number(self) -> i32 {
         match self {
-            StartIcon::Home => 11,
-            StartIcon::Globe => 12,
-            StartIcon::Star => 13,
             StartIcon::Site => 0,
+            icon => 10 + icon.index(),
         }
     }
 }
@@ -102,6 +108,13 @@ impl StartPage {
             StartIcon::Site if !at_address => StartIcon::Home.number(),
             icon => icon.number(),
         }
+    }
+
+    /// The first letter of the site at the person's address ("S", for the site, while there is none).
+    pub fn letter(&self) -> String {
+        let host = self.url().map(|u| crate::page_look::host_of(&u));
+        let first = host.and_then(|h| h.trim_start_matches("www.").chars().next());
+        first.unwrap_or('S').to_uppercase().collect()
     }
 
     /// The error to show under the field ("" for none; an empty field is no error).
@@ -172,16 +185,17 @@ mod tests {
         let mut p = StartPage {
             custom: true,
             address: "cat videos".into(),
-            icon: StartIcon::Star,
+            icon: StartIcon::Coffee,
         };
         assert_eq!((p.url(), p.error()), (None, BAD_ADDRESS));
         p.address.clear();
         assert_eq!((p.url(), p.error()), (None, ""));
         p.address = "example.com".into();
         assert_eq!(p.url().as_deref(), Some("https://example.com/"));
+        assert_eq!(p.letter(), "E");
         assert_eq!(StartPage::from_json(&p.to_json()), p);
         p.custom = false;
-        assert_eq!(p.url(), None);
+        assert_eq!((p.url(), p.letter().as_str()), (None, "S"));
     }
 
     #[test]
@@ -196,7 +210,12 @@ mod tests {
             assert_eq!(StartPage::from_json(&p.to_json()), p);
         }
         assert_eq!(StartIcon::from_index(-1), StartIcon::Site);
-        assert_eq!(StartIcon::from_index(9), StartIcon::Site);
+        assert_eq!(StartIcon::from_index(8), StartIcon::Site);
+        // The two that went (issue 146).
+        for gone in ["globe", "star"] {
+            let p = StartPage::from_json(&json!({"icon": gone}));
+            assert_eq!(p.icon, StartIcon::Site, "{gone}");
+        }
         let old = StartPage::from_json(&json!({"custom": true, "address": "a.b", "icon": 7}));
         assert_eq!(old.icon, StartIcon::Site);
     }
@@ -206,8 +225,7 @@ mod tests {
         let mut p = StartPage::default();
         assert_eq!(p.icon_number(false), StartIcon::Home.number());
         assert_eq!(p.icon_number(true), 0);
-        p.icon = StartIcon::Star;
-        assert_eq!(p.icon_number(false), StartIcon::Star.number());
-        assert_eq!(p.icon_number(true), StartIcon::Star.number());
+        p.icon = StartIcon::Spark;
+        assert_eq!((p.icon_number(false), p.icon_number(true)), (12, 12));
     }
 }

@@ -326,18 +326,18 @@ fn a_new_tab_at_an_address_says_new_tab_until_the_person_goes_somewhere_in_it() 
 fn the_chosen_icon_is_on_every_new_tab_and_the_sites_own_is_the_sites() {
     let (mut s, _fake, _seen, _id) = open_new();
     let mut start = s.start_page().clone();
-    start.icon = StartIcon::Star;
+    start.icon = StartIcon::Coffee;
     s.set_start_page(start.clone());
-    assert_eq!(front_row(&s).1, StartIcon::Star.number());
+    assert_eq!(front_row(&s).1, StartIcon::Coffee.number());
     start.icon = StartIcon::Site;
     s.set_start_page(start.clone());
     assert_eq!(front_row(&s), ("New tab".into(), 0));
     // The default page's too.
     start.custom = false;
-    start.icon = StartIcon::Globe;
+    start.icon = StartIcon::Spark;
     s.set_start_page(start);
     s.new_blank_tab();
-    assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Globe.number()));
+    assert_eq!(front_row(&s), ("New tab".into(), StartIcon::Spark.number()));
 }
 
 /// "Site's own" follows the page each new tab opened, not the choice made since.
@@ -376,7 +376,7 @@ fn the_sites_kept_icon_is_for_new_tabs_at_the_address_until_they_go_somewhere() 
     let (mut s, _fake, _seen, id) = open_new();
     assert!(s.takes_kept_icon(&id) && !s.takes_kept_icon("t1"));
     let mut start = s.start_page().clone();
-    start.icon = StartIcon::Star;
+    start.icon = StartIcon::Coffee;
     s.set_start_page(start.clone());
     assert!(!s.takes_kept_icon(&id), "the browser's own icon is chosen");
     start.icon = StartIcon::Site;
