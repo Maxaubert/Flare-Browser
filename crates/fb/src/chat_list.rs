@@ -109,7 +109,6 @@ impl One {
         if now != before {
             self.changed = library::now_ms();
             if ended && now == State::Idle {
-                self.head.used = self.changed;
                 self.unseen = true;
             }
         }
@@ -147,6 +146,7 @@ impl One {
             title: self.head.title.clone(),
             line,
             state,
+            news: state != State::Idle || self.unseen,
             sure: false,
         }
     }
@@ -164,15 +164,18 @@ pub struct Row {
     title: String,
     line: String,
     pub state: State,
+    /// It works, needs the person, or ended with nobody looking.
+    news: bool,
     /// Its delete button was clicked once.
     sure: bool,
 }
 
-/// The sidebar's rows of `all` (newest first): the newest three, and every one that works or needs the person.
+/// The sidebar's rows of `all` (newest first): the newest three, and every one with news. The order is that of the
+/// person's own messages, so an answer that ends moves no row under the mouse.
 fn short(all: &[Row]) -> impl Iterator<Item = &Row> {
     all.iter()
         .enumerate()
-        .filter(|(n, r)| *n < NEWEST || r.state != State::Idle)
+        .filter(|(n, r)| *n < NEWEST || r.news)
         .map(|(_, r)| r)
 }
 
@@ -679,6 +682,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut chats = Chats::new(d.path());
         chats.all = (1..=6).map(|n| chat(&n.to_string(), n * MIN)).collect();
+        chats.all.iter_mut().for_each(|c| c.unseen = false);
         chats.all.push(One::new("empty".into(), "m"));
         chats.get("2").unwrap().chat.sent("x", "go on");
         let rows = chats.look();
