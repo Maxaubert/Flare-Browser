@@ -2436,7 +2436,6 @@ impl Ctl {
         self.glance_begins(&app);
         app.set_omni_open(v.omni);
         self.sync_quick_window();
-        self.sync_omni_window();
         self.stamp_bar();
         self.show_now_playing(&app, &v);
         app.set_ext_bubble(v.ext_bubble.as_deref().unwrap_or_default().into());
@@ -2460,6 +2459,8 @@ impl Ctl {
         self.show_toolbar(&app);
         self.show_rooms(&app);
         self.show_records(&app, &v);
+        // After the records: it takes their rows. Before them, the bar showed each list one sync late, or not at all.
+        self.sync_omni_window();
         self.dispatch_ext();
         self.dispatch_store();
         self.dispatch_adblock();
@@ -3618,28 +3619,125 @@ mod window_save_tests {
     }
 }
 
+type Call<T> = Box<dyn FnOnce(&mut T)>;
+
+/// Calls on `T` in the order they came. One timer for each late call is not enough: Slint runs timers of the same
+/// millisecond last one first, so letters typed while the app was busy reached the address bar's list in reverse.
+struct Calls<T> {
+    all: RefCell<std::collections::VecDeque<Call<T>>>,
+    /// A timer comes for those that are left.
+    timer: std::cell::Cell<bool>,
+}
+
+impl<T> Calls<T> {
+    fn new() -> Self {
+        Self {
+            all: RefCell::default(),
+            timer: std::cell::Cell::new(false),
+        }
+    }
+
+    fn push(&self, f: impl FnOnce(&mut T) + 'static) {
+        self.all.borrow_mut().push_back(Box::new(f));
+    }
+
+    /// Runs what is there now, `first` before each; what comes meanwhile waits for the loop's next turn. True when the
+    /// caller must start the timer for the rest.
+    fn run(&self, on: &RefCell<T>, first: impl Fn(&mut T)) -> bool {
+        let n = self.all.borrow().len();
+        for _ in 0..n {
+            let Ok(mut t) = on.try_borrow_mut() else {
+                break;
+            };
+            let Some(f) = self.all.borrow_mut().pop_front() else {
+                break;
+            };
+            first(&mut t);
+            f(&mut t);
+        }
+        !self.all.borrow().is_empty() && !self.timer.replace(true)
+    }
+}
+
+#[cfg(test)]
+mod calls_tests {
+    use super::Calls;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn calls_that_came_while_busy_run_in_their_order() {
+        let (q, on) = (
+            Rc::new(Calls::<String>::new()),
+            Rc::new(RefCell::new(String::new())),
+        );
+        let busy = on.borrow_mut();
+        let mut timers = 0;
+        for c in ["a", "b", "c"] {
+            q.push(move |s| s.push_str(c));
+            timers += usize::from(q.run(&on, |_| {}));
+        }
+        assert_eq!(timers, 1, "one timer for all");
+        drop(busy);
+        // A call when it is free again, before the timer: behind the ones that wait.
+        q.push(|s| s.push('d'));
+        assert!(!q.run(&on, |_| {}));
+        assert_eq!(*on.borrow(), "abcd");
+    }
+
+    #[test]
+    fn a_call_made_by_a_call_waits_for_the_next_turn() {
+        let (q, on) = (
+            Rc::new(Calls::<String>::new()),
+            Rc::new(RefCell::new(String::new())),
+        );
+        let (q2, on2) = (q.clone(), on.clone());
+        q.push(move |s| {
+            q2.push(|s| s.push('2'));
+            assert!(q2.run(&on2, |_| {}), "the timer for it");
+            s.push('1');
+        });
+        assert!(!q.run(&on, |_| {}), "it has its timer");
+        assert_eq!(*on.borrow(), "1");
+        q.timer.set(false);
+        assert!(!q.run(&on, |_| {}));
+        assert_eq!(*on.borrow(), "12");
+    }
+}
+
 thread_local! {
+    static CALLS: Calls<Ctl> = Calls::new();
     static CTL: RefCell<Option<Rc<RefCell<Ctl>>>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` on the controller (on the UI thread), for what belongs to the app: an answer of a worker or the engine.
 /// It acts on the window selected then. A call that arrives while it is busy (a COM call that pumped messages) is
-/// queued again behind the current one.
+/// runs behind the current one, in the order the calls came ([`Calls`]).
 fn with_app(f: impl FnOnce(&mut Ctl) + 'static) {
     let ctl = CTL.with(|c| c.borrow().clone());
     let Some(ctl) = ctl else { return };
-    match ctl.try_borrow_mut() {
-        Ok(mut c) => {
+    CALLS.with(|q| q.push(f));
+    run_calls(&ctl);
+}
+
+fn run_calls(ctl: &RefCell<Ctl>) {
+    let left = CALLS.with(|q| {
+        q.run(ctl, |c| {
             // What belongs to the app acts on the window used last.
             if !c.parked.is_empty() {
                 let front = c.shell.front();
                 c.select(front);
             }
-            f(&mut c);
-        }
-        Err(_) => {
-            slint::Timer::single_shot(Duration::ZERO, move || with_app(f));
-        }
+        })
+    });
+    if left {
+        slint::Timer::single_shot(Duration::ZERO, || {
+            CALLS.with(|q| q.timer.set(false));
+            let ctl = CTL.with(|c| c.borrow().clone());
+            if let Some(ctl) = ctl {
+                run_calls(&ctl);
+            }
+        });
     }
 }
 
