@@ -106,6 +106,8 @@ pub struct Question {
 pub enum CardAction {
     /// The terminal panel opens (a prompt waits there).
     OpenTerminal,
+    /// The chat it is from opens in the panel.
+    OpenChat,
     /// `claude` is typed into the terminal's shell, then the refused text is sent once it is ready.
     StartClaude,
 }
@@ -114,6 +116,7 @@ impl CardAction {
     pub fn label(self) -> &'static str {
         match self {
             CardAction::OpenTerminal => "Open terminal",
+            CardAction::OpenChat => "Open chat",
             CardAction::StartClaude => "Start Claude",
         }
     }
@@ -141,6 +144,8 @@ pub struct CardModel {
     pub to: Option<u64>,
     /// The agent waits for the person's answer (a question, a permission prompt).
     pub blocking: bool,
+    /// The chat's question it shows, by its id.
+    pub ask: String,
 }
 
 /// Who a text is for: a terminal tab (None: there was none), and whether it answers a card of the agent there. Such a
@@ -167,6 +172,7 @@ impl CardModel {
             from: None,
             to: None,
             blocking: false,
+            ask: String::new(),
         }
     }
 
@@ -436,6 +442,7 @@ impl CardModel {
             from: None,
             to: None,
             blocking: false,
+            ask: String::new(),
         })
     }
 
@@ -488,6 +495,7 @@ impl CardModel {
             from: None,
             to: None,
             blocking: false,
+            ask: String::new(),
         }
     }
 
@@ -532,6 +540,7 @@ impl CardModel {
             from: None,
             to: None,
             blocking: true,
+            ask: String::new(),
         })
     }
 
@@ -587,11 +596,11 @@ pub(crate) struct Prelude {
 /// A text for an agent, and what of it the person wrote: only that comes back to the bar when it does not go (a page's
 /// errors are no text of theirs).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Msg {
-    text: String,
+pub(crate) struct Msg {
+    pub text: String,
     own: String,
     /// What goes along from a page, kept apart from the words until the write: a cut never cuts its fence.
-    attach: Vec<Attachment>,
+    pub attach: Vec<Attachment>,
 }
 
 impl Msg {
@@ -613,7 +622,7 @@ impl Msg {
         }
     }
 
-    fn of_page(&self) -> bool {
+    pub fn of_page(&self) -> bool {
         self.own.is_empty()
     }
 
@@ -702,7 +711,7 @@ pub struct QuickUi {
     enter_for: Option<u64>,
     held: Option<Held>,
     /// The text of the last refused send and the tab it was for, for the card's "Start Claude".
-    refused: Option<(Option<u64>, Msg)>,
+    pub refused: Option<(Option<u64>, Msg)>,
     /// The tab a page's errors started an agent in, and the tab in front before: it goes when the agent does not come.
     page_start: Option<(u64, u64)>,
     /// The texts that were not sent and are not in the bar's field (a held one refused later, a reply from the card), each
@@ -721,6 +730,8 @@ pub struct QuickUi {
     pub sessions: HashMap<u64, Session>,
     /// The terminal tab the last text of the bar went to: its send dot takes that tab's events only.
     dot_tab: Option<u64>,
+    /// For a chat: a turn ran there as the text went.
+    dot_behind: bool,
     /// The card on show and the ones that wait behind it.
     pub queue: CardQueue,
     /// The last texts written, oldest first, and the cards asked for (e2e).
@@ -757,6 +768,7 @@ impl QuickUi {
             sent_out: false,
             sessions: HashMap::new(),
             dot_tab: None,
+            dot_behind: false,
             queue: CardQueue::default(),
             sent: Vec::new(),
             cards: 0,
@@ -897,11 +909,24 @@ impl QuickUi {
     }
 
     /// `msg` was not sent: the bar keeps what the person wrote of it, beside the texts it keeps already.
-    fn keep(&mut self, msg: &Msg) {
+    pub(crate) fn keep(&mut self, msg: &Msg) {
         if !msg.of_page() {
             self.drop_draft(&msg.own);
             self.drafts.push((msg.own.clone(), msg.attach.clone()));
         }
+    }
+
+    /// `text` went to chat `key`; `busy`: a turn ran there, so the send dot waits for the message's own.
+    pub fn went_to_chat(&mut self, key: u64, busy: bool, text: String) {
+        (self.dot_tab, self.dot_behind) = (Some(key), busy);
+        self.sent.push(text);
+        if self.sent.len() > SENT_KEPT {
+            self.sent.remove(0);
+        }
+    }
+
+    pub fn dot_for(&self, tab: u64) -> bool {
+        self.dot_tab == Some(tab)
     }
 
     /// The kept text `text` is in the field, or went: it is no draft any more. The others stay.
@@ -1046,7 +1071,7 @@ impl Ctl {
     pub(crate) fn quick_submit(&mut self, text: &str) {
         // Enter never restarts the terminal without the line that says so: what runs may have changed since the bar
         // was drawn (an agent came up or ended). Then the bar shows it, and the next Enter sends.
-        let running = self.quick_running();
+        let running = self.bar_runs();
         let restarts = crate::quick_agent::restarts(&self.win.picker.pick, running.as_ref());
         if self
             .win
@@ -1192,6 +1217,9 @@ impl Ctl {
 
     fn quick_send_msg(&mut self, msg: &Msg) -> Sent {
         use crate::quick_agent::Plan;
+        if self.quick_in_chat() {
+            return self.quick_to_chat(msg);
+        }
         let running = self.quick_running();
         let Ok(plan) = crate::quick_agent::plan(&self.win.picker.pick, running.as_ref()) else {
             return self.quick_bad_model(msg);
@@ -1224,6 +1252,9 @@ impl Ctl {
     /// runs in the tab that was there (a shell, the page's own server) goes on and gets nothing typed.
     pub(crate) fn quick_send_page(&mut self, text: &str) -> Sent {
         let msg = Msg::page(text);
+        if self.quick_chat_on() {
+            return self.quick_to_chat(&msg);
+        }
         if let Some(h) = self.win.quick.held.as_ref() {
             log::info!("the page's errors were not sent: another text waits");
             let same = h.msg.text.contains(text);
@@ -1300,6 +1331,14 @@ impl Ctl {
 
     /// A turn runs in the tab the last text went to: a send dot takes no events of that turn for its own.
     pub(crate) fn quick_dot_busy(&self) -> bool {
+        if self
+            .win
+            .quick
+            .dot_tab
+            .is_some_and(crate::chat_quick::is_chat)
+        {
+            return self.win.quick.dot_behind;
+        }
         (self.win.quick.dot_tab)
             .and_then(|t| self.win.quick.sessions.get(&t))
             .is_some_and(|s| s.turn_on)
@@ -2047,7 +2086,9 @@ impl Ctl {
     /// stay unseen behind it. (A reply does not: it can wait.)
     fn show_card_afar(&mut self, card: &CardModel) {
         let (here, front) = (self.win_id, self.shell.front());
-        if !card.blocking || card.from.is_none() || front == here {
+        // A chat's comes in the window in front by itself.
+        let chat = card.from.is_some_and(crate::chat_quick::is_chat);
+        if !card.blocking || card.from.is_none() || front == here || chat {
             return;
         }
         let who = card
@@ -2113,7 +2154,7 @@ impl Ctl {
     }
 
     /// Another card is on show, or none.
-    fn card_changed(&mut self) {
+    pub(crate) fn card_changed(&mut self) {
         if self.win.quick.queue.shown.is_some() {
             self.win.quick.cards += 1;
         }
@@ -2260,6 +2301,7 @@ impl Ctl {
                 self.open_agent(about.unwrap_or(0));
             }
             CardAction::OpenTerminal => self.terminal_to_front(),
+            CardAction::OpenChat => self.chat_open_key(about),
             CardAction::StartClaude => {
                 let refused = self.win.quick.refused.take();
                 // The tab the text was for, in front again. Closed since: a new one, never the tab in front.

@@ -310,7 +310,7 @@ impl Ctl {
     /// The list changed: the pick goes with it while the person made none in this open and nothing runs (the last
     /// pick's tool may be gone, or its model).
     fn picker_news(&mut self) {
-        let running = self.quick_running();
+        let running = self.bar_runs_at_open();
         if running.is_none() && !self.win.picker.touched {
             self.win.picker.pick = self.win.picker.pick_for_open(None);
         }
@@ -383,7 +383,7 @@ impl Ctl {
     /// The bar opens: its pick and its list. The tools and their models are looked for off the UI thread.
     pub(crate) fn picker_open(&mut self) {
         self.picker_load();
-        let running = self.quick_running();
+        let running = self.bar_runs_at_open();
         self.win.picker.pick = self.win.picker.pick_for_open(running.as_ref());
         self.win.picker.touched = false;
         self.win.picker.menu = MENU_NONE;
@@ -394,6 +394,9 @@ impl Ctl {
     /// is the pick, else the pick.
     pub(crate) fn quick_to_name(&self) -> String {
         let pick = &self.win.picker.pick;
+        if self.quick_in_chat() {
+            return pick.agent.name().into();
+        }
         let title = (self.quick_running().filter(|r| r.agent == pick.agent))
             .and_then(|_| self.win.term.panel.as_ref()?.active_tab())
             .and_then(|t| self.win.quick.sessions.get(&t.id))
@@ -404,7 +407,7 @@ impl Ctl {
 
     /// The bar's window shows the pick (the chip's icon and name), the restart line and the list.
     pub(crate) fn sync_picker(&mut self) {
-        let running = self.quick_running();
+        let running = self.bar_runs();
         let p = &mut self.win.picker;
         let old = std::mem::take(&mut p.rows);
         p.rows = quick_agent::list_rows(p.tools.as_deref().unwrap_or_default(), |a| p.models(a));
@@ -633,7 +636,7 @@ impl Ctl {
 
     /// The e2e state's part.
     pub(crate) fn picker_json(&self) -> serde_json::Value {
-        let running = self.quick_running();
+        let running = self.bar_runs();
         let p = &self.win.picker;
         let w = self.win.qwin.component();
         serde_json::json!({

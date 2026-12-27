@@ -5,6 +5,9 @@
 //! - `chat-walls`: its page goes nowhere, reaches nothing, opens nothing, and an extension with every right never gets
 //!   into it, while the same extension is in the web page.
 //! - `chat-ends`: a new chat and the quit end the tool and what it started; the same chat goes on after the tool died.
+//! - `chat-quick`: the quick bar and the localhost button write to the chat, never to a terminal; its cards.
+//! - `chat-quick-more`: Claude's own card, a message behind a running turn, a picked button.
+//! - `chat-errors`: the localhost button.
 //! - `chat-window`: opened in another window it moves there with its messages; that window's close leaves the chat.
 
 use std::ffi::OsString;
@@ -39,12 +42,16 @@ const say = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 const text = (t) => say({ type: 'assistant', message: { id: 'm' + Math.random(), content: [{ type: 'text', text: t }] } });
 const end = (subtype = 'success') => say({ type: 'result', subtype, is_error: subtype !== 'success' });
 const has = (a) => process.argv.includes(a);
-require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+// What comes during the slow turn waits for its end, as in the real tool.
+let later = null;
+const line = (l) => {
+  if (later) return later.push(l);
   const m = JSON.parse(l);
   if (m.type === 'control_request' && m.request.subtype === 'interrupt') return end('error_during_execution');
   if (m.type === 'control_response') {
     const r = m.response.response;
-    text(r.behavior === 'allow' ? 'You said yes.' : 'You said no.');
+    const a = Object.values((r.updatedInput || {}).answers || {})[0];
+    text(a ? `You chose ${a}.` : r.behavior === 'allow' ? 'You said yes.' : 'You said no.');
     return end();
   }
   if (m.type !== 'user') return;
@@ -52,11 +59,34 @@ require('readline').createInterface({ input: process.stdin }).on('line', (l) => 
   say({ type: 'system', subtype: 'init', session_id: 's', model: 'stand-in' });
   say({ ...m, isReplay: true });
   if (t === 'die') process.exit(3);
+  if (t === 'slow') {
+    // It ends when the test says so; the test speaks as this chat's helper meanwhile.
+    fs.writeFileSync(here('term'), process.env.FB_TERM_ID || '');
+    const look = setInterval(() => {
+      if (!fs.existsSync(here('go'))) return;
+      clearInterval(look);
+      fs.unlinkSync(here('go'));
+      text('The slow answer.');
+      end();
+      const all = later;
+      later = null;
+      all.forEach(line);
+    }, 50);
+    later = [];
+    return;
+  }
+  if (t.includes('Picture of the element: ')) {
+    text(`Seen ${fs.existsSync(t.split('Picture of the element: ')[1].trim()) ? 'with' : 'without'} its picture.`);
+    return end();
+  }
   if (t === 'wait') return text('Working on it.');
   if (t === 'ask') return say({ type: 'control_request', request_id: 'q1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'del x', description: 'Tidy up' }, permission_suggestions: [] } });
+  if (t === 'choose') return say({ type: 'control_request', request_id: 'q2', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false, options: [{ label: 'Red', description: 'the first' }, { label: 'Blue', description: '' }] }] } } });
+  if (t.includes('BEGIN PAGE CONTENT')) { text('I saw the errors.'); return end(); }
   text(`**Hello** <img src=x> from ${kid.pid} ${has('--resume') ? 'again' : 'new'} ${process.env.CLAUDE_CODE_SESSION_ID ? 'LEAK' : 'clean'} ${has('--strict-mcp-config') ? 'strict' : 'open'} [link](https://example.com/)`);
   end();
-}).on('close', () => process.exit(0));
+};
+require('readline').createInterface({ input: process.stdin }).on('line', line).on('close', () => process.exit(0));
 "#;
 
 /// The stand-in's program, in the run's own folder.
@@ -463,6 +493,274 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
 }
 
 /// The list's row that starts with `title`.
+/// Types `text` into the quick bar and sends it.
+fn quick(ctx: &Ctx, run: &mut Run, text: &str) -> Result<(), String> {
+    run.wait_for("no bar", WAIT, |s| s["quick"]["state"] == "closed")?;
+    crate::quick::open_bar(ctx, run, "chat-quick-bar")?;
+    // Nothing: what the bar kept.
+    if !text.is_empty() {
+        run.cmd(json!({"do": "type-here", "text": text}))?;
+    }
+    run.cmd(json!({"do": "press", "key": "enter"})).map(|_| ())
+}
+
+fn card(run: &mut Run, title: &str) -> Result<Value, String> {
+    run.wait_for(&format!("the card {title:?}"), WAIT, |s| {
+        s["card"]["shown"] == true
+            && s["quick"]["card"]["title"]
+                .as_str()
+                .is_some_and(|t| t.starts_with(title))
+    })
+}
+
+fn no_card(run: &mut Run) -> Result<Value, String> {
+    run.wait_for("no card", WAIT, |s| s["card"]["shown"] != true)
+}
+
+fn act(run: &mut Run, what: &str, n: usize) -> Result<Value, String> {
+    // A click this soon after the card came may be meant for the one before it.
+    std::thread::sleep(Duration::from_millis(600));
+    run.cmd(json!({"do": "card-press", "what": what, "n": n}))
+}
+
+/// The quick bar writes to the chat with the panel closed: the answer, a question with options, a permission and a failure
+/// come as cards, and "Open chat" shows the chat. A second message goes on in the same chat; with the panel open there is
+/// no card; and no terminal ever starts.
+pub fn quick_bar(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    tool(&mut run)?;
+    run.cmd(json!({"do": "chat", "what": "switch"}))?;
+    quick(ctx, &mut run, "hi")?;
+    let s = card(&mut run, "Hello")?;
+    check(
+        s["quick"]["card"]["action"] == "Open chat"
+            && s["chat"]["open"].is_null()
+            && s["term"]["made"] == false
+            && line(&s, "hi").starts_with("Done"),
+        "the answer's card, with the panel closed and no terminal",
+        &s,
+    )?;
+    act(&mut run, "act", 0)?;
+    run.wait_for("the chat", BOOT, |s| live(s) && s["card"]["shown"] != true)?;
+    reads(&mut run, " new clean")?;
+    // On the screen it needs no card, and what is typed in the panel stays there.
+    js(
+        &mut run,
+        "(() => { const f = document.getElementById('in'); f.value = 'a thought'; f.dispatchEvent(new Event('input')); })()",
+    )?;
+    std::thread::sleep(Duration::from_millis(600));
+    quick(ctx, &mut run, "choose")?;
+    reads(&mut run, "Which one?")?;
+    let s = run.state().ok_or("no state")?;
+    check(
+        s["card"]["shown"] != true && s["chat"]["list"]["rows"].as_array().map(Vec::len) == Some(1),
+        "the same chat, and no card for what is on the screen",
+        &s,
+    )?;
+    js(
+        &mut run,
+        "document.querySelectorAll('.opt')[1].click(); [...document.querySelectorAll('.btn')].find((b) => b.textContent === 'Answer').click()",
+    )?;
+    reads(&mut run, "You chose Blue.")?;
+    if js(&mut run, "document.getElementById('in').value")? != "a thought" {
+        return Err("the quick message took what was typed in the panel".into());
+    }
+    run.cmd(json!({"do": "chat", "what": "button"}))?;
+    // A question on its card, answered there.
+    quick(ctx, &mut run, "choose")?;
+    let s = card(&mut run, "Which one?")?;
+    check(
+        s["quick"]["card"]["questions"][0]["options"][1]["label"] == "Blue",
+        "its options",
+        &s,
+    )?;
+    act(&mut run, "pick", 1)?;
+    card(&mut run, "You chose Red.")?;
+    act(&mut run, "close", 0)?;
+    // An answer of the person's own.
+    quick(ctx, &mut run, "choose")?;
+    card(&mut run, "Which one?")?;
+    act(&mut run, "other", 0)?;
+    run.cmd(json!({"do": "card-press", "what": "other-text", "text": "Green"}))?;
+    card(&mut run, "You chose Green.")?;
+    act(&mut run, "close", 0)?;
+    no_card(&mut run)?;
+    // A permission is given in the chat only. Until then the chat takes no quick message, and the bar keeps it.
+    quick(ctx, &mut run, "ask")?;
+    let s = card(&mut run, "Claude asks: Run a command?")?;
+    check(
+        s["quick"]["card"]["verdict"] == "del x" && s["quick"]["card"]["action"] == "Open chat",
+        "what it wants, and one button",
+        &s,
+    )?;
+    quick(ctx, &mut run, "hi")?;
+    card(&mut run, "Claude asked you something first")?;
+    run.wait_for("no bar", WAIT, |s| s["quick"]["state"] == "closed")?;
+    act(&mut run, "act", 0)?;
+    run.wait_for("the chat", BOOT, |s| live(s) && s["card"]["shown"] != true)?;
+    reads(&mut run, "Run a command?")?;
+    // The same with the chat on the screen: the card stays until the question is answered.
+    quick(ctx, &mut run, "")?;
+    card(&mut run, "Claude asked you something first")?;
+    std::thread::sleep(Duration::from_millis(1500));
+    card(&mut run, "Claude asked you something first")?;
+    if click(&mut run, "Allow")? != true {
+        return Err("no Allow button".into());
+    }
+    reads(&mut run, "You said yes.")?;
+    no_card(&mut run)?;
+    run.cmd(json!({"do": "chat", "what": "button"}))?;
+    let s = crate::quick::open_bar(ctx, &mut run, "chat-quick-kept")?;
+    check(s["quick"]["text"] == "hi", "the bar kept the text", &s)?;
+    run.cmd(json!({"do": "type-here", "text": ""}))?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    // The tool dies.
+    quick(ctx, &mut run, "die")?;
+    let s = card(&mut run, "That did not work")?;
+    check(
+        s["term"]["made"] == false && s["chat"]["list"]["rows"].as_array().map(Vec::len) == Some(1),
+        "still one chat and no terminal",
+        &s,
+    )?;
+    // A deleted chat takes its card along.
+    let id = row(&s, "hi").ok_or("no row")?["id"].clone();
+    let cmd = json!({"do": "chat", "what": "drop", "path": id});
+    run.cmd(cmd.clone())?;
+    std::thread::sleep(Duration::from_millis(500));
+    run.cmd(cmd)?;
+    no_card(&mut run)?;
+    run.quit()
+}
+
+/// A card Claude makes itself replaces the one of its answer; a quick message behind a running turn gets a card of its
+/// own; a picked part of the page goes along with its picture.
+pub fn quick_more(ctx: &Ctx) -> Result<(), String> {
+    let mut run = Run::start(ctx, &format!("{}/pick", ctx.base))?;
+    run.wait_for("the page", BOOT, |s| {
+        s["tabs"][0]["title"]
+            .as_str()
+            .is_some_and(|t| !t.is_empty())
+    })?;
+    tool(&mut run)?;
+    let dir = run.profile().join("stand-in");
+    run.cmd(json!({"do": "chat", "what": "switch"}))?;
+    quick(ctx, &mut run, "slow")?;
+    let term = until("the chat's number", || {
+        std::fs::read_to_string(dir.join("term"))
+            .ok()?
+            .parse::<u64>()
+            .ok()
+    })?;
+    let page = crate::private::ask(&mut run, "page", json!({"term": term, "turn": "start"}))?;
+    if page["result"]["quick"] != "chat" {
+        return Err(format!("the turn's note asks for a card: {page}"));
+    }
+    crate::private::ask(
+        &mut run,
+        "card",
+        json!({"term": term, "mood": "excited", "title": "Its own card", "verdict": "Short.", "body": "Long."}),
+    )?;
+    let s = card(&mut run, "Its own card")?;
+    check(
+        s["quick"]["card"]["action"] == "Open chat" && s["quick"]["card"]["body"].is_null(),
+        "one button, and all of it in the chat",
+        &s,
+    )?;
+    // Behind the running turn.
+    quick(ctx, &mut run, "hi")?;
+    std::fs::write(dir.join("go"), "").map_err(|e| e.to_string())?;
+    // The first answer has no second card; the second message's answer has its own, in the first one's place.
+    let had = s["quick"]["cards"].as_u64().unwrap_or(0);
+    let s = card(&mut run, "Hello")?;
+    check(
+        had > 0 && s["quick"]["cards"] == had + 1,
+        "one more card, not two",
+        &s,
+    )?;
+    act(&mut run, "close", 0)?;
+    no_card(&mut run)?;
+    // A picked button.
+    run.wait_for("no bar", WAIT, |s| s["quick"]["state"] == "closed")?;
+    crate::quick::open_bar(ctx, &mut run, "chat-quick-pick")?;
+    run.cmd(json!({"do": "type-here", "text": "is this good?"}))?;
+    // The engine may be too late with the page's picture: the bar comes back and says "Try again".
+    let mut still = false;
+    for _ in 0..4 {
+        run.cmd(json!({"do": "chord", "key": "alt+p"}))?;
+        run.wait_for("the pick", WAIT, |s| {
+            s["quick"]["attach"]["ready"] == true || s["quick"]["attach"]["note"] != ""
+        })?;
+        std::thread::sleep(Duration::from_secs(2));
+        still = run
+            .state()
+            .is_some_and(|s| s["quick"]["attach"]["ready"] == true);
+        if still {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    if !still {
+        return Err("the page never stood still for the pick".into());
+    }
+    let at = run.script(
+        false,
+        "(() => { const r = document.getElementById('buy').getBoundingClientRect(); \
+         return [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight]; })()",
+    )?;
+    let share = |i: usize| (at[i].as_f64().unwrap_or(0.0) * 1000.0).round() as u64;
+    let at = json!({"do": "pick-at", "x": share(0), "y": share(1)});
+    run.cmd(at.clone())?;
+    run.wait_for("the outline", WAIT, |s| {
+        s["quick"]["attach"]["label"] == "button \"Buy now\""
+    })?;
+    let mut click = at;
+    click["click"] = json!(true);
+    run.cmd(click)?;
+    run.wait_for("the button on the chip", WAIT, |s| {
+        s["quick"]["attach"]["list"][0]["picture"].is_string()
+    })?;
+    run.cmd(json!({"do": "press", "key": "enter"}))?;
+    let s = card(&mut run, "Seen with its picture.")?;
+    check(s["term"]["made"] == false, "no terminal", &s)?;
+    act(&mut run, "act", 0)?;
+    run.wait_for("the chat", BOOT, live)?;
+    let l = reads(&mut run, "With it: button")?;
+    if l.contains("Selector") || !l.contains("is this good?") {
+        return Err(format!(
+            "the bubble has the person's words and the button's name: {l:?}"
+        ));
+    }
+    run.quit()
+}
+
+fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> Result<T, String> {
+    let from = std::time::Instant::now();
+    while from.elapsed() < WAIT {
+        if let Some(t) = f() {
+            return Ok(t);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err(format!("not in time: {what}"))
+}
+
+/// The localhost button's errors go to the chat, not to the terminal with the page's server.
+pub fn errors(ctx: &Ctx) -> Result<(), String> {
+    let mut run = crate::local::broken(ctx)?;
+    tool(&mut run)?;
+    run.cmd(json!({"do": "chat", "what": "switch"}))?;
+    run.cmd(json!({"do": "issues-send"}))?;
+    let s = card(&mut run, "I saw the errors.")?;
+    check(s["term"]["made"] == false, "no terminal", &s)?;
+    act(&mut run, "act", 0)?;
+    run.wait_for("the chat", BOOT, live)?;
+    let l = reads(&mut run, "3 errors")?;
+    if l.contains("PAGE CONTENT") {
+        return Err(format!("the marks for the tool are shown: {l:?}"));
+    }
+    run.quit()
+}
+
 fn row<'a>(s: &'a Value, title: &str) -> Option<&'a Value> {
     let rows = s["chat"]["list"]["rows"].as_array()?;
     rows.iter()

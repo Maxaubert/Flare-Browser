@@ -565,7 +565,7 @@ fn start(
         snapshot: serde_json::Value::Null,
         adblock: None,
         ntp: ntp_glue::NtpGlue::new(profile, e2e),
-        chat: chat_glue::ChatUi::new(profile),
+        chat: chat_glue::ChatUi::new(profile, e2e),
         theme: theme_ui,
         helper: helper_host::Host::new(profile),
         prompts: quick_prompts::Prompts::new(profile),

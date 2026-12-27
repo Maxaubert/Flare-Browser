@@ -1267,7 +1267,17 @@ impl Ctl {
             Cmd::TermStart { command, hidden } => self.term_start_e2e(&command, hidden),
             Cmd::Backdrop { quick, index } => self.set_backdrop(quick, index),
             Cmd::Card { method, params } => {
+                let chat = params["term"]
+                    .as_u64()
+                    .is_some_and(crate::chat_quick::is_chat);
                 let done = match method.as_str() {
+                    // A chat's, through the helper's own path.
+                    "card" | "page" if chat => {
+                        let (tx, answer) = std::sync::mpsc::channel();
+                        self.helper_request(&method, &params, tx);
+                        self.helper.e2e_answer = answer.try_recv().ok();
+                        Ok(())
+                    }
                     "card" => self.in_sender(&params, |c| {
                         let tab = c.sender_tab(&params);
                         c.helper_card(tab, &params)

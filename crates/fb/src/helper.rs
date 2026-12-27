@@ -455,6 +455,9 @@ pub fn hook_note(page: &Value) -> String {
     if page["quick"] == true {
         reminder.push('\n');
         reminder.push_str(QUICK_RULE);
+    } else if page["quick"] == "chat" {
+        reminder.push('\n');
+        reminder.push_str(CHAT_QUICK_RULE);
     }
     if page["private"] == true {
         return format!(
@@ -631,7 +634,13 @@ for anything longer). Make the names of things you found on the web markdown lin
 
 /// What stands in its place for the chat beside the page.
 pub const CHAT_LINE: &str = "The person reads your answers in a narrow chat beside the page: keep them short, and make \
-the names of things you found on the web markdown links to their pages. Do not call show_card.";
+the names of things you found on the web markdown links to their pages. Some prompts come from Flare Browser's quick message bar; their note says so. Do not call show_card for \
+any other prompt.";
+
+/// The hook note's rule for a prompt that the bar sent to a chat whose panel is closed.
+pub const CHAT_QUICK_RULE: &str = "This prompt came from Flare Browser's quick message bar, and the chat is closed: write \
+your whole answer here as always, then call mcp__flare-browser__show_card once as your last step with the short of it \
+(mood, title, verdict, a small table when it helps, no body). Write nothing after it.";
 
 /// The system prompt's line about the reply card.
 pub const CARD_LINE: &str = "Some prompts come from Flare Browser's quick message bar; their note says so. Answer \

@@ -84,7 +84,8 @@ impl Ctl {
         }
     }
 
-    /// A click on the count: the errors go to this window's agent ([`Ctl::quick_send_page`]).
+    /// A click on the count: the errors go to the chat, or with it off to this window's agent
+    /// ([`Ctl::quick_send_page`]).
     pub(crate) fn issues_send(&mut self) {
         let Some((url, issues)) = self.shell.shown_issues() else {
             return;

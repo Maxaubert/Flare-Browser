@@ -1576,7 +1576,7 @@ export component SettingsPage inherits Rectangle {
                 // instead let ai act in tabs"): the page names no AI in its words.
                 if root.shows(7, SettingsKeys.chat): SwitchRow {
                     title: "Chat beside the page";
-                    line: "New and not finished. A chat is deleted 30 days after its last message.";
+                    line: "Quick messages go to it. A chat is deleted 30 days after its last message.";
                     checked: root.chat-on;
                     toggled => { root.chat-switched(); }
                 }

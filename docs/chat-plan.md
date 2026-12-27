@@ -140,6 +140,30 @@ Settings until step 4.
 - Seen with real Claude: two at once, a restart and "what did I ask you before", a delete with the tool's copy.
   Three quiet processes of Claude Code took 177 MiB.
 
+## Step 4 as built (2026-12-27)
+
+Max's picks: a message goes on in the last chat and starts a new one after a pause; a card that asks for a yes only opens
+the chat; Codex and the others keep the terminal until their own step.
+
+- **Where a message goes** (`chat_quick.rs`, `Ctl::quick_to_chat`): the chat in the panel, else the one the person wrote in
+  last, when something happened there in the past hour, else a new one. The panel stays as it is, and what is typed in it
+  stays. Only with Claude picked in the bar, and never from a private window. The bar's model counts from that message on.
+- **The localhost button** goes to the chat too, whatever is picked in the bar. The chat shows the errors without the marks
+  that are for the tool.
+- **A picked element or selected text**: the tool gets all of it, the bubble shows the person's words and "With it: <name>".
+- **A chat that waits for an answer** takes no quick message: the bar keeps the text and a card says so.
+- **Cards** come when the chat is not on the screen: the answer (the short of it, or the card Claude makes itself with
+  `show_card`, which its prompt note asks for), a failure, a question, a request for a yes. Not when the person stopped it.
+  A question with one choice is answered on the card. A request for a yes shows what Claude wants as plain text and has one
+  button, "Open chat". Cards go when the chat is on the screen, when the question is answered, and with a deleted chat.
+- **How it fits the terminal's parts**: each chat has a number for the run (`chat_quick::Key`), in a range no terminal tab
+  has. It is the chat's `FB_TERM_ID`, and the card queue and the send dot take it where they take a tab's.
+- **Order matters**: a quick message can wait behind a running turn. `One::apply_told` gives the news one by one (`News`), so
+  the end of the first turn does not take the second message's dot or card.
+- **On by default.** The switch in Settings stays until the terminal goes (step 8). Under `--e2e` it is off until a test
+  turns it on, so the terminal's own tests still run. Before a public release with it, the open point about the terms
+  must be settled.
+
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
 
 - Extra arguments at a start.

@@ -45,6 +45,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::card_body::{self, Block};
+use crate::chat_quick;
 use crate::quick_glue::{CardKind, CardModel, Mood, Sent};
 use crate::quick_send;
 use crate::term_glue::hwnd_of_window;
@@ -369,8 +370,9 @@ fn body_blocks(body: &str) -> Vec<CardBlock> {
 
 /// Whether the question card's options may type into the terminal: only once the picker's keys are confirmed on a
 /// live Claude Code ([`quick_send::PICKER_KEYS_CONFIRMED`]); until then the card shows "Open terminal" only.
-fn pickable(card: &CardModel) -> bool {
-    pickable_with(card, quick_send::PICKER_KEYS_CONFIRMED)
+/// A chat's question is answered through its tool, with no keys.
+pub(crate) fn pickable(card: &CardModel) -> bool {
+    pickable_with(card, quick_send::PICKER_KEYS_CONFIRMED || of_chat(card))
 }
 
 /// [`pickable`] with the keys `confirmed` or not: one question, one choice (the picker's number keys; several
@@ -383,9 +385,13 @@ fn pickable_with(card: &CardModel, confirmed: bool) -> bool {
         && card.questions[0].options.len() < 9
 }
 
+fn of_chat(card: &CardModel) -> bool {
+    card.from.is_some_and(chat_quick::is_chat)
+}
+
 /// The Other option's number in the picker (after the options), when the card offers it.
 fn other_number(card: &CardModel) -> Option<usize> {
-    other_number_with(card, quick_send::PICKER_KEYS_CONFIRMED)
+    other_number_with(card, quick_send::PICKER_KEYS_CONFIRMED || of_chat(card))
 }
 
 fn other_number_with(card: &CardModel, confirmed: bool) -> Option<usize> {
@@ -535,7 +541,10 @@ impl Ctl {
             w.invoke_to_top();
         }
         let who = self.card_agent(card.from);
-        w.set_foot_note(card_foot(&who, self.win.quick.queue.more()).into());
+        let more = self.win.quick.queue.more();
+        let of = card.from.filter(|&k| more > 0 && chat_quick::is_chat(k));
+        let note = of.map_or_else(|| who.clone(), |k| self.chat_card_name(k));
+        w.set_foot_note(card_foot(&note, more).into());
         w.set_agent_name(who.into());
         w.set_mode(slint_mode(card.kind, self.win.card.mode));
         w.set_picked(self.win.card.picked.map_or(0, |n| n as i32));
@@ -944,6 +953,16 @@ impl Ctl {
             .unwrap_or_default()
     }
 
+    /// The cards of `from` go from this window.
+    pub(crate) fn card_drop_from(&mut self, from: u64, to: bool) {
+        let more = self.win.quick.queue.more();
+        if self.win.quick.queue.drop_from(from, to, Instant::now()) {
+            self.card_changed();
+        } else if more != self.win.quick.queue.more() {
+            self.sync_card();
+        }
+    }
+
     /// A click on one of the card's buttons or links is meant for it (else for the card before it, whose place it took
     /// a moment ago).
     fn card_takes_click(&self) -> bool {
@@ -1015,6 +1034,10 @@ impl Ctl {
     /// does; nor a question while its Other field is open (a click by the field would lose what is typed in it).
     fn card_clicked(&mut self) {
         let free = self.win.card.mode != Mode::Full && !self.win.card.other_open;
+        let shown = self.win.quick.queue.shown.clone();
+        if shown.is_some_and(|c| self.chat_card_fresh(&c)) {
+            return;
+        }
         if self.win.card.shown && free && self.win.quick.queue.may_click(false, Instant::now()) {
             self.close_card(true);
         }
@@ -1177,7 +1200,15 @@ impl Ctl {
         if !known {
             return;
         }
-        if self.card_type_pick(n) {
+        if of_chat(&card) {
+            // The second click of a double click on the card before it is no answer to this one.
+            if !self.chat_card_fresh(&card)
+                && let Some(label) = self.chat_card_option(&card, n)
+            {
+                // Its card goes with the question.
+                self.chat_card_answer(&card, label);
+            }
+        } else if self.card_type_pick(n) {
             self.win.card.picked = Some(n);
             self.sync_card();
         }
@@ -1241,7 +1272,18 @@ impl Ctl {
             .chars()
             .take(crate::shell::QUICK_TEXT_MAX)
             .collect();
-        if text.is_empty() || self.win.card.picked.is_some() || !self.card_type_pick(n) {
+        if text.is_empty() || self.win.card.picked.is_some() {
+            return;
+        }
+        if let Some(card) = self.win.quick.queue.shown.clone().filter(of_chat) {
+            self.card_keys(false);
+            if self.chat_card_answer(&card, text) {
+                // The card had the keys and is gone.
+                self.apply(vec![crate::shell::UiAct::FocusPage]);
+            }
+            return;
+        }
+        if !self.card_type_pick(n) {
             return;
         }
         let Some(tab) = self.card_tab() else {
@@ -1460,7 +1502,7 @@ fn card_foot(who: &str, waiting: usize) -> String {
 }
 
 /// A card's text into the window (a new card).
-fn fill(w: &CardWindow, card: &CardModel) {
+pub(crate) fn fill(w: &CardWindow, card: &CardModel) {
     w.set_mood(slint_mood(card.mood));
     w.set_heading(card.title.as_str().into());
     w.set_has_verdict(!card.verdict.is_empty());
@@ -1499,8 +1541,11 @@ fn fill(w: &CardWindow, card: &CardModel) {
         .unwrap_or_default(),
     )));
     w.set_can_pick(pickable(card));
+    w.set_of_chat(of_chat(card));
     w.set_other_n(other_number(card).map_or(0, |n| n as i32));
     w.set_action(card.action_label().unwrap_or_default().into());
+    // What was typed for the question before it.
+    w.set_other_text(SharedString::default());
 }
 
 /// The card's callbacks and its window's focus. Each callback of a click claims it at once (`claim`), so the release
@@ -1617,6 +1662,7 @@ mod tests {
             from: None,
             to: None,
             blocking: false,
+            ask: String::new(),
             table: Vec::new(),
             body: None,
             questions: vec![Question {

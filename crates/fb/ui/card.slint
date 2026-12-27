@@ -377,11 +377,14 @@ export component CardWindow inherits Window {
     in property <[CardOption]> options;
     // Its options type into the terminal (one single-choice question); else they only show.
     in property <bool> can-pick;
+    // It is from a chat: its answer goes there, not to the terminal.
+    in property <bool> of-chat;
     // The option typed (0: none yet): the card takes no second pick.
     in property <int> picked;
     // The "Other" option's number (0: none).
     in property <int> other-n;
     in property <bool> other-open;
+    in-out property <string> other-text;
     // The one button's label ("" for none).
     in property <string> action;
     in-out property <string> reply;
@@ -696,7 +699,8 @@ export component CardWindow inherits Window {
                         wrap: word-wrap;
                     }
                     Text {
-                        text: root.picked > 0 ? "Sent to the terminal."
+                        text: root.of-chat ? (root.can-pick ? "Pick one, or answer in the chat." : "Answer it in the chat.")
+                            : root.picked > 0 ? "Sent to the terminal."
                             : root.can-pick ? "Pick one: it is typed into the terminal." : "Answer in the terminal.";
                         font-family: Theme.font-ui;
                         font-size: 12.5px;
@@ -744,6 +748,7 @@ export component CardWindow inherits Window {
                                     horizontal-stretch: 1;
                                     clip: true;
                                     other-field := TextInput {
+                                        text <=> root.other-text;
                                         y: (parent.height - self.height) / 2;
                                         width: parent.width;
                                         height: self.preferred-height;

@@ -138,3 +138,82 @@ fn the_chats_draw() {
         }
     }
 }
+
+/// The chat's cards (step 4), as the corner shows them.
+#[test]
+fn a_chats_cards_fit_and_have_one_button() {
+    use crate::chat_quick::{KEYS, ask_card, end_card};
+    use fb_agents::{Ask, AskKind, End, Question};
+    use fb_theme::look::Appearance;
+    let _ = window(1, 900, 640, false, 0, false);
+    let ask = |kind| Ask {
+        id: "q".into(),
+        kind,
+    };
+    let options = [
+        ("Under 1000 kr", "Membrane, very quiet"),
+        ("1000 to 2000 kr", "Mechanical, with quiet switches"),
+    ];
+    let reply = "Keychron K3 Max is the quiet one\n1 299 kr at two shops, both have it in stock.";
+    let failed =
+        End::Failed("Claude Code is not signed in. Open a terminal and run: claude".into());
+    let cards = [
+        ("reply", 0, end_card(KEYS, reply, &End::Done)),
+        ("failed", 0, end_card(KEYS, "", &failed)),
+        (
+            "permission",
+            3,
+            Some(ask_card(
+                KEYS,
+                &ask(AskKind::Permission {
+                    tool: "PowerShell".into(),
+                    title: "Run a command".into(),
+                    detail: vec![("command".into(), "Get-ChildItem C:\\Users -Recurse".into())],
+                    for_chat: Vec::new(),
+                }),
+            )),
+        ),
+        (
+            "question",
+            2,
+            Some(ask_card(
+                KEYS,
+                &ask(AskKind::Questions(vec![Question {
+                    text: "How much may the keyboard cost?".into(),
+                    options: options.map(|(a, b)| (a.into(), b.into())).into(),
+                    many: false,
+                }])),
+            )),
+        ),
+        (
+            "many",
+            2,
+            Some(ask_card(
+                KEYS,
+                &ask(AskKind::Questions(vec![Question {
+                    text: "Which shops may I look at?".into(),
+                    options: options.map(|(a, b)| (a.into(), b.into())).into(),
+                    many: true,
+                }])),
+            )),
+        ),
+    ];
+    for a in [Appearance::Oled, Appearance::Light] {
+        let l = a.resolve();
+        for (name, mode, card) in &cards {
+            let card = card.as_ref().expect("a card");
+            let w = crate::CardWindow::new().expect("a card's window");
+            crate::look::set_all(&w, &l.palette);
+            crate::card_glue::fill(&w, card);
+            assert_eq!(w.get_action(), "Open chat");
+            w.set_mode(*mode);
+            w.window().set_size(slint::PhysicalSize::new(360, 200));
+            w.show().expect("shown");
+            let h = w.get_want_h();
+            assert!((60.0..420.0).contains(&h), "{name}: {h}");
+            w.window()
+                .set_size(slint::PhysicalSize::new(360, h.ceil() as u32));
+            save(&format!("chat-card-{}-{name}", a.word()), w.window());
+        }
+    }
+}
