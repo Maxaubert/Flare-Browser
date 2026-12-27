@@ -1673,7 +1673,12 @@ export component AppWindow inherits Window {
                             height: root.chat-px-h * 1phx;
                             source: root.chat-still;
                         }
+                        // Draws the picture again after the chat's view hid (see `still-repaint` above).
+                        Rectangle {
+                            background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;
+                        }
                         chat-strip := TouchArea {
+                            x: 0px;
                             width: Px.snap(8px);
                             mouse-cursor: col-resize;
                             moved => { if (self.pressed) { root.chat-drag(self.absolute-position.x + self.mouse-x); } }

@@ -3756,7 +3756,7 @@ const REPAINT_AFTER_HIDE_MS: [u64; 4] = [0, 16, 40, 100];
 /// frame drawn too early left the area with what was painted there last (black on the first overlay after the
 /// start, as nothing was ever painted under the view; the page of the overlay before, later). A window that is not
 /// on screen (the parked e2e window) gets frames only when asked.
-fn repaint_page_area(app: &AppWindow) {
+pub(crate) fn repaint_page_area(app: &AppWindow) {
     for ms in REPAINT_AFTER_HIDE_MS {
         let app = app.as_weak();
         slint::Timer::single_shot(Duration::from_millis(ms), move || {

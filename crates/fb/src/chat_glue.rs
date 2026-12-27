@@ -379,7 +379,10 @@ impl Ctl {
         for a in acts {
             match a {
                 Act::Show => self.shell.chat_visible(true),
-                Act::Hide => self.shell.chat_visible(false),
+                Act::Hide => {
+                    self.shell.chat_visible(false);
+                    crate::repaint_page_area(app);
+                }
                 Act::Capture(t) => self.shell.chat_still(*t),
                 Act::DropStill => app.set_chat_still(slint::Image::default()),
             }
@@ -500,7 +503,10 @@ impl Ctl {
                     self.chat_save();
                 }
             }
-            Req::New => self.chat_fresh(),
+            Req::New => {
+                self.chat_fresh();
+                self.chat_glow_off();
+            }
             Req::Close => self.chat_hide(),
             Req::Leave => self.apply(vec![UiAct::FocusPage]),
             Req::Link(url) => {
@@ -510,6 +516,13 @@ impl Ctl {
             Req::Copy(text) => self.apply(vec![UiAct::CopyText(text)]),
         }
         self.chat_push(false);
+    }
+
+    /// Its turn is over: the glow round the page goes (it comes with the turn's first browser action).
+    fn chat_glow_off(&mut self) {
+        let now = self.helper.glow_now();
+        self.helper.turn_end(now);
+        self.glow_kick();
     }
 
     fn chat_answer(&mut self, id: &str, how: &Reply) {
@@ -641,7 +654,11 @@ impl Ctl {
                 Event::Ask(a) => {
                     self.chat.asked_at.insert(a.id.clone(), Instant::now());
                 }
-                Event::Closed { .. } => self.chat.live = None,
+                Event::Closed { .. } => {
+                    self.chat.live = None;
+                    self.chat_glow_off();
+                }
+                Event::TurnEnd(_) => self.chat_glow_off(),
                 _ => {}
             }
             self.chat.chat.apply(e);

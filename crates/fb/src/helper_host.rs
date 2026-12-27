@@ -347,6 +347,12 @@ impl Host {
         }
     }
 
+    /// The AI's turn is over: the glow goes, and the pointer with it; nothing queued for it is drawn after.
+    pub fn turn_end(&mut self, now: f64) {
+        self.glow.turn_stop(now, "stop");
+        self.pointer_goes.clear();
+    }
+
     /// Starts the helper once (the panel's first open): files, token, pipe, the shells' environment. A failure
     /// is logged and the panel works without the helper.
     pub fn start(&mut self) {
@@ -745,11 +751,7 @@ impl Ctl {
                 let now = host.glow_now();
                 match params["phase"].as_str() {
                     Some("start") => host.turn_begin(),
-                    Some("stop") => {
-                        host.glow.turn_stop(now, "stop");
-                        // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
-                        host.pointer_goes.clear();
-                    }
+                    Some("stop") => host.turn_end(now),
                     _ => {
                         let _ = tx.send(helper::answer_err("phase is start or stop"));
                         return;
