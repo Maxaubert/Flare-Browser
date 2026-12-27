@@ -639,6 +639,10 @@ fn record_stop(stops: &Mutex<Vec<CursorStop>>, line: i32, col: usize, at: Instan
 /// The key a Slint key event names, as the terminal's encoder takes it (W3C `key` and `code` names). None for a
 /// lone modifier and for keys the terminal has no use for.
 pub fn key_event(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<KeyEvent> {
+    // Before the control characters below: Shift pressed with Ctrl held went to the shell as Ctrl+P (2026-12-26).
+    if fb_tabs::keymap::is_lone_modifier(text) {
+        return None;
+    }
     let mut chars = text.chars();
     let ch = chars.next()?;
     if chars.next().is_some() {
@@ -670,8 +674,7 @@ pub fn key_event(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<KeyEv
         '\u{F72B}' => named("End")?,
         '\u{F72C}' => named("PageUp")?,
         '\u{F72D}' => named("PageDown")?,
-        // A control character with Ctrl held is the letter (Ctrl+C can come as U+0003); without Ctrl these are
-        // Slint's modifier keys (Shift is U+0010), which send nothing.
+        // A control character with Ctrl held is the letter (Ctrl+C can come as U+0003).
         '\u{1}'..='\u{1a}' if ctrl => {
             let l = char::from(b'a' + (ch as u8 - 1));
             (l.to_string(), format!("Key{}", l.to_ascii_uppercase()))
@@ -2671,6 +2674,17 @@ mod tests {
         );
         // A lone Shift (Slint's U+0010) sends nothing.
         assert!(key_event("\u{10}", false, true, false).is_none());
+        // Nor does any modifier key pressed while others are held: Ctrl+Shift+A sent Ctrl+P first.
+        for c in '\u{10}'..='\u{18}' {
+            for held in 0..8 {
+                let (ctrl, shift, alt) = (held & 1 != 0, held & 2 != 0, held & 4 != 0);
+                let e = key_event(&c.to_string(), ctrl, shift, alt);
+                assert!(e.is_none(), "{c:?} with {held:03b}");
+            }
+        }
+        // Ctrl+P itself still is one.
+        let p = key_event("p", true, false, false).unwrap();
+        assert_eq!(fb_term::key_encode::encode_key(&p, false), Some(vec![0x10]));
         assert!(key_event("", false, false, false).is_none());
     }
 

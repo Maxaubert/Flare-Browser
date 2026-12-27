@@ -594,10 +594,25 @@ pub fn parse_key_name(text: &str) -> Option<Key> {
     Some(k)
 }
 
+/// Whether `text` is one of Slint's modifier keys, which come as keys of their own (Shift is U+0010, MetaR U+0018).
+/// They have the numbers of Ctrl+P to Ctrl+X, but those never come as control characters here: the winit backend names
+/// a key by winit's `logical_key`, which Ctrl does not change (Ctrl+P is "p").
+pub fn is_lone_modifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('\u{10}'..='\u{18}'), None)
+    )
+}
+
 /// The virtual-key code of a key as Slint names it (`KeyEvent.text`): a letter or a digit, Tab, the arrows,
 /// the page keys and F1 to F12. Slint's special keys are private-use characters (`Key.F1` is U+F704). A
-/// control character for a letter (Ctrl+T as U+0014) is read as the letter.
+/// control character for a letter (Ctrl+A as U+0001) is read as the letter, but not those that are Slint's modifier
+/// keys ([`is_lone_modifier`]): Shift pressed with Ctrl held would be Ctrl+P.
 pub fn vk_of_slint(text: &str) -> Option<u32> {
+    if is_lone_modifier(text) {
+        return None;
+    }
     let mut chars = text.chars();
     let ch = chars.next()?;
     if chars.next().is_some() {
@@ -1190,7 +1205,14 @@ mod tests {
     fn slint_key_names_map_to_virtual_keys() {
         assert_eq!(vk_of_slint("t"), Some(vk::T));
         assert_eq!(vk_of_slint("T"), Some(vk::T));
-        assert_eq!(vk_of_slint("\u{14}"), Some(vk::T));
+        assert_eq!(vk_of_slint("\u{1}"), Some(vk::A));
+        for c in '\u{10}'..='\u{18}' {
+            assert_eq!(
+                vk_of_slint(&c.to_string()),
+                None,
+                "a modifier key alone: {c:?}"
+            );
+        }
         assert_eq!(vk_of_slint("1"), Some(vk::KEY_1));
         assert_eq!(vk_of_slint("\t"), Some(vk::TAB));
         assert_eq!(vk_of_slint("\u{19}"), Some(vk::TAB));
