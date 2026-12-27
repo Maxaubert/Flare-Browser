@@ -602,6 +602,20 @@ fn an_agent_of_codex_s_own_shows_its_files_and_is_not_left_waiting() {
     let how = "item/fileChange/requestApproval";
     let e = from(&mut c, Some(7), how, json!({"itemId": "f"}));
     assert_eq!(permission(&e).2[0], ("add".into(), "C:\\x\\b.txt".into()));
+    // Another thread's question about the same id, and changes that say nothing, are not known.
+    let e = ask(&mut c, &json!(9), how, json!({"itemId": "f"}));
+    assert_eq!(permission(&e).2[0].1, "Codex did not say which");
+    assert!(!c.reply("codex-9", &Reply::AllowForChat));
+    for (n, none) in [(10, json!([])), (11, Value::Null)] {
+        let item = json!({"type": "fileChange", "id": "g", "changes": none});
+        from(&mut c, None, "item/started", json!({"item": item}));
+        let e = from(&mut c, Some(n), how, json!({"itemId": "g"}));
+        assert_eq!(permission(&e).2[0].1, "Codex did not say which");
+        assert!(!c.reply(&format!("codex-{n}"), &Reply::AllowForChat));
+        assert!(c.reply(&format!("codex-{n}"), &Reply::Deny));
+    }
+    assert!(c.reply("codex-9", &Reply::Deny));
+    sent(&mut c);
     // Codex takes one back.
     let e = from(
         &mut c,

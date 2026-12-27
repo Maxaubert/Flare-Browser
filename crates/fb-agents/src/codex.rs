@@ -437,8 +437,12 @@ impl Codex {
                 ),
             ),
             "item/fileChange/requestApproval" => {
+                // Of the same thread, and with something in it: a yes for more than once is only for what the person can
+                // read.
                 let of = self.changes.get(p["itemId"].as_str().unwrap_or_default());
-                // A yes for more than once is only for what the person can read.
+                let of = of.filter(|(thread, all)| {
+                    p["threadId"] == **thread && all.as_array().is_some_and(|a| !a.is_empty())
+                });
                 let session = of.map(|_| pick("acceptForSession"));
                 (
                     files(p, of.map(|(_, c)| c)),
