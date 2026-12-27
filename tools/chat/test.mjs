@@ -17,6 +17,11 @@ test('only web addresses are links', () => {
   }
   assert.deepEqual(p('See https://a.no/x. Bye')[0].c, [T('See '), { t: 'a', href: 'https://a.no/x', c: [T('https://a.no/x')] }, T('. Bye')]);
 });
+test('a link has no link in it: a click opens where the outer one says', () => {
+  const a = p('[https://a.no/x](https://b.no/y)')[0].c[0];
+  assert.deepEqual([a.href, a.c], ['https://b.no/y', [T('https://a.no/x')]]);
+  assert.ok(p('[](https://b.no/y)')[0].c[0].c.every((x) => x.t !== 'a'));
+});
 test('a picture is only a link, and HTML stays text', () => {
   assert.equal(p('![x](https://a.no/p.png)')[0].c[0].t, 'a');
   assert.deepEqual(p('<img src=x onerror=alert(1)>')[0].c, [T('<img src=x onerror=alert(1)>')]);

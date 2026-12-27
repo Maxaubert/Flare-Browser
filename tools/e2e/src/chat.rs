@@ -406,6 +406,13 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     say(&mut run, "hi")?;
     reads(&mut run, "Hello")?;
     let home = run.state().unwrap_or_default()["chat"]["open"].clone();
+    js(
+        &mut run,
+        "(() => { const f = document.getElementById('in'); f.value = 'half a thought'; \
+         f.dispatchEvent(new Event('input')); })()",
+    )?;
+    // The page tells the app of it a moment after the last key.
+    std::thread::sleep(Duration::from_millis(600));
     run.cmd(json!({"do": "focus-window", "index": 1}))?;
     let s = press(&mut run)?;
     check(s["chat"]["open"] != home, "it is in the other window", &s)?;
@@ -416,6 +423,10 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
         &s,
     )?;
     reads(&mut run, "Hello")?;
+    let typed = js(&mut run, "document.getElementById('in').value")?;
+    if typed != "half a thought" {
+        return Err(format!("what was typed did not come along: {typed}"));
+    }
     run.cmd(json!({"do": "close-window"}))?;
     let s = run.wait_for("the first window alone", WAIT, |s| {
         s["windows"].as_array().map(Vec::len) == Some(1) && s["chat"]["open"].is_null()

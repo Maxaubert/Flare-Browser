@@ -116,6 +116,10 @@ Settings until step 4.
 - The glow round the page goes with the end of the turn. The terminal's Stop hook does that there; the chat has no such hook.
 - Seen in a real chat on a real screen, and by no test before it: the strip that sets the width lay in the middle of the
   chat (Slint centres a child that has no `x`), and the chat went black under the suggestions (`repaint_page_area`).
+- Reviewed 2026-12-27. A question shows its whole command and starts at its top, so its buttons come after all of it; when one
+  question goes, the others hold their buttons again (a double click must not answer the next). `node tools/chat/page.mjs
+  <folder>` checks this and the scrolling in headless Edge.
+- A view that dies comes again after 0.5, 2 and 8 s; then the chat closes, and its button tries again.
 - Not here yet: the chat is gone when the browser closes (step 3).
 
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)

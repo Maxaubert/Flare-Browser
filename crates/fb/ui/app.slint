@@ -1682,7 +1682,10 @@ export component AppWindow inherits Window {
                             width: Px.snap(8px);
                             mouse-cursor: col-resize;
                             moved => { if (self.pressed) { root.chat-drag(self.absolute-position.x + self.mouse-x); } }
-                            clicked => { root.chat-dragged(); }
+                            // Not `clicked`: a release past the least or most width is outside the strip.
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.chat-dragged(); }
+                            }
                         }
                         Rectangle {
                             x: Px.snap(3px);

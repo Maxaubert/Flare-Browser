@@ -48,6 +48,8 @@ pub enum Req {
     Leave,
     Link(String),
     Copy(String),
+    /// What is typed and not sent.
+    Draft(String),
 }
 
 /// One message of the page; `None` for anything that is not on the list.
@@ -85,6 +87,12 @@ pub fn parse(text: &str) -> Option<Req> {
         "leave" => Req::Leave,
         "link" => Req::Link(s("url", 8000)?),
         "copy" => Req::Copy(s("text", TEXT_MAX * 4)?),
+        "draft" => Req::Draft(
+            v["text"]
+                .as_str()
+                .filter(|t| t.len() <= TEXT_MAX * 4)?
+                .to_string(),
+        ),
         _ => return None,
     })
 }
@@ -198,6 +206,8 @@ mod tests {
                 Reply::Answers(vec!["a".into(), "b".into()])
             ))
         );
+        let r = parse(r#"{"t":"draft","text":""}"#);
+        assert_eq!(r, Some(Req::Draft(String::new())));
         for bad in [
             "",
             "stop",

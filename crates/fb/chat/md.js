@@ -21,7 +21,7 @@ const Md = (() => {
       else if (m[4] !== undefined) {
         const href = web(m[4]);
         // The address of a link that says another address is shown too: the text must not lie about where it goes.
-        if (href) out.push({ t: 'a', href, c: inline(m[3] || href, DEPTH) }); else text(m[0]);
+        if (href) out.push({ t: 'a', href, c: inline(m[3] || href, DEPTH).flatMap((p) => (p.t === 'a' ? p.c : [p])) }); else text(m[0]);
       } else if (m[5] ?? m[6]) out.push({ t: 'b', c: inline(m[5] ?? m[6], depth + 1) });
       else if (m[7]) out.push({ t: 's', c: inline(m[7], depth + 1) });
       else if (m[8] ?? m[9]) out.push({ t: 'i', c: inline(m[8] ?? m[9], depth + 1) });

@@ -37,6 +37,14 @@ const WIDTH_MAX: f32 = 760.0;
 const PAGE_MIN: f32 = 360.0;
 /// A yes this soon after its question came was a click or key already on its way.
 const ANSWER_AFTER: Duration = Duration::from_millis(500);
+/// How long a new view waits after one died, by how many did in a row; after the last the chat closes.
+const VIEW_AGAIN: [Duration; 3] = [
+    Duration::from_millis(500),
+    Duration::from_secs(2),
+    Duration::from_secs(8),
+];
+/// A view that listened this long was a good one.
+const VIEW_GOOD: Duration = Duration::from_secs(60);
 /// A quiet process ends after this.
 const QUIET: Duration = Duration::from_secs(600);
 /// The still is on the screen by then, and the view may go.
@@ -80,6 +88,15 @@ pub struct ChatUi {
     /// One is being started; the messages that wait for it.
     starting: bool,
     waiting: Vec<(String, String)>,
+    /// The model it was started with, and a Stop that came before it ran.
+    started_with: String,
+    stop_asked: bool,
+    /// Typed and not sent.
+    draft: String,
+    /// Views that died in a row, when the last one began to listen, and when the next may come.
+    view_fails: usize,
+    ready_at: Option<Instant>,
+    view_after: Option<Instant>,
     /// The start (or chat) that events belong to.
     turn: u64,
     asked_at: HashMap<String, Instant>,
@@ -116,10 +133,29 @@ impl ChatUi {
             live: None,
             starting: false,
             waiting: Vec::new(),
+            started_with: String::new(),
+            stop_asked: false,
+            draft: String::new(),
+            view_fails: 0,
+            ready_at: None,
+            view_after: None,
             turn: 0,
             asked_at: HashMap::new(),
             quiet_since: Instant::now(),
             stand_in: None,
+        }
+    }
+
+    /// In a turn, so that a glow may be its own.
+    fn busy(&self) -> bool {
+        self.chat.state() != State::Idle
+    }
+
+    /// A question went, and the others moved: a click under way must not say yes to one of them.
+    fn ask_gone(&mut self, id: &str) {
+        self.asked_at.remove(id);
+        for t in self.asked_at.values_mut() {
+            *t = Instant::now();
         }
     }
 
@@ -245,7 +281,11 @@ impl Ctl {
     pub(crate) fn chat_switch(&mut self) {
         self.chat.on = !self.chat.on;
         if !self.chat.on {
+            let busy = self.chat.busy();
             self.chat_end();
+            if busy {
+                self.chat_glow_off();
+            }
         }
         self.chat_save();
         self.sync();
@@ -277,6 +317,7 @@ impl Ctl {
             self.chat_drop_view();
         }
         self.chat.want_keys = true;
+        (self.chat.view_fails, self.chat.view_after) = (0, None);
         if from.is_some() {
             self.sync_others_soon();
         }
@@ -314,6 +355,7 @@ impl Ctl {
         self.chat.open_in = None;
         self.chat_drop_view();
         self.chat_fresh();
+        self.chat.draft.clear();
     }
 
     /// A new, empty chat. The old one's process ends.
@@ -325,7 +367,7 @@ impl Ctl {
         c.session.clear();
         c.waiting.clear();
         c.asked_at.clear();
-        (c.begun, c.starting) = (false, false);
+        (c.begun, c.starting, c.stop_asked) = (false, false, false);
     }
 
     /// The chat's part of a sync: its room, its view, its look.
@@ -346,7 +388,8 @@ impl Ctl {
         }
         let at = chat_rect(app);
         let fits = at.w > 0 && at.h > 0;
-        if self.chat.view_in.is_none() && fits {
+        let may = self.chat.view_after.is_none_or(|t| Instant::now() >= t);
+        if self.chat.view_in.is_none() && fits && may {
             let look = self.ntp_theme();
             let nonce = new_id().unwrap_or_default();
             self.shell
@@ -383,7 +426,15 @@ impl Ctl {
                     self.shell.chat_visible(false);
                     crate::repaint_page_area(app);
                 }
-                Act::Capture(t) => self.shell.chat_still(*t),
+                Act::Capture(t) => {
+                    let (win, t) = (self.win_id, *t);
+                    self.shell.chat_still(t);
+                    // A page that hangs never answers, and its view would stay over everything.
+                    let most = Duration::from_millis(fb_web::url::CAPTURE_TIMEOUT_MS);
+                    slint::Timer::single_shot(most, move || {
+                        with_win(win, move |c| c.chat_still_came(t, None));
+                    });
+                }
                 Act::DropStill => app.set_chat_still(slint::Image::default()),
             }
         }
@@ -441,13 +492,37 @@ impl Ctl {
                 WebEvent::Focus { has, .. } => self.chat.has_keys = has,
                 WebEvent::Still { token, png, .. } => self.chat_still_came(token, png),
                 WebEvent::Failed { .. } | WebEvent::Gone { .. } => {
-                    log::warn!("the chat's view is gone: a new one");
-                    self.chat_drop_view();
-                    crate::sync_soon();
+                    self.chat_view_died(win);
                 }
                 _ => {}
             }
             self.select(back);
+        }
+    }
+
+    /// A new view comes, later each time; when none lives the chat closes, and its button tries again.
+    fn chat_view_died(&mut self, win: WinId) {
+        let c = &mut self.chat;
+        if c.ready_at.take().is_some_and(|t| t.elapsed() > VIEW_GOOD) {
+            c.view_fails = 0;
+        }
+        let wait = VIEW_AGAIN.get(c.view_fails).copied();
+        c.view_fails += 1;
+        c.view_after = wait.map(|w| Instant::now() + w);
+        log::warn!(
+            "the chat's view is gone ({} in a row), a new one: {wait:?}",
+            c.view_fails
+        );
+        self.chat_drop_view();
+        match wait {
+            Some(w) => {
+                let w = w + Duration::from_millis(20);
+                slint::Timer::single_shot(w, move || with_win(win, Ctl::sync));
+            }
+            None => {
+                self.chat.open_in = None;
+                self.sync();
+            }
         }
     }
 
@@ -483,8 +558,12 @@ impl Ctl {
     fn chat_req(&mut self, r: Req) {
         match r {
             Req::Ready => {
-                self.chat.ready = true;
+                (self.chat.ready, self.chat.ready_at) = (true, Some(Instant::now()));
                 self.chat_push(true);
+                if !self.chat.draft.is_empty() {
+                    let m = json!({"t": "draft", "text": self.chat.draft});
+                    self.shell.chat_tell(&m.to_string());
+                }
                 self.sync();
                 self.chat_keys();
             }
@@ -492,6 +571,8 @@ impl Ctl {
             Req::Stop => {
                 if let Some(l) = &mut self.chat.live {
                     l.run.stop();
+                } else if self.chat.starting {
+                    self.chat.stop_asked = true;
                 }
             }
             Req::Reply(id, how) => self.chat_answer(&id, &how),
@@ -505,8 +586,11 @@ impl Ctl {
                 }
             }
             Req::New => {
+                let busy = self.chat.busy();
                 self.chat_fresh();
-                self.chat_glow_off();
+                if busy {
+                    self.chat_glow_off();
+                }
             }
             Req::Close => self.chat_hide(),
             Req::Leave => self.apply(vec![UiAct::FocusPage]),
@@ -515,6 +599,7 @@ impl Ctl {
                 self.apply(acts);
             }
             Req::Copy(text) => self.apply(vec![UiAct::CopyText(text)]),
+            Req::Draft(text) => self.chat.draft = text,
         }
         self.chat_push(false);
     }
@@ -540,13 +625,15 @@ impl Ctl {
             && l.run.reply(id, how)
         {
             self.chat.chat.answered(id);
-            self.chat.asked_at.remove(id);
+            self.chat.ask_gone(id);
         }
     }
 
     fn chat_say(&mut self, text: String) {
         let Some(id) = new_id() else { return };
         self.chat.chat.sent(&id, &text);
+        self.chat.draft.clear();
+        self.chat.stop_asked = false;
         if let Some(l) = &mut self.chat.live {
             if l.run.say(&id, &text) {
                 return;
@@ -567,6 +654,7 @@ impl Ctl {
         }
         self.helper.start();
         self.chat.starting = true;
+        self.chat.started_with = self.chat.model.clone();
         self.chat.turn += 1;
         let turn = self.chat.turn;
         let l = Launch {
@@ -634,8 +722,15 @@ impl Ctl {
         let waiting = std::mem::take(&mut self.chat.waiting);
         match r {
             Ok(mut l) => {
+                // What the person did while it was starting.
+                if self.chat.started_with != self.chat.model {
+                    l.run.model(&self.chat.model);
+                }
                 for (id, text) in &waiting {
                     l.run.say(id, text);
+                }
+                if std::mem::take(&mut self.chat.stop_asked) {
+                    l.run.stop();
                 }
                 self.chat.live = Some(l);
             }
@@ -655,9 +750,12 @@ impl Ctl {
                 Event::Ask(a) => {
                     self.chat.asked_at.insert(a.id.clone(), Instant::now());
                 }
+                Event::AskGone(id) => self.chat.ask_gone(id),
                 Event::Closed { .. } => {
                     self.chat.live = None;
-                    self.chat_glow_off();
+                    if self.chat.busy() {
+                        self.chat_glow_off();
+                    }
                 }
                 Event::TurnEnd(_) => self.chat_glow_off(),
                 _ => {}
