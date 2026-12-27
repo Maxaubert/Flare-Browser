@@ -704,6 +704,7 @@ fn a_window_an_extension_asks_for_shows_once_its_page_is_let_through() {
         event: Box::new(WebEvent::Failed {
             tab: tab.clone(),
             why: "no".into(),
+            missing_runtime: false,
         }),
     });
     assert!(s.ext_popup().is_none());

@@ -214,7 +214,9 @@ Found through Bitwarden 2026.11.0: "Unlock account" in its inline menu opened no
 | `chrome.action.openPopup` | "Could not find an active browser window." |
 
 So the app gives the request a view and never sends that view to the address itself. In each worker as it starts, it puts a
-`windows.remove` that closes the window's tabs (`fb-web/src/ext_workers.rs`).
+`windows.remove` that closes the window's tabs (`fb-web/src/ext_workers.rs`). The page that asked may hold on to the
+window, so the host lets it go only to pages of an extension, never to the web (`extension_windows` in `host.rs`). It
+opens in the window in front, over a link popup too, which stays.
 
 Still open: only the page an extension has as its popup opens this way, not its other pages. A window asked for while a
 toolbar popup is open is refused. The safe `windows.remove` is in workers, popups and these windows, not in an
