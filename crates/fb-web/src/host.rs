@@ -1500,9 +1500,9 @@ impl WebHost {
         // An overlay (a toolbar popup) is readied first: its first document must get the popup's scripts (PR 17).
         if slot.is_panel() {
             crate::panel::show(&live.webview, &view.url);
-        } else if let (true, Some(ask)) = (overlay, view.ask.take()) {
-            // An extension's window. Never sent to its address by us, also when the engine does not take the view: it
-            // would then open for a web page too.
+        } else if overlay && let Some(ask) = view.ask.take() {
+            // An extension's window (a page's own pop-up keeps its ask, for below). Never sent to its address by us, also
+            // when the engine does not take the view: it would then open for a web page too.
             let webview = live.webview.clone();
             crate::sizer::prepare_window(&live.webview, move || {
                 ask.give(&webview);
