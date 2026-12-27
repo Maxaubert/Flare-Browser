@@ -277,3 +277,19 @@ fn the_start_says_new_or_resume() {
     s.only_these_servers = true;
     assert!(s.args().contains(&"--strict-mcp-config".into()));
 }
+
+#[test]
+fn the_browsers_own_steps_have_plain_names() {
+    let t = |tool: &str, input: Value| title(tool, &input);
+    assert_eq!(t("ToolSearch", json!({})), "Look for a tool");
+    assert_eq!(
+        t("mcp__flare-browser__current_page", json!({})),
+        "Read the page"
+    );
+    let to = json!({"url": "https://a.test/"});
+    assert_eq!(
+        t("mcp__flare-browser__navigate", to),
+        "Go to https://a.test/"
+    );
+    assert_eq!(t("mcp__other__close_all", json!({})), "Close all");
+}
