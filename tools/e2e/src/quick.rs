@@ -1681,6 +1681,9 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
         s["card"]["shown"] == false && sent(s).iter().any(|t| t == "order the Kjell one")
     })?;
     check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
+    // Its Enter goes a moment after its text. A prompt that opens before it holds the Enter back, with a card of its own
+    // that says so (seen on a busy PC): not what is looked at here.
+    std::thread::sleep(Duration::from_millis(1000));
 
     // A permission prompt: "Claude needs you", and its button opens the terminal.
     run.cmd(json!({"do": "card", "method": "notice", "params": {
