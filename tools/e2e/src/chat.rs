@@ -107,7 +107,7 @@ const text = (t) => {
 const did = {
   initialize: () => ({}),
   'account/read': () => ({ account: fs.existsSync(here('out')) ? null : { type: 'chatgpt' }, requiresOpenaiAuth: true }),
-  'thread/start': (p) => ({ thread: { id: (thread = 'thread-' + process.pid) }, model: p.model || 'its own' }),
+  'thread/start': (p) => ({ thread: { id: (thread = require('crypto').randomUUID()) }, model: p.model || 'its own' }),
   'thread/resume': (p) => ({ thread: { id: (thread = p.threadId) }, model: p.model || 'its own' }),
   'thread/list': (p) => ({ data: fs.existsSync(here('deleted.txt')) ? [] : [{ id: 'one', cwd: p.cwd }] }),
   'thread/delete': (p) => { fs.appendFileSync(here('deleted.txt'), p.threadId + '\n'); return {}; },
@@ -635,7 +635,10 @@ pub fn codex(ctx: &Ctx) -> Result<(), String> {
     let s = card(&mut run, "Codex")?;
     println!("  its card: {}", s["quick"]["card"]["title"]);
     press(&mut run)?;
-    reads(&mut run, "Codex answers three")?;
+    let l = reads(&mut run, "Codex answers three")?;
+    if !l[l.find("Codex answers three").unwrap_or(0)..].contains(", untold, page,") {
+        return Err(format!("the stop made it forget: {l:?}"));
+    }
     // And back: a new session of the first one, told all of it.
     pick(&mut run, "claude", "Sonnet")?;
     say(&mut run, "hello again")?;

@@ -313,7 +313,8 @@ impl Ctl {
     fn picker_news(&mut self) {
         let running = self.bar_runs_at_open();
         if running.is_none() && !self.win.picker.touched {
-            self.win.picker.pick = self.win.picker.pick_for_open(None);
+            let chat = self.bar_pick_of_chat();
+            self.win.picker.pick = chat.unwrap_or_else(|| self.win.picker.pick_for_open(None));
         }
         self.sync_picker();
         self.write_state();
@@ -385,7 +386,9 @@ impl Ctl {
     pub(crate) fn picker_open(&mut self) {
         self.picker_load();
         let running = self.bar_runs_at_open();
-        self.win.picker.pick = self.win.picker.pick_for_open(running.as_ref());
+        let chat = self.bar_pick_of_chat();
+        self.win.picker.pick =
+            chat.unwrap_or_else(|| self.win.picker.pick_for_open(running.as_ref()));
         self.win.picker.touched = false;
         self.win.picker.menu = MENU_NONE;
         self.sync_picker();

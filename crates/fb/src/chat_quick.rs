@@ -12,9 +12,9 @@ use serde_json::Value;
 
 use crate::chat_glue::ANSWER_AFTER;
 use crate::chat_list::One;
-use crate::chat_tools::IN_CHAT;
+use crate::chat_tools::{self, IN_CHAT};
 use crate::helper::{self, CARD_TITLE_MAX, CARD_VERDICT_MAX};
-use crate::quick_agent::Running;
+use crate::quick_agent::{Pick, Running};
 use crate::quick_attach::{self, Attachment};
 use crate::quick_glue::{
     CardAction, CardKind, CardModel, Mood, Msg, Question, QuestionOption, Sent,
@@ -281,6 +281,26 @@ impl Ctl {
         self.quick_running()
     }
 
+    /// The chat the bar's text goes on in: the one in the panel, else the last one used in the past hour.
+    fn quick_goes_to(&self) -> Option<String> {
+        let chats = &self.chat.chats;
+        if let Some(id) = self.chat_in_panel()
+            && chats.all.iter().any(|c| c.id == id)
+        {
+            return Some(id.to_string());
+        }
+        let all = chats.all.iter().filter(|c| !c.empty());
+        let all = all.map(|c| (c.id.as_str(), c.head.used, c.last()));
+        goes_on(all, library::now_ms()).map(str::to_string)
+    }
+
+    /// The tool and model of that chat: the bar opens with them, so that a message changes no chat's tool by itself.
+    pub(crate) fn bar_pick_of_chat(&self) -> Option<Pick> {
+        let id = self.quick_chat_on().then(|| self.quick_goes_to())??;
+        let c = self.chat.chats.all.iter().find(|c| c.id == id)?;
+        chat_tools::fits(&c.head.pick).then(|| c.head.pick.clone())
+    }
+
     fn chat_of(&mut self, key: u64) -> Option<&mut One> {
         self.chat.chats.all.iter_mut().find(|c| c.key.0 == key)
     }
@@ -296,22 +316,12 @@ impl Ctl {
     pub(crate) fn quick_to_chat(&mut self, msg: &Msg) -> Sent {
         let of_bar = !msg.of_page();
         let pick = self.win.picker.pick.clone();
-        let mut id = match self.chat_in_panel() {
-            Some(id) if self.chat.chats.front().is_some() => id.to_string(),
-            _ => {
-                let all = self.chat.chats.all.iter().filter(|c| !c.empty());
-                let last = goes_on(
-                    all.map(|c| (c.id.as_str(), c.head.used, c.last())),
-                    library::now_ms(),
-                );
-                let last = last.map(str::to_string);
-                match last {
-                    Some(id) => self.chat_to(&id),
-                    None => self.chat_empty(),
-                }
-                self.chat.chats.shown.clone()
-            }
-        };
+        match self.quick_goes_to() {
+            Some(id) if self.chat_in_panel() == Some(&id) => {}
+            Some(id) => self.chat_to(&id),
+            None => self.chat_empty(),
+        }
+        let mut id = self.chat.chats.shown.clone();
         // For another tool than the one at work there: that work goes on, and this gets a chat of its own.
         let works = |c: &mut One| c.busy() && c.other_tool(pick.agent);
         if of_bar && self.chat.chats.get(&id).is_some_and(works) {
