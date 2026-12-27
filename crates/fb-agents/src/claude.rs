@@ -75,6 +75,25 @@ impl Start {
     }
 }
 
+/// Why a session did not start, from the process's last words (2.1.358).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// `--resume`: Claude Code does not have it (any more).
+    Unknown,
+    /// `--session-id`: it has it already, so it is to be resumed.
+    Taken,
+}
+
+pub fn lost(error: &str) -> Option<Lost> {
+    if error.contains("No conversation found with session ID") {
+        Some(Lost::Unknown)
+    } else if error.contains("Session ID") && error.contains("is already in use") {
+        Some(Lost::Taken)
+    } else {
+        None
+    }
+}
+
 /// The talk with one Claude Code process: its lines to [`Event`]s, and ours to lines. No process in here.
 #[derive(Default)]
 pub struct Claude {

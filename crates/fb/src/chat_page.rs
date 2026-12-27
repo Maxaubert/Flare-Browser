@@ -43,6 +43,10 @@ pub enum Req {
     Reply(String, Reply),
     Model(String),
     New,
+    /// Another chat, from the list; a click on one's delete button; the list shown or not.
+    Pick(String),
+    Drop(String),
+    List(bool),
     Close,
     /// Escape in the page: the keys go back to the tab's page.
     Leave,
@@ -52,15 +56,17 @@ pub enum Req {
     Draft(String),
 }
 
-/// One message of the page; `None` for anything that is not on the list.
-pub fn parse(text: &str) -> Option<Req> {
+/// One message of the page, with the chat it showed then ("" before the first); `None` for anything that is not on the
+/// list.
+pub fn parse(text: &str) -> Option<(String, Req)> {
     let v: Value = serde_json::from_str(text).ok()?;
     let s = |k: &str, max: usize| {
         v[k].as_str()
             .filter(|s| !s.is_empty() && s.len() <= max)
             .map(String::from)
     };
-    Some(match v["t"].as_str()? {
+    let chat = v["chat"].as_str().filter(|c| c.len() <= 40);
+    let req = match v["t"].as_str()? {
         "ready" => Req::Ready,
         "say" => Req::Say(s("text", TEXT_MAX * 4)?),
         "stop" => Req::Stop,
@@ -83,6 +89,9 @@ pub fn parse(text: &str) -> Option<Req> {
         }
         "model" => Req::Model(s("id", 100)?),
         "new" => Req::New,
+        "pick" => Req::Pick(s("id", 40)?),
+        "drop" => Req::Drop(s("id", 40)?),
+        "list" => Req::List(v["on"].as_bool()?),
         "close" => Req::Close,
         "leave" => Req::Leave,
         "link" => Req::Link(s("url", 8000)?),
@@ -94,7 +103,8 @@ pub fn parse(text: &str) -> Option<Req> {
                 .to_string(),
         ),
         _ => return None,
-    })
+    };
+    Some((chat.unwrap_or_default().to_string(), req))
 }
 
 fn item(i: &Item) -> Value {
@@ -144,6 +154,11 @@ pub struct Sent {
 }
 
 impl Sent {
+    /// The chat it has.
+    pub fn chat(&self) -> &str {
+        self.rest["chat"].as_str().unwrap_or_default()
+    }
+
     /// The message that brings the page to `chat`; `None` when it is there. `all`: the page has nothing yet.
     pub fn news(&mut self, chat: &Chat, about: Value, all: bool) -> Option<Value> {
         let items: Vec<Value> = chat.items.iter().map(item).collect();
@@ -195,7 +210,13 @@ mod tests {
 
     #[test]
     fn only_what_is_on_the_list_is_heard() {
-        assert_eq!(parse(r#"{"t":"stop"}"#), Some(Req::Stop));
+        let of = |s: &str| parse(s).map(|(chat, r)| (chat, Some(r)));
+        assert_eq!(
+            of(r#"{"t":"stop","chat":"c"}"#),
+            Some(("c".into(), Some(Req::Stop)))
+        );
+        let parse = |s: &str| parse(s).map(|(_, r)| r);
+        assert_eq!(parse(r#"{"t":"list","on":true}"#), Some(Req::List(true)));
         let r = parse(r#"{"t":"reply","id":"q","how":"chat"}"#);
         assert_eq!(r, Some(Req::Reply("q".into(), Reply::AllowForChat)));
         let r = parse(r#"{"t":"answers","id":"q","answers":["a","b"]}"#);

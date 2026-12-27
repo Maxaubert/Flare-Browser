@@ -201,6 +201,9 @@ export struct LayoutFacts {
     agents-h: length,
     // How far they are scrolled.
     agents-scroll: length,
+    // The chats' list above them.
+    chats-y: length,
+    chats-h: length,
     // The now playing card's room (0: none).
     now-y: length,
     now-h: length,
@@ -781,6 +784,14 @@ export component AppWindow inherits Window {
     in property <int> win-id;
     in property <string> agent-front;
     callback agent-open(string);
+    // The chats beside the page (`chat_list.rs`), the one open in this window, and whether there are more than these.
+    in property <[AgentRow]> chats;
+    in property <string> chat-front;
+    in property <bool> chats-more;
+    in property <bool> chats-listing;
+    callback chat-row(string);
+    callback chat-drop(string);
+    callback chats-all();
     // The tab that plays (`shell/media.rs`), and a button of its card (`MediaAct::of_index`).
     in property <NowCard> now-card;
     callback media(int);
@@ -793,6 +804,8 @@ export component AppWindow inherits Window {
         agents-y: side.agents-y,
         agents-h: side.agents-h,
         agents-scroll: side.agents-scroll,
+        chats-y: side.chats-y,
+        chats-h: side.chats-h,
         now-y: side.now-y,
         now-h: side.now-h,
         foot-y: side.foot-y,
@@ -1271,6 +1284,13 @@ export component AppWindow inherits Window {
                     win-id: root.win-id;
                     agent-front: root.agent-front;
                     agent-open(id) => { root.agent-open(id); }
+                    chats: root.chats;
+                    chat-front: root.chat-front;
+                    chats-more: root.chats-more;
+                    chats-listing: root.chats-listing;
+                    chat-row(id) => { root.chat-row(id); }
+                    chat-drop(id) => { root.chat-drop(id); }
+                    chats-all => { root.chats-all(); }
                     now-card: root.now-card;
                     media(i) => { root.media(i); }
                     dock-tiles: root.dock-tiles;

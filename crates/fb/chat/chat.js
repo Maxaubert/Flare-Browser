@@ -3,9 +3,10 @@
 // nothing of the AI tools. The app's words come as nodes of text (`textContent`), never as HTML.
 (() => {
   const $ = (id) => document.getElementById(id), host = window.chrome.webview;
-  const tell = (t, more) => host.postMessage(JSON.stringify({ t, ...more }));
+  // Each word names the chat it is about: the app may have gone to another one since.
+  const tell = (t, more) => host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
-  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
+  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
   const CLAUDE = '__CLAUDE__';
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
@@ -14,7 +15,7 @@
   let items = [], rows = [], asks = new Map(), now = { state: 'idle', model: '', models: [] }, stick = true, last = 0, open = new Set();
   const toFoot = () => { log.scrollTop = log.scrollHeight; last = log.scrollTop; };
 
-  svg($('new'), I.plus); svg($('close'), I.x); svg($('down'), I.down);
+  svg($('new'), I.plus); svg($('close'), I.x); svg($('all'), I.clock); svg($('down'), I.down);
 
   function mine(it) { return el('div', 'me', it.text); }
   function answer(it, n) {
@@ -85,8 +86,12 @@
     b('deny', 'No'); box.append(btns); hold(btns);
     return box;
   }
-  function questions(a) {
-    const box = el('section', 'ai ask'), picks = a.questions.map(() => new Set()), own = [];
+  // Answers that are filled in and not given yet: a look at another chat must not empty them.
+  const half = new Map();
+  function questions(a, of) {
+    const mine = half.get(of) || { picks: a.questions.map(() => new Set()), texts: a.questions.map(() => '') };
+    half.set(of, mine);
+    const box = el('section', 'ai ask'), picks = mine.picks, own = [];
     a.questions.forEach((q, n) => {
       const f = el('fieldset'); f.append(el('legend', '', q.text));
       const mark = () => f.querySelectorAll('.opt').forEach((o, k) => o.setAttribute('aria-checked', picks[n].has(k)));
@@ -99,11 +104,11 @@
       const t = el('input', 'own'); t.placeholder = 'Something else'; t.setAttribute('aria-label', `Your own answer to: ${q.text}`); t.maxLength = 4000;
       t.oninput = () => { if (!q.many && t.value.trim()) { picks[n].clear(); mark(); } ready(); };
       t.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!go.disabled) go.click(); } };
-      own[n] = t; f.append(t); mark(); box.append(f);
+      t.value = mine.texts[n]; own[n] = t; f.append(t); mark(); box.append(f);
     });
     const said = () => a.questions.map((q, n) => [...picks[n]].sort((x, y) => x - y).map((k) => q.options[k][0]).concat(own[n].value.trim() || []).join(', '));
     const btns = el('div', 'btns'), go = el('button', 'btn p', 'Answer'), no = el('button', 'btn', 'Skip'); go.type = no.type = 'button';
-    const ready = () => { go.disabled = said().some((s) => !s); };
+    const ready = () => { own.forEach((t, n) => (mine.texts[n] = t.value)); go.disabled = said().some((s) => !s); };
     go.onclick = () => { go.disabled = no.disabled = true; tell('answers', { id: a.id, answers: said() }); };
     no.onclick = () => { go.disabled = no.disabled = true; tell('reply', { id: a.id, how: 'deny' }); };
     btns.append(go, no); box.append(btns); ready();
@@ -118,11 +123,21 @@
 
   // A step up lets go of the foot at once; near the foot it takes hold again.
   function look() {
+    if (log.hidden) return;
     const at = log.scrollTop;
     if (at !== last) stick = log.scrollHeight - at - log.clientHeight < (at < last ? 1 : 60);
     last = at; $('down').hidden = stick;
   }
+  // A question that is longer than the panel is read from its top: its buttons come after all of it.
+  let came = null;
+  function place(e) {
+    if (e.offsetHeight > log.clientHeight - $('foot').offsetHeight - 60) { stick = false; log.scrollTop = e.offsetTop - log.offsetTop - 24; $('down').hidden = false; }
+  }
   function chat(m) {
+    if (m.chat !== now.chat) {
+      // What is typed belongs to the chat that was here; the new one's own comes right after this.
+      keep(); shut(); field.value = ''; stick = true; document.body.dataset.chat = m.chat;
+    }
     look(); // its scroll event may still be on the way
     const fresh = items.length;
     if (m.all) { items = []; rows = []; asks.clear(); open.clear(); log.replaceChildren(); }
@@ -141,21 +156,52 @@
     for (const [id, e] of asks) if (!ids.has(id)) { e.remove(); asks.delete(id); }
     // The others moved: the second half of a double click must not say yes to one nobody read.
     if (asks.size < before) for (const [id, e] of asks) if (!m.asks.find((a) => a.id === id).questions) hold(e.querySelector('.btns'));
-    for (const a of m.asks) if (!asks.has(a.id)) { const e = a.questions ? questions(a) : permission(a); e.classList.add('fresh'); asks.set(a.id, e); log.append(e);
-      // One that is longer than the panel is read from its top: its buttons come after all of it.
-      if (e.offsetHeight > log.clientHeight - $('foot').offsetHeight - 60) { stick = false; log.scrollTop = e.offsetTop - log.offsetTop - 24; $('down').hidden = false; }
+    for (const a of m.asks) if (!asks.has(a.id)) { const e = a.questions ? questions(a, `${m.chat} ${a.id}`) : permission(a); e.classList.add('fresh'); asks.set(a.id, e); log.append(e);
+      if (log.hidden) came = e; else place(e);
     }
+    for (const k of half.keys()) if (k.startsWith(`${m.chat} `) && !ids.has(k.slice(`${m.chat} `.length))) half.delete(k);
+    log.querySelector('.unread')?.remove();
+    if (m.note) log.prepend(el('p', 'unread', m.note));
     if (m.state === 'working' && !items.some((i) => i.k === 'ai' && !i.end)) {
       const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('role', 'status'); w.setAttribute('aria-label', 'Working'); log.append(w);
     }
     now = m;
-    if (!m.len && !m.asks.length) {
+    if (m.loading && !m.len) { const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('aria-label', 'Loading'); log.append(w); }
+    else if (!m.len && !m.asks.length && !m.note) {
       const e = svg(el('div', 'new'), CLAUDE); e.append(el('b', '', 'What are you looking for?'), m.about); log.append(e);
     }
     const name = m.models.find((x) => x.id === m.model)?.name || m.model;
     svg(chip, CLAUDE); chip.append(el('span', '', name)); chip.insertAdjacentHTML('beforeend', I.dn); chip.setAttribute('aria-label', `Model: ${name}`);
     button();
     if (stick) toFoot();
+  }
+  // All chats, newest first. The rows are kept: a click under way stays on its own.
+  const list = $('list'), lines = new Map();
+  function chats(all) {
+    const on = !!all, was = !list.hidden;
+    list.hidden = !on; $('head').hidden = !on; log.hidden = on; $('foot').hidden = on; chip.hidden = on; $('all').setAttribute('aria-pressed', on);
+    if (on) { shut(); $('down').hidden = true; } else if (was) { if (stick) toFoot(); if (came?.isConnected) place(came); came = null; field.focus(); }
+    if (!on) return;
+    const ids = new Set(all.map((c) => c.id));
+    for (const [id, l] of lines) if (!ids.has(id)) { l.row.remove(); lines.delete(id); }
+    list.querySelector('.none')?.remove();
+    if (!all.length) list.append(el('p', 'none', 'No chats yet.'));
+    all.forEach((c, n) => {
+      let l = lines.get(c.id);
+      if (!l) {
+        const row = el('div', 'line'), go = el('button', 'go'), title = el('b'), line = el('small'), x = el('button', 'x');
+        row.setAttribute('role', 'listitem'); go.type = x.type = 'button'; go.append(title, line); row.append(go, x);
+        go.onclick = () => tell('pick', { id: c.id }); x.onclick = () => tell('drop', { id: c.id });
+        l = { row, go, title, line, x }; lines.set(c.id, l);
+      }
+      if (list.children[n] !== l.row) list.insertBefore(l.row, list.children[n] || null);
+      l.title.textContent = c.title; l.line.textContent = c.line;
+      l.row.className = 'line' + (c.on ? ' on' : '') + (c.needs ? ' needs' : '') + (c.works ? ' works' : '') + (c.sure ? ' sure' : '');
+      const t = c.sure ? 'Click again to delete' : 'Delete this chat';
+      if (l.x.title !== t) { l.x.title = t; l.x.setAttribute('aria-label', `${t}: ${c.title}`); if (c.sure) l.x.textContent = 'Delete'; else svg(l.x, I.x); }
+      if (c.on) l.go.setAttribute('aria-current', 'true'); else l.go.removeAttribute('aria-current');
+    });
+    if (!was) (list.querySelector('.on .go') || list.querySelector('.go') || $('all')).focus();
   }
   function button() {
     const stop = now.state === 'working' && !field.value.trim();
@@ -179,8 +225,17 @@
   const keep = () => { if (later) { clearTimeout(later); later = 0; tell('draft', { text: field.value }); } };
   field.oninput = () => { button(); clearTimeout(later); later = setTimeout(keep, 300); };
   field.onblur = keep;
-  field.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (field.value.trim()) $('foot').requestSubmit(); } };
+  field.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (field.value.trim() && !e.repeat) $('foot').requestSubmit(); } };
   $('new').onclick = () => { tell('new'); field.focus(); };
+  $('all').onclick = () => tell('list', { on: list.hidden });
+  list.onkeydown = (e) => {
+    // A key that is held clicks again and again: that is no second click.
+    if (e.key === 'Enter' && e.repeat) return e.preventDefault();
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...list.querySelectorAll('.go')];
+    const at = all.indexOf(e.target.closest('.line')?.querySelector('.go'));
+    if (step && all.length) { e.preventDefault(); all[Math.max(0, Math.min(all.length - 1, at + step))].focus(); }
+    if (e.key === 'Delete' && at >= 0 && !e.repeat) all[at].nextSibling.click();
+  };
   $('close').onclick = () => tell('close');
   $('down').onclick = () => { stick = true; toFoot(); };
   log.onscroll = look;
@@ -206,11 +261,11 @@
     if (step) { e.preventDefault(); all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus(); }
   };
   document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target) && !chip.contains(e.target)) shut(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { if (!menu.hidden) shut(true); else tell('leave'); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { if (!menu.hidden) shut(true); else if (!list.hidden) tell('list', { on: false }); else tell('leave'); } });
   // Typing anywhere goes to the field.
-  document.addEventListener('keydown', (e) => { if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
+  document.addEventListener('keydown', (e) => { if (list.hidden && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
   new ResizeObserver(() => { document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px'); if (stick) toFoot(); }).observe($('foot'));
   new ResizeObserver(() => { if (stick) toFoot(); }).observe(log);
-  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; button(); } } else if (m.t === 'focus') field.focus(); });
+  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
   button(); tell('ready');
 })();

@@ -59,6 +59,59 @@ async function checks() {
     ok('the app hears the draft', said.some((s) => s.t === 'draft' && s.text === 'half a thought'));
     f.value = ''; window.__cb({ data: { t: 'draft', text: 'back' } });
     ok('and gives it back', f.value === 'back');
+    // Another chat: what was typed goes to the one it was typed in, and the field is the new one's.
+    send([me], { all: true, chat: 'A' }); f.value = 'for A'; f.dispatchEvent(new Event('input'));
+    send([me, ai('Hi.', 'done')], { all: true, chat: 'B' });
+    const d = said.filter((s) => s.t === 'draft').at(-1);
+    ok('a draft stays with its chat', d.chat === 'A' && d.text === 'for A' && f.value === '', JSON.stringify(d));
+    await wait(400);
+    ok('and is said once', said.filter((s) => s.t === 'draft' && s.text === 'for A').length === 1);
+    send([], { all: true, chat: 'C', loading: true });
+    ok('a chat that is read has dots', !!$('.wait') && !$('.new'));
+    const chatRow = (id, more) => ({ id, title: `<b>${id}</b>`, line: '2 min ago', sure: false, on: false, needs: false, works: false, ...more });
+    const listed = (rows) => window.__cb({ data: { t: 'list', rows } });
+    listed([chatRow('x', { on: true }), chatRow('y')]);
+    ok('the list takes the place of the chat', !$('#list').hidden && log.hidden && $('#foot').hidden && $('#model').hidden);
+    ok('titles are text', $('.line b').textContent === '<b>x</b>' && !$('.line b b'));
+    ok('the keys start on the open chat', document.activeElement === $('.on .go'));
+    const row = document.querySelectorAll('.line')[1]; row.querySelector('.x').click();
+    ok('a delete says which', said.at(-1).t === 'drop' && said.at(-1).id === 'y');
+    listed([chatRow('y', { sure: true }), chatRow('x', { on: true })]);
+    ok('the rows are kept in their new order', document.querySelectorAll('.line')[0] === row && row.querySelector('.x').textContent === 'Delete');
+    row.querySelector('.go').click();
+    ok('a click picks it', said.at(-1).t === 'pick' && said.at(-1).id === 'y');
+    listed([]);
+    ok('an empty list says so', !!$('.none') && !$('.line'));
+    listed(null);
+    ok('and the chat is back', $('#list').hidden && !log.hidden && !$('#foot').hidden && document.activeElement === f);
+    // A question that comes while the list is up is seen when it goes.
+    const perm = (id) => ({ id, title: 'Read', tool: 'Read', detail: [], for_chat: [] });
+    listed([chatRow('x')]);
+    send([me, ai('A line.\n\n'.repeat(80), 'done')], { all: true, chat: 'D', state: 'needs', asks: [perm('d')] });
+    listed(null); await wait(150);
+    const seen = $('.ask .btn').getBoundingClientRect(), room = log.getBoundingClientRect();
+    ok('a question asked behind the list is in sight', seen.top > room.top && seen.bottom < room.bottom, `${seen.top} ${room.bottom}`);
+    const dead = () => [...document.querySelectorAll('.ask .btn')].every((b) => b.disabled), alive = () => [...document.querySelectorAll('.ask .btn')].every((b) => !b.disabled);
+    await wait(700); $('.ask .btn').click();
+    window.__cb({ data: { t: 'hold' } });
+    ok('a yes that was refused holds', dead());
+    await wait(700);
+    ok('and can be given again', alive());
+    // Half an answer outlives a look at another chat, not its question.
+    const q = { id: 'q', questions: [{ text: 'Which?', options: [['One', ''], ['Two', '']], many: false }, { text: 'Why?', options: [], many: false }] };
+    const asked = () => send([me], { all: true, chat: 'D', state: 'needs', asks: [q] });
+    asked(); document.querySelectorAll('.opt')[1].click();
+    const own = document.querySelectorAll('.own')[1]; own.value = 'because'; own.dispatchEvent(new Event('input'));
+    send([me], { all: true, chat: 'E' }); asked();
+    ok('half an answer is kept', document.querySelectorAll('.opt')[1].getAttribute('aria-checked') === 'true' && document.querySelectorAll('.own')[1].value === 'because' && !$('.ask .btn').disabled);
+    send([me], { all: true, chat: 'D' }); asked();
+    ok('and goes with its question', !$('.opt[aria-checked=true]') && document.querySelectorAll('.own')[1].value === '');
+    listed([chatRow('x')]);
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true, bubbles: true });
+    $('.x').dispatchEvent(held);
+    ok('a held Enter deletes nothing', held.defaultPrevented);
+    send([], { all: true, chat: 'F', note: 'Not read.' }); listed(null);
+    ok('a chat that cannot be read says so', $('.unread')?.textContent === 'Not read.' && !$('.new'));
   } catch (e) { out.push('FAIL ' + e.stack); }
   document.body.replaceChildren(Object.assign(document.createElement('pre'), { id: 'result', textContent: 'RESULT\n' + out.join('\n') + '\nEND' }));
 }

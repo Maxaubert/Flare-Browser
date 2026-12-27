@@ -719,7 +719,12 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "chat" => Cmd::Chat(
             v["what"]
                 .as_str()
-                .filter(|w| matches!(*w, "button" | "switch" | "tool"))?
+                .filter(|w| {
+                    matches!(
+                        *w,
+                        "button" | "switch" | "tool" | "row" | "drop" | "all" | "sweep"
+                    )
+                })?
                 .to_string(),
             v["path"].as_str().unwrap_or_default().to_string(),
         ),

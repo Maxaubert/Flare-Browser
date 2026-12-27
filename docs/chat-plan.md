@@ -1,4 +1,4 @@
-# Chat instead of the terminal (approved 2026-12-27; steps 1 and 2 are built)
+# Chat instead of the terminal (approved 2026-12-27; steps 1 to 3 are built)
 
 Decisions from the interview with Max, 2026-12-27. Background: [t3code-notes.md](t3code-notes.md). The Flare session
 researches the protocols, the terms and a shared crate; its results are needed before the spec.
@@ -61,8 +61,8 @@ in its docs only. Not repeated in this repo.
   sign-in; the app never reads or keeps a token.
 - One process per chat, started at the first message, ended after 10 minutes without use and resumed by its session id.
   At a full quit every process ends.
-- Each chat has its folder, `<profile>\chats\<id>\`: the tool works there, and our copy of the chat is there
-  (`chat.jsonl`). Not in `browser.db`: an older build would refuse a newer one.
+- Each chat has its folder, `<profile>\chats\<id>\`, where the tool works. Our copy of the chat is outside it, where the
+  tool does not write: `<profile>\chat-log\<id>.jsonl`. Not in `browser.db`: an older build would refuse a newer one.
 - The browser's tools come from the helper's MCP server, given for that run only. The person's config files stay as they are.
 - The tool's own permission settings decide. A question shows in the chat and as a card, and waits for an answer; with
   no answer nothing is allowed.
@@ -120,7 +120,25 @@ Settings until step 4.
   question goes, the others hold their buttons again (a double click must not answer the next). `node tools/chat/page.mjs
   <folder>` checks this and the scrolling in headless Edge.
 - A view that dies comes again after 0.5, 2 and 8 s; then the chat closes, and its button tries again.
-- Not here yet: the chat is gone when the browser closes (step 3).
+
+## Step 3 as built (2026-12-27)
+
+- Max's picks: the sidebar has the newest three chats and any with news (works, needs the person, ended unseen), with
+  "All chats" under them, which opens the list in the panel; a delete takes two clicks, 0.4 to 4 s apart.
+- `chat_list.rs` is one chat (`One`), the rows, the delete and the 30 days; `chat_store.rs` the files. Each chat has its
+  own process, so several work at once. The rows are in the order of the person's own messages: an end moves none.
+- Every word of the page names the chat it was said in; the app acts on that id, never on "the one shown".
+- `claude purge <folder>` takes the folder AND every folder below it (tried 2026-12-27, 2.1.358): `chat_store::folder` is the
+  only maker of that path, and it takes nothing but one of our ids.
+- A delete first leaves `<id>.gone`; the mark goes last, so a quit in between only puts the rest off to the next start.
+- From the review (2026-12-27): a chat's file that cannot be read (another program holds it) is never written over: the
+  chat says so, the read is tried again, and what was said meanwhile is saved after it. A write that fails is tried again.
+  A clock that is set (more than an hour off from the time that went by) makes no chat old and puts the 30 days off by a
+  day. A deleted chat's process is killed at once, before the slow rest is queued.
+- A session that the tool no longer has: the chat says so, and the next message starts a new session in the same chat.
+- The helper cannot tell the chats apart, so the glow round the page goes when no chat works any more.
+- Seen with real Claude: two at once, a restart and "what did I ask you before", a delete with the tool's copy.
+  Three quiet processes of Claude Code took 177 MiB.
 
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
 

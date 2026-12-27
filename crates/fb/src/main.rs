@@ -93,7 +93,11 @@ mod win_ui;
 #[cfg(test)]
 mod agents_test;
 mod chat_glue;
+mod chat_list;
 mod chat_page;
+#[cfg(test)]
+mod chat_side_test;
+mod chat_store;
 #[cfg(test)]
 mod chip_test;
 mod claude_args;

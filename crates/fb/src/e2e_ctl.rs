@@ -13,6 +13,8 @@ fn layout_json(f: &LayoutFacts) -> serde_json::Value {
         "new_tab_y": f.new_tab_y,
         "agents_y": f.agents_y,
         "agents_h": f.agents_h,
+        "chats_y": f.chats_y,
+        "chats_h": f.chats_h,
         "now_y": f.now_y,
         "now_h": f.now_h,
         "agents_scroll": f.agents_scroll,
@@ -1440,7 +1442,18 @@ impl Ctl {
             Cmd::Chat(what, path) => match what.as_str() {
                 "button" => app.invoke_chat_clicked(),
                 "switch" => app.invoke_chat_switched(),
-                _ => self.chat.stand_in = Some(path.into()),
+                "row" => app.invoke_chat_row(path.into()),
+                "drop" => app.invoke_chat_drop(path.into()),
+                "all" => app.invoke_chats_all(),
+                "sweep" => {
+                    self.chat_find();
+                    self.chat_sweep();
+                }
+                _ => {
+                    self.chat.stand_in = Some(path.into());
+                    // What an earlier run still owes can go now.
+                    self.chat_find();
+                }
             },
             Cmd::ZoomChip => {
                 let (x, w) = (app.get_zoom_x(), app.get_zoom_w());

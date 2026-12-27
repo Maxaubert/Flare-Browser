@@ -131,6 +131,17 @@ impl Run {
         self.lines = None;
     }
 
+    /// Ends it now, without a wait.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+    }
+
+    /// Ends it now and waits until it is gone, with the files it held.
+    pub fn end(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait(); // sync-ok: the caller's own thread, and the process was killed
+    }
+
     pub fn pid(&self) -> u32 {
         self.child.id()
     }

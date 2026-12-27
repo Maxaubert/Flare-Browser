@@ -1,27 +1,29 @@
-//! The chat beside the page (docs/chat-plan.md, step 2): one chat with Claude Code, which runs in the background
-//! (`fb-agents`), in a panel at the window's right side. Its page is `chat_page.rs`, its view `shell/chat.rs`.
+//! The chat beside the page (docs/chat-plan.md): chats with Claude Code, which runs in the background (`fb-agents`), in a
+//! panel at the window's right side. Its page is `chat_page.rs`, its view `shell/chat.rs`, the chats' list `chat_list.rs`.
 //!
-//! The process starts at the first message, not before, and ends after ten quiet minutes; the next message resumes the
-//! same session. It runs in a folder of its own in the profile and in a job of its own, so what it started ends with it.
+//! Each chat has a process of its own. It starts at the first message, not before, and ends after ten quiet minutes; the
+//! next message resumes the same session. It runs in the chat's own folder in the profile and in a job of its own, so what
+//! it started ends with it.
 //! No text of the chat is ever logged.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fb_agents::chat::State;
-use fb_agents::claude::Start;
+use fb_agents::claude::{self, Start};
 use fb_agents::run::{Place, Run};
-use fb_agents::{Chat, Event, Reply};
+use fb_agents::{Event, Reply};
 use fb_web::WebEvent;
 use fb_web::url::{Act, Phase, PhysRect, WebShow};
 use fb_win::job::{Job, resume_threads};
 use fb_win::names;
 use serde_json::{Value, json};
 
+use crate::chat_list::Chats;
 use crate::chat_page::{self, Req, Sent};
+use crate::chat_store::{self, Tool};
 use crate::shell::{UiAct, WinId};
 use crate::{
     AppWindow, Ctl, helper, helper_host, settings_file, settings_writer, with_app, with_win,
@@ -47,15 +49,33 @@ const VIEW_AGAIN: [Duration; 3] = [
 const VIEW_GOOD: Duration = Duration::from_secs(60);
 /// A quiet process ends after this.
 const QUIET: Duration = Duration::from_secs(600);
+/// The tool's own copy of the session is gone.
+const LOST: &str = "Claude Code no longer remembers what was said here. Send your message again to go on without it.";
+const UNREAD: &str =
+    "The earlier messages of this chat could not be read just now. Open it again to try once more.";
 /// The still is on the screen by then, and the view may go.
 const STILL_DRAWN: Duration = Duration::from_millis(40);
 /// The sender's id its helper gives for a chat: no terminal tab has it, so nothing it does is taken for a terminal's.
 const SENDER: u64 = 9_000_000_000_001;
 
 /// A process and the job that holds all it starts.
-struct Live {
-    run: Run,
-    _job: Job,
+pub struct Live {
+    pub run: Run,
+    /// All it starts ends when this closes.
+    job: Option<Job>,
+}
+
+impl Live {
+    /// It and all it started stop now.
+    pub fn kill(&mut self) {
+        self.run.kill();
+        self.job = None;
+    }
+
+    /// Waits until it is gone, with the files it held (not on the window's thread).
+    pub fn end(self) {
+        self.run.end();
+    }
 }
 
 #[derive(Default)]
@@ -78,29 +98,18 @@ pub struct ChatUi {
     token: u64,
     placed: Option<PhysRect>,
     look: String,
-    chat: Chat,
+    pub chats: Chats,
     sent: Sent,
-    model: String,
-    /// The session's id, and that the tool knows it (it is resumed then).
-    session: String,
-    begun: bool,
-    live: Option<Live>,
-    /// One is being started; the messages that wait for it.
-    starting: bool,
-    waiting: Vec<(String, String)>,
-    /// The model it was started with, and a Stop that came before it ran.
-    started_with: String,
-    stop_asked: bool,
-    /// Typed and not sent.
-    draft: String,
+    /// The list, as the page has it.
+    sent_list: Value,
+    /// The model picked last: a new chat starts with it.
+    pub model: String,
     /// Views that died in a row, when the last one began to listen, and when the next may come.
     view_fails: usize,
     ready_at: Option<Instant>,
     view_after: Option<Instant>,
-    /// The start (or chat) that events belong to.
-    turn: u64,
-    asked_at: HashMap<String, Instant>,
-    quiet_since: Instant,
+    /// The number of the last start.
+    turns: u64,
     /// The e2e's stand-in: under `--e2e` no real tool ever starts.
     pub stand_in: Option<PathBuf>,
 }
@@ -125,37 +134,15 @@ impl ChatUi {
             token: 0,
             placed: None,
             look: String::new(),
-            chat: Chat::default(),
+            chats: Chats::new(profile),
             sent: Sent::default(),
+            sent_list: Value::Null,
             model: if known { model } else { "sonnet" }.to_string(),
-            session: String::new(),
-            begun: false,
-            live: None,
-            starting: false,
-            waiting: Vec::new(),
-            started_with: String::new(),
-            stop_asked: false,
-            draft: String::new(),
             view_fails: 0,
             ready_at: None,
             view_after: None,
-            turn: 0,
-            asked_at: HashMap::new(),
-            quiet_since: Instant::now(),
+            turns: 0,
             stand_in: None,
-        }
-    }
-
-    /// In a turn, so that a glow may be its own.
-    fn busy(&self) -> bool {
-        self.chat.state() != State::Idle
-    }
-
-    /// A question went, and the others moved: a click under way must not say yes to one of them.
-    fn ask_gone(&mut self, id: &str) {
-        self.asked_at.remove(id);
-        for t in self.asked_at.values_mut() {
-            *t = Instant::now();
         }
     }
 
@@ -174,12 +161,14 @@ impl ChatUi {
     }
 
     pub fn facts(&self) -> Value {
+        let c = self.chats.front();
         json!({
             "on": self.on, "open": self.open_in.map(|w| w.0), "ready": self.ready, "keys": self.has_keys,
-            "phase": format!("{:?}", self.phase), "model": self.model, "items": self.chat.items.len(),
-            "asks": self.chat.asks.len(), "state": format!("{:?}", self.chat.state()),
-            "running": self.live.as_ref().map(|l| l.run.pid()),
-            "rect": self.placed.map(|r| [r.x, r.y, r.w, r.h]),
+            "phase": format!("{:?}", self.phase), "model": c.map_or(&self.model, |c| &c.head.model),
+            "items": c.map_or(0, |c| c.chat.items.len()), "asks": c.map_or(0, |c| c.chat.asks.len()),
+            "state": format!("{:?}", c.map_or(State::Idle, |c| c.chat.state())),
+            "running": c.and_then(|c| c.live.as_ref()).map(|l| l.run.pid()),
+            "rect": self.placed.map(|r| [r.x, r.y, r.w, r.h]), "list": self.chats.facts(),
         })
     }
 }
@@ -197,7 +186,7 @@ fn models() -> Vec<Value> {
 }
 
 /// A random id in the form the tools want (a UUID of version 4).
-fn new_id() -> Option<String> {
+pub fn new_id() -> Option<String> {
     let h = helper_host::new_token()?;
     Some(format!(
         "{}-{}-4{}-a{}-{}",
@@ -225,8 +214,29 @@ fn environment(all: Vec<(String, String)>) -> Vec<(String, String)> {
     fb_shells::env::pty_env(&all, None, &drop)
 }
 
+/// The tool's program, and the variables it gets.
+pub fn find_tool(profile: &Path, stand_in: Option<PathBuf>, e2e: bool) -> Result<Tool, String> {
+    let own = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    let env = environment(own);
+    let var = |k: &str| {
+        let v = env.iter().find(|(n, _)| n.eq_ignore_ascii_case(k));
+        v.map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+    let program = match stand_in {
+        Some(p) => p,
+        None if e2e => return Err("no stand-in for the tool".into()),
+        None => helper::find_claude(&var("PATH"), &var("PATHEXT"), &helper::bin_folder(profile))
+            .ok_or("Claude Code is not on this PC. Install it, then sign in once with: claude")?,
+    };
+    Ok(Tool { program, env })
+}
+
 struct Launch {
     profile: PathBuf,
+    /// The chat's id: its folder's name.
+    id: String,
     start: Start,
     stand_in: Option<PathBuf>,
     e2e: bool,
@@ -235,31 +245,19 @@ struct Launch {
 
 /// Starts the tool (a thread of its own: it looks for the program and writes files).
 fn launch(mut l: Launch, on: impl FnMut(Event) + Send + 'static) -> Result<Live, String> {
-    let own = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-        .collect();
-    let mut env = environment(own);
-    let var = |k: &str| {
-        let v = env.iter().find(|(n, _)| n.eq_ignore_ascii_case(k));
-        v.map(|(_, v)| v.clone()).unwrap_or_default()
-    };
-    let program = match l.stand_in.take() {
-        Some(p) => p,
-        None if l.e2e => return Err("no stand-in for the tool".into()),
-        None => helper::find_claude(
-            &var("PATH"),
-            &var("PATHEXT"),
-            &helper::bin_folder(&l.profile),
-        )
-        .ok_or("Claude Code is not on this PC. Install it, then sign in once with: claude")?,
-    };
+    let Tool { program, mut env } = find_tool(&l.profile, l.stand_in.take(), l.e2e)?;
     helper_host::add_env(&mut env);
     env.push((names::ENV_TERM_ID.to_string(), SENDER.to_string()));
-    let folder = l.profile.join("chats").join(&l.start.session);
+    let folder = chat_store::folder(&l.profile, &l.id).ok_or("not a chat's id")?;
     std::fs::create_dir_all(&folder).map_err(|e| format!("the chat's folder: {e}"))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let files = helper::write_chat_files(&l.profile, &exe, l.actions)
-        .map_err(|e| format!("the chat's files: {e}"))?;
+    // All chats share these files: two that start together must not read half of one.
+    static FILES: Mutex<()> = Mutex::new(());
+    let files = {
+        let _one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+        helper::write_chat_files(&l.profile, &exe, l.actions)
+            .map_err(|e| format!("the chat's files: {e}"))?
+    };
     (l.start.settings, l.start.prompt_file) = (Some(files.0), Some(files.1));
     let job = Job::kill_on_close().map_err(|e| format!("a job: {e}"))?;
     let place = Place {
@@ -273,7 +271,10 @@ fn launch(mut l: Launch, on: impl FnMut(Event) + Send + 'static) -> Result<Live,
     };
     let run = Run::claude(&place, &l.start, adopt, on)
         .map_err(|e| format!("Claude Code did not start: {e}"))?;
-    Ok(Live { run, _job: job })
+    Ok(Live {
+        run,
+        job: Some(job),
+    })
 }
 
 impl Ctl {
@@ -281,12 +282,13 @@ impl Ctl {
     pub(crate) fn chat_switch(&mut self) {
         self.chat.on = !self.chat.on;
         if !self.chat.on {
-            let busy = self.chat.busy();
+            let busy = self.chat.chats.busy();
             self.chat_end();
             if busy {
                 self.chat_glow_off();
             }
         }
+        self.chat_look(true);
         self.chat_save();
         self.sync();
         self.sync_others_soon();
@@ -308,8 +310,18 @@ impl Ctl {
         if self.chat.open_at(self.win_id) {
             return self.chat_hide();
         }
-        if !self.chat.on || self.shell.private() {
+        self.chat.chats.listing = false;
+        self.chat_open();
+    }
+
+    /// Opens the panel in this window, with the keys.
+    pub(crate) fn chat_open(&mut self) {
+        if !self.chat.on || self.shell.private() || self.ending {
             return;
+        }
+        if self.chat.open_at(self.win_id) {
+            self.chat.want_keys = true;
+            return self.chat_keys();
         }
         let from = self.chat.open_in.replace(self.win_id);
         if self.chat.view_in != Some(self.win_id) {
@@ -323,12 +335,14 @@ impl Ctl {
         }
         self.sync();
         self.chat_keys();
+        self.chat_look(true);
     }
 
     fn chat_hide(&mut self) {
         self.chat.open_in = None;
         self.chat.has_keys = false;
         self.sync();
+        self.chat_look(true);
         self.apply(vec![UiAct::FocusPage]);
     }
 
@@ -350,24 +364,20 @@ impl Ctl {
         }
     }
 
-    /// The tool and the view end (the quit, or the switch off).
+    /// The tools and the view end (the quit, or the switch off). The chats stay, in their files.
     pub(crate) fn chat_end(&mut self) {
         self.chat.open_in = None;
         self.chat_drop_view();
-        self.chat_fresh();
-        self.chat.draft.clear();
-    }
-
-    /// A new, empty chat. The old one's process ends.
-    fn chat_fresh(&mut self) {
-        let c = &mut self.chat;
-        c.turn += 1;
-        c.live = None;
-        c.chat = Chat::default();
-        c.session.clear();
-        c.waiting.clear();
-        c.asked_at.clear();
-        (c.begun, c.starting, c.stop_asked) = (false, false, false);
+        self.chat_end_all();
+        if self.ending
+            && !self
+                .chat
+                .chats
+                .store
+                .flush_within(settings_writer::CLOSE_WITHIN)
+        {
+            log::warn!("quit: the chats were not saved in time (left)");
+        }
     }
 
     /// The chat's part of a sync: its room, its view, its look.
@@ -454,8 +464,8 @@ impl Ctl {
     }
 
     /// What the page lacks: the look, and what changed in the chat.
-    fn chat_push(&mut self, all: bool) {
-        if !self.chat.ready {
+    pub(crate) fn chat_push(&mut self, all: bool) {
+        if !self.chat.ready || self.chat_front().is_none() {
             return;
         }
         let (theme, motion) = (self.ntp_theme(), self.ntp_motion());
@@ -466,13 +476,45 @@ impl Ctl {
             let m = json!({"t": "theme", "dark": theme["dark"], "tokens": theme["tokens"], "motion": !still});
             self.shell.chat_tell(&m.to_string());
         }
+        let Some(c) = self.chat.chats.front() else {
+            return;
+        };
         let about = json!({
-            "model": self.chat.model,
+            "chat": c.id,
+            "loading": !c.loaded && !c.broken,
+            "note": if c.broken { UNREAD } else { "" },
+            "model": c.head.model,
             "models": models(),
             "about": if self.helper.actions() { "I can see and use the page beside this chat." } else { "I can see the page beside this chat." },
         });
-        if let Some(m) = self.chat.sent.news(&self.chat.chat, about, all) {
+        let other = self.chat.sent.chat() != c.id;
+        if let Some(m) = self.chat.sent.news(&c.chat, about, all || other) {
             self.shell.chat_tell(&m.to_string());
+        }
+        if (all || other) && !c.draft.is_empty() {
+            let m = json!({"t": "draft", "text": c.draft});
+            self.shell.chat_tell(&m.to_string());
+        }
+        if all {
+            self.chat.sent_list = Value::Null;
+        }
+        self.chat_push_list();
+    }
+
+    /// The buttons of the questions in the page wait a moment, then take a click.
+    pub(crate) fn chat_hold(&mut self) {
+        if self.chat.ready {
+            self.shell.chat_tell(r#"{"t":"hold"}"#);
+        }
+    }
+
+    /// The list in the page, when it changed.
+    pub(crate) fn chat_push_list(&mut self) {
+        let list = self.chat.chats.list();
+        if self.chat.ready && list != self.chat.sent_list {
+            let m = json!({"t": "list", "rows": list});
+            self.shell.chat_tell(&m.to_string());
+            self.chat.sent_list = list;
         }
     }
 
@@ -486,7 +528,7 @@ impl Ctl {
             }
             match e {
                 WebEvent::Said(text) => match chat_page::parse(&text) {
-                    Some(r) => self.chat_req(r),
+                    Some((id, r)) => self.chat_req(&id, r),
                     None => log::warn!("the chat's page said something that is not on the list"),
                 },
                 WebEvent::Focus { has, .. } => self.chat.has_keys = has,
@@ -555,42 +597,46 @@ impl Ctl {
         }
     }
 
-    fn chat_req(&mut self, r: Req) {
+    /// The page's words. `id`: the chat it showed when it said them, which may not be the one it shows now.
+    fn chat_req(&mut self, id: &str, r: Req) {
         match r {
             Req::Ready => {
                 (self.chat.ready, self.chat.ready_at) = (true, Some(Instant::now()));
                 self.chat_push(true);
-                if !self.chat.draft.is_empty() {
-                    let m = json!({"t": "draft", "text": self.chat.draft});
-                    self.shell.chat_tell(&m.to_string());
-                }
                 self.sync();
                 self.chat_keys();
             }
-            Req::Say(text) => self.chat_say(text),
+            Req::Say(text) => self.chat_say(id, text),
             Req::Stop => {
-                if let Some(l) = &mut self.chat.live {
-                    l.run.stop();
-                } else if self.chat.starting {
-                    self.chat.stop_asked = true;
-                }
-            }
-            Req::Reply(id, how) => self.chat_answer(&id, &how),
-            Req::Model(id) => {
-                if models().iter().any(|m| m["id"] == *id) {
-                    if let Some(l) = &mut self.chat.live {
-                        l.run.model(&id);
+                if let Some(c) = self.chat.chats.get(id) {
+                    if let Some(l) = &mut c.live {
+                        l.run.stop();
+                    } else if c.starting {
+                        c.stop_asked = true;
                     }
-                    self.chat.model = id;
-                    self.chat_save();
                 }
             }
-            Req::New => {
-                let busy = self.chat.busy();
-                self.chat_fresh();
-                if busy {
-                    self.chat_glow_off();
+            Req::Reply(ask, how) => self.chat_answer(id, &ask, &how),
+            Req::Model(m) => {
+                if models().iter().any(|x| x["id"] == *m)
+                    && let Some(c) = self.chat.chats.get(id)
+                {
+                    if let Some(l) = &mut c.live {
+                        l.run.model(&m);
+                    }
+                    c.head.model.clone_from(&m);
+                    self.chat.model = m;
+                    self.chat_save();
+                    self.chat_keep(id);
                 }
+            }
+            Req::New => self.chat_new(),
+            Req::Pick(id) => self.chat_pick(&id),
+            Req::Drop(id) => self.chat_drop_click(&id),
+            Req::List(on) => {
+                self.chat.chats.listing = on;
+                self.chat_look(true);
+                self.chat_push_list();
             }
             Req::Close => self.chat_hide(),
             Req::Leave => self.apply(vec![UiAct::FocusPage]),
@@ -599,78 +645,104 @@ impl Ctl {
                 self.apply(acts);
             }
             Req::Copy(text) => self.apply(vec![UiAct::CopyText(text)]),
-            Req::Draft(text) => self.chat.draft = text,
+            Req::Draft(text) => {
+                if let Some(c) = self.chat.chats.get(id) {
+                    c.draft = text;
+                }
+            }
         }
         self.chat_push(false);
     }
 
-    /// Its turn is over: the glow round the page goes (it comes with the turn's first browser action).
-    fn chat_glow_off(&mut self) {
+    /// A turn is over: the glow round the page goes (it comes with the turn's first browser action), unless another chat
+    /// still works. The helper cannot tell the chats apart.
+    pub(crate) fn chat_glow_off(&mut self) {
+        if self.chat.chats.works() {
+            return;
+        }
         let now = self.helper.glow_now();
         self.helper.turn_end(now);
         self.glow_kick();
     }
 
-    fn chat_answer(&mut self, id: &str, how: &Reply) {
-        let soon = self
-            .chat
+    fn chat_answer(&mut self, id: &str, ask: &str, how: &Reply) {
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
+        let soon = c
             .asked_at
-            .get(id)
+            .get(ask)
             .is_none_or(|t| t.elapsed() < ANSWER_AFTER);
         if soon && matches!(how, Reply::Allow | Reply::AllowForChat) {
             log::warn!("a yes that came too soon after its question was not taken");
+            // The page's buttons went off with the click: they come back.
+            self.chat_hold();
             return;
         }
-        if let Some(l) = &mut self.chat.live
-            && l.run.reply(id, how)
+        if let Some(l) = &mut c.live
+            && l.run.reply(ask, how)
         {
-            self.chat.chat.answered(id);
-            self.chat.ask_gone(id);
+            c.chat.answered(ask);
+            c.ask_gone(ask);
         }
+        self.chat_look(true);
     }
 
-    fn chat_say(&mut self, text: String) {
-        let Some(id) = new_id() else { return };
-        self.chat.chat.sent(&id, &text);
-        self.chat.draft.clear();
-        self.chat.stop_asked = false;
-        if let Some(l) = &mut self.chat.live {
-            if l.run.say(&id, &text) {
-                return;
+    fn chat_say(&mut self, id: &str, text: String) {
+        let Some(msg) = new_id() else { return };
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
+        c.said(&msg, &text);
+        c.draft.clear();
+        c.stop_asked = false;
+        let told = c.live.as_mut().is_some_and(|l| l.run.say(&msg, &text));
+        if !told {
+            // None runs, or it was told to end (a long quiet): the session goes on in a new one.
+            c.live = None;
+            c.waiting.push((msg, text));
+            if !c.starting {
+                self.chat_start(id);
             }
-            // It was told to end (a long quiet): the session goes on in a new one.
-            self.chat.live = None;
         }
-        self.chat.waiting.push((id, text));
-        if !self.chat.starting {
-            self.chat_start();
-        }
+        self.chat_keep(id);
     }
 
-    fn chat_start(&mut self) {
-        if self.chat.session.is_empty() {
-            let Some(id) = new_id() else { return };
-            self.chat.session = id;
+    fn chat_start(&mut self, id: &str) {
+        let Some(new) = new_id() else { return };
+        self.chat.turns += 1;
+        let turn = self.chat.turns;
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
+        if c.head.session.is_empty() {
+            c.head.session = new;
         }
+        // Its model may be one that a newer version of this app no longer has.
+        if !models().iter().any(|m| m["id"] == *c.head.model) {
+            c.head.model = "sonnet".into();
+        }
+        c.starting = true;
+        c.started_with.clone_from(&c.head.model);
+        c.turn = turn;
+        let start = Start {
+            model: Some(c.head.model.clone()),
+            session: c.head.session.clone(),
+            resume: c.head.begun,
+            mcp_config: Some(helper::folder(&self.profile).join("mcp.json")),
+            ..Start::default()
+        };
         self.helper.start();
-        self.chat.starting = true;
-        self.chat.started_with = self.chat.model.clone();
-        self.chat.turn += 1;
-        let turn = self.chat.turn;
         let l = Launch {
             profile: self.profile.clone(),
-            start: Start {
-                model: Some(self.chat.model.clone()),
-                session: self.chat.session.clone(),
-                resume: self.chat.begun,
-                mcp_config: Some(helper::folder(&self.profile).join("mcp.json")),
-                ..Start::default()
-            },
+            id: id.to_string(),
+            start,
             stand_in: self.chat.stand_in.clone(),
             e2e: self.e2e,
             actions: self.helper.actions(),
         };
         let q = Arc::new(Queue::default());
+        let (of, id) = (id.to_string(), id.to_string());
         let on = move |e| {
             q.events
                 .lock()
@@ -678,18 +750,19 @@ impl Ctl {
                 .push(e);
             // One wake-up at a time: an answer comes in many small pieces.
             if !q.asked.swap(true, Ordering::AcqRel) {
-                let q = q.clone();
+                let (q, of) = (q.clone(), of.clone());
                 let _ = slint::invoke_from_event_loop(move || {
                     with_app(move |c| {
                         q.asked.store(false, Ordering::Release);
                         let all = std::mem::take(
                             &mut *q.events.lock().unwrap_or_else(PoisonError::into_inner),
                         );
-                        c.chat_events(turn, all);
+                        c.chat_events(&of, turn, all);
                     });
                 });
             }
         };
+        let failed = id.clone();
         let work = move || {
             let t0 = Instant::now();
             let r = launch(l, on);
@@ -702,81 +775,108 @@ impl Ctl {
                 },
                 t0.elapsed()
             );
-            let _ =
-                slint::invoke_from_event_loop(move || with_app(move |c| c.chat_started(turn, r)));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |c| c.chat_started(&id, turn, r))
+            });
         };
         if let Err(e) = std::thread::Builder::new()
             .name("chat-start".into())
             .spawn(work)
         {
-            self.chat_started(turn, Err(e.to_string()));
+            self.chat_started(&failed, turn, Err(e.to_string()));
         }
     }
 
-    fn chat_started(&mut self, turn: u64, r: Result<Live, String>) {
-        // Another chat since: this process ends here.
-        if turn != self.chat.turn || self.ending {
+    fn chat_started(&mut self, id: &str, turn: u64, r: Result<Live, String>) {
+        let Some(c) = self.chat.chats.get(id).filter(|c| c.turn == turn) else {
+            // The chat was closed since, or all of them ended.
+            self.chat_came_late(id, r.ok());
             return;
-        }
-        self.chat.starting = false;
-        let waiting = std::mem::take(&mut self.chat.waiting);
+        };
+        c.starting = false;
+        let waiting = std::mem::take(&mut c.waiting);
         match r {
             Ok(mut l) => {
                 // What the person did while it was starting.
-                if self.chat.started_with != self.chat.model {
-                    l.run.model(&self.chat.model);
+                if c.started_with != c.head.model {
+                    l.run.model(&c.head.model);
                 }
                 for (id, text) in &waiting {
                     l.run.say(id, text);
                 }
-                if std::mem::take(&mut self.chat.stop_asked) {
+                if std::mem::take(&mut c.stop_asked) {
                     l.run.stop();
                 }
-                self.chat.live = Some(l);
+                c.live = Some(l);
             }
-            Err(e) => self.chat.chat.apply(Event::Closed { error: Some(e) }),
+            Err(e) => c.apply(Event::Closed { error: Some(e) }),
         }
-        self.chat.quiet_since = Instant::now();
+        c.quiet_since = Some(Instant::now());
+        self.chat_glow_off();
         self.chat_push(false);
+        self.chat_keep(id);
     }
 
-    fn chat_events(&mut self, turn: u64, events: Vec<Event>) {
-        if turn != self.chat.turn || self.ending {
+    fn chat_events(&mut self, id: &str, turn: u64, events: Vec<Event>) {
+        if self.ending {
             return;
         }
-        for e in events {
-            match &e {
-                Event::Took(_) => self.chat.begun = true,
+        let Some(c) = self.chat.chats.get(id).filter(|c| c.turn == turn) else {
+            return;
+        };
+        let (mut keep, mut over) = (false, false);
+        for mut e in events {
+            match &mut e {
+                Event::Took(_) => (c.head.begun, keep) = (true, true),
                 Event::Ask(a) => {
-                    self.chat.asked_at.insert(a.id.clone(), Instant::now());
+                    c.asked_at.insert(a.id.clone(), Instant::now());
                 }
-                Event::AskGone(id) => self.chat.ask_gone(id),
-                Event::Closed { .. } => {
-                    self.chat.live = None;
-                    if self.chat.busy() {
-                        self.chat_glow_off();
+                Event::AskGone(id) => c.ask_gone(id),
+                Event::Closed { error } => {
+                    over |= c.busy();
+                    keep = true;
+                    c.live = None;
+                    match claude::lost(error.as_deref().unwrap_or_default()) {
+                        Some(claude::Lost::Unknown) => {
+                            log::warn!("the tool no longer has a chat's session: a new one comes");
+                            (c.head.begun, c.head.session) = (false, String::new());
+                            *error = Some(LOST.into());
+                        }
+                        Some(claude::Lost::Taken) => {
+                            c.head.begun = true;
+                            *error = Some("That did not get through. Send it again.".into());
+                        }
+                        None => {}
                     }
                 }
-                Event::TurnEnd(_) => self.chat_glow_off(),
+                Event::TurnEnd(_) => (over, keep) = (true, true),
                 _ => {}
             }
-            self.chat.chat.apply(e);
+            c.apply(e);
         }
-        self.chat.quiet_since = Instant::now();
+        c.quiet_since = Some(Instant::now());
+        if over {
+            self.chat_glow_off();
+        }
         self.chat_push(false);
+        if keep {
+            self.chat_keep(id);
+        }
         self.write_state();
     }
 
-    /// Ends a process nobody has used for a while. The chat stays, and its session is resumed.
+    /// Ends the processes nobody has used for a while. The chats stay, and their sessions are resumed.
     pub(crate) fn chat_tick(&mut self) {
-        let c = &mut self.chat;
-        if c.chat.state() == State::Idle
-            && c.quiet_since.elapsed() > QUIET
-            && let Some(l) = &mut c.live
-        {
-            c.quiet_since = Instant::now();
-            l.run.finish();
+        for c in &mut self.chat.chats.all {
+            if c.chat.state() == State::Idle
+                && c.quiet_since.is_some_and(|t| t.elapsed() > QUIET)
+                && let Some(l) = &mut c.live
+            {
+                c.quiet_since = None;
+                l.run.finish();
+            }
         }
+        self.chat_list_tick();
     }
 
     /// The strip was dragged to `x` (the window's logical pixels).
@@ -800,6 +900,7 @@ fn chat_rect(app: &AppWindow) -> PhysRect {
 }
 
 pub fn wire(app: &AppWindow, win: WinId) {
+    crate::chat_list::wire(app, win);
     app.on_chat_clicked(move || {
         with_win(win, |c| {
             c.hide_tip();

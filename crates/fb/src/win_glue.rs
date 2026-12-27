@@ -131,6 +131,7 @@ impl Ctl {
         }
         let private = self.shell.private_window(id);
         self.agents.show_in(app, id, private);
+        self.chat_list_in(app, private);
         self.shell.set_window_handle(hwnd);
         self.shell.set_ui_scale(app.window().scale_factor());
         self.shell.place(page_rect(app));
