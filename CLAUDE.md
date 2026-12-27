@@ -216,6 +216,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `new_tab` also holds `still`, `tiles` (4, 8, 12), `hidden` hosts (cap 100) and `added` sites (cap 12, `normalize_url`): read with
   checks. A tile's x hides a host (an added site is removed); one TouchArea per tile reads the x from the click's place.
 - `tools/import-browser` (PR 5): reads Zen and Chrome profiles from copies and writes the `--import-file` JSON ([README](tools/import-browser/README.md)); counts mode first, Chrome v20 (app-bound) cookies are counted and never copied, no value is ever printed. Not in the app or installer.
+- `crates/fb-agents` (chat step 1, [docs/chat-plan.md](docs/chat-plan.md)): AI tools with no terminal. `event.rs` (the same for every
+  tool), `chat.rs` (the chat as drawn), `claude.rs` (Claude Code's JSON lines, pure), `run.rs` (the process; `adopt` must put it
+  in the job and resume it). No app name and no `fb-*` crate in it: Flare may take it over. Not used by the app yet. After a Claude Code
+  update, by hand: `cargo run -p fb-agents --example real -- <claude.exe> <empty folder>`. Never commit a raw recording: it
+  lists the person's skills and folders.
 - `crates/fb-win`: Windows glue (names, paths, job object, single instance, window parking, resize edges).
 - Site card and clear browsing data ([docs/site-card.md](docs/site-card.md)): `shell/site.rs`, `fb-web/src/site.rs` (what a
   site is). `DeleteCookie` is late: read again before saying a cookie stayed. e2e `site-card`, `site-forget`, `clear-data`.

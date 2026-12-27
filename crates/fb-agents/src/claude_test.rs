@@ -1,0 +1,256 @@
+//! The lines are cut down from a recording of claude 2.1.358 (2026-12-27).
+use super::*;
+
+fn feed(c: &mut Claude, lines: &[Value]) -> Vec<Event> {
+    lines.iter().flat_map(|l| c.line(&l.to_string())).collect()
+}
+
+fn delta(t: &str) -> Value {
+    json!({"type": "stream_event", "parent_tool_use_id": null, "event":
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": t}}})
+}
+
+fn begins(id: &str) -> [Value; 2] {
+    [
+        json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": id}}}),
+        json!({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "text", "text": ""}}}),
+    ]
+}
+
+fn ask(tool: &str, input: Value, offers: Value) -> Value {
+    json!({"type": "control_request", "request_id": "q1", "request": {"subtype": "can_use_tool", "tool_name": tool,
+        "input": input, "permission_suggestions": offers}})
+}
+
+fn done(result: &str) -> Value {
+    json!({"type": "result", "subtype": "success", "is_error": false, "result": result})
+}
+
+fn back(line: Option<String>) -> Value {
+    let v: Value = serde_json::from_str(&line.expect("a line")).expect("json");
+    assert_eq!(
+        (&v["type"], &v["response"]["request_id"]),
+        (&json!("control_response"), &json!("q1"))
+    );
+    v["response"]["response"].clone()
+}
+
+#[test]
+fn an_answer_comes_once_with_its_steps() {
+    let mut c = Claude::default();
+    let mut l = vec![
+        json!({"type": "system", "subtype": "init", "session_id": "s", "model": "claude-haiku-5-5"}),
+        json!({"type": "user", "uuid": "m1", "isReplay": true, "message": {"role": "user", "content": "Hi"}}),
+    ];
+    l.extend(begins("a"));
+    l.push(delta("I look."));
+    l.push(json!({"type": "assistant", "message": {"id": "a", "content": [{"type": "text", "text": "I look."}]}}));
+    l.push(json!({"type": "assistant", "message": {"id": "a", "content": [
+        {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "C:\\x\\notes.txt"}}]}}));
+    l.push(json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "x"}]}}));
+    l.extend(begins("b"));
+    l.extend([delta("Do"), delta("ne."), done("Done.")]);
+    // The second turn's `init` says nothing new.
+    l.push(json!({"type": "system", "subtype": "init", "session_id": "s", "model": "claude-haiku-5-5"}));
+    let t = |s: &str| Event::Text(s.into());
+    assert_eq!(
+        feed(&mut c, &l),
+        [
+            Event::Ready {
+                session: "s".into(),
+                model: "claude-haiku-5-5".into()
+            },
+            Event::Took("m1".into()),
+            t("I look."),
+            Event::Step {
+                id: "t1".into(),
+                title: "Read notes.txt".into()
+            },
+            Event::StepDone {
+                id: "t1".into(),
+                ok: true
+            },
+            t("\n\nDo"),
+            t("ne."),
+            Event::TurnEnd(End::Done),
+        ]
+    );
+}
+
+#[test]
+fn an_agents_own_words_are_not_the_answer() {
+    let mut c = Claude::default();
+    let l = json!({"type": "assistant", "parent_tool_use_id": "t9", "message": {"id": "z", "content": [{"type": "text", "text": "no"}]}});
+    assert!(feed(&mut c, &[l]).is_empty());
+}
+
+#[test]
+fn text_that_did_not_stream_still_shows() {
+    let mut c = Claude::default();
+    let whole = json!({"type": "assistant", "message": {"id": "e", "content": [{"type": "text", "text": "Limit reached"}]}});
+    assert_eq!(
+        feed(&mut c, &[whole]),
+        [Event::Text("Limit reached".into())]
+    );
+    // A slash command that answers in the result only.
+    let mut c = Claude::default();
+    assert_eq!(
+        feed(&mut c, &[done("42 tokens")]),
+        [Event::Text("42 tokens".into()), Event::TurnEnd(End::Done)]
+    );
+}
+
+#[test]
+fn a_yes_for_the_chat_never_reaches_the_settings_files() {
+    let mut c = Claude::default();
+    let offers = json!([
+        {"type": "addRules", "behavior": "allow", "rules": [{"toolName": "Bash"}], "destination": "userSettings"},
+        {"type": "setMode", "mode": "bypassPermissions", "destination": "session"},
+        {"type": "addDirectories", "directories": ["C:\\"], "destination": "session"},
+    ]);
+    let input = json!({"command": "del /q x && echo a very long line", "description": "Tidy up"});
+    let got = feed(&mut c, &[ask("Bash", input.clone(), offers)]);
+    let [Event::Ask(a)] = &got[..] else {
+        panic!("{got:?}")
+    };
+    let AskKind::Permission {
+        title,
+        detail,
+        for_chat,
+    } = &a.kind
+    else {
+        panic!("{a:?}")
+    };
+    assert_eq!((title.as_str(), *for_chat), ("Tidy up", true));
+    assert!(
+        detail.contains("del /q x && echo a very long line"),
+        "the command itself shows, not its title only"
+    );
+    let r = back(c.reply("q1", &Reply::AllowForChat));
+    assert_eq!(r["updatedInput"], input);
+    let kept = r["updatedPermissions"].as_array().expect("rules");
+    assert_eq!(
+        (kept.len(), &kept[0]["destination"]),
+        (1, &json!("session"))
+    );
+    assert_eq!(c.reply("q1", &Reply::Allow), None, "answered once");
+}
+
+#[test]
+fn a_no_and_a_yes_it_did_not_offer() {
+    let mut c = Claude::default();
+    feed(
+        &mut c,
+        &[ask("Write", json!({"file_path": "a"}), json!([]))],
+    );
+    assert_eq!(c.reply("q1", &Reply::AllowForChat), None);
+    assert_eq!(c.reply("q1", &Reply::Answers(vec![])), None);
+    assert_eq!(back(c.reply("q1", &Reply::Deny))["behavior"], "deny");
+}
+
+#[test]
+fn a_question_gets_an_answer_and_never_a_bare_yes() {
+    let mut c = Claude::default();
+    let q = json!({"questions": [{"question": "Tea or coffee?", "multiSelect": false,
+        "options": [{"label": "Tea", "description": "Hot"}, {"label": "Coffee", "description": "Strong"}]}]});
+    let got = feed(&mut c, &[ask("AskUserQuestion", q, json!([]))]);
+    let want = Question {
+        text: "Tea or coffee?".into(),
+        options: vec![
+            ("Tea".into(), "Hot".into()),
+            ("Coffee".into(), "Strong".into()),
+        ],
+        many: false,
+    };
+    assert_eq!(
+        got,
+        [Event::Ask(Ask {
+            id: "q1".into(),
+            kind: AskKind::Questions(vec![want])
+        })]
+    );
+    assert_eq!(c.reply("q1", &Reply::Allow), None);
+    let r = back(c.reply("q1", &Reply::Answers(vec!["Tea".into()])));
+    assert_eq!(
+        r["updatedInput"]["answers"],
+        json!({"Tea or coffee?": "Tea"})
+    );
+}
+
+#[test]
+fn another_tool_with_questions_in_it_takes_a_yes() {
+    let mut c = Claude::default();
+    feed(
+        &mut c,
+        &[ask(
+            "mcp__forms__send_form",
+            json!({"questions": ["x"]}),
+            json!([]),
+        )],
+    );
+    assert_eq!(back(c.reply("q1", &Reply::Allow))["behavior"], "allow");
+}
+
+#[test]
+fn a_stop_is_not_a_failure() {
+    let mut c = Claude::default();
+    let broke = json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["broke"]});
+    c.stop();
+    assert_eq!(
+        feed(&mut c, std::slice::from_ref(&broke)),
+        [Event::TurnEnd(End::Stopped)]
+    );
+    assert_eq!(
+        feed(&mut c, &[broke]),
+        [Event::TurnEnd(End::Failed("broke".into()))]
+    );
+}
+
+#[test]
+fn a_question_goes_with_its_turn_or_when_it_is_taken_back() {
+    let mut c = Claude::default();
+    let write = || ask("Write", json!({"file_path": "a"}), json!([]));
+    feed(&mut c, &[write()]);
+    let gone = Event::AskGone("q1".into());
+    assert_eq!(
+        feed(
+            &mut c,
+            &[json!({"type": "control_cancel_request", "request_id": "q1"})]
+        ),
+        std::slice::from_ref(&gone)
+    );
+    feed(&mut c, &[write()]);
+    assert_eq!(feed(&mut c, &[done("")]), [gone, Event::TurnEnd(End::Done)]);
+    assert_eq!(c.reply("q1", &Reply::Allow), None);
+}
+
+#[test]
+fn unknown_and_broken_lines_are_passed_over() {
+    let mut c = Claude::default();
+    for l in [
+        "",
+        "not json",
+        "[]",
+        "{\"type\":\"new_thing\"}",
+        "{\"type\":\"assistant\"}",
+        "{\"type\":\"stream_event\"}",
+    ] {
+        assert!(c.line(l).is_empty(), "{l}");
+    }
+}
+
+#[test]
+fn the_start_says_new_or_resume() {
+    let mut s = Start {
+        session: "id".into(),
+        ..Start::default()
+    };
+    assert!(s.args().ends_with(&["--session-id".into(), "id".into()]));
+    (s.resume, s.model) = (true, Some("opus".into()));
+    assert!(s.args().ends_with(&[
+        "--resume".into(),
+        "id".into(),
+        "--model".into(),
+        "opus".into()
+    ]));
+}
