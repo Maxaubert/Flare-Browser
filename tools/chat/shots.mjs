@@ -7,6 +7,7 @@ const dir = new URL('../../crates/fb/chat/', import.meta.url), read = (f) => rea
 const [out, ...only] = process.argv.slice(2), here = resolve(out);
 mkdirSync(here, { recursive: true });
 const claude = /const CLAUDE_ICON: &str = r##"(.*?)"##;/s.exec(readFileSync(new URL('../../crates/fb/src/chat_page.rs', import.meta.url), 'utf8'))[1];
+const codex = readFileSync(new URL('../../crates/fb/ui/quick/agent-openai.svg', import.meta.url), 'utf8').trim().replace('<svg ', '<svg width="18" height="18" aria-hidden="true" ').replace('fill="#e8e6df"', 'fill="currentColor"');
 const T = {
   oled: [1, '#000', '#000', '#e9e7e0', '#c6c3b9', '#9b9992', '#f04f4f', '#ff8583', '#210505'],
   dark: [1, '#1b1b1a', '#232322', '#e9e7e0', '#c6c3b9', '#a3a199', '#d97757', '#e8a48c', '#1d0d06'],
@@ -14,10 +15,15 @@ const T = {
 };
 const theme = (n) => { const [dark, side, groundSolid, text, textSoft, dim, accent, accentInk, onAccent] = T[n]; return { t: 'theme', dark: !!dark, motion: false, tokens: { side, groundSolid, text, textSoft, dim, accent, accentInk, onAccent, danger: '#e5484d' } }; };
 const step = (title, ok) => ({ title, ok }), me = (text) => ({ k: 'me', text }), ai = (text, steps = [], end = 'done', error = '') => ({ k: 'ai', text, steps, end, error });
-const base = { t: 'chat', all: true, asks: [], state: 'idle', model: 'sonnet', about: 'I can see the page beside this chat.', models: [['sonnet', 'Sonnet'], ['opus', 'Opus'], ['fable', 'Fable'], ['haiku', 'Haiku']].map(([id, name]) => ({ id, name })) };
+const base = { t: 'chat', all: true, asks: [], state: 'idle', agent: 'claude', model: 'sonnet', name: 'Sonnet', asker: 'Claude', about: 'I can see the page beside this chat.', models: [['claude', 'sonnet', 'Sonnet'], ['claude', 'opus', 'Opus'], ['claude', 'fable', 'Fable'], ['claude', 'haiku', 'Haiku'], ['codex', 'gpt-6-sol', 'GPT-6 Sol'], ['codex', 'gpt-6-luna', 'GPT-6 Luna']].map(([agent, id, name]) => ({ agent, id, name })) };
 const chat = (items, more) => ({ ...base, len: items.length, set: items.map((x, i) => [i, x]), ...more });
 const long = '**Yes, get the new one.** It plays for 75 hours, more than twice as long, and it folds up.\n\n### What differs\n\n- Battery: `75 h` against `35 h`\n- Bluetooth 5.4\n  - and two devices at once\n\n| Model | Price | Hours |\n|---|---|---|\n| CH730N | 1 490,- | 75 |\n| CH720N | 990,- | 35 |\n\n```js\nconst better = models.sort((a, b) => b.hours - a.hours)[0]; // a long line that has to scroll\n```\n\nMore at [What Hi-Fi?](https://www.whathifi.com/).';
+const cx = { agent: 'codex', model: 'gpt-6-sol', name: 'GPT-6 Sol', asker: 'Codex' };
 const S = {
+  codex: chat([], cx),
+  models: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { ...cx, open: true }),
+  turned: chat([me('Is this worth it, or should I get the older one?'), ai('**Yes, get the new one.** It plays for 75 hours, more than twice as long.', [step('Look at the page', true)]), { k: 'note', text: 'Codex goes on from here' }, me('And where is it cheapest?'), ai('Kjell has it for `1 490,-`. The other two shops are 100 kr above that.', [step('Search the web', true)])], cx),
+  codexask: chat([me('Save the link in my shopping list'), ai('I will add one line.', [], null)], { ...cx, state: 'needs', asks: [{ id: 'q', tool: 'Shell', title: 'Run a command', detail: [['command', 'Add-Content shopping.txt "https://example.com/headphones"']], for_chat: [] }] }),
   new: chat([]),
   answer: chat([me('Is this worth it, or should I get the older one?'), ai(long, [step('Look at the page', true), step('Search the web', true)])]),
   work: chat([me('Is this worth it?'), ai('', ['Read a.md', 'Read b.md', 'Read c.md', 'Search the web', 'Look at the page'].map((x) => step(x, true)).concat(step('Compare the two', null)), null)], { state: 'working' }),
@@ -28,7 +34,7 @@ const S = {
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 for (const t of only.length ? only : ['oled', 'light']) for (const [n, m] of Object.entries(S)) {
   const stub = `window.chrome=window.chrome||{};chrome.webview={postMessage(){setTimeout(()=>{for(const m of ${JSON.stringify([theme(t), m]).replace(/</g, '\\u003c')})cb({data:m})},0)},addEventListener(_,f){cb=f}};let cb;`;
-  const js = stub + read('md.js') + read('chat.js').replaceAll('__CLAUDE__', () => claude);
+  const js = stub + read('md.js') + read('chat.js').replaceAll('__CLAUDE__', () => claude).replaceAll('__CODEX__', () => codex) + (m.open ? ";setTimeout(()=>document.getElementById('model').click(),50)" : '');
   const f = join(here, `${t}-${n}.html`);
   writeFileSync(f, read('index.html').replace('__CSS__', () => read('chat.css')).replace('__JS__', () => js).replaceAll('__NONCE__', 'x'));
   const prof = join(here, 'profile');

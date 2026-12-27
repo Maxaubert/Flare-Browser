@@ -53,6 +53,8 @@ struct Message {
 struct Waiting {
     /// Its id as it came: a number or a text.
     id: Value,
+    /// Codex's own agents have threads of their own.
+    thread: String,
     how: How,
 }
 
@@ -77,14 +79,16 @@ pub struct Codex {
     said_so_far: u64,
     queue: VecDeque<Message>,
     given: Vec<Message>,
+    /// The one that the turn began with.
+    first: Option<String>,
     /// This turn takes no more messages: what comes waits for its end.
     full: bool,
     stopping: bool,
     /// The stop dropped messages that the turn had not taken.
     dropped: bool,
     waiting: HashMap<String, Waiting>,
-    /// The file changes under way: a question about one does not say what it changes.
-    changes: HashMap<String, Value>,
+    /// The file changes under way, each with its thread: a question about one does not say what it changes.
+    changes: HashMap<String, (String, Value)>,
     streamed: HashSet<String>,
     said: bool,
     gap: bool,
@@ -104,6 +108,7 @@ impl Codex {
             said_so_far: 0,
             queue: VecDeque::new(),
             given: Vec::new(),
+            first: None,
             full: false,
             stopping: false,
             dropped: false,
@@ -144,6 +149,7 @@ impl Codex {
                 p["model"] = json!(model);
             }
             self.turning = true;
+            self.first = Some(m.id);
             self.request("turn/start", &p, Asked::Turn);
             // The next ones go into this turn, once it has an id.
             return;
@@ -255,19 +261,35 @@ impl Codex {
         self.request(how, &p, Asked::Open);
     }
 
+    /// A thread's turn ended: Codex takes back its own questions. One of another thread that waits gets a no, or that
+    /// agent would wait for ever for a card that is gone.
+    fn asks_end(&mut self, thread: &str) -> Vec<Event> {
+        self.changes.retain(|_, (t, _)| t != thread);
+        let main = self.thread.as_deref() == Some(thread);
+        let gone = |w: &Waiting| main || w.thread == thread;
+        let ids: Vec<String> = (self.waiting.iter())
+            .filter(|(_, w)| gone(w))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            if self.waiting.get(id).is_some_and(|w| w.thread != thread) {
+                self.reply(id, &Reply::Deny);
+            }
+            self.waiting.remove(id);
+        }
+        ids.into_iter().map(Event::AskGone).collect()
+    }
+
     /// The turn ended.
     fn over(&mut self, end: End) -> Vec<Event> {
         self.turn = None;
         self.full = false;
         (self.said, self.gap) = (false, false);
         self.streamed.clear();
-        self.changes.clear();
-        let mut out: Vec<Event> = self
-            .waiting
-            .drain()
-            .map(|(id, _)| Event::AskGone(id))
-            .collect();
-        let left = std::mem::take(&mut self.given);
+        let thread = self.thread.clone().unwrap_or_default();
+        let mut out = self.asks_end(&thread);
+        let mut left = std::mem::take(&mut self.given);
+        let first = self.first.take();
         // What was handed over before a stop goes with it, however the turn ended.
         let stopped = std::mem::take(&mut self.stopping);
         let dropped = std::mem::take(&mut self.dropped) || (stopped && !left.is_empty());
@@ -288,6 +310,11 @@ impl Codex {
                         *a = Asked::Other;
                     }
                 }
+                // Not the one it began with (a hook of the person's blocked it, or Codex names it otherwise): sent again,
+                // that one would begin turn after turn.
+                if let Some(at) = left.iter().position(|m| Some(&m.id) == first.as_ref()) {
+                    out.push(Event::Took(left.remove(at).id));
+                }
                 self.again(left);
             }
             // It failed before it said that it took them: this is their answer.
@@ -302,9 +329,26 @@ impl Codex {
     }
 
     fn heard(&mut self, method: &str, p: &Value) -> Vec<Event> {
-        // An agent of its own has a thread of its own: what it says is that step's business.
+        let item = &p["item"];
+        match method {
+            "item/started" if item["type"] == "fileChange" => {
+                let of = (text(&p["threadId"]), item["changes"].clone());
+                self.changes.insert(text(&item["id"]), of);
+            }
+            "serverRequest/resolved" => {
+                let id = ask_id(&p["requestId"]);
+                let gone = self.waiting.remove(&id).map(|_| Event::AskGone(id));
+                return gone.into_iter().collect();
+            }
+            _ => {}
+        }
+        // An agent of its own has a thread of its own: what else it says is that step's business.
         if p["threadId"].as_str() != self.thread.as_deref() {
-            return Vec::new();
+            return if method == "turn/completed" {
+                self.asks_end(&text(&p["threadId"]))
+            } else {
+                Vec::new()
+            };
         }
         match method {
             "turn/started" => self.turn_is(text(&p["turn"]["id"])),
@@ -324,12 +368,6 @@ impl Codex {
             "item/agentMessage/delta" => {
                 self.streamed.insert(text(&p["itemId"]));
                 return self.text(&p["delta"]);
-            }
-            "serverRequest/resolved" => {
-                let id = ask_id(&p["requestId"]);
-                if self.waiting.remove(&id).is_some() {
-                    return vec![Event::AskGone(id)];
-                }
             }
             _ => {}
         }
@@ -361,9 +399,6 @@ impl Codex {
                 return vec![Event::Took(id)];
             }
             Some("agentMessage") => self.gap = self.said,
-            Some("fileChange") => {
-                self.changes.insert(text(&i["id"]), i["changes"].clone());
-            }
             _ => {}
         }
         let id = text(&i["id"]);
@@ -402,14 +437,12 @@ impl Codex {
                 ),
             ),
             "item/fileChange/requestApproval" => {
-                let changes = self.changes.get(p["itemId"].as_str().unwrap_or_default());
+                let of = self.changes.get(p["itemId"].as_str().unwrap_or_default());
+                // A yes for more than once is only for what the person can read.
+                let session = of.map(|_| pick("acceptForSession"));
                 (
-                    files(p, changes),
-                    How::Pick(
-                        pick("accept"),
-                        Some(pick("acceptForSession")),
-                        pick("decline"),
-                    ),
+                    files(p, of.map(|(_, c)| c)),
+                    How::Pick(pick("accept"), session, pick("decline")),
                 )
             }
             "item/permissions/requestApproval" => {
@@ -450,6 +483,7 @@ impl Codex {
         let key = ask_id(id);
         let waiting = Waiting {
             id: id.clone(),
+            thread: text(&p["threadId"]),
             how,
         };
         self.waiting.insert(key.clone(), waiting);
@@ -547,7 +581,12 @@ impl Talk for Codex {
 pub struct Forget {
     folder: String,
     requests: u64,
+    /// The archived ones have a list of their own, asked for last.
+    archived: bool,
+    /// Deletes under way, how many of these went, and why one did not.
     left: usize,
+    went: usize,
+    error: String,
     pub deleted: usize,
 }
 
@@ -556,7 +595,10 @@ impl Forget {
         Self {
             folder: folder.to_string(),
             requests: 0,
+            archived: false,
             left: 0,
+            went: 0,
+            error: String::new(),
             deleted: 0,
         }
     }
@@ -567,7 +609,14 @@ impl Forget {
     }
 
     fn list(&mut self) -> String {
-        let p = json!({"cwd": self.folder, "limit": 50});
+        // Said in full: by itself it leaves out what its own agents and other providers wrote.
+        let p = json!({
+            "cwd": self.folder, "limit": 50, "archived": self.archived, "modelProviders": [],
+            "sourceKinds": [
+                "cli", "vscode", "exec", "appServer", "subAgent", "subAgentReview", "subAgentCompact",
+                "subAgentThreadSpawn", "subAgentOther", "unknown",
+            ],
+        });
         self.ask("thread/list", &p)
     }
 
@@ -585,7 +634,12 @@ impl Forget {
             return Ok(Vec::new());
         };
         if let Some(e) = m.get("error") {
-            return Err(Err(text(&e["message"])));
+            self.error = text(&e["message"]);
+            if self.left == 0 {
+                return Err(Err(std::mem::take(&mut self.error)));
+            }
+            // One that went with its parent is no longer there: the next list says what is left.
+            return self.one_done();
         }
         if id == 1 {
             let hello = json!({"method": "initialized"}).to_string();
@@ -595,25 +649,32 @@ impl Forget {
             // Only this very folder's, whatever the list holds.
             let ours = all.iter().filter(|t| t["cwd"] == *self.folder);
             let ids: Vec<Value> = ours.map(|t| json!({"threadId": t["id"]})).collect();
-            if ids.is_empty() {
-                return Err(if all.is_empty() {
-                    Ok(())
-                } else {
-                    Err("its list has other folders' sessions only".into())
-                });
+            if ids.is_empty() && all.is_empty() {
+                if self.archived {
+                    return Err(Ok(()));
+                }
+                self.archived = true;
+                return Ok(vec![self.list()]);
             }
-            self.left = ids.len();
+            if ids.is_empty() {
+                return Err(Err("its list has other folders' sessions only".into()));
+            }
+            (self.left, self.went) = (ids.len(), 0);
             let out = ids.iter().map(|p| self.ask("thread/delete", p));
             return Ok(out.collect());
         }
+        (self.deleted, self.went) = (self.deleted + 1, self.went + 1);
+        self.one_done()
+    }
+
+    fn one_done(&mut self) -> Result<Vec<String>, Result<(), String>> {
         self.left -= self.left.min(1);
-        self.deleted += 1;
         // More of them, or none: the list says it.
-        Ok(if self.left == 0 {
-            vec![self.list()]
-        } else {
-            Vec::new()
-        })
+        match self.left {
+            0 if self.went == 0 => Err(Err(std::mem::take(&mut self.error))),
+            0 => Ok(vec![self.list()]),
+            _ => Ok(Vec::new()),
+        }
     }
 }
 
@@ -729,6 +790,7 @@ fn change(changes: &Value) -> String {
 
 fn files(p: &Value, changes: Option<&Value>) -> AskKind {
     let none = Value::Null;
+    let known = changes.is_some();
     let changes = changes.unwrap_or(&none);
     let mut detail = Vec::new();
     for c in changes.as_array().into_iter().flatten() {
@@ -746,6 +808,9 @@ fn files(p: &Value, changes: Option<&Value>) -> AskKind {
     if let Some(root) = p["grantRoot"].as_str() {
         detail.push(("all of the folder".into(), shown(root)));
         for_chat = vec![format!("Every change in {}", shown(root))];
+    }
+    if !known {
+        for_chat.clear();
     }
     detail.extend(rest(p, &["grantRoot"]));
     detail.extend(why(p));

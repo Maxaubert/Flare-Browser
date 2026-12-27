@@ -14,7 +14,7 @@ use slint::Model as _;
 use crate::chat_glue::new_id;
 use crate::chat_quick::{self, Key, News, Told};
 use crate::chat_store::{self, Found, Head, KEEP, TITLE_MAX};
-use crate::chat_tools::{Live, find_tool};
+use crate::chat_tools::{self, Live, find_tool};
 use crate::quick_agent::{Agent, DEFAULT, Pick};
 use crate::shell::WinId;
 use crate::{AgentRow, AppWindow, Ctl, agents, helper, library, with_app};
@@ -63,6 +63,8 @@ pub struct One {
     /// What it was started with, and a Stop that came before it ran.
     pub started_with: Pick,
     pub stop_asked: bool,
+    /// A Stop may have dropped the message that carried the copy of the chat for a new session.
+    pub copy_due: bool,
     /// Typed and not sent.
     pub draft: String,
     /// The start that events belong to.
@@ -116,6 +118,18 @@ impl One {
         {
             l.run.model(&pick.model);
         }
+    }
+
+    /// The person's Stop, before the new session took a message: the copy goes again with the next one.
+    pub fn stop_drops_copy(&mut self) {
+        self.copy_due |= !self.head.begun;
+    }
+
+    /// The copy of the chat before the message `msg`, when the process that runs may not have it.
+    pub fn copy_again(&mut self, msg: &str) -> String {
+        let due = std::mem::take(&mut self.copy_due) && !self.head.begun;
+        let copy = due.then(|| chat_tools::before(&self.chat.items, msg));
+        copy.flatten().unwrap_or_default()
     }
 
     /// The next start begins a new session.
@@ -840,6 +854,24 @@ mod tests {
         c.head.used = used;
         c.changed = used;
         c
+    }
+
+    #[test]
+    fn a_stop_does_not_lose_the_copy_for_the_new_tool() {
+        let mut c = chat("a", MIN);
+        c.forget_session();
+        c.said("2", "Go on");
+        assert_eq!(c.copy_again("2"), "", "its start sends it");
+        c.stop_drops_copy();
+        c.said("3", "Again");
+        assert!(c.copy_again("3").contains("chat a"));
+        assert_eq!(c.copy_again("3"), "", "once");
+        // It had taken the message with the copy when the Stop came.
+        c.stop_drops_copy();
+        c.head.begun = true;
+        assert_eq!(c.copy_again("3"), "");
+        c.stop_drops_copy();
+        assert!(!c.copy_due);
     }
 
     #[test]

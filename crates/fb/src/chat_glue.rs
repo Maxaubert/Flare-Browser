@@ -528,6 +528,7 @@ impl Ctl {
             }
             Req::Stop => {
                 if let Some(c) = self.chat.chats.get(id) {
+                    c.stop_drops_copy();
                     if let Some(l) = &mut c.live {
                         l.run.stop();
                     } else if c.starting {
@@ -635,8 +636,14 @@ impl Ctl {
         c.stop_asked = false;
         let runs = c.live.is_some();
         let (text, quick) = told.unwrap_or((text, false));
+        let copy = if runs {
+            c.copy_again(&msg)
+        } else {
+            String::new()
+        };
         let went = runs && {
             let full = self.chat_text(agent, &text, quick, begins);
+            let full = format!("{copy}{full}");
             let live = self.chat.chats.get(id)?.live.as_mut();
             live.is_some_and(|l| l.run.say(&msg, &full))
         };
@@ -798,6 +805,8 @@ impl Ctl {
                 }
                 if std::mem::take(&mut c.stop_asked) {
                     l.run.stop();
+                } else {
+                    c.copy_due = false;
                 }
                 c.head.ran(l.agent);
                 c.live = Some(l);

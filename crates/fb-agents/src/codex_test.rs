@@ -436,6 +436,10 @@ fn a_file_change_shows_what_it_changes() {
         json!({"itemId": "?"}),
     );
     assert_eq!(permission(&e).2[0].1, "Codex did not say which");
+    assert!(
+        !c.reply("codex-2", &Reply::AllowForChat),
+        "nobody read what"
+    );
 }
 
 #[test]
@@ -533,10 +537,88 @@ fn only_the_folder_s_own_sessions_are_deleted() {
     );
     assert_eq!(say(&mut f, 3, json!({})), Ok(vec![]));
     assert!(say(&mut f, 4, json!({})).expect("goes on")[0].contains("thread/list"));
-    assert_eq!(say(&mut f, 5, json!({"data": []})), Err(Ok(())));
-    assert_eq!(f.deleted, 2);
-    let e = f.line(&json!({"id": 6, "error": {"message": "no"}}).to_string());
-    assert_eq!(e, Err(Err("no".into())));
+    // The archived ones too. One that is gone already is no failure while others go.
+    let all = say(&mut f, 5, json!({"data": []})).expect("goes on");
+    assert!(all[0].contains("\"archived\":true"), "{all:?}");
+    let list = json!({"data": [{"id": "d", "cwd": "C:\\chat"}, {"id": "e", "cwd": "C:\\chat"}]});
+    assert_eq!(say(&mut f, 6, list.clone()).expect("goes on").len(), 2);
+    let no = |f: &mut Forget, id: u64| {
+        f.line(&json!({"id": id, "error": {"message": "no"}}).to_string())
+    };
+    assert_eq!(say(&mut f, 7, json!({})), Ok(vec![]));
+    assert!(no(&mut f, 8).expect("goes on")[0].contains("thread/list"));
+    // With none gone it would go on for ever.
+    say(&mut f, 9, list).expect("goes on");
+    assert_eq!(no(&mut f, 10), Ok(vec![]));
+    assert_eq!(no(&mut f, 11), Err(Err("no".into())));
+    assert_eq!(f.deleted, 3);
+    assert_eq!(no(&mut f, 12), Err(Err("no".into())));
+}
+
+#[test]
+fn the_archived_list_ends_it() {
+    let mut f = Forget::new("C:\\chat");
+    f.hello();
+    f.line(r#"{"id":1,"result":{}}"#).expect("goes on");
+    f.line(r#"{"id":2,"result":{"data":[]}}"#).expect("goes on");
+    let end = f.line(r#"{"id":3,"result":{"data":[]}}"#);
+    assert_eq!(end, Err(Ok(())));
+}
+
+#[test]
+fn a_turn_that_never_names_its_message_does_not_begin_again() {
+    let mut c = up();
+    c.say("a", "Hi");
+    assert_eq!(one(&mut c).0, "turn/start");
+    ok(&mut c, &json!({"turn": {"id": "t1"}}));
+    c.say("b", "More");
+    assert_eq!(one(&mut c).0, "turn/steer");
+    let e = end(&mut c, "completed", &Value::Null);
+    assert_eq!(e, [Event::Took("a".into()), Event::TurnEnd(End::Done)]);
+    // The other one begins the next turn, and that is the end of it.
+    assert_eq!(one(&mut c).0, "turn/start");
+    ok(&mut c, &json!({"turn": {"id": "t2"}}));
+    let e = end(&mut c, "completed", &Value::Null);
+    assert_eq!(e, [Event::Took("b".into()), Event::TurnEnd(End::Done)]);
+    assert_eq!(sent(&mut c), [] as [Value; 0]);
+}
+
+#[test]
+fn an_agent_of_codex_s_own_shows_its_files_and_is_not_left_waiting() {
+    let mut c = in_turn();
+    sent(&mut c);
+    let from = |c: &mut Codex, id: Option<u64>, method: &str, mut p: Value| {
+        p["threadId"] = json!("other");
+        let mut m = json!({"method": method, "params": p});
+        if let Some(id) = id {
+            m["id"] = json!(id);
+        }
+        c.line(&m.to_string())
+    };
+    let changes = json!([{"path": "C:\\x\\b.txt", "kind": {"type": "add"}, "diff": "hi"}]);
+    let item = json!({"type": "fileChange", "id": "f", "changes": changes});
+    let e = from(&mut c, None, "item/started", json!({"item": item}));
+    assert_eq!(e, [], "its steps are not the chat's");
+    let how = "item/fileChange/requestApproval";
+    let e = from(&mut c, Some(7), how, json!({"itemId": "f"}));
+    assert_eq!(permission(&e).2[0], ("add".into(), "C:\\x\\b.txt".into()));
+    // Codex takes one back.
+    let e = from(
+        &mut c,
+        None,
+        "serverRequest/resolved",
+        json!({"requestId": 7}),
+    );
+    assert_eq!(e, [Event::AskGone("codex-7".into())]);
+    // The chat's turn ends with one open: its card goes, so it hears a no.
+    from(&mut c, Some(8), how, json!({"itemId": "f"}));
+    let e = end(&mut c, "completed", &Value::Null);
+    assert!(e.contains(&Event::AskGone("codex-8".into())), "{e:?}");
+    let all = sent(&mut c);
+    assert_eq!(
+        (&all[0]["id"], &all[0]["result"]["decision"]),
+        (&json!(8), &json!("decline"))
+    );
 }
 
 #[test]

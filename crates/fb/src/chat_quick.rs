@@ -294,7 +294,9 @@ impl Ctl {
     /// The bar's text, or a page's errors, to the chat: the one in the panel, else the last one used in the past hour, else
     /// a new one. The panel stays as it is.
     pub(crate) fn quick_to_chat(&mut self, msg: &Msg) -> Sent {
-        let id = match self.chat_in_panel() {
+        let of_bar = !msg.of_page();
+        let pick = self.win.picker.pick.clone();
+        let mut id = match self.chat_in_panel() {
             Some(id) if self.chat.chats.front().is_some() => id.to_string(),
             _ => {
                 let all = self.chat.chats.all.iter().filter(|c| !c.empty());
@@ -310,8 +312,12 @@ impl Ctl {
                 self.chat.chats.shown.clone()
             }
         };
-        let of_bar = !msg.of_page();
-        let pick = self.win.picker.pick.clone();
+        // For another tool than the one at work there: that work goes on, and this gets a chat of its own.
+        let works = |c: &mut One| c.busy() && c.other_tool(pick.agent);
+        if of_bar && self.chat.chats.get(&id).is_some_and(works) {
+            self.chat_empty();
+            id.clone_from(&self.chat.chats.shown);
+        }
         let win = self.win_id;
         let Some(c) = self.chat.chats.get(&id) else {
             return self.chat_not_sent(msg);
