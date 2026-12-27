@@ -99,6 +99,7 @@ mod chat_quick;
 #[cfg(test)]
 mod chat_side_test;
 mod chat_store;
+mod chat_tools;
 #[cfg(test)]
 mod chip_test;
 mod claude_args;

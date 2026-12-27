@@ -18,6 +18,8 @@ use fb_guard::read_capped;
 use fb_win::atomic::write_atomic;
 use serde_json::{Value, json};
 
+use crate::quick_agent::{Agent, Pick};
+
 /// A chat goes this long after its last message.
 pub const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
 pub const TITLE_MAX: usize = 80;
@@ -37,10 +39,25 @@ pub struct Head {
     pub title: String,
     /// Its last message (ms since 1970).
     pub used: i64,
-    pub model: String,
-    /// The tool's session, and that the tool has it.
+    /// The tool and model the next message is for.
+    pub pick: Pick,
+    /// The session, the tool it is with, and that the tool has it.
     pub session: String,
+    pub of: Option<Agent>,
     pub begun: bool,
+    /// The tools that ran in its folder, so that each deletes its own copy. `None`: not known.
+    pub tools: Option<Vec<Agent>>,
+}
+
+impl Head {
+    /// `agent` ran in the chat's folder, so it may keep something of it.
+    pub fn ran(&mut self, agent: Agent) {
+        if let Some(all) = &mut self.tools
+            && !all.contains(&agent)
+        {
+            all.push(agent);
+        }
+    }
 }
 
 /// The form of our ids. Nothing else ever becomes a path or an argument.
@@ -64,6 +81,7 @@ pub fn folder(profile: &Path, id: &str) -> Option<PathBuf> {
 fn line(i: &Item) -> Value {
     match i {
         Item::Mine { text, .. } => json!({"me": text}),
+        Item::Note(text) => json!({"note": text}),
         Item::Answer { text, steps, end } => {
             let steps: Vec<Value> = steps.iter().map(|s| json!([s.title, s.ok])).collect();
             let end = match end {
@@ -83,6 +101,9 @@ fn item(v: &Value) -> Option<Item> {
             id: String::new(),
             text: t.to_string(),
         });
+    }
+    if let Some(t) = v["note"].as_str() {
+        return Some(Item::Note(t.to_string()));
     }
     let steps = v["steps"].as_array().into_iter().flatten();
     let steps = steps.filter_map(|s| {
@@ -107,7 +128,9 @@ fn item(v: &Value) -> Option<Item> {
 /// The whole file of a chat.
 pub fn text(h: &Head, items: &[Item]) -> String {
     let head = json!({
-        "v": 1, "title": h.title, "used": h.used, "model": h.model, "session": h.session, "begun": h.begun,
+        "v": 1, "title": h.title, "used": h.used, "agent": h.pick.agent.word(), "model": h.pick.model,
+        "session": h.session, "of": h.of.map(Agent::word), "begun": h.begun,
+        "tools": h.tools.as_ref().map(|t| t.iter().map(|a| a.word()).collect::<Vec<_>>()),
     });
     let lines: Vec<String> = items.iter().map(|i| line(i).to_string()).collect();
     let mut left = SAVE_MAX;
@@ -137,13 +160,23 @@ fn head(line: &str) -> Option<Head> {
     let v: Value = serde_json::from_str(line).ok()?;
     let s = |k: &str| v[k].as_str().unwrap_or_default();
     let session = Some(s("session")).filter(|s| is_id(s)).unwrap_or_default();
+    let agent = |v: &Value| v.as_str().and_then(Agent::from_word);
+    // Before 2026-12-27 a chat had Claude only, and did not say so.
+    let first = v["agent"].is_null();
+    let tools = v["tools"].as_array();
+    let tools = tools.map(|all| all.iter().filter_map(agent).collect());
     (v["v"] == 1).then(|| Head {
         title: crate::helper::clean_text(s("title"), TITLE_MAX),
         // As it is, also when it is still to come: the clock may be the one that is wrong now.
         used: v["used"].as_i64().unwrap_or(0).max(0),
-        model: s("model").chars().take(100).collect(),
+        pick: Pick {
+            agent: agent(&v["agent"]).unwrap_or_default(),
+            model: s("model").chars().take(100).collect(),
+        },
         session: session.to_string(),
+        of: agent(&v["of"]).or((first && !session.is_empty()).then_some(Agent::Claude)),
         begun: v["begun"] == true && !session.is_empty(),
+        tools: tools.or_else(|| first.then(|| vec![Agent::Claude])),
     })
 }
 
@@ -222,26 +255,59 @@ pub fn find(profile: &Path, now: i64) -> Found {
     // Folders of chats with no file: the first version of the chat kept none.
     for (id, at) in names(&profile.join("chats")) {
         let known = out.gone.contains(&id) || out.chats.iter().any(|(c, _)| *c == id);
-        if is_id(&id) && !known && at.elapsed().is_ok_and(|t| t > KEEP) && mark(profile, &id) {
+        if is_id(&id) && !known && at.elapsed().is_ok_and(|t| t > KEEP) && mark(profile, &id, None)
+        {
             out.gone.push(id);
         }
     }
     out
 }
 
-/// The chat is gone for the person; what is left of it is owed.
-fn mark(profile: &Path, id: &str) -> bool {
+/// The chat is gone for the person; what is left of it is owed, by `tools` among others.
+fn mark(profile: &Path, id: &str, tools: Option<&[Agent]>) -> bool {
     if !is_id(id) {
         return false;
     }
     let dir = logs(profile);
+    let owes = tools.map(|t| t.iter().map(|a| a.word()).collect::<Vec<_>>());
+    let owes = owes.map(|t| format!("tools {}", t.join(" ")));
     let ok = std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(dir.join(format!("{id}.gone")), ""));
+        .and_then(|()| std::fs::write(dir.join(format!("{id}.gone")), owes.unwrap_or_default()));
     if let Err(e) = &ok {
         log::warn!("a chat that goes was not marked: {e}");
     }
     let _ = remove(&dir.join(format!("{id}.jsonl")));
     ok.is_ok()
+}
+
+/// The tools whose copy is owed, by the chat's mark; `None`: it does not say.
+fn owes(profile: &Path, id: &str) -> Option<Vec<Agent>> {
+    let f = std::fs::File::open(logs(profile).join(format!("{id}.gone"))).ok()?;
+    let text = String::from_utf8(read_capped(f, 1024).ok()?).ok()?;
+    let words = text.strip_prefix("tools ")?.split_whitespace();
+    Some(words.filter_map(Agent::from_word).collect())
+}
+
+/// The tools' own copies of a chat go.
+fn tools_forget(
+    profile: &Path,
+    id: &str,
+    find: impl Fn(Agent) -> Result<Tool, String>,
+) -> Result<(), String> {
+    let dir = folder(profile, id).ok_or("not a chat's id")?;
+    let codex = |t| crate::chat_tools::forget_codex(profile, &dir, t);
+    let Some(all) = owes(profile, id) else {
+        // It had Claude, and maybe Codex, if that is here.
+        find(Agent::Claude).and_then(|t| purge(profile, id, &t))?;
+        return find(Agent::Codex).map_or(Ok(()), codex);
+    };
+    // Each is tried, whatever the others say.
+    let done = all.iter().map(|a| match a {
+        Agent::Claude => find(*a).and_then(|t| purge(profile, id, &t)),
+        Agent::Codex => find(*a).and_then(codex),
+        Agent::Agy => Err("Antigravity's cannot be deleted by this version".into()),
+    });
+    done.collect::<Vec<_>>().into_iter().collect()
 }
 
 /// How the tool's own copy of a chat is deleted.
@@ -291,9 +357,13 @@ fn purge(profile: &Path, id: &str, tool: &Tool) -> Result<(), String> {
 
 /// The rest of a chat goes: the tool's copy, its folder, our file if it is still there, and then the mark. What fails stays
 /// owed.
-pub fn clean(profile: &Path, id: &str, tool: Result<Tool, String>) -> Result<(), String> {
+pub fn clean(
+    profile: &Path,
+    id: &str,
+    find: impl Fn(Agent) -> Result<Tool, String>,
+) -> Result<(), String> {
     let dir = folder(profile, id).ok_or("not a chat's id")?;
-    let tools = tool.and_then(|t| purge(profile, id, &t));
+    let tools = tools_forget(profile, id, find);
     // What the tool had started may still hold a file for a moment.
     let mut left = Ok(());
     for _ in 0..10 {
@@ -385,11 +455,11 @@ impl Store {
         });
     }
 
-    /// The person's side of a chat goes now.
-    pub fn forget(&self, id: &str) {
+    /// The person's side of a chat goes now. `tools`: those that ran in it.
+    pub fn forget(&self, id: &str, tools: Option<Vec<Agent>>) {
         let id = id.to_string();
         self.then(move |p| {
-            mark(p, &id);
+            mark(p, &id, tools.as_deref());
         });
     }
 
@@ -431,9 +501,14 @@ mod tests {
         let h = Head {
             title: "Chargers".into(),
             used: 5,
-            model: "opus".into(),
+            pick: Pick {
+                agent: Agent::Codex,
+                model: "gpt-6-luna".into(),
+            },
             session: B.into(),
+            of: Some(Agent::Claude),
             begun: true,
+            tools: Some(vec![Agent::Claude, Agent::Codex]),
         };
         let answer = |end| Item::Answer {
             text: "One\ntwo".into(),
@@ -448,6 +523,7 @@ mod tests {
         let items = [
             mine("Hi \u{1f600}\n\"x\""),
             answer(Some(End::Done)),
+            Item::Note("Codex goes on from here".into()),
             answer(Some(failed)),
         ];
         save(d.path(), A, &text(&h, &items));
@@ -511,8 +587,8 @@ mod tests {
             &format!("{A}\\.."),
         ] {
             assert_eq!(folder(d.path(), bad), None, "{bad}");
-            assert!(!mark(d.path(), bad), "{bad}");
-            assert!(clean(d.path(), bad, Err("no".into())).is_err(), "{bad}");
+            assert!(!mark(d.path(), bad, None), "{bad}");
+            assert!(clean(d.path(), bad, |_| Err("no".into())).is_err(), "{bad}");
         }
         assert_eq!(folder(d.path(), A), Some(d.path().join("chats").join(A)));
     }
@@ -523,7 +599,7 @@ mod tests {
         let dir = folder(d.path(), A).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         save(d.path(), A, &text(&Head::default(), &[mine("x")]));
-        assert!(mark(d.path(), A));
+        assert!(mark(d.path(), A, None));
         let owed = |p| find(p, 9);
         assert_eq!(
             (owed(d.path()).chats.len(), owed(d.path()).gone),
@@ -533,13 +609,19 @@ mod tests {
         save(d.path(), A, "left");
         std::fs::write(logs(d.path()).join(format!("{A}.jsonl.tmp")), "cut").unwrap();
         // No tool: our folder goes, the tool's copy is still owed.
-        assert!(clean(d.path(), A, Err("no tool".into())).is_err());
+        assert!(clean(d.path(), A, |_| Err("no tool".into())).is_err());
         assert!(!dir.exists() && owed(d.path()).gone == [A]);
         let tool = |name: &str, body: &str| {
             let f = d.path().join(name);
             std::fs::write(&f, body).unwrap();
-            let env = std::env::vars().collect();
-            Ok(Tool { program: f, env })
+            // It is Claude's; Codex is not on this PC.
+            move |a| match a {
+                Agent::Claude => Ok(Tool {
+                    program: f.clone(),
+                    env: std::env::vars().collect(),
+                }),
+                _ => Err("not here".into()),
+            }
         };
         assert!(clean(d.path(), A, tool("bad.cmd", "@exit 3\r\n")).is_err());
         assert_eq!(owed(d.path()).gone, [A]);
@@ -550,5 +632,31 @@ mod tests {
         assert_eq!(names(&logs(d.path())).len(), 0, "nothing of it is left");
         let said = std::fs::read_to_string(args).unwrap().replace('"', "");
         assert_eq!(said.trim(), format!("purge --yes {}", dir.display()));
+    }
+
+    #[test]
+    fn each_tool_that_ran_in_it_owes_its_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let asked = |tools: Option<&[Agent]>| {
+            assert!(mark(d.path(), A, tools));
+            let all = std::cell::RefCell::new(Vec::new());
+            let r = clean(d.path(), A, |a| {
+                all.borrow_mut().push(a);
+                Err("no tool".into())
+            });
+            (all.into_inner(), r.is_ok())
+        };
+        use Agent::{Claude, Codex};
+        assert_eq!(asked(Some(&[Claude, Codex])), (vec![Claude, Codex], false));
+        assert_eq!(asked(Some(&[Codex])), (vec![Codex], false));
+        // None ran: nothing is owed, whatever is on this PC.
+        assert_eq!(asked(Some(&[])), (vec![], true));
+        assert_eq!(asked(None), (vec![Claude], false));
+        // A chat of a version that had Claude only.
+        let old = json!({"v": 1, "title": "x", "model": "opus", "session": B, "begun": true});
+        let h = head(&old.to_string()).unwrap();
+        assert_eq!((h.of, h.tools), (Some(Claude), Some(vec![Claude])));
+        assert_eq!((h.pick.agent, h.pick.model.as_str()), (Claude, "opus"));
+        assert_eq!(head(&text(&Head::default(), &[])).unwrap().tools, None);
     }
 }

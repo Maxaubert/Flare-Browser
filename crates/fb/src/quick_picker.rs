@@ -293,9 +293,10 @@ impl Ctl {
         if let Some(l) = codex.as_ref().filter(|_| p.codex != codex) {
             log::info!("codex models: {} read", l.len());
         }
-        p.tools = Some(tools);
-        p.codex = codex;
+        p.tools = Some(tools.clone());
+        p.codex.clone_from(&codex);
         p.loading = !done;
+        self.chat_tools_found(&tools, codex.as_ref());
         self.picker_news();
     }
 

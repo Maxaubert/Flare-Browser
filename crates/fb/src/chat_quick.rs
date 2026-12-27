@@ -12,8 +12,9 @@ use serde_json::Value;
 
 use crate::chat_glue::ANSWER_AFTER;
 use crate::chat_list::One;
+use crate::chat_tools::IN_CHAT;
 use crate::helper::{self, CARD_TITLE_MAX, CARD_VERDICT_MAX};
-use crate::quick_agent::{Agent, Running};
+use crate::quick_agent::Running;
 use crate::quick_attach::{self, Attachment};
 use crate::quick_glue::{
     CardAction, CardKind, CardModel, Mood, Msg, Question, QuestionOption, Sent,
@@ -153,7 +154,7 @@ fn asks_for(tool: &str, detail: &[(String, String)]) -> String {
 }
 
 /// The card of a question: one with options is answered on it, a permission in the chat, where all of it shows.
-pub(crate) fn ask_card(key: u64, a: &Ask) -> CardModel {
+pub(crate) fn ask_card(key: u64, who: &str, a: &Ask) -> CardModel {
     let mut c = match &a.kind {
         AskKind::Permission {
             tool,
@@ -163,7 +164,7 @@ pub(crate) fn ask_card(key: u64, a: &Ask) -> CardModel {
         } => {
             let what = asks_for(tool, detail);
             let mut c = CardModel::needs_you(&helper::clean_text(&what, CARD_VERDICT_MAX));
-            c.title = helper::clean_text(&format!("Claude asks: {title}?"), CARD_TITLE_MAX);
+            c.title = helper::clean_text(&format!("{who} asks: {title}?"), CARD_TITLE_MAX);
             if what.is_empty() {
                 c.verdict = "It waits for your answer in the chat.".into();
             }
@@ -204,15 +205,22 @@ fn question(q: &fb_agents::Question) -> Question {
 }
 
 /// The card of a turn that ended out of sight. None: the person stopped it.
-pub(crate) fn end_card(key: u64, text: &str, end: &End) -> Option<CardModel> {
+pub(crate) fn end_card(key: u64, who: &str, text: &str, end: &End) -> Option<CardModel> {
     let mut c = match end {
         End::Stopped => return None,
         End::Done if text.trim().is_empty() => {
             let mut c = CardModel::from_reply("");
+            c.title = format!("{who} replied");
             c.verdict = "The reply is in the chat.".into();
             c
         }
-        End::Done => CardModel::from_reply(text),
+        End::Done => {
+            let mut c = CardModel::from_reply(text);
+            if c.title == "Claude replied" {
+                c.title = format!("{who} replied");
+            }
+            c
+        }
         End::Failed(why) => {
             // A notice: its words are plain text, with no links.
             let mut c = CardModel::needs_you("");
@@ -246,9 +254,10 @@ impl Ctl {
         self.chat.on && !self.shell.private() && !self.ending
     }
 
-    /// The bar's text goes to the chat, not to the terminal: the chat has Claude only (docs/chat-plan.md steps 5 and 6).
+    /// The bar's text goes to the chat, not to the terminal, when the chat has the tool (Antigravity:
+    /// docs/chat-plan.md step 6).
     pub(crate) fn quick_in_chat(&self) -> bool {
-        self.quick_chat_on() && self.win.picker.pick.agent == Agent::Claude
+        self.quick_chat_on() && IN_CHAT.contains(&self.win.picker.pick.agent)
     }
 
     /// What the bar's pick is held against: the terminal's agent, or for the chat the pick itself (it takes any model
@@ -302,12 +311,12 @@ impl Ctl {
             }
         };
         let of_bar = !msg.of_page();
-        let model = self.win.picker.pick.model.clone();
+        let pick = self.win.picker.pick.clone();
         let win = self.win_id;
         let Some(c) = self.chat.chats.get(&id) else {
             return self.chat_not_sent(msg);
         };
-        let (key, state) = (c.key.0, c.chat.state());
+        let (key, state, who) = (c.key.0, c.chat.state(), c.speaker());
         if state == State::NeedsYou {
             log::info!("a quick message was not sent: the chat waits for the person");
             self.win.quick.refused = None;
@@ -317,13 +326,13 @@ impl Ctl {
             } else {
                 "Answer it in the chat. The page's errors were not sent."
             });
-            card.title = "Claude asked you something first".into();
+            card.title = format!("{who} asked you something first");
             (card.action, card.to, card.blocking) = (Some(CardAction::OpenChat), Some(key), false);
             self.show_card(card);
             return Sent::Refused;
         }
         if of_bar {
-            self.chat_model(&id, model);
+            self.chat_model(&id, pick);
         }
         let told = quick_attach::compose(&msg.text, &msg.attach);
         let shows = if of_bar {
@@ -333,7 +342,7 @@ impl Ctl {
         };
         let seen = self.chat_seen_now(&id);
         let draft = self.chat.chats.get(&id).map(|c| c.draft.clone());
-        let Some(sent) = self.chat_say(&id, shows, Some(told.clone())) else {
+        let Some(sent) = self.chat_say(&id, shows, Some((told.clone(), !seen))) else {
             return self.chat_not_sent(msg);
         };
         if let Some(c) = self.chat.chats.get(&id) {
@@ -385,7 +394,8 @@ impl Ctl {
     /// Chat `id` heard from its tool: its cards and the send dot follow, in that order.
     pub(crate) fn chat_news(&mut self, id: &str, news: Vec<News>) {
         let seen = self.chat_seen_now(id);
-        let Some((key, from)) = self.chat.chats.get(id).map(|c| (c.key.0, c.told.win)) else {
+        let c = self.chat.chats.get(id);
+        let Some((key, from, who)) = c.map(|c| (c.key.0, c.told.win, c.speaker())) else {
             return;
         };
         for n in news {
@@ -411,7 +421,7 @@ impl Ctl {
                     }
                     if !seen
                         && !(carded && end == End::Done)
-                        && let Some(card) = end_card(key, &text, &end)
+                        && let Some(card) = end_card(key, who, &text, &end)
                     {
                         self.chat_card(from, card);
                     }
@@ -442,13 +452,13 @@ impl Ctl {
         let Some(c) = self.chat.chats.get(id) else {
             return;
         };
-        let (key, from) = (c.key.0, c.told.win);
+        let (key, from, who) = (c.key.0, c.told.win, c.speaker());
         let first = c.chat.asks.first();
         let now = first.map(|a| a.id.clone()).unwrap_or_default();
         if c.told.ask == now {
             return;
         }
-        let card = first.filter(|_| !seen).map(|a| ask_card(key, a));
+        let card = first.filter(|_| !seen).map(|a| ask_card(key, who, a));
         // It takes the place of a card Claude made in this turn, so the turn's end has one again.
         c.told.carded &= card.is_none();
         // With no window to show it in, it waits for one (`chat_asks_wait`).
@@ -621,6 +631,7 @@ mod tests {
         };
         let c = ask_card(
             KEYS,
+            "Claude",
             &ask(AskKind::Permission {
                 tool: "Bash".into(),
                 title: "Run a command".into(),
@@ -634,6 +645,7 @@ mod tests {
         assert_eq!(c.action, Some(CardAction::OpenChat));
         let c = ask_card(
             KEYS,
+            "Claude",
             &ask(AskKind::Questions(vec![fb_agents::Question {
                 text: "Which?".into(),
                 options: vec![
@@ -672,24 +684,24 @@ mod tests {
 
     #[test]
     fn a_turn_that_ended_has_a_card_unless_the_person_stopped_it() {
-        let c = end_card(KEYS, "Done.\nAll of it.\nMore.", &End::Done).unwrap();
+        let c = end_card(KEYS, "Claude", "Done.\nAll of it.\nMore.", &End::Done).unwrap();
         assert_eq!((c.title.as_str(), c.body), ("Done.", None));
         assert_eq!(c.action, Some(CardAction::OpenChat));
         assert!(
-            end_card(KEYS, "", &End::Done)
+            end_card(KEYS, "Claude", "", &End::Done)
                 .unwrap()
                 .verdict
                 .contains("in the chat")
         );
-        assert_eq!(end_card(KEYS, "x", &End::Stopped), None);
-        let c = end_card(KEYS, "x", &End::Failed("No sign-in.".into())).unwrap();
+        assert_eq!(end_card(KEYS, "Claude", "x", &End::Stopped), None);
+        let c = end_card(KEYS, "Claude", "x", &End::Failed("No sign-in.".into())).unwrap();
         assert_eq!((c.mood, c.verdict.as_str()), (Mood::Sad, "No sign-in."));
     }
 
     #[test]
     fn a_quick_message_behind_a_running_turn_keeps_its_own_card_and_dot() {
         use fb_agents::Event;
-        let mut c = One::new("c".into(), "m");
+        let mut c = One::new("c".into(), &Default::default());
         c.said("a", "one");
         assert_eq!(c.apply_told(Event::Took("a".into())), []);
         c.said("b", "two");

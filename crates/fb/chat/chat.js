@@ -7,17 +7,18 @@
   const tell = (t, more) => host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
   const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
-  const CLAUDE = '__CLAUDE__';
+  const LOGO = { claude: '__CLAUDE__', codex: '__CODEX__' };
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const svg = (e, s) => { e.innerHTML = s; return e; };
-  let items = [], rows = [], asks = new Map(), now = { state: 'idle', model: '', models: [] }, stick = true, last = 0, open = new Set();
+  let items = [], rows = [], asks = new Map(), now = { state: 'idle', agent: 'claude', model: '', models: [] }, stick = true, last = 0, open = new Set();
   const toFoot = () => { log.scrollTop = log.scrollHeight; last = log.scrollTop; };
 
   svg($('new'), I.plus); svg($('close'), I.x); svg($('all'), I.clock); svg($('down'), I.down);
 
   function mine(it) { return el('div', 'me', it.text); }
+  const note = (it) => el('p', 'turned', it.text);
   function answer(it, n) {
     const box = el('div', 'ai');
     // A long list of steps folds to its last three.
@@ -49,7 +50,7 @@
     return wrap;
   }
   function copied(b, text, on, off) { tell('copy', { text }); on(); setTimeout(off, 1400); }
-  const draw = (n) => (items[n].k === 'me' ? mine(items[n]) : answer(items[n], n));
+  const draw = (n) => ({ me: mine, note }[items[n].k] || answer)(items[n], n);
   // An answer grows many times a second: only what differs is touched, so a click, a selection or a code block's scroll
   // in it stays.
   function kids(a, b) {
@@ -71,9 +72,9 @@
     rows[n] = e;
   }
 
-  function permission(a) {
+  function permission(a, who) {
     const box = el('section', 'ai ask'), h = el('h2', '', `${a.title}?`), dl = el('dl');
-    box.append(h, el('p', 'tool', `Claude asks to use ${a.tool}`));
+    box.append(h, el('p', 'tool', `${who} asks to use ${a.tool}`));
     for (const [k, v] of a.detail) dl.append(el('dt', '', k), el('dd', '', v));
     if (a.detail.length) box.append(dl);
     const btns = el('div', 'btns');
@@ -156,7 +157,7 @@
     for (const [id, e] of asks) if (!ids.has(id)) { e.remove(); asks.delete(id); }
     // The others moved: the second half of a double click must not say yes to one nobody read.
     if (asks.size < before) for (const [id, e] of asks) if (!m.asks.find((a) => a.id === id).questions) hold(e.querySelector('.btns'));
-    for (const a of m.asks) if (!asks.has(a.id)) { const e = a.questions ? questions(a, `${m.chat} ${a.id}`) : permission(a); e.classList.add('fresh'); asks.set(a.id, e); log.append(e);
+    for (const a of m.asks) if (!asks.has(a.id)) { const e = a.questions ? questions(a, `${m.chat} ${a.id}`) : permission(a, m.asker); e.classList.add('fresh'); asks.set(a.id, e); log.append(e);
       if (log.hidden) came = e; else place(e);
     }
     for (const k of half.keys()) if (k.startsWith(`${m.chat} `) && !ids.has(k.slice(`${m.chat} `.length))) half.delete(k);
@@ -168,10 +169,10 @@
     now = m;
     if (m.loading && !m.len) { const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('aria-label', 'Loading'); log.append(w); }
     else if (!m.len && !m.asks.length && !m.note) {
-      const e = svg(el('div', 'new'), CLAUDE); e.append(el('b', '', 'What are you looking for?'), m.about); log.append(e);
+      const e = svg(el('div', 'new'), LOGO[m.agent]); e.append(el('b', '', 'What are you looking for?'), m.about); log.append(e);
     }
-    const name = m.models.find((x) => x.id === m.model)?.name || m.model;
-    svg(chip, CLAUDE); chip.append(el('span', '', name)); chip.insertAdjacentHTML('beforeend', I.dn); chip.setAttribute('aria-label', `Model: ${name}`);
+    const name = m.name;
+    svg(chip, LOGO[m.agent]); chip.append(el('span', '', name)); chip.insertAdjacentHTML('beforeend', I.dn); chip.setAttribute('aria-label', `Model: ${name}`);
     button();
     if (stick) toFoot();
   }
@@ -248,9 +249,9 @@
   chip.onclick = () => {
     if (!menu.hidden) return shut();
     menu.replaceChildren(...now.models.map((m) => {
-      const b = svg(el('button'), CLAUDE); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', m.id === now.model);
-      b.append(el('span', '', m.name)); if (m.id === now.model) b.insertAdjacentHTML('beforeend', I.ok);
-      b.onclick = () => { shut(); tell('model', { id: m.id }); field.focus(); };
+      const on = m.id === now.model && m.agent === now.agent, b = svg(el('button'), LOGO[m.agent]); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', on);
+      b.append(el('span', '', m.name)); if (on) b.insertAdjacentHTML('beforeend', I.ok);
+      b.onclick = () => { shut(); tell('model', { agent: m.agent, id: m.id }); field.focus(); };
       return b;
     }));
     menu.hidden = false; chip.setAttribute('aria-expanded', 'true');

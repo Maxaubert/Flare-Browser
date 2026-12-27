@@ -694,6 +694,24 @@ impl Ctl {
         r
     }
 
+    /// The page in front, for the note that goes with a prompt ([`helper::hook_note`]).
+    pub(crate) fn page_facts(&self, private: bool, quick: &Value) -> Value {
+        let actions = self.helper.actions;
+        if private {
+            return json!({"private": true, "actions": actions, "quick": quick});
+        }
+        let p = self.shell.page();
+        json!({
+            "tab": self.shell.active(),
+            "url": helper::clean_text(&p.url, helper::HREF_MAX),
+            "title": helper::clean_text(&p.title, helper::FIELD_MAX),
+            "loading": p.loading,
+            "internal": self.shell.internal_page().map(|p| p.label()),
+            "actions": actions,
+            "quick": quick,
+        })
+    }
+
     /// One helper request on the UI thread; the answer goes to `tx` now or when the engine answers.
     pub(crate) fn helper_request(&mut self, method: &str, params: &Value, tx: Sender<String>) {
         let host = &mut self.helper;
@@ -795,24 +813,7 @@ impl Ctl {
                         })
                     });
                 let quick = if chat { json!("chat") } else { json!(quick) };
-                if private {
-                    let _ = tx.send(helper::answer_ok(json!({
-                        "private": true,
-                        "actions": actions,
-                        "quick": quick,
-                    })));
-                    return;
-                }
-                let p = self.shell.page();
-                helper::answer_ok(json!({
-                    "tab": front,
-                    "url": helper::clean_text(&p.url, helper::HREF_MAX),
-                    "title": helper::clean_text(&p.title, helper::FIELD_MAX),
-                    "loading": p.loading,
-                    "internal": internal,
-                    "actions": actions,
-                    "quick": quick,
-                }))
+                helper::answer_ok(self.page_facts(private, &quick))
             }
             "card" => match self.in_sender(params, |c| match params["term"].as_u64() {
                 Some(k) if crate::chat_quick::is_chat(k) => c.chat_helper_card(k, params),

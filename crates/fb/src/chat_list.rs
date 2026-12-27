@@ -11,9 +11,11 @@ use fb_agents::{Chat, End, Event};
 use serde_json::{Value, json};
 use slint::Model as _;
 
-use crate::chat_glue::{Live, find_tool, new_id};
+use crate::chat_glue::new_id;
 use crate::chat_quick::{self, Key, News, Told};
 use crate::chat_store::{self, Found, Head, KEEP, TITLE_MAX};
+use crate::chat_tools::{Live, find_tool};
+use crate::quick_agent::{Agent, DEFAULT, Pick};
 use crate::shell::WinId;
 use crate::{AgentRow, AppWindow, Ctl, agents, helper, library, with_app};
 
@@ -53,11 +55,13 @@ pub struct One {
     unseen: bool,
     unsaved: Option<Instant>,
     pub live: Option<Live>,
-    /// A process is being started; the messages that wait for it.
+    /// A process is being started, first of all by reading what was said (`wait_read`); the messages that wait for it (id,
+    /// text, a quick one).
     pub starting: bool,
-    pub waiting: Vec<(String, String)>,
-    /// The model it was started with, and a Stop that came before it ran.
-    pub started_with: String,
+    pub wait_read: bool,
+    pub waiting: Vec<(String, String, bool)>,
+    /// What it was started with, and a Stop that came before it ran.
+    pub started_with: Pick,
     pub stop_asked: bool,
     /// Typed and not sent.
     pub draft: String,
@@ -68,11 +72,12 @@ pub struct One {
 }
 
 impl One {
-    pub fn new(id: String, model: &str) -> Self {
+    pub fn new(id: String, pick: &Pick) -> Self {
         Self {
             id,
             head: Head {
-                model: model.to_string(),
+                pick: pick.clone(),
+                tools: Some(Vec::new()),
                 ..Head::default()
             },
             loaded: true,
@@ -83,6 +88,40 @@ impl One {
     /// When it was last used (ms since 1970): a message of the person's, or a change in this run.
     pub fn last(&self) -> i64 {
         self.head.used.max(self.changed)
+    }
+
+    /// The tool that runs in it, or is being started, if any.
+    fn runs(&self) -> Option<Agent> {
+        let starts = self.starting && !self.wait_read;
+        let live = self.live.as_ref().map(|l| l.agent);
+        live.or(starts.then_some(self.started_with.agent))
+    }
+
+    /// `agent` is not the tool that runs in it or has its session.
+    pub fn other_tool(&self, agent: Agent) -> bool {
+        self.runs().or(self.head.of).is_some_and(|a| a != agent)
+    }
+
+    /// Who speaks in it now, by name.
+    pub fn speaker(&self) -> &'static str {
+        self.runs().unwrap_or(self.head.pick.agent).name()
+    }
+
+    /// The process that runs changes to the model picked, if that is one of its own.
+    pub fn live_model(&mut self) {
+        let pick = &self.head.pick;
+        if let Some(l) = &mut self.live
+            && l.agent == pick.agent
+            && pick.model != DEFAULT
+        {
+            l.run.model(&pick.model);
+        }
+    }
+
+    /// The next start begins a new session.
+    pub fn forget_session(&mut self) {
+        self.head.session.clear();
+        (self.head.begun, self.head.of) = (false, None);
     }
 
     /// Nothing was ever said in it: it is in no list and no file.
@@ -183,6 +222,7 @@ impl One {
             title: self.head.title.clone(),
             line,
             state,
+            icon: self.head.pick.agent.index(),
             news: state != State::Idle || self.unseen,
             sure: false,
         }
@@ -201,6 +241,8 @@ pub struct Row {
     title: String,
     line: String,
     pub state: State,
+    /// The tool's.
+    icon: i32,
     /// It works, needs the person, or ended with nobody looking.
     news: bool,
     /// Its delete button was clicked once.
@@ -331,7 +373,7 @@ impl Chats {
             .map(|r| AgentRow {
                 id: r.id.as_str().into(),
                 window: 0,
-                icon: 0,
+                icon: r.icon,
                 line1: r.title.as_str().into(),
                 line2: if r.sure {
                     "Click again to delete".into()
@@ -386,8 +428,8 @@ impl Ctl {
     pub(crate) fn chat_front(&mut self) -> Option<&mut One> {
         if self.chat.chats.front().is_none() {
             let id = new_id()?;
-            let model = self.chat.model.clone();
-            self.chat.chats.all.push(One::new(id.clone(), &model));
+            let new = One::new(id.clone(), &self.chat.pick);
+            self.chat.chats.all.push(new);
             self.chat.chats.shown = id;
         }
         let id = self.chat.chats.shown.clone();
@@ -422,7 +464,7 @@ impl Ctl {
     }
 
     /// Reads the messages of chat `id`, unless they are here or on their way.
-    fn chat_load(&mut self, id: &str) {
+    pub(crate) fn chat_load(&mut self, id: &str) {
         let chats = &mut self.chat.chats;
         let Some(c) = chats.get(id) else { return };
         if c.loaded || std::mem::replace(&mut c.loading, true) {
@@ -438,12 +480,12 @@ impl Ctl {
     pub(crate) fn chat_empty(&mut self) {
         let empty = self.chat.chats.all.iter().find(|c| c.empty());
         let id = empty.map(|c| c.id.clone()).unwrap_or_default();
-        let model = self.chat.model.clone();
+        let pick = self.chat.pick.clone();
         self.chat.chats.shown = id.clone();
         if let Some(c) = self.chat_front()
             && c.draft.is_empty()
         {
-            c.head.model = model;
+            c.head.pick = pick;
         }
         let id = self.chat.chats.shown.clone();
         self.chat_to(&id);
@@ -459,6 +501,7 @@ impl Ctl {
             Ok(items) => items,
             Err(e) => {
                 log::warn!("a chat could not be read: {e}");
+                self.chat_start_read(id);
                 return self.chat_push(false);
             }
         };
@@ -468,8 +511,17 @@ impl Ctl {
         if c.unsaved.is_some() {
             self.chat.chats.save(id);
         }
+        self.chat_start_read(id);
         self.chat_push(false);
         self.write_state();
+    }
+
+    /// The start that waited for what was said in chat `id` goes on.
+    fn chat_start_read(&mut self, id: &str) {
+        let c = self.chat.chats.get(id);
+        if c.is_some_and(|c| std::mem::take(&mut c.wait_read)) {
+            self.chat_start(id);
+        }
     }
 
     /// Writes chat `id` now.
@@ -602,9 +654,15 @@ impl Ctl {
         };
         let mut c = chats.all.remove(at);
         let key = c.key.0;
-        chats.store.forget(id);
+        let mut tools = c.head.tools.take();
+        if let (Some(all), Some(a)) = (&mut tools, c.runs())
+            && !all.contains(&a)
+        {
+            all.push(a);
+        }
+        chats.store.forget(id, tools);
         chats.dropped.insert(id.to_string());
-        if c.starting {
+        if c.starting && !c.wait_read {
             chats.late.insert(id.to_string());
         } else {
             self.chat_clean(id, c.live.take());
@@ -621,8 +679,11 @@ impl Ctl {
         self.write_state();
     }
 
-    /// A start that came for a chat that is gone. False: it is only an older start.
+    /// A start that came for a chat that is gone, or that went on without it.
     pub(crate) fn chat_came_late(&mut self, id: &str, live: Option<Live>) {
+        if let (Some(c), Some(l)) = (self.chat.chats.get(id), &live) {
+            c.head.ran(l.agent);
+        }
         if self.chat.chats.late.remove(id) {
             self.chat_clean(id, live);
         }
@@ -634,12 +695,12 @@ impl Ctl {
         if let Some(l) = &mut live {
             l.kill();
         }
-        let (id, stand_in, e2e) = (id.to_string(), self.chat.stand_in.clone(), self.e2e);
+        let (id, stand_ins, e2e) = (id.to_string(), self.chat.stand_ins.clone(), self.e2e);
         self.chat.chats.store.clean_with(move |p| {
             if let Some(l) = live {
                 l.end();
             }
-            match chat_store::clean(p, &id, find_tool(p, stand_in, e2e)) {
+            match chat_store::clean(p, &id, |a| find_tool(a, p, &stand_ins, e2e)) {
                 Ok(()) => log::info!("a chat is deleted, with the tool's copy"),
                 Err(e) => {
                     log::warn!("a chat is not wholly deleted yet, the next start tries again: {e}")
@@ -751,7 +812,7 @@ impl Ctl {
             c.waiting.clear();
             c.asked_at.clear();
             c.told = Told::default();
-            (c.starting, c.stop_asked) = (false, false);
+            (c.starting, c.wait_read, c.stop_asked) = (false, false, false);
         }
         let ids = self.chat.chats.all.iter().filter(|c| c.unsaved.is_some());
         let ids: Vec<String> = ids.map(|c| c.id.clone()).collect();
@@ -772,7 +833,7 @@ mod tests {
     const MIN: i64 = 60_000;
 
     fn chat(id: &str, used: i64) -> One {
-        let mut c = One::new(id.into(), "m");
+        let mut c = One::new(id.into(), &Pick::default());
         c.said("1", &format!("chat {id}"));
         c.apply(Event::Took("1".into()));
         c.apply(Event::TurnEnd(End::Done));
@@ -841,12 +902,29 @@ mod tests {
         let mut chats = Chats::new(d.path());
         chats.all = (1..=6).map(|n| chat(&n.to_string(), n * MIN)).collect();
         chats.all.iter_mut().for_each(|c| c.unseen = false);
-        chats.all.push(One::new("empty".into(), "m"));
+        chats.all.push(One::new("empty".into(), &Pick::default()));
         chats.get("2").unwrap().chat.sent("x", "go on");
         let rows = chats.look();
         let ids = |r: &mut dyn Iterator<Item = &Row>| r.map(|r| r.id.clone()).collect::<String>();
         assert_eq!(ids(&mut rows.iter()), "654321");
         assert_eq!(ids(&mut short(&rows)), "6542");
+    }
+
+    #[test]
+    fn another_tool_is_one_that_neither_runs_nor_has_the_session() {
+        let mut c = chat("a", 5);
+        assert!(!c.other_tool(Agent::Codex), "no tool has it");
+        c.head.of = Some(Agent::Claude);
+        assert!(c.other_tool(Agent::Codex) && !c.other_tool(Agent::Claude));
+        c.head.pick.agent = Agent::Codex;
+        assert_eq!(c.speaker(), "Codex");
+        // One that is being started speaks until the next message.
+        c.starting = true;
+        assert_eq!(c.speaker(), "Claude");
+        c.head.ran(Agent::Claude);
+        c.head.ran(Agent::Claude);
+        c.forget_session();
+        assert_eq!((c.head.of, c.head.tools), (None, Some(vec![Agent::Claude])));
     }
 
     #[test]
