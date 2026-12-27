@@ -134,6 +134,9 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
   `WebBackend::set_view_corners`, rule 13). In the popup `chrome.tabs.getCurrent()` answers
   `undefined` (CDP `Page.addScriptToEvaluateOnNewDocument` before the first navigation; WebView2's
   `AddScriptToExecuteOnDocumentCreated` did not run in the extension's page in our checks). e2e `ext-popup-size` (`--store-id` for Bitwarden).
+- An extension's own window (`chrome.windows.create`, Bitwarden's "Unlock account"): `Shell::ext_window` shows it as a popup at the
+  page's top right. A web page's click looks the same to us, so its view is only ever GIVEN to the engine's request, never sent to
+  the address. `chrome.windows.remove` ends the whole engine: `fb-web/src/ext_workers.rs` replaces it in each worker. e2e `ext-window*`.
 - PR 13: Ctrl+L opens the centered address bar (`ui/omni.slint`, `Shell::open_omni`); a click on the toolbar field
   types inline. It is an overlay (still, view hidden), fades out over the still and goes live at `finish_omni`.
   `Motion.reduce` follows Windows' "Animation effects" (not under `--e2e`). The parked e2e window draws only on a

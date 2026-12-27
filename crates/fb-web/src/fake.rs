@@ -53,6 +53,8 @@ pub enum Call {
     Permission(u64, bool),
     /// `answer_window`: the request's id and the tab that became the window.
     Window(u64, Option<String>),
+    /// `answer_extension_window`: as [`Call::Window`], the tab whose overlay it is.
+    ExtensionWindow(u64, Option<String>),
     /// A pause, resume or cancel of a download under way.
     DownloadControl(u64, DownloadControl),
     /// A find in the tab's page.
@@ -483,6 +485,13 @@ impl WebBackend for FakeWeb {
             .borrow_mut()
             .calls
             .push(Call::Window(ask, tab.map(str::to_string)));
+    }
+
+    fn answer_extension_window(&mut self, ask: u64, tab: Option<&str>) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::ExtensionWindow(ask, tab.map(str::to_string)));
     }
 
     fn answer_download(&mut self, id: u64, save_to: Option<std::path::PathBuf>) {

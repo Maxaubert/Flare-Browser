@@ -162,7 +162,10 @@ impl Shell {
         // The page under the link popup is covered as under an overlay; the popup's own view is no pane.
         let want = if self.overlay_open() || self.win.glance.is_some() {
             // A popup is a view of its own above the page: it would stay over the Slint overlay.
-            if self.win.ext_popup.is_some() {
+            // Only an extension's own window stays over the link popup: a click on that popup's page asked for it.
+            let stays =
+                !self.overlay_open() && self.win.popup_fit.as_ref().is_some_and(|f| f.window);
+            if self.win.ext_popup.is_some() && !stays {
                 let why = format!("an overlay opened ({})", self.overlay_names().join(", "));
                 self.close_ext_popup(&why);
             }

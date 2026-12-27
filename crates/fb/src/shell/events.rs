@@ -227,6 +227,11 @@ impl Shell {
 
     /// Takes in one event of the engine. A key the page handed over may ask the window for something.
     pub fn on_event(&mut self, e: WebEvent) -> Vec<UiAct> {
+        // Whichever page the engine named for it: it opens in the window selected, which is the one in front.
+        if let WebEvent::ExtensionWindow { url, ask, .. } = &e {
+            self.ext_window(url, *ask);
+            return Vec::new();
+        }
         if let WebEvent::NewTab { ask, .. } = &e {
             self.window_ask = *ask;
         }
@@ -571,8 +576,11 @@ impl Shell {
                 return self.on_page_event(e);
             }
             // The page in front took the keys (a click on it): a popup over it closes, as in Chrome.
-            WebEvent::Focus { tab, has: true } if self.active() == Some(tab.as_str()) => {
-                self.close_ext_popup("the page took the keys");
+            // Not one that is still to show: it was asked for by a click in the page.
+            WebEvent::Focus { tab, has: true } if self.shown_tab() == Some(tab.as_str()) => {
+                if !self.popup_waits() {
+                    self.close_ext_popup("the page took the keys");
+                }
             }
             // A click in another pane of the split: that pane is the front tab now. Losing the keys (to the
             // address bar, say) never changes the focused pane.

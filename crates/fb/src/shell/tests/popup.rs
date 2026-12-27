@@ -1,6 +1,7 @@
 //! Tests of `shell/popup.rs`.
 
 use super::*;
+use crate::shell::popup::EXT_WINDOW_WAIT;
 
 #[test]
 fn the_popup_opens_once_after_the_page_loads_in_the_corner() {
@@ -631,4 +632,113 @@ fn a_click_after_the_tooltip_opens_the_popup_and_it_stays() {
     drain(&mut s, &seen);
     assert!(s.ext_popup_open(), "{:?}", s.popup_log());
     assert_eq!(s.popup_log().len(), 1, "{:?}", s.popup_log());
+}
+
+#[test]
+fn a_window_an_extension_asks_for_shows_once_its_page_is_let_through() {
+    let (mut s, fake, seen) = installed_shell(true);
+    s.open("http://127.0.0.1:1/page", rect(800));
+    drain(&mut s, &seen);
+    install_to_bubble(&mut s, &seen);
+    let id = s.exts().buttons()[0].id.clone();
+    let url = s.exts().popup_url(&id).unwrap() + "?uilocation=popout#/lock";
+    let tab = s.active().unwrap().to_string();
+    let slot = Slot::overlay(&tab);
+    let ask = |s: &mut Shell, url: &str, ask: u64| {
+        s.on_event(WebEvent::ExtensionWindow {
+            tab: "any".into(),
+            url: url.into(),
+            ask,
+        });
+    };
+    let loaded = |s: &mut Shell, ok: bool| {
+        s.on_event(WebEvent::View {
+            slot: Slot::overlay(&tab),
+            event: Box::new(WebEvent::Loaded {
+                tab: tab.clone(),
+                url: String::new(),
+                ok,
+                status: "0".into(),
+                nav: 1,
+            }),
+        });
+    };
+    // The view becomes the window that was asked for; it is out of sight, and time alone does not show it.
+    ask(&mut s, &url, 7);
+    let given = Call::ExtensionWindow(7, Some(tab.clone()));
+    assert!(fake.calls().contains(&given));
+    assert!(fake.view(&slot).unwrap().bounds.x < 0);
+    s.tick(Instant::now() + Duration::from_secs(5));
+    assert_eq!(s.popup_shown(), None);
+    // The page taking the keys after the click does not end it.
+    s.on_event(WebEvent::Focus {
+        tab: tab.clone(),
+        has: true,
+    });
+    assert!(s.ext_popup().is_some());
+    // The engine stopped its page (a web page had asked): nothing ever shows.
+    loaded(&mut s, false);
+    assert!(s.ext_popup().is_none() && fake.view(&slot).is_none());
+    // The extension's own loads: it shows, inside the page, and a second request leaves it be.
+    ask(&mut s, &url, 8);
+    loaded(&mut s, true);
+    assert!(s.tick(Instant::now()));
+    let at = s.popup_shown().unwrap();
+    assert!(at.x >= 0 && at.w > 0 && at.right() <= 800, "{at:?}");
+    ask(&mut s, &url, 9);
+    assert!(fake.calls().contains(&Call::ExtensionWindow(9, None)));
+    assert_eq!(s.popup_shown(), Some(at));
+    // Its close (`chrome.windows.remove`, `window.close()`) ends it.
+    s.on_event(WebEvent::View {
+        slot: slot.clone(),
+        event: Box::new(WebEvent::Note {
+            tab: tab.clone(),
+            note: fb_web::WebNote::new(fb_web::NoteKind::CloseIgnored, "", ""),
+        }),
+    });
+    assert!(s.ext_popup().is_none());
+    // One whose view fails, or that is asked for again before it shows, does not hold the next one up.
+    ask(&mut s, &url, 20);
+    s.on_event(WebEvent::View {
+        slot: slot.clone(),
+        event: Box::new(WebEvent::Failed {
+            tab: tab.clone(),
+            why: "no".into(),
+            missing_runtime: false,
+        }),
+    });
+    assert!(s.ext_popup().is_none());
+    ask(&mut s, &url, 21);
+    ask(&mut s, &url, 22);
+    let given = Call::ExtensionWindow(22, Some(tab.clone()));
+    assert!(fake.calls().contains(&given));
+    // The toolbar button opens its popup then, at once.
+    s.ext_action(0, rect(20));
+    assert!(s.popup_fit().is_some_and(|f| !f.window));
+    s.close_ext_popup("test");
+    // Asked for in the link popup: that stays, with what is typed in it.
+    s.on_event(WebEvent::Glance {
+        tab: tab.clone(),
+        url: "http://127.0.0.1:1/login".into(),
+        asked: true,
+    });
+    drain(&mut s, &seen);
+    s.glance_arrived();
+    ask(&mut s, &url, 23);
+    loaded(&mut s, true);
+    s.tick(Instant::now());
+    s.follow_overlay(Instant::now());
+    assert!(s.popup_shown().is_some() && s.glance().is_some());
+    s.close_ext_popup("test");
+    s.close_glance();
+    drain(&mut s, &seen);
+    // Another page of the extension opens nothing, nor does one that never loads stay.
+    let other = url
+        .replace("popup.html", "other.html")
+        .replace("popup/index", "other");
+    ask(&mut s, &other, 10);
+    assert!(fake.calls().contains(&Call::ExtensionWindow(10, None)));
+    ask(&mut s, &url, 11);
+    s.tick(Instant::now() + EXT_WINDOW_WAIT);
+    assert!(s.ext_popup().is_none());
 }

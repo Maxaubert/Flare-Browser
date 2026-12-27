@@ -223,7 +223,8 @@ pub(crate) fn prepare(webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
         }
     });
     call(webview, "Page.enable", "{}", |_| {});
-    let params = serde_json::json!({ "source": NOT_A_TAB }).to_string();
+    let source = format!("{NOT_A_TAB}\n{}", crate::ext_workers::SAFE_REMOVE);
+    let params = serde_json::json!({ "source": source }).to_string();
     call(
         webview,
         "Page.addScriptToEvaluateOnNewDocument",
@@ -236,6 +237,24 @@ pub(crate) fn prepare(webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
         },
     );
 }
+
+/// [`prepare`] for a window an extension asked for: to its page it is a tab, as in Chrome, and its size is the app's.
+pub(crate) fn prepare_window(webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
+    call(webview, "Page.enable", "{}", |_| {});
+    let params = serde_json::json!({ "source": crate::ext_workers::SAFE_REMOVE }).to_string();
+    call(
+        webview,
+        "Page.addScriptToEvaluateOnNewDocument",
+        &params,
+        move |a| {
+            if a.is_none() {
+                log::warn!("the extension window's script could not be added");
+            }
+            then();
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
