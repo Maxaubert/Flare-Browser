@@ -19,9 +19,20 @@ use crate::{Ctx, Run};
 const BOOT: Duration = Duration::from_secs(45);
 
 /// Speaks as Claude Code does in the background: "hi" is answered, "ask" asks for a command first, "wait" works on until
-/// it is stopped, "die" ends it. It starts a program of its own, which must end with it.
+/// it is stopped, "die" ends it. It starts a program of its own, which must end with it. `purge` notes what it is given
+/// and fails while a file `stuck` is there; with a file `forgot` it knows no session any more.
 const TOOL: &str = r#"
 const { spawn } = require('child_process');
+const fs = require('fs'), here = (f) => require('path').join(__dirname, f);
+if (process.argv[2] === 'purge') {
+  if (fs.existsSync(here('stuck'))) process.exit(3);
+  fs.appendFileSync(here('purged.txt'), process.argv.slice(3).join('|') + '\n');
+  process.exit(0);
+}
+if (process.argv.includes('--resume') && fs.existsSync(here('forgot'))) {
+  console.error('No conversation found with session ID: x');
+  process.exit(1);
+}
 const kid = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
 const say = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 const text = (t) => say({ type: 'assistant', message: { id: 'm' + Math.random(), content: [{ type: 'text', text: t }] } });
@@ -167,7 +178,7 @@ pub fn panel(ctx: &Ctx) -> Result<(), String> {
     js(
         &mut run,
         "window.soon = 0; new MutationObserver(() => { if (document.querySelector('.ask') && !window.soon) { window.soon = 1; \
-         chrome.webview.postMessage(JSON.stringify({t: 'reply', id: 'q1', how: 'allow'})); } })\
+         chrome.webview.postMessage(JSON.stringify({t: 'reply', chat: document.body.dataset.chat, id: 'q1', how: 'allow'})); } })\
          .observe(document.getElementById('log'), {childList: true}); 1",
     )?;
     say(&mut run, "ask")?;
@@ -386,8 +397,13 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
     let second = pids(&mut run)?;
     js(&mut run, "document.getElementById('new').click()")?;
     let s = run.wait_for("an empty chat", WAIT, |s| s["chat"]["items"] == 0)?;
-    check(s["chat"]["running"].is_null(), "no tool", &s)?;
-    gone(&run, second)?;
+    check(s["chat"]["running"].is_null(), "no tool of its own", &s)?;
+    let left = run.job_pids()?;
+    if !second.iter().all(|p| left.contains(p)) {
+        return Err(format!(
+            "the first chat's tool {second:?} went with the new chat"
+        ));
+    }
     reads(&mut run, "What are you looking for?")?;
     say(&mut run, "hi")?;
     reads(&mut run, " new clean")?;
@@ -396,6 +412,7 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
     reads(&mut run, "Working on it.")?;
     // `quit` fails when anything is left.
     run.quit()?;
+    gone(&run, second)?;
     gone(&run, third)
 }
 
@@ -441,5 +458,254 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("it goes on", WAIT, |s| {
         s["chat"]["items"] == 4 && s["chat"]["state"] == "Idle"
     })?;
+    run.quit()
+}
+
+/// The list's row that starts with `title`.
+fn row<'a>(s: &'a Value, title: &str) -> Option<&'a Value> {
+    let rows = s["chat"]["list"]["rows"].as_array()?;
+    rows.iter()
+        .find(|r| r["title"].as_str().is_some_and(|t| t.starts_with(title)))
+}
+
+fn line(s: &Value, title: &str) -> String {
+    let l = row(s, title).and_then(|r| r["line"].as_str());
+    l.unwrap_or_default().to_string()
+}
+
+fn go(run: &mut Run, title: &str) -> Result<(), String> {
+    let s = run.state().unwrap_or_default();
+    let id =
+        row(&s, title).ok_or(format!("no row {title:?}: {}", s["chat"]["list"]))?["id"].clone();
+    run.cmd(json!({"do": "chat", "what": "row", "path": id}))?;
+    run.wait_for("that chat in the panel", BOOT, |s| {
+        live(s) && s["chat"]["list"]["shown"] == id
+    })?;
+    // Its page has it too.
+    let t0 = Instant::now();
+    while js(run, "document.body.dataset.chat")? != id {
+        if t0.elapsed() > WAIT {
+            return Err(format!("the page did not go to {title:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+fn new(run: &mut Run) -> Result<(), String> {
+    js(run, "document.getElementById('new').click()")?;
+    run.wait_for("an empty chat", WAIT, |s| s["chat"]["items"] == 0)?;
+    reads(run, "What are you looking for?").map(|_| ())
+}
+
+/// Two chats at once: each question, answer and Stop is its own chat's. They are there again after a quit in the middle of
+/// an answer, and go on with their sessions.
+pub fn list(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    let s = open(&mut run)?;
+    check(
+        s["chat"]["list"]["rows"] == json!([]) && s["layout"]["chats_h"] == 0.0,
+        "an empty chat is in no list",
+        &s,
+    )?;
+    say(&mut run, "ask")?;
+    reads(&mut run, "del x")?;
+    new(&mut run)?;
+    say(&mut run, "wait")?;
+    reads(&mut run, "Working on it.")?;
+    let s = run.wait_for("both in the list", WAIT, |s| {
+        line(s, "ask").starts_with("Needs you") && line(s, "wait").starts_with("Working")
+    })?;
+    check(
+        s["chat"]["list"]["side"].as_array().map(Vec::len) == Some(2)
+            && s["layout"]["chats_h"].as_f64() > Some(90.0),
+        "two rows in the sidebar",
+        &s,
+    )?;
+    // Typed here, then away at once: it stays here, and nowhere else.
+    js(
+        &mut run,
+        "(() => { const f = document.getElementById('in'); f.value = 'a thought'; f.dispatchEvent(new Event('input')); })()",
+    )?;
+    go(&mut run, "ask")?;
+    if js(&mut run, "document.getElementById('in').value")? != "" {
+        return Err("what was typed in one chat stands in the other".into());
+    }
+    std::thread::sleep(Duration::from_millis(900));
+    if click(&mut run, "Allow")? != true {
+        return Err("no Allow button".into());
+    }
+    let l = reads(&mut run, "You said yes.")?;
+    if l.contains("Working on it.") {
+        return Err(format!("the other chat's answer is here: {l:?}"));
+    }
+    let s = run.wait_for("the first one is done", WAIT, |s| {
+        s["chat"]["state"] == "Idle"
+    })?;
+    check(
+        line(&s, "wait").starts_with("Working"),
+        "the other one works on",
+        &s,
+    )?;
+    go(&mut run, "wait")?;
+    if js(&mut run, "document.getElementById('in').value")? != "a thought" {
+        return Err("what was typed did not come back".into());
+    }
+    // With an empty field the button stops it.
+    say(&mut run, "")?;
+    reads(&mut run, "Stopped")?;
+    // One that ends out of sight says so.
+    say(&mut run, "ask")?;
+    reads(&mut run, "Run a command?")?;
+    std::thread::sleep(Duration::from_millis(900));
+    click(&mut run, "Allow")?;
+    run.cmd(json!({"do": "chat", "what": "button"}))?;
+    run.wait_for("done, not seen", WAIT, |s| {
+        line(s, "wait").starts_with("Done") || line(s, "wait").ends_with("now")
+    })?;
+    press(&mut run)?;
+    say(&mut run, "wait")?;
+    run.wait_for("it works", WAIT, |s| s["chat"]["items"] == 6)?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    drop(run);
+
+    let mut run = Run::start_on(ctx, &format!("{}/page-a", ctx.base), &[], profile)?;
+    run.wait_for("the page again", BOOT, |s| front_title(s, "fb-e2e page a"))?;
+    let s = run.wait_for("both chats again", WAIT, |s| {
+        row(s, "ask").is_some() && row(s, "wait").is_some()
+    })?;
+    check(
+        s["chat"]["on"] == true && s["chat"]["open"].is_null(),
+        "the panel is closed",
+        &s,
+    )?;
+    tool(&mut run)?;
+    go(&mut run, "wait")?;
+    let l = reads(&mut run, "You said yes.")?;
+    if l.matches("Stopped").count() != 2 || !l.contains("Working on it.") {
+        return Err(format!("the messages of before: {l:?}"));
+    }
+    say(&mut run, "hi")?;
+    reads(&mut run, " again clean")?;
+    go(&mut run, "ask")?;
+    reads(&mut run, "You said yes.")?;
+    // The tool forgot this one: the chat says so, and the next message begins anew.
+    let file = run.profile().join("stand-in").join("forgot");
+    std::fs::write(&file, "").map_err(|e| e.to_string())?;
+    say(&mut run, "hi")?;
+    reads(&mut run, "no longer remembers")?;
+    say(&mut run, "hi")?;
+    reads(&mut run, " new clean")?;
+    run.quit()
+}
+
+fn sure_drop(run: &mut Run, title: &str) -> Result<String, String> {
+    let s = run.state().unwrap_or_default();
+    let id = row(&s, title).ok_or(format!("no row {title:?}"))?["id"].clone();
+    let cmd = json!({"do": "chat", "what": "drop", "path": id});
+    run.cmd(cmd.clone())?;
+    run.wait_for("the first click only asks", WAIT, |s| {
+        row(s, title).is_some_and(|r| r["sure"] == true)
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    run.cmd(cmd)?;
+    run.wait_for("it is gone", WAIT, |s| row(s, title).is_none())?;
+    Ok(id.as_str().unwrap_or_default().to_string())
+}
+
+const OLD: &str = "0ec9abf9-b527-469a-af8b-83ab95043e43";
+const YOUNG: &str = "1ec9abf9-b527-469a-af8b-83ab95043e43";
+
+/// A deleted chat leaves nothing: no process, no file, no copy of the tool's. What fails is tried again at the next start.
+/// One of more than 30 days goes by itself.
+pub fn delete(ctx: &Ctx) -> Result<(), String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    const DAY: i64 = 24 * 3600 * 1000;
+    let mut run = Run::start_in(ctx, &format!("{}/page-a", ctx.base), |p| {
+        let dir = p.join("chat-log");
+        std::fs::create_dir_all(&dir)?;
+        for (id, title, days) in [(OLD, "old", 31), (YOUNG, "young", 29)] {
+            let head = json!({"v": 1, "title": title, "used": now - days * DAY, "model": "sonnet", "session": id, "begun": true});
+            std::fs::write(
+                dir.join(format!("{id}.jsonl")),
+                format!("{head}\n{{\"me\":\"{title}\"}}\n"),
+            )?;
+        }
+        Ok(())
+    })?;
+    run.wait_for("the page", BOOT, |s| front_title(s, "fb-e2e page a"))?;
+    open(&mut run)?;
+    run.wait_for("both of before", WAIT, |s| {
+        line(s, "old") == "31 d ago" && line(s, "young") == "29 d ago"
+    })?;
+    let home = run.profile().to_path_buf();
+    let left = |id: &str| {
+        let at = |a: &str, b: String| home.join(a).join(b).exists();
+        (
+            at("chat-log", format!("{id}.jsonl")),
+            at("chat-log", format!("{id}.gone")),
+            at("chats", id.to_string()),
+        )
+    };
+    let purged = |id: &str| {
+        let all = std::fs::read_to_string(home.join("stand-in").join("purged.txt"));
+        let want = format!("--yes|{}", home.join("chats").join(id).display());
+        all.unwrap_or_default()
+            .lines()
+            .filter(|l| *l == want)
+            .count()
+    };
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let t0 = Instant::now();
+        while !done() {
+            if t0.elapsed() > BOOT {
+                return Err(format!("{what}: not in time"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(())
+    };
+    let none = (false, false, false);
+    run.cmd(json!({"do": "chat", "what": "sweep"}))?;
+    let s = run.wait_for("the old one goes", WAIT, |s| row(s, "old").is_none())?;
+    check(row(&s, "young").is_some(), "the young one stays", &s)?;
+    wait("nothing of the old one", &|| {
+        left(OLD) == none && purged(OLD) == 1
+    })?;
+    if left(YOUNG) != (true, false, false) || purged(YOUNG) != 0 {
+        return Err("something of the young one went".into());
+    }
+    // One that works.
+    say(&mut run, "hi")?;
+    let first = pids(&mut run)?;
+    say(&mut run, "wait")?;
+    reads(&mut run, "Working on it.")?;
+    let id = sure_drop(&mut run, "hi")?;
+    gone(&run, first)?;
+    wait("nothing of the working one", &|| {
+        left(&id) == none && purged(&id) == 1
+    })?;
+    reads(&mut run, "What are you looking for?")?;
+    // The tool cannot delete its copy: that is owed until it can.
+    let stuck = home.join("stand-in").join("stuck");
+    std::fs::write(&stuck, "").map_err(|e| e.to_string())?;
+    say(&mut run, "hi")?;
+    reads(&mut run, "Hello")?;
+    let id = sure_drop(&mut run, "hi")?;
+    wait("only the mark is left", &|| {
+        left(&id) == (false, true, false)
+    })?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    drop(run);
+    std::fs::remove_file(&stuck).map_err(|e| e.to_string())?;
+    let mut run = Run::start_on(ctx, &format!("{}/page-a", ctx.base), &[], profile)?;
+    let s = run.wait_for("the list again", BOOT, |s| row(s, "young").is_some())?;
+    check(row(&s, "hi").is_none(), "the deleted one stays gone", &s)?;
+    tool(&mut run)?;
+    wait("what was owed", &|| left(&id) == none && purged(&id) == 1)?;
     run.quit()
 }

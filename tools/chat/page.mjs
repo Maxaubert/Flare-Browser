@@ -59,6 +59,31 @@ async function checks() {
     ok('the app hears the draft', said.some((s) => s.t === 'draft' && s.text === 'half a thought'));
     f.value = ''; window.__cb({ data: { t: 'draft', text: 'back' } });
     ok('and gives it back', f.value === 'back');
+    // Another chat: what was typed goes to the one it was typed in, and the field is the new one's.
+    send([me], { all: true, chat: 'A' }); f.value = 'for A'; f.dispatchEvent(new Event('input'));
+    send([me, ai('Hi.', 'done')], { all: true, chat: 'B' });
+    const d = said.filter((s) => s.t === 'draft').at(-1);
+    ok('a draft stays with its chat', d.chat === 'A' && d.text === 'for A' && f.value === '', JSON.stringify(d));
+    await wait(400);
+    ok('and is said once', said.filter((s) => s.t === 'draft' && s.text === 'for A').length === 1);
+    send([], { all: true, chat: 'C', loading: true });
+    ok('a chat that is read has dots', !!$('.wait') && !$('.new'));
+    const chatRow = (id, more) => ({ id, title: `<b>${id}</b>`, line: '2 min ago', sure: false, on: false, needs: false, works: false, ...more });
+    const listed = (rows) => window.__cb({ data: { t: 'list', rows } });
+    listed([chatRow('x', { on: true }), chatRow('y')]);
+    ok('the list takes the place of the chat', !$('#list').hidden && log.hidden && $('#foot').hidden && $('#model').hidden);
+    ok('titles are text', $('.line b').textContent === '<b>x</b>' && !$('.line b b'));
+    ok('the keys start on the open chat', document.activeElement === $('.on .go'));
+    const row = document.querySelectorAll('.line')[1]; row.querySelector('.x').click();
+    ok('a delete says which', said.at(-1).t === 'drop' && said.at(-1).id === 'y');
+    listed([chatRow('y', { sure: true }), chatRow('x', { on: true })]);
+    ok('the rows are kept in their new order', document.querySelectorAll('.line')[0] === row && row.querySelector('.x').textContent === 'Delete');
+    row.querySelector('.go').click();
+    ok('a click picks it', said.at(-1).t === 'pick' && said.at(-1).id === 'y');
+    listed([]);
+    ok('an empty list says so', !!$('.none') && !$('.line'));
+    listed(null);
+    ok('and the chat is back', $('#list').hidden && !log.hidden && !$('#foot').hidden && document.activeElement === f);
   } catch (e) { out.push('FAIL ' + e.stack); }
   document.body.replaceChildren(Object.assign(document.createElement('pre'), { id: 'result', textContent: 'RESULT\n' + out.join('\n') + '\nEND' }));
 }

@@ -574,10 +574,11 @@ pub fn write_chat_files(
     let dir = folder(profile);
     std::fs::create_dir_all(&dir)?;
     let (settings, prompt) = (dir.join("chat-settings.json"), dir.join("chat-prompt.md"));
-    std::fs::write(&settings, chat_settings_json(exe, &dir))?;
-    std::fs::write(
+    // A chat that starts just now may read them.
+    fb_win::atomic::write_atomic(&settings, &chat_settings_json(exe, &dir))?;
+    fb_win::atomic::write_atomic(
         &prompt,
-        system_prompt(actions).replace(CARD_LINE, CHAT_LINE),
+        &system_prompt(actions).replace(CARD_LINE, CHAT_LINE),
     )?;
     Ok((settings, prompt))
 }

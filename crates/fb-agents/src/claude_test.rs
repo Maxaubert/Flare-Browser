@@ -293,3 +293,17 @@ fn the_browsers_own_steps_have_plain_names() {
     );
     assert_eq!(t("mcp__other__close_all", json!({})), "Close all");
 }
+
+#[test]
+fn a_session_that_is_not_there_is_told_from_one_that_is_taken() {
+    let id = "22222222-2222-4222-a222-222222222222";
+    assert_eq!(
+        lost(&format!("No conversation found with session ID: {id}")),
+        Some(Lost::Unknown)
+    );
+    assert_eq!(
+        lost(&format!("Error: Session ID {id} is already in use.")),
+        Some(Lost::Taken)
+    );
+    assert_eq!(lost("Not logged in"), None);
+}

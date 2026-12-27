@@ -56,3 +56,16 @@ form:focus-within{border-color:color-mix(in srgb,var(--text) 28%,transparent)}
 #down{position:absolute;left:50%;bottom:calc(var(--foot,64px) + 20px);margin-left:-17px;z-index:2;background:var(--field);border:1px solid var(--edge);border-radius:50%}#down[hidden]{display:none}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .still *{animation:none!important;transition:none!important}
+[hidden]{display:none!important}
+.two{display:flex;gap:2px}#all[aria-pressed=true]{background:var(--veil2);color:var(--text)}
+#head{position:absolute;left:50%;transform:translateX(-50%);font-size:14.5px;font-weight:600;pointer-events:none}
+#list{flex:1;overflow:auto;padding:6px 10px 14px;scrollbar-width:thin;scrollbar-color:var(--veil2) transparent}
+.line{display:flex;align-items:center;gap:4px;border-radius:14px;padding-right:8px;transition:background .15s}.line+.line{margin-top:2px}
+.line:hover,.line:focus-within{background:var(--veil)}.line.on{background:var(--veil2)}
+.go{flex:1;min-width:0;text-align:left;padding:10px 4px 10px 14px;border-radius:14px}
+.go b,.go small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.go b{font-weight:500}.go small{font-size:12.5px;color:var(--dim)}
+.needs small{color:var(--accentInk);font-weight:600}.works small{color:var(--textSoft)}
+.x{height:30px;min-width:30px;border-radius:9px;display:grid;place-items:center;color:var(--dim);opacity:0;font-size:12.5px;font-weight:600;transition:opacity .15s,background .15s}
+.line:hover .x,.line:focus-within .x,.sure .x{opacity:1}.x:hover{background:var(--veil2);color:var(--text)}.x .i{width:15px;height:15px}
+.sure .x{padding:0 12px;background:color-mix(in srgb,var(--danger) 18%,transparent);color:var(--danger)}
+.none{text-align:center;color:var(--dim);margin-top:40px}

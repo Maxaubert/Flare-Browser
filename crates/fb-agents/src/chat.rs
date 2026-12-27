@@ -111,8 +111,21 @@ impl Chat {
             }
             Event::Closed { error } => {
                 let owed = self.state() != State::Idle;
-                if owed || self.open() {
-                    self.close(End::Failed(error.unwrap_or_default()));
+                let how = End::Failed(error.unwrap_or_default());
+                let open = self.open();
+                if let Some(Item::Answer {
+                    text,
+                    steps,
+                    end: Some(end @ End::Failed(_)),
+                }) = self.items.last_mut()
+                    && owed
+                    && text.is_empty()
+                    && steps.is_empty()
+                {
+                    // It said that it failed, and then ended: that is one answer.
+                    *end = how;
+                } else if owed || open {
+                    self.close(how);
                 }
                 self.running = false;
                 self.sent.clear();
@@ -255,6 +268,23 @@ mod tests {
             (3, State::Working),
             "the second one waits"
         );
+    }
+
+    #[test]
+    fn a_start_that_fails_twice_over_is_one_answer() {
+        let mut c = Chat::default();
+        c.sent("a", "Hi");
+        play(
+            &mut c,
+            &[
+                Event::TurnEnd(End::Failed(String::new())),
+                Event::Closed {
+                    error: Some("why".into()),
+                },
+            ],
+        );
+        assert_eq!(c.items[1..], [answer("", Some(End::Failed("why".into())))]);
+        assert_eq!(c.state(), State::Idle);
     }
 
     #[test]
