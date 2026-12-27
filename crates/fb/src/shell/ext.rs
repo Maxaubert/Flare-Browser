@@ -432,11 +432,8 @@ impl Shell {
         }
         // An extension acts on the front tab: the popup over it ends first.
         self.close_glance();
-        let reopen = self
-            .win
-            .ext_popup
-            .as_ref()
-            .is_some_and(|(_, id, _)| *id == button.id);
+        let reopen = !self.popup_waits()
+            && (self.win.ext_popup.as_ref()).is_some_and(|(_, id, _)| *id == button.id);
         self.close_ext_popup(if reopen {
             "its button"
         } else {
@@ -536,6 +533,10 @@ impl Shell {
             self.web.answer_extension_window(ask, None);
             return;
         };
+        // One that does not show (its page never came, or not yet) is no reason to refuse the next.
+        if self.popup_waits() {
+            self.close_ext_popup("asked for again");
+        }
         // An open popup stays: a web page could close it by asking.
         let why = if self.win.private {
             Some("a private window")
@@ -553,7 +554,6 @@ impl Shell {
             self.web.answer_extension_window(ask, None);
             return;
         }
-        self.close_glance();
         self.close_menu();
         self.close_bookmark_menu();
         self.end_suggest();

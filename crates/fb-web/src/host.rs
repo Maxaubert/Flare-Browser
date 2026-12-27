@@ -30,7 +30,7 @@
 //! sites alone. Noting never changes what the browser does.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -488,6 +488,8 @@ pub struct WebHost {
     /// The extensions' workers, and the page that hears of them ([`crate::ext_workers`]).
     workers: crate::ext_workers::Workers,
     watching: Option<Slot>,
+    /// The overlays that are an extension's window ([`WebEvent::ExtensionWindow`]): they stay at its pages.
+    extension_windows: Rc<RefCell<HashSet<Slot>>>,
     running: Running,
     /// Each page's find, once it was first asked for (its two change handlers are set then).
     finds: HashMap<Slot, PageFind>,
@@ -854,6 +856,7 @@ impl WebHost {
             window_asks: WindowAsks::default(),
             workers: Default::default(),
             watching: None,
+            extension_windows: Rc::default(),
             running: Rc::default(),
             finds: HashMap::new(),
             extensions: Rc::default(),
@@ -1730,6 +1733,7 @@ impl WebHost {
         // app sent it there (an options page).
         let (extensions, overlay) = (Rc::clone(&self.extensions), !slot.is_page());
         let (app_sent, own_slot) = (Rc::clone(&self.app_sent), slot.clone());
+        let windows = Rc::clone(&self.extension_windows);
         let h = NavigationStartingEventHandler::create(Box::new(move |w, args| {
             let Some(args) = args else { return Ok(()) };
             // SAFETY: `args` is the live event argument of this callback.
@@ -1743,7 +1747,10 @@ impl WebHost {
                 .as_ref()
                 .map(|w| get_string(|p| unsafe { w.Source(p) }))
                 .unwrap_or_default();
-            let allowed = walls::nav_allowed(&uri, &from, true) || {
+            // An extension's window has no address on it, and the page that asked for it may hold on to it: it never
+            // shows a page of the web.
+            let window = overlay && windows.borrow().contains(&own_slot);
+            let allowed = (!window && walls::nav_allowed(&uri, &from, true)) || {
                 let ids = extensions.borrow();
                 if overlay {
                     walls::extension_page_allowed(&uri, &ids)
@@ -2228,6 +2235,7 @@ impl WebHost {
         self.cancel_permissions(Some(slot));
         self.finds.remove(slot);
         let gone = self.state.views.remove(slot);
+        self.extension_windows.borrow_mut().remove(slot);
         if self.watching.as_ref() == Some(slot) {
             self.watching = None;
             let next = (self.state.views.iter())
@@ -3408,6 +3416,9 @@ impl WebBackend for WebHost {
             && v.live.is_none()
         {
             v.ask = ask;
+            if let Some(t) = tab {
+                self.extension_windows.borrow_mut().insert(Slot::overlay(t));
+            }
         }
     }
 

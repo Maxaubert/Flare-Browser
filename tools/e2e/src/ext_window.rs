@@ -4,6 +4,7 @@
 //! - Its `chrome.windows.remove` ends it. By itself that call ends the whole engine (`fb-web/src/ext_workers.rs`), so the
 //!   page behind must still answer after it, also when the page's own window is the one it names.
 //! - A web page's link to that page, clicked, shows nothing: the engine stops the load.
+//! - It never goes to a page of the web, and over the link popup it leaves that one open.
 //! - `ext-window-woken`: the same with a worker that slept and was started again (about 40 s).
 //! - `ext-window-focus`: with real focus, the window has the keys.
 
@@ -149,6 +150,32 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
         ));
     }
     open_and_remove(&mut run).map_err(|e| format!("after the web page's click: {e}"))?;
+    // Nothing takes the window to the web.
+    ask(&mut run, "open")?;
+    run.wait_for("the extension's window", WAIT, shown)?;
+    run.script(true, &format!("location.href = '{}/page-b'; 1", ctx.base))?;
+    std::thread::sleep(Duration::from_millis(800));
+    let at = run.script(true, "location.protocol")?;
+    if at != "chrome-extension:" {
+        return Err(format!("the extension's window went to {at}"));
+    }
+    ask(&mut run, "remove")?;
+    run.wait_for("the window's end", WAIT, closed)?;
+    // From a page in the link popup: it opens over that, which stays.
+    run.script(
+        false,
+        &format!("const l = document.querySelector('a[target]'); l.id = 'up'; l.href = '{}/ext-page?up'; 1", ctx.base),
+    )?;
+    crate::glance::click(&mut run, "up", 1)?;
+    run.wait_for("the link popup", WAIT, |s| {
+        s["glance"]["view_visible"] == true && s["glance"]["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    open_and_remove(&mut run).map_err(|e| format!("over the link popup: {e}"))?;
+    let s = run.state().ok_or("no state")?;
+    if s["glance"]["view_visible"] != true {
+        return Err("the link popup went".into());
+    }
     run.quit()
 }
 

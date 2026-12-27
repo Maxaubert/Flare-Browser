@@ -697,6 +697,40 @@ fn a_window_an_extension_asks_for_shows_once_its_page_is_let_through() {
         }),
     });
     assert!(s.ext_popup().is_none());
+    // One whose view fails, or that is asked for again before it shows, does not hold the next one up.
+    ask(&mut s, &url, 20);
+    s.on_event(WebEvent::View {
+        slot: slot.clone(),
+        event: Box::new(WebEvent::Failed {
+            tab: tab.clone(),
+            why: "no".into(),
+        }),
+    });
+    assert!(s.ext_popup().is_none());
+    ask(&mut s, &url, 21);
+    ask(&mut s, &url, 22);
+    let given = Call::ExtensionWindow(22, Some(tab.clone()));
+    assert!(fake.calls().contains(&given));
+    // The toolbar button opens its popup then, at once.
+    s.ext_action(0, rect(20));
+    assert!(s.popup_fit().is_some_and(|f| !f.window));
+    s.close_ext_popup("test");
+    // Asked for in the link popup: that stays, with what is typed in it.
+    s.on_event(WebEvent::Glance {
+        tab: tab.clone(),
+        url: "http://127.0.0.1:1/login".into(),
+        asked: true,
+    });
+    drain(&mut s, &seen);
+    s.glance_arrived();
+    ask(&mut s, &url, 23);
+    loaded(&mut s, true);
+    s.tick(Instant::now());
+    s.follow_overlay(Instant::now());
+    assert!(s.popup_shown().is_some() && s.glance().is_some());
+    s.close_ext_popup("test");
+    s.close_glance();
+    drain(&mut s, &seen);
     // Another page of the extension opens nothing, nor does one that never loads stay.
     let other = url
         .replace("popup.html", "other.html")

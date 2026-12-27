@@ -143,6 +143,11 @@ impl Shell {
         self.win.ext_popup.is_some()
     }
 
+    /// A window an extension asked for is still to show.
+    pub(super) fn popup_waits(&self) -> bool {
+        (self.win.popup_fit.as_ref()).is_some_and(|f| f.window && !f.shown)
+    }
+
     /// The toolbar popup closes (its view goes), for the reason `why` (logged, and kept for the e2e).
     pub fn close_ext_popup(&mut self, why: &str) {
         if let Some((tab, _, _)) = self.win.ext_popup.take() {
@@ -347,6 +352,10 @@ impl Shell {
             }
             WebEvent::Failed { why, .. } | WebEvent::Gone { why, .. } => {
                 log::warn!("the extension popup: {why}");
+                if self.popup_waits() {
+                    self.close_ext_popup("its view failed");
+                    return Vec::new();
+                }
                 self.win.popup.ready = false;
                 self.win.popup.failed = Some(why);
             }
@@ -356,9 +365,7 @@ impl Shell {
             WebEvent::Title { title, .. } => self.win.popup.title = title,
             // A window whose page the engine stopped (a web page asked for it) or that failed never shows. A later load
             // of the shown window is its own business.
-            WebEvent::Loaded { ok: false, .. }
-                if (self.win.popup_fit.as_ref()).is_some_and(|f| f.window && !f.shown) =>
-            {
+            WebEvent::Loaded { ok: false, .. } if self.popup_waits() => {
                 self.close_ext_popup("its page was not let through");
             }
             WebEvent::Loaded { ok, .. } => {

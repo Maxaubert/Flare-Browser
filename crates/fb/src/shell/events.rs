@@ -227,7 +227,7 @@ impl Shell {
 
     /// Takes in one event of the engine. A key the page handed over may ask the window for something.
     pub fn on_event(&mut self, e: WebEvent) -> Vec<UiAct> {
-        // Whichever page the engine named for it: it opens in the window in front.
+        // Whichever page the engine named for it: it opens in the window selected, which is the one in front.
         if let WebEvent::ExtensionWindow { url, ask, .. } = &e {
             self.ext_window(url, *ask);
             return Vec::new();
@@ -577,9 +577,8 @@ impl Shell {
             }
             // The page in front took the keys (a click on it): a popup over it closes, as in Chrome.
             // Not one that is still to show: it was asked for by a click in the page.
-            WebEvent::Focus { tab, has: true } if self.active() == Some(tab.as_str()) => {
-                let waits = |f: &PopupFit| f.window && !f.shown;
-                if !self.win.popup_fit.as_ref().is_some_and(waits) {
+            WebEvent::Focus { tab, has: true } if self.shown_tab() == Some(tab.as_str()) => {
+                if !self.popup_waits() {
                     self.close_ext_popup("the page took the keys");
                 }
             }
