@@ -188,14 +188,14 @@ impl Run {
     }
 }
 
-/// Deletes what Codex keeps of the chat whose folder is `place.folder`; how many sessions that were. It waits at most `max`:
+/// Deletes what Codex keeps of the chat whose folder is or was `of`; how many sessions that were. It waits at most `max`:
 /// not for a window's thread.
-pub fn forget_codex(place: &Place, max: Duration) -> Result<usize, String> {
+pub fn forget_codex(place: &Place, of: &Path, max: Duration) -> Result<usize, String> {
     let args = crate::codex::ARGS.map(String::from);
     let mut child = command(&place.program, &args, place)
         .spawn()
         .map_err(|e| e.to_string())?;
-    let r = forget(&mut child, &place.folder.to_string_lossy(), max);
+    let r = forget(&mut child, &of.to_string_lossy(), max);
     let _ = child.kill();
     let _ = child.wait(); // sync-ok: the caller's own thread, and the process was killed
     r

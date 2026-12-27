@@ -185,7 +185,7 @@ fn main() {
     drop(r);
     if is_codex {
         let max = Duration::from_secs(30);
-        println!("deleted: {:?}", forget_codex(&place, max));
-        assert_eq!(forget_codex(&place, max), Ok(0));
+        println!("deleted: {:?}", forget_codex(&place, &place.folder, max));
+        assert_eq!(forget_codex(&place, &place.folder, max), Ok(0));
     }
 }

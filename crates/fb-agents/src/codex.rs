@@ -80,6 +80,8 @@ pub struct Codex {
     /// This turn takes no more messages: what comes waits for its end.
     full: bool,
     stopping: bool,
+    /// The stop dropped messages that the turn had not taken.
+    dropped: bool,
     waiting: HashMap<String, Waiting>,
     /// The file changes under way: a question about one does not say what it changes.
     changes: HashMap<String, Value>,
@@ -104,6 +106,7 @@ impl Codex {
             given: Vec::new(),
             full: false,
             stopping: false,
+            dropped: false,
             waiting: HashMap::new(),
             changes: HashMap::new(),
             streamed: HashSet::new(),
@@ -202,6 +205,7 @@ impl Codex {
                     session,
                     model: text(&r["model"]),
                 }];
+                self.dropped = false;
                 if std::mem::take(&mut self.stopping) {
                     out.push(Event::TurnEnd(End::Stopped));
                 }
@@ -217,9 +221,14 @@ impl Codex {
             (Asked::Steer(m), Some(_)) => {
                 if let Some(at) = self.given.iter().position(|g| g.id == m.id) {
                     self.given.remove(at);
-                    self.again(vec![m]);
-                    self.full = self.turn.is_some();
-                    self.flush();
+                    if self.stopping {
+                        // The stop was for this one too.
+                        self.dropped = true;
+                    } else {
+                        self.again(vec![m]);
+                        self.full = self.turn.is_some();
+                        self.flush();
+                    }
                 }
             }
             (Asked::Steer(_) | Asked::Other, _) => {}
@@ -258,15 +267,19 @@ impl Codex {
             .drain()
             .map(|(id, _)| Event::AskGone(id))
             .collect();
-        let end = if std::mem::take(&mut self.stopping) && end != End::Done {
+        let left = std::mem::take(&mut self.given);
+        // What was handed over before a stop goes with it, however the turn ended.
+        let stopped = std::mem::take(&mut self.stopping);
+        let dropped = std::mem::take(&mut self.dropped) || (stopped && !left.is_empty());
+        let end = if stopped && end != End::Done {
             End::Stopped
         } else {
             end
         };
-        let left = std::mem::take(&mut self.given);
         match end {
             // It dropped them, as Claude Code does.
             End::Stopped => {}
+            End::Done if stopped => {}
             // It ended before it read them: they begin the next turn.
             End::Done => {
                 // An answer to one of them that is still on its way says nothing new.
@@ -280,7 +293,10 @@ impl Codex {
             // It failed before it said that it took them: this is their answer.
             End::Failed(_) => out.extend(left.into_iter().map(|m| Event::Took(m.id))),
         }
+        let late = end == End::Done && dropped;
         out.push(Event::TurnEnd(end));
+        // It was done before the stop came; the messages that waited were stopped.
+        out.extend(late.then_some(Event::TurnEnd(End::Stopped)));
         self.flush();
         out
     }
@@ -399,6 +415,7 @@ impl Codex {
             "item/permissions/requestApproval" => {
                 let give = |scope: &str| json!({"permissions": p["permissions"], "scope": scope});
                 let mut detail = detail(&p["permissions"]);
+                detail.extend(rest(p, &["permissions"]));
                 detail.extend(why(p));
                 let kind = AskKind::Permission {
                     tool: "more access".into(),
@@ -477,11 +494,11 @@ impl Talk for Codex {
         let waits = !self.queue.is_empty();
         self.queue.clear();
         if self.turn.is_some() {
-            self.stopping = true;
+            (self.stopping, self.dropped) = (true, self.dropped || waits);
             self.interrupt();
         } else if self.turning || (waits && self.thread.is_none()) {
             // As soon as there is something to stop.
-            self.stopping = true;
+            (self.stopping, self.dropped) = (true, waits);
         }
     }
 
@@ -579,7 +596,11 @@ impl Forget {
             let ours = all.iter().filter(|t| t["cwd"] == *self.folder);
             let ids: Vec<Value> = ours.map(|t| json!({"threadId": t["id"]})).collect();
             if ids.is_empty() {
-                return Err(Ok(()));
+                return Err(if all.is_empty() {
+                    Ok(())
+                } else {
+                    Err("its list has other folders' sessions only".into())
+                });
             }
             self.left = ids.len();
             let out = ids.iter().map(|p| self.ask("thread/delete", p));
@@ -612,6 +633,30 @@ fn why(p: &Value) -> Option<(String, String)> {
     Some(("Codex says".to_string(), shown(r)))
 }
 
+/// What `p` holds besides [`KNOWN`] and what stands there already (`shown`): more rights, or what a newer Codex asks for. A yes covers it, so it is shown.
+fn rest(p: &Value, shown: &[&str]) -> Vec<(String, String)> {
+    let all = p.as_object().into_iter().flatten();
+    let more = all.filter(|(k, v)| {
+        !v.is_null() && !KNOWN.contains(&k.as_str()) && !shown.contains(&k.as_str())
+    });
+    detail(&more.map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
+/// Ids, and what only another answer than ours would use (an offer to change the person's own rules).
+const KNOWN: [&str; 10] = [
+    "threadId",
+    "turnId",
+    "itemId",
+    "approvalId",
+    "startedAtMs",
+    "environmentId",
+    "availableDecisions",
+    "proposedExecpolicyAmendment",
+    "proposedNetworkPolicyAmendments",
+    // `why` shows it.
+    "reason",
+];
+
 fn command(p: &Value) -> AskKind {
     let mut detail = Vec::new();
     let mut put = |k: &str, v: &Value| {
@@ -628,6 +673,15 @@ fn command(p: &Value) -> AskKind {
     if kind != "command" || detail.is_empty() {
         detail.push(("kind".into(), shown(kind)));
     }
+    // The parts of a command are the command itself, which stands there whole.
+    let own = [
+        "networkApprovalContext",
+        "command",
+        "commandActions",
+        "cwd",
+        "kind",
+    ];
+    detail.extend(rest(p, &own));
     detail.extend(why(p));
     let host = net["host"].as_str();
     AskKind::Permission {
@@ -646,7 +700,8 @@ fn command(p: &Value) -> AskKind {
         detail,
         for_chat: vec![match host {
             Some(h) => format!("Connections to {}", shown(h)),
-            None => "This same command, again".into(),
+            None if p["additionalPermissions"].is_null() => "This same command, again".into(),
+            None => "This same command, again, with the rights shown here".into(),
         }],
     }
 }
@@ -692,6 +747,7 @@ fn files(p: &Value, changes: Option<&Value>) -> AskKind {
         detail.push(("all of the folder".into(), shown(root)));
         for_chat = vec![format!("Every change in {}", shown(root))];
     }
+    detail.extend(rest(p, &["grantRoot"]));
     detail.extend(why(p));
     AskKind::Permission {
         tool: "file changes".into(),

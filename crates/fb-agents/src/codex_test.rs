@@ -256,6 +256,28 @@ fn a_stop_reaches_a_turn_that_has_no_id_yet() {
     assert_eq!(end(&mut c, "interrupted", &Value::Null), stopped);
     assert_eq!(one(&mut c).1["clientUserMessageId"], "b");
 
+    // A stop is for all that was said before it, however the turn ends.
+    for refused in [false, true] {
+        let mut c = in_turn();
+        c.say("b", "Two");
+        let steer = c.requests;
+        c.stop();
+        if refused {
+            c.line(
+                &json!({"id": steer, "error": {"message": "no active turn to steer"}}).to_string(),
+            );
+        }
+        c.lines();
+        let got = end(&mut c, "completed", &Value::Null);
+        assert_eq!(
+            got,
+            [Event::TurnEnd(End::Done), Event::TurnEnd(End::Stopped)]
+        );
+        assert_eq!(sent(&mut c).len(), 0, "refused: {refused}");
+        c.say("c", "Three");
+        assert_eq!(one(&mut c).1["clientUserMessageId"], "c");
+    }
+
     // Before the session is up.
     let mut c = codex(None);
     c.hello();
@@ -335,6 +357,24 @@ fn a_command_waits_for_a_yes_and_the_reason_is_not_the_title() {
         sent(&mut c),
         [json!({"id": 0, "result": {"decision": "accept"}})]
     );
+    // More rights than the command has by itself are shown.
+    let p = json!({"command": "dir", "threadId": T, "additionalPermissions": {"network": {"enabled": true}},
+        "somethingNew": "all of it", "approvalId": null});
+    let e = ask(
+        &mut c,
+        &json!(7),
+        "item/commandExecution/requestApproval",
+        p,
+    );
+    let (_, _, detail, chat) = permission(&e);
+    let has = |k: &str, v: &str| detail.iter().any(|(a, b)| a == k && b.contains(v));
+    assert!(
+        has("additionalPermissions", "enabled") && has("somethingNew", "all of it"),
+        "{detail:?}"
+    );
+    assert!(!detail.iter().any(|(k, _)| k == "threadId") && chat[0].contains("rights"));
+    c.reply("codex-7", &Reply::Deny);
+    c.lines();
     // Our own answer, told back.
     assert_eq!(
         hear(&mut c, "serverRequest/resolved", json!({"requestId": 0})),
