@@ -221,13 +221,15 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
   `new_tab` also holds `still`, `tiles` (4, 8, 12), `hidden` hosts (cap 100) and `added` sites (cap 12, `normalize_url`): read with
   checks. A tile's x hides a host (an added site is removed); one TouchArea per tile reads the x from the click's place.
 - `tools/import-browser` (PR 5): reads Zen and Chrome profiles from copies and writes the `--import-file` JSON ([README](tools/import-browser/README.md)); counts mode first, Chrome v20 (app-bound) cookies are counted and never copied, no value is ever printed. Not in the app or installer.
-- Chat beside the page (chat steps 2 to 4, on by default, off under `--e2e`, [docs/chat-plan.md](docs/chat-plan.md)): `chat_glue.rs`, `chat_page.rs`,
+- Chat beside the page (chat steps 2 to 5, on by default, off under `--e2e`, [docs/chat-plan.md](docs/chat-plan.md)): `chat_glue.rs`, `chat_page.rs`,
   `shell/chat.rs`, `crates/fb/chat/*`; its view is a `Slot::panel` in an engine profile of its own (`fb-web/src/panel.rs`): no
   extension, no navigation, no new window. `node tools/chat/shots.mjs <folder>` draws it in each theme. e2e `chat-*`.
   Several chats: `chat_list.rs` (one chat, rows, delete, 30 days), `chat_store.rs` (files outside the tool's folder; the only
   maker of the path for `claude purge`, which deletes all below what it is given). A page's word names its chat: act on that id.
   The quick bar, the cards and the localhost button use it through `chat_quick.rs`: a chat's `Key` stands where a terminal
   tab's id does (cards, send dot, `FB_TERM_ID`); ask `is_chat` before a card's `from` or `to` is taken for a tab.
+  Two tools (step 5): `chat_tools.rs` finds, starts and lists them; a switch in the middle of a chat is `chat_leave_tool`, and the
+  new tool gets a copy (`fb-agents/src/handoff.rs`). A tool is added there and as a `Talk`. e2e `chat-codex`.
 - `crates/fb-agents` (chat step 1, [docs/chat-plan.md](docs/chat-plan.md)): AI tools with no terminal. `event.rs` (the same for every
   tool), `chat.rs` (the chat as drawn), `claude.rs` (Claude Code's JSON lines, pure), `run.rs` (the process; `adopt` must put it
   in the job and resume it). No app name and no `fb-*` crate in it: Flare may take it over. After a Claude Code

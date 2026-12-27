@@ -1,4 +1,4 @@
-# Chat instead of the terminal (approved 2026-12-27; steps 1 to 3 are built)
+# Chat instead of the terminal (approved 2026-12-27; steps 1 to 5 are built)
 
 Decisions from the interview with Max, 2026-12-27. Background: [t3code-notes.md](t3code-notes.md). The Flare session
 researches the protocols, the terms and a shared crate; its results are needed before the spec.
@@ -163,6 +163,25 @@ the chat; Codex and the others keep the terminal until their own step.
 - **On by default.** The switch in Settings stays until the terminal goes (step 8). Under `--e2e` it is off until a test
   turns it on, so the terminal's own tests still run. Before a public release with it, the open point about the terms
   must be settled.
+
+- Seen with real Claude: it repeats itself unless its prompt says the card comes first and the answer after it; and it takes
+  a second message into the turn that runs.
+
+## Step 5 as built (2026-12-27)
+
+- **The list has the models of every tool on the PC**, each with its tool's icon. The pick is the start of the next new chat too.
+- **Codex** is `codex app-server`, one process per chat (`fb-agents/src/codex.rs`, recorded from codex-cli 0.180.0). The person's
+  own Codex settings decide what it may do. `chat_tools.rs` finds the program behind npm's script, so that none stands between.
+- **From T3 Code** (`CodexAdapter.ts`, `ContextHandoffService.ts`): a message during a turn is a `turn/steer`, and counts as
+  taken when its `userMessage` item comes; a change of tool gives the new one a copy of the newest messages (16,000 tokens).
+  **Not as T3 Code**: one process per chat, no permission modes of our own, and a way back starts a new session with a copy.
+- **A switch**: the old process ends and its session is done with. The chat shows "Codex goes on from here". The copy is one
+  JSON line per message with `<` written as `\u003c`, so nothing said in it can end the copy.
+- **The page in front**: Codex has no hook for it, so each message carries a note (`<browser_note>`) that the chat does not show.
+- **A question shows every field that Codex sends** and we do not know: a yes covers it too.
+- **Deleting** a chat deletes at each tool it ran with (`Head::ran`; Codex: `thread/list` for the folder, then `thread/delete`).
+- The quick bar, the cards and the localhost button take Codex as they take Claude. Antigravity still uses the terminal.
+- `Run::start` takes a `Talk` (one per tool): Flare's session is to know that the crate changed there.
 
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
 
