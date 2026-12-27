@@ -183,6 +183,26 @@ the chat; Codex and the others keep the terminal until their own step.
 - The quick bar, the cards and the localhost button take Codex as they take Claude. Antigravity still uses the terminal.
 - `Run::start` takes a `Talk` (one per tool): Flare's session is to know that the crate changed there.
 
+## Next after step 5: an agent works in its own tab (Max, 2026-12-27; not built)
+
+Max: "I need to be able to switch tabs, but the agent needs to be able to continue working in the tab that it was
+originally working on." A PR of its own, before step 6.
+
+- **Why it fails today:** every tool in `helper_host.rs` takes `Shell::active()`. `helper_may_input` refuses input to a
+  tab that is not in front, so the agent has to switch the person's tab back to go on.
+- **How T3 Code does it** (`PreviewAutomationBroker.ts`, `toolkits/preview/tools.ts`): the browser keeps one current tab
+  per chat session. A tool without a tab uses that one, a tool may name another, and a tab that is gone is forgotten and
+  said. Its pages get `Emulation.setFocusEmulationEnabled` and no background throttling. It reads any tab, and acts only
+  on its own or an unclaimed one that the person is not using.
+- **Here:** the key is the session (`FB_TERM_ID`: a chat or a terminal tab; without one, the MCP server's process). It gets
+  the tab in front when the person sends the message; `open_tab` and `switch_tab` move the agent, not the person. All
+  tools take that tab, also in another room or window; private tabs stay out. Its tab does not sleep while the turn runs. The
+  glow and the pointer show only while that tab is in front, and its row in the sidebar shows who works there.
+- **To measure first:** what a hidden WebView2 view does with DevTools input, a screenshot, timers and
+  `requestAnimationFrame`. If hiding stops them, the view may have to stay shown outside the window, as the new tab made
+  ahead is for its first 300 ms.
+- **For Max to pick:** whether a tab that the agent opens comes to the front when the person is looking at the agent's tab.
+
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
 
 - Extra arguments at a start.
