@@ -340,6 +340,7 @@ impl Ctl {
         }
         self.chat_push(false);
         self.chat_look(true);
+        self.write_state();
     }
 
     /// The plus: the one empty chat there is, or a new one. The others go on.
