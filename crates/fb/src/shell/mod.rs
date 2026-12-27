@@ -92,6 +92,7 @@ use crate::permissions::{Choice, DrawerView, PERMISSIONS_TOKEN, Permissions, Set
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
 mod air;
+mod chat;
 mod drag;
 mod events;
 mod ext;
@@ -964,6 +965,8 @@ pub struct Shell {
     ntp_fails: u32,
     /// Messages of the page not yet handled by the window (tab, text).
     ntp_inbox: Vec<(String, String)>,
+    /// What the chat panel's view said (`shell/chat.rs`).
+    chat_inbox: Vec<WebEvent>,
     /// The front window has a link popup: the page's key hook takes Escape (it answers at once, with no borrow).
     glance_keys: Rc<std::cell::Cell<bool>>,
     /// Views of ended popups, and of tabs whose link was a file, kept until the downloads they started end, by download.
@@ -1129,6 +1132,7 @@ impl Shell {
             local_tools: false,
             local_seq: 0,
             ntp_inbox: Vec::new(),
+            chat_inbox: Vec::new(),
         }
     }
 

@@ -543,12 +543,47 @@ pub const ASK_TOOL: &str = "AskUserQuestion";
 /// form: no shell, so a path with spaces works under Git Bash and PowerShell alike) and the [`PRE_ALLOWED`] tools
 /// allowed, and the pictures of picked elements in the helper's folder `dir` may be read (`quick_attach.rs`: only our
 /// own files are there). None of the hooks decides anything: Claude's own picker and prompts work as ever.
-pub fn settings_json(exe: &Path, dir: &Path) -> String {
+fn allowed(dir: &Path) -> Vec<String> {
     let mut allow: Vec<String> = PRE_ALLOWED
         .iter()
         .map(|t| format!("mcp__{}__{t}", fb_win::names::HELPER_MCP_NAME))
         .collect();
     allow.extend(picks_rule(dir));
+    allow
+}
+
+/// The chat's settings (`chat_glue.rs`): the same tools allowed, and of the hooks only the note about the page in front.
+/// What a turn is, asks or ends with, the chat hears from the tool itself.
+fn chat_settings_json(exe: &Path, dir: &Path) -> String {
+    let hook = json!({
+        "type": "command", "command": exe.to_string_lossy(), "args": ["--helper-hook"], "timeout": 5,
+    });
+    let v = json!({
+        "hooks": {"UserPromptSubmit": [{ "hooks": [hook] }]},
+        "permissions": {"allow": allowed(dir)},
+    });
+    serde_json::to_string_pretty(&v).unwrap_or_default()
+}
+
+/// Writes the chat's settings and system prompt, and gives their paths.
+pub fn write_chat_files(
+    profile: &Path,
+    exe: &Path,
+    actions: bool,
+) -> std::io::Result<(PathBuf, PathBuf)> {
+    let dir = folder(profile);
+    std::fs::create_dir_all(&dir)?;
+    let (settings, prompt) = (dir.join("chat-settings.json"), dir.join("chat-prompt.md"));
+    std::fs::write(&settings, chat_settings_json(exe, &dir))?;
+    std::fs::write(
+        &prompt,
+        system_prompt(actions).replace(CARD_LINE, CHAT_LINE),
+    )?;
+    Ok((settings, prompt))
+}
+
+pub fn settings_json(exe: &Path, dir: &Path) -> String {
+    let allow = allowed(dir);
     let hook = |kind: Option<&str>| {
         let mut args = vec!["--helper-hook"];
         args.extend(kind);
@@ -592,6 +627,10 @@ tools; no skills unless the person asks for one, and no questions first unless t
 pub const QUICK_RULE: &str = "This prompt came from Flare Browser's quick message bar: the person does not see the \
 terminal. When you are done, call mcp__flare-browser__show_card once with your answer (mood, title, verdict, and body \
 for anything longer). Make the names of things you found on the web markdown links to their pages.";
+
+/// What stands in its place for the chat beside the page.
+pub const CHAT_LINE: &str = "The person reads your answers in a narrow chat beside the page: keep them short, and make \
+the names of things you found on the web markdown links to their pages. Do not call show_card.";
 
 /// The system prompt's line about the reply card.
 pub const CARD_LINE: &str = "Some prompts come from Flare Browser's quick message bar; their note says so. Answer \

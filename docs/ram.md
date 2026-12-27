@@ -14,6 +14,19 @@ target/release/fb-ram.exe --exe target/release/FlareBrowser.exe --runs 3 --out <
 
 Then copy its table here, with what changed. CI runs `fb-ram --quick` only, to see that it works.
 
+## 2026-12-27, the chat panel (chat step 2)
+
+One look each on the EVO-X2, by hand, in a visible window with one Wikipedia page (private working set of the app and all
+that it started). Rough numbers, not from `fb-ram`: the page itself moves by some MiB.
+
+| State | MiB | Processes |
+|---|---:|---:|
+| Before the chat was opened | 321 | 8 |
+| Chat open, nothing sent | 342 | 9 |
+| After an answer, Claude Code still running | 412 | 15 |
+
+With the switch off, or before the first click on the button, no view and no process of the chat exists.
+
 ## 2026-12-05, PR 10
 
 Measured 2026-12-05 with `fb-ram`: app code at commit 7838228, `fb-ram` as committed in eb8e2ef (its "Private commit"

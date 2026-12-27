@@ -400,6 +400,7 @@ impl Ctl {
             .map(|p| p.tabs.iter().map(|t| t.id).collect())
             .unwrap_or_default();
         self.close_window_terminal();
+        self.chat_leaves(id);
         fb_win::front_key::unregister(self.win.hwnd);
         // The views go (or are gone, moved away) before their window.
         if !self.shell.close_window(id) {

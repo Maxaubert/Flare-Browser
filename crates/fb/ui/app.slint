@@ -557,6 +557,29 @@ export component AppWindow inherits Window {
     callback setup-skip();
     // Settings > Look > Run setup again.
     callback run-setup();
+    // The chat beside the page (`chat_glue.rs`): the setting, its button, open in this window, the width it takes with its
+    // strip, and its last picture while something of the window's lies over it.
+    in property <bool> chat-on;
+    in property <bool> show-chat;
+    in property <bool> chat-open;
+    in property <length> chat-w;
+    in property <image> chat-still;
+    callback chat-switched();
+    callback chat-clicked();
+    callback chat-drag(length);
+    callback chat-dragged();
+    callback chat-moved();
+    out property <length> chat-take: root.chat-open && !root.bars-hidden && !root.page-full ? root.chat-w : 0px;
+    changed chat-take => { root.content-moved(); }
+    // Its view's place in device pixels, clear of the window's resize band (0 wide: no room).
+    out property <int> chat-x: round((content.absolute-position.x + content.width - root.chat-take + Px.snap(8px)) / 1phx);
+    out property <int> chat-y: max(round(content.absolute-position.y / 1phx), root.resize-band);
+    out property <int> chat-px-w: root.chat-take > 0px ? max(0, min(round((content.absolute-position.x + content.width) / 1phx), root.win-w - root.resize-band) - root.chat-x) : 0;
+    out property <int> chat-px-h: root.chat-take > 0px ? max(0, min(round((content.absolute-position.y + content.height) / 1phx), root.win-h - root.resize-band) - root.chat-y) : 0;
+    changed chat-x => { root.chat-moved(); }
+    changed chat-y => { root.chat-moved(); }
+    changed chat-px-w => { root.chat-moved(); }
+    changed chat-px-h => { root.chat-moved(); }
     in property <bool> helper-actions: true;
     in property <bool> helper-glow: true;
     // The settings page's sections (PR 28; ten since look round H3, named in `settings_nav.rs`): Extensions and Privacy
@@ -980,6 +1003,7 @@ export component AppWindow inherits Window {
     out property <int> page-h: max(0, min(self.page-b, self.win-h - root.resize-band) - self.page-y);
     out property <int> sidebar-w: round(side.width / 1phx);
     // The area under the address row (and the find bar) that the page and a docked terminal share (logical).
+    out property <length> content-x: content.absolute-position.x;
     out property <length> content-w: content.width;
     out property <length> content-h: content.height;
     // The docked terminal panel in device pixels (zero when it is not docked), for the e2e's overlap check.
@@ -1316,7 +1340,7 @@ export component AppWindow inherits Window {
                         // (the page's view gets the same corners from the engine).
                         x: root.dock-shown ? root.page-box-x : 0px;
                         y: root.dock-shown ? root.page-box-y : 0px;
-                        width: root.dock-shown ? root.page-box-w : max(0px, parent.width - root.card-m);
+                        width: root.dock-shown ? root.page-box-w : max(0px, parent.width - (root.chat-take > 0px ? root.chat-take : root.card-m));
                         height: root.dock-shown ? root.page-box-h : max(0px, parent.height - root.card-m);
                         // In a split the side's colour shows between the panes; each pane has its own ground.
                         background: root.panes-on ? Theme.frame(Theme.side) : Theme.ground;
@@ -1584,6 +1608,8 @@ export component AppWindow inherits Window {
                             newtab-reset => { root.newtab-reset(); }
                             newtab-forget-prices => { root.newtab-forget-prices(); }
                             newtab-hide-shop => { root.newtab-hide-shop(); }
+                            chat-on: root.chat-on;
+                            chat-switched => { root.chat-switched(); }
                             helper-actions: root.helper-actions;
                             helper-actions-toggled => { root.helper-actions-toggled(); }
                             helper-glow: root.helper-glow;
@@ -1633,6 +1659,42 @@ export component AppWindow inherits Window {
                             cross: root.pick-cross;
                             miss: root.pick-miss;
                             scrolled(dx, dy) => { root.pick-scrolled(dx, dy); }
+                        }
+                    }
+                    // The chat: the strip its width is dragged by, and its picture while its view is hidden.
+                    if root.chat-take > 0px: Rectangle {
+                        x: parent.width - root.chat-take;
+                        width: root.chat-take;
+                        background: Theme.frame(Theme.side);
+                        Image {
+                            x: Px.snap(8px);
+                            y: (root.chat-y * 1phx) - content.absolute-position.y;
+                            width: root.chat-px-w * 1phx;
+                            height: root.chat-px-h * 1phx;
+                            source: root.chat-still;
+                        }
+                        // Draws the picture again after the chat's view hid (see `still-repaint` above).
+                        Rectangle {
+                            background: Math.mod(root.still-repaint, 2) == 0 ? #00000000 : #00000001;
+                        }
+                        chat-strip := TouchArea {
+                            x: 0px;
+                            width: Px.snap(8px);
+                            mouse-cursor: col-resize;
+                            moved => { if (self.pressed) { root.chat-drag(self.absolute-position.x + self.mouse-x); } }
+                            // Not `clicked`: a release past the least or most width is outside the strip.
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) { root.chat-dragged(); }
+                            }
+                        }
+                        Rectangle {
+                            x: Px.snap(3px);
+                            y: (parent.height - self.height) / 2;
+                            width: Px.snap(2px);
+                            height: Px.snap(36px);
+                            border-radius: Px.snap(1px);
+                            background: Theme.text.with-alpha(0.35);
+                            opacity: chat-strip.has-hover || chat-strip.pressed ? 1 : 0;
                         }
                     }
                     // The splitter between the page and a docked terminal.
@@ -1852,6 +1914,9 @@ export component AppWindow inherits Window {
                 dl-done: root.dl-done;
                 downloads-open: root.downloads-open;
                 downloads => { root.downloads-clicked(); }
+                show-chat: root.show-chat;
+                chat-open: root.chat-open;
+                chat => { root.chat-clicked(); }
                 terminal-open: root.term-open;
                 terminal-key: root.term-key-label;
                 ext-buttons: root.ext-buttons;

@@ -613,7 +613,11 @@ impl Ctl {
             w.get_term_focused()
                 || hwnd_of_window(w.window()).is_some_and(fb_win::system_caret::has_focus)
         });
-        detached || crate::address_held(app) || app.get_find_focused() || app.get_term_focused()
+        detached
+            || self.chat.typing(self.win_id)
+            || crate::address_held(app)
+            || app.get_find_focused()
+            || app.get_term_focused()
     }
 
     /// The person types in one of this window's own small windows: the centered bar, the quick message bar, or an agent's

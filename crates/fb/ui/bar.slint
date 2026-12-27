@@ -799,6 +799,9 @@ export component ToolRow inherits Rectangle {
     // them back). Settings is at the sidebar's foot.
     in property <bool> show-downloads: true;
     in property <bool> show-terminal: true;
+    in property <bool> show-chat;
+    in property <bool> chat-open;
+    callback chat();
     // The tools the foot dock does not hold (Max, 2026-12-17: every tool is in exactly one place, the dock's or this
     // row's; `foot_dock::in_toolbar`): History, Ad blocking, Extensions and the Settings cog.
     in property <bool> show-history;
@@ -817,11 +820,11 @@ export component ToolRow inherits Rectangle {
     // The room the chip takes with its word (0: no private window), and what the row takes without the chip.
     out property <length> private-long-w: root.private ? private-chip.long-w + Px.snap(6px) : 0px;
     // The row's width without the pinned buttons: the shown buttons and one 2 px gap between each two.
-    property <int> shown-count: (root.show-downloads ? 1 : 0) + (root.show-terminal ? 1 : 0) + (root.show-history ? 1 : 0)
+    property <int> shown-count: (root.show-downloads ? 1 : 0) + (root.show-terminal ? 1 : 0) + (root.show-chat ? 1 : 0) + (root.show-history ? 1 : 0)
         + (root.show-bookmarks ? 1 : 0)
         + (root.show-shield ? 1 : 0) + (root.show-extensions ? 1 : 0) + (root.show-settings ? 1 : 0);
     out property <length> base-w: root.bare-w + private-chip.room;
-    out property <length> bare-w: dl-btn.width + term-btn.width + hist-btn.width + marks-btn.width + shield-btn.width + ext-btn.width + cog-btn.width
+    out property <length> bare-w: dl-btn.width + term-btn.width + chat-btn.width + hist-btn.width + marks-btn.width + shield-btn.width + ext-btn.width + cog-btn.width
         + Px.snap(2px) * max(0, root.shown-count - 1) + Px.snap(4px) * 2;
     // Where the first extension button sits in the window (each next one is 28 px further), for the e2e's clicks.
     out property <length> ext-row-x: ext-row.absolute-position.x;
@@ -970,9 +973,25 @@ export component ToolRow inherits Rectangle {
             background: Theme.text.with-alpha(0.35);
         }
     }
+    // The chat beside the page (chat_glue.rs).
+    chat-btn := WebButton {
+        x: term-btn.x + term-btn.width + (root.show-chat && (root.show-downloads || root.show-terminal) ? Px.snap(2px) : 0px);
+        y: (parent.height - self.height) / 2;
+        width: root.show-chat ? Px.snap(26px) : 0px;
+        visible: root.show-chat;
+        path: Glyphs.chat;
+        label: "Chat";
+        activated => { root.chat(); }
+        hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+        if root.chat-open: Rectangle {
+            y: parent.height - Px.hair() * 2;
+            height: Px.hair() * 2;
+            background: Theme.text.with-alpha(0.35);
+        }
+    }
     // The buttons of the tools the dock does not hold. A gap of 2 px stands only between two shown buttons.
     hist-btn := WebButton {
-        x: term-btn.x + term-btn.width + (root.show-history && (root.show-downloads || root.show-terminal) ? Px.snap(2px) : 0px);
+        x: chat-btn.x + chat-btn.width + (root.show-history && (root.show-downloads || root.show-terminal || root.show-chat) ? Px.snap(2px) : 0px);
         y: (parent.height - self.height) / 2;
         width: root.show-history ? Px.snap(26px) : 0px;
         visible: root.show-history;
@@ -988,7 +1007,7 @@ export component ToolRow inherits Rectangle {
         }
     }
     marks-btn := WebButton {
-        x: hist-btn.x + hist-btn.width + (root.show-bookmarks && (root.show-downloads || root.show-terminal || root.show-history) ? Px.snap(2px) : 0px);
+        x: hist-btn.x + hist-btn.width + (root.show-bookmarks && (root.show-downloads || root.show-terminal || root.show-chat || root.show-history) ? Px.snap(2px) : 0px);
         y: (parent.height - self.height) / 2;
         width: root.show-bookmarks ? Px.snap(26px) : 0px;
         visible: root.show-bookmarks;
@@ -1004,7 +1023,7 @@ export component ToolRow inherits Rectangle {
         }
     }
     shield-btn := WebButton {
-        x: marks-btn.x + marks-btn.width + (root.show-shield && (root.show-downloads || root.show-terminal || root.show-history || root.show-bookmarks) ? Px.snap(2px) : 0px);
+        x: marks-btn.x + marks-btn.width + (root.show-shield && (root.show-downloads || root.show-terminal || root.show-chat || root.show-history || root.show-bookmarks) ? Px.snap(2px) : 0px);
         y: (parent.height - self.height) / 2;
         width: root.show-shield ? Px.snap(26px) : 0px;
         visible: root.show-shield;
@@ -1020,7 +1039,7 @@ export component ToolRow inherits Rectangle {
         }
     }
     ext-btn := WebButton {
-        x: shield-btn.x + shield-btn.width + (root.show-extensions && (root.show-downloads || root.show-terminal || root.show-history || root.show-bookmarks || root.show-shield) ? Px.snap(2px) : 0px);
+        x: shield-btn.x + shield-btn.width + (root.show-extensions && (root.show-downloads || root.show-terminal || root.show-chat || root.show-history || root.show-bookmarks || root.show-shield) ? Px.snap(2px) : 0px);
         y: (parent.height - self.height) / 2;
         width: root.show-extensions ? Px.snap(26px) : 0px;
         visible: root.show-extensions;

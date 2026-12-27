@@ -17,6 +17,7 @@
 mod adblock;
 mod address_fill;
 mod agents;
+mod chat;
 mod downloads;
 mod ext;
 mod ext_install;
@@ -321,6 +322,10 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("quick-glow", quick::glow, Needs::Nothing),
     ("quick-flicker", quick_flicker::flicker, Needs::Nothing),
     ("quick-tone-cost", quick_flicker::cost, Needs::Nothing),
+    ("chat-panel", chat::panel, Needs::Nothing),
+    ("chat-walls", chat::walls, Needs::Nothing),
+    ("chat-ends", chat::ends, Needs::Nothing),
+    ("chat-window", chat::window, Needs::Nothing),
     ("agents-list", agents::list, Needs::Nothing),
     ("agents-hookless", agents::hookless, Needs::Nothing),
     ("agents-queue", agents::queue, Needs::Nothing),
@@ -861,11 +866,16 @@ impl Run {
     /// Has the app run `js` in the page (`popup` false) or the popup view, and gives the script's value
     /// (the engine's JSON, parsed). Ids start at 1 and count up per run.
     fn script(&mut self, popup: bool, js: &str) -> Result<Value, String> {
+        self.view_script(if popup { "popup" } else { "page" }, js)
+    }
+
+    /// [`Run::script`] in a view by its name: `page`, `popup` or `chat`.
+    fn view_script(&mut self, view: &str, js: &str) -> Result<Value, String> {
         self.scripts += 1;
         let id = self.scripts;
         let ask = serde_json::json!({
             "id": id,
-            "view": if popup { "popup" } else { "page" },
+            "view": view,
             "js": js,
         });
         // Whole, through a temporary name and a rename: the app never reads half a request.

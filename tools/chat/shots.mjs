@@ -1,0 +1,38 @@
+// Pictures of the chat page with sample chats, drawn by headless Edge: node tools/chat/shots.mjs <folder> [theme..]
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const dir = new URL('../../crates/fb/chat/', import.meta.url), read = (f) => readFileSync(new URL(f, dir), 'utf8');
+const [out, ...only] = process.argv.slice(2), here = resolve(out);
+mkdirSync(here, { recursive: true });
+const claude = /const CLAUDE_ICON: &str = r##"(.*?)"##;/s.exec(readFileSync(new URL('../../crates/fb/src/chat_page.rs', import.meta.url), 'utf8'))[1];
+const T = {
+  oled: [1, '#000', '#000', '#e9e7e0', '#c6c3b9', '#9b9992', '#f04f4f', '#ff8583', '#210505'],
+  dark: [1, '#1b1b1a', '#232322', '#e9e7e0', '#c6c3b9', '#a3a199', '#d97757', '#e8a48c', '#1d0d06'],
+  light: [0, '#f1f0ec', '#ffffff', '#1d1d1b', '#44433f', '#6b6963', '#c2410c', '#9a3412', '#ffffff'],
+};
+const theme = (n) => { const [dark, side, groundSolid, text, textSoft, dim, accent, accentInk, onAccent] = T[n]; return { t: 'theme', dark: !!dark, motion: false, tokens: { side, groundSolid, text, textSoft, dim, accent, accentInk, onAccent, danger: '#e5484d' } }; };
+const step = (title, ok) => ({ title, ok }), me = (text) => ({ k: 'me', text }), ai = (text, steps = [], end = 'done', error = '') => ({ k: 'ai', text, steps, end, error });
+const base = { t: 'chat', all: true, asks: [], state: 'idle', model: 'sonnet', about: 'I can see the page beside this chat.', models: [['sonnet', 'Sonnet'], ['opus', 'Opus'], ['fable', 'Fable'], ['haiku', 'Haiku']].map(([id, name]) => ({ id, name })) };
+const chat = (items, more) => ({ ...base, len: items.length, set: items.map((x, i) => [i, x]), ...more });
+const long = '**Yes, get the new one.** It plays for 75 hours, more than twice as long, and it folds up.\n\n### What differs\n\n- Battery: `75 h` against `35 h`\n- Bluetooth 5.4\n  - and two devices at once\n\n| Model | Price | Hours |\n|---|---|---|\n| CH730N | 1 490,- | 75 |\n| CH720N | 990,- | 35 |\n\n```js\nconst better = models.sort((a, b) => b.hours - a.hours)[0]; // a long line that has to scroll\n```\n\nMore at [What Hi-Fi?](https://www.whathifi.com/).';
+const S = {
+  new: chat([]),
+  answer: chat([me('Is this worth it, or should I get the older one?'), ai(long, [step('Look at the page', true), step('Search the web', true)])]),
+  work: chat([me('Is this worth it?'), ai('', ['Read a.md', 'Read b.md', 'Read c.md', 'Search the web', 'Look at the page'].map((x) => step(x, true)).concat(step('Compare the two', null)), null)], { state: 'working' }),
+  ask: chat([me('Save the link in my shopping list'), ai('I will add one line.', [], null)], { state: 'needs', asks: [{ id: 'q', tool: 'Bash', title: 'Run a command', detail: [['command', 'echo "https://example.com/very/long/address/that/wraps" >> shopping.txt\necho done'], ['description', 'Add the link']], for_chat: ['Bash: echo:*'] }] }),
+  pick: chat([me('Order one'), ai('', [step('Ask you something', null)], null)], { state: 'needs', asks: [{ id: 'q', questions: [{ text: 'Which shop should I use?', many: false, options: [['Kjell', '189 kr, pick up today'], ['Clas Ohlson', '229 kr, home by Friday']] }] }] }),
+  failed: chat([me('Hello'), ai('', [], 'failed', 'You are not signed in. Run claude and sign in there first.'), me('Again'), ai('One, two', [step('Read x', false)], 'stopped')]),
+};
+const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+for (const t of only.length ? only : ['oled', 'light']) for (const [n, m] of Object.entries(S)) {
+  const stub = `window.chrome=window.chrome||{};chrome.webview={postMessage(){setTimeout(()=>{for(const m of ${JSON.stringify([theme(t), m]).replace(/</g, '\\u003c')})cb({data:m})},0)},addEventListener(_,f){cb=f}};let cb;`;
+  const js = stub + read('md.js') + read('chat.js').replaceAll('__CLAUDE__', () => claude);
+  const f = join(here, `${t}-${n}.html`);
+  writeFileSync(f, read('index.html').replace('__CSS__', () => read('chat.css')).replace('__JS__', () => js).replaceAll('__NONCE__', 'x'));
+  const prof = join(here, 'profile');
+  execFileSync(edge, ['--headless=new', '--hide-scrollbars', `--user-data-dir=${prof}`, '--window-size=520,820', `--screenshot=${join(here, `${t}-${n}.png`)}`, pathToFileURL(f).href], { stdio: 'ignore', timeout: 30000 });
+  rmSync(f);
+}
+rmSync(join(here, 'profile'), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

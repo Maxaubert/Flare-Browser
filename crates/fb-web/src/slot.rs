@@ -10,6 +10,9 @@ pub enum ViewKind {
     Page,
     /// A small second view above a tab's page (an extension popup, PR 2 and PR 9).
     Overlay,
+    /// The app's own page beside the tabs (the chat): in a profile of its own, and the one kind that talks to the app
+    /// ([`crate::panel`]).
+    Panel,
 }
 
 impl ViewKind {
@@ -18,6 +21,7 @@ impl ViewKind {
         match self {
             ViewKind::Page => "page",
             ViewKind::Overlay => "overlay",
+            ViewKind::Panel => "panel",
         }
     }
 }
@@ -46,6 +50,14 @@ impl Slot {
         }
     }
 
+    /// The app's own page `name` beside the tabs. Its owner is no tab.
+    pub fn panel(name: &str) -> Self {
+        Self {
+            owner: name.to_string(),
+            kind: ViewKind::Panel,
+        }
+    }
+
     /// The tab the view sits in.
     pub fn tab(&self) -> &str {
         &self.owner
@@ -53,6 +65,14 @@ impl Slot {
 
     pub fn is_page(&self) -> bool {
         self.kind == ViewKind::Page
+    }
+
+    pub fn is_overlay(&self) -> bool {
+        self.kind == ViewKind::Overlay
+    }
+
+    pub fn is_panel(&self) -> bool {
+        self.kind == ViewKind::Panel
     }
 }
 

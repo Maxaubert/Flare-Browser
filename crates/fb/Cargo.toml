@@ -23,6 +23,7 @@ fb-guard = { path = "../fb-guard" }
 fb-store = { path = "../fb-store" }
 fb-tabs = { path = "../fb-tabs" }
 fb-render = { path = "../fb-render" }
+fb-agents = { path = "../fb-agents" }
 fb-shells = { path = "../fb-shells" }
 fb-term = { path = "../fb-term" }
 fb-web = { path = "../fb-web" }

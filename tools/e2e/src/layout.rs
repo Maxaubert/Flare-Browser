@@ -467,7 +467,9 @@ fn check_omni(run: &mut Run, dir: &Path, name: &str, lh: f64) -> Result<(), Stri
     for _ in 0..n {
         run.cmd(json!({"do": "press", "key": "down"}))?;
     }
-    let last = n - 1;
+    let last = n
+        .checked_sub(1)
+        .ok_or_else(|| format!("{name}: the bar's rows went away"))?;
     run.wait_for(
         &format!("{name}: the last of {n} rows selected"),
         WAIT,

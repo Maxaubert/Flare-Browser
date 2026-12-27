@@ -1,0 +1,216 @@
+'use strict';
+// The chat panel's page. It draws what the app says and tells the app what the person does (docs/chat-plan.md); it knows
+// nothing of the AI tools. The app's words come as nodes of text (`textContent`), never as HTML.
+(() => {
+  const $ = (id) => document.getElementById(id), host = window.chrome.webview;
+  const tell = (t, more) => host.postMessage(JSON.stringify({ t, ...more }));
+  const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
+  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
+  const CLAUDE = '__CLAUDE__';
+  const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+  const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const svg = (e, s) => { e.innerHTML = s; return e; };
+  let items = [], rows = [], asks = new Map(), now = { state: 'idle', model: '', models: [] }, stick = true, last = 0, open = new Set();
+  const toFoot = () => { log.scrollTop = log.scrollHeight; last = log.scrollTop; };
+
+  svg($('new'), I.plus); svg($('close'), I.x); svg($('down'), I.down);
+
+  function mine(it) { return el('div', 'me', it.text); }
+  function answer(it, n) {
+    const box = el('div', 'ai');
+    // A long list of steps folds to its last three.
+    if (it.steps.length) {
+      const ul = el('ul', 'steps'), all = open.has(n) || it.steps.length <= 4, hidden = all ? 0 : it.steps.length - 3;
+      if (hidden) {
+        const li = el('li'), b = el('button', '', `${hidden} more steps`);
+        b.type = 'button'; b.onclick = () => { open.add(n); redraw(n); }; li.append(b); ul.append(li);
+      }
+      for (const s of it.steps.slice(hidden)) {
+        const li = el('li', s.ok === null ? 'now' : s.ok ? '' : 'bad');
+        svg(li, s.ok === null ? DOTS : s.ok ? I.ok : I.x); li.append(el('span', '', s.title)); ul.append(li);
+      }
+      box.append(ul);
+    }
+    const md = el('div', 'md');
+    Md.draw(Md.parse(it.text), md);
+    box.append(md);
+    if (md.querySelector('.codebox, table')) box.classList.add('wide');
+    if (!it.end && !it.text && !it.steps.some((s) => s.ok === null)) { const w = svg(el('div'), DOTS); w.setAttribute('aria-label', 'Working'); box.append(w); }
+    if (it.end === 'stopped') box.append(el('p', 'note', 'Stopped'));
+    if (it.end === 'failed') box.append(el('p', 'note bad', it.error || 'That did not work.'));
+    const wrap = el('div', 'said'); wrap.append(box);
+    if (!it.end || !it.text) return wrap;
+    const under = el('div', 'under'), c = svg(el('button', 'ib'), I.copy);
+    c.type = 'button'; c.title = 'Copy'; c.setAttribute('aria-label', 'Copy the answer');
+    c.onclick = () => copied(c, it.text, () => svg(c, I.ok), () => svg(c, I.copy));
+    under.append(c); wrap.append(under);
+    return wrap;
+  }
+  function copied(b, text, on, off) { tell('copy', { text }); on(); setTimeout(off, 1400); }
+  const draw = (n) => (items[n].k === 'me' ? mine(items[n]) : answer(items[n], n));
+  // An answer grows many times a second: only what differs is touched, so a click, a selection or a code block's scroll
+  // in it stays.
+  function kids(a, b) {
+    const want = [...b.childNodes];
+    while (a.childNodes.length > want.length) a.lastChild.remove();
+    want.forEach((k, n) => { const had = a.childNodes[n]; if (had) grow(had, k); else a.append(k); });
+  }
+  function grow(a, b) {
+    if (a.nodeName !== b.nodeName) return a.replaceWith(b);
+    if (a.nodeType === 3) { if (b.data.startsWith(a.data)) a.appendData(b.data.slice(a.data.length)); else a.data = b.data; return; }
+    for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+    for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+    kids(a, b);
+  }
+  function redraw(n) {
+    const e = draw(n), had = rows[n];
+    if (had && had.className.includes('said') && e.className === 'said') return kids(had, e);
+    if (had) had.replaceWith(e);
+    rows[n] = e;
+  }
+
+  function permission(a) {
+    const box = el('section', 'ai ask'), h = el('h2', '', `${a.title}?`), dl = el('dl');
+    box.append(h, el('p', 'tool', `Claude asks to use ${a.tool}`));
+    for (const [k, v] of a.detail) dl.append(el('dt', '', k), el('dd', '', v));
+    if (a.detail.length) box.append(dl);
+    const btns = el('div', 'btns');
+    const b = (how, text, p) => { const e = el('button', p ? 'btn p' : 'btn', text); e.type = 'button'; e.onclick = () => { btns.querySelectorAll('button').forEach((x) => (x.disabled = true)); tell('reply', { id: a.id, how }); }; btns.append(e); };
+    b('allow', 'Allow', true);
+    if (a.for_chat.length) {
+      b('chat', 'Allow for this chat');
+      const w = el('p', 'wide', '“Allow for this chat” covers:'); for (const s of a.for_chat) w.append(el('b', '', s)); box.append(w);
+    }
+    b('deny', 'No'); box.append(btns); hold(btns);
+    return box;
+  }
+  function questions(a) {
+    const box = el('section', 'ai ask'), picks = a.questions.map(() => new Set()), own = [];
+    a.questions.forEach((q, n) => {
+      const f = el('fieldset'); f.append(el('legend', '', q.text));
+      const mark = () => f.querySelectorAll('.opt').forEach((o, k) => o.setAttribute('aria-checked', picks[n].has(k)));
+      q.options.forEach(([label, about], k) => {
+        const o = el('button', 'opt', label); o.type = 'button'; o.setAttribute('role', q.many ? 'checkbox' : 'radio');
+        if (about && about !== label) o.append(el('small', '', about));
+        o.onclick = () => { const was = picks[n].has(k); if (!q.many) picks[n].clear(); if (was) picks[n].delete(k); else picks[n].add(k); if (!q.many) own[n].value = ''; mark(); ready(); };
+        f.append(o);
+      });
+      const t = el('input', 'own'); t.placeholder = 'Something else'; t.setAttribute('aria-label', `Your own answer to: ${q.text}`); t.maxLength = 4000;
+      t.oninput = () => { if (!q.many && t.value.trim()) { picks[n].clear(); mark(); } ready(); };
+      t.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!go.disabled) go.click(); } };
+      own[n] = t; f.append(t); mark(); box.append(f);
+    });
+    const said = () => a.questions.map((q, n) => [...picks[n]].sort((x, y) => x - y).map((k) => q.options[k][0]).concat(own[n].value.trim() || []).join(', '));
+    const btns = el('div', 'btns'), go = el('button', 'btn p', 'Answer'), no = el('button', 'btn', 'Skip'); go.type = no.type = 'button';
+    const ready = () => { go.disabled = said().some((s) => !s); };
+    go.onclick = () => { go.disabled = no.disabled = true; tell('answers', { id: a.id, answers: said() }); };
+    no.onclick = () => { go.disabled = no.disabled = true; tell('reply', { id: a.id, how: 'deny' }); };
+    btns.append(go, no); box.append(btns); ready();
+    return box;
+  }
+  // A click or key already on its way must not answer a question that just came (the app checks it too).
+  const holds = new WeakMap();
+  function hold(btns) {
+    const all = [...btns.querySelectorAll('button')], set = (off) => all.forEach((b) => (b.disabled = off));
+    clearTimeout(holds.get(btns)); set(true); holds.set(btns, setTimeout(set, 600, false));
+  }
+
+  // A step up lets go of the foot at once; near the foot it takes hold again.
+  function look() {
+    const at = log.scrollTop;
+    if (at !== last) stick = log.scrollHeight - at - log.clientHeight < (at < last ? 1 : 60);
+    last = at; $('down').hidden = stick;
+  }
+  function chat(m) {
+    look(); // its scroll event may still be on the way
+    const fresh = items.length;
+    if (m.all) { items = []; rows = []; asks.clear(); open.clear(); log.replaceChildren(); }
+    items.length = Math.min(items.length, m.len);
+    rows.splice(m.len).forEach((r) => r.remove());
+    log.querySelectorAll('.new,.wait').forEach((e) => e.remove());
+    for (const [n, it] of m.set) {
+      const had = rows[n]; items[n] = it; redraw(n);
+      if (!had) {
+        // Questions stay under the last message.
+        log.insertBefore(rows[n], [...asks.values()][0] || null);
+        if (!m.all && n >= fresh) rows[n].classList.add('fresh');
+      }
+    }
+    const ids = new Set(m.asks.map((a) => a.id)), before = asks.size;
+    for (const [id, e] of asks) if (!ids.has(id)) { e.remove(); asks.delete(id); }
+    // The others moved: the second half of a double click must not say yes to one nobody read.
+    if (asks.size < before) for (const [id, e] of asks) if (!m.asks.find((a) => a.id === id).questions) hold(e.querySelector('.btns'));
+    for (const a of m.asks) if (!asks.has(a.id)) { const e = a.questions ? questions(a) : permission(a); e.classList.add('fresh'); asks.set(a.id, e); log.append(e);
+      // One that is longer than the panel is read from its top: its buttons come after all of it.
+      if (e.offsetHeight > log.clientHeight - $('foot').offsetHeight - 60) { stick = false; log.scrollTop = e.offsetTop - log.offsetTop - 24; $('down').hidden = false; }
+    }
+    if (m.state === 'working' && !items.some((i) => i.k === 'ai' && !i.end)) {
+      const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('role', 'status'); w.setAttribute('aria-label', 'Working'); log.append(w);
+    }
+    now = m;
+    if (!m.len && !m.asks.length) {
+      const e = svg(el('div', 'new'), CLAUDE); e.append(el('b', '', 'What are you looking for?'), m.about); log.append(e);
+    }
+    const name = m.models.find((x) => x.id === m.model)?.name || m.model;
+    svg(chip, CLAUDE); chip.append(el('span', '', name)); chip.insertAdjacentHTML('beforeend', I.dn); chip.setAttribute('aria-label', `Model: ${name}`);
+    button();
+    if (stick) toFoot();
+  }
+  function button() {
+    const stop = now.state === 'working' && !field.value.trim();
+    if (send.dataset.is !== String(stop)) { svg(send, stop ? I.stop : I.up); send.dataset.is = stop; send.setAttribute('aria-label', stop ? 'Stop' : 'Send'); send.title = stop ? 'Stop' : 'Send'; }
+    send.disabled = !stop && !field.value.trim();
+  }
+  function theme(m) {
+    const s = document.documentElement.style;
+    for (const [k, v] of Object.entries(m.tokens)) s.setProperty('--' + k, v);
+    s.colorScheme = m.dark ? 'dark' : 'light'; s.setProperty('--good', m.dark ? '#7fc99a' : '#2f7d4c'); s.setProperty('--shade', m.dark ? '40%' : '14%');
+    document.body.classList.toggle('still', !m.motion);
+  }
+
+  $('foot').onsubmit = (e) => {
+    e.preventDefault();
+    const text = field.value.trim();
+    if (text) { clearTimeout(later); later = 0; tell('say', { text }); field.value = ''; stick = true; button(); } else if (now.state === 'working') tell('stop');
+  };
+  // The app keeps what is typed: this page is made anew when the chat opens in another window.
+  let later = 0;
+  const keep = () => { if (later) { clearTimeout(later); later = 0; tell('draft', { text: field.value }); } };
+  field.oninput = () => { button(); clearTimeout(later); later = setTimeout(keep, 300); };
+  field.onblur = keep;
+  field.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (field.value.trim()) $('foot').requestSubmit(); } };
+  $('new').onclick = () => { tell('new'); field.focus(); };
+  $('close').onclick = () => tell('close');
+  $('down').onclick = () => { stick = true; toFoot(); };
+  log.onscroll = look;
+  log.onclick = (e) => {
+    const a = e.target.closest('.link'), c = e.target.closest('.copy');
+    if (a) tell('link', { url: a.dataset.url });
+    if (c) copied(c, c.closest('.codebox').querySelector('pre').textContent, () => (c.textContent = 'Copied'), () => (c.textContent = 'Copy'));
+  };
+  const shut = (back) => { if (!menu.hidden) { menu.hidden = true; chip.setAttribute('aria-expanded', 'false'); if (back) chip.focus(); } };
+  chip.onclick = () => {
+    if (!menu.hidden) return shut();
+    menu.replaceChildren(...now.models.map((m) => {
+      const b = svg(el('button'), CLAUDE); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', m.id === now.model);
+      b.append(el('span', '', m.name)); if (m.id === now.model) b.insertAdjacentHTML('beforeend', I.ok);
+      b.onclick = () => { shut(); tell('model', { id: m.id }); field.focus(); };
+      return b;
+    }));
+    menu.hidden = false; chip.setAttribute('aria-expanded', 'true');
+    (menu.querySelector('[aria-checked=true]') || menu.firstChild)?.focus();
+  };
+  menu.onkeydown = (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...menu.children];
+    if (step) { e.preventDefault(); all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus(); }
+  };
+  document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target) && !chip.contains(e.target)) shut(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { if (!menu.hidden) shut(true); else tell('leave'); } });
+  // Typing anywhere goes to the field.
+  document.addEventListener('keydown', (e) => { if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
+  new ResizeObserver(() => { document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px'); if (stick) toFoot(); }).observe($('foot'));
+  new ResizeObserver(() => { if (stick) toFoot(); }).observe(log);
+  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; button(); } } else if (m.t === 'focus') field.focus(); });
+  button(); tell('ready');
+})();

@@ -204,7 +204,7 @@ fn css(c: [u8; 4]) -> String {
 
 impl Ctl {
     /// The theme as the page takes it: the name, the side and the tokens it uses.
-    fn ntp_theme(&self) -> Value {
+    pub(crate) fn ntp_theme(&self) -> Value {
         let look = self.theme.look();
         let p = &look.palette;
         let name = match self.theme.appearance {
@@ -244,7 +244,7 @@ impl Ctl {
     }
 
     /// Windows' animation effects are off, or battery saver is on: the page holds still.
-    fn ntp_motion(&mut self) -> Value {
+    pub(crate) fn ntp_motion(&mut self) -> Value {
         let reduce = self
             .win
             .app

@@ -90,7 +90,7 @@ pub fn add_env(env: &mut Vec<(String, String)>) {
 }
 
 /// 32 random bytes from the system's generator, as hex.
-fn new_token() -> Option<String> {
+pub(crate) fn new_token() -> Option<String> {
     use windows_sys::Win32::Security::Cryptography::{
         BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
     };
@@ -345,6 +345,12 @@ impl Host {
             listed: HashMap::new(),
             acted: 0,
         }
+    }
+
+    /// The AI's turn is over: the glow goes, and the pointer with it; nothing queued for it is drawn after.
+    pub fn turn_end(&mut self, now: f64) {
+        self.glow.turn_stop(now, "stop");
+        self.pointer_goes.clear();
     }
 
     /// Starts the helper once (the panel's first open): files, token, pipe, the shells' environment. A failure
@@ -745,11 +751,7 @@ impl Ctl {
                 let now = host.glow_now();
                 match params["phase"].as_str() {
                     Some("start") => host.turn_begin(),
-                    Some("stop") => {
-                        host.glow.turn_stop(now, "stop");
-                        // The pointer leaves with the glow; nothing queued for it is drawn after the turn.
-                        host.pointer_goes.clear();
-                    }
+                    Some("stop") => host.turn_end(now),
                     _ => {
                         let _ = tx.send(helper::answer_err("phase is start or stop"));
                         return;

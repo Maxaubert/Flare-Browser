@@ -25,6 +25,8 @@ pub struct Start {
     pub only_these_servers: bool,
     /// A file with text for the system prompt.
     pub prompt_file: Option<PathBuf>,
+    /// A settings file on top of the person's own.
+    pub settings: Option<PathBuf>,
 }
 
 impl Start {
@@ -56,6 +58,9 @@ impl Start {
         }
         if let Some(f) = &self.mcp_config {
             two("--mcp-config", f.to_string_lossy().into_owned());
+        }
+        if let Some(f) = &self.settings {
+            two("--settings", f.to_string_lossy().into_owned());
         }
         if let Some(f) = &self.prompt_file {
             two(
@@ -416,11 +421,23 @@ fn title(tool: &str, input: &Value) -> String {
         "Task" | "Agent" => ("Agent:".to_string(), get("description").to_string()),
         "Skill" => ("Skill:".to_string(), get("skill").to_string()),
         "AskUserQuestion" => ("Ask you something".to_string(), String::new()),
+        "ToolSearch" => ("Look for a tool".to_string(), String::new()),
+        // The browser's own server, whose tools the person sees at work beside the chat.
+        "mcp__flare-browser__current_page" => ("Read the page".to_string(), String::new()),
+        "mcp__flare-browser__snapshot" => ("Look at the page".to_string(), String::new()),
+        "mcp__flare-browser__screenshot" => {
+            ("Take a picture of the page".to_string(), String::new())
+        }
+        "mcp__flare-browser__navigate" => ("Go to".to_string(), get("url").to_string()),
+        "mcp__flare-browser__open_tab" => ("Open a tab".to_string(), get("url").to_string()),
+        "mcp__flare-browser__list_tabs" => ("Look at the tabs".to_string(), String::new()),
         // mcp__server__open_tab
-        _ => (
-            tool.rsplit("__").next().unwrap_or(tool).replace('_', " "),
-            String::new(),
-        ),
+        _ => {
+            let name = tool.rsplit("__").next().unwrap_or(tool).replace('_', " ");
+            let mut c = name.chars();
+            let first = c.next().map(|f| f.to_uppercase().to_string());
+            (first.unwrap_or_default() + c.as_str(), String::new())
+        }
     };
     let all = format!("{what} {on}");
     let one: Vec<&str> = all.split_whitespace().collect();

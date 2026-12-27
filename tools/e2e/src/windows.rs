@@ -120,7 +120,7 @@ pub fn menu_move(ctx: &Ctx) -> Result<(), String> {
 }
 
 /// Tab t1 in a window of its own, t2 in the first one, the state describing the new window (place 1).
-fn two_apart(ctx: &Ctx) -> Result<Run, String> {
+pub(crate) fn two_apart(ctx: &Ctx) -> Result<Run, String> {
     let (mut run, _) = two_pages(ctx)?;
     run.cmd(json!({"do": "menu", "index": 0}))?;
     run.cmd(json!({"do": "menu-pick", "item": NEW_WINDOW}))?;

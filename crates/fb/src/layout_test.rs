@@ -579,6 +579,44 @@ fn with_the_bars_hidden_the_page_has_the_whole_window() {
     }
 }
 
+/// The chat's width is dragged by the strip between it and the page (it once lay in the middle of the chat, under
+/// the chat's view, where no pointer reaches it).
+#[test]
+fn the_chat_is_dragged_by_the_strip_beside_it() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use std::{cell::RefCell, rc::Rc};
+    for look in [0, 1, 2] {
+        let app = window(look, 1400, 800, false, 0, false);
+        app.set_chat_open(true);
+        app.set_chat_w(448.0);
+        let asked: Rc<RefCell<Vec<f32>>> = Rc::default();
+        let l = asked.clone();
+        app.on_chat_drag(move |x| l.borrow_mut().push(x));
+        let at = |x: f32| slint::LogicalPosition::new(x, 400.0);
+        let (strip, button) = (app.get_chat_x() as f32 - 4.0, PointerEventButton::Left);
+        let w = app.window();
+        w.dispatch_event(WindowEvent::PointerMoved {
+            position: at(strip),
+        });
+        w.dispatch_event(WindowEvent::PointerPressed {
+            position: at(strip),
+            button,
+        });
+        w.dispatch_event(WindowEvent::PointerMoved {
+            position: at(strip - 60.0),
+        });
+        w.dispatch_event(WindowEvent::PointerReleased {
+            position: at(strip - 60.0),
+            button,
+        });
+        let last = asked.borrow().last().copied();
+        assert!(
+            last.is_some_and(|x| (x - (strip - 60.0)).abs() <= SLACK),
+            "look {look}: {last:?}, the strip is at {strip}"
+        );
+    }
+}
+
 /// In F11 a private window keeps a violet line along its top, over the page and not under it; a page's own full screen
 /// (a film) has the whole window.
 #[test]

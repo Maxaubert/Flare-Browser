@@ -25,6 +25,8 @@ mod page_watch;
 #[cfg(windows)]
 mod page_zoom;
 #[cfg(windows)]
+pub mod panel;
+#[cfg(windows)]
 mod runtime_use;
 mod scripts;
 pub mod site;

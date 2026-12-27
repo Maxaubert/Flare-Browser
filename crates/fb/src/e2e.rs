@@ -35,20 +35,22 @@ pub struct ScriptAsk {
     pub id: u64,
     /// In the popup view, else in the page.
     pub popup: bool,
+    /// In the chat's page.
+    pub chat: bool,
     pub js: String,
 }
 
 /// Reads a `script.json` request.
 pub fn parse_script(text: &str) -> Option<ScriptAsk> {
     let v: Value = serde_json::from_str(text).ok()?;
-    let popup = match v["view"].as_str().unwrap_or("page") {
-        "page" => false,
-        "popup" => true,
-        _ => return None,
-    };
+    let view = v["view"].as_str().unwrap_or("page");
+    if !["page", "popup", "chat"].contains(&view) {
+        return None;
+    }
     Some(ScriptAsk {
         id: v["id"].as_u64()?,
-        popup,
+        popup: view == "popup",
+        chat: view == "chat",
         js: v["js"].as_str()?.to_string(),
     })
 }
@@ -65,6 +67,9 @@ pub enum Cmd {
     CtrlUp,
     /// A click on the zoom chip; the choice at a place of Settings' "Page zoom".
     ZoomChip,
+    /// The chat: a click on its button ("button"), its Settings switch ("switch"), or the program that stands in for
+    /// the tool ("tool", with its path).
+    Chat(String, String),
     ZoomDefault(usize),
     /// A click on the address field's count of errors; on the terminal's offer of a local address, or on its x.
     IssuesSend,
@@ -711,6 +716,13 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "settings-actions" => Cmd::SettingsActions,
         "settings-close" => Cmd::SettingsClose,
         "zoom-chip" => Cmd::ZoomChip,
+        "chat" => Cmd::Chat(
+            v["what"]
+                .as_str()
+                .filter(|w| matches!(*w, "button" | "switch" | "tool"))?
+                .to_string(),
+            v["path"].as_str().unwrap_or_default().to_string(),
+        ),
         "issues-send" => Cmd::IssuesSend,
         "term-offer" => Cmd::TermOffer(v["open"].as_bool().unwrap_or(true)),
         "full-edge" => Cmd::FullEdge(v["on"].as_bool()?),
@@ -1790,6 +1802,7 @@ mod tests {
             Some(ScriptAsk {
                 id: 3,
                 popup: true,
+                chat: false,
                 js: "1".into()
             })
         );
