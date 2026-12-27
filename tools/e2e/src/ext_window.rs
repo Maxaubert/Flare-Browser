@@ -5,7 +5,9 @@
 //!   page behind must still answer after it, also when the page's own window is the one it names.
 //! - A web page's link to that page, clicked, shows nothing: the engine stops the load.
 //! - `ext-window-woken`: the same with a worker that slept and was started again (about 40 s).
+//! - `ext-window-focus`: with real focus, the window has the keys.
 
+use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -37,13 +39,13 @@ fn closed(s: &Value) -> bool {
 }
 
 /// The probe installed, its page in front with another tab beside it; the extension's id.
-fn begin(ctx: &Ctx) -> Result<(tempfile::TempDir, Run, String), String> {
+fn begin(ctx: &Ctx, flags: &[OsString]) -> Result<(tempfile::TempDir, Run, String), String> {
     let ext = fixture()?;
     for (name, text) in FILES {
         std::fs::write(ext.path().join(name), text)
             .map_err(|e| format!("the window probe's {name}: {e}"))?;
     }
-    let mut run = start(ctx, &[])?;
+    let mut run = start(ctx, flags)?;
     install(&mut run, &ext.path().to_string_lossy())?;
     run.cmd(json!({"do": "new-tab"}))?;
     run.cmd(json!({"do": "pick", "index": 0}))?;
@@ -111,7 +113,7 @@ fn alive(run: &mut Run) -> Result<(), String> {
 }
 
 pub fn window(ctx: &Ctx) -> Result<(), String> {
-    let (_ext, mut run, id) = begin(ctx)?;
+    let (_ext, mut run, id) = begin(ctx, &[])?;
     open_and_remove(&mut run)?;
     open_and_remove(&mut run).map_err(|e| format!("the second time: {e}"))?;
     ask(&mut run, "remove-page")?;
@@ -150,8 +152,28 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// `ext-window-focus` (hidden desktop only): the window takes the keys, for the master password, and stays.
+pub fn focus(ctx: &Ctx) -> Result<(), String> {
+    let (_ext, mut run, _) = begin(ctx, &["--e2e-focus".into()])?;
+    run.script(false, "window.focus(); 1")?;
+    ask(&mut run, "open")?;
+    run.wait_for("the extension's window", WAIT, shown)?;
+    std::thread::sleep(Duration::from_millis(1500));
+    if !shown(&run.state().ok_or("no state")?) {
+        return Err("the window did not stay".into());
+    }
+    let at = run.script(
+        true,
+        "document.hasFocus() + ' ' + document.activeElement.id",
+    )?;
+    if at != "true password" {
+        return Err(format!("the keys are not in the window's field: {at}"));
+    }
+    run.quit()
+}
+
 pub fn woken(ctx: &Ctx) -> Result<(), String> {
-    let (_ext, mut run, _) = begin(ctx)?;
+    let (_ext, mut run, _) = begin(ctx, &[])?;
     let first = ask(&mut run, "born")?;
     // The engine ends a worker that had nothing to do for 30 s.
     std::thread::sleep(Duration::from_secs(36));

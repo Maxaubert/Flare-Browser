@@ -198,3 +198,24 @@ A `_metadata/` folder from the store CRX does not stop `AddBrowserExtension`. It
   hand. Which two?
 - **Popup "current tab" gap (gap 1).** Is a shim acceptable (our script in the popup page), or should PR 9
   ship with the gap documented?
+
+## Windows an extension opens itself (2026-12-27, Runtime 159.0.4402.78)
+
+Found through Bitwarden 2026.11.0: "Unlock account" in its inline menu opened nothing. Probe: `tools/e2e/fixtures/ext-window/`.
+
+| What | Result |
+|---|---|
+| `chrome.windows.create`, `chrome.tabs.create` from a worker | Raise `NewWindowRequested` on a page's view, as the person's own (`IsUserInitiated`), without size, place or name, and with the page as their source. The call answers `undefined`. |
+| A web page's click on a link to, or `window.open` of, the same extension page | The same event with the same facts. The two cannot be told apart there. |
+| The request answered with a new view (`SetNewWindow`) | The extension's page loads. A web page's does not: the engine stops it, as Chrome does for a page that is not web accessible. |
+| `chrome.windows.remove` on any view, a web page's tab too | **Ends the engine's browser process**, with every page. |
+| `chrome.tabs.remove`, `window.close()` | Fine: `WindowCloseRequested`. |
+| `chrome.windows.update` with a place off the screen | Refused by the engine ("Bounds must be at least 50% within visible screen space"). |
+| `chrome.action.openPopup` | "Could not find an active browser window." |
+
+So the app gives the request a view and never sends that view to the address itself. In each worker as it starts, it puts a
+`windows.remove` that closes the window's tabs (`fb-web/src/ext_workers.rs`).
+
+Still open: only the page an extension has as its popup opens this way, not its other pages. A window asked for while a
+toolbar popup is open is refused. The safe `windows.remove` is in workers, popups and these windows, not in an
+extension's page that is open as a tab (an options page).

@@ -220,6 +220,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("ext-popup-size", popup_size::popup_size, Needs::Nothing),
     ("ext-window", ext_window::window, Needs::Nothing),
     ("ext-window-woken", ext_window::woken, Needs::Nothing),
+    ("ext-window-focus", ext_window::focus, Needs::HiddenDesktop),
     (
         "ext-popup-focus",
         ext_install::popup_focus,
