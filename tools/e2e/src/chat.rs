@@ -414,8 +414,11 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     // The page tells the app of it a moment after the last key.
     std::thread::sleep(Duration::from_millis(600));
     run.cmd(json!({"do": "focus-window", "index": 1}))?;
-    let s = press(&mut run)?;
-    check(s["chat"]["open"] != home, "it is in the other window", &s)?;
+    run.cmd(json!({"do": "chat", "what": "button"}))?;
+    // The state right after the click may still be the first window's, where it is live too.
+    let s = run.wait_for("the chat, live in the other window", BOOT, |s| {
+        live(s) && !s["chat"]["open"].is_null() && s["chat"]["open"] != home
+    })?;
     let page = rect(&s["ui"]["page_rect"]);
     check(
         page[0] + page[2] <= rect(&s["chat"]["rect"])[0],
