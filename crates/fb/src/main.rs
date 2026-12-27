@@ -845,7 +845,12 @@ impl Ctl {
             self.shut_down();
             return;
         }
-        if let Some(win) = e.tab().and_then(|t| self.shell.window_of(t)) {
+        let win = match &e {
+            // The engine names any page for an extension's window: it opens in the window in front.
+            WebEvent::ExtensionWindow { .. } => Some(self.shell.front()),
+            e => e.tab().and_then(|t| self.shell.window_of(t)),
+        };
+        if let Some(win) = win {
             self.select(win);
         }
         // A chord from the page ends a tooltip, as a key in the window does.

@@ -1,5 +1,6 @@
 //! Extensions, the store bridge and the toolbar's tool menu.
 
+use super::popup::EXT_WINDOW_CSS;
 use super::*;
 
 /// The extension the probe loads, as the command line and its manifest give it.
@@ -431,11 +432,8 @@ impl Shell {
         }
         // An extension acts on the front tab: the popup over it ends first.
         self.close_glance();
-        let reopen = self
-            .win
-            .ext_popup
-            .as_ref()
-            .is_some_and(|(_, id, _)| *id == button.id);
+        let reopen = !self.popup_waits()
+            && (self.win.ext_popup.as_ref()).is_some_and(|(_, id, _)| *id == button.id);
         self.close_ext_popup(if reopen {
             "its button"
         } else {
@@ -497,6 +495,7 @@ impl Shell {
         self.win.ext_popup = Some((tab.clone(), button.id, anchor));
         let now = Instant::now();
         self.win.popup_fit = Some(PopupFit {
+            window: false,
             wish: None,
             place,
             shown: false,
@@ -516,6 +515,89 @@ impl Shell {
             self.web.set_view_zoom(&Slot::overlay(&tab), place.zoom);
         }
         Vec::new()
+    }
+
+    /// A window at an extension's page was asked for ([`WebEvent::ExtensionWindow`]; Bitwarden's "Unlock account"): it
+    /// opens as the extension's popup does, at the top right of the page in front. Only for the page the extension has
+    /// as its popup. The view is the engine's to send there or not, and shows only once its page has loaded: a web
+    /// page's request gets that far too, and no further.
+    pub(super) fn ext_window(&mut self, url: &str, ask: u64) {
+        let page = |u: &str| u.split(['?', '#']).next().unwrap_or_default().to_string();
+        let wanted = page(url);
+        let entry = (self.exts.registry().entries.iter())
+            .map(|e| e.id.clone())
+            .find(|id| self.exts.popup_url(id).is_some_and(|u| page(&u) == wanted));
+        let front = self.active().map(str::to_string);
+        let (Some(entry), Some(tab)) = (entry, front) else {
+            self.note_popup("no-window: not an extension's popup page".to_string());
+            self.web.answer_extension_window(ask, None);
+            return;
+        };
+        // One that does not show (its page never came, or not yet) is no reason to refuse the next.
+        if self.popup_waits() {
+            self.close_ext_popup("asked for again");
+        }
+        // An open popup stays: a web page could close it by asking.
+        let why = if self.win.private {
+            Some("a private window")
+        } else if self.exts.dialog_open() {
+            Some("the dialog is open")
+        } else if self.app_page_of(&tab).is_some() {
+            Some("a page tab is in front")
+        } else if self.win.ext_popup.is_some() {
+            Some("a popup is open")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            self.note_popup(format!("no-window: {why}"));
+            self.web.answer_extension_window(ask, None);
+            return;
+        }
+        self.close_menu();
+        self.close_bookmark_menu();
+        self.end_suggest();
+        self.dismiss_bubble();
+        let area = self.win.bounds;
+        let scale = self.win.ui_scale;
+        let anchor = PhysRect {
+            x: area.right() - (12.0 * scale) as i32,
+            y: area.y,
+            w: 0,
+            h: 0,
+        };
+        let place = popup_place(anchor, area, EXT_WINDOW_CSS, scale);
+        self.note_popup(format!(
+            "window for {entry} (out of sight until its page is there)"
+        ));
+        self.win.popup = PageState {
+            url: url.to_string(),
+            ..PageState::default()
+        };
+        self.win.ext_popup = Some((tab.clone(), entry, anchor));
+        let now = Instant::now();
+        self.win.popup_fit = Some(PopupFit {
+            window: true,
+            wish: None,
+            place,
+            shown: false,
+            loaded: false,
+            opened: now,
+            changed: now,
+        });
+        // Its own size from the start, out of sight.
+        let r = place.rect;
+        let waits = PhysRect {
+            x: -r.w,
+            y: -r.h,
+            ..r
+        };
+        let slot = Slot::overlay(&tab);
+        self.web.open_view(&slot, url, waits, true);
+        if place.zoom < 1.0 {
+            self.web.set_view_zoom(&slot, place.zoom);
+        }
+        self.web.answer_extension_window(ask, Some(&tab));
     }
 
     // ---- the extension probe ----
