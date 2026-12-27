@@ -684,6 +684,7 @@ impl Ctl {
         state["quick"]["dot"] = self.quick_dot_json();
         state["card"] = self.card_json();
         state["agents"] = self.agents_json();
+        state["chat"] = self.chat.facts();
         state["agent_front"] = serde_json::json!(app.get_agent_front().as_str());
         state["media"] = self.shell.media_json();
         if !state["media"]["card"].is_null() {
@@ -1436,6 +1437,11 @@ impl Ctl {
                 self.quick_close_outside();
             }
             // The chip in the address field, and a choice of Settings' "Page zoom".
+            Cmd::Chat(what, path) => match what.as_str() {
+                "button" => app.invoke_chat_clicked(),
+                "switch" => app.invoke_chat_switched(),
+                _ => self.chat.stand_in = Some(path.into()),
+            },
             Cmd::ZoomChip => {
                 let (x, w) = (app.get_zoom_x(), app.get_zoom_w());
                 click_at(&app, x + w / 2.0, 18.0);

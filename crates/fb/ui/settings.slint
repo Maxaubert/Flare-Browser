@@ -66,6 +66,7 @@ export global SettingsKeys {
     out property <string> bg-search: "search bar background centered address ctrl+l dim blur behind";
     out property <string> bg-quick: "quick message bar background dim blur behind ctrl+space";
     out property <string> downloads: "downloads folder files where saved ctrl+j list open show in folder saved in your downloads folder";
+    out property <string> chat: "chat beside the page panel ai assistant ask talk message";
     out property <string> ai-actions: "let ai act in tabs browse click type fill forms read buy pay send sign in delete open pages terminal";
     out property <string> ai-glow: "show when ai works in a page glow pointer labelled mark";
     out property <string> prompts: "saved prompts quick message bar slash name text snippets templates reuse ctrl+space";
@@ -866,6 +867,8 @@ export component SettingsPage inherits Rectangle {
     // list (Privacy and Shield, Extensions) are not drawn here.
     in property <int> section;
     // The AI in the terminal panel may act in pages (`settings.json` `helper.allow_actions`).
+    in property <bool> chat-on;
+    callback chat-switched();
     in property <bool> helper-actions: true;
     callback helper-actions-toggled();
     // The glow and the AI's pointer while it works in a page (PR 25, `settings.json` `helper.show_work`).
@@ -1030,7 +1033,7 @@ export component SettingsPage inherits Rectangle {
     property <bool> g-bars: root.shows(4, SettingsKeys.bg-search) || root.shows(4, SettingsKeys.bg-quick);
     // Drawn by the Privacy and Shield page: a search shows the way there.
     property <bool> clear-shown: root.query != "" && SettingsFind.hit(SettingsKeys.clear-data, root.query);
-    property <bool> g-ai: root.shows(7, SettingsKeys.ai-actions) || root.shows(7, SettingsKeys.ai-glow);
+    property <bool> g-ai: root.shows(7, SettingsKeys.chat) || root.shows(7, SettingsKeys.ai-actions) || root.shows(7, SettingsKeys.ai-glow);
     // The boxes the e2e reads are made always and shown (or kept at no height) by these.
     property <bool> toolbar-shown: root.shows(1, SettingsKeys.toolbar);
     property <bool> g-prompts: root.shows(7, SettingsKeys.prompts);
@@ -1571,7 +1574,14 @@ export component SettingsPage inherits Rectangle {
                 tinted: root.query != "";
                 // PR 30 (Max, 2026-12-07: "never refer to claude in settings, dont say let claude act in tabs,
                 // instead let ai act in tabs"): the page names no AI in its words.
+                if root.shows(7, SettingsKeys.chat): SwitchRow {
+                    title: "Chat beside the page";
+                    line: "New and not finished. Its button is in the toolbar.";
+                    checked: root.chat-on;
+                    toggled => { root.chat-switched(); }
+                }
                 if root.shows(7, SettingsKeys.ai-actions): SwitchRow {
+                    divider: root.shows(7, SettingsKeys.chat);
                     title: "Let AI act in tabs";
                     line: root.helper-actions
                         ? "It can open pages, click, type and fill forms. It asks before it buys, pays, sends, signs in or deletes."
@@ -1581,7 +1591,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 // PR 25: the glow around the page and the AI's pointer while it works.
                 if root.shows(7, SettingsKeys.ai-glow): SwitchRow {
-                    divider: root.shows(7, SettingsKeys.ai-actions);
+                    divider: root.shows(7, SettingsKeys.chat) || root.shows(7, SettingsKeys.ai-actions);
                     title: "Show when AI works in a page";
                     line: "A glow and a pointer on the page.";
                     checked: root.helper-glow;

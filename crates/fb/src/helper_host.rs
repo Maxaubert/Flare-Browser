@@ -90,7 +90,7 @@ pub fn add_env(env: &mut Vec<(String, String)>) {
 }
 
 /// 32 random bytes from the system's generator, as hex.
-fn new_token() -> Option<String> {
+pub(crate) fn new_token() -> Option<String> {
     use windows_sys::Win32::Security::Cryptography::{
         BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
     };

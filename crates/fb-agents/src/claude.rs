@@ -25,6 +25,8 @@ pub struct Start {
     pub only_these_servers: bool,
     /// A file with text for the system prompt.
     pub prompt_file: Option<PathBuf>,
+    /// A settings file on top of the person's own.
+    pub settings: Option<PathBuf>,
 }
 
 impl Start {
@@ -56,6 +58,9 @@ impl Start {
         }
         if let Some(f) = &self.mcp_config {
             two("--mcp-config", f.to_string_lossy().into_owned());
+        }
+        if let Some(f) = &self.settings {
+            two("--settings", f.to_string_lossy().into_owned());
         }
         if let Some(f) = &self.prompt_file {
             two(

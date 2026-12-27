@@ -472,6 +472,8 @@ pub enum WebEvent {
         id: u64,
         result: Result<String, String>,
     },
+    /// What a panel's page posted (always inside `WebEvent::View` of its slot).
+    Said(String),
     /// An overlay view's document says how big it wants to be (PR 17, [`crate::sizer`]): its preferred content size
     /// in CSS pixels, as Chrome sizes an action popup, and the device pixels per CSS pixel it lays out at
     /// (`devicePixelRatio`, in thousandths). Measured by the app's own script; the numbers are still the page's
@@ -576,6 +578,7 @@ impl WebEvent {
             | WebEvent::Runtime(_)
             | WebEvent::DownloadProgress { .. }
             | WebEvent::Script { .. }
+            | WebEvent::Said(_)
             | WebEvent::CookiesImported { .. }
             | WebEvent::SiteCookies { .. }
             | WebEvent::DataCleared { .. }
@@ -761,6 +764,7 @@ impl WebEvent {
             WebEvent::Cdp { .. } => "Cdp",
             WebEvent::Bridge { .. } => "Bridge",
             WebEvent::ContentSize { .. } => "ContentSize",
+            WebEvent::Said(_) => "Said",
             WebEvent::Note { .. } => "Note",
             WebEvent::Extension { .. } => "Extension",
             WebEvent::Extensions(_) => "Extensions",
@@ -942,6 +946,13 @@ pub trait WebBackend {
     fn set_parent(&mut self, _parent: isize) {}
     /// Takes a still of the page; answered by `WebEvent::Still` with the same token.
     fn capture_still(&mut self, tab: &str, token: u64);
+    /// Makes the panel view of `slot` ([`Slot::panel`]) and shows `html` in it, a page of the app's own that goes nowhere
+    /// else. What it posts comes as `WebEvent::Said`. A panel that is there already is only moved and shown.
+    fn open_panel(&mut self, _slot: &Slot, _html: &str, _bounds: PhysRect, _visible: bool) {}
+    /// Gives the panel's page a message (JSON). With no page there yet it is lost: the page says when it is ready.
+    fn tell_panel(&mut self, _slot: &Slot, _json: &str) {}
+    /// [`WebBackend::capture_still`] of a panel; the answer comes as that view's event.
+    fn capture_panel(&mut self, _slot: &Slot, _token: u64) {}
     /// A still that is only kept small (the Ctrl+Tab switcher, the tab slide), answered the same way. It may be a
     /// JPEG: the engine encodes one many times faster than the PNG, and while it encodes, calls into it (closing
     /// a view) wait.

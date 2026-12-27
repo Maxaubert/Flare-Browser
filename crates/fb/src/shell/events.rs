@@ -317,6 +317,7 @@ impl Shell {
                 self.flush_ext();
                 self.exts_changed();
             }
+            WebEvent::View { slot, event } if slot.is_panel() => return self.on_chat_event(*event),
             WebEvent::View { event, .. } => return self.on_popup_event(*event),
             WebEvent::Bridge {
                 tab,

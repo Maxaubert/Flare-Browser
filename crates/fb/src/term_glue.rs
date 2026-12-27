@@ -175,6 +175,12 @@ pub(crate) fn hwnd_of_window(w: &slint::Window) -> Option<isize> {
     .flatten()
 }
 
+/// The room the page and a docked terminal share: the content area without the chat.
+fn dock_area(app: &AppWindow) -> dock::Rect {
+    let w = app.get_content_w() - app.get_chat_take();
+    dock::Rect::new(0.0, 0.0, w.max(0.0), app.get_content_h())
+}
+
 impl Ctl {
     /// The settings page's "Let AI act in tabs" switch (PR 24; named so since PR 30): flipped, saved, and in force at once.
     pub(crate) fn toggle_helper_actions(&mut self) {
@@ -338,7 +344,7 @@ impl Ctl {
         let Some(app) = self.win.app.upgrade() else {
             return false;
         };
-        let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+        let area = dock_area(&app);
         let (lw, lh) = self.win.term.dock.body_when_open(area);
         let scale = app.window().scale_factor().max(0.1);
         let body = (
@@ -518,7 +524,8 @@ impl Ctl {
         // The body's new size is taken by the next ticks.
         self.win.term.busy_until = Some(Instant::now() + BUSY_FOR);
         self.set_tick_rate();
-        let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+        app.set_chat_w(self.chat.take(app.get_content_w()));
+        let area = dock_area(&app);
         let l = self.win.term.dock.layout(area);
         app.set_page_box_x(l.page.x);
         app.set_page_box_y(l.page.y);
@@ -541,7 +548,7 @@ impl Ctl {
         if let Some(side) = self.win.term.dock.docked_side()
             && let Some(app) = self.win.app.upgrade()
         {
-            let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+            let area = dock_area(&app);
             self.win.term.split = Some((x, y, self.win.term.dock.shown_size(side, area)));
         }
     }
@@ -555,7 +562,7 @@ impl Ctl {
         ) else {
             return;
         };
-        let area = dock::Rect::new(0.0, 0.0, app.get_content_w(), app.get_content_h());
+        let area = dock_area(&app);
         let delta = if side.horizontal() { x - x0 } else { y - y0 };
         let size = dock::dragged_size(side, area, start, delta);
         self.win.term.dock.set_size(side, size);
@@ -1075,6 +1082,7 @@ impl Ctl {
     /// The selected window's terminal and the browsing helper (the quit).
     pub(crate) fn close_terminal(&mut self) {
         self.close_window_terminal();
+        self.chat_end();
         self.helper.stop();
     }
 
@@ -1486,6 +1494,7 @@ impl PanelWindow {
 /// The docked panel's callbacks.
 pub fn wire_term(app: &AppWindow, win: WinId) {
     crate::local_glue::wire(app, win);
+    crate::chat_glue::wire(app, win);
     app.on_content_moved(move || with_win(win, Ctl::layout_terminal));
     app.on_terminal_clicked(move || {
         with_win(win, |c| {

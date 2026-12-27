@@ -565,6 +565,7 @@ fn start(
         snapshot: serde_json::Value::Null,
         adblock: None,
         ntp: ntp_glue::NtpGlue::new(profile, e2e),
+        chat: chat_glue::ChatUi::new(profile),
         theme: theme_ui,
         helper: helper_host::Host::new(profile),
         prompts: quick_prompts::Prompts::new(profile),
@@ -781,7 +782,11 @@ fn start_timers(e2e: bool) -> Vec<slint::Timer> {
                         return;
                     }
                     if let Some(ask) = c.hook.as_ref().and_then(e2e::Hook::take_script) {
-                        c.shell.run_script(ask.popup, ask.id, &ask.js);
+                        if ask.chat {
+                            c.shell.run_chat_script(ask.id, &ask.js);
+                        } else {
+                            c.shell.run_script(ask.popup, ask.id, &ask.js);
+                        }
                         c.write_state();
                     }
                     match c.hook.as_ref().and_then(e2e::Hook::take_cmd) {
@@ -820,6 +825,7 @@ impl Ctl {
         self.quick_dot_tick();
         self.stamp_bar();
         self.ntp_tick();
+        self.chat_tick();
     }
 
     fn window_after_tick(&mut self, e2e: bool) {

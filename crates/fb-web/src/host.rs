@@ -669,7 +669,7 @@ impl WebHost {
     /// The live views of the person's own profile, never a private window's.
     fn normal_views(&self) -> impl Iterator<Item = &ICoreWebView2> {
         (self.state.views.iter())
-            .filter(|(s, _)| !is_private(&s.owner))
+            .filter(|(s, _)| !is_private(&s.owner) && !s.is_panel())
             .filter_map(|(_, v)| v.live.as_ref().map(|l| &l.webview))
     }
 
@@ -1313,7 +1313,9 @@ impl WebHost {
         let asked = Instant::now();
         view.asked = Some(asked);
         let r = if is_private(&slot.owner) {
-            ask_private_controller(&env, parent, &handler)
+            ask_private_controller(&env, parent, &handler, None)
+        } else if slot.is_panel() {
+            ask_private_controller(&env, parent, &handler, Some(crate::panel::PROFILE))
         } else {
             // SAFETY: `parent` is the app's own live window on this thread; the handler is a live COM object.
             unsafe { env.CreateCoreWebView2Controller(parent, &handler) }
@@ -1342,7 +1344,9 @@ impl WebHost {
         }
         // Before anything loads in it: a private tab never gets a view of the person's profile, nor the other way round.
         let private = in_private(&controller);
-        let made = if private.unwrap_or(false) != is_private(&slot.owner) {
+        let made = if slot.is_panel() {
+            self.configure_panel(slot, &controller, private)
+        } else if private.unwrap_or(false) != is_private(&slot.owner) {
             Err("the engine gave no private view".to_string())
         } else {
             self.configure(slot, &controller)
@@ -1384,12 +1388,7 @@ impl WebHost {
                         ViewSink::new(&self.sink, slot),
                     ));
                 }
-                Self::go_live(
-                    view,
-                    live,
-                    self.low_memory_hidden && slot.is_page(),
-                    !slot.is_page(),
-                );
+                Self::go_live(view, live, self.low_memory_hidden && slot.is_page(), slot);
                 self.apply_corners(slot);
                 self.raise_overlays();
                 ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
@@ -1427,37 +1426,34 @@ impl WebHost {
     /// [`WebBackend::capture_still`] and [`WebBackend::capture_picture`].
     fn capture(
         &mut self,
-        tab: &str,
+        slot: &Slot,
         token: u64,
         format: COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT,
     ) {
         let _span = diag::span("engine-still-ask");
-        let none = |sink: &Sink| {
-            sink(WebEvent::Still {
-                tab: tab.to_string(),
+        let sink = ViewSink::new(&self.sink, slot);
+        let none = || {
+            sink.send(|tab| WebEvent::Still {
+                tab,
                 token,
                 png: None,
             });
         };
-        let Some(l) = self.awake(&Slot::page(tab)).cloned() else {
-            none(&self.sink);
+        let Some(l) = self.awake(slot).cloned() else {
+            none();
             return;
         };
         let asked = Instant::now();
         // SAFETY: a null argument asks for a new stream.
         let Some(stream) = (unsafe { SHCreateMemStream(None) }) else {
-            none(&self.sink);
+            none();
             return;
         };
-        let (sink, name, held) = (Arc::clone(&self.sink), tab.to_string(), stream.clone());
+        let (to, held) = (sink.clone(), stream.clone());
         let h = CapturePreviewCompletedHandler::create(Box::new(move |err| {
             let png = err.ok().and_then(|()| read_stream(&held));
             diag::still_answered(asked, png.as_ref().map_or(0, Vec::len));
-            sink(WebEvent::Still {
-                tab: name.clone(),
-                token,
-                png,
-            });
+            to.send(|tab| WebEvent::Still { tab, token, png });
             Ok(())
         }));
         // SAFETY: `webview`, the stream and the handler are live COM objects.
@@ -1466,14 +1462,15 @@ impl WebHost {
             Ok(()) => diag::still_asked(asked),
             Err(e) => {
                 log::debug!("a page's still could not be asked for: {}", e.message());
-                none(&self.sink);
+                none();
             }
         }
     }
 
     /// Puts the view where it was asked to be and sends it to its address (an empty one: nowhere).
     /// A page's own window ([`WindowAsk`]) is sent there by the engine.
-    fn go_live(view: &mut View, live: Live, low_memory: bool, overlay: bool) {
+    fn go_live(view: &mut View, live: Live, low_memory: bool, slot: &Slot) {
+        let overlay = slot.is_overlay();
         // SAFETY: `live` holds live COM objects owned here.
         unsafe {
             let _ = live.controller.SetBounds(to_rect(view.bounds));
@@ -1492,7 +1489,9 @@ impl WebHost {
         }
         let first: FirstAddress = Rc::new(RefCell::new(Some(view.url.clone())));
         // An overlay (a toolbar popup) is readied first: its first document must get the popup's scripts (PR 17).
-        if overlay {
+        if slot.is_panel() {
+            crate::panel::show(&live.webview, &view.url);
+        } else if overlay {
             let webview = live.webview.clone();
             crate::sizer::prepare(&live.webview, move || send_first(&webview, &first));
         } else if !view.ask.take().is_some_and(|ask| ask.give(&live.webview)) {
@@ -1670,6 +1669,32 @@ impl WebHost {
         Ok(webview)
     }
 
+    /// [`WebHost::configure`] of a panel: nothing of a tab's page, only [`crate::panel`]'s walls, and the keys and the end
+    /// of its process as any view.
+    fn configure_panel(
+        &self,
+        slot: &Slot,
+        controller: &ICoreWebView2Controller,
+        private: Option<bool>,
+    ) -> Result<ICoreWebView2, String> {
+        // SAFETY: `controller` is a live COM object.
+        let webview = unsafe { controller.CoreWebView2() }
+            .map_err(|x| format!("the panel: {}", x.message()))?;
+        if private != Some(true) || crate::panel::profile_of(&webview) != crate::panel::PROFILE {
+            return Err("the engine gave the panel no profile of its own".to_string());
+        }
+        apply_look(self.look.get(), controller, &webview);
+        crate::panel::configure(&webview, controller, ViewSink::new(&self.sink, slot))?;
+        hear_process_failed(
+            &webview,
+            Arc::clone(&self.sink),
+            Rc::clone(&self.inbox),
+            ViewSink::new(&self.sink, slot),
+        );
+        self.hear_keys(controller, slot);
+        Ok(webview)
+    }
+
     /// The start of a navigation: the walls decide, a link to an app is offered to the window, and the page's
     /// scripts and bridge hear where it goes.
     fn hear_nav_starting(
@@ -1752,7 +1777,7 @@ impl WebHost {
         let mut token = 0i64;
         {
             let (sink, filter) = (ViewSink::new(&self.sink, slot), Rc::clone(&self.filter));
-            let overlay = !slot.is_page();
+            let overlay = slot.is_overlay();
             let h = AcceleratorKeyPressedEventHandler::create(Box::new(move |_c, args| {
                 let Some(args) = args else {
                     return Err(E_POINTER.into());
@@ -2048,7 +2073,7 @@ impl WebHost {
         // By the window they sit in: each window's overlays are raised among its own child windows.
         let mut windows: Vec<(HWND, Vec<PhysRect>)> = Vec::new();
         for (slot, v) in &self.state.views {
-            if slot.is_page() || !v.visible || v.live.is_none() {
+            if !slot.is_overlay() || !v.visible || v.live.is_none() {
                 continue;
             }
             match windows.iter_mut().find(|(w, _)| *w == v.parent) {
@@ -2274,18 +2299,22 @@ impl WebHost {
 }
 
 /// A load that ended: a failure noted with where it was going and where from, the title read again, `Loaded`.
-/// Asks for a view of the InPrivate profile, which all private windows share. An engine that has none is an error,
-/// never a normal view.
+/// Asks for a view of the InPrivate profile, which all private windows share, or of the one named `profile`. An engine
+/// that has none is an error, never a normal view.
 fn ask_private_controller(
     env: &ICoreWebView2Environment,
     parent: HWND,
     handler: &ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
+    profile: Option<&str>,
 ) -> windows::core::Result<()> {
     let env = env.cast::<ICoreWebView2Environment10>()?;
     // SAFETY: live COM objects of this thread; `parent` is the app's own live window.
     unsafe {
         let options = env.CreateCoreWebView2ControllerOptions()?;
         options.SetIsInPrivateModeEnabled(true)?;
+        if let Some(name) = profile {
+            options.SetProfileName(PCWSTR(wide(name).as_ptr()))?;
+        }
         env.CreateCoreWebView2ControllerWithOptions(parent, &options, handler)
     }
 }
@@ -3121,7 +3150,7 @@ impl WebBackend for WebHost {
             target: diag::TARGET,
             "view tab={} {} visible={visible} live={}",
             slot.owner,
-            if slot.is_page() { "page" } else { "overlay" },
+            slot.kind.name(),
             self.live(slot).is_some()
         );
         if let Some(v) = self.state.views.get_mut(slot) {
@@ -3226,11 +3255,39 @@ impl WebBackend for WebHost {
     }
 
     fn capture_still(&mut self, tab: &str, token: u64) {
-        self.capture(tab, token, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG);
+        self.capture(
+            &Slot::page(tab),
+            token,
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+        );
     }
 
     fn capture_picture(&mut self, tab: &str, token: u64) {
-        self.capture(tab, token, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG);
+        self.capture(
+            &Slot::page(tab),
+            token,
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG,
+        );
+    }
+
+    fn open_panel(&mut self, slot: &Slot, html: &str, bounds: PhysRect, visible: bool) {
+        if self.state.views.contains_key(slot) {
+            self.set_view_bounds(slot, bounds);
+            self.set_view_visible(slot, visible);
+        } else {
+            // Kept as the view's address until it is live: `go_live` shows it.
+            self.put_view(slot, html, bounds, visible);
+        }
+    }
+
+    fn tell_panel(&mut self, slot: &Slot, json: &str) {
+        if let Some(l) = self.live(slot) {
+            crate::panel::tell(&l.webview, json);
+        }
+    }
+
+    fn capture_panel(&mut self, slot: &Slot, token: u64) {
+        self.capture(slot, token, COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG);
     }
 
     fn focus(&mut self, tab: &str) {

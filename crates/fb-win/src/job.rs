@@ -30,6 +30,9 @@ pub struct Job {
     handle: HANDLE,
 }
 
+// SAFETY: a job handle belongs to the process, not to a thread, and every call on it is thread safe.
+unsafe impl Send for Job {}
+
 impl Job {
     /// Makes a new unnamed job with kill-on-close. No process may leave it (the e2e runner's job).
     pub fn kill_on_close() -> io::Result<Self> {

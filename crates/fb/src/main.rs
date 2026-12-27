@@ -92,6 +92,8 @@ mod win_ui;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod agents_test;
+mod chat_glue;
+mod chat_page;
 #[cfg(test)]
 mod chip_test;
 mod claude_args;
@@ -729,6 +731,8 @@ struct Ctl {
     theme: theme_glue::ThemeUi,
     /// The AI agents of every window's terminal tabs, for the sidebars' list (`agents_glue`).
     agents: agents_glue::AgentList,
+    /// The chat beside the page (`chat_glue`).
+    chat: chat_glue::ChatUi,
     /// The local pages' tools (`local_glue`).
     local: local_glue::LocalUi,
     /// The last e2e command done.
@@ -882,6 +886,7 @@ impl Ctl {
             return;
         }
         self.ntp_pump();
+        self.chat_pump();
         self.helper_drain();
         // The quick bar's page colour reads, as their answers come.
         self.quick_tone_drain();
@@ -2435,6 +2440,7 @@ impl Ctl {
         self.show_extensions(&app, &v);
         app.set_settings_open(v.settings_open);
         app.set_setup_open(v.setup_open);
+        self.sync_chat(&app);
         self.show_setup_art(&app, v.setup_open);
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
