@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use fb_agents::End;
 use fb_agents::chat::{Item, Step};
-use fb_guard::{read_capped, read_capped_string};
+use fb_guard::read_capped;
 use fb_win::atomic::write_atomic;
 use serde_json::{Value, json};
 
@@ -25,6 +25,9 @@ pub const TITLE_MAX: usize = 80;
 const HEAD_MAX: u64 = 64 * 1024;
 const FILE_MAX: u64 = 32 * 1024 * 1024;
 const SAVE_MAX: usize = 8 * 1024 * 1024;
+/// Another program (a virus scanner, a backup) may hold a file for a moment.
+const TRIES: u32 = 5;
+const TRY_AGAIN: Duration = Duration::from_millis(200);
 /// The tool's own delete command is given this long.
 const PURGE_MAX: Duration = Duration::from_secs(60);
 
@@ -122,13 +125,22 @@ pub fn text(h: &Head, items: &[Item]) -> String {
     out
 }
 
-fn head(line: &str, now: i64) -> Option<Head> {
+/// Removes `file`; one that is not there is as good.
+fn remove(file: &Path) -> Result<(), String> {
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+fn head(line: &str) -> Option<Head> {
     let v: Value = serde_json::from_str(line).ok()?;
     let s = |k: &str| v[k].as_str().unwrap_or_default();
     let session = Some(s("session")).filter(|s| is_id(s)).unwrap_or_default();
     (v["v"] == 1).then(|| Head {
         title: crate::helper::clean_text(s("title"), TITLE_MAX),
-        used: v["used"].as_i64().unwrap_or(0).clamp(0, now),
+        // As it is, also when it is still to come: the clock may be the one that is wrong now.
+        used: v["used"].as_i64().unwrap_or(0).max(0),
         model: s("model").chars().take(100).collect(),
         session: session.to_string(),
         begun: v["begun"] == true && !session.is_empty(),
@@ -138,8 +150,20 @@ fn head(line: &str, now: i64) -> Option<Head> {
 /// The messages of a chat's file. An answer that was under way is a stopped one; a line that is damaged is left out.
 pub fn read(profile: &Path, id: &str) -> Result<Vec<Item>, String> {
     let file = logs(profile).join(format!("{id}.jsonl"));
-    let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-    let all = read_capped_string(f, FILE_MAX).map_err(|e| e.to_string())?;
+    let once = || {
+        let f = std::fs::File::open(&file).map_err(|e| e.to_string())?;
+        read_capped(f, FILE_MAX).map_err(|e| e.to_string())
+    };
+    let mut all = once();
+    for _ in 1..TRIES {
+        if all.is_ok() {
+            break;
+        }
+        std::thread::sleep(TRY_AGAIN); // sync-ok: the files' own thread
+        all = once();
+    }
+    let all = all?;
+    let all = String::from_utf8_lossy(&all);
     let lines = all.lines().skip(1);
     Ok(lines
         .filter_map(|l| item(&serde_json::from_str(l).ok()?))
@@ -170,6 +194,9 @@ pub fn find(profile: &Path, now: i64) -> Found {
         };
         if kind == "gone" {
             out.gone.push(id.to_string());
+        } else if kind == "jsonl.tmp" {
+            // A write that was cut. None is under way: the writes run on this thread too.
+            let _ = remove(&dir.join(&name));
         } else if kind == "jsonl" {
             let first = std::fs::File::open(dir.join(&name)).ok().and_then(|f| {
                 let mut l = Vec::new();
@@ -179,7 +206,7 @@ pub fn find(profile: &Path, now: i64) -> Found {
                 String::from_utf8(l).ok()
             });
             // One that cannot be read is listed too, or it would stay for ever.
-            let h = first.and_then(|l| head(&l, now)).unwrap_or_else(|| Head {
+            let h = first.and_then(|l| head(&l)).unwrap_or_else(|| Head {
                 title: "A chat that cannot be read".into(),
                 used: at
                     .duration_since(SystemTime::UNIX_EPOCH)
@@ -213,7 +240,7 @@ fn mark(profile: &Path, id: &str) -> bool {
     if let Err(e) = &ok {
         log::warn!("a chat that goes was not marked: {e}");
     }
-    let _ = std::fs::remove_file(dir.join(format!("{id}.jsonl")));
+    let _ = remove(&dir.join(format!("{id}.jsonl")));
     ok.is_ok()
 }
 
@@ -262,7 +289,8 @@ fn purge(profile: &Path, id: &str, tool: &Tool) -> Result<(), String> {
     Err(format!("it ended with {done}"))
 }
 
-/// The rest of a chat goes: the tool's copy, its folder, and then the mark. What fails stays owed.
+/// The rest of a chat goes: the tool's copy, its folder, our file if it is still there, and then the mark. What fails stays
+/// owed.
 pub fn clean(profile: &Path, id: &str, tool: Result<Tool, String>) -> Result<(), String> {
     let dir = folder(profile, id).ok_or("not a chat's id")?;
     let tools = tool.and_then(|t| purge(profile, id, &t));
@@ -280,7 +308,27 @@ pub fn clean(profile: &Path, id: &str, tool: Result<Tool, String>) -> Result<(),
     }
     tools.map_err(|e| format!("the tool's copy: {e}"))?;
     left.map_err(|e| format!("its folder: {e}"))?;
-    std::fs::remove_file(logs(profile).join(format!("{id}.gone"))).map_err(|e| e.to_string())
+    // Without its mark a file that is left would be a chat again.
+    for kind in ["jsonl", "jsonl.tmp", "gone"] {
+        let file = logs(profile).join(format!("{id}.{kind}"));
+        remove(&file).map_err(|e| format!("its {kind} file: {e}"))?;
+    }
+    Ok(())
+}
+
+fn write(profile: &Path, id: &str, text: &str) -> std::io::Result<()> {
+    let dir = logs(profile);
+    let file = dir.join(format!("{id}.jsonl"));
+    let once = || std::fs::create_dir_all(&dir).and_then(|()| write_atomic(&file, text));
+    let mut r = once();
+    for _ in 1..TRIES {
+        if r.is_ok() {
+            break;
+        }
+        std::thread::sleep(TRY_AGAIN); // sync-ok: the files' own thread
+        r = once();
+    }
+    r
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -326,14 +374,13 @@ impl Store {
         run(&self.cleaner, "chat-clean", Box::new(move || job(&p)));
     }
 
-    pub fn save(&self, id: &str, text: String) {
+    /// Writes a chat's file. `failed` hears it when that did not work, on the files' thread.
+    pub fn save(&self, id: &str, text: String, failed: impl FnOnce(String) + Send + 'static) {
         let id = id.to_string();
         self.then(move |p| {
-            let dir = logs(p);
-            let r = std::fs::create_dir_all(&dir)
-                .and_then(|()| write_atomic(&dir.join(format!("{id}.jsonl")), &text));
-            if let Err(e) = r {
+            if let Err(e) = write(p, &id, &text) {
                 log::warn!("a chat was not saved: {e}");
+                failed(id);
             }
         });
     }
@@ -406,8 +453,9 @@ mod tests {
         save(d.path(), A, &text(&h, &items));
         assert_eq!(read(d.path(), A).unwrap(), items);
         assert_eq!(find(d.path(), 9).chats, [(A.to_string(), h.clone())]);
-        // A time that is still to come would never be 30 days old.
-        assert_eq!(find(d.path(), 3).chats[0].1.used, 3);
+        // A clock that is behind must not make it older than it is.
+        assert_eq!(find(d.path(), 3).chats[0].1.used, 5);
+        assert_eq!(read(d.path(), B).ok(), None);
         save(d.path(), A, &text(&h, &[answer(None)]));
         assert_eq!(read(d.path(), A).unwrap(), [answer(Some(End::Stopped))]);
     }
@@ -415,7 +463,9 @@ mod tests {
     #[test]
     fn a_damaged_file_is_listed_and_brings_nothing_into_the_arguments() {
         let d = tempfile::tempdir().unwrap();
-        save(d.path(), A, "\u{0}\nnot json\n{\"me\":\"still here\"}\n");
+        std::fs::create_dir_all(logs(d.path())).unwrap();
+        let bytes = b"\0\nnot json\n{\"me\":\"\xff\"\n{\"me\":\"still here\"}\n";
+        std::fs::write(logs(d.path()).join(format!("{A}.jsonl")), bytes).unwrap();
         save(
             d.path(),
             B,
@@ -479,6 +529,9 @@ mod tests {
             (owed(d.path()).chats.len(), owed(d.path()).gone),
             (0, vec![A.to_string()])
         );
+        // Something held its file, and a write had been cut.
+        save(d.path(), A, "left");
+        std::fs::write(logs(d.path()).join(format!("{A}.jsonl.tmp")), "cut").unwrap();
         // No tool: our folder goes, the tool's copy is still owed.
         assert!(clean(d.path(), A, Err("no tool".into())).is_err());
         assert!(!dir.exists() && owed(d.path()).gone == [A]);
@@ -494,6 +547,7 @@ mod tests {
         let good = format!("@echo %* > \"{}\"\r\n", args.display());
         clean(d.path(), A, tool("good.cmd", &good)).unwrap();
         assert_eq!(owed(d.path()), Found::default());
+        assert_eq!(names(&logs(d.path())).len(), 0, "nothing of it is left");
         let said = std::fs::read_to_string(args).unwrap().replace('"', "");
         assert_eq!(said.trim(), format!("purge --yes {}", dir.display()));
     }

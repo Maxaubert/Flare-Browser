@@ -69,3 +69,4 @@ form:focus-within{border-color:color-mix(in srgb,var(--text) 28%,transparent)}
 .line:hover .x,.line:focus-within .x,.sure .x{opacity:1}.x:hover{background:var(--veil2);color:var(--text)}.x .i{width:15px;height:15px}
 .sure .x{padding:0 12px;background:color-mix(in srgb,var(--danger) 18%,transparent);color:var(--danger)}
 .none{text-align:center;color:var(--dim);margin-top:40px}
+.unread{color:var(--dim);font-size:13px;text-align:center;margin:8px 12px}

@@ -131,6 +131,11 @@ impl Run {
         self.lines = None;
     }
 
+    /// Ends it now, without a wait.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+    }
+
     /// Ends it now and waits until it is gone, with the files it held.
     pub fn end(mut self) {
         let _ = self.child.kill();

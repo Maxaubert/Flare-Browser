@@ -8,6 +8,7 @@
 //! - `chat-window`: opened in another window it moves there with its messages; that window's close leaves the chat.
 
 use std::ffi::OsString;
+use std::os::windows::fs::OpenOptionsExt;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -707,5 +708,30 @@ pub fn delete(ctx: &Ctx) -> Result<(), String> {
     check(row(&s, "hi").is_none(), "the deleted one stays gone", &s)?;
     tool(&mut run)?;
     wait("what was owed", &|| left(&id) == none && purged(&id) == 1)?;
+    // Another program holds a chat's file: it says so, takes a message, and the file loses nothing.
+    let file = home.join("chat-log").join(format!("{YOUNG}.jsonl"));
+    let before = std::fs::read(&file).map_err(|e| e.to_string())?;
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .map_err(|e| format!("hold the file: {e}"))?;
+    press(&mut run)?;
+    go(&mut run, "young")?;
+    reads(&mut run, "could not be read just now")?;
+    say(&mut run, "hi")?;
+    reads(&mut run, " again clean")?;
+    drop(held);
+    // No click: the app tries again by itself, and only then writes.
+    let l = reads(&mut run, "young")?;
+    if l.contains("could not be read") || !l.contains(" again clean") {
+        return Err(format!("the messages of before and the new ones: {l:?}"));
+    }
+    let head = before.split(|b| *b == b'\n').nth(1).unwrap_or_default();
+    wait("both in the file", &|| {
+        let all = std::fs::read(&file).unwrap_or_default();
+        let has = |w: &[u8]| all.windows(w.len()).any(|x| x == w);
+        !head.is_empty() && has(head) && has(b" again clean")
+    })?;
     run.quit()
 }

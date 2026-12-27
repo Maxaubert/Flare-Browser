@@ -25,7 +25,10 @@ const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// The second click that deletes comes in this time. Sooner it is a double click, which deletes nothing.
 const SURE: std::ops::Range<Duration> = Duration::from_millis(400)..Duration::from_secs(4);
 /// When the old ones are looked for: a while after the start, then daily.
-const SWEEP_FIRST: Duration = Duration::from_secs(60);
+/// (Windows may set a wrong clock right in the first minutes.)
+const SWEEP_FIRST: Duration = Duration::from_secs(600);
+/// The clock went on this much more or less than time did: it was set (ms).
+const CLOCK_SET: i64 = 3_600_000;
 const SWEEP_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 /// One chat.
@@ -37,6 +40,10 @@ pub struct One {
     /// Its messages are here (they are read when it is first opened).
     pub loaded: bool,
     loading: bool,
+    /// They could not be read. Its file is left alone until they can: what is said meanwhile is saved then.
+    pub broken: bool,
+    /// The person wrote in it in this run.
+    fresh: bool,
     /// When its state last changed (ms since 1970), and that a turn ended that the person has not seen.
     changed: i64,
     unseen: bool,
@@ -92,8 +99,9 @@ impl One {
     /// The person's message.
     pub fn said(&mut self, id: &str, text: &str) {
         self.chat.sent(id, text);
-        self.head.used = library::now_ms();
-        self.changed = self.head.used;
+        self.changed = library::now_ms();
+        self.head.used = self.head.used.max(self.changed);
+        self.fresh = true;
         self.unseen = false;
         if self.head.title.is_empty() {
             self.head.title = title(text);
@@ -194,6 +202,8 @@ pub struct Chats {
     looked: Option<Instant>,
     sure: Option<(String, Instant)>,
     sweep: Instant,
+    /// The time and the clock at one moment.
+    clock: (Instant, i64),
     /// Closed while their process was being started: the rest goes when that came.
     late: HashSet<String>,
     /// All that were deleted in this run: an answer of the disk's that is a moment old must not bring one back.
@@ -213,6 +223,7 @@ impl Chats {
             looked: None,
             sure: None,
             sweep: Instant::now() + SWEEP_FIRST,
+            clock: (Instant::now(), library::now_ms()),
             late: HashSet::new(),
             dropped: HashSet::new(),
         }
@@ -230,6 +241,27 @@ impl Chats {
         self.all.iter().any(One::busy)
     }
 
+    pub fn works(&self) -> bool {
+        let mut all = self.all.iter();
+        all.any(|c| c.chat.state() == State::Working)
+    }
+
+    /// How far the clock was set since the last call (ms; 0: it was not). Asked at each tick, so that a chat written
+    /// before has the old clock's time, and one written after has not.
+    fn clock_set(&mut self, now: i64) -> i64 {
+        let (at, was) = self.clock;
+        let by = now - was - i64::try_from(at.elapsed().as_millis()).unwrap_or(i64::MAX);
+        self.clock = (Instant::now(), now);
+        if by.abs() < CLOCK_SET {
+            return 0;
+        }
+        for c in self.all.iter_mut().filter(|c| c.fresh) {
+            c.head.used += by;
+            c.unsaved.get_or_insert_with(Instant::now);
+        }
+        by
+    }
+
     fn save(&mut self, id: &str) {
         if let Some(c) = self.all.iter_mut().find(|c| c.id == id)
             && c.loaded
@@ -237,7 +269,16 @@ impl Chats {
         {
             c.unsaved = None;
             let text = chat_store::text(&c.head, &c.chat.items);
-            self.store.save(id, text);
+            self.store.save(id, text, |id| {
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_app(move |c| {
+                        // The tick and the quit try again.
+                        if let Some(c) = c.chat.chats.get(&id) {
+                            c.unsaved.get_or_insert_with(Instant::now);
+                        }
+                    });
+                });
+            });
         }
     }
 
@@ -325,29 +366,46 @@ impl Ctl {
 
     /// Puts chat `id` in the panel (not yet the panel in a window).
     pub(crate) fn chat_pick(&mut self, id: &str) {
-        let chats = &mut self.chat.chats;
-        chats.listing = false;
-        let Some(c) = chats.get(id) else { return };
+        self.chat.chats.listing = false;
+        self.chat_to(id);
+    }
+
+    fn chat_to(&mut self, id: &str) {
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
         // Its questions were not on the screen: a click under way was for something else.
         c.asks_moved();
         c.unseen = false;
-        let load = !c.loaded && !std::mem::replace(&mut c.loading, true);
-        chats.shown = id.to_string();
-        if load {
-            let id = id.to_string();
-            chats.store.then(move |p| {
-                let r = chat_store::read(p, &id);
-                let _ =
-                    slint::invoke_from_event_loop(move || with_app(move |c| c.chat_read(&id, r)));
-            });
-        }
+        self.chat.chats.shown = id.to_string();
+        self.chat_load(id);
         self.chat_push(false);
+        self.chat_hold();
         self.chat_look(true);
         self.write_state();
     }
 
     /// The plus: the one empty chat there is, or a new one. The others go on.
     pub(crate) fn chat_new(&mut self) {
+        self.chat.chats.listing = false;
+        self.chat_empty();
+    }
+
+    /// Reads the messages of chat `id`, unless they are here or on their way.
+    fn chat_load(&mut self, id: &str) {
+        let chats = &mut self.chat.chats;
+        let Some(c) = chats.get(id) else { return };
+        if c.loaded || std::mem::replace(&mut c.loading, true) {
+            return;
+        }
+        let id = id.to_string();
+        chats.store.then(move |p| {
+            let r = chat_store::read(p, &id);
+            let _ = slint::invoke_from_event_loop(move || with_app(move |c| c.chat_read(&id, r)));
+        });
+    }
+
+    fn chat_empty(&mut self) {
         let empty = self.chat.chats.all.iter().find(|c| c.empty());
         let id = empty.map(|c| c.id.clone()).unwrap_or_default();
         let model = self.chat.model.clone();
@@ -358,25 +416,25 @@ impl Ctl {
             c.head.model = model;
         }
         let id = self.chat.chats.shown.clone();
-        self.chat_pick(&id);
+        self.chat_to(&id);
     }
 
     fn chat_read(&mut self, id: &str, r: Result<Vec<fb_agents::chat::Item>, String>) {
         let Some(c) = self.chat.chats.get(id) else {
             return;
         };
-        let items = r.unwrap_or_else(|e| {
-            log::warn!("a chat could not be read: {e}");
-            let why = "The messages of this chat could not be read.".to_string();
-            vec![fb_agents::chat::Item::Answer {
-                text: String::new(),
-                steps: Vec::new(),
-                end: Some(End::Failed(why)),
-            }]
-        });
+        c.loading = false;
+        c.broken = r.is_err();
+        let items = match r {
+            Ok(items) => items,
+            Err(e) => {
+                log::warn!("a chat could not be read: {e}");
+                return self.chat_push(false);
+            }
+        };
         // What was said since stands under it.
         c.chat.items.splice(0..0, items);
-        (c.loaded, c.loading) = (true, false);
+        c.loaded = true;
         if c.unsaved.is_some() {
             self.chat.chats.save(id);
         }
@@ -509,13 +567,10 @@ impl Ctl {
         } else {
             self.chat_clean(id, c.live.take());
         }
-        if c.busy() {
-            self.chat_glow_off();
-        }
+        self.chat_glow_off();
         if self.chat.chats.shown == id {
-            let listing = self.chat.chats.listing;
-            self.chat_new();
-            self.chat.chats.listing = listing;
+            // The list, if it is up, stays as it is.
+            self.chat_empty();
         }
         self.chat_push(false);
         self.chat_push_list();
@@ -530,7 +585,11 @@ impl Ctl {
     }
 
     /// The slow rest, on the cleaner's thread, after the mark is on the disk.
-    fn chat_clean(&self, id: &str, live: Option<Live>) {
+    fn chat_clean(&self, id: &str, mut live: Option<Live>) {
+        // That thread may be busy with another chat for a while, and this one must do no more.
+        if let Some(l) = &mut live {
+            l.kill();
+        }
         let (id, stand_in, e2e) = (id.to_string(), self.chat.stand_in.clone(), self.e2e);
         self.chat.chats.store.clean_with(move |p| {
             if let Some(l) = live {
@@ -605,6 +664,14 @@ impl Ctl {
             }
             self.chat_find();
         }
+        let by = self.chat.chats.clock_set(library::now_ms());
+        if by != 0 {
+            log::warn!(
+                "the clock was set by {} h: no chat goes today",
+                by / CLOCK_SET
+            );
+            self.chat.chats.sweep = Instant::now() + SWEEP_EVERY;
+        }
         if !self.e2e && Instant::now() >= self.chat.chats.sweep {
             self.chat.chats.sweep = Instant::now() + SWEEP_EVERY;
             self.chat_find();
@@ -613,7 +680,16 @@ impl Ctl {
         let due = |c: &&One| c.unsaved.is_some_and(|t| t.elapsed() > SAVE_EVERY);
         let ids = self.chat.chats.all.iter().filter(due);
         let ids: Vec<String> = ids.map(|c| c.id.clone()).collect();
-        ids.iter().for_each(|id| self.chat.chats.save(id));
+        for id in &ids {
+            let c = self.chat.chats.get(id);
+            if let Some(c) = c.filter(|c| !c.loaded) {
+                // What was said in one that could not be read waits until it can.
+                c.unsaved = Some(Instant::now());
+                self.chat_load(id);
+            } else {
+                self.chat.chats.save(id);
+            }
+        }
         self.chat_look(false);
     }
 
@@ -675,6 +751,35 @@ mod tests {
             error: Some("x".into()),
         });
         assert!(c.row(library::now_ms()).line.starts_with("Did not work"));
+    }
+
+    #[test]
+    fn a_clock_that_is_set_makes_no_chat_old() {
+        let d = tempfile::tempdir().unwrap();
+        let mut chats = Chats::new(d.path());
+        chats.all = vec![chat("a", 5), chat("b", 5)];
+        chats.all[1].fresh = false;
+        let now = library::now_ms();
+        assert_eq!(chats.clock_set(now), 0);
+        let year = 365 * 24 * CLOCK_SET;
+        let by = chats.clock_set(now + year);
+        assert!((by - year).abs() < MIN);
+        // The one written in this run has the old clock's time, the other one its own.
+        let used = (chats.all[0].head.used, chats.all[1].head.used);
+        assert_eq!(used, (5 + by, 5));
+        assert_eq!(chats.clock_set(now + year), 0, "said once");
+    }
+
+    #[test]
+    fn a_chat_that_could_not_be_read_keeps_its_file() {
+        let d = tempfile::tempdir().unwrap();
+        let mut chats = Chats::new(d.path());
+        let mut c = chat("a", 5);
+        (c.loaded, c.broken) = (false, true);
+        c.unsaved = Some(Instant::now());
+        chats.all = vec![c];
+        chats.save("a");
+        assert!(chats.all[0].unsaved.is_some(), "still to be saved");
     }
 
     #[test]

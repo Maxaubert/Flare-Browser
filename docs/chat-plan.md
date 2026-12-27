@@ -131,6 +131,10 @@ Settings until step 4.
 - `claude purge <folder>` takes the folder AND every folder below it (tried 2026-12-27, 2.1.358): `chat_store::folder` is the
   only maker of that path, and it takes nothing but one of our ids.
 - A delete first leaves `<id>.gone`; the mark goes last, so a quit in between only puts the rest off to the next start.
+- From the review (2026-12-27): a chat's file that cannot be read (another program holds it) is never written over: the
+  chat says so, the read is tried again, and what was said meanwhile is saved after it. A write that fails is tried again.
+  A clock that is set (more than an hour off from the time that went by) makes no chat old and puts the 30 days off by a
+  day. A deleted chat's process is killed at once, before the slow rest is queued.
 - A session that the tool no longer has: the chat says so, and the next message starts a new session in the same chat.
 - The helper cannot tell the chats apart, so the glow round the page goes when no chat works any more.
 - Seen with real Claude: two at once, a restart and "what did I ask you before", a delete with the tool's copy.

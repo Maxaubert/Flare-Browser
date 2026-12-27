@@ -51,6 +51,8 @@ const VIEW_GOOD: Duration = Duration::from_secs(60);
 const QUIET: Duration = Duration::from_secs(600);
 /// The tool's own copy of the session is gone.
 const LOST: &str = "Claude Code no longer remembers what was said here. Send your message again to go on without it.";
+const UNREAD: &str =
+    "The earlier messages of this chat could not be read just now. Open it again to try once more.";
 /// The still is on the screen by then, and the view may go.
 const STILL_DRAWN: Duration = Duration::from_millis(40);
 /// The sender's id its helper gives for a chat: no terminal tab has it, so nothing it does is taken for a terminal's.
@@ -59,14 +61,20 @@ const SENDER: u64 = 9_000_000_000_001;
 /// A process and the job that holds all it starts.
 pub struct Live {
     pub run: Run,
-    job: Job,
+    /// All it starts ends when this closes.
+    job: Option<Job>,
 }
 
 impl Live {
-    /// Ends it and all it started, and waits for it (not on the window's thread).
+    /// It and all it started stop now.
+    pub fn kill(&mut self) {
+        self.run.kill();
+        self.job = None;
+    }
+
+    /// Waits until it is gone, with the files it held (not on the window's thread).
     pub fn end(self) {
         self.run.end();
-        drop(self.job);
     }
 }
 
@@ -263,7 +271,10 @@ fn launch(mut l: Launch, on: impl FnMut(Event) + Send + 'static) -> Result<Live,
     };
     let run = Run::claude(&place, &l.start, adopt, on)
         .map_err(|e| format!("Claude Code did not start: {e}"))?;
-    Ok(Live { run, job })
+    Ok(Live {
+        run,
+        job: Some(job),
+    })
 }
 
 impl Ctl {
@@ -470,7 +481,8 @@ impl Ctl {
         };
         let about = json!({
             "chat": c.id,
-            "loading": !c.loaded,
+            "loading": !c.loaded && !c.broken,
+            "note": if c.broken { UNREAD } else { "" },
             "model": c.head.model,
             "models": models(),
             "about": if self.helper.actions() { "I can see and use the page beside this chat." } else { "I can see the page beside this chat." },
@@ -487,6 +499,13 @@ impl Ctl {
             self.chat.sent_list = Value::Null;
         }
         self.chat_push_list();
+    }
+
+    /// The buttons of the questions in the page wait a moment, then take a click.
+    pub(crate) fn chat_hold(&mut self) {
+        if self.chat.ready {
+            self.shell.chat_tell(r#"{"t":"hold"}"#);
+        }
     }
 
     /// The list in the page, when it changed.
@@ -638,7 +657,7 @@ impl Ctl {
     /// A turn is over: the glow round the page goes (it comes with the turn's first browser action), unless another chat
     /// still works. The helper cannot tell the chats apart.
     pub(crate) fn chat_glow_off(&mut self) {
-        if self.chat.chats.busy() {
+        if self.chat.chats.works() {
             return;
         }
         let now = self.helper.glow_now();
@@ -656,6 +675,8 @@ impl Ctl {
             .is_none_or(|t| t.elapsed() < ANSWER_AFTER);
         if soon && matches!(how, Reply::Allow | Reply::AllowForChat) {
             log::warn!("a yes that came too soon after its question was not taken");
+            // The page's buttons went off with the click: they come back.
+            self.chat_hold();
             return;
         }
         if let Some(l) = &mut c.live
@@ -791,6 +812,7 @@ impl Ctl {
             Err(e) => c.apply(Event::Closed { error: Some(e) }),
         }
         c.quiet_since = Some(Instant::now());
+        self.chat_glow_off();
         self.chat_push(false);
         self.chat_keep(id);
     }
