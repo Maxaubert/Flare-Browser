@@ -102,6 +102,12 @@ pub fn waiting_box(scale: f32, zoom: f64) -> PhysRect {
     PhysRect { x: -w, y: -h, w, h }
 }
 
+/// The size of a window an extension asked for, CSS px (Bitwarden asks for 380 x 630; the engine does not say it).
+pub const EXT_WINDOW_CSS: (u32, u32) = (380, 600);
+
+/// How long such a window may load, out of sight, before it goes.
+pub const EXT_WINDOW_WAIT: Duration = Duration::from_secs(15);
+
 /// Chrome's largest action popup, CSS px.
 pub const MAX_POPUP_CSS: (u32, u32) = (800, 600);
 
@@ -110,6 +116,9 @@ pub const MAX_POPUP_CSS: (u32, u32) = (800, 600);
 /// after [`POPUP_SIZED_WAIT`], or [`POPUP_WAIT`] with no size at all).
 #[derive(Clone, Debug)]
 pub struct PopupFit {
+    /// A window the extension asked for itself ([`Shell::ext_window`]): its size is [`EXT_WINDOW_CSS`], it shows only
+    /// once its page has loaded, and it goes when that fails.
+    pub window: bool,
     /// The page's wish: CSS pixels and its device pixels per CSS pixel (thousandths). None: not said yet.
     pub wish: Option<(u32, u32, u32)>,
     pub place: PopupPlace,
@@ -177,7 +186,7 @@ impl Shell {
         else {
             return;
         };
-        if fit.wish == Some((w, h, dpr_milli)) {
+        if fit.window || fit.wish == Some((w, h, dpr_milli)) {
             return;
         }
         let place = popup_place(anchor, self.win.bounds, (w, h), self.win.ui_scale);
@@ -227,7 +236,13 @@ impl Shell {
             return false;
         }
         let waited = now.saturating_duration_since(fit.opened);
+        if fit.window && !fit.loaded && waited >= EXT_WINDOW_WAIT {
+            self.close_ext_popup("its page did not load");
+            return true;
+        }
         let why = match fit.wish {
+            _ if fit.window && fit.loaded => "its page loaded",
+            _ if fit.window => return false,
             Some(_) if fit.loaded && now.saturating_duration_since(fit.changed) >= POPUP_SETTLE => {
                 "its size settled"
             }
@@ -339,6 +354,13 @@ impl Shell {
                 self.win.popup.url = url
             }
             WebEvent::Title { title, .. } => self.win.popup.title = title,
+            // A window whose page the engine stopped (a web page asked for it) or that failed never shows. A later load
+            // of the shown window is its own business.
+            WebEvent::Loaded { ok: false, .. }
+                if (self.win.popup_fit.as_ref()).is_some_and(|f| f.window && !f.shown) =>
+            {
+                self.close_ext_popup("its page was not let through");
+            }
             WebEvent::Loaded { ok, .. } => {
                 if ok {
                     self.win.popup.loaded += 1;

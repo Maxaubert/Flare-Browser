@@ -10,8 +10,9 @@
 pub mod backend;
 #[cfg(windows)]
 pub mod bridge;
-pub mod fake;
 #[cfg(windows)]
+mod ext_workers;
+pub mod fake;
 mod favicon;
 #[cfg(windows)]
 pub mod filter;

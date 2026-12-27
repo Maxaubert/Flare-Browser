@@ -367,6 +367,15 @@ pub enum WebEvent {
         /// its link to the page (`window.opener`) and what a form sent. None: `url` is all there is.
         ask: Option<u64>,
     },
+    /// A request for a window at a page of an enabled extension: the extension's own (`chrome.windows.create`,
+    /// `chrome.tabs.create`) or a web page's, which look the same here. Only the engine can tell them apart, so the
+    /// view opened for it must be given to `ask` ([`WebBackend::answer_extension_window`]) and never sent to `url`:
+    /// the engine then stops a web page's as Chrome does (measured 2026-12-27), and that view's load fails.
+    ExtensionWindow {
+        tab: String,
+        url: String,
+        ask: u64,
+    },
     /// The person asked for a link in a popup over the page ([`crate::glance`]): `asked` for Alt+click and the
     /// context menu's item, false for a pinned tab's click on a link to another site. `url` is http or https.
     Glance {
@@ -554,6 +563,7 @@ impl WebEvent {
             | WebEvent::Title { tab, .. }
             | WebEvent::History { tab, .. }
             | WebEvent::NewTab { tab, .. }
+            | WebEvent::ExtensionWindow { tab, .. }
             | WebEvent::Glance { tab, .. }
             | WebEvent::Favicon { tab, .. }
             | WebEvent::Refused { tab, .. }
@@ -745,6 +755,7 @@ impl WebEvent {
             WebEvent::Title { .. } => "Title",
             WebEvent::History { .. } => "History",
             WebEvent::NewTab { .. } => "NewTab",
+            WebEvent::ExtensionWindow { .. } => "ExtensionWindow",
             WebEvent::Glance { .. } => "Glance",
             WebEvent::Favicon { .. } => "Favicon",
             WebEvent::Refused { .. } => "Refused",
@@ -1001,6 +1012,9 @@ pub trait WebBackend {
     /// not live yet, becomes that window. None, or a view that cannot: the page gets no window (`url` still opens in
     /// the tab, as a page of its own). The page that asked waits, so every request must be answered at once.
     fn answer_window(&mut self, _ask: u64, _tab: Option<&str>) {}
+    /// The answer to [`WebEvent::ExtensionWindow`]: the overlay of `tab`, just opened, becomes the window. None: it gets
+    /// none. Unlike a page's, a request the engine does not take opens nothing.
+    fn answer_extension_window(&mut self, _ask: u64, _tab: Option<&str>) {}
     /// Pauses, resumes or cancels a download under way. Unknown or ended ones are ignored.
     fn download_control(&mut self, id: u64, control: DownloadControl);
     /// A find in the tab's page; answered by `WebEvent::Found` (also later, as the page changes). A tab

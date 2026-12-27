@@ -485,6 +485,9 @@ pub struct WebHost {
     permissions: Permissions,
     permission_seq: Rc<Cell<u64>>,
     window_asks: WindowAsks,
+    /// The extensions' workers, and the page that hears of them ([`crate::ext_workers`]).
+    workers: crate::ext_workers::Workers,
+    watching: Option<Slot>,
     running: Running,
     /// Each page's find, once it was first asked for (its two change handlers are set then).
     finds: HashMap<Slot, PageFind>,
@@ -849,6 +852,8 @@ impl WebHost {
             permissions: Rc::default(),
             permission_seq: Rc::new(Cell::new(0)),
             window_asks: WindowAsks::default(),
+            workers: Default::default(),
+            watching: None,
             running: Rc::default(),
             finds: HashMap::new(),
             extensions: Rc::default(),
@@ -1391,6 +1396,7 @@ impl WebHost {
                 Self::go_live(view, live, self.low_memory_hidden && slot.is_page(), slot);
                 self.apply_corners(slot);
                 self.raise_overlays();
+                self.watch_workers(slot);
                 ViewSink::new(&self.sink, slot).send(|tab| WebEvent::Ready { tab });
             }
             Err(why) => {
@@ -1491,6 +1497,13 @@ impl WebHost {
         // An overlay (a toolbar popup) is readied first: its first document must get the popup's scripts (PR 17).
         if slot.is_panel() {
             crate::panel::show(&live.webview, &view.url);
+        } else if let (true, Some(ask)) = (overlay, view.ask.take()) {
+            // An extension's window. Never sent to its address by us, also when the engine does not take the view: it
+            // would then open for a web page too.
+            let webview = live.webview.clone();
+            crate::sizer::prepare_window(&live.webview, move || {
+                ask.give(&webview);
+            });
         } else if overlay {
             let webview = live.webview.clone();
             crate::sizer::prepare(&live.webview, move || send_first(&webview, &first));
@@ -1630,7 +1643,11 @@ impl WebHost {
             glance,
             (self.lent.clone(), slot.owner.clone()),
             slot.is_page().then(|| self.window_asks.clone()),
+            Rc::clone(&self.extensions),
         );
+        if slot.is_page() && !is_private(&slot.owner) {
+            self.workers.hear(&webview);
+        }
         // A view about to become a page's window ([`WindowAsk`]) takes its scripts another way for its first page.
         let window = (self.state.views.get(slot)).is_some_and(|v| v.ask.is_some());
         if let (true, Some(scripts)) = (window, &scripts) {
@@ -2210,7 +2227,17 @@ impl WebHost {
         self.cancel_downloads(Some(slot));
         self.cancel_permissions(Some(slot));
         self.finds.remove(slot);
-        if let Some(View { live: Some(l), .. }) = self.state.views.remove(slot) {
+        let gone = self.state.views.remove(slot);
+        if self.watching.as_ref() == Some(slot) {
+            self.watching = None;
+            let next = (self.state.views.iter())
+                .find(|(s, v)| s.is_page() && !is_private(&s.owner) && v.live.is_some())
+                .map(|(s, _)| s.clone());
+            if let Some(next) = next {
+                self.watch_workers(&next);
+            }
+        }
+        if let Some(View { live: Some(l), .. }) = gone {
             let started = Instant::now();
             l.shut();
             let took = started.elapsed();
@@ -2226,6 +2253,28 @@ impl WebHost {
                 );
             }
         }
+    }
+
+    /// The page shown last hears of the extensions' workers ([`crate::ext_workers`]): `slot`, when it shows, or when no
+    /// live page hears of them. A page behind the front one may sleep.
+    fn watch_workers(&mut self, slot: &Slot) {
+        let watched = self.watching.as_ref().filter(|s| self.live(s).is_some());
+        let shows = self.state.views.get(slot).is_some_and(|v| v.visible);
+        if !slot.is_page()
+            || is_private(&slot.owner)
+            || watched == Some(slot)
+            || (watched.is_some() && !shows)
+        {
+            return;
+        }
+        let Some(l) = self.live(slot) else {
+            return;
+        };
+        crate::ext_workers::watch(&l.webview, true);
+        if let Some(l) = watched.and_then(|s| self.live(s)) {
+            crate::ext_workers::watch(&l.webview, false);
+        }
+        self.watching = Some(slot.clone());
     }
 
     /// Opens the slot's view for `url`; a view the slot has already is moved and sent there.
@@ -2576,6 +2625,7 @@ fn take_new_windows(
     glance: Option<(LinkGlance, String)>,
     (lent, owner): (LentClicks, String),
     asks: Option<WindowAsks>,
+    extensions: Rc<RefCell<Vec<String>>>,
 ) {
     let h = NewWindowRequestedEventHandler::create(Box::new(move |w, args| {
         let (Some(w), Some(args)) = (w, args) else {
@@ -2622,6 +2672,17 @@ fn take_new_windows(
         if !navigation_allowed(&uri) && links.offer(&uri, &from) {
             // SAFETY: `args` is live.
             let _ = unsafe { args.SetHandled(true) };
+            return Ok(());
+        }
+        // An extension's own page: a window over the page, or nothing.
+        if let Some(asks) = asks.as_ref().filter(|_| user)
+            && walls::extension_page_allowed(&uri, &extensions.borrow())
+        {
+            // SAFETY: `args` is live.
+            let _ = unsafe { args.SetHandled(true) };
+            if let Some(ask) = asks.hold(&args) {
+                events.send(|tab| WebEvent::ExtensionWindow { tab, url: uri, ask });
+            }
             return Ok(());
         }
         let behind = crate::glance::behind(name.as_deref(), &uri, user);
@@ -3161,6 +3222,7 @@ impl WebBackend for WebHost {
             let _ = unsafe { l.controller.SetIsVisible(visible) };
         }
         self.raise_overlays();
+        self.watch_workers(slot);
     }
 
     fn set_page_look(&mut self, look: PageLook) {
@@ -3334,6 +3396,15 @@ impl WebBackend for WebHost {
         // One that is not taken over by a view is dropped, which answers the page.
         let ask = self.window_asks.take(ask);
         if let Some(v) = tab.and_then(|t| self.state.views.get_mut(&Slot::page(t)))
+            && v.live.is_none()
+        {
+            v.ask = ask;
+        }
+    }
+
+    fn answer_extension_window(&mut self, ask: u64, tab: Option<&str>) {
+        let ask = self.window_asks.take(ask);
+        if let Some(v) = tab.and_then(|t| self.state.views.get_mut(&Slot::overlay(t)))
             && v.live.is_none()
         {
             v.ask = ask;

@@ -21,6 +21,7 @@ mod chat;
 mod downloads;
 mod ext;
 mod ext_install;
+mod ext_window;
 mod frames;
 mod glance;
 mod import;
@@ -217,6 +218,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         Needs::Nothing,
     ),
     ("ext-popup-size", popup_size::popup_size, Needs::Nothing),
+    ("ext-window", ext_window::window, Needs::Nothing),
+    ("ext-window-woken", ext_window::woken, Needs::Nothing),
     (
         "ext-popup-focus",
         ext_install::popup_focus,
