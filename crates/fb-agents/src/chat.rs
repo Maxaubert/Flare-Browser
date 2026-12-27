@@ -41,6 +41,8 @@ pub struct Chat {
     pub model: String,
     /// The messages the tool has not taken yet, and whether a turn for one it took runs.
     sent: Vec<String>,
+    /// Those it had not taken when it was stopped: it drops them (seen with 2.1.358), but may still take one.
+    stopped: Vec<String>,
     running: bool,
 }
 
@@ -74,9 +76,10 @@ impl Chat {
             Event::Ready { session, model } => (self.session, self.model) = (session, model),
             Event::Commands(c) => self.commands = c,
             Event::Took(id) => {
-                let before = self.sent.len();
+                let before = self.sent.len() + self.stopped.len();
                 self.sent.retain(|s| *s != id);
-                self.running |= self.sent.len() < before;
+                self.stopped.retain(|s| *s != id);
+                self.running |= self.sent.len() + self.stopped.len() < before;
             }
             Event::Text(t) => self.answer().0.push_str(&t),
             Event::Step { id, title } => self.answer().1.push(Step {
@@ -97,6 +100,9 @@ impl Chat {
             Event::AskGone(id) => self.answered(&id),
             Event::TurnEnd(end) => {
                 // A turn of its own (after a resume, say) that said nothing is not the answer to a message.
+                if end == End::Stopped {
+                    self.stopped.append(&mut self.sent);
+                }
                 if self.running || end != End::Done || self.open() {
                     self.close(end);
                 }
@@ -110,6 +116,7 @@ impl Chat {
                 }
                 self.running = false;
                 self.sent.clear();
+                self.stopped.clear();
                 self.asks.clear();
             }
         }
@@ -171,6 +178,24 @@ mod tests {
             steps: Vec::new(),
             end,
         }
+    }
+
+    #[test]
+    fn a_stop_before_the_message_was_taken_ends_it() {
+        let mut c = Chat::default();
+        c.sent("a", "Hi");
+        play(&mut c, &[Event::TurnEnd(End::Stopped)]);
+        assert_eq!((c.state(), c.items.len()), (State::Idle, 2));
+        c.sent("b", "Again");
+        assert_eq!(c.state(), State::Working);
+        play(
+            &mut c,
+            &[Event::Took("b".into()), Event::TurnEnd(End::Done)],
+        );
+        assert_eq!(c.state(), State::Idle);
+        // Taken after all: it works on it.
+        play(&mut c, &[Event::Took("a".into())]);
+        assert_eq!(c.state(), State::Working);
     }
 
     #[test]
