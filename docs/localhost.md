@@ -67,7 +67,8 @@ https, at any port. Your home network and names such as `app.localhost` are not 
   nothing says that the page loads by itself. A mark in the address field needs a look first.
 - No keys for the offer and the count: like the address field's other icons they are for the mouse and screen readers.
   Which keys is Max's choice.
-- The bar (Ctrl+Space) still writes to the terminal tab in front only.
+- With the chat on (the default since 2026-12-27) the errors go to the chat, not to the terminal: [chat-plan.md](chat-plan.md), step 4.
+- With the chat off, the bar (Ctrl+Space) still writes to the terminal tab in front only.
 
 Tests: units beside the code, `shell/tests/local.rs`; e2e `local-chip`, `local-chip-light`, `local-chip-focus` (hidden
 desktop), `local-wait`, `local-errors`, `local-errors-light`, `local-bridge`, `local-send`, `local-send-server`,

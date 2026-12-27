@@ -79,7 +79,16 @@ impl Chat {
                 let before = self.sent.len() + self.stopped.len();
                 self.sent.retain(|s| *s != id);
                 self.stopped.retain(|s| *s != id);
-                self.running |= self.sent.len() + self.stopped.len() < before;
+                if self.sent.len() + self.stopped.len() == before {
+                    return;
+                }
+                self.running = true;
+                // Taken into the turn that runs: what comes now answers this message, and stands under it.
+                let mine = |i: &Item| matches!(i, Item::Mine { id: m, .. } if *m == id);
+                let at = self.items.iter().position(mine);
+                if at > self.writing() && self.writing().is_some() {
+                    self.close(End::Done);
+                }
             }
             Event::Text(t) => self.answer().0.push_str(&t),
             Event::Step { id, title } => self.answer().1.push(Step {
@@ -113,6 +122,7 @@ impl Chat {
                 let owed = self.state() != State::Idle;
                 let how = End::Failed(error.unwrap_or_default());
                 let open = self.open();
+                self.running = false;
                 if let Some(Item::Answer {
                     text,
                     steps,
@@ -127,7 +137,6 @@ impl Chat {
                 } else if owed || open {
                     self.close(how);
                 }
-                self.running = false;
                 self.sent.clear();
                 self.stopped.clear();
                 self.asks.clear();
@@ -140,19 +149,28 @@ impl Chat {
         matches!(self.items.last(), Some(Item::Answer { end: None, .. }))
     }
 
+    /// The answer that is being written, above messages that wait.
+    fn writing(&self) -> Option<usize> {
+        let open = |i: &Item| matches!(i, Item::Answer { end: None, .. });
+        self.items.iter().rposition(open)
+    }
+
     fn answer(&mut self) -> (&mut String, &mut Vec<Step>) {
-        // A message sent while the tool works stands under the answer it interrupts: that answer goes on above it.
-        let at = self
-            .items
-            .iter()
-            .rposition(|i| matches!(i, Item::Answer { end: None, .. }));
-        let at = at.unwrap_or_else(|| {
-            self.items.push(Item::Answer {
-                text: String::new(),
-                steps: Vec::new(),
-                end: None,
-            });
-            self.items.len() - 1
+        // A message the tool has not taken yet stands under the answer: that answer goes on, or begins, above it.
+        let at = self.writing().unwrap_or_else(|| {
+            let waits = |i: &Item| matches!(i, Item::Mine { id, .. } if self.sent.contains(id));
+            let at = self.items.iter().position(waits);
+            // With no turn for a message, it is about all that wait (a start that failed).
+            let at = at.filter(|_| self.running).unwrap_or(self.items.len());
+            self.items.insert(
+                at,
+                Item::Answer {
+                    text: String::new(),
+                    steps: Vec::new(),
+                    end: None,
+                },
+            );
+            at
         });
         match &mut self.items[at] {
             Item::Answer { text, steps, .. } => (text, steps),
@@ -250,6 +268,32 @@ mod tests {
         c.answered("1");
         play(&mut c, &[Event::AskGone("2".into())]);
         assert_eq!(c.state(), State::Working);
+    }
+
+    #[test]
+    fn a_message_taken_into_the_running_turn_has_its_answer_under_it() {
+        let mut c = Chat::default();
+        c.sent("a", "One");
+        play(&mut c, &[Event::Took("a".into()), Event::Text("x".into())]);
+        c.sent("b", "Two");
+        c.sent("d", "Three");
+        play(&mut c, &[Event::Took("b".into()), Event::Text("y".into())]);
+        assert_eq!(c.items[1], answer("x", Some(End::Done)));
+        assert_eq!(c.items[3], answer("y", None));
+        assert!(matches!(&c.items[4], Item::Mine { id, .. } if id == "d"));
+        // The third one gets a turn of its own.
+        play(
+            &mut c,
+            &[
+                Event::TurnEnd(End::Done),
+                Event::Took("d".into()),
+                Event::Text("z".into()),
+                Event::TurnEnd(End::Done),
+            ],
+        );
+        assert_eq!(c.items[3], answer("y", Some(End::Done)));
+        assert_eq!(c.items[5], answer("z", Some(End::Done)));
+        assert_eq!((c.items.len(), c.state()), (6, State::Idle));
     }
 
     #[test]

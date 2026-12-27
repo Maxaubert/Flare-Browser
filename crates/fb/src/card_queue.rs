@@ -103,6 +103,28 @@ impl CardQueue {
         shown
     }
 
+    /// Whose cards wait for an answer.
+    pub fn asking(&self) -> Vec<u64> {
+        let all = self.shown.iter().chain(&self.waiting);
+        all.filter(|c| c.blocking).filter_map(|c| c.from).collect()
+    }
+
+    pub fn has_from(&self, from: u64, to: bool) -> bool {
+        let mut all = self.shown.iter().chain(&self.waiting);
+        all.any(|c| c.from == Some(from) || (to && c.to == Some(from)))
+    }
+
+    /// Every card of `from` goes, and with `to` those about a message for it. True when the one on show did.
+    pub fn drop_from(&mut self, from: u64, to: bool, now: Instant) -> bool {
+        let of = |c: &CardModel| c.from == Some(from) || (to && c.to == Some(from));
+        self.waiting.retain(|c| !of(c));
+        let shown = self.shown.as_ref().is_some_and(of);
+        if shown {
+            self.close(now);
+        }
+        shown
+    }
+
     /// A click counts for the card on show (`page`: a click on the page, else on the card or one of its buttons).
     pub fn may_click(&self, page: bool, now: Instant) -> bool {
         let wait = if page {
@@ -286,6 +308,25 @@ mod tests {
         q.push(reply(1, "Read me"));
         assert!(!q.drop_blocking(1, t0));
         assert_eq!(shown(&q), Some(1));
+    }
+
+    #[test]
+    fn a_chat_that_is_seen_takes_its_cards_with_it() {
+        let (mut q, now) = (CardQueue::default(), Instant::now());
+        q.push(reply(1, "a"));
+        q.push(reply(2, "b"));
+        q.push(needs(3));
+        assert!(!q.drop_from(2, false, now));
+        assert_eq!((shown(&q), q.more()), (Some(1), 1));
+        let mut refused = reply(7, "not sent");
+        (refused.from, refused.to) = (None, Some(1));
+        assert!(q.drop_from(1, false, now));
+        assert_eq!(q.asking(), [3]);
+        q.push(refused);
+        assert!(!q.drop_from(1, false, now) && q.has_from(1, true) && !q.has_from(1, false));
+        q.drop_from(1, true, now);
+        assert!(!q.has_from(1, true));
+        assert_eq!((shown(&q), q.more()), (Some(3), 0));
     }
 
     #[test]

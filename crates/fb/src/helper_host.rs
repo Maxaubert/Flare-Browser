@@ -785,6 +785,7 @@ impl Ctl {
                     self.glow_kick();
                 }
                 // Whether the quick message bar sent this prompt: its note then asks for the card.
+                let chat = start && self.chat_quick_turn(params);
                 let quick = start
                     && self.in_sender(params, |c| {
                         c.sender_tab(params).is_some_and(|tab| {
@@ -793,6 +794,7 @@ impl Ctl {
                             c.quick_turn_start(tab, prompt, task)
                         })
                     });
+                let quick = if chat { json!("chat") } else { json!(quick) };
                 if private {
                     let _ = tx.send(helper::answer_ok(json!({
                         "private": true,
@@ -812,9 +814,12 @@ impl Ctl {
                     "quick": quick,
                 }))
             }
-            "card" => match self.in_sender(params, |c| {
-                let tab = c.sender_tab(params);
-                c.helper_card(tab, params)
+            "card" => match self.in_sender(params, |c| match params["term"].as_u64() {
+                Some(k) if crate::chat_quick::is_chat(k) => c.chat_helper_card(k, params),
+                _ => {
+                    let tab = c.sender_tab(params);
+                    c.helper_card(tab, params)
+                }
             }) {
                 Ok(()) => helper::answer_ok(json!({ "shown": true })),
                 Err(e) => helper::answer_err(&e),

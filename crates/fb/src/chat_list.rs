@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use slint::Model as _;
 
 use crate::chat_glue::{Live, find_tool, new_id};
+use crate::chat_quick::{self, Key, News, Told};
 use crate::chat_store::{self, Found, Head, KEEP, TITLE_MAX};
 use crate::shell::WinId;
 use crate::{AgentRow, AppWindow, Ctl, agents, helper, library, with_app};
@@ -35,6 +36,9 @@ const SWEEP_EVERY: Duration = Duration::from_secs(24 * 3600);
 #[derive(Default)]
 pub struct One {
     pub id: String,
+    /// Its number for the cards and the send dot, and what it owes the person outside the panel.
+    pub key: Key,
+    pub told: Told,
     pub head: Head,
     pub chat: Chat,
     /// Its messages are here (they are read when it is first opened).
@@ -76,6 +80,11 @@ impl One {
         }
     }
 
+    /// When it was last used (ms since 1970): a message of the person's, or a change in this run.
+    pub fn last(&self) -> i64 {
+        self.head.used.max(self.changed)
+    }
+
     /// Nothing was ever said in it: it is in no list and no file.
     pub fn empty(&self) -> bool {
         self.loaded && self.chat.items.is_empty()
@@ -106,6 +115,26 @@ impl One {
         if self.head.title.is_empty() {
             self.head.title = title(text);
         }
+    }
+
+    /// [`One::apply`], and what it means for the cards and the send dot.
+    pub fn apply_told(&mut self, e: Event) -> Vec<News> {
+        let before = chat_quick::ended(self);
+        // It may say better why the answer that just ended did not work.
+        let closed = self.busy() && matches!(e, Event::Closed { .. });
+        let took = match &e {
+            Event::Took(m) => Some(m.clone()),
+            _ => None,
+        };
+        self.apply(e);
+        let mut news = Vec::new();
+        if chat_quick::ended(self) != before || closed {
+            let idle = self.chat.state() == State::Idle;
+            news.extend(self.told.over(&self.chat, idle));
+        }
+        // Taken into a turn that runs, it ends the answer before it.
+        news.extend(took.and_then(|m| self.told.took(&m)));
+        news
     }
 
     pub fn apply(&mut self, e: Event) {
@@ -256,7 +285,8 @@ impl Chats {
             return 0;
         }
         for c in self.all.iter_mut().filter(|c| c.fresh) {
-            c.head.used += by;
+            // Never later than now: a message after the clock was set has the new time already.
+            c.head.used = (c.head.used + by).min(now);
             c.unsaved.get_or_insert_with(Instant::now);
         }
         by
@@ -370,7 +400,7 @@ impl Ctl {
         self.chat_to(id);
     }
 
-    fn chat_to(&mut self, id: &str) {
+    pub(crate) fn chat_to(&mut self, id: &str) {
         let Some(c) = self.chat.chats.get(id) else {
             return;
         };
@@ -405,7 +435,7 @@ impl Ctl {
         });
     }
 
-    fn chat_empty(&mut self) {
+    pub(crate) fn chat_empty(&mut self) {
         let empty = self.chat.chats.all.iter().find(|c| c.empty());
         let id = empty.map(|c| c.id.clone()).unwrap_or_default();
         let model = self.chat.model.clone();
@@ -448,7 +478,7 @@ impl Ctl {
         self.chat_look(true);
     }
 
-    fn chat_seen(&self) -> bool {
+    pub(crate) fn chat_seen(&self) -> bool {
         let Some(w) = self.chat.open_in else {
             return false;
         };
@@ -484,7 +514,18 @@ impl Ctl {
         let shown = chats.shown.clone();
         if seen && let Some(c) = chats.get(&shown) {
             c.unseen = false;
+            let key = c.key.0;
+            c.told.ask = c
+                .chat
+                .asks
+                .first()
+                .map(|a| a.id.clone())
+                .unwrap_or_default();
+            // That a message was not sent is said until the question it waits for is answered.
+            let answered = c.chat.asks.is_empty();
+            self.chat_cards_go(key, answered);
         }
+        let chats = &mut self.chat.chats;
         let rows = if on { chats.look() } else { Vec::new() };
         if rows != chats.rows {
             chats.rows = rows;
@@ -560,6 +601,7 @@ impl Ctl {
             return;
         };
         let mut c = chats.all.remove(at);
+        let key = c.key.0;
         chats.store.forget(id);
         chats.dropped.insert(id.to_string());
         if c.starting {
@@ -568,6 +610,8 @@ impl Ctl {
             self.chat_clean(id, c.live.take());
         }
         self.chat_glow_off();
+        self.chat_cards_go(key, true);
+        self.chat_dot_over(c.told.win(), key);
         if self.chat.chats.shown == id {
             // The list, if it is up, stays as it is.
             self.chat_empty();
@@ -664,6 +708,7 @@ impl Ctl {
             }
             self.chat_find();
         }
+        self.chat_asks_wait();
         let by = self.chat.chats.clock_set(library::now_ms());
         if by != 0 {
             log::warn!(
@@ -705,6 +750,7 @@ impl Ctl {
             c.live = None;
             c.waiting.clear();
             c.asked_at.clear();
+            c.told = Told::default();
             (c.starting, c.stop_asked) = (false, false);
         }
         let ids = self.chat.chats.all.iter().filter(|c| c.unsaved.is_some());
@@ -768,6 +814,13 @@ mod tests {
         let used = (chats.all[0].head.used, chats.all[1].head.used);
         assert_eq!(used, (5 + by, 5));
         assert_eq!(chats.clock_set(now + year), 0, "said once");
+        chats.all[0].head.used = now + 2 * year - 7;
+        chats.clock_set(now + 2 * year);
+        assert_eq!(
+            chats.all[0].head.used,
+            now + 2 * year,
+            "never in the future"
+        );
     }
 
     #[test]

@@ -486,6 +486,13 @@ pub fn link(ctx: &Ctx) -> Result<(), String> {
 // ---- the send ----
 
 /// The page with errors and, in the terminal, a server that says what is typed into it. Gives its terminal tab.
+/// The page with the three errors, counted.
+pub(crate) fn broken(ctx: &Ctx) -> Result<Run, String> {
+    let mut run = start(ctx, &format!("{}/broken", ctx.base), "dark")?;
+    run.wait_for("the three errors", START, three)?;
+    Ok(run)
+}
+
 fn with_server(ctx: &Ctx, look: &str) -> Result<Run, String> {
     let mut run = start(ctx, &format!("{}/broken", ctx.base), look)?;
     run.wait_for("the three errors", START, three)?;

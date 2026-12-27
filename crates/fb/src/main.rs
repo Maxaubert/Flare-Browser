@@ -95,6 +95,7 @@ mod agents_test;
 mod chat_glue;
 mod chat_list;
 mod chat_page;
+mod chat_quick;
 #[cfg(test)]
 mod chat_side_test;
 mod chat_store;

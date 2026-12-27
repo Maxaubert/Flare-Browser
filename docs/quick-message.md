@@ -25,6 +25,9 @@ readers over helper, terminal, overlays, keys and tests) is folded in below with
 ## 2. How it works
 
 ### 2.1 Sending (no panel, no MCP)
+
+Since 2026-12-27 (chat step 4) a message goes to the chat when the chat is on and Claude is picked: see "Step 4 as built" in
+[chat-plan.md](chat-plan.md). What follows is the way of the other agents, and of Claude with the chat off.
 - `Chord::QuickMessage`, Ctrl+Space by default, no repeat (`fb-tabs/src/keymap.rs`). `Shell::on_chord` opens the bar.
   The key can be changed on the settings page (2.5; Max, 2026-12-09: "let it be remappable"): `keymap::quick_key()` /
   `set_quick_key()`, read by `chord_with(k, terminal, quick)` like the terminal's key. A focused terminal keeps the key

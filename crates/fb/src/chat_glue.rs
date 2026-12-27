@@ -38,7 +38,7 @@ const WIDTH_MAX: f32 = 760.0;
 /// What the page keeps.
 const PAGE_MIN: f32 = 360.0;
 /// A yes this soon after its question came was a click or key already on its way.
-const ANSWER_AFTER: Duration = Duration::from_millis(500);
+pub const ANSWER_AFTER: Duration = Duration::from_millis(500);
 /// How long a new view waits after one died, by how many did in a row; after the last the chat closes.
 const VIEW_AGAIN: [Duration; 3] = [
     Duration::from_millis(500),
@@ -55,8 +55,6 @@ const UNREAD: &str =
     "The earlier messages of this chat could not be read just now. Open it again to try once more.";
 /// The still is on the screen by then, and the view may go.
 const STILL_DRAWN: Duration = Duration::from_millis(40);
-/// The sender's id its helper gives for a chat: no terminal tab has it, so nothing it does is taken for a terminal's.
-const SENDER: u64 = 9_000_000_000_001;
 
 /// A process and the job that holds all it starts.
 pub struct Live {
@@ -115,12 +113,13 @@ pub struct ChatUi {
 }
 
 impl ChatUi {
-    pub fn new(profile: &Path) -> Self {
+    pub fn new(profile: &Path, e2e: bool) -> Self {
         let v = settings_file::read(&profile.join(names::SETTINGS_FILE)).get(SETTINGS_KEY);
         let model = v["model"].as_str().unwrap_or_default();
         let known = models().iter().any(|m| m["id"] == model);
         Self {
-            on: v["on"] == true,
+            // The normal way, unless the person turned it off. The tests turn it on themselves.
+            on: v["on"].as_bool().unwrap_or(!e2e),
             open_in: None,
             view_in: None,
             width: v["width"]
@@ -237,6 +236,8 @@ struct Launch {
     profile: PathBuf,
     /// The chat's id: its folder's name.
     id: String,
+    /// What its helper gives as the sender: no terminal tab has it, so nothing it does is taken for a terminal's.
+    key: u64,
     start: Start,
     stand_in: Option<PathBuf>,
     e2e: bool,
@@ -247,7 +248,7 @@ struct Launch {
 fn launch(mut l: Launch, on: impl FnMut(Event) + Send + 'static) -> Result<Live, String> {
     let Tool { program, mut env } = find_tool(&l.profile, l.stand_in.take(), l.e2e)?;
     helper_host::add_env(&mut env);
-    env.push((names::ENV_TERM_ID.to_string(), SENDER.to_string()));
+    env.push((names::ENV_TERM_ID.to_string(), l.key.to_string()));
     let folder = chat_store::folder(&l.profile, &l.id).ok_or("not a chat's id")?;
     std::fs::create_dir_all(&folder).map_err(|e| format!("the chat's folder: {e}"))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -283,6 +284,12 @@ impl Ctl {
         self.chat.on = !self.chat.on;
         if !self.chat.on {
             let busy = self.chat.chats.busy();
+            let all = self.chat.chats.all.iter();
+            let all: Vec<_> = all.map(|c| (c.key.0, c.told.win())).collect();
+            for (key, win) in all {
+                self.chat_cards_go(key, true);
+                self.chat_dot_over(win, key);
+            }
             self.chat_end();
             if busy {
                 self.chat_glow_off();
@@ -606,7 +613,12 @@ impl Ctl {
                 self.sync();
                 self.chat_keys();
             }
-            Req::Say(text) => self.chat_say(id, text),
+            Req::Say(text) => {
+                self.chat_say(id, text, None);
+                if let Some(c) = self.chat.chats.get(id) {
+                    c.told.quick = false;
+                }
+            }
             Req::Stop => {
                 if let Some(c) = self.chat.chats.get(id) {
                     if let Some(l) = &mut c.live {
@@ -618,17 +630,7 @@ impl Ctl {
             }
             Req::Reply(ask, how) => self.chat_answer(id, &ask, &how),
             Req::Model(m) => {
-                if models().iter().any(|x| x["id"] == *m)
-                    && let Some(c) = self.chat.chats.get(id)
-                {
-                    if let Some(l) = &mut c.live {
-                        l.run.model(&m);
-                    }
-                    c.head.model.clone_from(&m);
-                    self.chat.model = m;
-                    self.chat_save();
-                    self.chat_keep(id);
-                }
+                self.chat_model(id, m);
             }
             Req::New => self.chat_new(),
             Req::Pick(id) => self.chat_pick(&id),
@@ -665,7 +667,7 @@ impl Ctl {
         self.glow_kick();
     }
 
-    fn chat_answer(&mut self, id: &str, ask: &str, how: &Reply) {
+    pub(crate) fn chat_answer(&mut self, id: &str, ask: &str, how: &Reply) {
         let Some(c) = self.chat.chats.get(id) else {
             return;
         };
@@ -685,27 +687,51 @@ impl Ctl {
             c.chat.answered(ask);
             c.ask_gone(ask);
         }
+        self.chat_ask_card(id);
         self.chat_look(true);
     }
 
-    fn chat_say(&mut self, id: &str, text: String) {
-        let Some(msg) = new_id() else { return };
-        let Some(c) = self.chat.chats.get(id) else {
+    /// Model `m` for chat `id` from its next message on, and for new chats.
+    pub(crate) fn chat_model(&mut self, id: &str, m: String) {
+        if !models().iter().any(|x| x["id"] == *m) {
+            return;
+        }
+        let Some(c) = self.chat.chats.get(id).filter(|c| c.head.model != m) else {
             return;
         };
+        if let Some(l) = &mut c.live {
+            l.run.model(&m);
+        }
+        c.head.model.clone_from(&m);
+        self.chat.model = m;
+        self.chat_save();
+        self.chat_keep(id);
+    }
+
+    /// The person's message `text`; `told`: what the tool gets, when that is more. Its id.
+    pub(crate) fn chat_say(
+        &mut self,
+        id: &str,
+        text: String,
+        told: Option<String>,
+    ) -> Option<String> {
+        let msg = new_id()?;
+        let c = self.chat.chats.get(id)?;
         c.said(&msg, &text);
         c.draft.clear();
         c.stop_asked = false;
-        let told = c.live.as_mut().is_some_and(|l| l.run.say(&msg, &text));
-        if !told {
+        let text = told.unwrap_or(text);
+        let went = c.live.as_mut().is_some_and(|l| l.run.say(&msg, &text));
+        if !went {
             // None runs, or it was told to end (a long quiet): the session goes on in a new one.
             c.live = None;
-            c.waiting.push((msg, text));
+            c.waiting.push((msg.clone(), text));
             if !c.starting {
                 self.chat_start(id);
             }
         }
         self.chat_keep(id);
+        Some(msg)
     }
 
     fn chat_start(&mut self, id: &str) {
@@ -722,6 +748,7 @@ impl Ctl {
         if !models().iter().any(|m| m["id"] == *c.head.model) {
             c.head.model = "sonnet".into();
         }
+        let key = c.key.0;
         c.starting = true;
         c.started_with.clone_from(&c.head.model);
         c.turn = turn;
@@ -736,6 +763,7 @@ impl Ctl {
         let l = Launch {
             profile: self.profile.clone(),
             id: id.to_string(),
+            key,
             start,
             stand_in: self.chat.stand_in.clone(),
             e2e: self.e2e,
@@ -794,6 +822,7 @@ impl Ctl {
             return;
         };
         c.starting = false;
+        let mut news = Vec::new();
         let waiting = std::mem::take(&mut c.waiting);
         match r {
             Ok(mut l) => {
@@ -809,12 +838,13 @@ impl Ctl {
                 }
                 c.live = Some(l);
             }
-            Err(e) => c.apply(Event::Closed { error: Some(e) }),
+            Err(e) => news = c.apply_told(Event::Closed { error: Some(e) }),
         }
         c.quiet_since = Some(Instant::now());
         self.chat_glow_off();
         self.chat_push(false);
         self.chat_keep(id);
+        self.chat_news(id, news);
     }
 
     fn chat_events(&mut self, id: &str, turn: u64, events: Vec<Event>) {
@@ -825,6 +855,7 @@ impl Ctl {
             return;
         };
         let (mut keep, mut over) = (false, false);
+        let mut news = Vec::new();
         for mut e in events {
             match &mut e {
                 Event::Took(_) => (c.head.begun, keep) = (true, true),
@@ -852,7 +883,7 @@ impl Ctl {
                 Event::TurnEnd(_) => (over, keep) = (true, true),
                 _ => {}
             }
-            c.apply(e);
+            news.extend(c.apply_told(e));
         }
         c.quiet_since = Some(Instant::now());
         if over {
@@ -862,6 +893,7 @@ impl Ctl {
         if keep {
             self.chat_keep(id);
         }
+        self.chat_news(id, news);
         self.write_state();
     }
 
