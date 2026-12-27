@@ -3,6 +3,11 @@
 A native Windows browser with vertical tabs: Rust, Slint (winit, software renderer) and WebView2.
 Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](docs/plan.md).
 
+## New features: look at T3 Code first (Max, 2026-12-27)
+Before you design a new feature, check if [T3 Code](https://github.com/pingdotgg/t3code) (MIT) has a solution for it. Assume
+that it is probably the best one, or take it as the starting point: it has a huge community. Say in the plan or the PR what
+was taken from it, and why anything differs. What was read so far: [docs/t3code-notes.md](docs/t3code-notes.md).
+
 ## Layout
 - `crates/fb`: the app (`FlareBrowser.exe`). the glue is `main.rs` (the `Ctl` controller), `wiring.rs` (the window's
   callbacks), `startup.rs` (start and timers) and `e2e_ctl.rs` (the e2e commands and state). The logic is `shell/`
