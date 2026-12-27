@@ -1,5 +1,6 @@
 //! The lines are cut down from a recording of claude 2.1.358 (2026-12-27).
 use super::*;
+use crate::event::{Lost, lost};
 
 fn feed(c: &mut Claude, lines: &[Value]) -> Vec<Event> {
     lines.iter().flat_map(|l| c.line(&l.to_string())).collect()

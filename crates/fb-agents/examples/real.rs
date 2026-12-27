@@ -1,12 +1,13 @@
-//! By hand only: a chat with the real Claude Code of this PC. `real <claude.exe> <empty folder>`. Uses a little of the
-//! plan's limit (Haiku, and one short answer by Sonnet).
+//! By hand only: a chat with the real Claude Code or Codex of this PC. `real <claude.exe or codex.exe> <empty folder>`.
+//! Uses a little of the plan's limit (the small models). Codex's sessions of that folder are deleted at the end.
 
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use fb_agents::chat::{Item, State};
-use fb_agents::claude::Start;
-use fb_agents::run::{Place, Run};
+use fb_agents::claude::{ClaudeTalk, Start};
+use fb_agents::codex::{self, Codex};
+use fb_agents::run::{Place, Run, Talk, forget_codex};
 use fb_agents::{Ask, AskKind, Chat, Event, Reply};
 
 /// Lets the held process go (the app does it with its job; an example has none).
@@ -90,9 +91,33 @@ fn main() {
         session: id(0),
         ..Start::default()
     };
+    let is_codex = a[1].to_lowercase().contains("codex");
+    let models = if is_codex {
+        ["gpt-6-luna", "gpt-6-sol"]
+    } else {
+        ["haiku", "sonnet"]
+    };
+    let begin = |start: &Start, session: Option<String>, tx: std::sync::mpsc::Sender<Event>| {
+        let (args, talk): (Vec<String>, Box<dyn Talk>) = if is_codex {
+            let s = codex::Start {
+                model: Some(models[0].into()),
+                session,
+                folder: a[2].clone(),
+                client: "example".into(),
+                config: serde_json::json!({}),
+                ..codex::Start::default()
+            };
+            (
+                codex::ARGS.map(String::from).to_vec(),
+                Box::new(Codex::new(s)),
+            )
+        } else {
+            (start.args(), Box::new(ClaudeTalk::default()))
+        };
+        Run::start(&place, &args, talk, go, move |e| drop(tx.send(e))).expect("starts")
+    };
     let (tx, rx) = channel();
-    let on = tx.clone();
-    let mut r = Run::claude(&place, &start, go, move |e| drop(on.send(e))).expect("starts");
+    let mut r = begin(&start, None, tx.clone());
     let mut c = Chat::default();
     let say = |c: &mut Chat, r: &mut Run, n: u32, t: &str| {
         println!("{t}");
@@ -108,7 +133,7 @@ fn main() {
         &mut c,
         &mut r,
         1,
-        "Write one.txt with the word hi using the Write tool, then say done.",
+        "Write one.txt with the word hi with your tool for files, not a shell, then say done.",
     );
     turn(&mut c, &mut r, &rx, false, |_| Reply::AllowForChat);
     say(
@@ -118,16 +143,18 @@ fn main() {
         "Write two.txt the same way, then say done.",
     );
     turn(&mut c, &mut r, &rx, false, |_| {
-        panic!("asked again after a yes for the chat")
+        // Codex's yes is for the same file only.
+        assert!(is_codex, "asked again after a yes for the chat");
+        Reply::Allow
     });
     say(
         &mut c,
         &mut r,
         3,
-        "Ask me tea or coffee with the AskUserQuestion tool, then name my pick.",
+        "I pick tea over coffee. Ask me tea or coffee if you have a tool for questions, else just name my pick.",
     );
     turn(&mut c, &mut r, &rx, false, yes);
-    r.model("sonnet");
+    r.model(models[1]);
     say(
         &mut c,
         &mut r,
@@ -135,7 +162,7 @@ fn main() {
         "Which model are you? One short sentence.",
     );
     turn(&mut c, &mut r, &rx, false, yes);
-    r.model("haiku");
+    r.model(models[0]);
     say(&mut c, &mut r, 5, "Count from 1 to 300 in words.");
     turn(&mut c, &mut r, &rx, true, yes);
     println!("commands: {}, session {}", c.commands.len(), c.session);
@@ -146,7 +173,7 @@ fn main() {
     ) {}
     drop(r);
     start.resume = true;
-    let mut r = Run::claude(&place, &start, go, move |e| drop(tx.send(e))).expect("starts again");
+    let mut r = begin(&start, Some(c.session.clone()), tx);
     say(&mut c, &mut r, 6, "What drink did I pick? One word.");
     turn(&mut c, &mut r, &rx, false, yes);
     let answers = c
@@ -155,4 +182,10 @@ fn main() {
         .filter(|i| matches!(i, Item::Answer { .. }))
         .count();
     assert_eq!(answers, 6, "an answer to each message");
+    drop(r);
+    if is_codex {
+        let max = Duration::from_secs(30);
+        println!("deleted: {:?}", forget_codex(&place, max));
+        assert_eq!(forget_codex(&place, max), Ok(0));
+    }
 }

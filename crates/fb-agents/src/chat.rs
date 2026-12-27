@@ -22,6 +22,8 @@ pub enum Item {
         /// `None` while it is written.
         end: Option<End>,
     },
+    /// The app's own line between them ("Codex goes on from here").
+    Note(String),
 }
 
 /// What the list in the sidebar shows of a chat.
@@ -54,6 +56,10 @@ impl Chat {
             id: id.to_string(),
             text: text.to_string(),
         });
+    }
+
+    pub fn note(&mut self, text: &str) {
+        self.items.push(Item::Note(text.to_string()));
     }
 
     /// The person answered the question `id`.
@@ -99,7 +105,7 @@ impl Chat {
             Event::StepDone { id, ok } => {
                 let steps = self.items.iter_mut().rev().filter_map(|i| match i {
                     Item::Answer { steps, .. } => Some(steps),
-                    Item::Mine { .. } => None,
+                    Item::Mine { .. } | Item::Note(_) => None,
                 });
                 if let Some(s) = steps.flatten().find(|s| s.id == id) {
                     s.ok = Some(ok);
@@ -174,7 +180,7 @@ impl Chat {
         });
         match &mut self.items[at] {
             Item::Answer { text, steps, .. } => (text, steps),
-            Item::Mine { .. } => unreachable!("`at` is an answer"),
+            Item::Mine { .. } | Item::Note(_) => unreachable!("`at` is an answer"),
         }
     }
 
