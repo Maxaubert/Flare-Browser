@@ -25,20 +25,13 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 #[cfg(windows)]
 const FLAGS: u32 = 0x4 | 0x0800_0000;
 
-/// Set by a Claude Code that this app was itself started from: a new one would take itself for a part of that session.
-const NOT_OURS: [&str; 4] = [
-    "CLAUDECODE",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_SSE_PORT",
-    "CLAUDE_CODE_SESSION_ID",
-];
-
 /// Where and how a tool's process runs.
 pub struct Place {
     pub program: PathBuf,
     /// The chat's own folder.
     pub folder: PathBuf,
-    /// More variables for it.
+    /// ALL of its variables: nothing of this app's own environment is passed on. The caller leaves out what names another
+    /// session (this app may itself have been started from an AI tool or another terminal).
     pub env: Vec<(String, String)>,
 }
 
@@ -166,9 +159,7 @@ fn spawn(program: &Path, args: &[String], place: &Place) -> io::Result<Child> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for k in NOT_OURS {
-        c.env_remove(k);
-    }
+    c.env_clear();
     c.envs(place.env.iter().map(|(k, v)| (k, v)));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, FLAGS);

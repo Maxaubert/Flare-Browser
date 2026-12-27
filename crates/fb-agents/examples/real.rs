@@ -75,7 +75,9 @@ fn main() {
     let place = Place {
         program: a[1].clone().into(),
         folder: a[2].clone().into(),
-        env: Vec::new(),
+        env: std::env::vars()
+            .filter(|(k, _)| !k.starts_with("CLAUDE"))
+            .collect(),
     };
     let id = |n: u32| {
         let t = std::time::SystemTime::now()

@@ -53,12 +53,15 @@ pub struct Ask {
 pub enum AskKind {
     /// It wants to do something that its own settings do not allow by themselves.
     Permission {
-        /// "Write notes.txt"
+        /// The tool's own name for it, whole ("Bash", "mcp__server__open_tab"): the title may not tell them apart.
+        tool: String,
+        /// "Write notes.txt", "Run a command". Never the tool's own description of what it does.
         title: String,
-        /// All of what it would do (a whole command, a whole path): what the person says yes to is never cut.
-        detail: String,
-        /// The tool offers a yes for the rest of the chat too.
-        for_chat: bool,
+        /// All of what it would do, a name and a value each, the one that matters first. Never cut, and characters that
+        /// do not show are written out. The page draws names apart from values: a value may hold line ends.
+        detail: Vec<(String, String)>,
+        /// What a yes for the rest of the chat would allow, a line each, to show beside that button. Empty: not offered.
+        for_chat: Vec<String>,
     },
     Questions(Vec<Question>),
 }

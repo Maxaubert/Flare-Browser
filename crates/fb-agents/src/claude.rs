@@ -19,8 +19,10 @@ pub struct Start {
     /// A new session with this id (a UUID), or with `resume` the one that has it.
     pub session: String,
     pub resume: bool,
-    /// A file with the MCP servers for this run only.
+    /// A file with MCP servers for this run only.
     pub mcp_config: Option<PathBuf>,
+    /// Leave the person's own MCP servers out. Off by Max's choice: a chat has what the tool has in a terminal.
+    pub only_these_servers: bool,
     /// A file with text for the system prompt.
     pub prompt_file: Option<PathBuf>,
 }
@@ -60,6 +62,9 @@ impl Start {
                 "--append-system-prompt-file",
                 f.to_string_lossy().into_owned(),
             );
+        }
+        if self.only_these_servers {
+            a.push("--strict-mcp-config".to_string());
         }
         a
     }
@@ -267,12 +272,18 @@ impl Claude {
         let kind = match list {
             Some(q) => AskKind::Questions(q.iter().map(question).collect()),
             None => {
-                offers = for_this_chat(&r["permission_suggestions"]);
-                let name = r["tool_name"].as_str().unwrap_or_default();
+                let tool = text(&r["tool_name"]);
+                let (kept, says) = for_this_chat(&tool, &r["permission_suggestions"]);
+                offers = kept;
                 AskKind::Permission {
-                    title: title(name, &input),
+                    title: match tool.as_str() {
+                        // Its description is the tool's own words: the command is what counts.
+                        "Bash" | "PowerShell" => "Run a command".to_string(),
+                        _ => title(&tool, &input),
+                    },
                     detail: detail(&input),
-                    for_chat: !offers.is_empty(),
+                    for_chat: says,
+                    tool,
                 }
             }
         };
@@ -341,22 +352,48 @@ fn question(q: &Value) -> Question {
     }
 }
 
-/// What it offers for a yes that lasts, kept to this session: a click in a chat never changes the person's settings
-/// files. Only rules that allow and the mode for edits; anything wider is not offered.
-fn for_this_chat(offers: &Value) -> Vec<Value> {
-    let offers = offers.as_array().into_iter().flatten();
-    offers
-        .filter(|o| match o["type"].as_str() {
-            Some("addRules") => o["behavior"] == "allow",
-            Some("setMode") => o["mode"] == "acceptEdits",
-            _ => false,
-        })
-        .map(|o| {
+/// What it offers for a yes that lasts, kept to this session (a click in a chat never changes the person's settings
+/// files), and each in words. Only rules about the tool that asks, and the mode for file changes when a file tool asks;
+/// a rule for every command is never offered.
+fn for_this_chat(tool: &str, offers: &Value) -> (Vec<Value>, Vec<String>) {
+    let (mut kept, mut says) = (Vec::new(), Vec::new());
+    for o in offers.as_array().into_iter().flatten() {
+        let words = match o["type"].as_str() {
+            Some("addRules") if o["behavior"] == "allow" => rules(tool, &o["rules"]),
+            Some("setMode")
+                if o["mode"] == "acceptEdits"
+                    && matches!(tool, "Write" | "Edit" | "NotebookEdit") =>
+            {
+                Some(vec![
+                    "All file changes in the chat's folder, and simple file commands".to_string(),
+                ])
+            }
+            _ => None,
+        };
+        if let Some(words) = words {
             let mut o = o.clone();
             o["destination"] = "session".into();
-            o
-        })
-        .collect()
+            kept.push(o);
+            says.extend(words);
+        }
+    }
+    (kept, says)
+}
+
+/// The rules in words; `None` when one of them is wider than what was asked.
+fn rules(tool: &str, rules: &Value) -> Option<Vec<String>> {
+    let rules = rules.as_array().filter(|r| !r.is_empty())?;
+    let one = |r: &Value| {
+        if r["toolName"] != tool {
+            return None;
+        }
+        match r["ruleContent"].as_str().map(str::trim) {
+            Some(c) if !matches!(c, "" | "*" | ":*") => Some(format!("{tool}: {}", shown(c))),
+            _ if matches!(tool, "Bash" | "PowerShell") => None,
+            _ => Some(format!("Every use of {tool}")),
+        }
+    };
+    rules.iter().map(one).collect()
 }
 
 /// A step in a few words: "Write notes.txt", "Search the web: usb-c cable".
@@ -399,16 +436,41 @@ fn cut(s: &str, most: usize) -> String {
     t
 }
 
-/// Everything it would do, for the person who says yes: each field on its own lines, nothing left out.
-fn detail(input: &Value) -> String {
+/// The fields that say what is touched: they come first.
+const FIRST: [&str; 5] = ["command", "file_path", "notebook_path", "url", "path"];
+
+/// Everything it would do, for the person who says yes: a name and a value each, nothing left out.
+fn detail(input: &Value) -> Vec<(String, String)> {
     let Some(fields) = input.as_object() else {
-        return input.to_string();
+        return vec![("input".to_string(), shown(&input.to_string()))];
     };
-    let lines = fields.iter().map(|(k, v)| match v.as_str() {
-        Some(s) => format!("{k}: {s}"),
-        None => format!("{k}: {v}"),
-    });
-    lines.collect::<Vec<_>>().join("\n")
+    let mut all: Vec<(String, String)> = fields
+        .iter()
+        .map(|(k, v)| {
+            let v = v.as_str().map_or_else(|| v.to_string(), String::from);
+            (shown(k), shown(&v))
+        })
+        .collect();
+    all.sort_by_key(|(k, _)| FIRST.iter().position(|f| f == k).unwrap_or(FIRST.len()));
+    all
+}
+
+/// Characters that do not show, or that turn the text around, written out: what the person reads is what runs.
+fn shown(s: &str) -> String {
+    let hidden = |c: char| {
+        (c.is_control() && c != '\n' && c != '\t')
+            || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+    };
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if hidden(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

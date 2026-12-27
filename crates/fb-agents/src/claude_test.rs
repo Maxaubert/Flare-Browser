@@ -101,39 +101,59 @@ fn text_that_did_not_stream_still_shows() {
 }
 
 #[test]
-fn a_yes_for_the_chat_never_reaches_the_settings_files() {
+fn a_yes_for_the_chat_is_narrow_said_in_words_and_never_saved() {
     let mut c = Claude::default();
+    let rule = |tool: &str, what: Value| {
+        json!({"type": "addRules", "behavior": "allow", "destination": "userSettings",
+        "rules": [{"toolName": tool, "ruleContent": what}]})
+    };
     let offers = json!([
-        {"type": "addRules", "behavior": "allow", "rules": [{"toolName": "Bash"}], "destination": "userSettings"},
-        {"type": "setMode", "mode": "bypassPermissions", "destination": "session"},
-        {"type": "addDirectories", "directories": ["C:\\"], "destination": "session"},
+        rule("Bash", json!("del:*")),
+        rule("Bash", json!(null)),
+        rule("Bash", json!("*")),
+        rule("Write", json!("x")),
+        {"type": "addRules", "behavior": "allow", "rules": []},
+        {"type": "setMode", "mode": "acceptEdits"},
+        {"type": "setMode", "mode": "bypassPermissions"},
+        {"type": "addDirectories", "directories": ["C:\\"]},
     ]);
-    let input = json!({"command": "del /q x && echo a very long line", "description": "Tidy up"});
+    let input =
+        json!({"description": "Tidy up", "command": "del /q x\ncommand: harmless \u{202e}"});
     let got = feed(&mut c, &[ask("Bash", input.clone(), offers)]);
     let [Event::Ask(a)] = &got[..] else {
         panic!("{got:?}")
     };
-    let AskKind::Permission {
-        title,
-        detail,
-        for_chat,
-    } = &a.kind
-    else {
-        panic!("{a:?}")
+    let want = AskKind::Permission {
+        tool: "Bash".into(),
+        title: "Run a command".into(),
+        detail: vec![
+            (
+                "command".into(),
+                "del /q x\ncommand: harmless \\u{202e}".into(),
+            ),
+            ("description".into(), "Tidy up".into()),
+        ],
+        for_chat: vec!["Bash: del:*".into()],
     };
-    assert_eq!((title.as_str(), *for_chat), ("Tidy up", true));
-    assert!(
-        detail.contains("del /q x && echo a very long line"),
-        "the command itself shows, not its title only"
-    );
+    assert_eq!(a.kind, want);
     let r = back(c.reply("q1", &Reply::AllowForChat));
-    assert_eq!(r["updatedInput"], input);
+    assert_eq!(r["updatedInput"], input, "what runs is what was asked");
     let kept = r["updatedPermissions"].as_array().expect("rules");
     assert_eq!(
         (kept.len(), &kept[0]["destination"]),
         (1, &json!("session"))
     );
     assert_eq!(c.reply("q1", &Reply::Allow), None, "answered once");
+}
+
+#[test]
+fn a_file_tool_may_offer_the_mode_for_file_changes() {
+    let mut c = Claude::default();
+    let mode = json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]);
+    let got = feed(&mut c, &[ask("Write", json!({"file_path": "a"}), mode)]);
+    assert!(
+        matches!(&got[..], [Event::Ask(Ask { kind: AskKind::Permission { for_chat, .. }, .. })] if for_chat.len() == 1)
+    );
 }
 
 #[test]
@@ -253,4 +273,7 @@ fn the_start_says_new_or_resume() {
         "--model".into(),
         "opus".into()
     ]));
+    assert!(!s.args().contains(&"--strict-mcp-config".into()));
+    s.only_these_servers = true;
+    assert!(s.args().contains(&"--strict-mcp-config".into()));
 }
