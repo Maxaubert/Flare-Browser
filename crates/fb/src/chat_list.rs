@@ -123,16 +123,18 @@ impl One {
         // It may say better why the answer that just ended did not work.
         let closed = self.busy() && matches!(e, Event::Closed { .. });
         let took = match &e {
-            Event::Took(m) => self.told.took(m),
+            Event::Took(m) => Some(m.clone()),
             _ => None,
         };
         self.apply(e);
-        if chat_quick::ended(self) == before && !closed {
-            return took.into_iter().collect();
+        let mut news = Vec::new();
+        if chat_quick::ended(self) != before || closed {
+            let idle = self.chat.state() == State::Idle;
+            news.extend(self.told.over(&self.chat, idle));
         }
-        let idle = self.chat.state() == State::Idle;
-        let over = self.told.over(&self.chat, idle);
-        took.into_iter().chain(over).collect()
+        // Taken into a turn that runs, it ends the answer before it.
+        news.extend(took.and_then(|m| self.told.took(&m)));
+        news
     }
 
     pub fn apply(&mut self, e: Event) {

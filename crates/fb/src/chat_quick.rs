@@ -726,6 +726,19 @@ mod tests {
             c.apply_told(Event::TurnEnd(End::Done)),
             [over("F", false, true)]
         );
+        // The same with an answer begun: that one ends there, and has its own card.
+        c.said("j", "seven");
+        c.apply_told(Event::Took("j".into()));
+        c.apply_told(Event::Text("J".into()));
+        c.said("k", "eight");
+        c.told.sent(WinId(1), "k".into(), true);
+        let n = c.apply_told(Event::Took("k".into()));
+        assert_eq!(n, [over("J", false, false), News::Began]);
+        c.apply_told(Event::Text("K".into()));
+        assert_eq!(
+            c.apply_told(Event::TurnEnd(End::Done)),
+            [over("K", false, true)]
+        );
         // Two quick messages in a row: the first one's end is not the second one's.
         let quick = |c: &mut One, m: &str| {
             c.said(m, m);

@@ -638,9 +638,10 @@ the names of things you found on the web markdown links to their pages. Some pro
 any other prompt.";
 
 /// The hook note's rule for a prompt that the bar sent to a chat whose panel is closed.
-pub const CHAT_QUICK_RULE: &str = "This prompt came from Flare Browser's quick message bar, and the chat is closed: write \
-your whole answer here as always, then call mcp__flare-browser__show_card once as your last step with the short of it \
-(mood, title, verdict, a small table when it helps, no body). Write nothing after it.";
+pub const CHAT_QUICK_RULE: &str = "This prompt came from Flare Browser's quick message bar, and the chat is closed. When \
+your work is done and you know the answer, first call mcp__flare-browser__show_card once with the short of it (mood, title, \
+verdict, a small table when it helps, no body). Only then write your whole answer here, once, as your last message. Write \
+no answer before the card.";
 
 /// The system prompt's line about the reply card.
 pub const CARD_LINE: &str = "Some prompts come from Flare Browser's quick message bar; their note says so. Answer \
