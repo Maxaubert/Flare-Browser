@@ -1,6 +1,6 @@
-//! The window's side of the quick message bar's agent and model pickers (docs/quick-message.md 2.7; the pure part is
-//! `quick_agent.rs`): the pick for each open, what runs in the terminal, the menus' rows in the bar's window, the
-//! models read from this PC off the UI thread, the saved picks and the custom agent's settings.
+//! The window's side of the quick message bar's model list (docs/quick-message.md 2.7; the pure part is
+//! `quick_agent.rs`): the tools this PC has and their models, read off the UI thread, the pick for each open, what runs
+//! in the terminal, the list's rows in the bar's window, and the saved pick.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use slint::{ComponentHandle as _, ModelRc, VecModel};
 
-use crate::quick_agent::{
-    self, Agent, AgentPrefs, CustomAgent, DEFAULT, How, Model, Pick, Running,
-};
+use crate::quick_agent::{self, Agent, DEFAULT, ListRow, Model, Pick, Running};
 use crate::{Ctl, PickRow, quick_prefs, with_win};
 
 /// The longest `agy models` may take, and the most of its output read.
@@ -18,103 +16,109 @@ const AGY_WAIT: Duration = Duration::from_secs(20);
 const AGY_OUT_MAX: u64 = 256 * 1024;
 /// The largest Codex model cache read (it was 595 KB on this PC, 2026-12-10).
 const CODEX_CACHE_MAX: u64 = 8 * 1024 * 1024;
-/// How long after the last keystroke the custom agent's settings are written.
-const CUSTOM_SAVE_WAIT: Duration = Duration::from_millis(400);
+/// The bar's menus as its window numbers them: none, and the models (the chip, Ctrl+M or Alt+A); 3 is the prompts'.
+const MENU_NONE: i32 = 0;
+const MENU_MODELS: i32 = 2;
 
-/// The pickers' part of the controller.
+/// The model list's part of the controller.
 pub struct Picker {
     settings_file: PathBuf,
-    /// The saved picks and the custom agent.
-    pub prefs: AgentPrefs,
+    /// The last pick (None until the person picked or sent once).
+    pub saved: Option<Pick>,
     /// The pick of the bar now (this open).
     pub pick: Pick,
-    /// The models read from this PC (None until read: the fallback lists show).
+    /// The tools this PC has (None until looked for).
+    tools: Option<Vec<Agent>>,
+    /// The models read from this PC (None until read, an empty list when they could not be: the fallback list shows).
     codex: Option<Vec<Model>>,
     agy: Option<Vec<Model>>,
-    load_started: bool,
+    /// The list's rows as the bar's window shows them (a pick is its row's number).
+    rows: Vec<ListRow>,
+    /// The person picked in this open of the bar.
+    touched: bool,
+    /// A look at the tools and their models runs now.
+    loading: bool,
     e2e: bool,
     /// Under the e2e, the stand-in each built-in agent starts as (never the real tool; none set: it is not started).
     pub e2e_cmds: HashMap<Agent, String>,
     /// The terminal tab whose "replies are in the terminal" notice was shown (once per agent start).
     pub noticed: Option<u64>,
-    /// The menu open as the bar last said (0 none, 1 agent, 2 model), and the picks made (e2e).
+    /// The menu open as the bar last said (0 none, 2 the models, 3 the prompts), and the picks made (e2e).
     pub menu: i32,
     pub picks: u64,
-    /// A failed save, said on the settings page in red ("" when none).
-    pub save_note: String,
-    custom_save: slint::Timer,
-    custom_unsaved: bool,
 }
 
 impl Picker {
     pub fn new(profile: &Path, e2e: bool) -> Self {
         let settings_file = profile.join(fb_win::names::SETTINGS_FILE);
-        let prefs = AgentPrefs::from_json(
+        let saved = quick_agent::saved_pick(
             &crate::settings_file::read(&settings_file).get(quick_prefs::SETTINGS_KEY),
         );
         Self {
             settings_file,
-            pick: prefs.pick.clone().unwrap_or_default(),
-            prefs,
+            pick: saved.clone().unwrap_or_default(),
+            saved,
+            // Under the e2e nothing of the person's PC is looked at: every tool, with its fallback list.
+            tools: e2e.then(|| Agent::ALL.to_vec()),
             codex: None,
             agy: None,
-            load_started: false,
+            rows: Vec::new(),
+            touched: false,
+            loading: false,
             e2e,
             e2e_cmds: HashMap::new(),
             noticed: None,
-            menu: 0,
+            menu: MENU_NONE,
             picks: 0,
-            save_note: String::new(),
-            custom_save: slint::Timer::default(),
-            custom_unsaved: false,
         }
     }
 
-    /// The models of `agent` as its menu lists them (Default first; none for a custom agent with no models).
+    /// The models of `agent` as the list shows them: none while they are still being read, its fallback list when they
+    /// could not be.
     pub fn models(&self, agent: Agent) -> Vec<Model> {
-        match agent {
-            Agent::Claude => quick_agent::claude_models(),
-            Agent::Codex => self
-                .codex
-                .clone()
-                .unwrap_or_else(quick_agent::codex_fallback),
-            Agent::Agy => self.agy.clone().unwrap_or_else(quick_agent::agy_fallback),
-            Agent::Custom => self.prefs.custom.model_list(),
+        let (read, fallback): (_, fn() -> Vec<Model>) = match agent {
+            Agent::Claude => return quick_agent::claude_models(),
+            Agent::Codex => (&self.codex, quick_agent::codex_fallback),
+            Agent::Agy => (&self.agy, quick_agent::agy_fallback),
+        };
+        match read {
+            Some(list) if !list.is_empty() => list.clone(),
+            None if !self.e2e => Vec::new(),
+            _ => fallback(),
         }
     }
 
-    /// The name the chip shows for `model` of `agent` (an id no list has any more shows as it is).
+    /// The name the chip shows for `model` of `agent`: the tool's own name for a model the bar does not know
+    /// ([`DEFAULT`]), an id no list holds as it is.
     fn model_name(&self, agent: Agent, model: &str) -> String {
-        self.models(agent)
-            .into_iter()
-            .find(|m| m.id == model)
-            .map(|m| m.name)
-            .unwrap_or_else(|| {
-                if model == DEFAULT {
-                    "Default".into()
-                } else {
-                    model.to_string()
-                }
+        if model == DEFAULT {
+            return agent.name().into();
+        }
+        let find = |list: Vec<Model>| list.into_iter().find(|m| m.id == model).map(|m| m.name);
+        find(self.models(agent))
+            .or_else(|| match agent {
+                Agent::Claude => None,
+                Agent::Codex => find(quick_agent::codex_fallback()),
+                Agent::Agy => find(quick_agent::agy_fallback()),
             })
+            .unwrap_or_else(|| model.to_string())
     }
 
-    /// The pick for a new open: the agent that runs (the icon shows it, so Enter never ends a session the bar did not
-    /// say it would), with the last model picked for it when that was saved for the same agent; with nothing running,
-    /// the last pick (a custom agent no longer set up falls back to Claude), else Claude.
+    /// The pick for a new open: the tool that runs (the chip shows it, so Enter never ends a session the bar did not
+    /// say it would), with the last model picked for it when that was saved for the same tool; with nothing running,
+    /// [`quick_agent::first_pick`].
     fn pick_for_open(&self, running: Option<&Running>) -> Pick {
-        let saved = self
-            .prefs
-            .pick
-            .clone()
-            .filter(|p| p.agent != Agent::Custom || self.prefs.custom.defined());
-        match (running, saved) {
-            (Some(r), Some(p)) if p.agent == r.agent => p,
+        match (running, self.saved.as_ref()) {
+            (Some(r), Some(p)) if p.agent == r.agent && p.model != DEFAULT => p.clone(),
             (Some(r), _) => Pick {
                 agent: r.agent,
                 model: r.model.clone(),
             },
-            (None, Some(p)) => p,
-            (None, None) => Pick::default(),
+            // Not looked for yet: the last pick as it is.
+            (None, saved) => match self.tools.as_deref() {
+                Some(tools) => quick_agent::first_pick(saved, tools, |a| self.models(a)),
+                None => quick_agent::first_pick(saved, &Agent::ALL, |_| Vec::new()),
+            },
         }
     }
 }
@@ -134,40 +138,54 @@ fn read_codex() -> Option<Vec<Model>> {
     quick_agent::parse_codex_cache(&bytes)
 }
 
-/// How `agy` runs: found on PATH as `agy.exe`, or an npm-style shim (`agy.cmd`, `agy.bat` through `cmd /c`, `agy.ps1`
-/// through PowerShell). Rust's `Command` finds only `.exe` by itself. None when PATH has none.
-fn agy_command() -> Option<std::process::Command> {
+/// Where the program `name` is in the folders `dirs` (PATH's), as a shell would find it: `name.exe`, or an npm-style
+/// shim (`.cmd`, `.bat`, `.ps1`). The app's own helper folder is passed over: its `claude.exe` starts the person's
+/// Claude Code and is there without one.
+fn find_program(name: &str, dirs: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    let own = Path::new("helper").join("bin");
+    dirs.into_iter()
+        .filter(|d| d.is_absolute() && !d.ends_with(&own))
+        .flat_map(|d| ["exe", "cmd", "bat", "ps1"].map(|ext| d.join(format!("{name}.{ext}"))))
+        .find(|f| f.is_file()) // sync-ok: the models worker thread
+}
+
+/// [`find_program`] on this PC's PATH (a worker thread only: a folder of a network drive can be slow).
+fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        for ext in ["exe", "cmd", "bat", "ps1"] {
-            let file = dir.join(format!("agy.{ext}"));
-            if !file.is_file() {
-                continue;
-            }
-            let cmd = match ext {
-                "exe" => std::process::Command::new(file),
-                "ps1" => {
-                    let mut c = std::process::Command::new("powershell");
-                    c.args([
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                    ])
-                    .arg(file);
-                    c
-                }
-                _ => {
-                    let mut c = std::process::Command::new("cmd");
-                    c.arg("/d").arg("/c").arg(file);
-                    c
-                }
-            };
-            return Some(cmd);
+    find_program(name, std::env::split_paths(&path))
+}
+
+/// The tools this PC has (a worker thread only).
+fn find_tools() -> Vec<Agent> {
+    (Agent::ALL.into_iter())
+        .filter(|a| on_path(a.word()).is_some())
+        .collect()
+}
+
+/// How `agy` runs: its `.exe`, or a shim through `cmd /c` or PowerShell (Rust's `Command` finds only `.exe` by
+/// itself). None when PATH has none.
+fn agy_command() -> Option<std::process::Command> {
+    let file = on_path("agy")?;
+    Some(match file.extension().and_then(|e| e.to_str()) {
+        Some("exe") => std::process::Command::new(file),
+        Some("ps1") => {
+            let mut c = std::process::Command::new("powershell");
+            c.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(file);
+            c
         }
-    }
-    None
+        _ => {
+            let mut c = std::process::Command::new("cmd");
+            c.arg("/d").arg("/c").arg(file);
+            c
+        }
+    })
 }
 
 /// Ends process `pid` and the processes it started (a shim's `node` would keep the output pipe open).
@@ -232,47 +250,72 @@ fn run_agy() -> Option<Vec<Model>> {
 }
 
 impl Ctl {
-    /// Reads Codex's and Antigravity's models once, on a thread of its own (not under the e2e: its lists are the
-    /// fallback ones, nothing of the person's is read and no agent is run).
+    /// Looks for the tools this PC has and reads their models, on a thread of its own, at each open of the bar (a tool
+    /// installed meanwhile shows at the next one); `agy models` takes seconds, so its list is read once. Not under the
+    /// e2e: nothing of the person's is read and no tool is run.
     pub(crate) fn picker_load(&mut self) {
         let win = self.win_id;
-        if self.win.picker.load_started || self.win.picker.e2e {
+        if self.win.picker.loading || self.win.picker.e2e {
             return;
         }
-        self.win.picker.load_started = true;
+        self.win.picker.loading = true;
+        let agy_known = (self.win.picker.agy.as_ref()).is_some_and(|l| !l.is_empty());
         let spawned = std::thread::Builder::new()
             .name("fb-agent-models".into())
             .spawn(move || {
-                let codex = read_codex();
+                let tools = find_tools();
+                let codex =
+                    (tools.contains(&Agent::Codex)).then(|| read_codex().unwrap_or_default());
+                let ask_agy = tools.contains(&Agent::Agy) && !agy_known;
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_win(win, move |c| c.picker_loaded(Agent::Codex, codex));
+                    with_win(win, move |c| c.picker_found(tools, codex, !ask_agy));
                 });
-                let agy = run_agy();
-                let _ = slint::invoke_from_event_loop(move || {
-                    with_win(win, move |c| c.picker_loaded(Agent::Agy, agy));
-                });
+                if ask_agy {
+                    let agy = run_agy().unwrap_or_default();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_win(win, move |c| c.picker_agy(agy));
+                    });
+                }
             });
         if let Err(e) = spawned {
-            log::warn!("the agents' models: {e}");
+            self.win.picker.loading = false;
+            log::warn!("the tools' models: {e}");
         }
     }
 
-    /// A model list came from the worker (None: it could not be read; the fallback stays).
-    fn picker_loaded(&mut self, agent: Agent, list: Option<Vec<Model>>) {
-        log::info!(
-            "{} models: {}",
-            agent.word(),
-            list.as_ref().map_or_else(
-                || "the fallback list".to_string(),
-                |l| format!("{} read", l.len())
-            )
-        );
-        match agent {
-            Agent::Codex => self.win.picker.codex = list,
-            Agent::Agy => self.win.picker.agy = list,
-            _ => {}
+    /// The worker found the tools, and Codex's models (empty: they could not be read; the fallback list shows).
+    fn picker_found(&mut self, tools: Vec<Agent>, codex: Option<Vec<Model>>, done: bool) {
+        let p = &mut self.win.picker;
+        if p.tools.as_ref() != Some(&tools) {
+            let words: Vec<&str> = tools.iter().map(|a| a.word()).collect();
+            log::info!("the AI tools on this PC: {words:?}");
+        }
+        if let Some(l) = codex.as_ref().filter(|_| p.codex != codex) {
+            log::info!("codex models: {} read", l.len());
+        }
+        p.tools = Some(tools);
+        p.codex = codex;
+        p.loading = !done;
+        self.picker_news();
+    }
+
+    /// Antigravity's models came from the worker (empty: they could not be read).
+    fn picker_agy(&mut self, list: Vec<Model>) {
+        log::info!("agy models: {} read", list.len());
+        self.win.picker.agy = Some(list);
+        self.win.picker.loading = false;
+        self.picker_news();
+    }
+
+    /// The list changed: the pick goes with it while the person made none in this open and nothing runs (the last
+    /// pick's tool may be gone, or its model).
+    fn picker_news(&mut self) {
+        let running = self.quick_running();
+        if running.is_none() && !self.win.picker.touched {
+            self.win.picker.pick = self.win.picker.pick_for_open(None);
         }
         self.sync_picker();
+        self.write_state();
     }
 
     /// What runs in the terminal's tab in front: a Claude Code session (its helper said so), else the agent the bar
@@ -318,7 +361,7 @@ impl Ctl {
         let known = t.agent.clone().or_else(|| {
             t.start_line
                 .as_deref()
-                .and_then(|l| quick_agent::agent_of_command(l, &self.win.picker.prefs.custom))
+                .and_then(quick_agent::agent_of_command)
         });
         if t.hooked() {
             let model = known
@@ -337,13 +380,13 @@ impl Ctl {
             .flatten()
     }
 
-    /// The bar opens: its pick and its menus' rows. The models are read from this PC once, off the UI thread, at the
-    /// first open.
+    /// The bar opens: its pick and its list. The tools and their models are looked for off the UI thread.
     pub(crate) fn picker_open(&mut self) {
         self.picker_load();
         let running = self.quick_running();
         self.win.picker.pick = self.win.picker.pick_for_open(running.as_ref());
-        self.win.picker.menu = 0;
+        self.win.picker.touched = false;
+        self.win.picker.menu = MENU_NONE;
         self.sync_picker();
     }
 
@@ -356,136 +399,109 @@ impl Ctl {
             .and_then(|t| self.win.quick.sessions.get(&t.id))
             .map(crate::agents::Session::title)
             .filter(|t| !t.is_empty());
-        title.unwrap_or_else(|| pick.agent.name(&self.win.picker.prefs.custom))
+        title.unwrap_or_else(|| pick.agent.name().into())
     }
 
-    /// The bar's window shows the pick: the icon, the names, the chip, the restart line and the menus' rows.
+    /// The bar's window shows the pick (the chip's icon and name), the restart line and the list.
     pub(crate) fn sync_picker(&mut self) {
         let running = self.quick_running();
+        let p = &mut self.win.picker;
+        let old = std::mem::take(&mut p.rows);
+        p.rows = quick_agent::list_rows(p.tools.as_deref().unwrap_or_default(), |a| p.models(a));
         let p = &self.win.picker;
-        let custom = &p.prefs.custom;
         let pick = &p.pick;
-        let models = p.models(pick.agent);
-        let agent_rows: Vec<PickRow> = Agent::ALL
-            .into_iter()
-            .map(|a| {
-                if a == Agent::Custom && !custom.defined() {
-                    PickRow {
-                        name: "Custom (set up in Settings)".into(),
-                        on: false,
-                        dim: true,
-                        hint: "".into(),
-                    }
-                } else {
-                    PickRow {
-                        name: a.name(custom).into(),
-                        on: a == pick.agent,
-                        dim: false,
-                        hint: "".into(),
-                    }
-                }
-            })
-            .collect();
-        let model_rows: Vec<PickRow> = models
-            .iter()
-            .map(|m| PickRow {
-                name: m.name.as_str().into(),
-                on: m.id == pick.model,
-                dim: false,
-                hint: "".into(),
-            })
-            .collect();
-        let model_on = models.iter().position(|m| m.id == pick.model).unwrap_or(0);
-        // The line under the pill, with Undo, whenever Enter restarts the terminal: another agent, or a model the agent
-        // takes only at its start (Codex, Antigravity, a custom agent with a start flag).
-        let pending = quick_agent::restarts(pick, running.as_ref(), custom);
+        let on = p.rows.iter().position(|r| r.is(pick));
+        // The line under the pill, with Undo, whenever Enter restarts the terminal: another tool, or a model the tool
+        // takes only at its start (Codex, Antigravity).
+        let pending = quick_agent::restarts(pick, running.as_ref());
+        let name = p.model_name(pick.agent, &pick.model);
         let note = match running.as_ref() {
-            Some(r) if r.agent == pick.agent => format!(
-                "Restarts {} with {}",
-                pick.agent.name(custom),
-                p.model_name(pick.agent, &pick.model)
-            ),
-            _ => format!("Restarts the terminal with {}", pick.agent.name(custom)),
+            Some(r) if r.agent == pick.agent => {
+                format!("Restarts {} with {name}", pick.agent.name())
+            }
+            _ => format!("Restarts the terminal with {}", pick.agent.name()),
         };
         let Some(w) = self.win.qwin.component() else {
             return;
         };
         w.set_agent_icon(pick.agent.index());
-        w.set_agent_letter(custom.shown_letter().into());
-        w.set_agent_name(pick.agent.name(custom).into());
+        w.set_agent_name(pick.agent.name().into());
         w.set_to_name(self.quick_to_name().into());
-        w.set_model_name(p.model_name(pick.agent, &pick.model).into());
-        w.set_has_models(!models.is_empty());
+        w.set_model_name(name.into());
+        w.set_has_models(!p.rows.is_empty());
         w.set_model_changed(quick_agent::model_changes(pick, running.as_ref()));
         let was_pending = w.get_pending();
         w.set_pending(pending);
         w.set_note_text(note.into());
-        w.set_agent_on(pick.agent.index());
-        w.set_model_on(model_on as i32);
-        w.set_agent_rows(ModelRc::new(VecModel::from(agent_rows)));
-        w.set_model_rows(ModelRc::new(VecModel::from(model_rows)));
-        if was_pending != pending {
+        w.set_model_on(on.map_or(-1, |i| i as i32));
+        let changed = p.rows != old;
+        if changed {
+            // The row under the keys stays the same model when others come in before it.
+            let hi = usize::try_from(w.get_hi()).ok().and_then(|i| old.get(i));
+            if let Some(i) = hi.and_then(|h| p.rows.iter().position(|r| r == h))
+                && w.get_menu() == MENU_MODELS
+            {
+                w.set_hi(i as i32);
+            }
+        }
+        let mut last = None;
+        let rows: Vec<PickRow> = p
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| PickRow {
+                name: r.model.name.as_str().into(),
+                on: Some(i) == on,
+                hint: "".into(),
+                icon: r.agent.index(),
+                first: last.replace(r.agent).is_some_and(|a| a != r.agent),
+            })
+            .collect();
+        w.set_model_rows(ModelRc::new(VecModel::from(rows)));
+        if was_pending != pending || (changed && p.menu != MENU_NONE) {
             self.quick_window_reshape();
         }
     }
 
-    /// A pick in the agent menu (its row `i`). The custom agent with nothing set up cannot be picked (its row says
-    /// where to set it up). Another agent's model starts at Default, the one that runs at the model it runs.
-    pub(crate) fn picker_agent(&mut self, i: i32) {
-        let Some(agent) = Agent::from_index(i) else {
-            return;
-        };
-        if agent == Agent::Custom && !self.win.picker.prefs.custom.defined() {
-            self.sync_picker();
-            return;
-        }
-        if agent != self.win.picker.pick.agent {
-            let running = self.quick_running();
-            self.win.picker.pick = Pick {
-                agent,
-                model: running
-                    .filter(|r| r.agent == agent)
-                    .map_or_else(|| DEFAULT.to_string(), |r| r.model),
-            };
-        }
-        self.win.picker.picks += 1;
-        self.save_pick();
-        self.sync_picker();
-        self.write_state();
-    }
-
-    /// A pick in the model menu (its row `i`).
+    /// A pick in the list (its row `i`): the next open and the next start of the browser begin with it.
     pub(crate) fn picker_model(&mut self, i: i32) {
-        let models = self.win.picker.models(self.win.picker.pick.agent);
-        let Some(m) = usize::try_from(i).ok().and_then(|i| models.get(i)) else {
+        let row = usize::try_from(i)
+            .ok()
+            .and_then(|i| self.win.picker.rows.get(i));
+        let Some(ListRow { agent, model }) = row.cloned() else {
             return;
         };
-        self.win.picker.pick.model = m.id.clone();
+        self.win.picker.pick = Pick {
+            agent,
+            model: model.id,
+        };
+        self.win.picker.touched = true;
         self.win.picker.picks += 1;
         self.save_pick();
         self.sync_picker();
         self.write_state();
     }
 
-    /// Undo on the restart line (or Escape): the agent that runs, and its model, are the pick again.
+    /// Undo on the restart line (or Escape): the tool that runs, and its model, are the pick again.
     pub(crate) fn picker_undo(&mut self) {
         if let Some(r) = self.quick_running() {
             self.win.picker.pick = Pick {
                 agent: r.agent,
                 model: r.model,
             };
+            self.win.picker.touched = true;
             self.save_pick();
         }
         self.sync_picker();
         self.write_state();
     }
 
-    /// A menu opened or closed (0 none, 1 agent, 2 model): the window grows for it and its shape takes it in.
+    /// A menu opened or closed (0 none, 2 the models): the window grows for it and its shape takes it in.
     pub(crate) fn picker_menu(&mut self, m: i32) {
         let was = std::mem::replace(&mut self.win.picker.menu, m);
         self.quick_window_reshape();
-        // The agent menu shut over a prompt's name: its list comes back, so Enter takes the prompt again.
-        if (was, m) == (1, 0)
+        // The models' list shut over a prompt's name: the prompts come back, so Enter takes the prompt again.
+        if (was, m) == (MENU_MODELS, MENU_NONE)
             && self.shell.quick() == crate::shell::Omni::Open
             && !self.win.quick.slash_shut
             && (self.win.qwin.component()).is_some_and(|w| w.get_text().starts_with('/'))
@@ -495,10 +511,15 @@ impl Ctl {
         self.write_state();
     }
 
-    /// The pick is remembered across starts (`settings.json` `quick_message.agent` and `.model`).
+    /// The pick is remembered across starts (`settings.json` `quick_message.agent` and `.model`), a model the bar does
+    /// not know ([`DEFAULT`]) is not.
     pub(crate) fn save_pick(&mut self) {
         let p = self.win.picker.pick.clone();
-        self.win.picker.prefs.pick = Some(p.clone());
+        if p.model == DEFAULT || self.win.picker.saved.as_ref() == Some(&p) {
+            return;
+        }
+        // Every window: the next bar opened in another one begins with it, and never saves an older one over it.
+        self.each_window(|c| c.win.picker.saved = Some(p.clone()));
         let file = self.win.picker.settings_file.clone();
         crate::settings_writer::later(
             "the quick message's pick",
@@ -547,28 +568,24 @@ impl Ctl {
         }
     }
 
-    /// The command that starts `line` (a start line of [`quick_agent`]) for `agent`. Under the e2e only a stand-in:
-    /// the custom agent's own command (the test's settings), the stand-in set for a built-in agent (the line's flags
-    /// after it), or for Claude with none set the test's "New terminal tabs start with" command; else nothing.
+    /// The command that starts `line` (a start line of [`quick_agent`]) for `agent`. Under the e2e only a stand-in: the
+    /// one set for the tool (the line's flags after it), or for Claude with none set the test's start command
+    /// (`TermUi::test_start`); else nothing.
     pub(crate) fn agent_start_cmd(
         &self,
         agent: Agent,
         line: &str,
     ) -> Option<crate::term::StartCmd> {
-        let name = Some(agent.name(&self.win.picker.prefs.custom));
-        let line = if self.e2e && agent != Agent::Custom {
+        let name = Some(agent.name().to_string());
+        let line = if self.e2e {
             match self.win.picker.e2e_cmds.get(&agent) {
                 Some(cmd) => {
                     let flags = line.split_once(' ').map(|(_, f)| f).unwrap_or_default();
                     format!("{cmd} {flags}").trim().to_string()
                 }
                 None if agent == Agent::Claude => {
-                    return self
-                        .win
-                        .term
-                        .prefs
-                        .start_cmd()
-                        .map(|s| crate::term::StartCmd { name, ..s });
+                    let start = self.win.term.start_cmd();
+                    return start.map(|s| crate::term::StartCmd { name, ..s });
                 }
                 None => return None,
             }
@@ -581,90 +598,6 @@ impl Ctl {
         })
     }
 
-    /// The custom agent's settings: a field typed (`name`, `letter`, `command`, `models` one per line, `template`),
-    /// in force at once, written a moment after the last keystroke.
-    pub(crate) fn set_custom_field(&mut self, field: &str, value: &str) {
-        // Through the same reading as the file's, so a field is cleaned as a saved one is.
-        let mut v = self.win.picker.prefs.custom.to_json();
-        match field {
-            "models" => v[field] = serde_json::json!(value.lines().collect::<Vec<_>>()),
-            "name" | "letter" | "command" | "template" => v[field] = serde_json::json!(value),
-            _ => return,
-        }
-        self.set_custom(CustomAgent::from_json(&v));
-    }
-
-    /// The custom agent's way to pick a model (0 a start flag, 1 a command in the session): its template starts over.
-    pub(crate) fn set_custom_how(&mut self, i: i32) {
-        let Some(how) = How::from_index(i) else {
-            return;
-        };
-        let mut c = self.win.picker.prefs.custom.clone();
-        if c.how != how {
-            c.how = how;
-            c.template = how.template().to_string();
-        }
-        self.set_custom(c);
-        self.sync_custom_page(true);
-    }
-
-    fn set_custom(&mut self, c: CustomAgent) {
-        let win = self.win_id;
-        if c == self.win.picker.prefs.custom {
-            return;
-        }
-        self.win.picker.prefs.custom = c;
-        self.win.picker.custom_unsaved = true;
-        self.win.picker.custom_save.start(
-            slint::TimerMode::SingleShot,
-            CUSTOM_SAVE_WAIT,
-            move || with_win(win, Ctl::flush_custom_agent),
-        );
-        self.sync_custom_page(false);
-        self.sync_picker();
-        self.write_state();
-    }
-
-    /// Writes the custom agent if it is not written yet (its wait ended, the quit).
-    pub(crate) fn flush_custom_agent(&mut self) {
-        if !std::mem::take(&mut self.win.picker.custom_unsaved) {
-            return;
-        }
-        let file = self.win.picker.settings_file.clone();
-        let custom = self.win.picker.prefs.custom.to_json();
-        self.win.picker.save_note = String::new();
-        crate::settings_writer::later(
-            "the custom agent",
-            move || quick_prefs::save_field(&file, "custom", custom),
-            |c, e| {
-                c.win.picker.save_note = format!("Not saved: {e}");
-                c.sync_custom_page(false);
-            },
-        );
-        self.sync_custom_page(false);
-    }
-
-    /// The settings page's custom agent rows: the icon's letter, the example and the note; with `fields`, the fields'
-    /// texts too (at the start and when the way to pick a model changed; never while one is typed in, which the
-    /// cleaning would fight).
-    pub(crate) fn sync_custom_page(&self, fields: bool) {
-        let Some(app) = self.win.app.upgrade() else {
-            return;
-        };
-        let c = &self.win.picker.prefs.custom;
-        if fields {
-            app.set_custom_name(c.name.as_str().into());
-            app.set_custom_letter(c.letter.as_str().into());
-            app.set_custom_command(c.command.as_str().into());
-            app.set_custom_models(c.models.join("\n").into());
-            app.set_custom_template(c.template.as_str().into());
-        }
-        app.set_custom_how(c.how.index());
-        app.set_custom_letter_shown(c.shown_letter().into());
-        app.set_custom_example(custom_example(c).into());
-        app.set_custom_note(self.win.picker.save_note.as_str().into());
-    }
-
     /// A pointer on the open bar through its window, as the person's (e2e; `what`: see `e2e::Cmd::QuickClick`). The
     /// bar's own TouchAreas and callbacks run.
     pub(crate) fn quick_click_e2e(&mut self, what: &str, n: usize) {
@@ -675,8 +608,7 @@ impl Ctl {
         };
         let row_h = w.get_row_h();
         let (x, y) = match what {
-            "agent" | "hover-agent" => (w.get_agent_cx(), w.get_agent_cy()),
-            "chip" => (w.get_chip_cx(), w.get_chip_cy()),
+            "chip" | "hover-chip" => (w.get_chip_cx(), w.get_chip_cy()),
             "row" => (w.get_row0_cx(), w.get_row0_cy() + row_h * n as f32),
             "pick" | "hover-pick" => (w.get_pick_cx(), w.get_pick_cy()),
             "send" => (w.get_send_cx(), w.get_send_cy()),
@@ -707,12 +639,12 @@ impl Ctl {
         serde_json::json!({
             "agent": p.pick.agent.word(),
             "model": p.pick.model,
-            "saved": p.prefs.pick.as_ref().map(|s| [s.agent.word(), s.model.as_str()]),
+            "saved": p.saved.as_ref().map(|s| [s.agent.word(), s.model.as_str()]),
             "running": running.as_ref().map(|r| [r.agent.word(), r.model.as_str()]),
-            "pending": quick_agent::restarts(&p.pick, running.as_ref(), &p.prefs.custom),
+            "pending": quick_agent::restarts(&p.pick, running.as_ref()),
             "note": w.map(|w| w.get_note_text().to_string()),
             "model_changes": quick_agent::model_changes(&p.pick, running.as_ref()),
-            "models": p.models(p.pick.agent).iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
+            "rows": p.rows.iter().map(|r| [r.agent.word(), r.model.id.as_str()]).collect::<Vec<_>>(),
             "menu": w.map(crate::QuickWindow::get_menu),
             "hi": w.map(crate::QuickWindow::get_hi),
             "kb": w.map(crate::QuickWindow::get_kb),
@@ -726,28 +658,8 @@ impl Ctl {
             "tip_shown": w.map(crate::QuickWindow::get_tip_shown),
             "extra_h": w.map(crate::QuickWindow::get_extra_h),
             "picks": p.picks,
-            "custom": p.prefs.custom.to_json(),
             "noticed": p.noticed,
         })
-    }
-}
-
-/// The settings page's example of the template: the command with the flag, or the line typed into the session.
-pub fn custom_example(c: &CustomAgent) -> String {
-    let m = c.models.first().map_or("sonnet", String::as_str);
-    match c.how {
-        How::Flag => {
-            let cmd = match c.command.trim() {
-                "" => "aider",
-                cmd => cmd,
-            };
-            // As it is typed (`quick_agent::start_line`), which also refuses some models.
-            match quick_agent::fill_flag(&c.template, m) {
-                Some(filled) => format!("{cmd} {filled}"),
-                None => format!("{cmd} (a model that starts with - is refused)"),
-            }
-        }
-        How::Session => c.template.replace("{model}", m),
     }
 }
 
@@ -755,119 +667,99 @@ pub fn custom_example(c: &CustomAgent) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_example_shows_what_is_typed() {
-        let mut c = CustomAgent {
-            name: "Aider".into(),
-            command: "aider".into(),
-            models: vec!["gpt 6".into()],
-            ..CustomAgent::default()
-        };
-        assert_eq!(custom_example(&c), "aider --model 'gpt 6'");
-        // A template that quotes the model itself is quoted once.
-        c.template = "--model \"{model}\"".into();
-        assert_eq!(custom_example(&c), "aider --model 'gpt 6'");
-        c.models = vec!["-x".into()];
-        assert_eq!(
-            custom_example(&c),
-            "aider (a model that starts with - is refused)"
-        );
-        c.models = vec!["gpt 6".into()];
-        c.how = How::Session;
-        c.template = "/model {model}".into();
-        assert_eq!(custom_example(&c), "/model gpt 6");
-        assert_eq!(
-            custom_example(&CustomAgent::default()),
-            "aider --model sonnet"
-        );
+    fn pick(agent: Agent, model: &str) -> Pick {
+        Pick {
+            agent,
+            model: model.into(),
+        }
+    }
+
+    fn run(agent: Agent, model: &str) -> Running {
+        Running {
+            agent,
+            model: model.into(),
+        }
     }
 
     #[test]
     fn a_new_open_takes_what_runs_with_the_last_model_picked_for_it() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = Picker::new(dir.path(), true);
-        let claude = Running {
-            agent: Agent::Claude,
-            model: DEFAULT.into(),
-        };
-        // The last pick was another agent: what runs wins (Enter must not end a session the icon did not show).
-        p.prefs.pick = Some(Pick {
-            agent: Agent::Codex,
-            model: "gpt-6-sol".into(),
-        });
-        assert_eq!(
-            p.pick_for_open(Some(&claude)),
-            Pick {
-                agent: Agent::Claude,
-                model: DEFAULT.into()
-            }
-        );
-        // The same agent: its last model picked.
-        p.prefs.pick = Some(Pick {
-            agent: Agent::Claude,
-            model: "opus".into(),
-        });
+        let claude = run(Agent::Claude, DEFAULT);
+        // Nothing picked yet: a session the person started keeps the model it runs.
+        assert_eq!(p.pick_for_open(Some(&claude)), pick(Agent::Claude, DEFAULT));
+        assert_eq!(p.model_name(Agent::Claude, DEFAULT), "Claude");
+        // The last pick was another tool: what runs wins (Enter must not end a session the bar did not show).
+        p.saved = Some(pick(Agent::Codex, "gpt-6-sol"));
+        assert_eq!(p.pick_for_open(Some(&claude)), pick(Agent::Claude, DEFAULT));
+        // The same tool: its last model picked.
+        p.saved = Some(pick(Agent::Claude, "opus"));
         assert_eq!(p.pick_for_open(Some(&claude)).model, "opus");
-        // Nothing runs: the last pick.
-        p.prefs.pick = Some(Pick {
-            agent: Agent::Agy,
-            model: DEFAULT.into(),
-        });
-        assert_eq!(p.pick_for_open(None).agent, Agent::Agy);
+        // Saved by an older version with no model: the one that runs.
+        p.saved = Some(pick(Agent::Claude, DEFAULT));
+        let haiku = run(Agent::Claude, "haiku");
+        assert_eq!(p.pick_for_open(Some(&haiku)).model, "haiku");
     }
 
     #[test]
-    fn a_new_open_takes_the_last_pick_else_what_runs() {
+    fn a_new_open_with_nothing_running_takes_the_last_pick_else_claude_sonnet() {
         let dir = tempfile::tempdir().unwrap();
-        let mut p = Picker::new(dir.path(), true);
-        let claude = Running {
-            agent: Agent::Claude,
-            model: "opus".into(),
-        };
-        assert_eq!(p.pick_for_open(None), Pick::default());
+        let mut p = Picker::new(dir.path(), false);
+        // Before the tools were looked for, and after.
+        assert_eq!(p.pick_for_open(None), pick(Agent::Claude, "sonnet"));
+        p.saved = Some(pick(Agent::Agy, "gemini-4-neon-medium"));
+        assert_eq!(p.pick_for_open(None), p.saved.clone().unwrap());
+        p.tools = Some(vec![Agent::Claude, Agent::Codex]);
+        assert_eq!(p.pick_for_open(None), pick(Agent::Claude, "sonnet"));
+        // Its tool is there and its list is still being read: the last pick, by its name.
+        p.tools = Some(vec![Agent::Agy]);
+        assert_eq!(p.pick_for_open(None), p.saved.clone().unwrap());
+        assert!(p.models(Agent::Agy).is_empty());
         assert_eq!(
-            p.pick_for_open(Some(&claude)),
-            Pick {
-                agent: Agent::Claude,
-                model: "opus".into()
-            }
+            p.model_name(Agent::Agy, "gemini-4-neon-medium"),
+            "Gemini 4 Neon"
         );
-        p.prefs.pick = Some(Pick {
-            agent: Agent::Codex,
-            model: DEFAULT.into(),
-        });
-        assert_eq!(p.pick_for_open(None).agent, Agent::Codex);
-        // A saved custom pick with nothing set up any more falls back.
-        p.prefs.pick = Some(Pick {
-            agent: Agent::Custom,
-            model: DEFAULT.into(),
-        });
-        assert_eq!(p.pick_for_open(None), Pick::default());
-        // The fallback lists until the real ones are read; a model no list has shows its id.
-        assert_eq!(p.models(Agent::Codex), quick_agent::codex_fallback());
+        // It could not be read: the fallback list.
+        p.agy = Some(Vec::new());
+        assert_eq!(p.models(Agent::Agy), quick_agent::agy_fallback());
         assert_eq!(p.model_name(Agent::Codex, "gpt-x"), "gpt-x");
-        assert_eq!(p.model_name(Agent::Claude, "opus"), "Opus");
-        assert_eq!(p.model_name(Agent::Custom, DEFAULT), "Default");
     }
 
     #[test]
-    fn the_saved_picks_are_read_at_the_start() {
+    fn the_saved_pick_is_read_at_the_start() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join(fb_win::names::SETTINGS_FILE),
-            r#"{"quick_message": {"key": "Ctrl+Space", "agent": "agy", "model": "gemini-4-neon-medium",
-                "custom": {"name": "Aider", "command": "aider", "models": ["a"]}}}"#,
+            r#"{"quick_message": {"key": "Ctrl+Space", "agent": "agy", "model": "gemini-4-neon-medium"}}"#,
         )
         .unwrap();
         let p = Picker::new(dir.path(), true);
+        assert_eq!(p.pick, pick(Agent::Agy, "gemini-4-neon-medium"));
+    }
+
+    #[test]
+    fn a_tool_is_found_as_a_program_or_a_shim_but_not_as_the_app_s_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |d: &str| dir.path().join(d);
+        let put = |d: &str, f: &str| {
+            std::fs::create_dir_all(at(d)).unwrap();
+            std::fs::write(at(d).join(f), "").unwrap();
+        };
+        put("helper/bin", "claude.exe");
+        put("npm", "codex.ps1");
+        put("npm", "codex.cmd");
+        let dirs = || [at("missing"), at("helper").join("bin"), at("npm")];
+        assert_eq!(find_program("claude", dirs()), None, "the app's own only");
         assert_eq!(
-            p.pick,
-            Pick {
-                agent: Agent::Agy,
-                model: "gemini-4-neon-medium".into()
-            }
+            find_program("codex", dirs()),
+            Some(at("npm").join("codex.cmd"))
         );
-        assert!(p.prefs.custom.defined());
-        assert_eq!(p.models(Agent::Custom).len(), 2);
+        put("local", "claude.exe");
+        let more = dirs().into_iter().chain([at("local")]);
+        assert_eq!(
+            find_program("claude", more),
+            Some(at("local").join("claude.exe"))
+        );
+        assert_eq!(find_program("agy", dirs()), None);
     }
 }

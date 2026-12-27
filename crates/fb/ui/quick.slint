@@ -18,6 +18,7 @@
 import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { Icon } from "page.slint";
+import { AgentIcon } from "agent_icon.slint";
 
 export global QuickLook {
     // The pill's widest, its height on one line, how far it sits above the page area's foot, a line's height and the
@@ -36,21 +37,22 @@ export global QuickLook {
     // The glow under the pill is drawn by the window's code under its picture (`quick_glow.rs`): it reaches 22 px
     // out from a box 6 px inside the pill and 6 px lower, so it fades out inside the window (under `foot`, `side`
     // and `top`) and the window's edge never cuts it.
-    // The pickers' drop-up menus: a row's height, the most rows shown before the list scrolls, the menu's width, and
-    // how far the pill rises for the restart line under it.
+    // The drop-up menus (the models, the saved prompts): a row's height, the most rows shown before the list
+    // scrolls, the menu's width, and how far the pill rises for the restart line under it.
     out property <length> row-h: 30px;
     out property <int> max-rows: 9;
-    out property <length> menu-w: 200px;
+    out property <length> menu-w: 248px;
     out property <length> note-lift: 18px;
 }
 
-// A row of a picker's menu: its name, the one in use (the check), a row that cannot be picked yet (the custom
-// agent with nothing set up, drawn dim), and a saved prompt's first words after its name.
+// A row of a menu: its name, the one in use (the check) and a saved prompt's first words after its name; a model's
+// tool (`AgentIcon`; -1 none), and the first model of another tool than the row over it (a line between them).
 export struct PickRow {
     name: string,
     on: bool,
-    dim: bool,
     hint: string,
+    icon: int,
+    first: bool,
 }
 
 // A control's name and key over it, a moment after the pointer comes to it.
@@ -211,25 +213,21 @@ export component QuickBar inherits Rectangle {
     // A key the field does not take: true when it was one of the app's chords (the main window's key handler).
     callback key(string, bool, bool, bool, bool) -> bool;
 
-    // The pickers (docs/quick-message.md 2.7; the mockup `2026-12-09-agent-model-picker.html`). The agent's icon
-    // (0 Claude, 1 Codex, 2 Antigravity, 3 the custom agent's letter), its name, the model's name and whether the agent
-    // lists models (else no chip), whether Enter changes the model (the chip is outlined) and whether it restarts the
-    // terminal with another agent (the icon's orange ring and the line under the pill). Set by `quick_picker.rs`.
+    // The model list (docs/quick-message.md 2.7): the pick's tool (`AgentIcon`) and its name, the model's name, whether
+    // there is anything to list (else no chip), whether Enter changes the model (the chip is outlined) and whether it
+    // restarts the terminal (the chip's orange ring and the line under the pill). Set by `quick_picker.rs`.
     in property <int> agent-icon;
-    in property <string> agent-letter;
     in property <string> agent-name: "Claude";
     // Who the field writes to ("Claude 2").
     in property <string> to-name: "Claude";
-    in property <string> model-name: "Default";
+    in property <string> model-name: "Sonnet";
     in property <bool> has-models;
     in property <bool> model-changed;
     in property <bool> pending;
     // The restart line's words ("Restarts the terminal with Codex", "Restarts Codex with gpt-6.1-sol").
     in property <string> note-text;
-    in property <[PickRow]> agent-rows;
     in property <[PickRow]> model-rows;
-    // The row in use in each menu (where the keyboard ring starts).
-    in property <int> agent-on;
+    // The row in use (where the keyboard ring starts; -1: a model the list does not hold).
     in property <int> model-on;
     // The saved prompts the field's `/...` names (docs/quick-message.md 2.9), filled in by a pick.
     in property <[PickRow]> prompt-rows;
@@ -257,12 +255,11 @@ export component QuickBar inherits Rectangle {
     property <bool> att-on: (root.attach-label != "" || root.attach-note != "") && root.open && !root.sent;
     // The room the chip takes over the pill.
     property <length> att-lift: root.att-on ? 34px : 0px;
-    // The menu open (0 none, 1 the agent's, 2 the model's, 3 the prompts'), the row the keys are on, and whether the keys moved it
+    // The menu open (0 none, 2 the models, 3 the prompts), the row the keys are on, and whether the keys moved it
     // (the ring).
     in-out property <int> menu;
     in-out property <int> hi;
     in-out property <bool> kb;
-    callback agent-picked(int);
     callback model-picked(int);
     // The line's Undo (or Escape): the agent that runs is the pick again.
     callback undo();
@@ -278,9 +275,7 @@ export component QuickBar inherits Rectangle {
     out property <length> note-h: root.note-on ? note.height : 0px;
     out property <length> extra-h: (root.menu != 0 && root.open ? root.menu-full-h + 16px : 0px) + (root.note-on ? QuickLook.note-lift : 0px)
         + root.att-lift;
-    // Where the e2e clicks (window coordinates): the agent's icon, the chip, the first row of the open menu, and Undo.
-    out property <length> agent-cx: pill.x + agent-btn.x + agent-btn.width / 2;
-    out property <length> agent-cy: pill.y + agent-btn.y + agent-btn.height / 2;
+    // Where the e2e clicks (window coordinates): the chip, the first row of the open menu, and Undo.
     out property <length> chip-cx: pill.x + chip.x + chip.width / 2;
     out property <length> chip-cy: pill.y + chip.y + chip.height / 2;
     out property <length> row0-cx: menu-box.x + menu-box.width / 2;
@@ -290,23 +285,24 @@ export component QuickBar inherits Rectangle {
     out property <length> undo-cx: note.x + undo.x + undo.width / 2;
     out property <length> undo-cy: note.y + note.height / 2;
     out property <bool> tip-shown: tip.opacity > 0.5;
-    out property <string> tip-text: root.agent-name + "  Alt+A";
+    out property <string> tip-text: tip.name + "  " + tip.key;
 
     property <bool> note-on: root.pending && root.open && !root.sent;
-    property <[PickRow]> rows: root.menu == 1 ? root.agent-rows : root.menu == 2 ? root.model-rows : root.prompt-rows;
+    property <[PickRow]> rows: root.menu == 2 ? root.model-rows : root.prompt-rows;
     // The height from the page area's foot up to the screen's work area (`quick_window.rs`): an open menu stays on
-    // the screen and scrolls, with one row at the least.
+    // the screen and scrolls, with one row at the least. A longer list ends in half a row: there is more to scroll to.
     in property <length> menu-room: 10000px;
-    property <length> menu-full-h: min(min(root.rows.length, QuickLook.max-rows) * QuickLook.row-h + 8px,
+    property <length> menu-full-h: min((root.rows.length > QuickLook.max-rows ? QuickLook.max-rows + 0.5 : root.rows.length) * QuickLook.row-h + 8px,
         max(QuickLook.row-h + 8px, root.menu-room - QuickLook.foot - (root.note-on ? QuickLook.note-lift : 0px) - root.full-h - root.att-lift - 6px));
-    // The chip takes the room the field can spare (the field keeps 96 px), up to 150 px, and goes when that is too
-    // little to read a name in (a narrow page area; Ctrl+M still opens the model menu).
-    property <length> chip-room: root.full-w - 50px - 32px - 18px - 6px - 96px;
-    property <bool> chip-on: root.has-models && root.chip-room >= 60px;
-    property <length> chip-w: min(150px, min(chip-measure.preferred-width + 34px, max(0px, root.chip-room)));
+    // The chip takes the room the field can spare (the field keeps 96 px), up to 180 px. Too little to read a name in (a
+    // narrow page area): its icon alone, so the tool is always seen.
+    property <length> chip-room: root.full-w - 18px - 32px - 18px - 6px - 96px;
+    property <bool> chip-on: root.has-models;
+    property <bool> chip-named: root.chip-room >= 84px;
+    property <length> chip-w: root.chip-named ? min(180px, min(chip-measure.preferred-width + 54px, root.chip-room)) : 30px;
     // The target button comes when the field keeps 96 px beside it too.
     property <length> chip-takes: root.chip-on ? root.chip-w + 6px : 0px;
-    property <bool> pick-on: root.can-pick && root.full-w - 50px - 32px - 18px - root.chip-takes - 34px >= 96px;
+    property <bool> pick-on: root.can-pick && root.full-w - 18px - 32px - 18px - root.chip-takes - 34px >= 96px;
     chip-measure := Text {
         visible: false;
         text: root.model-name;
@@ -326,12 +322,14 @@ export component QuickBar inherits Rectangle {
         }
         root.menu = m;
         root.kb = by-key;
-        root.hi = m == 1 ? root.agent-on : root.model-on;
+        root.hi = max(0, root.model-on);
         menu-list.content-y = 0px;
         root.show-hi();
         // The keys stay in the field while a menu is open.
         input.focus();
     }
+    // The models' list, as Ctrl+M opens it.
+    public function open-models() { root.open-menu(2, true); }
     // The saved prompts' rows are shown from their top, `row` under the keys' ring (-1: none, Enter sends the text).
     public function show-prompts(row: int) {
         root.menu = 3;
@@ -358,8 +356,6 @@ export component QuickBar inherits Rectangle {
     function pick-row(i: int) {
         if (root.menu == 3) {
             root.prompt-picked(i);
-        } else if (root.menu == 1) {
-            root.agent-picked(i);
         } else if (root.menu == 2) {
             root.model-picked(i);
         }
@@ -467,54 +463,8 @@ export component QuickBar inherits Rectangle {
             y: root.sent ? 0 : (parent.height - root.full-h) / 2;
             clip: true;
             opacity: root.sent ? 1 - root.content-out : root.o-content;
-            // Left: the agent's icon only (Max, 2026-12-09: "only the icon ... and when you open the drop up menu it
-            // shows the names"). A click or Alt+A opens the agent menu.
-            agent-btn := Rectangle {
-                x: Px.snap(10px);
-                y: Px.snap(10px);
-                width: 32px;
-                height: 32px;
-                border-radius: 16px;
-                background: root.menu == 1 || agent-ta.has-hover ? Theme.hover-hi : transparent;
-                border-width: root.pending ? 1.5px : 0px;
-                border-color: Theme.accent.with-alpha(0.7);
-                accessible-role: button;
-                accessible-label: "Agent: " + root.agent-name + " (Alt+A)";
-                accessible-action-default => { root.open-menu(1, false); }
-                if root.agent-icon != 3: Image {
-                    x: 7px;
-                    y: 7px;
-                    width: 18px;
-                    height: 18px;
-                    source: root.agent-icon == 0 ? @image-url("quick/agent-claude.svg")
-                        : root.agent-icon == 1 ? @image-url("quick/agent-openai.svg")
-                        : @image-url("quick/agent-agy.svg");
-                }
-                if root.agent-icon == 3: Rectangle {
-                    x: 7px;
-                    y: 7px;
-                    width: 18px;
-                    height: 18px;
-                    border-radius: 5px;
-                    background: Theme.text-soft;
-                    Text {
-                        text: root.agent-letter;
-                        font-family: Theme.font-ui;
-                        font-size: 11px;
-                        font-weight: 700;
-                        color: Theme.ground;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-                agent-ta := TouchArea {
-                    enabled: root.open;
-                    mouse-cursor: pointer;
-                    clicked => { root.open-menu(1, false); }
-                }
-            }
             field := Rectangle {
-                x: Px.snap(50px);
+                x: Px.snap(18px);
                 y: Px.snap((parent.height - root.text-h) / 2);
                 width: max(0px, root.full-w - self.x - 32px - 18px - root.chip-takes - (root.pick-on ? 34px : 0px));
                 height: root.text-h;
@@ -525,12 +475,14 @@ export component QuickBar inherits Rectangle {
                         if (!root.open) {
                             return accept;
                         }
-                        // The pickers' keys (the mockup's): Alt+A the agent menu, Ctrl+M the model menu (AltGr is
+                        // The model list's keys: Ctrl+M, and Alt+A as when the tools had a menu of their own (AltGr is
                         // Ctrl+Alt on some layouts, so neither key counts with both held). Ctrl+M arrives as "m", not
                         // as its control character CR: winit's logical key is not changed by Ctrl (winit 0.30
                         // `KeyEvent::logical_key`), and Slint's text is that key.
                         if (event.modifiers.alt && !event.modifiers.control && (event.text == "a" || event.text == "A")) {
-                            root.open-menu(1, true);
+                            if (root.has-models) {
+                                root.open-menu(2, true);
+                            }
                             return accept;
                         }
                         if (event.modifiers.control && !event.modifiers.alt && (event.text == "m" || event.text == "M")) {
@@ -590,7 +542,7 @@ export component QuickBar inherits Rectangle {
                             }
                             return accept;
                         }
-                        // Escape: a pending agent goes back first (the mockup's Undo), then the bar closes.
+                        // Escape: a pending restart goes back first (the line's Undo), then the bar closes.
                         if (event.text == Key.Escape) {
                             if (root.pending) {
                                 root.undo();
@@ -641,9 +593,9 @@ export component QuickBar inherits Rectangle {
                     overflow: elide;
                 }
             }
-            // Right, next to send: the model's name as a small chip (Max: "the menu picker on the right side next to
-            // the send button ... simple just list the model names"). A click or Ctrl+M opens the model menu. None
-            // when the agent lists no models.
+            // Right, next to send: the tool's icon and the model's name as a small chip (Max, 2026-12-26: "it should also
+            // have like an icon, like a claude icon or a chatgpt icon before the model name"). A click, Ctrl+M or Alt+A
+            // opens the list.
             chip := Rectangle {
                 visible: root.chip-on;
                 x: send.x - 6px - self.width;
@@ -653,13 +605,19 @@ export component QuickBar inherits Rectangle {
                 border-radius: 14px;
                 background: root.model-changed ? Theme.violet-wash-hi : root.menu == 2 || chip-ta.has-hover ? Theme.hover-hi : Theme.wash-0a;
                 border-width: 1px;
-                border-color: root.model-changed ? Theme.violet-edge-hi : Theme.wash-12;
+                border-color: root.pending ? Theme.accent.with-alpha(0.7) : root.model-changed ? Theme.violet-edge-hi : Theme.wash-12;
                 accessible-role: button;
-                accessible-label: "Model: " + root.model-name + " (Ctrl+M)";
+                accessible-label: "Model: " + root.model-name + ", " + root.agent-name + " (Ctrl+M)";
                 accessible-action-default => { root.open-menu(2, false); }
-                chip-text := Text {
-                    x: 11px;
-                    width: parent.width - 11px - 5px - 9px - 9px;
+                AgentIcon {
+                    x: root.chip-named ? 9px : (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 16px;
+                    icon: root.agent-icon;
+                }
+                if root.chip-named: Text {
+                    x: 31px;
+                    width: parent.width - 31px - 5px - 9px - 9px;
                     height: parent.height;
                     text: root.model-name;
                     font-family: Theme.font-ui;
@@ -668,7 +626,7 @@ export component QuickBar inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                Path {
+                if root.chip-named: Path {
                     x: parent.width - 9px - 9px;
                     y: (parent.height - 9px) / 2;
                     width: 9px;
@@ -767,9 +725,9 @@ export component QuickBar inherits Rectangle {
     att := Rectangle {
         visible: root.att-on;
         opacity: root.o-content;
-        x: Px.snap(pill.x + 42px);
+        x: Px.snap(pill.x + 10px);
         y: Px.snap(root.foot-y - root.full-h - 8px - self.height);
-        width: Px.snap(min(min(root.attach-note != "" ? 440px : 360px, root.full-w - 42px), att-text.preferred-width + 29px + att.end));
+        width: Px.snap(min(min(root.attach-note != "" ? 440px : 360px, root.full-w - 20px), att-text.preferred-width + 29px + att.end));
         height: 26px;
         border-radius: 13px;
         background: Theme.side-flat;
@@ -832,15 +790,15 @@ export component QuickBar inherits Rectangle {
             }
         }
     }
-    // The agent's name and key over its icon, a moment after the pointer comes to it (none while a menu is open). Over
-    // the chip when there is one.
-    property <length> tip-foot: root.att-on ? pill.y - root.att-lift - 4px : pill.y + agent-btn.y - 8px;
+    // What the chip is and its key, a moment after the pointer comes to it (none while a menu is open). Over what goes
+    // with the message when there is something.
+    property <length> tip-foot: root.att-on ? pill.y - root.att-lift - 4px : pill.y + chip.y - 8px;
     tip := KeyTip {
-        x: max(4px, pill.x + agent-btn.x + agent-btn.width / 2 - self.width / 2);
+        x: max(4px, min(pill.x + chip.x + chip.width / 2 - self.width / 2, root.width - self.width - 4px));
         y: root.tip-foot - self.height;
-        name: root.agent-name;
-        key: "Alt+A";
-        on: agent-ta.has-hover && root.menu == 0 && root.open && !root.sent;
+        name: root.chip-named ? "Choose a model" : root.model-name;
+        key: "Ctrl+M";
+        on: chip-ta.has-hover && root.menu == 0 && root.open && !root.sent;
     }
     KeyTip {
         x: min(pill.x + pick-btn.x + pick-btn.width / 2 - self.width / 2, root.width - self.width - 4px);
@@ -850,18 +808,15 @@ export component QuickBar inherits Rectangle {
         on: pick-ta.has-hover && root.menu == 0 && root.open && !root.sent;
     }
 
-    // A picker's drop-up menu: names and a check, nothing else (no icons). The agent's opens over its icon on the
-    // left, the model's over the chip and send, right-aligned. A list longer than the menu scrolls.
+    // A drop-up menu: the models over the chip and send, right-aligned (each with its tool's icon, a line between two
+    // tools), or the saved prompts. A list longer than the menu scrolls.
     menu-box := Rectangle {
         visible: root.menu != 0 && root.open;
-        width: root.menu == 3 ? min(360px, root.full-w - 16px) : QuickLook.menu-w;
+        width: min(root.menu == 3 ? 360px : QuickLook.menu-w, root.full-w - 16px);
         height: root.menu-full-h;
-        x: root.menu == 1 ? pill.x + agent-btn.x - 2px
-            : root.menu == 3 ? pill.x + max(8px, min(42px, root.full-w - 8px - self.width))
+        x: root.menu == 3 ? pill.x + max(8px, min(10px, root.full-w - 8px - self.width))
             : pill.x + pill.width - 8px - self.width;
-        y: root.menu == 2 ? pill.y + chip.y - 2px - 12px - self.height
-            : root.menu == 3 ? pill.y - root.att-lift - 2px - self.height
-            : pill.y + agent-btn.y - 12px - self.height;
+        y: root.menu == 3 ? pill.y - root.att-lift - 2px - self.height : pill.y + chip.y - 2px - 12px - self.height;
         border-radius: 10px;
         background: Theme.side-flat;
         border-width: 1px;
@@ -870,7 +825,7 @@ export component QuickBar inherits Rectangle {
         drop-shadow-offset-y: 12px;
         drop-shadow-color: Theme.shadow-pop;
         accessible-role: list;
-        accessible-label: root.menu == 1 ? "Agent" : root.menu == 2 ? "Model" : "Saved prompts";
+        accessible-label: root.menu == 2 ? "Model" : "Saved prompts";
         // Clicks on the menu stay on it.
         TouchArea { }
         menu-list := Flickable {
@@ -888,9 +843,21 @@ export component QuickBar inherits Rectangle {
                 border-width: root.kb && i == root.hi ? 1px : 0px;
                 border-color: Theme.violet-edge-mid;
                 accessible-role: list-item;
-                accessible-label: row.name;
+                accessible-label: row.icon < 0 ? row.name
+                    : row.name + ", " + (row.icon == 0 ? "Claude" : row.icon == 1 ? "Codex" : "Antigravity");
                 accessible-checked: row.on;
                 accessible-action-default => { root.pick-row(i); }
+                if row.first: Rectangle {
+                    y: 0px;
+                    height: 1px;
+                    background: Theme.wash-12;
+                }
+                if row.icon >= 0: AgentIcon {
+                    x: 10px;
+                    y: (parent.height - self.height) / 2;
+                    size: 16px;
+                    icon: row.icon;
+                }
                 if row.hint != "": Text {
                     x: 10px + row-name.width + 12px;
                     width: parent.width - self.x - 10px;
@@ -904,15 +871,14 @@ export component QuickBar inherits Rectangle {
                     overflow: elide;
                 }
                 row-name := Text {
-                    x: 10px;
-                    width: row.hint != "" ? min(self.preferred-width, parent.width * 0.5) : parent.width - 10px - 34px;
+                    x: row.icon < 0 ? 10px : 34px;
+                    width: row.hint != "" ? min(self.preferred-width, parent.width * 0.5) : parent.width - self.x - 34px;
                     height: parent.height;
                     text: row.name;
                     font-family: Theme.font-ui;
                     font-size: 13px;
                     font-weight: row.on ? 600 : 400;
-                    font-italic: row.dim;
-                    color: row.on ? Theme.text : row.dim ? Theme.dim : Theme.text-soft;
+                    color: row.on ? Theme.text : Theme.text-soft;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -938,7 +904,7 @@ export component QuickBar inherits Rectangle {
         }
     }
 
-    // Under the pill after another agent is picked: what Enter will do, with Undo.
+    // Under the pill when Enter restarts the terminal (another tool's model): what Enter will do, with Undo.
     note := Rectangle {
         visible: root.note-on;
         x: root.mid-x - self.width / 2;
@@ -1078,6 +1044,7 @@ export component QuickWindow inherits Window {
     public function refocus() { bar.refocus(); }
     public function fill(text: string, len: int) { bar.fill(text, len); }
     public function show-prompts(row: int) { bar.show-prompts(row); }
+    public function open-models() { bar.open-models(); }
     // The saved prompts, what goes with the message and the pick (see `QuickBar`).
     in property <[PickRow]> prompt-rows;
     callback prompt-picked(int);
@@ -1096,27 +1063,23 @@ export component QuickWindow inherits Window {
     out property <length> att-x-cx: bar.att-x-cx;
     out property <length> pick-cx: bar.pick-cx;
     out property <length> pick-cy: bar.pick-cy;
-    // The pickers (see `QuickBar`).
+    // The model list (see `QuickBar`).
     in property <int> agent-icon;
-    in property <string> agent-letter;
     in property <string> agent-name: "Claude";
     // Who the field writes to ("Claude 2").
     in property <string> to-name: "Claude";
-    in property <string> model-name: "Default";
+    in property <string> model-name: "Sonnet";
     in property <bool> has-models;
     in property <bool> model-changed;
     in property <bool> pending;
     // The restart line's words ("Restarts the terminal with Codex", "Restarts Codex with gpt-6.1-sol").
     in property <string> note-text;
-    in property <[PickRow]> agent-rows;
     in property <[PickRow]> model-rows;
-    in property <int> agent-on;
     in property <int> model-on;
     in-out property <int> menu;
     in-out property <int> hi;
     in-out property <bool> kb;
     in property <length> menu-room: 10000px;
-    callback agent-picked(int);
     callback model-picked(int);
     callback undo();
     // The open menu changed (the window grows for it, and its shape takes it in).
@@ -1131,8 +1094,6 @@ export component QuickWindow inherits Window {
     out property <length> note-w: bar.note-w;
     out property <length> note-h: bar.note-h;
     out property <length> extra-h: bar.extra-h;
-    out property <length> agent-cx: bar.agent-cx;
-    out property <length> agent-cy: bar.agent-cy;
     out property <length> chip-cx: bar.chip-cx;
     out property <length> chip-cy: bar.chip-cy;
     out property <length> row0-cx: bar.row0-cx;
@@ -1147,7 +1108,6 @@ export component QuickWindow inherits Window {
 
     bar := QuickBar {
         agent-icon: root.agent-icon;
-        agent-letter: root.agent-letter;
         agent-name: root.agent-name;
         to-name: root.to-name;
         model-name: root.model-name;
@@ -1155,15 +1115,12 @@ export component QuickWindow inherits Window {
         model-changed: root.model-changed;
         pending: root.pending;
         note-text: root.note-text;
-        agent-rows: root.agent-rows;
         model-rows: root.model-rows;
-        agent-on: root.agent-on;
         model-on: root.model-on;
         menu <=> root.menu;
         hi <=> root.hi;
         kb <=> root.kb;
         menu-room: root.menu-room;
-        agent-picked(i) => { root.agent-picked(i); }
         model-picked(i) => { root.model-picked(i); }
         undo => { root.undo(); }
         prompt-rows: root.prompt-rows;

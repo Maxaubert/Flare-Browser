@@ -72,7 +72,7 @@ fn one_agent(ctx: &Ctx) -> Result<(Run, u64), String> {
 
 /// Claude's stand-in in the first terminal tab of the window the commands go to.
 fn add_window_agent(ctx: &Ctx, run: &mut Run) -> Result<u64, String> {
-    run.cmd(json!({"do": "term-start", "index": 4, "command": claude(ctx)}))?;
+    run.cmd(json!({"do": "term-start", "command": claude(ctx)}))?;
     run.key("ctrl+`")?;
     let s = run.wait_for("the agent's row", BOOT, |s| agents(s).len() == 1)?;
     check(
@@ -269,12 +269,7 @@ pub fn hookless(ctx: &Ctx) -> Result<(), String> {
     let command = format!("node '{}'", script.to_string_lossy().replace('\\', "/"));
     run.cmd(json!({"do": "quick-agent-cmd", "agent": "codex", "command": command}))?;
     open_bar(ctx, &mut run, "agents-hookless")?;
-    chord(&mut run, "alt+a")?;
-    run.cmd(json!({"do": "press", "key": "down"}))?;
-    run.cmd(json!({"do": "press", "key": "enter"}))?;
-    run.wait_for("Codex picked", WAIT, |s| {
-        s["quick"]["picker"]["agent"] == "codex" && s["quick"]["picker"]["menu"] == 0
-    })?;
+    choose_codex(&mut run)?;
     run.cmd(json!({"do": "type-here", "text": TASK}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     let s = run.wait_for("Codex read the text", BOOT, |s| got(s, 1).is_some())?;
@@ -507,17 +502,22 @@ pub fn refused(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// Picks the first Codex model of the open bar's list.
+fn choose_codex(run: &mut Run) -> Result<(), String> {
+    let rows = run.state().ok_or("no state")?["quick"]["picker"]["rows"].clone();
+    let model = (rows.as_array().into_iter().flatten())
+        .find(|r| r[0] == "codex")
+        .and_then(|r| r[1].as_str())
+        .ok_or("no Codex model in the list")?;
+    crate::quick::choose(run, "codex", model)
+}
+
 /// The bar opens on the tab in front, and a text goes with Codex picked: a restart, while its slow start runs.
 fn restart_with_codex(ctx: &Ctx, run: &mut Run, text: &str) -> Result<(u64, u64), String> {
     // A terminal with the keys keeps Ctrl+Space.
     run.cmd(json!({"do": "term-hide"}))?;
     open_bar(ctx, run, "agents-restart")?;
-    chord(run, "alt+a")?;
-    run.cmd(json!({"do": "press", "key": "down"}))?;
-    run.cmd(json!({"do": "press", "key": "enter"}))?;
-    run.wait_for("Codex picked", WAIT, |s| {
-        s["quick"]["picker"]["agent"] == "codex" && s["quick"]["picker"]["menu"] == 0
-    })?;
+    choose_codex(run)?;
     run.cmd(json!({"do": "type-here", "text": text}))?;
     run.cmd(json!({"do": "press", "key": "enter"}))?;
     let s = run.wait_for("the restart", WAIT, |s| !s["quick"]["restart"].is_null())?;
@@ -623,8 +623,6 @@ fn restart_from_claude(ctx: &Ctx, run: &mut Run) -> Result<(u64, u64), String> {
 pub fn windows(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     open_tab(&mut run, ctx, "/page-b", "fb-e2e page b")?;
-    // Past the launch's background start (1.5 s): the first window makes no terminal of its own.
-    std::thread::sleep(Duration::from_secs(2));
     run.cmd(json!({"do": "drag-start", "index": 0}))?;
     run.cmd(json!({"do": "drag-to", "x": -200, "y": 200}))?;
     run.wait_for("the carry is outside", WAIT, |s| {
@@ -691,6 +689,28 @@ pub fn windows(ctx: &Ctx) -> Result<(), String> {
     check(is(&s, id, "Gone"), "it still says so", &s)?;
     run.cmd(json!({"do": "focus-window", "index": 1}))?;
     run.wait_for("its row gone once seen", WAIT, |s| agents(s).is_empty())?;
+    // A model picked in the first window is where the second one's bar begins.
+    run.cmd(json!({"do": "term-hide"}))?;
+    let s = open_bar(ctx, &mut run, "agents-windows-before")?;
+    check(
+        s["quick"]["picker"]["model"] == "sonnet",
+        &format!("Sonnet so far ({})", s["quick"]["picker"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.cmd(json!({"do": "focus-window", "index": 0}))?;
+    open_bar(ctx, &mut run, "agents-windows-pick")?;
+    crate::quick::choose(&mut run, "claude", "opus")?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
+    run.cmd(json!({"do": "focus-window", "index": 1}))?;
+    let s = open_bar(ctx, &mut run, "agents-windows-picked")?;
+    check(
+        s["quick"]["picker"]["model"] == "opus"
+            && s["quick"]["picker"]["saved"] == json!(["claude", "opus"]),
+        &format!("the first window's pick ({})", s["quick"]["picker"]),
+        &s,
+    )?;
+    run.cmd(json!({"do": "press", "key": "escape"}))?;
     // Its window closes: the row goes.
     run.cmd(json!({"do": "close-window"}))?;
     let s = run.wait_for("one window, no agents", BOOT, |s| {

@@ -1,0 +1,35 @@
+// An AI tool's icon (`quick_agent::Agent::index`: 0 Claude, 1 Codex, 2 Antigravity), or a prompt's mark for a terminal
+// with no tool in it (3): the sidebar's agent list and the quick message bar's model list draw the same ones.
+import { Theme } from "theme.slint";
+
+export component AgentIcon inherits Rectangle {
+    in property <int> icon;
+    in property <length> size: 18px;
+    width: root.size;
+    height: root.size;
+    if root.icon == 0 || root.icon == 2: Image {
+        width: root.size;
+        height: root.size;
+        source: root.icon == 0 ? @image-url("quick/agent-claude.svg") : @image-url("quick/agent-agy.svg");
+    }
+    // One colour: it follows the theme.
+    if root.icon == 1: Image {
+        width: root.size;
+        height: root.size;
+        source: @image-url("quick/agent-openai.svg");
+        colorize: Theme.text;
+    }
+    if root.icon == 3: Rectangle {
+        border-radius: 5px;
+        background: Theme.text-soft;
+        Text {
+            text: ">";
+            font-family: Theme.font-ui;
+            font-size: 11px;
+            font-weight: 700;
+            color: Theme.ground-solid;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

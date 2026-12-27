@@ -4,8 +4,6 @@ use fb_tabs::restore::SavedWindow;
 
 use super::*;
 
-/// How long after the start the terminal's first tab starts in the background, when new tabs start a tool (PR 30).
-pub(crate) const PRESTART_AFTER: Duration = Duration::from_millis(1500);
 /// How long after the start the day's backup is looked at, and how often after that.
 const BACKUP_AFTER: Duration = Duration::from_secs(30);
 const BACKUP_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -590,18 +588,10 @@ fn start(
     }
     fb_win::diag::step("controller");
     ctl.borrow_mut().sync();
-    ctl.borrow().sync_custom_page(true);
     ctl.borrow().sync_prompts_page(true);
     drop(quick_attach::empty_pictures(profile));
     fb_win::diag::step("synced");
 
-    // New terminal tabs that start a tool: the first one starts in the background a moment after the first view (PR 30),
-    // so the window and the page come first.
-    if !args.standby {
-        slint::Timer::single_shot(PRESTART_AFTER, || {
-            with_win(MAIN_WINDOW, Ctl::prestart_terminal)
-        });
-    }
     let timers = start_timers(e2e);
     let server = serve_hand_off(instance);
     Ok(Live {

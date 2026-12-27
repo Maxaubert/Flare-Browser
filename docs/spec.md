@@ -493,11 +493,11 @@ the same (648.5 against 660.5 MiB). Proposed tighter targets, not in force until
 ## 11. Terminal panel
 
 - A toggle (Ctrl+` by default) opens a terminal panel, like devtools. Since PR 28 the key is remappable on the settings page's Terminal section (it needs Ctrl or Alt, and refuses the browser's own keys, the terminal panel's find, and Windows' and the editing keys such as copy, paste and word moves, with the reason); it is saved in `settings.json` (`terminal_options.toggle_key`) and works in the window, the page, the panel and the detached window.
-- New terminal tabs can start with Claude (`claude` through the helper's shim), Codex (`codex`), Antigravity (`agy`, since PR 30) or a command of the person's own, typed into the shell as it opens (PR 28; `terminal_options.start_with` and `custom_command`). A command that is not found leaves the shell usable. Tabs already open are not changed.
-- With a tool as the start choice (PR 30), the first tab starts hidden at launch, at the size the panel will open at,
-  and nothing takes the keys. A tab that starts a tool shows a cover (a turning ring and "Starting <tool>...") over its
-  body until the tool drew below its echoed command, switched to the alternate screen, or cleared and redrew the screen;
-  a failed shell shows its error at once, and after 15 s the cover goes anyway (`term_ready.rs`).
+- A new terminal tab is a plain shell (since 2026-12-26; the setting "New terminal tabs start with" is gone). The quick
+  message bar starts the AI tool picked in a tab of its own, hidden at the size the panel will open at, and nothing
+  takes the keys. A tab that starts a tool shows a cover (a turning ring and "Starting <tool>...") over its body until
+  the tool drew below its echoed command, switched to the alternate screen, or cleared and redrew the screen; a failed
+  shell shows its error at once, and after 15 s the cover goes anyway (`term_ready.rs`).
 - Dock positions: right, bottom, left, or detached in its own window. One icon button in the panel header shows the position (PR 28; four chips before): the pointer resting on it, a click or the keyboard opens a list of the four places, the current one checked, drawn inside the panel. A list closed with the pointer still on the button stays closed until the pointer leaves it, and the button's tooltip shows then. The size per position is saved.
 - When docked, the panel takes layout space and the page rectangle shrinks. A splitter resizes it.
 - When detached, the panel is a second top-level Slint window that the main window owns. Closing it docks it again, hidden.

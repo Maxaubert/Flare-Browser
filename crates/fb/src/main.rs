@@ -1372,9 +1372,6 @@ impl Ctl {
         } else if let Some(note) = self.win.term.refused_note.take() {
             self.win.term.key_note = Some((note, true));
         }
-        if !settings_nav::start_shown(settings_open, sub) {
-            self.win.term.start_note = None;
-        }
         let p = &self.win.term.prefs;
         app.set_term_key_label(p.key_label().into());
         app.set_term_key_default(p.key == keymap::DEFAULT_TERMINAL_KEY);
@@ -1382,11 +1379,6 @@ impl Ctl {
         let (note, error) = self.win.term.key_note.clone().unwrap_or_default();
         app.set_key_note(note.into());
         app.set_key_note_error(error);
-        app.set_term_start(p.start.index());
-        app.set_start_note(self.win.term.start_note.clone().unwrap_or_default().into());
-        if !app.get_settings_focused() {
-            app.set_term_command(p.custom.as_str().into());
-        }
     }
 
     /// Shows the shield button and page.

@@ -25,6 +25,10 @@ use crate::{AppWindow, Ctl, with_win};
 const SENT_KEPT: usize = 8;
 /// How long after a line typed before a text (`/model opus`) the text goes: the session takes the line first.
 const PRELUDE_GAP: std::time::Duration = std::time::Duration::from_millis(700);
+/// How often the screen is looked at after that, while the session has not said that it took the line, and how many of
+/// its last rows.
+const LINE_LOOK: std::time::Duration = std::time::Duration::from_millis(200);
+const LINE_ROWS: usize = 24;
 /// How long after a send to an agent with no hooks its send dot fades (or the "replies are in the terminal" card
 /// comes): after the bar's motion out.
 const HOOKLESS_FADE: std::time::Duration = std::time::Duration::from_millis(1200);
@@ -316,6 +320,17 @@ impl CardModel {
         )
     }
 
+    /// Agent `who` asked the person something between the bar's paste and its Enter: what was pasted is still in the
+    /// terminal, and the person looks there. `open`: its tab is still there.
+    fn no_enter(who: &str, open: bool) -> Self {
+        Self::notice(
+            Mood::Sad,
+            &format!("{who} asked you something first"),
+            "Your message was not sent. Part of it may still be in the terminal's input line.",
+            open.then_some(CardAction::OpenTerminal),
+        )
+    }
+
     /// What the window in front shows for this card of an agent in another window ("Claude 2" is `who`): that it waits,
     /// with the button that goes there.
     /// `hush`: its window is private and the one in front is not, so what it asks stays there.
@@ -332,16 +347,6 @@ impl CardModel {
         c.title = format!("{who} needs you");
         c.from = self.from;
         c
-    }
-
-    /// The custom agent is picked but has no name or no command yet.
-    pub fn custom_unset() -> Self {
-        Self::notice(
-            Mood::Sad,
-            "Set up the custom agent first",
-            "Settings, Terminal, Quick message agent: give it a name and a command. Your message was not sent.",
-            None,
-        )
     }
 
     /// The model picked starts with `-`: on a start line it would reach the agent as a flag.
@@ -368,7 +373,7 @@ impl CardModel {
         c
     }
 
-    /// The first message to an agent with no hooks (Codex, Antigravity, the custom agent): no reply card can come.
+    /// The first message to an agent with no hooks (Codex, Antigravity): no reply card can come.
     pub fn replies_in_terminal(name: &str) -> Self {
         let mut c = Self::notice(
             Mood::Happy,
@@ -653,7 +658,6 @@ fn restart_hold(
     old: Option<Held>,
     after_prelude: Option<Msg>,
     msg: &Msg,
-    prelude: Option<Prelude>,
     now: Instant,
 ) -> Held {
     let msg = after_prelude
@@ -667,7 +671,7 @@ fn restart_hold(
         reply: false,
         msg,
         since: now,
-        prelude,
+        prelude: None,
     }
 }
 
@@ -729,6 +733,9 @@ pub struct QuickUi {
     after_prelude: Option<(u64, Msg)>,
     /// The Enter due ([`QuickUi::enter_for`]) is a line's: the text behind it goes [`PRELUDE_GAP`] after.
     enter_then_text: bool,
+    /// When the first look at the screen after that line was, and whether its "Switch model?" got its Yes.
+    line_since: Option<Instant>,
+    line_said_yes: bool,
     /// The lines typed before a text (e2e).
     preludes: Vec<String>,
     /// A restart that waits for its new agent.
@@ -756,6 +763,8 @@ impl QuickUi {
             stamps: crate::quick_stamps::Stamps::new("quick bar"),
             after_prelude: None,
             enter_then_text: false,
+            line_since: None,
+            line_said_yes: false,
             preludes: Vec::new(),
             restart: None,
         }
@@ -1037,11 +1046,8 @@ impl Ctl {
     pub(crate) fn quick_submit(&mut self, text: &str) {
         // Enter never restarts the terminal without the line that says so: what runs may have changed since the bar
         // was drawn (an agent came up or ended). Then the bar shows it, and the next Enter sends.
-        let restarts = crate::quick_agent::restarts(
-            &self.win.picker.pick,
-            self.quick_running().as_ref(),
-            &self.win.picker.prefs.custom,
-        );
+        let running = self.quick_running();
+        let restarts = crate::quick_agent::restarts(&self.win.picker.pick, running.as_ref());
         if self
             .win
             .qwin
@@ -1172,38 +1178,8 @@ impl Ctl {
     /// the e2e only a stand-in (`Ctl::agent_start_cmd`), never the person's real tool; none when it set none.
     fn quick_start_cmd(&self) -> Option<StartCmd> {
         let pick = &self.win.picker.pick;
-        let line = crate::quick_agent::start_line(pick, &self.win.picker.prefs.custom).ok()?;
+        let line = crate::quick_agent::start_line(pick).ok()?;
         self.agent_start_cmd(pick.agent, &line)
-    }
-
-    /// The line a session the bar starts for the pick gets before the text (the custom agent's session template).
-    fn quick_start_prelude(&self) -> Option<Prelude> {
-        let pick = &self.win.picker.pick;
-        crate::quick_agent::start_prelude(pick, &self.win.picker.prefs.custom).map(|line| Prelude {
-            line,
-            run: Running {
-                agent: pick.agent,
-                model: pick.model.clone(),
-            },
-        })
-    }
-
-    /// The bar started the pick in tab `tab` (None: the one in front): the tab runs it, with its model, or with Default
-    /// while a line that names the model is still to be typed (`prelude`).
-    fn picker_started(&mut self, tab: Option<u64>, prelude: bool) {
-        if prelude {
-            let agent = self.win.picker.pick.agent;
-            self.picker_ran_as(
-                tab,
-                Running {
-                    agent,
-                    model: crate::quick_agent::DEFAULT.into(),
-                },
-            );
-            self.save_pick();
-        } else {
-            self.picker_ran(tab);
-        }
     }
 
     /// The bar's text to the terminal's AI session, as the agent and model picked in the bar want it
@@ -1217,21 +1193,12 @@ impl Ctl {
     fn quick_send_msg(&mut self, msg: &Msg) -> Sent {
         use crate::quick_agent::Plan;
         let running = self.quick_running();
-        let plan = match crate::quick_agent::plan(
-            &self.win.picker.pick,
-            running.as_ref(),
-            &self.win.picker.prefs.custom,
-        ) {
-            Ok(p) => p,
-            Err(e) => return self.quick_no_plan(e, msg),
+        let Ok(plan) = crate::quick_agent::plan(&self.win.picker.pick, running.as_ref()) else {
+            return self.quick_bad_model(msg);
         };
         log::info!("the quick message's plan: {plan:?}");
         match plan {
-            Plan::Send => self.quick_send_gated(None, msg, None),
-            Plan::Start(_) => {
-                let prelude = self.quick_start_prelude();
-                self.quick_send_gated(None, msg, prelude)
-            }
+            Plan::Send | Plan::Start(_) => self.quick_send_gated(None, msg, None),
             Plan::Prelude(line) => {
                 let run = Running {
                     agent: self.win.picker.pick.agent,
@@ -1243,21 +1210,12 @@ impl Ctl {
         }
     }
 
-    /// The pick cannot be started: a card says why.
-    fn quick_no_plan(&mut self, why: crate::quick_agent::NoPlan, msg: &Msg) -> Sent {
-        use crate::quick_agent::NoPlan;
+    /// The model picked would read as a flag: a card says so.
+    fn quick_bad_model(&mut self, msg: &Msg) -> Sent {
         self.win.quick.keep(msg);
-        match why {
-            NoPlan::CustomUndefined => {
-                log::info!("a quick message was not sent: the custom agent is not set up");
-                self.show_card(CardModel::custom_unset());
-            }
-            NoPlan::BadModel => {
-                log::info!("a quick message was not sent: the model would read as a flag");
-                self.win.quick.refused = (!msg.of_page()).then(|| (None, msg.clone()));
-                self.show_card(CardModel::bad_model());
-            }
-        }
+        log::info!("a quick message was not sent: the model would read as a flag");
+        self.win.quick.refused = (!msg.of_page()).then(|| (None, msg.clone()));
+        self.show_card(CardModel::bad_model());
         Sent::Refused
     }
 
@@ -1294,13 +1252,11 @@ impl Ctl {
             self.quick_hold(to, &msg, None);
             return Sent::Held;
         }
-        let custom = &self.win.picker.prefs.custom;
-        if let Err(e) = crate::quick_agent::plan(&self.win.picker.pick, None, custom) {
-            return self.quick_no_plan(e, &msg);
+        if crate::quick_agent::plan(&self.win.picker.pick, None).is_err() {
+            return self.quick_bad_model(&msg);
         }
         let was = self.front_tab();
-        let prelude = self.quick_start_prelude();
-        if !self.quick_start_hidden(prelude.is_some()) {
+        if !self.quick_start_hidden() {
             let to = To {
                 tab: None,
                 reply: false,
@@ -1310,7 +1266,7 @@ impl Ctl {
         }
         let tab = self.front_tab();
         self.win.quick.page_start = tab.zip(was);
-        self.quick_hold(To { tab, reply: false }, &msg, prelude);
+        self.quick_hold(To { tab, reply: false }, &msg, None);
         Sent::Held
     }
 
@@ -1324,7 +1280,7 @@ impl Ctl {
                 let p = &self.win.picker;
                 let comes = self.term_tab(tab).is_some_and(TermTab::claude_comes);
                 let agent = if comes { Agent::Claude } else { p.pick.agent };
-                agent.name(&p.prefs.custom)
+                agent.name().into()
             })
     }
 
@@ -1384,9 +1340,10 @@ impl Ctl {
             }
             Verdict::Start => {
                 // A reply to an agent whose tab is gone starts nothing: the card says so.
-                if to.is_none() && self.quick_start_hidden(prelude.is_some()) {
+                if to.is_none() && self.quick_start_hidden() {
                     let tab = self.front_tab();
-                    self.quick_hold(To { tab, reply: false }, text, prelude);
+                    // Its start line names the model: no line before the text.
+                    self.quick_hold(To { tab, reply: false }, text, None);
                     Sent::Held
                 } else {
                     self.quick_refuse(Refusal::NotRunning, whom, text);
@@ -1405,15 +1362,15 @@ impl Ctl {
     }
 
     /// Starts the agent picked in a new hidden terminal tab (the panel too when there is none); the tab knows the
-    /// agent (`prelude`: its model is typed after, so it runs Default until then). False when nothing could start.
-    fn quick_start_hidden(&mut self, prelude: bool) -> bool {
+    /// agent and its model. False when nothing could start.
+    fn quick_start_hidden(&mut self) -> bool {
         let Some(start) = self.quick_start_cmd() else {
             return false;
         };
         if !self.start_terminal_hidden(start) {
             return false;
         }
-        self.picker_started(None, prelude);
+        self.picker_ran(None);
         true
     }
 
@@ -1464,7 +1421,6 @@ impl Ctl {
         {
             self.quick_restart_displaced();
         }
-        let prelude = self.quick_start_prelude();
         // An Enter still due goes to the tab it was for (it stays).
         self.quick_flush_enter();
         // A restart that still waits: its new tab goes, its old one stays the one to go back to.
@@ -1505,12 +1461,12 @@ impl Ctl {
             self.win.quick.restart = Some(Restart {
                 old,
                 new,
-                name: agent.name(&self.win.picker.prefs.custom),
+                name: agent.name().into(),
             });
         }
-        self.picker_started(new, prelude.is_some());
+        self.picker_ran(new);
         self.win.quick.dot_tab = new;
-        let held = restart_hold(new, held, behind, text, prelude, Instant::now());
+        let held = restart_hold(new, held, behind, text, Instant::now());
         self.win.quick.held = Some(held);
         if let Some(h) = left {
             self.text_left(h.tab, h.msg);
@@ -1670,6 +1626,8 @@ impl Ctl {
         });
         self.win.quick.enter_for = Some(id);
         self.win.quick.enter_then_text = true;
+        self.win.quick.line_since = None;
+        self.win.quick.line_said_yes = false;
         self.win.quick.enter_timer.start(
             slint::TimerMode::SingleShot,
             quick_send::ENTER_AFTER,
@@ -1682,8 +1640,8 @@ impl Ctl {
     fn quick_enter_due(&mut self) {
         let win = self.win_id;
         if let Some(id) = self.win.quick.enter_for.take() {
-            self.quick_enter(id);
-            if std::mem::take(&mut self.win.quick.enter_then_text) {
+            let went = self.quick_enter(id);
+            if std::mem::take(&mut self.win.quick.enter_then_text) && went {
                 slint::Timer::single_shot(PRELUDE_GAP, move || {
                     with_win(win, Ctl::quick_after_prelude)
                 });
@@ -1696,24 +1654,86 @@ impl Ctl {
         let win = self.win_id;
         if let Some(id) = self.win.quick.enter_for.take() {
             self.win.quick.enter_timer.stop();
-            if std::mem::take(&mut self.win.quick.enter_then_text) {
+            let went = self.quick_enter(id);
+            if std::mem::take(&mut self.win.quick.enter_then_text) && went {
                 // The text behind the line still waits its gap.
                 slint::Timer::single_shot(PRELUDE_GAP, move || {
                     with_win(win, Ctl::quick_after_prelude)
                 });
             }
-            self.quick_enter(id);
         }
     }
 
-    /// The text that waited for its line before it goes now.
+    /// The text that waited for its line before it goes now, or once the session took the line: in a conversation that
+    /// runs, Claude Code asks "Switch model?" first, and a text pasted into that question is lost. The person picked the
+    /// model in the list, so the question gets its Yes; one they moved to No is theirs, and the text is refused.
     fn quick_after_prelude(&mut self) {
+        use quick_send::ModelLine;
         if self.win.quick.enter_then_text {
             // Its line's Enter has not gone yet: it comes after that one.
             return;
         }
+        let waits = self.win.quick.after_prelude.as_ref().map(|(t, _)| *t);
+        // The gate again at every look: a permission prompt may have opened while the text waited, and neither the Yes
+        // nor the text's Enter may answer it.
+        let (facts, session) = self.quick_facts_of(waits);
+        let gate = quick_send::decide(&facts, &session);
+        if waits.is_some()
+            && let Verdict::Refuse(why) = gate
+        {
+            self.win.quick.line_since = None;
+            self.win.quick.line_said_yes = false;
+            if let Some((tab, text)) = self.win.quick.after_prelude.take() {
+                let to = To {
+                    tab: Some(tab),
+                    reply: false,
+                };
+                self.quick_refuse(why, to, &text);
+            }
+            self.write_state();
+            return;
+        }
+        let rows = waits.and_then(|id| {
+            let panel = self.win.term.panel.as_ref()?;
+            let tab = panel.tabs.iter().find(|t| t.id == id)?;
+            Some((id, tab.last_rows(LINE_ROWS)))
+        });
+        let mut asks = false;
+        if let Some((id, rows)) = rows {
+            let line = self.win.quick.preludes.last().cloned().unwrap_or_default();
+            let since = *self.win.quick.line_since.get_or_insert_with(Instant::now);
+            let seen = quick_send::after_model_line(&rows, &line);
+            asks = matches!(seen, ModelLine::AsksYes | ModelLine::Asks);
+            let most = match seen {
+                ModelLine::Taken => std::time::Duration::ZERO,
+                ModelLine::Quiet => quick_send::LINE_QUIET,
+                ModelLine::AsksYes | ModelLine::Asks => quick_send::LINE_ASKS,
+            };
+            if since.elapsed() < most {
+                if seen == ModelLine::AsksYes && !self.win.quick.line_said_yes {
+                    log::info!("the session asks before it switches the model: yes");
+                    self.win.quick.line_said_yes = true;
+                    if !self.quick_enter(id) {
+                        return;
+                    }
+                }
+                let win = self.win_id;
+                slint::Timer::single_shot(LINE_LOOK, move || {
+                    with_win(win, Ctl::quick_after_prelude)
+                });
+                return;
+            }
+        }
+        self.win.quick.line_since = None;
+        self.win.quick.line_said_yes = false;
         if let Some((tab, text)) = self.win.quick.after_prelude.take() {
-            if !self.quick_write(tab, &text) {
+            if asks {
+                let to = To {
+                    tab: Some(tab),
+                    reply: false,
+                };
+                self.quick_refuse(Refusal::Waiting, to, &text);
+            } else if !self.quick_write(tab, &text) {
                 let to = To {
                     tab: Some(tab),
                     reply: false,
@@ -1724,7 +1744,7 @@ impl Ctl {
         }
     }
 
-    /// A text went to an agent with no hooks (Codex, Antigravity, the custom agent): no prompt or stop hook will come,
+    /// A text went to an agent with no hooks (Codex, Antigravity): no prompt or stop hook will come,
     /// so the send dot fades, and the first time for this agent's start a card says its replies are in the terminal.
     /// `name`: the agent's, as it was at the send (it may have ended since).
     fn quick_hookless_sent(&mut self, tab: u64, name: &str) {
@@ -1772,7 +1792,7 @@ impl Ctl {
             .filter(|t| !t.hooked())
             .and_then(|t| t.agent.as_ref())
             .filter(|a| !a.agent.hooks())
-            .map(|a| a.agent.name(&self.win.picker.prefs.custom));
+            .map(|a| a.agent.name());
         if let Some(name) = hookless {
             // No hook will say what it was asked: the bar's text is its task.
             if let Some(task) = crate::agents::task_of(text) {
@@ -1781,7 +1801,7 @@ impl Ctl {
             }
             // After the send dot came (the bar's motion out).
             slint::Timer::single_shot(HOOKLESS_FADE, move || {
-                with_win(win, move |c| c.quick_hookless_sent(id, &name));
+                with_win(win, move |c| c.quick_hookless_sent(id, name));
             });
         }
         // Its prompt hook will say the turn came from the bar (the note asks for the card).
@@ -1803,7 +1823,26 @@ impl Ctl {
     }
 
     /// The Enter after a paste, into the tab it went to (if that tab is still there and its shell has not ended).
-    fn quick_enter(&mut self, id: u64) {
+    ///
+    /// Every Enter of the bar's goes through here. A permission prompt or a question that opened in that tab since the
+    /// paste would take it for its answer: no Enter goes then, now or later (by then the input line may hold something
+    /// else), a text behind it stays with the bar, and the card says so. False then.
+    fn quick_enter(&mut self, id: u64) -> bool {
+        if self.session_facts(Some(id)).waiting {
+            log::info!("no Enter for the quick message: terminal tab {id} asks the person");
+            self.win.quick.line_since = None;
+            self.win.quick.line_said_yes = false;
+            if let Some((_, text)) = (self.win.quick.after_prelude).take_if(|(t, _)| *t == id) {
+                self.win.quick.keep(&text);
+            }
+            let (who, open) = self.agent_at(Some(id));
+            let mut card = CardModel::no_enter(&who, open);
+            card.to = Some(id);
+            self.show_card(card);
+            self.quick_dot_turn_over();
+            self.write_state();
+            return false;
+        }
         let written = self
             .win
             .term
@@ -1813,6 +1852,7 @@ impl Ctl {
         if !written {
             log::info!("the quick message's Enter found no tab {id}");
         }
+        true
     }
 
     /// A text that waited for tab `was`'s session makes room for one of another tab: it was not sent, and the card says
@@ -1975,12 +2015,7 @@ impl Ctl {
             self.show_card(card);
             return;
         }
-        let name = self
-            .win
-            .picker
-            .pick
-            .agent
-            .name(&self.win.picker.prefs.custom);
+        let name = self.win.picker.pick.agent.name().to_string();
         let known = self.win.quick.sessions.get(&to.tab.unwrap_or(0));
         let name = match known.map(Session::title) {
             Some(waits) if why == Refusal::Waiting && !waits.is_empty() => waits,
@@ -2251,21 +2286,19 @@ impl Ctl {
                                 });
                                 let started = typed || self.start_terminal_hidden(start);
                                 if started {
-                                    let prelude = self.quick_start_prelude().is_some();
-                                    self.picker_started(None, prelude);
+                                    self.picker_ran(None);
                                 }
                                 started
                             }
                             None => false,
                         }
                     };
-                let prelude = self.quick_start_prelude();
                 match refused {
                     Some((_, text)) if started => {
                         let left = self.win.qwin.text();
                         self.win.quick.went(&text.own, &left);
                         let tab = self.front_tab();
-                        self.quick_hold(To { tab, reply: false }, &text, prelude);
+                        self.quick_hold(To { tab, reply: false }, &text, None);
                     }
                     Some((tab, text)) => {
                         let to = To { tab, reply: false };
@@ -2479,9 +2512,9 @@ mod tests {
             reply: false,
             msg: Msg::own("one"),
             since: t0,
-            prelude: Some(claude.clone()),
+            prelude: Some(claude),
         };
-        let h = restart_hold(Some(2), Some(old), None, &Msg::own("two"), None, later);
+        let h = restart_hold(Some(2), Some(old), None, &Msg::own("two"), later);
         assert_eq!(
             h,
             Held {
@@ -2492,26 +2525,12 @@ mod tests {
                 prelude: None
             }
         );
-        // The new agent's own line stays; a text that waited behind a line goes first.
-        let aider = Prelude {
-            line: "/model sonnet".into(),
-            run: Running {
-                agent: crate::quick_agent::Agent::Custom,
-                model: "sonnet".into(),
-            },
-        };
-        let h = restart_hold(
-            None,
-            None,
-            Some(Msg::own("zero")),
-            &Msg::own("two"),
-            Some(aider.clone()),
-            later,
-        );
+        // A text that waited behind a line goes first.
+        let zero = Some(Msg::own("zero"));
+        let h = restart_hold(None, None, zero, &Msg::own("two"), later);
         assert_eq!(h.msg.text, "zero\n\ntwo");
-        assert_eq!(h.prelude, Some(aider));
         let x = Msg::own("x");
-        assert_eq!(restart_hold(None, None, None, &x, None, later).msg, x);
+        assert_eq!(restart_hold(None, None, None, &x, later).msg, x);
     }
 
     /// Review of PR 192: a page's errors that were held and then refused took the place of the person's kept text.

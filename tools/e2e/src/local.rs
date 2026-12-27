@@ -530,7 +530,7 @@ fn sent_is(s: &Value, n: usize) -> bool {
 
 pub fn send_server(ctx: &Ctx) -> Result<(), String> {
     let mut run = with_server(ctx, "dark")?;
-    run.cmd(json!({"do": "term-start", "index": 4, "command": crate::quick::lines(ctx)}))?;
+    run.cmd(json!({"do": "term-start", "command": crate::quick::lines(ctx)}))?;
     run.cmd(json!({"do": "issues-send"}))?;
     let s = run.wait_for("the agent in a tab of its own", WAIT, |s| {
         term_tabs(s).len() == 2 && s["quick"]["held"].is_string()
@@ -551,7 +551,7 @@ pub fn send_server(ctx: &Ctx) -> Result<(), String> {
     run.quit()?;
     // The bar's own text with the server in front: refused, and the card's button starts beside it.
     let mut run = with_server(ctx, "dark")?;
-    run.cmd(json!({"do": "term-start", "index": 4, "command": crate::quick::lines(ctx)}))?;
+    run.cmd(json!({"do": "term-start", "command": crate::quick::lines(ctx)}))?;
     hide_terminal(&mut run)?;
     crate::quick::open_bar(ctx, &mut run, "local-send-bar")?;
     run.cmd(json!({"do": "type-here", "text": "hello there"}))?;
@@ -585,7 +585,7 @@ pub fn send_server(ctx: &Ctx) -> Result<(), String> {
 
 pub fn send_fails(ctx: &Ctx) -> Result<(), String> {
     let mut run = with_server(ctx, "dark")?;
-    run.cmd(json!({"do": "term-start", "index": 4, "command": "echo no-agent"}))?;
+    run.cmd(json!({"do": "term-start", "command": "echo no-agent"}))?;
     run.cmd(json!({"do": "issues-send"}))?;
     run.wait_for("the agent's tab", WAIT, |s| term_tabs(s).len() == 2)?;
     // Another click while it waits says so.
@@ -630,7 +630,7 @@ pub fn send_waits(ctx: &Ctx) -> Result<(), String> {
         &run,
         "console.log('sign' + ' in please'); setInterval(() => 0, 1000)",
     )?;
-    run.cmd(json!({"do": "term-start", "index": 4, "command": asks}))?;
+    run.cmd(json!({"do": "term-start", "command": asks}))?;
     run.cmd(json!({"do": "issues-send"}))?;
     let not_ready = |s: &Value| {
         s["quick"]["card"]["title"] == "Claude is not ready"
@@ -672,7 +672,7 @@ pub fn send_coming(ctx: &Ctx) -> Result<(), String> {
         )
         .replace("'ignore'] });", "'ignore'] }), 5000);");
     let late = named_claude(&run, &js)?;
-    run.cmd(json!({"do": "term-start", "index": 4, "command": late}))?;
+    run.cmd(json!({"do": "term-start", "command": late}))?;
     run.key("ctrl+`")?;
     let s = run.wait_for("the agent's first words", Duration::from_secs(40), |s| {
         crate::term::has_row(s, "up now") && s["term"]["panel"]["tabs"][0]["loading"].is_null()
@@ -710,7 +710,7 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "chord", "key": "ctrl+space"}))?;
     run.wait_for("the bar gone", WAIT, |s| s["quick"]["state"] == "closed")?;
     std::thread::sleep(Duration::from_secs(2));
-    run.cmd(json!({"do": "term-start", "index": 4, "command": crate::quick::lines(ctx)}))?;
+    run.cmd(json!({"do": "term-start", "command": crate::quick::lines(ctx)}))?;
     run.cmd(json!({"do": "issues-send"}))?;
     // A second click at once sends nothing more.
     run.cmd(json!({"do": "issues-send"}))?;

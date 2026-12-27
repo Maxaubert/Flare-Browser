@@ -44,10 +44,7 @@ pub(crate) fn prepare(profile: &Path) -> std::io::Result<()> {
         }
     }
     if let Ok(text) = std::fs::read_to_string(from.join("settings.json")) {
-        let mut v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        // The panel starts with its shell only: no AI tool is run by a test.
-        v["terminal_options"]["start_with"] = json!("shell");
-        std::fs::write(profile.join("settings.json"), v.to_string())?;
+        std::fs::write(profile.join("settings.json"), text)?;
     }
     if from.join("extensions").is_dir() {
         copy_tree(&from.join("extensions"), &profile.join("extensions"))?;

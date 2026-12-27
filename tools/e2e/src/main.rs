@@ -331,6 +331,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("agents-full", agents::full, Needs::Nothing),
     ("quick-send", quick::send, Needs::Nothing),
     ("quick-pick", quick::pick, Needs::Nothing),
+    ("quick-pick-asks", quick::pick_asks, Needs::Nothing),
     (
         "quick-attach-selection",
         quick_attach::selection,
@@ -474,11 +475,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
         settings_cog::quick_key_row,
         Needs::Nothing,
     ),
-    (
-        "settings-term-start",
-        settings_cog::term_start,
-        Needs::Nothing,
-    ),
+    ("term-plain-tabs", settings_cog::plain_tabs, Needs::Nothing),
     ("term-dock-list", settings_cog::dock_list, Needs::Nothing),
     ("toolbar-pins", toolbar_pins::pins_scenario, Needs::Nothing),
     (

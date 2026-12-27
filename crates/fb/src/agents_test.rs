@@ -14,7 +14,6 @@ fn agent(id: u64, icon: i32, line1: &str, line2: &str, needs: bool) -> AgentRow 
         id: id.to_string().into(),
         window: i32::from(id == 2_000_001),
         icon,
-        letter: "E".into(),
         line1: line1.into(),
         line2: line2.into(),
         needs,

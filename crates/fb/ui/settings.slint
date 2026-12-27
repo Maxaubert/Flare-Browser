@@ -69,9 +69,7 @@ export global SettingsKeys {
     out property <string> ai-actions: "let ai act in tabs browse click type fill forms read buy pay send sign in delete open pages terminal";
     out property <string> ai-glow: "show when ai works in a page glow pointer labelled mark";
     out property <string> prompts: "saved prompts quick message bar slash name text snippets templates reuse ctrl+space";
-    out property <string> term-start: "new terminal tabs start with shell codex antigravity agy custom command antigravity helper tool tabs already open";
     out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt open a private window incognito ctrl+shift+n go to the ai tool agent that needs you ctrl+shift+a";
-    out property <string> custom-agent: "quick message agent custom name command models how a model is chosen aider";
     out property <string> clear-data: "clear browsing data delete history cookies cache cached files downloads list last hour day week all time private ctrl+shift+delete";
     out property <string> default-browser: "make set use as my the default main standard browser change choose windows web links http https open settings install";
     out property <string> stay-ready: "stay ready after closing keep running background faster start quit exit close resident memory";
@@ -83,8 +81,6 @@ export global SettingsSections {
     // The sections, in the list's order (the numbers are named in `settings_nav.rs`, which a test keeps in step).
     out property <[string]> names: ["Look", "Layout", "Tabs", "New tab", "Search and Downloads", "Privacy and Shield", "Extensions", "Terminal and AI", "Keyboard", "Advanced"];
     out property <[string]> glyphs: [Glyphs.moon, Glyphs.sidebar, Glyphs.tabs, Glyphs.plus-sidebar, Glyphs.download, Glyphs.shield, Glyphs.puzzle, Glyphs.terminal, Glyphs.keyboard, Glyphs.sliders];
-    // "New terminal tabs start with", in `term_prefs::StartWith::index` order.
-    out property <[string]> start-labels: ["Shell only", "Claude", "Codex", "Antigravity (agy)", "Custom"];
     // What the centered bars draw over the page behind them, in `backdrop_prefs::Backdrop::index` order.
     out property <[string]> backdrop-labels: ["Off", "Dim", "Blur", "Both"];
     // The new tab's background, in `newtab_prefs::Background::index` order.
@@ -876,15 +872,12 @@ export component SettingsPage inherits Rectangle {
     in property <bool> helper-glow: true;
     callback helper-glow-toggled();
     // The terminal (PR 28): its key's name, whether the page waits for a new key, and the line under it (an error in
-    // red); what a new tab starts with (0 the shell, then the tools of `SettingsSections.start-labels`, 4 a command)
-    // and that command.
+    // red).
     in property <string> term-key: "Ctrl+`";
     in property <bool> term-key-default: true;
     in property <bool> recording;
     in property <string> key-note;
     in property <bool> key-note-error;
-    in property <int> term-start;
-    in-out property <string> term-command;
     // The quick message bar's key (Max, 2026-12-09: "let it be remappable"), as the terminal's: its name, whether it
     // is Ctrl+Space, the wait for a new one and the line under it.
     in property <string> quick-key: "Ctrl+Space";
@@ -895,7 +888,6 @@ export component SettingsPage inherits Rectangle {
     callback quick-key-record(bool);
     callback quick-key-reset();
     // A failed save of the start choice, said under "Start with" in red ("" when none).
-    in property <string> start-note;
     // The Look section: the theme's place in `Appearance::ALL` (Dark, OLED, Light, Cream, Noctua); a failed save, in red under it.
     in property <int> appearance: 0;
     in property <string> appearance-note;
@@ -1041,15 +1033,14 @@ export component SettingsPage inherits Rectangle {
     property <bool> g-ai: root.shows(7, SettingsKeys.ai-actions) || root.shows(7, SettingsKeys.ai-glow);
     // The boxes the e2e reads are made always and shown (or kept at no height) by these.
     property <bool> toolbar-shown: root.shows(1, SettingsKeys.toolbar);
-    property <bool> start-shown: root.shows(7, SettingsKeys.term-start);
     property <bool> g-prompts: root.shows(7, SettingsKeys.prompts);
     // The keys show in their own section, and in a search from any section when the query matches them (look K4);
     // the wait for a new key ends when they go.
     property <bool> keys-shown: root.query == "" ? root.section == 8 : SettingsFind.hit(SettingsKeys.keys, root.query);
     property <bool> default-shown: root.shows(9, SettingsKeys.default-browser);
-    property <bool> g-advanced: root.default-shown || root.shows(9, SettingsKeys.stay-ready) || root.shows(9, SettingsKeys.custom-agent) || root.shows(9, SettingsKeys.files);
+    property <bool> g-advanced: root.default-shown || root.shows(9, SettingsKeys.stay-ready) || root.shows(9, SettingsKeys.files);
     property <bool> any-match: root.start-shows || root.g-theme || root.g-window || root.g-tabs || root.g-newtab || root.g-bars || root.g-ai
-        || root.g-prompts || root.toolbar-shown || root.start-shown || root.keys-shown || root.g-advanced || root.clear-shown || root.shows(4, SettingsKeys.downloads);
+        || root.g-prompts || root.toolbar-shown || root.keys-shown || root.g-advanced || root.clear-shown || root.shows(4, SettingsKeys.downloads);
     // The heading of a group: with a search on, it names its section too.
     pure function heading(section-name: string, text: string) -> string {
         return root.query == "" ? text : section-name + ": " + text;
@@ -1057,28 +1048,10 @@ export component SettingsPage inherits Rectangle {
     // Change (true: wait for keys) or Cancel (false).
     callback key-record(bool);
     callback key-reset();
-    callback start-picked(int);
-    // The command field: each edit (written a moment later), and Enter (written now).
-    callback command-edited(string);
-    callback command-done(string);
-    // The quick message bar's custom agent (`quick_picker.rs`): its name, icon letter, start command, models (one per
-    // line), how a model is picked (0 a start flag, 1 a command in the session) and that template; the example and a
-    // save's error. A field typed calls `custom-edited` with its name and text.
-    in-out property <string> custom-name;
-    in-out property <string> custom-letter;
-    in property <string> custom-letter-shown: "?";
-    in-out property <string> custom-command;
-    in-out property <string> custom-models;
-    in property <int> custom-how;
-    in-out property <string> custom-template: "--model {model}";
-    in property <string> custom-example;
-    in property <string> custom-note;
-    callback custom-edited(string, string);
     // The quick message bar's saved prompts, one per line, and what is wrong with them or their save.
     in-out property <string> prompts-box;
     in property <string> prompts-note;
     callback prompts-edited(string);
-    callback custom-how-picked(int);
     callback close();
     // A tooltip is asked for ("" when the pointer left), with the box it belongs to.
     callback tip(string, length, length, length, length);
@@ -1098,7 +1071,7 @@ export component SettingsPage inherits Rectangle {
         }
     }
     public function focus-page() { keys.focus(); }
-    out property <bool> page-has-focus: keys.has-focus || command.focused || root.find-focused || start-field.focused;
+    out property <bool> page-has-focus: keys.has-focus || root.find-focused || start-field.focused;
     property <bool> find-focused;
     // The head's close button's right end (window coordinates), for the e2e's layout check.
     out property <length> close-right: page-head.close-right;
@@ -1107,7 +1080,6 @@ export component SettingsPage inherits Rectangle {
     // The place list and the Advanced folds open or shut (the headless pictures set them).
     in-out property <bool> place-open: false;
     in-out property <bool> zoom-open: false;
-    in-out property <bool> agent-open: false;
     in-out property <bool> files-open: false;
     out property <length> content-h: list.content-height;
     // The terminal key's Change button and the first choice's box (window coordinates), for the e2e's clicks.
@@ -1675,60 +1647,6 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
             }
-            // Made always (the command field's focus is read), at no height while another section shows.
-            Rectangle {
-                visible: root.start-shown;
-                height: root.start-shown ? terminal-body.preferred-height : 0px;
-                terminal-body := VerticalLayout {
-                    GroupTitle { text: root.heading("Terminal and AI", "New terminal tabs"); }
-                    Card {
-                        tinted: root.query != "";
-                        StackRow {
-                            title: "Start with";
-                            line-error: root.start-note != "";
-                            line: root.start-note != "" ? root.start-note
-                                : root.term-start == 1 ? "Starts with the browser's helper: the AI can read and use the page in front."
-                                : "";
-                            VerticalLayout {
-                                spacing: 10px;
-                                // The tools' names are the one place the page names an AI (PR 30): the choice must
-                                // say which tool starts. The order is `term_prefs::StartWith::index`.
-                                if !root.narrow: Segmented {
-                                    labels: SettingsSections.start-labels;
-                                    chosen: root.term-start;
-                                    picked(i) => { root.start-picked(i); }
-                                }
-                                if root.narrow: VerticalLayout {
-                                    spacing: 4px;
-                                    for label[i] in SettingsSections.start-labels: Choice {
-                                        label: label;
-                                        on: root.term-start == i;
-                                        clicked => { root.start-picked(i); }
-                                    }
-                                }
-                                command := Field {
-                                    visible: root.term-start == 4;
-                                    height: root.term-start == 4 ? 34px : 0px;
-                                    glyph: Glyphs.terminal;
-                                    placeholder: "A command, as you would type it";
-                                    text <=> root.term-command;
-                                    edited(t) => { root.command-edited(t); }
-                                    accepted(t) => { root.command-done(t); }
-                                    escape => { root.close(); }
-                                }
-                                Text {
-                                    text: "Tabs already open are not changed.";
-                                    font-family: Theme.font-ui;
-                                    font-size: 11.5px;
-                                    color: Theme.dim;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             // ---- Keyboard. Made always (the e2e reads the Change buttons' boxes), at no height while another
             // section shows.
             Rectangle {
@@ -1849,117 +1767,6 @@ export component SettingsPage inherits Rectangle {
                         TextButton {
                             label: "Quit";
                             clicked => { DefaultBrowser.quit(); }
-                        }
-                    }
-                }
-            }
-            if root.shows(9, SettingsKeys.custom-agent): Accordion {
-                title: "Quick message agent";
-                open <=> root.agent-open;
-                forced: root.query != "";
-                Card {
-                    StackRow {
-                        title: "Custom agent";
-                        line: root.custom-note != "" ? root.custom-note
-                            : "The quick message bar lists it once it has a name and a command.";
-                        line-error: root.custom-note != "";
-                        HorizontalLayout {
-                            spacing: 8px;
-                            FloatField {
-                                horizontal-stretch: 1;
-                                placeholder: "Name, for example Aider";
-                                text <=> root.custom-name;
-                                edited(t) => { root.custom-edited("name", t); }
-                                escape => { root.close(); }
-                            }
-                            FloatField {
-                                width: 92px;
-                                placeholder: "Letter";
-                                text <=> root.custom-letter;
-                                edited(t) => { root.custom-edited("letter", t); }
-                                escape => { root.close(); }
-                            }
-                            // The icon the bar draws for it.
-                            Rectangle {
-                                width: 34px;
-                                Rectangle {
-                                    x: 8px;
-                                    y: (parent.height - 18px) / 2;
-                                    width: 18px;
-                                    height: 18px;
-                                    border-radius: 5px;
-                                    background: Theme.text-soft;
-                                    Text {
-                                        text: root.custom-letter-shown;
-                                        font-family: Theme.font-ui;
-                                        font-size: 11px;
-                                        font-weight: 700;
-                                        color: Theme.ground;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-                        FloatField {
-                            placeholder: "Command to start it, as you would type it";
-                            text <=> root.custom-command;
-                            edited(t) => { root.custom-edited("command", t); }
-                            escape => { root.close(); }
-                        }
-                    }
-                    StackRow {
-                        divider: true;
-                        title: "Models";
-                        line: "One per line. Default names no model.";
-                        Rectangle {
-                            height: 96px;
-                            border-radius: 8px;
-                            background: models-input.has-focus ? Theme.text.with-alpha(0.07) : Theme.field;
-                            border-width: Px.hair();
-                            border-color: models-input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.divider;
-                            clip: true;
-                            models-input := TextInput {
-                                x: 11px;
-                                y: 8px;
-                                width: parent.width - 22px;
-                                height: parent.height - 16px;
-                                single-line: false;
-                                wrap: no-wrap;
-                                font-family: Theme.font-mono;
-                                font-size: 12.5px;
-                                color: Theme.text;
-                                selection-background-color: Theme.accent.with-alpha(0.35);
-                                text <=> root.custom-models;
-                                accessible-label: "Models, one per line";
-                                edited => { root.custom-edited("models", self.text); }
-                            }
-                        }
-                    }
-                    StackRow {
-                        divider: true;
-                        title: "How a model is chosen";
-                        line: root.custom-how == 0
-                            ? "The agent restarts with this flag. {model} is the name."
-                            : "Typed into the agent before your message. {model} is the name.";
-                        Segmented {
-                            labels: ["Start flag", "Command in the session"];
-                            chosen: root.custom-how;
-                            picked(i) => { root.custom-how-picked(i); }
-                        }
-                        Field {
-                            glyph: Glyphs.terminal;
-                            placeholder: root.custom-how == 0 ? "--model {model}" : "/model {model}";
-                            text <=> root.custom-template;
-                            edited(t) => { root.custom-edited("template", t); }
-                            escape => { root.close(); }
-                        }
-                        Text {
-                            text: "For example: " + root.custom-example;
-                            font-family: Theme.font-mono;
-                            font-size: 11.5px;
-                            color: Theme.dim;
-                            wrap: word-wrap;
                         }
                     }
                 }

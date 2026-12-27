@@ -1,12 +1,11 @@
-//! The AI ready at once (PR 30; Max, 2026-12-07: "i want it to have claude open immediately when i open the terminal,
-//! maybe open it in the background immediately on browser launch and for new tabs maybe show a loading icon instead of
-//! the blank terminal until its loaded").
+//! The cover over a starting AI tool (PR 30; Max, 2026-12-07: "maybe show a loading icon instead of the blank terminal
+//! until its loaded").
 //!
-//! - `term-ai-ready`: with new tabs set to start a command (a stand-in for a tool that takes 2.5 s to draw), the
-//!   terminal's first tab starts in the background at launch: the panel is made but stays closed, nothing takes the
-//!   keys, the window stays parked. Opened while the command runs, the panel shows the loading cover ("Starting your
-//!   command...") over the body, not the shell's prompt; the cover goes once the command printed, and the printed row
-//!   is there. A new terminal tab shows the cover again until its command printed.
+//! - `term-ai-ready`: a tab that starts a command (a stand-in for a tool that takes 2.5 s to draw) is made with the
+//!   panel closed, as the quick message bar's first send makes one: nothing takes the keys, the window stays parked.
+//!   Opened while the command runs, the panel shows the loading cover ("Starting your command...") over the body, not
+//!   the shell's prompt; the cover goes once the command printed, and the printed row is there. A new terminal tab
+//!   shows the cover again until its command printed.
 
 use std::time::Duration;
 
@@ -31,20 +30,13 @@ fn tabs(s: &Value) -> Vec<Value> {
 
 /// `term-ai-ready`.
 pub fn ai_ready(ctx: &Ctx) -> Result<(), String> {
-    let mut run = Run::start_in(ctx, &format!("{}/boot", ctx.base), |p| {
-        std::fs::write(
-            p.join("settings.json"),
-            json!({"terminal_options": {"start_with": "custom", "custom_command": COMMAND}})
-                .to_string(),
-        )
-    })?;
+    let mut run = Run::start(ctx, &format!("{}/boot", ctx.base))?;
     run.wait_for("the boot page", Duration::from_secs(45), |s| {
         s["loaded"].as_u64().unwrap_or(0) >= 1
     })?;
     // Started in the background: made, closed, its tab waiting for the command.
-    let s = run.wait_for("the terminal made at launch", WAIT, |s| {
-        term(s)["prestarted"] == true && term(s)["made"] == true
-    })?;
+    run.cmd(json!({"do": "term-start", "command": COMMAND, "hidden": true}))?;
+    let s = run.wait_for("the terminal made", WAIT, |s| term(s)["made"] == true)?;
     check_park(&s)?;
     let t = term(&s);
     if t["open"] != false || !t["window"].is_null() || t["focused"] != false {

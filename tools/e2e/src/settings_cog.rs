@@ -15,9 +15,8 @@
 //!   Ctrl+Shift+K opens and hides the terminal from the window and from the panel, Ctrl+` no longer does, and it
 //!   works in the detached window too. Reset brings Ctrl+` back.
 //! - `settings-quick-key`: the same for the quick message bar's key (its row under the terminal's).
-//! - `settings-term-start`: "New terminal tabs start with" a command of the person's own: a new tab runs it (a
-//!   fake command that prints a mark); a command that is not found leaves the shell usable; tabs open before the
-//!   change are left as they are; "Shell only" starts plain shells again.
+//! - `term-plain-tabs`: a new terminal tab is a plain shell, also when an older version was set to start a tool in it; a
+//!   start command that does not exist leaves the shell usable.
 //! - `term-dock-list`: the panel's one dock button: the pointer resting on it opens the list and it goes when the
 //!   pointer leaves; a click keeps it; picking Bottom, Left, Right and Detached moves the panel each time; the list
 //!   in the detached window docks it again; the keyboard (Down, Enter) picks too.
@@ -563,51 +562,29 @@ fn tab_count(s: &Value) -> usize {
     term(s)["panel"]["tabs"].as_array().map_or(0, Vec::len)
 }
 
-/// `settings-term-start`.
-pub fn term_start(ctx: &Ctx) -> Result<(), String> {
-    let mut run = start(ctx)?;
-    let dir = shots_dir(ctx, &run)?;
-    resize(&mut run, 1100.0, 760.0)?;
-    // A tab open before the change: left as it is.
-    open(&mut run)?;
+/// `term-plain-tabs`: a new terminal tab is a plain shell, also with a profile whose older version was set to start a
+/// tool in it (that setting is gone since 2026-12-26). A start command that does not exist leaves the shell usable.
+pub fn plain_tabs(ctx: &Ctx) -> Result<(), String> {
     let mark = "fb-started-28";
-    run.cmd(json!({"do": "term-start", "index": 4, "command": format!("echo {mark}")}))?;
-    let s = terminal_section(&mut run)?;
-    check(
-        settings(&s)["term_start"] == 4 && settings(&s)["term_command"] == format!("echo {mark}"),
-        &format!("the page shows the custom start ({})", settings(&s)),
-        &s,
-    )?;
-    shot(&mut run, &dir, "settings-term-start")?;
-    let saved: Value = std::fs::read_to_string(run.profile().join("settings.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or(Value::Null);
-    check(
-        saved["terminal_options"]["start_with"] == "custom"
-            && saved["terminal_options"]["custom_command"] == format!("echo {mark}"),
-        &format!("the start is saved ({})", saved["terminal_options"]),
-        &s,
-    )?;
-    // Ctrl+W closes the settings tab (2026-12-12: Ctrl+, keeps it).
-    run.key("ctrl+w")?;
-    run.wait_for("the settings page closed", WAIT, |s| {
-        s["internal_page"].is_null()
+    let mut run = Run::start_in(ctx, &format!("{}/page-a", ctx.base), |p| {
+        let command = format!("echo {mark}");
+        let old = json!({"terminal_options": {"start_with": "custom", "custom_command": command}});
+        std::fs::write(p.join("settings.json"), old.to_string())
     })?;
-    let s = run.state().ok_or("no state")?;
-    check(
-        !has_row(&s, mark),
-        "the tab open before the change did not run the command",
-        &s,
-    )?;
-    // A new tab runs it.
+    run.wait_for("the page", Duration::from_secs(45), |s| {
+        s["loaded"].as_u64().unwrap_or(0) >= 1
+    })?;
+    open(&mut run)?;
     run.cmd(json!({"do": "term-new-tab"}))?;
-    run.wait_for("a new tab ran the start command", SHELL_WAIT, |s| {
-        tab_count(s) == 2 && has_row(s, mark)
+    run.wait_for("a second tab, plain", SHELL_WAIT, |s| {
+        tab_count(s) == 2 && shell_ready(s)
     })?;
+    std::thread::sleep(Duration::from_millis(1200));
+    let s = run.cmd(json!({"do": "still-hold", "ms": 0}))?;
+    check(!has_row(&s, mark), "no tab ran the old start command", &s)?;
     // A command that is not found: it is typed (the shell's error names it), and the shell stays and answers.
     let missing = "fb-no-such-command-28";
-    run.cmd(json!({"do": "term-start", "index": 4, "command": missing}))?;
+    run.cmd(json!({"do": "term-start", "command": missing}))?;
     run.cmd(json!({"do": "term-new-tab"}))?;
     // Two rows name it: the line it was typed on and the shell's error under it.
     run.wait_for(
@@ -620,33 +597,6 @@ pub fn term_start(ctx: &Ctx) -> Result<(), String> {
         },
     )?;
     run_line(&mut run, "echo fb-still-here", "fb-still-here")?;
-    // Shell only again, with a custom command that would print a mark of its own still saved: a new tab runs
-    // nothing, given time to have run it.
-    // PR 30: Antigravity is a choice of its own, saved as `agy` (not run here: it would start a real session).
-    let s = run.cmd(json!({"do": "term-start", "index": 3}))?;
-    let saved: Value = std::fs::read_to_string(run.profile().join("settings.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or(Value::Null);
-    check(
-        saved["terminal_options"]["start_with"] == "agy",
-        &format!("Antigravity is saved ({})", saved["terminal_options"]),
-        &s,
-    )?;
-    let plain_mark = "fb-plain-28";
-    run.cmd(json!({"do": "term-start", "index": 4, "command": format!("echo {plain_mark}")}))?;
-    run.cmd(json!({"do": "term-start", "index": 0}))?;
-    run.cmd(json!({"do": "term-new-tab"}))?;
-    run.wait_for("a fourth tab, plain", SHELL_WAIT, |s| {
-        tab_count(s) == 4 && shell_ready(s)
-    })?;
-    std::thread::sleep(Duration::from_millis(1200));
-    let s = run.cmd(json!({"do": "still-hold", "ms": 0}))?;
-    check(
-        !has_row(&s, plain_mark) && !has_row(&s, mark),
-        "a plain tab ran no start command",
-        &s,
-    )?;
     run.quit()
 }
 

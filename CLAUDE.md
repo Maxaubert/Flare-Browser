@@ -273,11 +273,11 @@ Design: [docs/spec.md](docs/spec.md). Build order and PR scopes: [docs/plan.md](
   `quick_key_glue.rs`) and registered with Windows only while the window is in front and the terminal does not have
   the keys (`fb_win::front_key`; `changed term-focused` in `app.slint` re-syncs it; never under `--e2e`); e2e
   `settings-quick-key`, `quick-page-keys` (hidden desktop). Its unit test registers Ctrl+Alt+Shift+F24 on a
-  message-only window, never Ctrl+Space (a hot key is session-wide). Agent and model pickers (quick-message.md 2.7):
+  message-only window, never Ctrl+Space (a hot key is session-wide). One model list of the tools found on PATH, no settings (quick-message.md 2.7):
   `quick_agent.rs` (pure), `quick_picker.rs`; hookless agents are live while the process `Panel::watch_agents` found for them runs
   and get texts only once settled (`term::AGENT_SETTLE`, `quick_send::START_PROMPTS`); a restart keeps the old tab until
   the new agent took the text (`quick_glue::Restart`); never hold an emulator lock across a second `emu()`; under
-  `--e2e` only stand-ins start (`quick-agent-cmd`, the custom agent's command) and no model list is read; e2e `quick-pick`.
+  `--e2e` only stand-ins start (`quick-agent-cmd`, `term-start`) and no model list is read; e2e `quick-pick`.
   Its glow is drawn in Rust under the snapshot (`quick_glow.rs`, page colour `quick_tone.rs`, e2e `quick-glow`, `quick-flicker`: never a clipped or scaled capture, it flashes the page; `quick-tone-cost`). With
   HDR on, DWM blends layered windows in linear light: translucent pixels look stronger on dark pages (`fb_win::advanced_color`, 2.2).
 - Agent list and card queue (docs/quick-message.md 2.8): one `agents.rs` `Session` per terminal tab, keyed by its id

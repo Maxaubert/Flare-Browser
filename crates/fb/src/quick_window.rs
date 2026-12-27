@@ -1990,8 +1990,7 @@ fn wire(w: &QuickWindow, win: WinId) {
     w.on_key(move |text, ctrl, shift, alt, repeat| {
         crate::window_chord(&text, ctrl, shift, alt, repeat, win)
     });
-    // The pickers (`quick_picker.rs`).
-    w.on_agent_picked(move |i| with_win(win, move |c| c.picker_agent(i)));
+    // The model list (`quick_picker.rs`).
     w.on_model_picked(move |i| with_win(win, move |c| c.picker_model(i)));
     w.on_undo(move || with_win(win, Ctl::picker_undo));
     w.on_menu_changed(move |m| with_win(win, move |c| c.picker_menu(m)));

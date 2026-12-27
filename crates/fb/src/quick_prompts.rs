@@ -382,8 +382,9 @@ impl Ctl {
             .map(|i| PickRow {
                 name: format!("/{}", list[i].name).into(),
                 on: false,
-                dim: false,
                 hint: clean_text(&list[i].text, 80).into(),
+                icon: -1,
+                first: false,
             })
             .collect();
         let open = !rows.is_empty() && !self.win.quick.slash_shut;

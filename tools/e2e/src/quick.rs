@@ -966,10 +966,8 @@ pub fn send(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
         front_title(s, "fb-e2e nav 1")
     })?;
-    // New tabs start the stand-in from now on (set after the launch, so nothing started it in the background). The
-    // launch's background start runs 1.5 s after it: wait that out, or a fast page load lets it see the new choice.
-    std::thread::sleep(Duration::from_secs(2));
-    let s = run.cmd(json!({"do": "term-start", "index": 4, "command": lines(ctx)}))?;
+    // New tabs start the stand-in from now on.
+    let s = run.cmd(json!({"do": "term-start", "command": lines(ctx)}))?;
     check(
         s["term"]["made"] == false,
         "no session before the first send",
@@ -1310,16 +1308,11 @@ fn send_dot_more(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
 /// paste on too, so it is no proof that Claude runs. A shell whose start command turned it on and went back to the
 /// prompt, with no helper session, gets nothing: the "not connected" card, whose button only opens the terminal.
 fn unlinked_shell(ctx: &Ctx) -> Result<(), String> {
-    let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
-        std::fs::write(
-            p.join("settings.json"),
-            json!({"terminal_options": {"start_with": "custom", "custom_command": UNLINKED}})
-                .to_string(),
-        )
-    })?;
+    let mut run = Run::start(ctx, &format!("{}/nav-1", ctx.base))?;
     run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
         front_title(s, "fb-e2e nav 1")
     })?;
+    run.cmd(json!({"do": "term-start", "command": UNLINKED, "hidden": true}))?;
     let s = run.wait_for(
         "the prompt back, bracketed paste on",
         Duration::from_secs(90),
@@ -1504,16 +1497,11 @@ fn reply() -> Value {
 /// through the bar's send. A permission notice shows "Claude needs you" (`quick-card-notice.png`), and its button
 /// opens the terminal.
 pub fn card(ctx: &Ctx) -> Result<(), String> {
-    let mut run = Run::start_in(ctx, &format!("{}/nav-1", ctx.base), |p| {
-        std::fs::write(
-            p.join("settings.json"),
-            json!({"terminal_options": {"start_with": "custom", "custom_command": keys(ctx)}})
-                .to_string(),
-        )
-    })?;
+    let mut run = Run::start(ctx, &format!("{}/nav-1", ctx.base))?;
     run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
         front_title(s, "fb-e2e nav 1")
     })?;
+    run.cmd(json!({"do": "term-start", "command": keys(ctx), "hidden": true}))?;
     let s = run.wait_for("the stand-in ready, hidden", WAIT, |s| {
         tab(s)["bracketed"] == true
             && tab(s)["live"] == true
@@ -1693,6 +1681,9 @@ pub fn card(ctx: &Ctx) -> Result<(), String> {
         s["card"]["shown"] == false && sent(s).iter().any(|t| t == "order the Kjell one")
     })?;
     check(s["term"]["open"] != true, "the terminal stays closed", &s)?;
+    // Its Enter goes a moment after its text. A prompt that opens before it holds the Enter back, with a card of its own
+    // that says so (seen on a busy PC): not what is looked at here.
+    std::thread::sleep(Duration::from_millis(1000));
 
     // A permission prompt: "Claude needs you", and its button opens the terminal.
     run.cmd(json!({"do": "card", "method": "notice", "params": {
@@ -2238,7 +2229,7 @@ pub(crate) fn click(run: &mut Run, what: &str, n: usize) -> Result<Value, String
     run.cmd(json!({"do": "quick-click", "what": what, "n": n}))
 }
 
-/// The custom agent's stand-in in `quick-pick`: a Node program with no hooks (no helper session, as Codex or Aider)
+/// Codex's and Antigravity's stand-in in `quick-pick`: a Node program with no hooks (no helper session)
 /// that turns bracketed paste on, prints the flags it was started with (`args: ...`), says it is ready, then prints
 /// each line it reads as `got <n>: <line>` (see [`lines`]). Written as a file, so its flags reach it as arguments.
 pub(crate) const ECHO_AGENT: &str = "process.stdin.setRawMode(true); let n = 0, b = ''; \
@@ -2249,19 +2240,17 @@ process.stdout.write(String.fromCharCode(27) + '[?2004h'); \
 console.log('ar' + 'gs: ' + process.argv.slice(2).join(' ')); \
 setTimeout(() => console.log('stand' + '-in ready'), 1000);\n";
 
-/// `quick-pick`: the bar's agent and model pickers (docs/quick-message.md 2.7; the mockup
-/// `2026-12-09-agent-model-picker.html`). With nothing running, the bar shows Claude's icon and the Default model;
-/// the agent's name and Alt+A show over the icon. A click on the icon opens the agent menu (the window grows and its
-/// shape takes the menu in), Up and Down move its ring and Escape closes the menu only, the bar staying open with the
-/// keys. Alt+A opens it from the keys; End goes to the custom agent, which cannot be picked while it is not set up.
-/// Ctrl+M opens the model menu: Down and Enter pick Opus, which is saved. The chip's click and a row's click pick
-/// Default again; Codex picked by a click lists its models. Then a Claude stand-in (with the helper's session) is
-/// started by a send; Opus picked, the next send types `/model opus` first and then the text. A custom agent set up
-/// on the settings page (a stand-in with no hooks) is picked: the restart line shows under the bar, Undo and Escape
-/// take it back; picked again with its model `m1`, Enter restarts the terminal with it (`--model m1` as its flag) and
-/// the text reaches it once it is ready, the old tab gone, and a card says its replies are in the terminal. A second
-/// text goes with no card and its send dot goes; once the stand-in ended, another program with bracketed paste in the
-/// same shell gets nothing.
+/// `quick-pick`: the bar's model list (docs/quick-message.md 2.7). With nothing running and nothing picked yet, the
+/// chip shows Claude's icon and Sonnet; what it does and Ctrl+M show over it. A click on it opens one list of every
+/// tool's models on the row in use (the window grows and its shape takes the list in), Down moves the ring and Escape
+/// closes the list only, the bar staying open with the keys. Alt+A opens it from the keys, End and Home go to its ends.
+/// Opus by the keys and Fable by the pointer are picked and saved; a Codex model puts Codex's icon in the chip, and
+/// the next open begins with it. Then a Claude stand-in (with the helper's session) is started by a send; Opus picked,
+/// the next send types `/model opus` first and then the text. A Codex model picked while Claude runs: the restart line
+/// shows under the bar, Undo and Escape take it back; picked again, Enter restarts the terminal with Codex's stand-in
+/// (no hooks, `-m <id>` as its flag) and the text reaches it once it is ready, the old tab gone, and a card says its
+/// replies are in the terminal; then the same with an Antigravity model. A second text goes with no card and its send
+/// dot goes; once the stand-in ended, another program with bracketed paste in the same shell gets nothing.
 pub fn pick(ctx: &Ctx) -> Result<(), String> {
     let node = std::process::Command::new("node")
         .arg("--version")
@@ -2277,58 +2266,70 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
     let s = open_bar(ctx, &mut run, "quick-pick-open")?;
     let p = picker(&s);
     check(
-        picked(&s, "claude", "default")
+        picked(&s, "claude", "sonnet")
             && p["icon"] == 0
-            && p["shown_name"] == "Claude"
-            && p["shown_model"] == "Default"
+            && p["shown_model"] == "Sonnet"
             && p["has_models"] == true
+            && p["saved"].is_null()
             && p["pending"] == false
             && p["menu"] == 0,
-        &format!("Claude and Default with nothing running ({p})"),
+        &format!("Claude Sonnet with nothing running and nothing picked yet ({p})"),
         &s,
     )?;
-    // The agent's name and key over its icon, a moment after the pointer comes.
-    click(&mut run, "hover-agent", 0)?;
+    // One list: every tool's models, one tool after the other (under the e2e the fallback lists).
+    let rows = rows_of(&s);
+    let tools: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    check(
+        rows[..4]
+            .iter()
+            .map(|r| r.1.as_str())
+            .eq(["fable", "opus", "sonnet", "haiku"])
+            && tools.iter().filter(|t| **t == "codex").count() > 3
+            && tools.iter().filter(|t| **t == "agy").count() > 3
+            && tools.windows(2).filter(|w| w[0] != w[1]).count() == 2
+            && rows.iter().all(|r| r.1 != "default"),
+        &format!("the list ({rows:?})"),
+        &s,
+    )?;
+    // What the chip does and its key, a moment after the pointer comes.
+    click(&mut run, "hover-chip", 0)?;
     let s = quick_shot_until(ctx, &mut run, "quick-pick-tip", |s| {
         picker(s)["tip_shown"] == true
     })?;
     check(
-        picker(&s)["tip"] == "Claude  Alt+A",
-        &format!(
-            "the tip names the agent and its key ({})",
-            picker(&s)["tip"]
-        ),
+        picker(&s)["tip"] == "Choose a model  Ctrl+M",
+        &format!("the tip ({})", picker(&s)["tip"]),
         &s,
     )?;
-    // A click on the icon opens the agent menu over it; the window's shape takes the menu in.
-    click(&mut run, "agent", 0)?;
-    let s = quick_shot_until(ctx, &mut run, "quick-pick-agent-menu", |s| {
-        picker(s)["menu"] == 1 && s["quick"]["window"]["hit"]["in_menu_row"] == true
+    // A click on the chip opens the list over it, on the row in use; the window's shape takes the list in.
+    click(&mut run, "chip", 0)?;
+    let s = quick_shot_until(ctx, &mut run, "quick-pick-list", |s| {
+        picker(s)["menu"] == 2 && s["quick"]["window"]["hit"]["in_menu_row"] == true
     })?;
     check(
         picker(&s)["kb"] == false
+            && picker(&s)["hi"] == 2
             && picker(&s)["extra_h"].as_f64().unwrap_or(0.0) > 100.0
             && s["quick"]["window"]["shape_parts"].as_u64().unwrap_or(0) >= 2,
         &format!(
-            "the menu by the pointer, the window taller ({}, {})",
+            "the list by the pointer, the window taller ({}, {})",
             picker(&s),
             s["quick"]["window"]
         ),
         &s,
     )?;
-    press(&mut run, "down")?;
     let s = press(&mut run, "down")?;
     check(
-        picker(&s)["hi"] == 2 && picker(&s)["kb"] == true,
+        picker(&s)["hi"] == 3 && picker(&s)["kb"] == true,
         &format!("Down moves the ring ({})", picker(&s)),
         &s,
     )?;
-    // Escape closes the menu, not the bar; the keys stay in its field.
+    // Escape closes the list, not the bar; the keys stay in its field.
     press(&mut run, "escape")?;
-    let s = run.wait_for("the menu closed, the bar open", WAIT, |s| {
+    let s = run.wait_for("the list closed, the bar open", WAIT, |s| {
         picker(s)["menu"] == 0 && s["quick"]["state"] == "open"
     })?;
-    check(picked(&s, "claude", "default"), "nothing was picked", &s)?;
+    check(picked(&s, "claude", "sonnet"), "nothing was picked", &s)?;
     run.cmd(json!({"do": "type-here", "text": "x"}))?;
     let s = fresh_state(&mut run)?;
     check(
@@ -2336,95 +2337,110 @@ pub fn pick(ctx: &Ctx) -> Result<(), String> {
         &format!("the field kept the keys ({})", s["quick"]["text"]),
         &s,
     )?;
-    // Alt+A opens it from the keys, its ring on the agent in use; End goes to the custom agent, not set up yet.
+    // Alt+A opens it too; End and Home go to its ends.
     let s = chord(&mut run, "alt+a")?;
     check(
-        picker(&s)["menu"] == 1 && picker(&s)["hi"] == 0 && picker(&s)["kb"] == true,
-        &format!("Alt+A opened the agent menu ({})", picker(&s)),
+        picker(&s)["menu"] == 2 && picker(&s)["hi"] == 2 && picker(&s)["kb"] == true,
+        &format!("Alt+A opened the list ({})", picker(&s)),
         &s,
     )?;
     let s = press(&mut run, "end")?;
-    check(picker(&s)["hi"] == 3, "End: the last row", &s)?;
+    check(picker(&s)["hi"] == rows.len() - 1, "End: the last row", &s)?;
     let s = press(&mut run, "home")?;
     check(picker(&s)["hi"] == 0, "Home: the first row", &s)?;
-    press(&mut run, "end")?;
-    press(&mut run, "enter")?;
-    let s = run.wait_for("the menu closed", WAIT, |s| picker(s)["menu"] == 0)?;
-    check(
-        picked(&s, "claude", "default"),
-        "the custom agent with nothing set up cannot be picked",
-        &s,
-    )?;
-    // Ctrl+M: the model menu; Down and Enter pick Opus, saved.
-    let s = chord(&mut run, "ctrl+m")?;
-    check(
-        picker(&s)["menu"] == 2
-            && picker(&s)["models"] == json!(["default", "opus", "sonnet", "haiku"]),
-        &format!("Ctrl+M opened Claude's models ({})", picker(&s)),
-        &s,
-    )?;
-    press(&mut run, "down")?;
-    press(&mut run, "enter")?;
+    press(&mut run, "escape")?;
+    // By the keys: Opus, saved.
+    choose(&mut run, "claude", "opus")?;
     let s = quick_shot_until(ctx, &mut run, "quick-pick-opus", |s| {
-        picked(s, "claude", "opus") && picker(s)["menu"] == 0
+        picker(s)["shown_model"] == "Opus"
     })?;
     check(
-        picker(&s)["shown_model"] == "Opus"
-            && picker(&s)["model_changes"] == true
-            && picker(&s)["saved"] == json!(["claude", "opus"]),
+        picker(&s)["model_changes"] == true && picker(&s)["saved"] == json!(["claude", "opus"]),
         &format!("Opus shown and saved ({})", picker(&s)),
         &s,
     )?;
-    // By the pointer: the chip opens the model menu, its first row is Default.
+    // By the pointer: the first row.
     click(&mut run, "chip", 0)?;
-    run.wait_for("the model menu", WAIT, |s| picker(s)["menu"] == 2)?;
+    run.wait_for("the list", WAIT, |s| picker(s)["menu"] == 2)?;
     click(&mut run, "row", 0)?;
-    let s = run.wait_for("Default by a click", WAIT, |s| {
-        picked(s, "claude", "default") && picker(s)["menu"] == 0
+    let s = run.wait_for("Fable by a click", WAIT, |s| {
+        picked(s, "claude", "fable") && picker(s)["menu"] == 0
     })?;
     check(s["quick"]["state"] == "open", "the bar stays open", &s)?;
-    // Codex by a click: its icon and its models (the fallback list: the e2e reads nothing of this PC's).
-    click(&mut run, "agent", 0)?;
-    run.wait_for("the agent menu", WAIT, |s| picker(s)["menu"] == 1)?;
-    click(&mut run, "row", 1)?;
+    // A Codex model: its icon in the chip, and nothing to restart with nothing running.
+    let codex = first_of(&rows, "codex");
+    choose(&mut run, "codex", &codex)?;
     let s = quick_shot_until(ctx, &mut run, "quick-pick-codex", |s| {
-        picked(s, "codex", "default")
+        picker(s)["icon"] == 1
     })?;
     check(
-        picker(&s)["icon"] == 1
-            && picker(&s)["shown_name"] == "Codex"
-            && picker(&s)["pending"] == false
-            && picker(&s)["models"].as_array().is_some_and(|m| m.len() > 3),
-        &format!(
-            "Codex, nothing to restart with nothing running ({})",
-            picker(&s)
-        ),
+        picker(&s)["shown_name"] == "Codex" && picker(&s)["pending"] == false,
+        &format!("Codex picked ({})", picker(&s)),
         &s,
     )?;
-    // Back to Claude by the keys.
-    chord(&mut run, "alt+a")?;
-    press(&mut run, "home")?;
-    press(&mut run, "enter")?;
-    run.wait_for("Claude again", WAIT, |s| picked(s, "claude", "default"))?;
+    // The next open begins with it.
+    press(&mut run, "escape")?;
+    run.wait_for("the bar closed", WAIT, quick_closed)?;
+    let s = open_bar(ctx, &mut run, "quick-pick-again")?;
+    check(
+        picked(&s, "codex", &codex),
+        &format!("the last pick ({})", picker(&s)),
+        &s,
+    )?;
+    choose(&mut run, "claude", "sonnet")?;
     press(&mut run, "escape")?;
     run.wait_for("the bar closed", WAIT, quick_closed)?;
     pick_send(ctx, &mut run)?;
     run.quit()
 }
 
-/// `quick-pick`'s sends: Claude's stand-in, `/model` before the text, then the custom agent's restart.
+/// The list's rows: each model's tool and id.
+fn rows_of(s: &Value) -> Vec<(String, String)> {
+    let word = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    (picker(s)["rows"].as_array().into_iter().flatten())
+        .map(|r| (word(&r[0]), word(&r[1])))
+        .collect()
+}
+
+/// The first model the list has of `tool`.
+fn first_of(rows: &[(String, String)], tool: &str) -> String {
+    rows.iter()
+        .find(|r| r.0 == tool)
+        .map(|r| r.1.clone())
+        .unwrap_or_default()
+}
+
+/// Picks `model` of `tool` in the open bar's list by the keys.
+pub(crate) fn choose(run: &mut Run, tool: &str, model: &str) -> Result<(), String> {
+    let s = chord(run, "ctrl+m")?;
+    let at = rows_of(&s)
+        .iter()
+        .position(|r| r.0 == tool && r.1 == model)
+        .ok_or_else(|| format!("no {tool} {model} in the list ({})", picker(&s)))?;
+    press(run, "home")?;
+    for _ in 0..at {
+        press(run, "down")?;
+    }
+    press(run, "enter")?;
+    run.wait_for(&format!("{tool} {model} picked"), WAIT, |s| {
+        picked(s, tool, model) && picker(s)["menu"] == 0
+    })?;
+    Ok(())
+}
+
+/// `quick-pick`'s sends: Claude's stand-in, `/model` before the text, then a restart with Codex's.
 fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     const FIRST: &str = "fb-pick first";
     const SECOND: &str = "fb-pick second";
     const THIRD: &str = "fb-pick third";
-    // Claude starts as the stand-in with the helper's session (the e2e's "New terminal tabs start with").
-    run.cmd(json!({"do": "term-start", "index": 4, "command": lines(ctx)}))?;
+    // Claude starts as the stand-in with the helper's session (the e2e's start command).
+    run.cmd(json!({"do": "term-start", "command": lines(ctx)}))?;
     open_bar(ctx, run, "quick-pick-first")?;
     run.cmd(json!({"do": "type-here", "text": FIRST}))?;
     press(run, "enter")?;
     wait_got(run, 1, FIRST)?;
     let s = run.wait_for("Claude runs", WAIT, |s| {
-        picker(s)["running"] == json!(["claude", "default"])
+        picker(s)["running"] == json!(["claude", "sonnet"])
     })?;
     check(
         tab(&s)["agent"] == "claude",
@@ -2433,12 +2449,8 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     )?;
     // Opus: `/model opus` goes first, then the text, each its own line.
     open_bar(ctx, run, "quick-pick-model")?;
-    chord(run, "ctrl+m")?;
-    press(run, "down")?;
-    press(run, "enter")?;
-    let s = run.wait_for("Opus picked", WAIT, |s| {
-        picked(s, "claude", "opus") && picker(s)["menu"] == 0
-    })?;
+    choose(run, "claude", "opus")?;
+    let s = fresh_state(run)?;
     check(
         picker(&s)["pending"] == false && picker(&s)["model_changes"] == true,
         "the same agent: no restart, the model changes",
@@ -2464,37 +2476,25 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     )?;
     queued_model(ctx, run)?;
     restart_fails(ctx, run)?;
-    // The custom agent, set up on the settings page: a stand-in with no hooks.
+    // Codex and Antigravity: one stand-in with no hooks. Its flags show in its first row.
     let dir = shots_dir(ctx, run)?;
     let script = dir.join("fb-echo-agent.js");
     std::fs::write(&script, ECHO_AGENT).map_err(|e| format!("{}: {e}", script.display()))?;
     let command = format!("node '{}'", script.to_string_lossy().replace('\\', "/"));
-    // Codex's stand-in is the same program: its flags (`-m <id>`) show in its first row.
-    run.cmd(json!({"do": "quick-agent-cmd", "agent": "codex", "command": command}))?;
-    let s = run.cmd(
-        json!({"do": "quick-custom", "how": 0, "name": "Echo", "letter": "e",
-        "command": command, "models": "m1\nm2\n", "template": "--model {model}"}),
-    )?;
-    check(
-        picker(&s)["custom"]["name"] == "Echo"
-            && picker(&s)["custom"]["models"] == json!(["m1", "m2"]),
-        &format!("the custom agent is set up ({})", picker(&s)["custom"]),
-        &s,
-    )?;
-    open_bar(ctx, run, "quick-pick-custom")?;
-    chord(run, "alt+a")?;
-    press(run, "end")?;
-    press(run, "enter")?;
+    for agent in ["codex", "agy"] {
+        run.cmd(json!({"do": "quick-agent-cmd", "agent": agent, "command": command}))?;
+    }
+    let s = open_bar(ctx, run, "quick-pick-restart")?;
+    let model = first_of(&rows_of(&s), "codex");
+    choose(run, "codex", &model)?;
     let s = quick_shot_until(ctx, run, "quick-pick-restart-line", |s| {
         picker(s)["pending"] == true
             && picker(s)["shown_pending"] == true
             && s["quick"]["window"]["hit"]["in_undo"] == true
     })?;
     check(
-        picker(&s)["icon"] == 3
-            && picker(&s)["shown_name"] == "Echo"
-            && picked(&s, "custom", "default"),
-        &format!("Echo picked, the restart line shown ({})", picker(&s)),
+        picker(&s)["icon"] == 1 && picker(&s)["note"] == "Restarts the terminal with Codex",
+        &format!("Codex picked, the restart line shown ({})", picker(&s)),
         &s,
     )?;
     // Undo takes it back to the agent that runs (Claude with Sonnet).
@@ -2506,52 +2506,42 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &s,
     )?;
     // Escape does too, before it closes the bar.
-    chord(run, "alt+a")?;
-    press(run, "end")?;
-    press(run, "enter")?;
-    run.wait_for("Echo again", WAIT, |s| picker(s)["pending"] == true)?;
+    choose(run, "codex", &model)?;
     press(run, "escape")?;
     let s = run.wait_for("Escape undid it", WAIT, |s| picker(s)["pending"] == false)?;
     check(s["quick"]["state"] == "open", "the bar is still open", &s)?;
-    // Echo with m1: Enter restarts the terminal with it.
-    chord(run, "alt+a")?;
-    press(run, "end")?;
-    press(run, "enter")?;
-    run.wait_for("Echo once more", WAIT, |s| picker(s)["pending"] == true)?;
-    chord(run, "ctrl+m")?;
-    press(run, "down")?;
-    press(run, "enter")?;
-    let s = run.wait_for("m1 picked", WAIT, |s| picked(s, "custom", "m1"))?;
-    check(picker(&s)["shown_model"] == "m1", "the chip names m1", &s)?;
+    // Once more: Enter restarts the terminal with it.
+    choose(run, "codex", &model)?;
+    let s = fresh_state(run)?;
     let old = tab(&s)["id"].clone();
     run.cmd(json!({"do": "type-here", "text": THIRD}))?;
     press(run, "enter")?;
     let s = run.wait_for(
         "the stand-in started with its flag",
         Duration::from_secs(60),
-        |s| crate::term::has_row(s, "args: --model m1"),
+        |s| crate::term::has_row(s, &format!("args: -m {model}")),
     )?;
     // Until it took the text, the old tab stays behind it (a failed start would go back to it).
     check(
         tab_count(&s) == 2
             && s["quick"]["restart"]["old"] == old
             && front(&s)["id"] != old
-            && front(&s)["agent"] == "custom"
-            && front(&s)["model"] == "m1",
+            && front(&s)["agent"] == "codex"
+            && front(&s)["model"] == model,
         &format!(
-            "a new tab in front running Echo with m1, the old one kept ({}, {})",
+            "a new tab in front running Codex with {model}, the old one kept ({}, {})",
             front(&s),
             s["quick"]["restart"]
         ),
         &s,
     )?;
     let (s, row) = wait_got(run, 1, THIRD)?;
-    println!("  the custom agent read: {row:?}");
+    println!("  the stand-in read: {row:?}");
     check(
         tab(&s)["agent_live"] == true
             && tab(&s)["agent_settled"] == true
-            && picker(&s)["running"] == json!(["custom", "m1"]),
-        &format!("Echo runs and takes the bar's texts ({})", tab(&s)),
+            && picker(&s)["running"] == json!(["codex", model]),
+        &format!("Codex runs and takes the bar's texts ({})", tab(&s)),
         &s,
     )?;
     let s = run.wait_for("the old tab closed", WAIT, |s| tab_count(s) == 1)?;
@@ -2562,14 +2552,14 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     )?;
     // No hook will come: a card says where its replies are, and the send dot does not wait for one.
     let s = run.wait_for("the replies-in-the-terminal card", WAIT, |s| {
-        card_title(s) == "Echo replies in the terminal"
+        card_title(s) == "Codex replies in the terminal"
     })?;
     check(
         picker(&s)["noticed"] == tab(&s)["id"],
         "said once for this start",
         &s,
     )?;
-    codex_restart(ctx, run)?;
+    agy_restart(ctx, run)?;
     // A second send: no card this time, and the send dot does not wait for a hook that never comes.
     let cards = fresh_state(run)?["quick"]["cards"].as_u64().unwrap_or(0);
     open_bar(ctx, run, "quick-pick-echo-again")?;
@@ -2611,7 +2601,7 @@ fn pick_send(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     run.cmd(json!({"do": "type-here", "text": LAST}))?;
     press(run, "enter")?;
     let s = run.wait_for("the not-connected card", WAIT, |s| {
-        quick_closed(s) && card_title(s) == "Codex is not connected"
+        quick_closed(s) && card_title(s) == "Antigravity is not connected"
     })?;
     check(
         !sent(&s).iter().any(|t| t == LAST) && s["quick"]["held"].is_null(),
@@ -2632,12 +2622,7 @@ fn queued_model(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         json!({"turn": "start", "prompt": "typedintheterminal"}),
     )?;
     open_bar(ctx, run, "quick-pick-queued")?;
-    chord(run, "ctrl+m")?;
-    press(run, "down")?;
-    press(run, "enter")?;
-    run.wait_for("Sonnet picked", WAIT, |s| {
-        picked(s, "claude", "sonnet") && picker(s)["menu"] == 0
-    })?;
+    choose(run, "claude", "sonnet")?;
     run.cmd(json!({"do": "type-here", "text": AFTER}))?;
     press(run, "enter")?;
     run.wait_for("held behind the turn", WAIT, |s| {
@@ -2668,6 +2653,68 @@ fn queued_model(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     Ok(())
 }
 
+/// `quick-pick-asks` (2026-12-26): in a running conversation Claude Code asks "Switch model?" after `/model`, and a text
+/// pasted into the question is lost. The stand-in asks the same way and swallows all but an Enter: the bar says Yes, and
+/// the text comes whole after it.
+pub fn pick_asks(ctx: &Ctx) -> Result<(), String> {
+    const FIRST: &str = "fb-asks first";
+    const SECOND: &str = "fb-asks second";
+    const NEVER: &str = "fb-asks never";
+    let mut run = Run::start(ctx, &format!("{}/nav-1", ctx.base))?;
+    run.wait_for("the page fb-e2e nav 1", Duration::from_secs(45), |s| {
+        front_title(s, "fb-e2e nav 1")
+    })?;
+    let script = shots_dir(ctx, &run)?.join("fb-asks.js");
+    let source = format!(
+        "process.stdin.setRawMode(true); let n = 0, b = '', ask = false; const say = s => console.log(s); \
+globalThis.mcp = require('child_process').spawn('{}', ['--helper-mcp'], {{ stdio: ['pipe', 'ignore', 'ignore'] }}); \
+process.stdin.on('data', d => {{ d = d.toString(); \
+if (ask) {{ if (d === '\\r') {{ ask = false; process.stdout.write('\\x1b[2J\\x1b[H'); say('> /model opus'); say('  Set model to Opus'); }} return; }} \
+for (const c of d) {{ if (c !== '\\r') {{ b += c; continue; }} n++; \
+if (b.includes('/model')) {{ ask = true; say('Switch model?'); say('\\u276f 1. Yes, switch to Opus'); say('  2. No, go back'); }} \
+else say('got ' + n + ': ' + b.split('\\x1b').join('^[')); b = ''; }} }}); \
+process.stdout.write('\\x1b[?2004h'); setTimeout(() => say('stand-in ready'), 1000);\n",
+        exe_path(ctx)
+    );
+    std::fs::write(&script, source).map_err(|e| format!("{}: {e}", script.display()))?;
+    let command = format!("node '{}'", script.to_string_lossy().replace('\\', "/"));
+    run.cmd(json!({"do": "term-start", "command": command}))?;
+    open_bar(ctx, &mut run, "quick-asks-first")?;
+    run.cmd(json!({"do": "type-here", "text": FIRST}))?;
+    press(&mut run, "enter")?;
+    wait_got(&mut run, 1, FIRST)?;
+    open_bar(ctx, &mut run, "quick-asks-model")?;
+    choose(&mut run, "claude", "opus")?;
+    run.cmd(json!({"do": "type-here", "text": SECOND}))?;
+    press(&mut run, "enter")?;
+    let (s, _) = wait_got(&mut run, 3, SECOND)?;
+    check(
+        crate::term::has_row(&s, "Set model to Opus") && tab(&s)["model"] == "opus",
+        &format!("the question got its yes ({})", tab(&s)),
+        &s,
+    )?;
+    // A permission prompt opens while a text waits behind its line: no Yes and no text goes into it.
+    open_bar(ctx, &mut run, "quick-asks-waits")?;
+    choose(&mut run, "claude", "haiku")?;
+    run.cmd(json!({"do": "type-here", "text": NEVER}))?;
+    press(&mut run, "enter")?;
+    run.wait_for("the question again", WAIT, |s| {
+        !s["quick"]["after_prelude"].is_null()
+    })?;
+    helper(&mut run, "notice", json!({"kind": "permission_request"}))?;
+    let s = run.wait_for("the text refused", WAIT, |s| {
+        s["quick"]["after_prelude"].is_null()
+    })?;
+    std::thread::sleep(Duration::from_secs(1));
+    let last = fresh_state(&mut run)?;
+    check(
+        !sent(&last).iter().any(|t| t == NEVER) && got(&last, 5).is_none(),
+        "nothing went into the prompt",
+        &s,
+    )?;
+    run.quit()
+}
+
 /// The terminal's tab in front.
 fn front(s: &Value) -> &Value {
     let i = s["term"]["panel"]["active"].as_u64().unwrap_or(0);
@@ -2679,7 +2726,7 @@ fn tab_count(s: &Value) -> usize {
     s["term"]["panel"]["tabs"].as_array().map_or(0, Vec::len)
 }
 
-/// Review of PR 52: a restart whose agent does not start never costs the session that ran. The custom agent's
+/// Review of PR 52: a restart whose agent does not start never costs the session that ran. Codex's
 /// command is one that does not exist: Enter starts a new tab with it in front of the Claude stand-in's, the text waits,
 /// and when no agent came up the new tab closes, the old one (Claude with Sonnet) is in front again, and a card says the
 /// agent did not start.
@@ -2687,17 +2734,10 @@ fn restart_fails(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     const NEVER: &str = "fb-pick never";
     let s = fresh_state(run)?;
     let old = tab(&s)["id"].clone();
-    run.cmd(
-        json!({"do": "quick-custom", "how": 0, "name": "Echo", "letter": "e",
-        "command": "fb-no-such-agent-e2e", "models": "m1\nm2\n", "template": "--model {model}"}),
-    )?;
-    open_bar(ctx, run, "quick-pick-fail")?;
-    chord(run, "alt+a")?;
-    press(run, "end")?;
-    press(run, "enter")?;
-    run.wait_for("Echo picked, the restart line", WAIT, |s| {
-        picker(s)["pending"] == true && picked(s, "custom", "default")
-    })?;
+    run.cmd(json!({"do": "quick-agent-cmd", "agent": "codex", "command": "fb-no-such-agent-e2e"}))?;
+    let s = open_bar(ctx, run, "quick-pick-fail")?;
+    choose(run, "codex", &first_of(&rows_of(&s), "codex"))?;
+    run.wait_for("the restart line", WAIT, |s| picker(s)["pending"] == true)?;
     run.cmd(json!({"do": "type-here", "text": NEVER}))?;
     press(run, "enter")?;
     let s = run.wait_for("the restart under way", WAIT, |s| {
@@ -2709,7 +2749,7 @@ fn restart_fails(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
         &s,
     )?;
     let s = run.wait_for("the did-not-start card", Duration::from_secs(60), |s| {
-        card_title(s) == "Echo did not start"
+        card_title(s) == "Codex did not start"
     })?;
     check(
         tab_count(&s) == 1
@@ -2728,48 +2768,39 @@ fn restart_fails(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     Ok(())
 }
 
-/// Review of PR 52: Codex picked with a model while the custom agent runs: the terminal restarts with Codex's
-/// stand-in and the model as its start flag (`-m`), and the text reaches it once it settled; its own "replies are in
-/// the terminal" card comes.
-fn codex_restart(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
+/// Review of PR 52: an Antigravity model picked while Codex runs: the terminal restarts with Antigravity's stand-in and
+/// the model as its start flag, and the text reaches it once it settled; its own "replies are in the terminal" card
+/// comes.
+fn agy_restart(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     const FOURTH: &str = "fb-pick fourth";
     let s = fresh_state(run)?;
     let old = tab(&s)["id"].clone();
     let cards = s["quick"]["cards"].as_u64().unwrap_or(0);
-    open_bar(ctx, run, "quick-pick-codex-restart")?;
-    chord(run, "alt+a")?;
-    press(run, "home")?;
-    press(run, "down")?;
-    press(run, "enter")?;
-    run.wait_for("Codex picked", WAIT, |s| {
-        picked(s, "codex", "default") && picker(s)["pending"] == true
-    })?;
-    chord(run, "ctrl+m")?;
-    press(run, "down")?;
-    press(run, "enter")?;
-    let s = run.wait_for("a Codex model picked", WAIT, |s| {
-        picker(s)["agent"] == "codex" && picker(s)["model"] != "default"
-    })?;
-    let model = picker(&s)["model"].as_str().unwrap_or_default().to_string();
+    let s = open_bar(ctx, run, "quick-pick-agy-restart")?;
+    let model = first_of(&rows_of(&s), "agy");
+    choose(run, "agy", &model)?;
+    let s = run.wait_for("the restart line", WAIT, |s| picker(s)["pending"] == true)?;
     check(
-        picker(&s)["note"] == "Restarts the terminal with Codex",
-        &format!("the restart line names Codex ({})", picker(&s)["note"]),
+        picker(&s)["note"] == "Restarts the terminal with Antigravity" && picker(&s)["icon"] == 2,
+        &format!("the restart line names it ({})", picker(&s)["note"]),
         &s,
     )?;
     run.cmd(json!({"do": "type-here", "text": FOURTH}))?;
     press(run, "enter")?;
-    let flag = format!("args: -m {model}");
-    run.wait_for("Codex's stand-in with -m", Duration::from_secs(60), |s| {
-        crate::term::has_row(s, &flag)
-    })?;
+    let flag = format!("args: --model {model}");
+    run.wait_for(
+        "Antigravity's stand-in with --model",
+        Duration::from_secs(60),
+        |s| crate::term::has_row(s, &flag),
+    )?;
     let (s, _) = wait_got(run, 1, FOURTH)?;
     check(
-        front(&s)["agent"] == "codex" && front(&s)["model"] == model && front(&s)["id"] != old,
-        &format!("a new tab runs Codex with {model} ({})", front(&s)),
+        front(&s)["agent"] == "agy" && front(&s)["model"] == model && front(&s)["id"] != old,
+        &format!("a new tab runs Antigravity with {model} ({})", front(&s)),
         &s,
     )?;
-    let s = run.wait_for("Codex's own card, one tab", WAIT, |s| {
-        card_title(s) == "Codex replies in the terminal" && tab_count(s) == 1
+    let s = run.wait_for("Antigravity's own card, one tab", WAIT, |s| {
+        card_title(s) == "Antigravity replies in the terminal" && tab_count(s) == 1
     })?;
     check(
         s["quick"]["cards"].as_u64().unwrap_or(0) > cards,
@@ -2779,7 +2810,7 @@ fn codex_restart(ctx: &Ctx, run: &mut Run) -> Result<(), String> {
     Ok(())
 }
 
-/// The custom stand-in ends when it reads this.
+/// The stand-in ends when it reads this.
 const QUIT: &str = "fb-pick quit";
 /// A program that is no agent: bracketed paste on, then it waits.
 const OTHER: &str = "node -e \"process.stdout.write(String.fromCharCode(27) + '[?2004h'); setInterval(() => {}, 1000)\"";
