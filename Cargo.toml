@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/fb",
     "crates/fb-adblock",
+    "crates/fb-agents",
     "crates/fb-ext",
     "crates/fb-guard",
     "crates/fb-render",

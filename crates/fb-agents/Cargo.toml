@@ -1,0 +1,14 @@
+[package]
+name = "fb-agents"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+description = "A chat with an AI tool that runs in the background: the chat itself, and a driver per tool"
+
+[dependencies]
+log.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
