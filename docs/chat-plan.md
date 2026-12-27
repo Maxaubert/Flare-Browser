@@ -1,4 +1,4 @@
-# Chat instead of the terminal (plan stage, not approved to build)
+# Chat instead of the terminal (approved 2026-12-27; steps 1 and 2 are built)
 
 Decisions from the interview with Max, 2026-12-27. Background: [t3code-notes.md](t3code-notes.md). The Flare session
 researches the protocols, the terms and a shared crate; its results are needed before the spec.
@@ -50,8 +50,9 @@ in its docs only. Not repeated in this repo.
 - `crates/fb-agents` (new, no window, no engine): one chat model (messages, steps, questions, state) and one driver per
   tool behind a trait: Claude (stream-json), Codex (`app-server`), agy (ACP). A fake driver for the tests. No Flare
   Browser names in it, so Flare can take it over.
-- The chat page: HTML, CSS and JS embedded in the exe, on a virtual host of its own, with a closed message list over the
-  same kind of bridge as the new tab page. It holds no logic about the tools.
+- The chat page: HTML, CSS and JS embedded in the exe, given to the view as one text (no address and no files), with a
+  closed message list. Its view has an engine profile of its own, so no extension and no cookie reaches it. It holds no
+  logic about the tools.
 - The app side (`chat_glue.rs`, `shell/chat.rs`): the panel's view beside the page, the list, the cards.
 
 **Running a tool**
@@ -105,6 +106,25 @@ Settings until step 4.
 6. **Antigravity.** Starts with a test of its protocol on the main PC; Max hears of anything that it cannot do.
 7. **Pictures, files, slash commands and skills**, and the cards with pictures from the mockup.
 8. **The terminal goes**, with its settings, its docs and the crates only it used, after Max says the chat is good.
+
+## Step 2 as built (2026-12-27)
+
+- `crates/fb/chat/*` is the page, `chat_page.rs` its text and message list, `chat_glue.rs` the runs and the panel,
+  `shell/chat.rs` the view, `fb-web/src/panel.rs` its walls. The switch is Settings > "Chat beside the page".
+- A tool that does not write for 10 minutes ends; the next message resumes the session.
+- A yes within 500 ms of its question is refused: a key meant for the text field must not allow anything.
+- The glow round the page goes with the end of the turn. The terminal's Stop hook does that there; the chat has no such hook.
+- Seen in a real chat on a real screen, and by no test before it: the strip that sets the width lay in the middle of the
+  chat (Slint centres a child that has no `x`), and the chat went black under the suggestions (`repaint_page_area`).
+- Not here yet: the chat is gone when the browser closes (step 3).
+
+## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
+
+- Extra arguments at a start.
+- `Closed` only once the process is really gone.
+- An "other" event for message types that it does not know, with `--include-hook-events`.
+- A step's input, next to its title.
+- The numbers for tokens and context.
 
 ## Open
 

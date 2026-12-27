@@ -473,6 +473,7 @@ impl Ctl {
                     ) {
                         c.chat.phase = phase;
                         c.chat_acts(&acts, &app);
+                        c.write_state();
                     }
                 });
             });
