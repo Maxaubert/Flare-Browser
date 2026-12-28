@@ -334,6 +334,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("chat-quick", chat::quick_bar, Needs::Nothing),
     ("chat-quick-more", chat::quick_more, Needs::Nothing),
     ("chat-errors", chat::errors, Needs::Nothing),
+    ("chat-codex", chat::codex, Needs::Nothing),
     ("chat-delete", chat::delete, Needs::Nothing),
     ("agents-list", agents::list, Needs::Nothing),
     ("agents-hookless", agents::hookless, Needs::Nothing),

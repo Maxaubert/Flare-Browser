@@ -104,6 +104,10 @@ impl Picker {
             .unwrap_or_else(|| model.to_string())
     }
 
+    pub fn saved_pick(&self) -> Option<&Pick> {
+        self.saved.as_ref()
+    }
+
     /// The pick for a new open: the tool that runs (the chip shows it, so Enter never ends a session the bar did not
     /// say it would), with the last model picked for it when that was saved for the same tool; with nothing running,
     /// [`quick_agent::first_pick`].
@@ -293,9 +297,10 @@ impl Ctl {
         if let Some(l) = codex.as_ref().filter(|_| p.codex != codex) {
             log::info!("codex models: {} read", l.len());
         }
-        p.tools = Some(tools);
-        p.codex = codex;
+        p.tools = Some(tools.clone());
+        p.codex.clone_from(&codex);
         p.loading = !done;
+        self.chat_tools_found(&tools, codex.as_ref());
         self.picker_news();
     }
 
@@ -312,7 +317,8 @@ impl Ctl {
     fn picker_news(&mut self) {
         let running = self.bar_runs_at_open();
         if running.is_none() && !self.win.picker.touched {
-            self.win.picker.pick = self.win.picker.pick_for_open(None);
+            let chat = self.bar_pick_of_chat();
+            self.win.picker.pick = chat.unwrap_or_else(|| self.win.picker.pick_for_open(None));
         }
         self.sync_picker();
         self.write_state();
@@ -384,7 +390,9 @@ impl Ctl {
     pub(crate) fn picker_open(&mut self) {
         self.picker_load();
         let running = self.bar_runs_at_open();
-        self.win.picker.pick = self.win.picker.pick_for_open(running.as_ref());
+        let chat = self.bar_pick_of_chat();
+        self.win.picker.pick =
+            chat.unwrap_or_else(|| self.win.picker.pick_for_open(running.as_ref()));
         self.win.picker.touched = false;
         self.win.picker.menu = MENU_NONE;
         self.sync_picker();
@@ -480,6 +488,7 @@ impl Ctl {
         };
         self.win.picker.touched = true;
         self.win.picker.picks += 1;
+        self.chat.bar_picked = true;
         self.save_pick();
         self.sync_picker();
         self.write_state();

@@ -25,6 +25,28 @@ pub enum Event {
     Closed { error: Option<String> },
 }
 
+/// Why a session did not go on, from the last words of a tool that ended ([`Event::Closed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// The tool does not have it (any more).
+    Unknown,
+    /// The tool has it already, so it is to be resumed (Claude Code's `--session-id`).
+    Taken,
+}
+
+/// Claude Code 2.1.358 and codex-cli 0.180.0.
+pub fn lost(error: &str) -> Option<Lost> {
+    if error.contains("No conversation found with session ID")
+        || error.contains("no rollout found for thread id")
+    {
+        Some(Lost::Unknown)
+    } else if error.contains("Session ID") && error.contains("is already in use") {
+        Some(Lost::Taken)
+    } else {
+        None
+    }
+}
+
 /// How a turn ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {

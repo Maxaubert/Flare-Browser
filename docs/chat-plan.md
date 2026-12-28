@@ -1,4 +1,4 @@
-# Chat instead of the terminal (approved 2026-12-27; steps 1 to 3 are built)
+# Chat instead of the terminal (approved 2026-12-27; steps 1 to 5 are built)
 
 Decisions from the interview with Max, 2026-12-27. Background: [t3code-notes.md](t3code-notes.md). The Flare session
 researches the protocols, the terms and a shared crate; its results are needed before the spec.
@@ -163,6 +163,53 @@ the chat; Codex and the others keep the terminal until their own step.
 - **On by default.** The switch in Settings stays until the terminal goes (step 8). Under `--e2e` it is off until a test
   turns it on, so the terminal's own tests still run. Before a public release with it, the open point about the terms
   must be settled.
+
+- Seen with real Claude: it repeats itself unless its prompt says the card comes first and the answer after it; and it takes
+  a second message into the turn that runs.
+
+## Step 5 as built (2026-12-27)
+
+- **The list has the models of every tool on the PC**, each with its tool's icon. The pick is the start of the next new chat too.
+- **Codex** is `codex app-server`, one process per chat (`fb-agents/src/codex.rs`, recorded from codex-cli 0.180.0). The person's
+  own Codex settings decide what it may do. `chat_tools.rs` finds the program behind npm's script, so that none stands between.
+- **From T3 Code** (`CodexAdapter.ts`, `ContextHandoffService.ts`): a message during a turn is a `turn/steer`, and counts as
+  taken when its `userMessage` item comes; a change of tool gives the new one a copy of the newest messages (16,000 tokens).
+  **Not as T3 Code**: one process per chat, no permission modes of our own, and a way back starts a new session with a copy.
+- **A switch**: the old process ends and its session is done with. The chat shows "Codex goes on from here". The copy is one
+  JSON line per message with `<` written as `\u003c`, so nothing said in it can end the copy.
+- **The page in front**: Codex has no hook for it, so each message carries a note (`<browser_note>`) that the chat does not show.
+- **A question shows every field that Codex sends** and we do not know: a yes covers it too.
+- **Deleting** a chat deletes at each tool it ran with (`Head::ran`; Codex: `thread/list` for the folder, then `thread/delete`).
+- The quick bar opens with the tool and model of the chat its text goes to, unless the person picked in the bar since, or
+  used Antigravity there last (the terminal has that one). Another tool picked there goes on in that
+  chat, but in a new one while the chat works. The bar, the cards and the localhost button take Codex as they take Claude. Antigravity still uses the terminal.
+- `Run::start` takes a `Talk` (one per tool): Flare's session is to know that the crate changed there.
+
+- **The copy goes again** with the next message when the tool said nothing to the one that carried it (refused, or blocked by a
+  hook of the person's): taken is not read.
+- **Tried with the real Codex** (2026-12-28, 0.180.0): it knew what was said to Claude before the switch, asked before it
+  clicked on the page, and read the page that opened.
+
+## Next after step 5: an agent works in its own tab (Max, 2026-12-27; not built)
+
+Max: "I need to be able to switch tabs, but the agent needs to be able to continue working in the tab that it was
+originally working on." A PR of its own, before step 6.
+
+- **Why it fails today:** every tool in `helper_host.rs` takes `Shell::active()`. `helper_may_input` refuses input to a
+  tab that is not in front, so the agent has to switch the person's tab back to go on.
+- **How T3 Code does it** (`PreviewAutomationBroker.ts`, `toolkits/preview/tools.ts`): the browser keeps one current tab
+  per chat session. A tool without a tab uses that one, a tool may name another, and a tab that is gone is forgotten and
+  said. Its pages get `Emulation.setFocusEmulationEnabled` and no background throttling. It reads any tab, and acts only
+  on its own or an unclaimed one that the person is not using.
+- **Here:** the key is the session (`FB_TERM_ID`: a chat or a terminal tab; without one, the MCP server's process). It gets
+  the tab in front when the person sends the message; `open_tab` and `switch_tab` move the agent, not the person. All
+  tools take that tab, also in another room or window; private tabs stay out. Its tab does not sleep while the turn runs. The
+  glow and the pointer show only while that tab is in front, and its row in the sidebar shows who works there.
+- **To measure first:** what a hidden WebView2 view does with DevTools input, a screenshot, timers and
+  `requestAnimationFrame`. If hiding stops them, the view may have to stay shown outside the window, as the new tab made
+  ahead is for its first 300 ms.
+- **Max's pick (2026-12-27):** a tab that the agent opens stays behind. The person's view never moves by itself; the sidebar
+  shows which tab the agent works in, and a click on it follows.
 
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
 

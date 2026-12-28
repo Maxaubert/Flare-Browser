@@ -8,6 +8,7 @@
 //! - `chat-quick`: the quick bar and the localhost button write to the chat, never to a terminal; its cards.
 //! - `chat-quick-more`: Claude's own card, a message behind a running turn, a picked button.
 //! - `chat-errors`: the localhost button.
+//! - `chat-codex`: Codex's own stand-in: a switch of tool in the middle of a chat, and back.
 //! - `chat-window`: opened in another window it moves there with its messages; that window's close leaves the chat.
 
 use std::ffi::OsString;
@@ -83,21 +84,69 @@ const line = (l) => {
   if (t === 'ask') return say({ type: 'control_request', request_id: 'q1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'del x', description: 'Tidy up' }, permission_suggestions: [] } });
   if (t === 'choose') return say({ type: 'control_request', request_id: 'q2', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false, options: [{ label: 'Red', description: 'the first' }, { label: 'Blue', description: '' }] }] } } });
   if (t.includes('BEGIN PAGE CONTENT')) { text('I saw the errors.'); return end(); }
-  text(`**Hello** <img src=x> from ${kid.pid} ${has('--resume') ? 'again' : 'new'} ${process.env.CLAUDE_CODE_SESSION_ID ? 'LEAK' : 'clean'} ${has('--strict-mcp-config') ? 'strict' : 'open'} [link](https://example.com/)`);
+  text(`**Hello** <img src=x> from ${kid.pid} ${has('--resume') ? 'again' : 'new'} ${process.env.CLAUDE_CODE_SESSION_ID ? 'LEAK' : 'clean'} ${has('--strict-mcp-config') ? 'strict' : 'open'} ${t.includes('<chat_history>') ? 'told' : 'untold'} [link](https://example.com/)`);
   end();
 };
 require('readline').createInterface({ input: process.stdin }).on('line', line).on('close', () => process.exit(0));
 "#;
 
+/// Speaks as `codex app-server` does. A turn is one answer that says what the message had with it; "ask" asks for a
+/// command, "wait" works on until it is stopped. With a file `out` nobody is signed in.
+const CODEX: &str = r#"
+const fs = require('fs'), here = (f) => require('path').join(__dirname, f);
+const put = (m) => process.stdout.write(JSON.stringify(m) + '\n');
+const tell = (method, params) => put({ method, params: { threadId: thread, ...params } });
+let thread = '', turn = 0, asked = null;
+const end = (status) => tell('turn/completed', { turn: { id: 'u' + turn, status } });
+const text = (t) => {
+  const id = 'a' + Math.random();
+  tell('item/started', { item: { type: 'agentMessage', id, text: '' } });
+  tell('item/agentMessage/delta', { itemId: id, delta: t });
+  tell('item/completed', { item: { type: 'agentMessage', id, text: t } });
+};
+const did = {
+  initialize: () => ({}),
+  'account/read': () => ({ account: fs.existsSync(here('out')) ? null : { type: 'chatgpt' }, requiresOpenaiAuth: true }),
+  'thread/start': (p) => ({ thread: { id: (thread = require('crypto').randomUUID()) }, model: p.model || 'its own' }),
+  'thread/resume': (p) => ({ thread: { id: (thread = p.threadId) }, model: p.model || 'its own' }),
+  'thread/list': (p) => ({ data: fs.existsSync(here('deleted.txt')) ? [] : [{ id: 'one', cwd: p.cwd }] }),
+  'thread/delete': (p) => { fs.appendFileSync(here('deleted.txt'), p.threadId + '\n'); return {}; },
+  'turn/interrupt': () => { setTimeout(() => end('interrupted'), 0); return {}; },
+  'turn/start': (p) => {
+    const all = p.input[0].text, words = all.split('\n\n<browser_note>')[0].split("The person's new message:\n\n").pop();
+    turn++;
+    setTimeout(() => {
+      tell('turn/started', { turn: { id: 'u' + turn } });
+      tell('item/started', { item: { type: 'userMessage', id: 'm' + turn, clientId: p.clientUserMessageId } });
+      if (words === 'wait') return text('Codex works on it.');
+      if (words === 'ask') return put({ id: (asked = 0), method: 'item/commandExecution/requestApproval', params: { threadId: thread, turnId: 'u' + turn, itemId: 'c1', command: 'del y', cwd: 'C:\\x', reason: 'To tidy up' } });
+      const told = all.includes('<chat_history>') && all.includes('Hello');
+      text(`Codex answers ${words} with ${p.model || 'no model'}, ${told ? 'told' : 'untold'}, ${all.includes('<browser_note>') ? 'page' : 'no page'}, from ${process.pid} clean`);
+      end('completed');
+    }, 0);
+    return { turn: { id: 'u' + turn } };
+  },
+};
+require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l);
+  if (m.id === asked && m.result) { asked = null; text(`Codex heard ${m.result.decision}.`); return end('completed'); }
+  if (m.id !== undefined && did[m.method]) put({ id: m.id, result: did[m.method](m.params) });
+}).on('close', () => process.exit(0));
+"#;
+
 /// The stand-in's program, in the run's own folder.
 fn tool(run: &mut Run) -> Result<(), String> {
+    stand_in(run, "tool", TOOL)
+}
+
+fn stand_in(run: &mut Run, name: &str, program: &str) -> Result<(), String> {
     let dir = run.profile().join("stand-in");
-    let cmd = dir.join("tool.cmd");
+    let cmd = dir.join(format!("{name}.cmd"));
     std::fs::create_dir_all(&dir)
-        .and_then(|()| std::fs::write(dir.join("tool.js"), TOOL))
-        .and_then(|()| std::fs::write(&cmd, "@node \"%~dp0tool.js\" %*\r\n"))
+        .and_then(|()| std::fs::write(dir.join(format!("{name}.js")), program))
+        .and_then(|()| std::fs::write(&cmd, format!("@node \"%~dp0{name}.js\" %*\r\n")))
         .map_err(|e| format!("the stand-in: {e}"))?;
-    run.cmd(json!({"do": "chat", "what": "tool", "path": cmd.to_string_lossy()}))?;
+    run.cmd(json!({"do": "chat", "what": name, "path": cmd.to_string_lossy()}))?;
     Ok(())
 }
 
@@ -515,6 +564,109 @@ fn card(run: &mut Run, title: &str) -> Result<Value, String> {
 
 fn no_card(run: &mut Run) -> Result<Value, String> {
     run.wait_for("no card", WAIT, |s| s["card"]["shown"] != true)
+}
+
+/// Picks the first model of `agent` in the chat's own list; the list's names.
+fn pick(run: &mut Run, agent: &str, model: &str) -> Result<Value, String> {
+    js(run, "document.getElementById('model').click(); 1")?;
+    let all = js(
+        run,
+        &format!(
+            "(() => {{ const all = [...document.querySelectorAll('#menu button')]; const names = all.map((b) => b.innerText.trim()); \
+             const b = all.find((b) => b.innerText.includes({model:?})); if (b) b.click(); return names; }})()"
+        ),
+    )?;
+    run.wait_for(&format!("{agent} is picked (of {all})"), WAIT, |s| {
+        s["chat"]["agent"] == agent
+    })?;
+    Ok(all)
+}
+
+pub fn codex(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    stand_in(&mut run, "codex", CODEX)?;
+    open(&mut run)?;
+    say(&mut run, "hi")?;
+    let l = reads(&mut run, "Hello")?;
+    if !l.contains(" untold ") {
+        return Err(format!("a new chat has nothing to be told: {l:?}"));
+    }
+    let claude = pids(&mut run)?;
+    // The other tool, in the same chat: it is told what was said, and about the page; the first one is gone.
+    let all = pick(&mut run, "codex", "GPT")?;
+    println!("  the list: {all}");
+    say(&mut run, "one")?;
+    let l = reads(&mut run, "Codex answers one")?;
+    if !l.contains("Codex goes on from here") || !l.contains(", told, page,") {
+        return Err(format!("the switch: {l:?}"));
+    }
+    if l.contains("chat_history") || l.contains("browser_note") {
+        return Err(format!("the copy or the note shows: {l:?}"));
+    }
+    gone(&run, claude)?;
+    if ctx.shots.is_some() || std::env::var_os("FB_E2E_SHOT_DIR").is_some() {
+        let path = shots_dir(ctx, &run)?.join("chat-codex.png");
+        run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
+    }
+    say(&mut run, "two")?;
+    let l = reads(&mut run, "Codex answers two")?;
+    if !l[l.find("Codex answers two").unwrap_or(0)..].contains(", untold, page,") {
+        return Err(format!("it is told once: {l:?}"));
+    }
+    // Its question, and a stop.
+    say(&mut run, "ask")?;
+    let l = reads(&mut run, "del y")?;
+    if !l.contains("Codex asks to use") || !l.contains("To tidy up") {
+        return Err(format!("the question: {l:?}"));
+    }
+    std::thread::sleep(Duration::from_millis(900));
+    if click(&mut run, "Allow")? != true {
+        return Err("no Allow button to click".into());
+    }
+    reads(&mut run, "Codex heard accept.")?;
+    say(&mut run, "wait")?;
+    reads(&mut run, "Codex works on it.")?;
+    js(&mut run, "document.getElementById('send').click()")?;
+    reads(&mut run, "Stopped")?;
+    // The quick bar goes to the chat with Codex too, with a card, as the panel is closed.
+    run.cmd(json!({"do": "chat", "what": "button"}))?;
+    run.wait_for("the panel closed", WAIT, |s| s["chat"]["phase"] == "Hidden")?;
+    quick(ctx, &mut run, "three")?;
+    let s = card(&mut run, "Codex")?;
+    println!("  its card: {}", s["quick"]["card"]["title"]);
+    press(&mut run)?;
+    let l = reads(&mut run, "Codex answers three")?;
+    if !l[l.find("Codex answers three").unwrap_or(0)..].contains(", untold, page,") {
+        return Err(format!("the stop made it forget: {l:?}"));
+    }
+    // And back: a new session of the first one, told all of it.
+    pick(&mut run, "claude", "Sonnet")?;
+    say(&mut run, "hello again")?;
+    let l = reads(&mut run, "Claude goes on from here")?;
+    let l = if l.contains(" told ") {
+        l
+    } else {
+        reads(&mut run, " told ")?
+    };
+    if !l.contains(" new clean open told ") {
+        return Err(format!("the way back: {l:?}"));
+    }
+    // Deleted: neither tool keeps a copy.
+    sure_drop(&mut run, "hi")?;
+    let dir = run.profile().join("stand-in");
+    let t0 = Instant::now();
+    while !(dir.join("deleted.txt").exists() && dir.join("purged.txt").exists()) {
+        if t0.elapsed() > BOOT {
+            return Err("a tool still has its copy".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Nobody signed in: the chat says what to do.
+    std::fs::write(dir.join("out"), "").map_err(|e| e.to_string())?;
+    pick(&mut run, "codex", "GPT")?;
+    say(&mut run, "four")?;
+    reads(&mut run, "codex login")?;
+    run.quit()
 }
 
 fn act(run: &mut Run, what: &str, n: usize) -> Result<Value, String> {

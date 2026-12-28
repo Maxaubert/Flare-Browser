@@ -158,13 +158,14 @@ fn a_chats_cards_fit_and_have_one_button() {
     let failed =
         End::Failed("Claude Code is not signed in. Open a terminal and run: claude".into());
     let cards = [
-        ("reply", 0, end_card(KEYS, reply, &End::Done)),
-        ("failed", 0, end_card(KEYS, "", &failed)),
+        ("reply", 0, end_card(KEYS, "Claude", reply, &End::Done)),
+        ("failed", 0, end_card(KEYS, "Claude", "", &failed)),
         (
             "permission",
             3,
             Some(ask_card(
                 KEYS,
+                "Claude",
                 &ask(AskKind::Permission {
                     tool: "PowerShell".into(),
                     title: "Run a command".into(),
@@ -178,6 +179,7 @@ fn a_chats_cards_fit_and_have_one_button() {
             2,
             Some(ask_card(
                 KEYS,
+                "Claude",
                 &ask(AskKind::Questions(vec![Question {
                     text: "How much may the keyboard cost?".into(),
                     options: options.map(|(a, b)| (a.into(), b.into())).into(),
@@ -190,6 +192,7 @@ fn a_chats_cards_fit_and_have_one_button() {
             2,
             Some(ask_card(
                 KEYS,
+                "Claude",
                 &ask(AskKind::Questions(vec![Question {
                     text: "Which shops may I look at?".into(),
                     options: options.map(|(a, b)| (a.into(), b.into())).into(),

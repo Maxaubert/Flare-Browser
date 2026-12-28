@@ -8,9 +8,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::claude::{Claude, Start};
 use crate::event::{Event, Reply};
 
 /// Longest line taken from a tool (a picture in a step's result is one line). A longer one ends the process.
@@ -21,9 +20,43 @@ const ERROR_MAX: usize = 400;
 /// How long its last error words are waited for once it says no more.
 const LAST_WORDS: Duration = Duration::from_millis(500);
 
-/// `CREATE_SUSPENDED | CREATE_NO_WINDOW`
+/// `CREATE_NO_WINDOW`, and with it `CREATE_SUSPENDED`
 #[cfg(windows)]
-const FLAGS: u32 = 0x4 | 0x0800_0000;
+const NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const SUSPENDED: u32 = 0x4 | NO_WINDOW;
+
+/// One tool's own words. No process in here: what is to be sent waits in [`Talk::lines`].
+pub trait Talk: Send {
+    /// What goes first.
+    fn hello(&mut self);
+    /// The person's message; `id` (a UUID) comes back in [`Event::Took`].
+    fn say(&mut self, id: &str, text: &str);
+    fn model(&mut self, model: &str);
+    /// Stops the turn that runs; the process stays.
+    fn stop(&mut self);
+    /// False when the question waits no more, or when this is no answer to it.
+    fn reply(&mut self, id: &str, reply: &Reply) -> bool;
+    /// One line from the tool. After an [`Event::Closed`] nothing more is read from it.
+    fn line(&mut self, line: &str) -> Vec<Event>;
+    /// The lines to send now.
+    fn lines(&mut self) -> Vec<String>;
+}
+
+/// Lines for the writer's thread; `None` once the process is told to end (its input closes with the last sender).
+type Lines = Arc<Mutex<Option<Sender<String>>>>;
+
+fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Sends what `talk` has to say. `talk` is locked by the caller, so the lines of two threads keep their order.
+fn send(talk: &mut dyn Talk, lines: &Lines) -> bool {
+    let all = talk.lines();
+    let tx = held(lines);
+    tx.as_ref()
+        .is_some_and(|tx| all.into_iter().all(|l| tx.send(l).is_ok()))
+}
 
 /// Where and how a tool's process runs.
 pub struct Place {
@@ -35,30 +68,34 @@ pub struct Place {
     pub env: Vec<(String, String)>,
 }
 
-/// A Claude Code process that runs. Dropped, the process ends.
+/// A tool's process that runs. Dropped, the process ends.
 pub struct Run {
-    talk: Arc<Mutex<Claude>>,
-    /// Lines for its writer thread; gone once the process is told to end.
-    lines: Option<Sender<String>>,
+    talk: Arc<Mutex<Box<dyn Talk>>>,
+    lines: Lines,
     child: Child,
 }
 
 impl Run {
     /// Starts it. `adopt` gets the process id while the process is still held (on Windows it is made suspended): it puts
     /// it in the app's job and lets it go. `on` hears every event, on the reader's thread.
-    pub fn claude(
+    pub fn start(
         place: &Place,
-        start: &Start,
+        args: &[String],
+        talk: Box<dyn Talk>,
         adopt: impl FnOnce(u32) -> io::Result<()>,
         on: impl FnMut(Event) + Send + 'static,
     ) -> io::Result<Run> {
-        let mut child = spawn(&place.program, &start.args(), place)?;
+        let mut c = command(&place.program, args, place);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut c, SUSPENDED);
+        let mut child = c.spawn()?;
         if let Err(e) = adopt(child.id()) {
             let _ = child.kill();
             return Err(e);
         }
-        let talk = Arc::new(Mutex::new(Claude::default()));
+        let talk = Arc::new(Mutex::new(talk));
         let (tx, rx) = channel::<String>();
+        let lines: Lines = Arc::new(Mutex::new(Some(tx)));
         let (Some(mut to), Some(from), Some(err)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -84,9 +121,9 @@ impl Run {
                 })
             })
             .and_then(|_| {
-                let talk = talk.clone();
+                let (talk, lines) = (talk.clone(), lines.clone());
                 named("out").spawn(move || {
-                    read(from, &talk, on, move || {
+                    read(from, &talk, &lines, on, move || {
                         // A program it left running may hold the pipe open: no longer than this, on this thread.
                         // sync-ok: the reader's own thread, half a second at most
                         let _ = all_said.recv_timeout(LAST_WORDS);
@@ -99,36 +136,33 @@ impl Run {
             let _ = child.kill();
             return Err(e);
         }
-        let mut run = Run {
-            talk,
-            lines: Some(tx),
-            child,
-        };
-        run.tell(|c| Some(c.hello()));
+        let run = Run { talk, lines, child };
+        run.tell(|c| c.hello());
         Ok(run)
     }
 
-    /// The person's message; `id` is a UUID.
+    /// The person's message; `id` is a UUID. False when it was told to end.
     pub fn say(&mut self, id: &str, text: &str) -> bool {
-        self.tell(|c| Some(c.say(id, text)))
+        self.tell(|c| c.say(id, text))
     }
 
     pub fn model(&mut self, model: &str) -> bool {
-        self.tell(|c| Some(c.model(model)))
+        self.tell(|c| c.model(model))
     }
 
     pub fn stop(&mut self) -> bool {
-        self.tell(|c| Some(c.stop()))
+        self.tell(|c| c.stop())
     }
 
     /// False when the question is gone, or when this is no answer to it.
     pub fn reply(&mut self, id: &str, reply: &Reply) -> bool {
-        self.tell(|c| c.reply(id, reply))
+        let mut talk = held(&self.talk);
+        talk.reply(id, reply) && send(&mut **talk, &self.lines)
     }
 
     /// No more messages: it ends by itself once it has nothing left to do.
     pub fn finish(&mut self) {
-        self.lines = None;
+        *held(&self.lines) = None;
     }
 
     /// Ends it now, without a wait.
@@ -146,13 +180,51 @@ impl Run {
         self.child.id()
     }
 
-    fn tell(&mut self, line: impl FnOnce(&mut Claude) -> Option<String>) -> bool {
+    fn tell(&self, say: impl FnOnce(&mut dyn Talk)) -> bool {
         // Held only while a line is read or made, never over the process's pipes.
-        let line = line(&mut self.talk.lock().unwrap_or_else(PoisonError::into_inner));
-        match (line, &self.lines) {
-            (Some(l), Some(tx)) => tx.send(l).is_ok(),
-            _ => false,
+        let mut talk = held(&self.talk);
+        say(&mut **talk);
+        send(&mut **talk, &self.lines)
+    }
+}
+
+/// Deletes what Codex keeps of the chat whose folder is or was `of`; how many sessions that were. It waits at most `max`:
+/// not for a window's thread.
+pub fn forget_codex(place: &Place, of: &Path, max: Duration) -> Result<usize, String> {
+    let args = crate::codex::ARGS.map(String::from);
+    let mut child = command(&place.program, &args, place)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let r = forget(&mut child, &of.to_string_lossy(), max);
+    let _ = child.kill();
+    let _ = child.wait(); // sync-ok: the caller's own thread, and the process was killed
+    r
+}
+
+fn forget(child: &mut Child, folder: &str, max: Duration) -> Result<usize, String> {
+    let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err("no pipes".into());
+    };
+    let (tx, rx) = channel::<String>();
+    // It ends with the process.
+    thread::spawn(move || {
+        let lines = BufReader::new(from).lines();
+        let _ = lines.map_while(Result::ok).try_for_each(|l| tx.send(l));
+    });
+    let mut talk = crate::codex::Forget::new(folder);
+    let mut out = vec![talk.hello()];
+    let t0 = Instant::now();
+    loop {
+        for l in out {
+            writeln!(to, "{l}").map_err(|e| e.to_string())?;
         }
+        to.flush().map_err(|e| e.to_string())?;
+        let left = max.saturating_sub(t0.elapsed());
+        let line = rx.recv_timeout(left).map_err(|e| e.to_string())?; // sync-ok: the caller's own thread, `max` at most
+        out = match talk.line(&line) {
+            Ok(out) => out,
+            Err(end) => return end.map(|()| talk.deleted),
+        };
     }
 }
 
@@ -163,7 +235,7 @@ impl Drop for Run {
     }
 }
 
-fn spawn(program: &Path, args: &[String], place: &Place) -> io::Result<Child> {
+fn command(program: &Path, args: &[String], place: &Place) -> Command {
     let mut c = Command::new(program);
     c.args(args)
         .current_dir(&place.folder)
@@ -173,13 +245,14 @@ fn spawn(program: &Path, args: &[String], place: &Place) -> io::Result<Child> {
     c.env_clear();
     c.envs(place.env.iter().map(|(k, v)| (k, v)));
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut c, FLAGS);
-    c.spawn()
+    std::os::windows::process::CommandExt::creation_flags(&mut c, NO_WINDOW);
+    c
 }
 
 fn read(
     from: impl Read,
-    talk: &Mutex<Claude>,
+    talk: &Mutex<Box<dyn Talk>>,
+    lines: &Lines,
     mut on: impl FnMut(Event),
     last_words: impl FnOnce() -> String,
 ) {
@@ -197,11 +270,19 @@ fn read(
             Ok(_) => {}
         }
         let line = String::from_utf8_lossy(&buf);
-        let events = talk
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .line(line.trim());
-        events.into_iter().for_each(&mut on);
+        let events = {
+            let mut talk = held(talk);
+            let events = talk.line(line.trim());
+            send(&mut **talk, lines);
+            events
+        };
+        for e in events {
+            let end = matches!(e, Event::Closed { .. });
+            on(e);
+            if end {
+                return;
+            }
+        }
     }
     // The pipe closes before a process that sent too much ends: its last words would be waited for.
     let error = if too_long {
@@ -247,7 +328,8 @@ mod tests {
         let mut got = Vec::new();
         read(
             out.as_bytes(),
-            &Mutex::default(),
+            &Mutex::new(Box::new(crate::claude::ClaudeTalk::default())),
+            &Lines::default(),
             |e| got.push(e),
             || "why".into(),
         );

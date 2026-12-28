@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::event::{Ask, AskKind, Command, End, Event, Question, Reply};
+use crate::run::Talk;
 
 /// How to start it.
 #[derive(Debug, Clone, Default)]
@@ -75,22 +76,43 @@ impl Start {
     }
 }
 
-/// Why a session did not start, from the process's last words (2.1.358).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lost {
-    /// `--resume`: Claude Code does not have it (any more).
-    Unknown,
-    /// `--session-id`: it has it already, so it is to be resumed.
-    Taken,
+/// [`Claude`] as every tool is spoken to.
+#[derive(Default)]
+pub struct ClaudeTalk {
+    talk: Claude,
+    out: Vec<String>,
 }
 
-pub fn lost(error: &str) -> Option<Lost> {
-    if error.contains("No conversation found with session ID") {
-        Some(Lost::Unknown)
-    } else if error.contains("Session ID") && error.contains("is already in use") {
-        Some(Lost::Taken)
-    } else {
-        None
+impl Talk for ClaudeTalk {
+    fn hello(&mut self) {
+        self.out.push(self.talk.hello());
+    }
+
+    fn say(&mut self, id: &str, text: &str) {
+        self.out.push(self.talk.say(id, text));
+    }
+
+    fn model(&mut self, model: &str) {
+        self.out.push(self.talk.model(model));
+    }
+
+    fn stop(&mut self) {
+        self.out.push(self.talk.stop());
+    }
+
+    fn reply(&mut self, id: &str, reply: &Reply) -> bool {
+        let line = self.talk.reply(id, reply);
+        let ok = line.is_some();
+        self.out.extend(line);
+        ok
+    }
+
+    fn line(&mut self, line: &str) -> Vec<Event> {
+        self.talk.line(line)
+    }
+
+    fn lines(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.out)
     }
 }
 
@@ -349,7 +371,7 @@ impl Claude {
     }
 }
 
-fn text(v: &Value) -> String {
+pub(crate) fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
 
@@ -421,7 +443,7 @@ fn rules(tool: &str, rules: &Value) -> Option<Vec<String>> {
 }
 
 /// A step in a few words: "Write notes.txt", "Search the web: usb-c cable".
-fn title(tool: &str, input: &Value) -> String {
+pub(crate) fn title(tool: &str, input: &Value) -> String {
     let get = |k: &str| input[k].as_str().unwrap_or_default();
     let file = |k: &str| {
         let p = get(k);
@@ -463,7 +485,7 @@ fn title(tool: &str, input: &Value) -> String {
     cut(&one.join(" "), TITLE_MAX)
 }
 
-fn cut(s: &str, most: usize) -> String {
+pub(crate) fn cut(s: &str, most: usize) -> String {
     if s.chars().count() <= most {
         return s.to_string();
     }
@@ -476,7 +498,7 @@ fn cut(s: &str, most: usize) -> String {
 const FIRST: [&str; 5] = ["command", "file_path", "notebook_path", "url", "path"];
 
 /// Everything it would do, for the person who says yes: a name and a value each, nothing left out.
-fn detail(input: &Value) -> Vec<(String, String)> {
+pub(crate) fn detail(input: &Value) -> Vec<(String, String)> {
     let Some(fields) = input.as_object() else {
         return vec![("input".to_string(), shown(&input.to_string()))];
     };
@@ -492,7 +514,7 @@ fn detail(input: &Value) -> Vec<(String, String)> {
 }
 
 /// Characters that do not show, or that turn the text around, written out: what the person reads is what runs.
-fn shown(s: &str) -> String {
+pub(crate) fn shown(s: &str) -> String {
     let hidden = |c: char| {
         (c.is_control() && c != '\n' && c != '\t')
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'

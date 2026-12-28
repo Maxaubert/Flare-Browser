@@ -15,13 +15,14 @@ header{display:flex;align-items:center;justify-content:space-between;height:56px
 #model{display:flex;gap:8px;align-items:center;height:34px;padding:0 12px;border-radius:999px;font-size:13.5px;background:var(--veil);white-space:nowrap;transition:background .15s;min-width:0}
 #model:hover,#model[aria-expanded=true]{background:var(--veil2)}#model .i{width:12px;height:12px;color:var(--dim)}#model span{overflow:hidden;text-overflow:ellipsis}
 #menu{position:absolute;top:48px;left:50%;width:min(270px,calc(100% - 24px));transform:translateX(-50%);background:var(--field);border:1px solid var(--edge);border-radius:18px;padding:7px;box-shadow:0 18px 50px #0008}
-#menu[hidden]{display:none}
+#menu[hidden]{display:none}#menu{max-height:min(420px,calc(100vh - 80px));overflow:auto;scrollbar-width:thin;scrollbar-color:var(--veil2) transparent}#menu button+button{margin-top:1px}
 #menu button{display:flex;gap:10px;align-items:center;width:100%;min-height:38px;padding:0 10px;border-radius:12px;text-align:left}
 #menu button:hover,#menu button:focus-visible{background:var(--veil2)}#menu span{flex:1}#menu .i{width:16px;height:16px}
 #log{flex:1;overflow:auto;padding:12px 20px 24px;display:flex;flex-direction:column;scrollbar-width:thin;scrollbar-color:var(--veil2) transparent;padding-bottom:calc(var(--foot,64px) + 40px);outline-offset:-3px;mask:linear-gradient(transparent,#000 20px,#000 calc(100% - var(--foot,64px) - 34px),transparent calc(100% - var(--foot,64px) + 14px))}
 #log>*{flex:none}
 .me,.ai{overflow-wrap:anywhere;user-select:text;cursor:auto}
 .me{align-self:flex-end;max-width:84%;padding:10px 16px;margin:22px 0 18px;background:var(--text);color:var(--groundSolid);border-radius:20px 20px 6px;font-weight:500;white-space:pre-wrap}
+.turned{align-self:center;margin:18px 0 0;font-size:12.5px;color:var(--dim)}
 .me::selection{background:color-mix(in srgb,var(--groundSolid) 30%,var(--text))}
 .ai{align-self:flex-start;max-width:96%;min-width:0;background:var(--veil);border-radius:20px 20px 20px 6px;padding:14px 16px}
 .ai.wide{width:96%}.said{display:flex;flex-direction:column;align-items:flex-start}

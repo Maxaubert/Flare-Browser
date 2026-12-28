@@ -1,33 +1,32 @@
-//! The chat beside the page (docs/chat-plan.md): chats with Claude Code, which runs in the background (`fb-agents`), in a
-//! panel at the window's right side. Its page is `chat_page.rs`, its view `shell/chat.rs`, the chats' list `chat_list.rs`.
+//! The chat beside the page (docs/chat-plan.md): chats with Claude Code or Codex, which run in the background
+//! (`fb-agents`), in a panel at the window's right side. Its page is `chat_page.rs`, its view `shell/chat.rs`, the chats' list
+//! `chat_list.rs`, what differs per tool `chat_tools.rs`.
 //!
 //! Each chat has a process of its own. It starts at the first message, not before, and ends after ten quiet minutes; the
 //! next message resumes the same session. It runs in the chat's own folder in the profile and in a job of its own, so what
 //! it started ends with it.
+//! A chat that goes on with another tool gets a new process and session, and that one a shortened copy of what was said.
 //! No text of the chat is ever logged.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use fb_agents::chat::State;
-use fb_agents::claude::{self, Start};
-use fb_agents::run::{Place, Run};
-use fb_agents::{Event, Reply};
+use fb_agents::{End, Event, Lost, Reply};
 use fb_web::WebEvent;
 use fb_web::url::{Act, Phase, PhysRect, WebShow};
-use fb_win::job::{Job, resume_threads};
 use fb_win::names;
 use serde_json::{Value, json};
 
 use crate::chat_list::Chats;
 use crate::chat_page::{self, Req, Sent};
-use crate::chat_store::{self, Tool};
+use crate::chat_store::is_id;
+use crate::chat_tools::{self, IN_CHAT, Launch, Live, StandIns};
+use crate::quick_agent::{Agent, Model, Pick};
 use crate::shell::{UiAct, WinId};
-use crate::{
-    AppWindow, Ctl, helper, helper_host, settings_file, settings_writer, with_app, with_win,
-};
+use crate::{AppWindow, Ctl, helper_host, settings_file, settings_writer, with_app, with_win};
 
 pub const SETTINGS_KEY: &str = "chat";
 /// The strip between the page and the chat: its width is dragged there.
@@ -49,32 +48,10 @@ const VIEW_AGAIN: [Duration; 3] = [
 const VIEW_GOOD: Duration = Duration::from_secs(60);
 /// A quiet process ends after this.
 const QUIET: Duration = Duration::from_secs(600);
-/// The tool's own copy of the session is gone.
-const LOST: &str = "Claude Code no longer remembers what was said here. Send your message again to go on without it.";
 const UNREAD: &str =
     "The earlier messages of this chat could not be read just now. Open it again to try once more.";
 /// The still is on the screen by then, and the view may go.
 const STILL_DRAWN: Duration = Duration::from_millis(40);
-
-/// A process and the job that holds all it starts.
-pub struct Live {
-    pub run: Run,
-    /// All it starts ends when this closes.
-    job: Option<Job>,
-}
-
-impl Live {
-    /// It and all it started stop now.
-    pub fn kill(&mut self) {
-        self.run.kill();
-        self.job = None;
-    }
-
-    /// Waits until it is gone, with the files it held (not on the window's thread).
-    pub fn end(self) {
-        self.run.end();
-    }
-}
 
 #[derive(Default)]
 struct Queue {
@@ -100,23 +77,30 @@ pub struct ChatUi {
     sent: Sent,
     /// The list, as the page has it.
     sent_list: Value,
-    /// The model picked last: a new chat starts with it.
-    pub model: String,
+    /// The tool and model picked last: a new chat starts with them.
+    pub pick: Pick,
+    /// The tools this PC has and Codex's models (`None`: not looked for yet).
+    pub tools: Option<Vec<Agent>>,
+    pub codex: Option<Vec<Model>>,
     /// Views that died in a row, when the last one began to listen, and when the next may come.
     view_fails: usize,
     ready_at: Option<Instant>,
     view_after: Option<Instant>,
     /// The number of the last start.
     turns: u64,
-    /// The e2e's stand-in: under `--e2e` no real tool ever starts.
-    pub stand_in: Option<PathBuf>,
+    pub stand_ins: StandIns,
+    /// The person picked in the quick bar, and nothing went with that pick yet.
+    pub bar_picked: bool,
 }
 
 impl ChatUi {
     pub fn new(profile: &Path, e2e: bool) -> Self {
         let v = settings_file::read(&profile.join(names::SETTINGS_FILE)).get(SETTINGS_KEY);
-        let model = v["model"].as_str().unwrap_or_default();
-        let known = models().iter().any(|m| m["id"] == model);
+        let agent = v["agent"].as_str().and_then(Agent::from_word);
+        let pick = Pick {
+            agent: agent.unwrap_or_default(),
+            model: v["model"].as_str().unwrap_or_default().into(),
+        };
         Self {
             // The normal way, unless the person turned it off. The tests turn it on themselves.
             on: v["on"].as_bool().unwrap_or(!e2e),
@@ -136,12 +120,16 @@ impl ChatUi {
             chats: Chats::new(profile),
             sent: Sent::default(),
             sent_list: Value::Null,
-            model: if known { model } else { "sonnet" }.to_string(),
+            pick: Some(pick).filter(chat_tools::fits).unwrap_or_default(),
+            // Under the e2e nothing of the person's PC is looked at.
+            tools: e2e.then(|| IN_CHAT.to_vec()),
+            codex: None,
             view_fails: 0,
             ready_at: None,
             view_after: None,
             turns: 0,
-            stand_in: None,
+            stand_ins: StandIns::default(),
+            bar_picked: false,
         }
     }
 
@@ -161,9 +149,10 @@ impl ChatUi {
 
     pub fn facts(&self) -> Value {
         let c = self.chats.front();
+        let pick = c.map_or(&self.pick, |c| &c.head.pick);
         json!({
             "on": self.on, "open": self.open_in.map(|w| w.0), "ready": self.ready, "keys": self.has_keys,
-            "phase": format!("{:?}", self.phase), "model": c.map_or(&self.model, |c| &c.head.model),
+            "phase": format!("{:?}", self.phase), "model": pick.model, "agent": pick.agent.word(),
             "items": c.map_or(0, |c| c.chat.items.len()), "asks": c.map_or(0, |c| c.chat.asks.len()),
             "state": format!("{:?}", c.map_or(State::Idle, |c| c.chat.state())),
             "running": c.and_then(|c| c.live.as_ref()).map(|l| l.run.pid()),
@@ -177,13 +166,6 @@ fn taken(width: f32, w: f32) -> f32 {
     (width + STRIP).min(most).max(0.0)
 }
 
-fn models() -> Vec<Value> {
-    crate::quick_agent::claude_models()
-        .iter()
-        .map(|m| json!({"id": m.id, "name": m.name}))
-        .collect()
-}
-
 /// A random id in the form the tools want (a UUID of version 4).
 pub fn new_id() -> Option<String> {
     let h = helper_host::new_token()?;
@@ -195,87 +177,6 @@ pub fn new_id() -> Option<String> {
         &h[15..18],
         &h[18..30]
     ))
-}
-
-/// All that a process gets of the variables `all`: none of another session's, nor the helper's (they come new).
-fn environment(all: Vec<(String, String)>) -> Vec<(String, String)> {
-    // Started from an AI tool, this app has more of that session's than the known ones. Else they are the person's own
-    // settings for the tool, and stay.
-    let inside = all
-        .iter()
-        .any(|(k, _)| k.eq_ignore_ascii_case("CLAUDECODE"));
-    let all: Vec<(String, String)> = all
-        .into_iter()
-        .filter(|(k, _)| !(inside && k.to_ascii_uppercase().starts_with("CLAUDE")))
-        .collect();
-    let mut drop = vec![names::ENV_TERM_ID];
-    drop.extend(helper_host::ENV_NAMES);
-    fb_shells::env::pty_env(&all, None, &drop)
-}
-
-/// The tool's program, and the variables it gets.
-pub fn find_tool(profile: &Path, stand_in: Option<PathBuf>, e2e: bool) -> Result<Tool, String> {
-    let own = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-        .collect();
-    let env = environment(own);
-    let var = |k: &str| {
-        let v = env.iter().find(|(n, _)| n.eq_ignore_ascii_case(k));
-        v.map(|(_, v)| v.clone()).unwrap_or_default()
-    };
-    let program = match stand_in {
-        Some(p) => p,
-        None if e2e => return Err("no stand-in for the tool".into()),
-        None => helper::find_claude(&var("PATH"), &var("PATHEXT"), &helper::bin_folder(profile))
-            .ok_or("Claude Code is not on this PC. Install it, then sign in once with: claude")?,
-    };
-    Ok(Tool { program, env })
-}
-
-struct Launch {
-    profile: PathBuf,
-    /// The chat's id: its folder's name.
-    id: String,
-    /// What its helper gives as the sender: no terminal tab has it, so nothing it does is taken for a terminal's.
-    key: u64,
-    start: Start,
-    stand_in: Option<PathBuf>,
-    e2e: bool,
-    actions: bool,
-}
-
-/// Starts the tool (a thread of its own: it looks for the program and writes files).
-fn launch(mut l: Launch, on: impl FnMut(Event) + Send + 'static) -> Result<Live, String> {
-    let Tool { program, mut env } = find_tool(&l.profile, l.stand_in.take(), l.e2e)?;
-    helper_host::add_env(&mut env);
-    env.push((names::ENV_TERM_ID.to_string(), l.key.to_string()));
-    let folder = chat_store::folder(&l.profile, &l.id).ok_or("not a chat's id")?;
-    std::fs::create_dir_all(&folder).map_err(|e| format!("the chat's folder: {e}"))?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    // All chats share these files: two that start together must not read half of one.
-    static FILES: Mutex<()> = Mutex::new(());
-    let files = {
-        let _one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-        helper::write_chat_files(&l.profile, &exe, l.actions)
-            .map_err(|e| format!("the chat's files: {e}"))?
-    };
-    (l.start.settings, l.start.prompt_file) = (Some(files.0), Some(files.1));
-    let job = Job::kill_on_close().map_err(|e| format!("a job: {e}"))?;
-    let place = Place {
-        program,
-        folder,
-        env,
-    };
-    let adopt = |pid| {
-        job.assign(pid)
-            .and_then(|()| resume_threads(pid).map(|_| ()))
-    };
-    let run = Run::claude(&place, &l.start, adopt, on)
-        .map_err(|e| format!("Claude Code did not start: {e}"))?;
-    Ok(Live {
-        run,
-        job: Some(job),
-    })
 }
 
 impl Ctl {
@@ -303,7 +204,9 @@ impl Ctl {
 
     fn chat_save(&self) {
         let c = &self.chat;
-        let v = json!({"on": c.on, "width": c.width.round(), "model": c.model});
+        let v = json!({
+            "on": c.on, "width": c.width.round(), "agent": c.pick.agent.word(), "model": c.pick.model,
+        });
         let file = self.profile.join(names::SETTINGS_FILE);
         settings_writer::later(
             "the chat's settings",
@@ -335,6 +238,8 @@ impl Ctl {
             // Its view belongs to the other window: a new one, which gets the whole chat again.
             self.chat_drop_view();
         }
+        // A tool that was installed meanwhile is in the list.
+        self.picker_load();
         self.chat.want_keys = true;
         (self.chat.view_fails, self.chat.view_after) = (0, None);
         if from.is_some() {
@@ -490,8 +395,13 @@ impl Ctl {
             "chat": c.id,
             "loading": !c.loaded && !c.broken,
             "note": if c.broken { UNREAD } else { "" },
-            "model": c.head.model,
-            "models": models(),
+            "agent": c.head.pick.agent.word(),
+            "model": c.head.pick.model,
+            "name": self.chat.name(&c.head.pick),
+            "asker": c.speaker(),
+            "models": self.chat.rows().iter().map(|r| {
+                json!({"agent": r.agent.word(), "id": r.model.id, "name": r.model.name})
+            }).collect::<Vec<_>>(),
             "about": if self.helper.actions() { "I can see and use the page beside this chat." } else { "I can see the page beside this chat." },
         });
         let other = self.chat.sent.chat() != c.id;
@@ -621,6 +531,7 @@ impl Ctl {
             }
             Req::Stop => {
                 if let Some(c) = self.chat.chats.get(id) {
+                    c.stop_drops_copy();
                     if let Some(l) = &mut c.live {
                         l.run.stop();
                     } else if c.starting {
@@ -629,8 +540,11 @@ impl Ctl {
                 }
             }
             Req::Reply(ask, how) => self.chat_answer(id, &ask, &how),
-            Req::Model(m) => {
-                self.chat_model(id, m);
+            Req::Model(pick) => {
+                if self.chat.rows().iter().any(|r| r.is(&pick)) {
+                    self.chat.bar_picked = false;
+                    self.chat_model(id, pick);
+                }
             }
             Req::New => self.chat_new(),
             Req::Pick(id) => self.chat_pick(&id),
@@ -691,41 +605,57 @@ impl Ctl {
         self.chat_look(true);
     }
 
-    /// Model `m` for chat `id` from its next message on, and for new chats.
-    pub(crate) fn chat_model(&mut self, id: &str, m: String) {
-        if !models().iter().any(|x| x["id"] == *m) {
+    /// `pick` for chat `id` from its next message on, and for new chats. Another tool starts with that message.
+    pub(crate) fn chat_model(&mut self, id: &str, pick: Pick) {
+        if !chat_tools::fits(&pick) {
             return;
         }
-        let Some(c) = self.chat.chats.get(id).filter(|c| c.head.model != m) else {
+        let Some(c) = self.chat.chats.get(id).filter(|c| c.head.pick != pick) else {
             return;
         };
-        if let Some(l) = &mut c.live {
-            l.run.model(&m);
-        }
-        c.head.model.clone_from(&m);
-        self.chat.model = m;
+        c.head.pick = pick.clone();
+        c.live_model();
+        self.chat.pick = pick;
         self.chat_save();
         self.chat_keep(id);
     }
 
-    /// The person's message `text`; `told`: what the tool gets, when that is more. Its id.
+    /// The person's message `text`; `told`: what the tool gets, when that is more, and that it is a quick message nobody
+    /// sees in the panel. Its id.
     pub(crate) fn chat_say(
         &mut self,
         id: &str,
         text: String,
-        told: Option<String>,
+        told: Option<(String, bool)>,
     ) -> Option<String> {
         let msg = new_id()?;
+        let agent = self.chat.chats.get(id)?.head.pick.agent;
+        if self.chat.chats.get(id)?.other_tool(agent) {
+            self.chat_leave_tool(id);
+        }
         let c = self.chat.chats.get(id)?;
+        let begins = !c.busy();
         c.said(&msg, &text);
         c.draft.clear();
         c.stop_asked = false;
-        let text = told.unwrap_or(text);
-        let went = c.live.as_mut().is_some_and(|l| l.run.say(&msg, &text));
+        let runs = c.live.is_some();
+        let (text, quick) = told.unwrap_or((text, false));
+        let copy = if runs {
+            c.copy_again(&msg)
+        } else {
+            String::new()
+        };
+        let went = runs && {
+            let full = self.chat_text(agent, &text, quick, begins);
+            let full = format!("{copy}{full}");
+            let live = self.chat.chats.get(id)?.live.as_mut();
+            live.is_some_and(|l| l.run.say(&msg, &full))
+        };
         if !went {
             // None runs, or it was told to end (a long quiet): the session goes on in a new one.
+            let c = self.chat.chats.get(id)?;
             c.live = None;
-            c.waiting.push((msg.clone(), text));
+            c.waiting.push((msg.clone(), text, quick));
             if !c.starting {
                 self.chat_start(id);
             }
@@ -734,38 +664,72 @@ impl Ctl {
         Some(msg)
     }
 
-    fn chat_start(&mut self, id: &str) {
+    /// Chat `id` goes on with another tool: the old one's process and session are done with. What it was saying is
+    /// stopped; messages it did not get yet go to the new one.
+    fn chat_leave_tool(&mut self, id: &str) {
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
+        // What still comes from it is another start's.
+        (c.turn, c.starting, c.wait_read) = (0, false, false);
+        let mut news = Vec::new();
+        if let Some(mut l) = c.live.take() {
+            l.kill();
+            if c.busy() {
+                news = c.apply_told(Event::TurnEnd(End::Stopped));
+            }
+        }
+        c.asked_at.clear();
+        c.forget_session();
+        if !c.empty() {
+            let name = c.head.pick.agent.name();
+            c.chat.note(&format!("{name} goes on from here"));
+        }
+        log::info!("a chat goes on with another tool");
+        self.chat_glow_off();
+        self.chat_news(id, news);
+    }
+
+    pub(crate) fn chat_start(&mut self, id: &str) {
         let Some(new) = new_id() else { return };
         self.chat.turns += 1;
         let turn = self.chat.turns;
         let Some(c) = self.chat.chats.get(id) else {
             return;
         };
-        if c.head.session.is_empty() {
-            c.head.session = new;
-        }
-        // Its model may be one that a newer version of this app no longer has.
-        if !models().iter().any(|m| m["id"] == *c.head.model) {
-            c.head.model = "sonnet".into();
-        }
-        let key = c.key.0;
         c.starting = true;
-        c.started_with.clone_from(&c.head.model);
+        if !c.head.begun && !c.loaded && !c.broken {
+            // The new session gets a copy of what was said, which is still on the disk.
+            c.wait_read = true;
+            return self.chat_load(id);
+        }
+        // Its model, or its tool, may be one that this version of the app does not have.
+        if !chat_tools::fits(&c.head.pick) {
+            c.head.pick = Pick::default();
+        }
+        let pick = c.head.pick.clone();
+        if !c.head.begun {
+            // Claude Code takes our id; Codex tells its own.
+            c.head.session = if pick.agent == Agent::Claude {
+                new
+            } else {
+                String::new()
+            };
+        }
+        c.head.of = Some(pick.agent);
+        let key = c.key.0;
+        c.started_with.clone_from(&pick);
         c.turn = turn;
-        let start = Start {
-            model: Some(c.head.model.clone()),
-            session: c.head.session.clone(),
-            resume: c.head.begun,
-            mcp_config: Some(helper::folder(&self.profile).join("mcp.json")),
-            ..Start::default()
-        };
+        let (session, begun) = (c.head.session.clone(), c.head.begun);
         self.helper.start();
         let l = Launch {
             profile: self.profile.clone(),
             id: id.to_string(),
             key,
-            start,
-            stand_in: self.chat.stand_in.clone(),
+            pick,
+            session,
+            begun,
+            stand_ins: self.chat.stand_ins.clone(),
             e2e: self.e2e,
             actions: self.helper.actions(),
         };
@@ -793,7 +757,7 @@ impl Ctl {
         let failed = id.clone();
         let work = move || {
             let t0 = Instant::now();
-            let r = launch(l, on);
+            let r = chat_tools::launch(&l, on);
             log::info!(
                 "the chat's tool: {} in {:?}",
                 if r.is_ok() {
@@ -817,26 +781,42 @@ impl Ctl {
 
     fn chat_started(&mut self, id: &str, turn: u64, r: Result<Live, String>) {
         let Some(c) = self.chat.chats.get(id).filter(|c| c.turn == turn) else {
-            // The chat was closed since, or all of them ended.
+            // The chat was closed since, went on with another tool, or all of them ended.
             self.chat_came_late(id, r.ok());
             return;
         };
         c.starting = false;
         let mut news = Vec::new();
         let waiting = std::mem::take(&mut c.waiting);
+        let first = waiting.first().map(|w| w.0.clone()).unwrap_or_default();
+        c.copy_due |= !c.head.begun;
+        let copy = c.copy_again(&first);
+        let mut say = Vec::new();
+        if let Ok(l) = &r {
+            for (n, (id, text, quick)) in waiting.iter().enumerate() {
+                let full = self.chat_text(l.agent, text, *quick, n == 0);
+                let copy = if n == 0 { copy.as_str() } else { "" };
+                say.push((id, format!("{copy}{full}")));
+            }
+        }
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
         match r {
             Ok(mut l) => {
-                // What the person did while it was starting.
-                if c.started_with != c.head.model {
-                    l.run.model(&c.head.model);
-                }
-                for (id, text) in &waiting {
+                for (id, text) in &say {
                     l.run.say(id, text);
                 }
                 if std::mem::take(&mut c.stop_asked) {
                     l.run.stop();
+                    c.stop_drops_copy();
                 }
+                c.head.ran(l.agent);
                 c.live = Some(l);
+                // What the person picked while it was starting.
+                if c.started_with != c.head.pick {
+                    c.live_model();
+                }
             }
             Err(e) => news = c.apply_told(Event::Closed { error: Some(e) }),
         }
@@ -858,7 +838,18 @@ impl Ctl {
         let mut news = Vec::new();
         for mut e in events {
             match &mut e {
-                Event::Took(_) => (c.head.begun, keep) = (true, true),
+                Event::Took(_) => {
+                    // With no id there is nothing to go on with later.
+                    (c.head.begun, keep) = (!c.head.session.is_empty(), true);
+                }
+                Event::Ready { session, .. } if c.started_with.agent == Agent::Codex => {
+                    if is_id(session) {
+                        c.head.session.clone_from(session);
+                        keep = true;
+                    } else {
+                        log::warn!("the tool's id of a session is not one");
+                    }
+                }
                 Event::Ask(a) => {
                     c.asked_at.insert(a.id.clone(), Instant::now());
                 }
@@ -867,13 +858,16 @@ impl Ctl {
                     over |= c.busy();
                     keep = true;
                     c.live = None;
-                    match claude::lost(error.as_deref().unwrap_or_default()) {
-                        Some(claude::Lost::Unknown) => {
+                    match fb_agents::lost(error.as_deref().unwrap_or_default()) {
+                        Some(Lost::Unknown) => {
                             log::warn!("the tool no longer has a chat's session: a new one comes");
-                            (c.head.begun, c.head.session) = (false, String::new());
-                            *error = Some(LOST.into());
+                            let who = c.started_with.agent.name();
+                            c.forget_session();
+                            *error = Some(format!(
+                                "{who} no longer remembers this chat. Send your message again: a short copy of the chat goes with it."
+                            ));
                         }
-                        Some(claude::Lost::Taken) => {
+                        Some(Lost::Taken) => {
                             c.head.begun = true;
                             *error = Some("That did not get through. Send it again.".into());
                         }
@@ -971,26 +965,5 @@ mod tests {
         let parts: Vec<usize> = a.split('-').map(str::len).collect();
         assert_eq!(parts, [8, 4, 4, 4, 12]);
         assert!(a.as_bytes()[14] == b'4' && a.as_bytes()[19] == b'a');
-    }
-
-    #[test]
-    fn the_tool_gets_no_other_sessions_variables() {
-        let given = |inside: bool| {
-            let mut v = vec!["PATH", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_NEW_THING"];
-            v.extend([names::ENV_TERM_ID, names::ENV_HELPER_TOKEN]);
-            if inside {
-                v.push("CLAUDECODE");
-            }
-            let all = v.iter().map(|k| (k.to_string(), "x".to_string()));
-            let mut left: Vec<String> = environment(all.collect())
-                .into_iter()
-                .map(|e| e.0)
-                .collect();
-            left.retain(|k| !["TERM", "COLORTERM"].contains(&k.as_str()));
-            left
-        };
-        assert_eq!(given(true), ["PATH"]);
-        // The person's own setting for the tool stays.
-        assert_eq!(given(false), ["PATH", "CLAUDE_CODE_NEW_THING"]);
     }
 }
