@@ -1,13 +1,15 @@
-//! By hand only: a chat with the real Claude Code or Codex of this PC. `real <claude.exe or codex.exe> <empty folder>`.
-//! Uses a little of the plan's limit (the small models). Codex's sessions of that folder are deleted at the end.
+//! By hand only: a chat with the real Claude Code, Codex or Antigravity of this PC. `real <claude.exe, codex.exe or agy.exe>
+//! <empty folder> [an MCP server's script]`. Uses a little of the plan's limit (the small models). Codex's sessions of that
+//! folder are deleted at the end, Antigravity's are named (the app's own test `antigravity_forgets_a_real_chat` takes them).
 
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use fb_agents::agy::{self, Agy};
 use fb_agents::chat::{Item, State};
 use fb_agents::claude::{ClaudeTalk, Start};
 use fb_agents::codex::{self, Codex};
-use fb_agents::run::{Place, Run, Talk, forget_codex};
+use fb_agents::run::{Place, Run, Talk, agy_sessions, forget_codex};
 use fb_agents::{Ask, AskKind, Chat, Event, Reply};
 
 /// Lets the held process go (the app does it with its job; an example has none).
@@ -49,7 +51,7 @@ fn turn(
     let mut first = None;
     while c.state() != State::Idle {
         let e = rx
-            .recv_timeout(Duration::from_secs(60))
+            .recv_timeout(Duration::from_secs(90))
             .expect("the tool answers");
         if let Event::Ask(a) = &e {
             println!("  asks: {a:?}");
@@ -92,13 +94,32 @@ fn main() {
         ..Start::default()
     };
     let is_codex = a[1].to_lowercase().contains("codex");
-    let models = if is_codex {
+    let is_agy = a[1].to_lowercase().contains("agy");
+    let models = if is_agy {
+        ["gemini-4-hydrogen-low", "gemini-4-neon-medium"]
+    } else if is_codex {
         ["gpt-6-luna", "gpt-6-sol"]
     } else {
         ["haiku", "sonnet"]
     };
     let begin = |start: &Start, session: Option<String>, tx: std::sync::mpsc::Sender<Event>| {
-        let (args, talk): (Vec<String>, Box<dyn Talk>) = if is_codex {
+        let (args, talk): (Vec<String>, Box<dyn Talk>) = if is_agy {
+            let s = agy::Start {
+                model: Some(models[0].into()),
+                session,
+                folder: a[2].clone(),
+                instructions: "Always end an answer with the word PEAR.".into(),
+                server: a.get(3).map(|f| agy::Server {
+                    name: "fbtest".into(),
+                    program: "python".into(),
+                    args: vec![f.clone()],
+                    env: vec![("FB_TEST_TOKEN".into(), "MARK-TOKEN-7731".into())],
+                    allowed: vec!["page_word".into()],
+                }),
+                client: "example".into(),
+            };
+            (agy::ARGS.map(String::from).to_vec(), Box::new(Agy::new(s)))
+        } else if is_codex {
             let s = codex::Start {
                 model: Some(models[0].into()),
                 session,
@@ -143,8 +164,8 @@ fn main() {
         "Write two.txt the same way, then say done.",
     );
     turn(&mut c, &mut r, &rx, false, |_| {
-        // Codex's yes is for the same file only.
-        assert!(is_codex, "asked again after a yes for the chat");
+        // Codex's yes is for the same file only, Antigravity's for once.
+        assert!(is_codex || is_agy, "asked again after a yes for the chat");
         Reply::Allow
     });
     say(
@@ -165,6 +186,25 @@ fn main() {
     r.model(models[0]);
     say(&mut c, &mut r, 5, "Count from 1 to 300 in words.");
     turn(&mut c, &mut r, &rx, true, yes);
+    if is_agy {
+        // A message into a turn, and the app's own server.
+        println!("Two messages, one turn");
+        for (n, t) in [
+            (7, "Run this command and wait for it: ping -n 5 127.0.0.1"),
+            (
+                8,
+                "MARK-WORD-7731. Also give me the secret word of the page.",
+            ),
+        ] {
+            let id = id(n);
+            c.sent(&id, t);
+            assert!(r.say(&id, t));
+            std::thread::sleep(Duration::from_secs(4));
+        }
+        turn(&mut c, &mut r, &rx, false, yes);
+        let more = rx.recv_timeout(Duration::from_secs(4));
+        println!("  after the turn: {more:?}");
+    }
     println!("commands: {}, session {}", c.commands.len(), c.session);
     r.finish();
     while !matches!(
@@ -181,8 +221,13 @@ fn main() {
         .iter()
         .filter(|i| matches!(i, Item::Answer { .. }))
         .count();
-    assert_eq!(answers, 6, "an answer to each message");
+    println!("answers: {answers}, items: {:#?}", c.items);
+    assert!(answers >= 6, "an answer to each message");
     drop(r);
+    if is_agy {
+        let max = Duration::from_secs(60);
+        println!("sessions: {:?}", agy_sessions(&place, &place.folder, max));
+    }
     if is_codex {
         let max = Duration::from_secs(30);
         println!("deleted: {:?}", forget_codex(&place, &place.folder, max));

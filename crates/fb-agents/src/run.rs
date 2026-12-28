@@ -191,17 +191,44 @@ impl Run {
 /// Deletes what Codex keeps of the chat whose folder is or was `of`; how many sessions that were. It waits at most `max`:
 /// not for a window's thread.
 pub fn forget_codex(place: &Place, of: &Path, max: Duration) -> Result<usize, String> {
-    let args = crate::codex::ARGS.map(String::from);
+    let mut talk = crate::codex::Forget::new(&of.to_string_lossy());
+    let first = talk.hello();
+    small_talk(place, &crate::codex::ARGS, first, max, |l| {
+        talk.line(l).map_err(|end| end.map(|()| talk.deleted))
+    })
+}
+
+/// The ids of the sessions Antigravity has of the chat whose folder is or was `of`, as [`forget_codex`] waits.
+pub fn agy_sessions(place: &Place, of: &Path, max: Duration) -> Result<Vec<String>, String> {
+    let mut talk = crate::agy::Sessions::new(&of.to_string_lossy());
+    let first = talk.hello();
+    small_talk(place, &crate::agy::ARGS, first, max, |l| talk.line(l))
+}
+
+/// A process of its own for a few questions: `line` gives what to send next, or how it ended.
+fn small_talk<T>(
+    place: &Place,
+    args: &[&str],
+    first: String,
+    max: Duration,
+    line: impl FnMut(&str) -> Result<Vec<String>, Result<T, String>>,
+) -> Result<T, String> {
+    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let mut child = command(&place.program, &args, place)
         .spawn()
         .map_err(|e| e.to_string())?;
-    let r = forget(&mut child, &of.to_string_lossy(), max);
+    let r = talk_to(&mut child, first, max, line);
     let _ = child.kill();
     let _ = child.wait(); // sync-ok: the caller's own thread, and the process was killed
     r
 }
 
-fn forget(child: &mut Child, folder: &str, max: Duration) -> Result<usize, String> {
+fn talk_to<T>(
+    child: &mut Child,
+    first: String,
+    max: Duration,
+    mut line: impl FnMut(&str) -> Result<Vec<String>, Result<T, String>>,
+) -> Result<T, String> {
     let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
         return Err("no pipes".into());
     };
@@ -211,8 +238,7 @@ fn forget(child: &mut Child, folder: &str, max: Duration) -> Result<usize, Strin
         let lines = BufReader::new(from).lines();
         let _ = lines.map_while(Result::ok).try_for_each(|l| tx.send(l));
     });
-    let mut talk = crate::codex::Forget::new(folder);
-    let mut out = vec![talk.hello()];
+    let mut out = vec![first];
     let t0 = Instant::now();
     loop {
         for l in out {
@@ -220,10 +246,10 @@ fn forget(child: &mut Child, folder: &str, max: Duration) -> Result<usize, Strin
         }
         to.flush().map_err(|e| e.to_string())?;
         let left = max.saturating_sub(t0.elapsed());
-        let line = rx.recv_timeout(left).map_err(|e| e.to_string())?; // sync-ok: the caller's own thread, `max` at most
-        out = match talk.line(&line) {
+        let l = rx.recv_timeout(left).map_err(|e| e.to_string())?; // sync-ok: the caller's own thread, `max` at most
+        out = match line(&l) {
             Ok(out) => out,
-            Err(end) => return end.map(|()| talk.deleted),
+            Err(end) => return end,
         };
     }
 }

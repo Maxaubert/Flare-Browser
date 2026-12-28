@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::chat_glue::ANSWER_AFTER;
 use crate::chat_list::One;
-use crate::chat_tools::{self, IN_CHAT};
+use crate::chat_tools;
 use crate::helper::{self, CARD_TITLE_MAX, CARD_VERDICT_MAX};
 use crate::quick_agent::{Agent, Pick, Running};
 use crate::quick_attach::{self, Attachment};
@@ -254,16 +254,10 @@ impl Ctl {
         self.chat.on && !self.shell.private() && !self.ending
     }
 
-    /// The bar's text goes to the chat, not to the terminal, when the chat has the tool (Antigravity:
-    /// docs/chat-plan.md step 6).
-    pub(crate) fn quick_in_chat(&self) -> bool {
-        self.quick_chat_on() && IN_CHAT.contains(&self.win.picker.pick.agent)
-    }
-
     /// What the bar's pick is held against: the terminal's agent, or for the chat the pick itself (it takes any model
     /// at once, and nothing restarts).
     pub(crate) fn bar_runs(&self) -> Option<Running> {
-        if self.quick_in_chat() {
+        if self.quick_chat_on() {
             let p = &self.win.picker.pick;
             return Some(Running {
                 agent: p.agent,
@@ -295,10 +289,9 @@ impl Ctl {
     }
 
     /// The tool and model of that chat: the bar opens with them, so that a message changes no chat's tool by itself. Not
-    /// after a pick in the bar that no message went with yet, nor with a tool that only the terminal has.
+    /// after a pick in the bar that no message went with yet.
     pub(crate) fn bar_pick_of_chat(&self) -> Option<Pick> {
-        let of_terminal = |p: &Pick| !IN_CHAT.contains(&p.agent);
-        if self.chat.bar_picked || self.win.picker.saved_pick().is_some_and(of_terminal) {
+        if self.chat.bar_picked {
             return None;
         }
         let id = self.quick_chat_on().then(|| self.quick_goes_to())??;

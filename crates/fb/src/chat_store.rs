@@ -6,9 +6,10 @@
 //! Two threads of their own do the work: one for the files, one for the slow rest of a chat that goes.
 
 use std::cell::OnceCell;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -296,16 +297,21 @@ fn tools_forget(
 ) -> Result<(), String> {
     let dir = folder(profile, id).ok_or("not a chat's id")?;
     let codex = |t| crate::chat_tools::forget_codex(profile, &dir, t);
+    let agy = |t| crate::chat_tools::forget_agy(profile, &dir, t);
     let Some(all) = owes(profile, id) else {
-        // It had Claude, and maybe Codex, if that is here.
-        find(Agent::Claude).and_then(|t| purge(profile, id, &t))?;
-        return find(Agent::Codex).map_or(Ok(()), codex);
+        // It had Claude, and maybe the others, if they are here.
+        let done = [
+            find(Agent::Claude).and_then(|t| purge(profile, id, &t)),
+            find(Agent::Codex).map_or(Ok(()), codex),
+            find(Agent::Agy).map_or(Ok(()), agy),
+        ];
+        return done.into_iter().collect();
     };
     // Each is tried, whatever the others say.
     let done = all.iter().map(|a| match a {
         Agent::Claude => find(*a).and_then(|t| purge(profile, id, &t)),
         Agent::Codex => find(*a).and_then(codex),
-        Agent::Agy => Err("Antigravity's cannot be deleted by this version".into()),
+        Agent::Agy => find(*a).and_then(agy),
     });
     done.collect::<Vec<_>>().into_iter().collect()
 }
@@ -319,8 +325,24 @@ pub struct Tool {
 /// `claude purge` takes a folder AND every folder in it: it is only ever given the exact folder of one chat.
 fn purge(profile: &Path, id: &str, tool: &Tool) -> Result<(), String> {
     let of = folder(profile, id).ok_or("not a chat's id")?;
+    let args = ["purge".into(), "--yes".into(), of.into_os_string()];
+    match run_once(profile, tool, &args)? {
+        // It never ran there, or the folder went on an earlier try.
+        Err((_, said)) if said.contains("No Claude Code project data") => Ok(()),
+        Err((done, _)) => Err(format!("it ended with {done}")),
+        Ok(()) => Ok(()),
+    }
+}
+
+/// Runs the tool with `args` until it ends; how, and what it said, when that was not well. The outer error: it did not
+/// run, or not to its end.
+pub fn run_once(
+    folder: &Path,
+    tool: &Tool,
+    args: &[OsString],
+) -> Result<Result<(), (ExitStatus, String)>, String> {
     let mut c = Command::new(&tool.program);
-    c.args(["purge", "--yes"]).arg(&of).current_dir(profile);
+    c.args(args).current_dir(folder);
     c.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -343,16 +365,11 @@ fn purge(profile: &Path, id: &str, tool: &Tool) -> Result<(), String> {
         }
     };
     if done.success() {
-        return Ok(());
+        return Ok(Ok(()));
     }
     let said = child.stderr.take().map(|e| read_capped(e, 64 * 1024));
     let said = said.and_then(Result::ok).unwrap_or_default();
-    let said = String::from_utf8_lossy(&said).into_owned();
-    // It never ran there, or the folder went on an earlier try.
-    if said.contains("No Claude Code project data") {
-        return Ok(());
-    }
-    Err(format!("it ended with {done}"))
+    Ok(Err((done, String::from_utf8_lossy(&said).into_owned())))
 }
 
 /// The rest of a chat goes: the tool's copy, its folder, our file if it is still there, and then the mark. What fails stays
@@ -614,7 +631,7 @@ mod tests {
         let tool = |name: &str, body: &str| {
             let f = d.path().join(name);
             std::fs::write(&f, body).unwrap();
-            // It is Claude's; Codex is not on this PC.
+            // It is Claude's; the others are not on this PC.
             move |a| match a {
                 Agent::Claude => Ok(Tool {
                     program: f.clone(),
@@ -646,12 +663,12 @@ mod tests {
             });
             (all.into_inner(), r.is_ok())
         };
-        use Agent::{Claude, Codex};
+        use Agent::{Agy, Claude, Codex};
         assert_eq!(asked(Some(&[Claude, Codex])), (vec![Claude, Codex], false));
         assert_eq!(asked(Some(&[Codex])), (vec![Codex], false));
         // None ran: nothing is owed, whatever is on this PC.
         assert_eq!(asked(Some(&[])), (vec![], true));
-        assert_eq!(asked(None), (vec![Claude], false));
+        assert_eq!(asked(None), (vec![Claude, Codex, Agy], false));
         // A chat of a version that had Claude only.
         let old = json!({"v": 1, "title": "x", "model": "opus", "session": B, "begun": true});
         let h = head(&old.to_string()).unwrap();

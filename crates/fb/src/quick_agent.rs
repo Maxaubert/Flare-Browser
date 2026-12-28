@@ -366,6 +366,12 @@ pub fn list_rows(tools: &[Agent], models: impl Fn(Agent) -> Vec<Model>) -> Vec<L
         .collect()
 }
 
+/// `list` for [`first_pick`]: nothing when it was not `read` and the person picked a model of it, so that the pick stays.
+pub fn or_keep(saved: Option<&Pick>, agent: Agent, read: bool, list: Vec<Model>) -> Vec<Model> {
+    let picked = saved.is_some_and(|p| p.agent == agent && p.model != DEFAULT);
+    if picked && !read { Vec::new() } else { list }
+}
+
 /// The pick with nothing running: the last one while its tool is there, else Claude Sonnet, else the first model of
 /// the first tool this PC has. A model its list (`models`) does not hold gives way to that tool's first one, unless
 /// the list is empty (not read yet).
@@ -808,6 +814,21 @@ mod tests {
             plan(&pick(Agent::Claude, "haiku"), None),
             Ok(Plan::Start("claude --model haiku".into()))
         );
+    }
+
+    #[test]
+    fn a_list_that_could_not_be_read_changes_no_pick() {
+        let first = |model: &str, read| {
+            let p = Pick {
+                agent: Agent::Agy,
+                model: model.into(),
+            };
+            let of = |a| or_keep(Some(&p), a, read, agy_fallback());
+            first_pick(Some(&p), &[Agent::Claude, Agent::Agy], of).model
+        };
+        assert_eq!(first("gemini-9", false), "gemini-9");
+        assert_eq!(first("gemini-9", true), agy_fallback()[0].id);
+        assert_eq!(first(DEFAULT, false), agy_fallback()[0].id);
     }
 
     #[test]

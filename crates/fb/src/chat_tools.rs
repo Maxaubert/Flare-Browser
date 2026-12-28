@@ -3,13 +3,14 @@
 //!
 //! Claude Code takes our files as arguments and asks the app for the page's facts with a hook. Codex has no such hook: its
 //! instructions, the browser's tools and the names of the variables they need go with its start, and the note about the
-//! page goes under each message ([`page_note`]).
+//! page goes under each message ([`page_note`]). Antigravity is as Codex there; its server gets the variables themselves.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use fb_agents::agy::{self, Agy};
 use fb_agents::chat::Item;
 use fb_agents::claude::{self, ClaudeTalk};
 use fb_agents::codex::{self, Codex};
@@ -25,8 +26,6 @@ use crate::chat_store::{self, Tool};
 use crate::quick_agent::{self, Agent, DEFAULT, ListRow, Model, Pick};
 use crate::{Ctl, helper, helper_host};
 
-/// Antigravity follows (step 6).
-pub const IN_CHAT: [Agent; 2] = [Agent::Claude, Agent::Codex];
 /// Variables of a Codex that this app was started from.
 const CODEX_MARKS: [&str; 4] = [
     "CODEX_THREAD_ID",
@@ -34,7 +33,7 @@ const CODEX_MARKS: [&str; 4] = [
     "CODEX_SANDBOX_NETWORK_DISABLED",
     "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
 ];
-/// Codex's delete is given this long.
+/// Codex's delete is given this long, and so is Antigravity's list of sessions.
 const FORGET_MAX: Duration = Duration::from_secs(30);
 
 /// The e2e's stand-ins: under `--e2e` no real tool ever starts.
@@ -65,8 +64,7 @@ impl Live {
 pub fn fits(p: &Pick) -> bool {
     match p.agent {
         Agent::Claude => quick_agent::claude_models().iter().any(|m| m.id == p.model),
-        Agent::Codex => quick_agent::safe_id(&p.model),
-        Agent::Agy => false,
+        Agent::Codex | Agent::Agy => quick_agent::safe_id(&p.model),
     }
 }
 
@@ -107,6 +105,14 @@ fn find_codex(path: &str) -> Option<PathBuf> {
     None
 }
 
+/// Antigravity on `path`.
+fn find_agy(path: &str) -> Option<PathBuf> {
+    let dirs = path.split(';').map(|d| d.trim().trim_matches('"'));
+    let dirs = dirs.map(Path::new).filter(|d| d.is_absolute());
+    let mut all = dirs.flat_map(|d| [d.join("agy.exe"), d.join("agy.cmd")]);
+    all.find(|f| f.is_file())
+}
+
 fn npm_codex(dir: &Path) -> Option<PathBuf> {
     let (name, triple) = if cfg!(target_arch = "aarch64") {
         ("codex-win32-arm64", "aarch64-pc-windows-msvc")
@@ -145,7 +151,9 @@ pub fn find_tool(
         }
         (_, Agent::Codex) => find_codex(&var("PATH"))
             .ok_or("Codex is not on this PC. Install it, then sign in once with: codex login")?,
-        (_, Agent::Agy) => return Err("a chat cannot run with Antigravity yet".into()),
+        (_, Agent::Agy) => find_agy(&var("PATH")).ok_or(
+            "Antigravity is not on this PC. Install it, then sign in once with: agy login",
+        )?,
     };
     Ok(Tool { program, env })
 }
@@ -158,6 +166,40 @@ pub fn forget_codex(profile: &Path, folder: &Path, tool: Tool) -> Result<(), Str
         env: tool.env,
     };
     fb_agents::run::forget_codex(&place, folder, FORGET_MAX).map(|_| ())
+}
+
+/// Deletes what Antigravity keeps of the chat in `folder`.
+pub fn forget_agy(profile: &Path, folder: &Path, tool: Tool) -> Result<(), String> {
+    let home = tool
+        .env
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("USERPROFILE"));
+    let home = PathBuf::from(home.map(|(_, v)| v).ok_or("no home folder")?);
+    let place = Place {
+        program: tool.program.clone(),
+        folder: profile.to_path_buf(),
+        env: tool.env.clone(),
+    };
+    let ids = fb_agents::run::agy_sessions(&place, folder, FORGET_MAX)?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // With no id at all its clean-up asks for a rule, and with a wrong one it may be one: ids only.
+    if !ids.iter().all(|i| chat_store::is_id(i)) {
+        return Err("its list has something else than ids".into());
+    }
+    // What was said is in a second place too, which its clean-up leaves (1.6.4). First, as the list is what finds it.
+    let brain = home.join(".gemini").join("antigravity-cli").join("brain");
+    for i in &ids {
+        match std::fs::remove_dir_all(brain.join(i)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+    }
+    let mut args: Vec<_> = ["conversations", "clean", "--yes"].map(Into::into).into();
+    args.extend(ids.into_iter().map(Into::into));
+    chat_store::run_once(profile, &tool, &args)?
+        .map_err(|(done, _)| format!("it ended with {done}"))
 }
 
 pub struct Launch {
@@ -198,15 +240,50 @@ fn codex_config(exe: &Path) -> Value {
     Value::Object(all)
 }
 
-/// The arguments and the words of the tool.
-fn speaks(l: &Launch, folder: &Path) -> Result<(Vec<String>, Box<dyn Talk>), String> {
+/// The browser's tools for Antigravity: only for this run, beside the person's own servers.
+fn agy_server(exe: &Path, env: Vec<(String, String)>) -> agy::Server {
+    let ours = |k: &str| helper_host::ENV_NAMES.contains(&k) || k == names::ENV_TERM_ID;
+    agy::Server {
+        name: names::HELPER_MCP_NAME.into(),
+        program: exe.to_string_lossy().into_owned(),
+        args: vec!["--helper-mcp".into()],
+        env: env.into_iter().filter(|(k, _)| ours(k)).collect(),
+        allowed: helper::PRE_ALLOWED.map(String::from).to_vec(),
+    }
+}
+
+/// The arguments and the words of the tool. `env`: what its process gets.
+fn speaks(
+    l: &Launch,
+    folder: &Path,
+    env: &mut Vec<(String, String)>,
+) -> Result<(Vec<String>, Box<dyn Talk>), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let key = (names::ENV_TERM_ID.to_string(), l.key.to_string());
+    if l.pick.agent == Agent::Agy {
+        // Not to its own process, so not to what it runs in a shell (its session's file does hold them: docs/chat-plan.md).
+        let mut ours = env.clone();
+        helper_host::add_env(&mut ours);
+        ours.push(key);
+        let start = agy::Start {
+            model: (l.pick.model != DEFAULT).then(|| l.pick.model.clone()),
+            session: l.begun.then(|| l.session.clone()),
+            folder: folder.to_string_lossy().into_owned(),
+            instructions: helper::plain_prompt(l.actions),
+            server: Some(agy_server(&exe, ours)),
+            client: names::HELPER_MCP_NAME.into(),
+        };
+        let args = agy::ARGS.map(String::from).to_vec();
+        return Ok((args, Box::new(Agy::new(start))));
+    }
+    helper_host::add_env(env);
+    env.push(key);
     if l.pick.agent == Agent::Codex {
         let start = codex::Start {
             model: (l.pick.model != DEFAULT).then(|| l.pick.model.clone()),
             session: l.begun.then(|| l.session.clone()),
             folder: folder.to_string_lossy().into_owned(),
-            instructions: helper::codex_prompt(l.actions),
+            instructions: helper::plain_prompt(l.actions),
             config: codex_config(&exe),
             client: names::HELPER_MCP_NAME.into(),
         };
@@ -236,11 +313,9 @@ fn speaks(l: &Launch, folder: &Path) -> Result<(Vec<String>, Box<dyn Talk>), Str
 pub fn launch(l: &Launch, on: impl FnMut(Event) + Send + 'static) -> Result<Live, String> {
     let agent = l.pick.agent;
     let Tool { program, mut env } = find_tool(agent, &l.profile, &l.stand_ins, l.e2e)?;
-    helper_host::add_env(&mut env);
-    env.push((names::ENV_TERM_ID.to_string(), l.key.to_string()));
     let folder = chat_store::folder(&l.profile, &l.id).ok_or("not a chat's id")?;
     std::fs::create_dir_all(&folder).map_err(|e| format!("the chat's folder: {e}"))?;
-    let (args, talk) = speaks(l, &folder)?;
+    let (args, talk) = speaks(l, &folder, &mut env)?;
     let job = Job::kill_on_close().map_err(|e| format!("a job: {e}"))?;
     let place = Place {
         program,
@@ -290,15 +365,19 @@ impl ChatUi {
             (Agent::Claude, _) => quick_agent::claude_models(),
             (Agent::Codex, Some(all)) if !all.is_empty() => all.clone(),
             (Agent::Codex, _) => quick_agent::codex_fallback(),
-            (Agent::Agy, _) => Vec::new(),
+            (Agent::Agy, _) => match &self.agy {
+                Some(all) if !all.is_empty() => all.clone(),
+                Some(_) => quick_agent::agy_fallback(),
+                // Still being read: it takes seconds.
+                None => Vec::new(),
+            },
         }
     }
 
     /// The models of the tools this PC has. Before it was looked, or with none at all, Claude's: its start says what is
     /// missing.
     pub fn rows(&self) -> Vec<ListRow> {
-        let has = self.tools.iter().flatten().copied();
-        let mut tools: Vec<Agent> = has.filter(|a| IN_CHAT.contains(a)).collect();
+        let mut tools = self.tools.clone().unwrap_or_default();
         if tools.is_empty() {
             tools.push(Agent::Claude);
         }
@@ -319,11 +398,28 @@ impl ChatUi {
 impl Ctl {
     /// The tools on this PC are known: a new chat no longer starts with one that is not there.
     pub(crate) fn chat_tools_found(&mut self, tools: &[Agent], codex: Option<&Vec<Model>>) {
+        (self.chat.tools, self.chat.codex) = (Some(tools.to_vec()), codex.cloned());
+        self.chat_models_new();
+    }
+
+    /// Antigravity's models are known (empty: they could not be read).
+    pub(crate) fn chat_agy_found(&mut self, models: Vec<Model>) {
+        // A list that was read stays when a later read fails.
+        if !models.is_empty() || self.chat.agy.is_none() {
+            self.chat.agy = Some(models);
+        }
+        self.chat_models_new();
+    }
+
+    fn chat_models_new(&mut self) {
         let ui = &mut self.chat;
-        (ui.tools, ui.codex) = (Some(tools.to_vec()), codex.cloned());
-        let here: Vec<Agent> = IN_CHAT.into_iter().filter(|a| tools.contains(a)).collect();
+        let here = ui.tools.clone().unwrap_or_default();
         if !here.is_empty() {
-            let new = quick_agent::first_pick(Some(&ui.pick), &here, |a| ui.models(a));
+            let read = |a| a != Agent::Agy || ui.agy.as_ref().is_some_and(|l| !l.is_empty());
+            let saved = Some(&ui.pick);
+            let new = quick_agent::first_pick(saved, &here, |a| {
+                quick_agent::or_keep(saved, a, read(a), ui.models(a))
+            });
             let old = std::mem::replace(&mut ui.pick, new.clone());
             for c in &mut ui.chats.all {
                 if c.empty() && c.head.pick == old {
@@ -334,7 +430,7 @@ impl Ctl {
         self.chat_push(false);
     }
 
-    /// What the tool gets for the person's `text`: Codex, the note about the page too. `begins`: no turn runs.
+    /// What the tool gets for the person's `text`: one with no hook, the note about the page too. `begins`: no turn runs.
     pub(crate) fn chat_text(
         &mut self,
         who: Who,
@@ -343,7 +439,7 @@ impl Ctl {
         quick: bool,
         begins: bool,
     ) -> String {
-        if to != Agent::Codex {
+        if to == Agent::Claude {
             return text.to_string();
         }
         if begins {
@@ -431,7 +527,7 @@ mod tests {
         assert_eq!(s["tools"]["navigate"]["approval_mode"], "approve");
         assert!(s["tools"]["click"].is_null(), "a click is asked for");
         for actions in [true, false] {
-            let p = helper::codex_prompt(actions);
+            let p = helper::plain_prompt(actions);
             assert!(!p.contains("Claude") && !p.contains("mcp__"), "{p}");
             assert!(p.contains("narrow chat beside the page"), "{p}");
             let facts = json!({"tab": 1, "title": "T", "url": "https://a.example/", "actions": actions, "quick": "chat"});
@@ -467,11 +563,11 @@ mod tests {
             model: model.into(),
         };
         assert!(fits(&p(Agent::Claude, "opus")) && fits(&p(Agent::Codex, "gpt-6-luna")));
-        assert!(fits(&p(Agent::Codex, DEFAULT)));
+        assert!(fits(&p(Agent::Codex, DEFAULT)) && fits(&p(Agent::Agy, "gemini-4-neon-medium")));
         for bad in [
             p(Agent::Claude, "gpt-6-luna"),
             p(Agent::Codex, "-c x"),
-            p(Agent::Agy, "gemini"),
+            p(Agent::Agy, "--model x"),
         ] {
             assert!(!fits(&bad), "{bad:?}");
         }
@@ -493,5 +589,24 @@ mod tests {
         assert!(c.contains("old") && !c.contains("new\""), "{c}");
         assert_eq!(before(&all[2..], "a"), None);
         assert_eq!(before(&all, "?"), None);
+    }
+
+    /// By hand only: `FB_AGY_FOLDER` is the folder of `fb-agents`' example `real`, run with Antigravity just before.
+    #[test]
+    #[ignore = "needs the real Antigravity, signed in"]
+    fn antigravity_forgets_a_real_chat() {
+        let folder = PathBuf::from(std::env::var_os("FB_AGY_FOLDER").expect("FB_AGY_FOLDER"));
+        let tool = || find_tool(Agent::Agy, &folder, &StandIns::default(), false).expect("agy");
+        forget_agy(&folder, &folder, tool()).expect("deleted");
+        let t = tool();
+        let place = Place {
+            program: t.program,
+            folder: folder.clone(),
+            env: t.env,
+        };
+        let left = fb_agents::run::agy_sessions(&place, &folder, FORGET_MAX);
+        assert_eq!(left, Ok(Vec::new()));
+        // Nothing to delete is no error.
+        forget_agy(&folder, &folder, tool()).expect("again");
     }
 }
