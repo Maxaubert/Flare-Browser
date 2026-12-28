@@ -219,6 +219,9 @@ fn send_first(webview: &ICoreWebView2, first: &FirstAddress) {
     }
 }
 
+/// How far to the right of its place a hidden page that an agent works in sits: past any window.
+const WORK_X: i32 = 20_000;
+
 struct View {
     /// Which of the slot's views this is (`State::generations`): a callback carries it, and one for an
     /// earlier view of the slot is let go.
@@ -232,6 +235,8 @@ struct View {
     visible: bool,
     /// A page behind the front tab (`set_background`): its memory target is Low.
     background: bool,
+    /// An agent works in the page (`set_working`): hidden, it goes on far outside the window ([`View::place`]).
+    working: bool,
     /// The page is silenced (`set_muted`), also before the view is live.
     muted: bool,
     /// The zoom the app asked for (`set_view_zoom`), also before the view is live: an overlay takes it before its
@@ -257,6 +262,19 @@ struct View {
     ask: Option<WindowAsk>,
     /// The parent's child windows just before the overlay's controller was asked for: its window is not one of them.
     before: Vec<HWND>,
+}
+
+impl View {
+    /// Where the engine has the view, and whether it shows it. A hidden page that an agent works in shows far outside the
+    /// window: the engine stops the frames of a hidden one, a click then takes 5 s, and a wheel or a picture never
+    /// answers (measured 2026-12-28, e2e `hidden-page-probe`; focus emulation does not help).
+    fn place(&self) -> (PhysRect, bool) {
+        if self.visible || !self.working {
+            return (self.bounds, self.visible);
+        }
+        let x = self.bounds.x + WORK_X;
+        (PhysRect { x, ..self.bounds }, true)
+    }
 }
 
 /// A download the browser started and is holding until it is told yes or no.
@@ -1432,6 +1450,30 @@ impl WebHost {
         }
     }
 
+    /// The engine gets the view's place and whether it shows ([`View::place`]): the place first when it shows, so that
+    /// a page an agent works in never comes up beside its place, and last when it hides.
+    fn put_in_place(&mut self, slot: &Slot) {
+        let Some(v) = self.state.views.get(slot) else {
+            return;
+        };
+        let Some(l) = &v.live else { return };
+        let (at, shown) = v.place();
+        // SAFETY: `controller` is a live COM object.
+        unsafe {
+            if !shown {
+                let _ = l.controller.SetIsVisible(false);
+            }
+            let mut now = RECT::default();
+            let _ = l.controller.Bounds(&mut now);
+            if now != to_rect(at) {
+                let _ = l.controller.SetBounds(to_rect(at));
+            }
+            if shown {
+                let _ = l.controller.SetIsVisible(true);
+            }
+        }
+    }
+
     /// [`WebBackend::capture_still`] and [`WebBackend::capture_picture`].
     fn capture(
         &mut self,
@@ -1482,8 +1524,9 @@ impl WebHost {
         let overlay = slot.is_overlay();
         // SAFETY: `live` holds live COM objects owned here.
         unsafe {
-            let _ = live.controller.SetBounds(to_rect(view.bounds));
-            let _ = live.controller.SetIsVisible(view.visible);
+            let (at, shown) = view.place();
+            let _ = live.controller.SetBounds(to_rect(at));
+            let _ = live.controller.SetIsVisible(shown);
             // An overlay's zoom asked for before it was live is on before its first document (PR 17): the page's
             // first viewport is then the one the app sized its box for.
             if overlay && (view.zoom - 1.0).abs() > 1e-9 {
@@ -2313,6 +2356,7 @@ impl WebHost {
                 bounds,
                 visible,
                 background: slot.is_page() && !visible,
+                working: false,
                 muted: false,
                 zoom: 1.0,
                 page_zoom: None,
@@ -3151,9 +3195,10 @@ impl WebBackend for WebHost {
         if let Some(v) = self.state.views.get_mut(slot) {
             v.bounds = bounds;
         }
+        let at = self.state.views.get(slot).map_or(bounds, |v| v.place().0);
         if let Some(l) = self.live(slot) {
             // SAFETY: `controller` is a live COM object.
-            let _ = unsafe { l.controller.SetBounds(to_rect(bounds)) };
+            let _ = unsafe { l.controller.SetBounds(to_rect(at)) };
         }
         self.apply_corners(slot);
         self.raise_overlays();
@@ -3225,10 +3270,7 @@ impl WebBackend for WebHost {
         if let Some(v) = self.state.views.get_mut(slot) {
             v.visible = visible;
         }
-        if let Some(l) = self.live(slot) {
-            // SAFETY: `controller` is a live COM object.
-            let _ = unsafe { l.controller.SetIsVisible(visible) };
-        }
+        self.put_in_place(slot);
         self.raise_overlays();
         self.watch_workers(slot);
     }
@@ -3237,6 +3279,16 @@ impl WebBackend for WebHost {
         self.look.set(look);
         for l in self.state.views.values().filter_map(|v| v.live.as_ref()) {
             apply_look(look, &l.controller, &l.webview);
+        }
+    }
+
+    fn set_working(&mut self, tab: &str, on: bool) {
+        let slot = Slot::page(tab);
+        let Some(v) = self.state.views.get_mut(&slot) else {
+            return;
+        };
+        if std::mem::replace(&mut v.working, on) != on {
+            self.put_in_place(&slot);
         }
     }
 

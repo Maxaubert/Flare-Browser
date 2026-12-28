@@ -120,6 +120,8 @@ pub enum Cmd {
     MenuPick(i32),
     /// A click outside the open menu.
     MenuClose,
+    /// The page of a tab goes on while hidden, as when an agent works in it.
+    WorkTab(String, bool),
     /// The sidebar's collapse button.
     Sidebar,
     /// The window's size in device pixels.
@@ -134,6 +136,8 @@ pub enum Cmd {
     Cdp {
         method: String,
         params: String,
+        /// None: the tab in front.
+        tab: Option<String>,
     },
     /// Text typed into the address field, without Enter (the suggestions are asked for).
     Type(String),
@@ -643,6 +647,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "menu" => Cmd::Menu(index("index")?),
         "menu-pick" => Cmd::MenuPick(i32::try_from(v["item"].as_i64()?).ok()?),
         "menu-close" => Cmd::MenuClose,
+        "work-tab" => Cmd::WorkTab(v["tab"].as_str()?.to_string(), v["on"] == true),
         "sidebar" => Cmd::Sidebar,
         "resize" => Cmd::Resize(
             u32::try_from(v["w"].as_u64()?).ok()?,
@@ -655,6 +660,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "cdp" => Cmd::Cdp {
             method: v["method"].as_str()?.to_string(),
             params: v["params"].as_str().unwrap_or("{}").to_string(),
+            tab: v["tab"].as_str().map(str::to_string),
         },
         "type" => Cmd::Type(v["text"].as_str()?.to_string()),
         "suggest-move" => Cmd::SuggestMove(i32::try_from(v["delta"].as_i64()?).ok()?),
@@ -2333,7 +2339,8 @@ mod tests {
                 6,
                 Cmd::Cdp {
                     method: "Runtime.evaluate".into(),
-                    params: "{}".into()
+                    params: "{}".into(),
+                    tab: None,
                 }
             ))
         );

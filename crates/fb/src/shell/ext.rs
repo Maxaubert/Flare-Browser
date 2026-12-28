@@ -617,10 +617,15 @@ impl Shell {
         }
     }
 
-    /// Calls a DevTools Protocol method of the tab in front for the e2e (a click the page sees as the
+    /// An agent begins or ends its work in the page of the tab `id` ([`fb_web::WebBackend::set_working`]).
+    pub fn work_tab(&mut self, id: &str, on: bool) {
+        self.web.set_working(id, on);
+    }
+
+    /// Calls a DevTools Protocol method of the tab `tab` (None: the one in front) for the e2e (a click the page sees as the
     /// person's); the answer is kept by id with the scripts'.
-    pub fn run_cdp(&mut self, id: u64, method: &str, params: &str) {
-        let tab = self.shown_tab().unwrap_or_default().to_string();
+    pub fn run_cdp(&mut self, tab: Option<&str>, id: u64, method: &str, params: &str) {
+        let tab = tab.or(self.shown_tab()).unwrap_or_default().to_string();
         self.web.cdp(&tab, id, method, params);
     }
 

@@ -800,6 +800,7 @@ impl Ctl {
                 }
             }
             Cmd::MenuClose => self.shell.close_menu(),
+            Cmd::WorkTab(tab, on) => self.shell.work_tab(&tab, on),
             Cmd::Sidebar => self.shell.toggle_sidebar(),
             Cmd::Resize(w, h) => app.window().set_size(slint::PhysicalSize::new(w, h)),
             Cmd::Drag { from, to } => {
@@ -819,7 +820,11 @@ impl Ctl {
                 self.shell.drag_release();
                 self.apply(acts);
             }
-            Cmd::Cdp { method, params } => self.shell.run_cdp(id, &method, &params),
+            Cmd::Cdp {
+                method,
+                params,
+                tab,
+            } => self.shell.run_cdp(tab.as_deref(), id, &method, &params),
             Cmd::Type(text) => {
                 // The field takes the keys, then the text is typed into it (the same path as the field's own
                 // edit: its text, then the handler).

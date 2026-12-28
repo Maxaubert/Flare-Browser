@@ -16,6 +16,7 @@
 
 mod adblock;
 mod address_fill;
+mod agent_tabs;
 mod agents;
 mod chat;
 mod downloads;
@@ -153,6 +154,7 @@ enum Needs {
 const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("boot", boot, Needs::Nothing),
     ("tab-perf", tab_perf::perf, Needs::ByName),
+    ("hidden-page-probe", agent_tabs::probe, Needs::ByName),
     ("tab-spam", tab_spam::spam, Needs::ByName),
     ("newtab-smooth", newtab_smooth::smooth, Needs::Nothing),
     (
@@ -964,8 +966,14 @@ impl Run {
 
     /// A DevTools Protocol call in the tab in front; the answer is the call's JSON result.
     fn cdp(&mut self, method: &str, params: &Value) -> Result<Value, String> {
+        self.cdp_in(None, method, params)
+    }
+
+    /// The same in the tab `tab` (None: the one in front).
+    fn cdp_in(&mut self, tab: Option<&str>, method: &str, params: &Value) -> Result<Value, String> {
         let s = self.cmd(serde_json::json!({
             "do": "cdp",
+            "tab": tab,
             "method": method,
             "params": params.to_string(),
         }))?;
