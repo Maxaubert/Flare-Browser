@@ -364,7 +364,7 @@ Since 2026-12-27 (chat step 4) a message goes to the chat when the chat is on an
   (2026-12-23, it opened empty before): it opens with it, all selected, so typing starts a new one. A text refused
   later (a session that did not start) and a refused reply from the card come back there too; a sent one is gone. More
   than one of them: the last one first, then the one before it.
-- Esc or a click outside closes it. Empty Enter does nothing. Shift+Enter is a new line (the bar grows to 4 lines,
+- Esc or a click outside closes it. Empty Enter does nothing. Shift+Enter is a new line (the bar grows to 4 lines; a longer text has a thin bar and moves with the wheel,
   then scrolls). The bar keeps no history in this PR.
 
 ### 2.3 Replies and questions (helper bridge)

@@ -8,6 +8,13 @@ const todo = {
     await chrome.windows.create({ type: 'popup', focused: true, width: 380, height: 630, url: `${page}?uilocation=popout#/lock` });
     return 'asked';
   },
+  // The whole of it: the place is worked out from the page's own window.
+  'open-placed': async (sender) => {
+    const w = await chrome.windows.get(sender.tab.windowId, { populate: true });
+    const o = { type: 'popup', focused: true, width: 380, height: 630, left: w.left + w.width - 395, top: w.top + 90 };
+    const said = await new Promise((ok) => chrome.windows.create({ ...o, url: `${page}?uilocation=popout&singleActionPopout=auth_unlockExtension` }, () => ok(chrome.runtime.lastError?.message || 'no error')));
+    return { window: [w.left, w.top, w.width, w.height], at: [o.left, o.top], said };
+  },
   remove: async () => {
     const all = await mine();
     for (const t of all) await chrome.windows.remove(t.windowId);

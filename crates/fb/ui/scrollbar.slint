@@ -9,6 +9,8 @@ export component ViewThumb inherits Rectangle {
     in property <length> scrolled;   // the viewport's offset, negative or zero
     // True from a scroll until the view has been still for `rest`.
     out property <bool> awake: false;
+    // Shown as long as there is more to see, not only while it moves.
+    in property <bool> steady: false;
     property <duration> rest: 1000ms;
     visible: root.content-h > root.view-h + 1px;
     width: Px.snap(4px);
@@ -36,7 +38,7 @@ export component ViewThumb inherits Rectangle {
         height: Px.snap(self.len);
         border-radius: self.width / 2;
         background: Theme.text.with-alpha(0.3);
-        opacity: root.awake ? 1 : 0;
+        opacity: root.awake || root.steady ? 1 : 0;
         animate opacity { duration: root.awake ? Motion.d(80ms) : Motion.d(400ms); easing: ease-out; }
     }
 }

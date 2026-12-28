@@ -299,6 +299,17 @@ try { document.getElementById('v').requestFullscreen().then(() => { window.fbAsk
          if (e.ctrlKey && '+-=0'.includes(e.key)) { e.preventDefault(); window.fbKeys++; } });</script>\
          <p>A page with zoom keys of its own.</p>",
     ),
+    // No background of its own, with both answers to a dark look.
+    (
+        "/bare",
+        "fb-e2e bare",
+        "<style>body{margin:0}</style><p>Black on white.</p>",
+    ),
+    (
+        "/bare-dark",
+        "fb-e2e bare dark",
+        "<style>:root{color-scheme:dark}body{margin:0}</style><p>White on dark.</p>",
+    ),
     ("/page-c", "fb-e2e page c", "<p>Page C.</p>"),
     // What the quick bar takes along: a button of one colour, words with the helper's fence in them, a password field.
     (

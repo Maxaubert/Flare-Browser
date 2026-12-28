@@ -903,12 +903,29 @@ pub enum ColorScheme {
 }
 
 /// How the engine looks to pages: the scheme they are told, and the colour a view shows before its page has painted
-/// (and behind a page with no background of its own).
+/// (and behind the app's own pages). A page of the web with no background of its own is on white ([`PageLook::ground_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageLook {
     pub scheme: ColorScheme,
     /// Red, green, blue. Always opaque: the engine takes no other alpha on Windows.
     pub background: [u8; 3],
+}
+
+impl PageLook {
+    /// What a page at `url` lies on.
+    pub fn ground_of(&self, url: &str) -> [u8; 3] {
+        let scheme = url.split(':').next().unwrap_or_default();
+        let web = ["http", "https", "file", "chrome-extension", "blob"]
+            .iter()
+            .any(|s| scheme.eq_ignore_ascii_case(s));
+        // The app's own site (`map_site`).
+        let own = url.starts_with("https://newtab.fbapp.localhost/");
+        if web && !own {
+            [0xff; 3]
+        } else {
+            self.background
+        }
+    }
 }
 
 impl Default for PageLook {
@@ -1123,6 +1140,22 @@ pub trait WebBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_of_the_web_is_on_white_and_ours_on_the_look() {
+        let l = PageLook::default();
+        for web in ["https://a.no/", "HTTP://a.no/", "file:///C:/a.html"] {
+            assert_eq!(l.ground_of(web), [255; 3], "{web}");
+        }
+        for ours in [
+            "",
+            "about:blank",
+            "https://newtab.fbapp.localhost/",
+            "data:text/html,x",
+        ] {
+            assert_eq!(l.ground_of(ours), l.background, "{ours}");
+        }
+    }
     use crate::fake::{Call, FakeWeb};
     use std::sync::Mutex;
 

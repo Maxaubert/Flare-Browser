@@ -267,6 +267,8 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
   mode and `bars-hidden` in `app.slint`; `page-full` still means a page's own. While it is on, `UiAct::FocusAddress` opens
   the centered bar. The mouse leaves by the banner the top edge brings (`full_edge_tick`; the only banner that takes
   clicks), and the banner says what the hidden bars would show (`Shell::said`). e2e `full-browser`, `full-new-tab` (hidden desktop).
+- A page's ground: a web page with no background of its own lies on white (`PageLook::ground_of`, set as its document comes);
+  the look's ground is for our own pages and a view with no page yet. e2e `page-ground`.
 - Page zoom: `site_zoom.rs` (the list, pure), `shell/zoom.rs`, `fb-web/src/page_zoom.rs`. The engine asks the zoom rule
   (`WebBackend::set_zoom_rule`) inside its own commit callback; a queued event would be too late. A change within 300 ms of
   a commit is the engine's own memory and is put back; a later one is the wheel or a key (`WebEvent::Zoom`), never sent
