@@ -99,7 +99,13 @@ fn open_and_remove(run: &mut Run) -> Result<(), String> {
     ask(run, "open")?;
     let s = run.wait_for("the extension's window", WAIT, shown)?;
     println!("  the window: {}", s["extensions"]["popup"]["fit"]["rect"]);
-    let title = run.script(true, "document.title + ' ' + location.hash")?;
+    // Once on GitHub (2026-12-28) the window was gone here: its log says what closed it.
+    let title = run
+        .script(true, "document.title + ' ' + location.hash")
+        .map_err(|e| {
+            let s = run.state().unwrap_or_default();
+            format!("{e}; the window's log: {}", s["extensions"]["popup_log"])
+        })?;
     if title != "fb-window popup #/lock" {
         return Err(format!("the window shows {title}"));
     }
