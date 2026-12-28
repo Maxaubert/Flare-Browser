@@ -185,6 +185,11 @@ the chat; Codex and the others keep the terminal until their own step.
   chat, but in a new one while the chat works. The bar, the cards and the localhost button take Codex as they take Claude. Antigravity still uses the terminal.
 - `Run::start` takes a `Talk` (one per tool): Flare's session is to know that the crate changed there.
 
+- **The copy goes again** with the next message when the tool said nothing to the one that carried it (refused, or blocked by a
+  hook of the person's): taken is not read.
+- **Tried with the real Codex** (2026-12-28, 0.180.0): it knew what was said to Claude before the switch, asked before it
+  clicked on the page, and read the page that opened.
+
 ## Next after step 5: an agent works in its own tab (Max, 2026-12-27; not built)
 
 Max: "I need to be able to switch tabs, but the agent needs to be able to continue working in the tab that it was
@@ -203,7 +208,8 @@ originally working on." A PR of its own, before step 6.
 - **To measure first:** what a hidden WebView2 view does with DevTools input, a screenshot, timers and
   `requestAnimationFrame`. If hiding stops them, the view may have to stay shown outside the window, as the new tab made
   ahead is for its first 300 ms.
-- **For Max to pick:** whether a tab that the agent opens comes to the front when the person is looking at the agent's tab.
+- **Max's pick (2026-12-27):** a tab that the agent opens stays behind. The person's view never moves by itself; the sidebar
+  shows which tab the agent works in, and a click on it follows.
 
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
 
