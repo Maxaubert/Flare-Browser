@@ -925,9 +925,9 @@ pub struct Shell {
     last_behind: BTreeMap<String, String>,
     /// The tabs an agent works in: their pages go on while hidden, and never sleep (`agent.rs`).
     working: BTreeSet<String>,
-    /// The page an agent last sent input to, and when; and the tabs that opened of it.
-    agent_click: Option<(String, Instant)>,
-    agent_opened: Vec<(String, String)>,
+    /// The agents' last input to each page, and the tabs that opened of it.
+    agent_inputs: BTreeMap<String, agent::AgentInput>,
+    agent_opened: Vec<(crate::agent_work::Who, String, String)>,
     /// A tab a page opens is being made: its view is not hidden at birth.
     opening_by_page: bool,
     /// What a new blank tab opens.
@@ -1104,7 +1104,7 @@ impl Shell {
             window_ask: None,
             last_behind: BTreeMap::new(),
             working: BTreeSet::new(),
-            agent_click: None,
+            agent_inputs: BTreeMap::new(),
             agent_opened: Vec::new(),
             opening_by_page: false,
             start_page: Default::default(),

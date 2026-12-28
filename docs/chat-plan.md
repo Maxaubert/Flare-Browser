@@ -190,26 +190,29 @@ the chat; Codex and the others keep the terminal until their own step.
 - **Tried with the real Codex** (2026-12-28, 0.180.0): it knew what was said to Claude before the switch, asked before it
   clicked on the page, and read the page that opened.
 
-## Next after step 5: an agent works in its own tab (Max, 2026-12-27; not built)
+## After step 5: an agent works in its own tab (Max, 2026-12-27; built 2026-12-28)
 
 Max: "I need to be able to switch tabs, but the agent needs to be able to continue working in the tab that it was
-originally working on." A PR of its own, before step 6.
+originally working on." And: a tab that the agent opens stays behind. The person's view never moves by itself.
 
-- **Why it fails today:** every tool in `helper_host.rs` takes `Shell::active()`. `helper_may_input` refuses input to a
-  tab that is not in front, so the agent has to switch the person's tab back to go on.
-- **How T3 Code does it** (`PreviewAutomationBroker.ts`, `toolkits/preview/tools.ts`): the browser keeps one current tab
-  per chat session. A tool without a tab uses that one, a tool may name another, and a tab that is gone is forgotten and
-  said. Its pages get `Emulation.setFocusEmulationEnabled` and no background throttling. It reads any tab, and acts only
-  on its own or an unclaimed one that the person is not using.
-- **Here:** the key is the session (`FB_TERM_ID`: a chat or a terminal tab; without one, the MCP server's process). It gets
-  the tab in front when the person sends the message; `open_tab` and `switch_tab` move the agent, not the person. All
-  tools take that tab, also in another room or window; private tabs stay out. Its tab does not sleep while the turn runs. The
-  glow and the pointer show only while that tab is in front, and its row in the sidebar shows who works there.
-- **To measure first:** what a hidden WebView2 view does with DevTools input, a screenshot, timers and
-  `requestAnimationFrame`. If hiding stops them, the view may have to stay shown outside the window, as the new tab made
-  ahead is for its first 300 ms.
-- **Max's pick (2026-12-27):** a tab that the agent opens stays behind. The person's view never moves by itself; the sidebar
-  shows which tab the agent works in, and a click on it follows.
+- **Who:** a session is its `FB_TERM_ID` (a chat or a terminal tab), else the process of its MCP server
+  (`agent_work.rs` `Who`). Each tool request names it (`helper::with_sender`), as T3 Code's preview broker keeps one
+  current tab per session.
+- **Its tab:** the one in front when the person's message begins a turn. A message during a turn moves nothing, nor does
+  Claude Code's own `<task-notification>` prompt. `open_tab` (behind), `switch_tab` and a link its own click opens in a new
+  tab move the agent. That new tab closed by itself (a download): the agent is back on the page before. Its tab closed:
+  it is told, and never goes on in the person's tab.
+- **What was meant for the old page goes nowhere:** after a click moved the agent, its next input is refused once and says
+  why. Refs (`e12`) belong to one agent's own snapshot, also with two agents in one tab.
+- **Tab numbers** mean the tabs of the last list that session got, whatever room or window is in front since.
+- **A page behind goes on** (`WebBackend::set_working`): measured, a hidden WebView2 page draws no frame, takes 5 s for a
+  first mouse event and fails the wheel and pictures after 15 s; focus emulation does not help. So the view is shown
+  20,000 px to the right of the window, and takes no key of the person's (e2e `agent-tab-keys`). Not longer than
+  the turn, or 2 minutes after its last step; such a tab does not sleep.
+- **Private windows stay out:** the window of the agent's own tab counts, not the one in front.
+- **What the person sees:** the agent's icon on the row of its tab; the glow and the pointer only while that tab is in
+  front. On a page that they both use, a link the person clicks within 2 s of the agent's click may open behind.
+- e2e `agent-tabs`, `agent-tab-keys`, `hidden-page-probe` (by name), `rooms-helper`, `private-helper`.
 
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
 

@@ -2214,7 +2214,7 @@ impl WebHost {
             .map(|(h, _, r)| (h, r))
             .collect();
         let boxes: Vec<PhysRect> = fresh.iter().map(|(_, r)| *r).collect();
-        let (picked, _) = overlay_windows(&[v.bounds], &boxes);
+        let (picked, _) = overlay_windows(&[v.place().0], &boxes);
         let found = picked.first().map(|&i| fresh[i].0);
         if let (Some(w), Some(v)) = (found, self.state.views.get_mut(slot)) {
             v.window = Some(w);
@@ -3271,6 +3271,16 @@ impl WebBackend for WebHost {
             v.visible = visible;
         }
         self.put_in_place(slot);
+        // One that an agent opened behind went live beside the window: its own window may not be known yet.
+        if visible
+            && self
+                .state
+                .views
+                .get(slot)
+                .is_some_and(|v| v.window.is_none())
+        {
+            self.apply_corners(slot);
+        }
         self.raise_overlays();
         self.watch_workers(slot);
     }

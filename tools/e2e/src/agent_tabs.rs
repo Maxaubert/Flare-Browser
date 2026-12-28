@@ -269,6 +269,27 @@ pub fn tabs_of_their_own(ctx: &Ctx) -> Result<(), String> {
     says(&mut run, a, "close_tab", n, "\"own_closed\":true")?;
     says(&mut run, a, "page_text", json!({}), "was closed")?;
 
+    // A link to a file in a new window: the empty tab closes by itself, and the agent is back in its page.
+    crate::private::focus(&mut run, 0)?;
+    says(&mut run, a, "open_tab", url("/files"), "/files")?;
+    says(&mut run, a, "wait", json!({"load": true}), "true")?;
+    let link = json!({"text": "a file in a new window"});
+    says(&mut run, a, "click", link, "clicked")?;
+    run.wait_for("the download, and its tab gone", WAIT, |s| {
+        s["downloads"]["items"]
+            .as_array()
+            .is_some_and(|d| !d.is_empty())
+            && !s["tabs"].to_string().contains("steady.bin")
+    })?;
+    says(
+        &mut run,
+        a,
+        "press",
+        json!({"key": "Enter"}),
+        "closed again",
+    )?;
+    says(&mut run, a, "page_text", json!({}), "/files")?;
+
     // The turns end: no page is kept going.
     for who in [a, b] {
         let p = json!({"term": who, "phase": "stop"});

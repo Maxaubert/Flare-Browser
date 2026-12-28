@@ -2208,7 +2208,7 @@ mod tests {
                 }
             ))
         );
-        assert_eq!(parse_cmd(r#"{"id":9,"do":"card","method":"click"}"#), None);
+        assert_eq!(parse_cmd(r#"{"id":9,"do":"card","method":"evil"}"#), None);
         // A look at the tab list (PR 37: no action on a page, it lights no glow and ends no send dot's wait), and a
         // read of the page (a browser action: it lights the glow and ends the dot's wait).
         assert_eq!(

@@ -23,7 +23,10 @@ fn an_agent_moves_neither_the_view_nor_the_keys() {
         Some("t2")
     );
     // A link its click opens in a new tab: behind too, and the agent is told.
-    s.agent_input("t2");
+    let who = crate::agent_work::Who::Term(1);
+    s.agent_input("t2", who, Some(false));
+    // Another one's input elsewhere takes nothing from it.
+    s.agent_input("t1", crate::agent_work::Who::Term(2), None);
     let link = |tab: &str| WebEvent::NewTab {
         tab: tab.into(),
         url: "http://127.0.0.1:1/e".into(),
@@ -33,7 +36,11 @@ fn an_agent_moves_neither_the_view_nor_the_keys() {
     };
     s.on_event(link("t2"));
     let opened = s.take_agent_opened();
-    assert!(matches!(opened.as_slice(), [(from, _)] if from == "t2"));
+    assert!(matches!(opened.as_slice(), [(w, from, _)] if *w == who && from == "t2"));
+    // One click brings one tab. A second one is still no reason to come in front, and nobody follows it; nor does
+    // anyone follow a tab from a click that was not theirs.
+    s.on_event(link("t2"));
+    assert!(s.take_agent_opened().is_empty());
     assert_eq!(s.active(), Some("t1"));
     let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
     let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();

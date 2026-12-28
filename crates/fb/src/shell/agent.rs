@@ -2,9 +2,29 @@
 //! or the keys.
 
 use super::*;
+use crate::agent_work::Who;
 
-/// A tab that a page opens so soon after an agent's click there is the agent's.
-const CLICK_OPENS: Duration = Duration::from_secs(3);
+/// So long after an agent's input its page may still open a window for it: a little over the engine's own time.
+const INPUT_OPENS: Duration = Duration::from_secs(8);
+/// The same on a page the person sees: they may click there too, and their own link opens in front.
+const SEEN_OPENS: Duration = Duration::from_secs(2);
+
+/// An agent's last input to a page.
+#[derive(Debug)]
+pub(super) struct AgentInput {
+    who: Who,
+    at: Instant,
+    /// Its last click or Enter, until a window came of it, and whether that was a middle click.
+    click: Option<(Instant, bool)>,
+}
+
+/// What a page that asks for a window has to do with an agent.
+pub(super) struct Asked {
+    /// The window is no one's in front: it opens behind.
+    pub behind: bool,
+    /// The agent whose click it was.
+    pub who: Option<Who>,
+}
 
 impl Shell {
     /// An agent begins or ends its work in the page of the tab `id` ([`fb_web::WebBackend::set_working`]).
@@ -20,17 +40,41 @@ impl Shell {
         self.web.set_working(id, on);
     }
 
-    /// An agent sent input to the page of the tab `id`.
-    pub fn agent_input(&mut self, id: &str) {
-        self.agent_click = Some((id.to_string(), Instant::now()));
+    /// `who` sent input to the page of the tab `id`. `click`: one that can open a window, and whether with the middle
+    /// button.
+    pub fn agent_input(&mut self, id: &str, who: Who, click: Option<bool>) {
+        let at = Instant::now();
+        self.agent_inputs
+            .retain(|_, i| i.at.elapsed() < INPUT_OPENS);
+        let old = self.agent_inputs.remove(id).and_then(|i| i.click);
+        let click = click.map(|middle| (at, middle)).or(old);
+        self.agent_inputs
+            .insert(id.to_string(), AgentInput { who, at, click });
     }
 
-    pub(super) fn agent_clicked(&self, id: &str) -> bool {
-        (self.agent_click.as_ref()).is_some_and(|(t, at)| t == id && at.elapsed() < CLICK_OPENS)
+    /// The page of the tab `id` asks for a window (`behind`: by a Ctrl+click or a middle click). One click brings one.
+    pub(super) fn agent_asked(&mut self, id: &str, behind: bool) -> Asked {
+        let seen = self.is_visible(id);
+        let time = if seen { SEEN_OPENS } else { INPUT_OPENS };
+        let Some(i) = self.agent_inputs.get_mut(id) else {
+            return Asked {
+                behind: false,
+                who: None,
+            };
+        };
+        let clicked = (i.click).is_some_and(|(at, middle)| at.elapsed() < time && middle == behind);
+        if clicked {
+            i.click = None;
+        }
+        Asked {
+            // A page the person does not see never comes in front of them because of an agent.
+            behind: clicked || (!seen && i.at.elapsed() < time),
+            who: clicked.then_some(i.who),
+        }
     }
 
-    /// The tabs that opened after an agent's click since the last call: the page's tab and the new one.
-    pub fn take_agent_opened(&mut self) -> Vec<(String, String)> {
+    /// The tabs that opened after an agent's click since the last call: who, the page's tab and the new one.
+    pub fn take_agent_opened(&mut self) -> Vec<(Who, String, String)> {
         std::mem::take(&mut self.agent_opened)
     }
 

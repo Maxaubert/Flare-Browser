@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::act_job::{self, Call, Ids, Job, JobError, Op, Out, RefMap, RefStore, Target};
 use crate::act_web::{self, Button, WaitFor};
-use crate::agent_work::{Who, Work};
+use crate::agent_work::{News, Who, Work};
 use crate::glow;
 use crate::helper;
 use crate::shell::{HELPER_IDS, HelperDone};
@@ -40,6 +40,23 @@ const NAV_MARK_MAX: Duration = Duration::from_secs(35);
 
 /// An action's input is refused when its tab went, or the person has something open over its page.
 const NOT_SHOWN: &str = "your tab was closed, or shows a page of the browser's own, or a menu or the address bar of Flare Browser opened over it; nothing more was sent to it";
+
+/// So soon after its last step on a page an agent whose turn did not end is taken for still at work.
+const STILL_AT_WORK: Duration = Duration::from_secs(15);
+
+/// Whether this input can open a window: a mouse button, Enter or Space; and whether it is the middle button.
+fn opens_window(c: &Call) -> Option<bool> {
+    let p = |k: &str| c.params[k].as_str().unwrap_or_default();
+    match (c.method.as_str(), p("type")) {
+        ("Input.dispatchMouseEvent", "mousePressed" | "mouseReleased") => {
+            Some(p("button") == "middle")
+        }
+        ("Input.dispatchKeyEvent", "keyDown" | "rawKeyDown") => {
+            matches!(p("key"), "Enter" | " ").then_some(false)
+        }
+        _ => None,
+    }
+}
 
 /// The agent's own tab is gone: it does not go on in the person's.
 const TAB_CLOSED: &str = "the tab you worked in was closed: open one with open_tab, or take one of list_tabs with switch_tab";
@@ -268,6 +285,7 @@ fn load_held(
 
 /// An action under way on a tab's page.
 struct Running {
+    who: Who,
     tx: Sender<String>,
     tab: String,
     /// The tab's document when the job began ([`crate::shell::PageState::doc_gen`]).
@@ -853,7 +871,17 @@ impl Ctl {
                 let chat_asks = params["term"]
                     .as_u64()
                     .is_some_and(crate::chat_quick::is_chat);
-                if start && !chat_asks {
+                // A prompt the person did not write now moves no agent: one that a background task of its own sent, or
+                // one that waited while it works. (A turn cut off with Escape never says it ended: its last step tells.)
+                let runs = self.in_sender(params, |c| {
+                    let tab = c.sender_tab(params);
+                    tab.is_some_and(|t| c.win.quick.session(t).turn_on)
+                });
+                let stays = params["notice"] == true
+                    || (runs && self.helper.work.busy(who, now_at, STILL_AT_WORK));
+                let open =
+                    (self.helper.work.tab(who)).is_some_and(|t| self.shell.window_of(t).is_some());
+                if start && !chat_asks && !(stays && open) {
                     self.in_sender(params, |c| c.work_begin(who));
                 }
                 // Whether the quick message bar sent this prompt: its note then asks for the card.
@@ -956,7 +984,9 @@ impl Ctl {
                             let own = self.helper.work.tab(who).map(str::to_string);
                             Ok(self.shell.agent_new_tab(&url, own.as_deref()))
                         } else {
-                            self.helper_tab(who, "wait").and_then(|t| {
+                            let tab = self.helper_tab(who, "wait");
+                            let tab = tab.and_then(|t| self.helper_news(who, method).map(|()| t));
+                            tab.and_then(|t| {
                                 self.shell
                                     .agent_navigate(&t, &url)
                                     .ok_or_else(|| TAB_CLOSED.into())
@@ -986,7 +1016,8 @@ impl Ctl {
                         return;
                     }
                 };
-                let tab = match self.helper_tab(who, "wait") {
+                let tab = self.helper_tab(who, "wait");
+                let tab = match tab.and_then(|t| self.helper_news(who, method).map(|()| t)) {
                     Ok(t) => t,
                     Err(e) => {
                         let _ = tx.send(helper::answer_err(&e));
@@ -1063,6 +1094,12 @@ impl Ctl {
                     Err(e) => helper::answer_err(&format!("{e}; nothing was closed")),
                     Ok(picked) if picked.is_empty() => helper::answer_err("give numbers"),
                     Ok(picked) => {
+                        // Its own choice: it is not taken back to the page of a click.
+                        if let Some(own) = self.helper.work.tab(who).map(str::to_string)
+                            && picked.contains(&own)
+                        {
+                            self.helper.work.go(who, &own, now_at);
+                        }
                         let mut closed = 0;
                         for id in &picked {
                             self.helper.refs.drop_tab(id);
@@ -1147,9 +1184,24 @@ impl Ctl {
         Ok(tab)
     }
 
+    /// Its last click moved it to another tab, which came after the answer: what was meant for the old page goes nowhere,
+    /// once. A snapshot or the page's text names the page it is on now, a wait or a picture does not.
+    fn helper_news(&mut self, who: Who, method: &str) -> Result<(), String> {
+        let acts = matches!(method, "click" | "type" | "press" | "scroll" | "navigate");
+        if !acts && !matches!(method, "snapshot" | "page_text") {
+            return Ok(());
+        }
+        let news = self.helper.work.take_news(who).filter(|_| acts);
+        news.map_or(Ok(()), |n| Err(match n {
+            News::Opened => "your click opened a new tab, and you work in that tab now: nothing was sent to it. Take a snapshot of it; switch_tab goes back to the old one",
+            News::Back => "the tab your click opened closed again (a download does that), and you are back in the tab before it: nothing was sent to it. Take a snapshot of it",
+        }.into()))
+    }
+
     /// The same, when it shows a web page.
     fn helper_page(&mut self, who: Who, method: &str) -> Result<String, String> {
         let tab = self.helper_tab(who, method)?;
+        self.helper_news(who, method)?;
         match self.shell.internal_of(&tab) {
             Some(label) => Err(format!(
                 "your tab shows the browser's own {label} page, not a web page"
@@ -1177,9 +1229,11 @@ impl Ctl {
 
     /// The pages agents work in go on while hidden, and the sidebar shows who works where.
     pub(crate) fn work_sync(&mut self) {
-        for (from, to) in self.shell.take_agent_opened() {
-            self.helper.work.follow(&from, &to);
+        for (who, from, to) in self.shell.take_agent_opened() {
+            self.helper.work.follow(who, &from, &to);
         }
+        let shell = &self.shell;
+        (self.helper.work).settle(|t| shell.window_of(t).is_some());
         let mut icons: HashMap<String, i32> = HashMap::new();
         let on = self.helper.work.at_work(Instant::now());
         if on.is_empty() && self.helper.work_icons.is_empty() {
@@ -1245,14 +1299,6 @@ impl Ctl {
                 return;
             }
         };
-        // Its last click opened a new tab, which came after the answer: input meant for the old page goes nowhere.
-        let moved = self.helper.work.take_moved(who);
-        if moved && matches!(method, "click" | "type" | "press" | "scroll") {
-            let _ = tx.send(helper::answer_err(
-                "your click opened a new tab, and you work in that tab now: nothing was sent to it. Take a snapshot of it; switch_tab goes back to the old one",
-            ));
-            return;
-        }
         // No input to a page in front under a menu or the centered bar: the person sees a still of it. Reading and
         // waiting still work.
         let input = matches!(method, "click" | "type" | "press" | "scroll");
@@ -1281,11 +1327,11 @@ impl Ctl {
                 button,
                 double: params["double"] == true,
             };
-            self.helper_start(&tab, Op::Look, after, tx, None);
+            self.helper_start(who, &tab, Op::Look, after, tx, None);
             return;
         }
         match op_of(method, params) {
-            Ok(op) => self.helper_start(&tab, op, After::Answer, tx, None),
+            Ok(op) => self.helper_start(who, &tab, op, After::Answer, tx, None),
             Err(e) => {
                 let _ = tx.send(helper::answer_err(&e));
             }
@@ -1356,6 +1402,7 @@ impl Ctl {
     /// this job only, and the model's refs stay as they were.
     fn helper_start(
         &mut self,
+        who: Who,
         tab: &str,
         op: Op,
         after: After,
@@ -1365,15 +1412,16 @@ impl Ctl {
         let doc = self.helper_doc(tab);
         let host = &mut self.helper;
         let now = host.now_ms();
-        let refs = local.unwrap_or_else(|| host.refs.get(tab, doc));
+        let refs = local.unwrap_or_else(|| host.refs.get(who, tab, doc));
         let (job, out) = Job::start(op, &refs, now, &mut Ids(&mut host.seq));
         let Some(job) = job else {
             if let Out::Done(r) = out {
-                self.helper_finish(tab, doc, None, r, after, tx);
+                self.helper_finish((who, tab), doc, None, r, after, tx);
             }
             return;
         };
         host.jobs.push(Running {
+            who,
             tx,
             tab: tab.to_string(),
             doc,
@@ -1413,8 +1461,10 @@ impl Ctl {
                     let _ = run.tx.send(helper::answer_err(NOT_SHOWN));
                     return;
                 }
-                if input {
-                    self.shell.agent_input(&tab);
+                let click = calls.iter().find_map(opens_window);
+                if input || click.is_some() {
+                    let who = self.helper.jobs[at].who;
+                    self.shell.agent_input(&tab, who, click);
                 }
                 // Claude's pointer (PR 25) goes where this step clicks, scrolls or types, on the page in front.
                 let (goes, focus) = if self.shell.active() == Some(tab.as_str()) {
@@ -1447,7 +1497,7 @@ impl Ctl {
                     self.shell
                         .helper_cdp(&run.tab, c.id, &c.method, &c.params.to_string());
                 }
-                self.helper_finish(&run.tab, run.doc, refs, r, run.after, run.tx);
+                self.helper_finish((run.who, &run.tab), run.doc, refs, r, run.after, run.tx);
             }
         }
     }
@@ -1455,7 +1505,7 @@ impl Ctl {
     /// A job ended: its answer, or the step after it. `doc` is the tab's document when the job began.
     fn helper_finish(
         &mut self,
-        tab: &str,
+        (who, tab): (Who, &str),
         doc: u64,
         refs: Option<RefMap>,
         r: Result<Value, JobError>,
@@ -1470,7 +1520,7 @@ impl Ctl {
                 let host = &mut self.helper;
                 host.refs.keep(&live);
                 host.navs.retain(|t, _| live.contains(t));
-                host.refs.put(tab, doc, refs);
+                host.refs.put(who, tab, doc, refs);
                 None
             }
             (_, None) => None,
@@ -1532,7 +1582,7 @@ impl Ctl {
                     button,
                     double,
                 };
-                self.helper_start(tab, op, after, tx, refs);
+                self.helper_start(who, tab, op, after, tx, refs);
             }
             (Ok(mut v), After::Clicked { r, role, name }) => {
                 self.helper.acted += 1;

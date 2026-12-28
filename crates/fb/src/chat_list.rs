@@ -692,6 +692,7 @@ impl Ctl {
         } else {
             self.chat_clean(id, c.live.take());
         }
+        self.work_stop(crate::agent_work::Who::Term(key));
         self.chat_glow_off();
         self.chat_cards_go(key, true);
         self.chat_dot_over(c.told.win(), key);

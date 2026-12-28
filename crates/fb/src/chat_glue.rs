@@ -189,6 +189,7 @@ impl Ctl {
             let all = self.chat.chats.all.iter();
             let all: Vec<_> = all.map(|c| (c.key.0, c.told.win())).collect();
             for (key, win) in all {
+                self.work_stop(Who::Term(key));
                 self.chat_cards_go(key, true);
                 self.chat_dot_over(win, key);
             }

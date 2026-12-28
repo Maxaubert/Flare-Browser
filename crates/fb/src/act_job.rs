@@ -11,6 +11,7 @@
 //! Input is the browser's own (`Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`, `Input.insertText`): the page
 //! sees a person's clicks and keys. No script of a caller ever runs in a page.
 
+use crate::agent_work::Who;
 use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
@@ -129,21 +130,21 @@ impl RefMap {
     }
 }
 
-/// Each tab's refs from its last snapshot the model saw, with the document they were taken on
+/// Each agent's refs of a tab from the last snapshot it saw (two agents may work in one tab), with the document they were taken on
 /// ([`crate::shell::PageState::doc_gen`]). Refs of another document are none: a page load ends them, and a new
 /// renderer may give an old number to another element (review of PR 24, 2).
 #[derive(Debug, Default)]
-pub struct RefStore(HashMap<String, (u64, RefMap)>);
+pub struct RefStore(HashMap<(Who, String), (u64, RefMap)>);
 
 impl RefStore {
     /// The refs of a snapshot of the tab `tab`, taken on the document `doc`.
-    pub fn put(&mut self, tab: &str, doc: u64, refs: RefMap) {
-        self.0.insert(tab.to_string(), (doc, refs));
+    pub fn put(&mut self, who: Who, tab: &str, doc: u64, refs: RefMap) {
+        self.0.insert((who, tab.to_string()), (doc, refs));
     }
 
     /// The tab's refs, when its document is still `doc`; none otherwise.
-    pub fn get(&self, tab: &str, doc: u64) -> RefMap {
-        match self.0.get(tab) {
+    pub fn get(&self, who: Who, tab: &str, doc: u64) -> RefMap {
+        match self.0.get(&(who, tab.to_string())) {
             Some((d, refs)) if *d == doc => refs.clone(),
             _ => RefMap::default(),
         }
@@ -151,12 +152,12 @@ impl RefStore {
 
     /// The tab's refs end (it goes somewhere).
     pub fn drop_tab(&mut self, tab: &str) {
-        self.0.remove(tab);
+        self.0.retain(|(_, t), _| t != tab);
     }
 
     /// Only the tabs in `live` keep refs.
     pub fn keep(&mut self, live: &[String]) {
-        self.0.retain(|t, _| live.contains(t));
+        self.0.retain(|(_, t), _| live.contains(t));
     }
 }
 
@@ -2125,15 +2126,18 @@ mod tests {
         let mut rig = Rig::new();
         let (_, refs) = snapshot(&mut rig);
         let mut store = RefStore::default();
-        store.put("t1", 7, refs);
-        assert_eq!(store.get("t1", 7).get("e1"), Some(20));
-        assert_eq!(store.get("t1", 8).get("e1"), None, "a load ended them");
-        assert_eq!(store.get("t2", 7).get("e1"), None);
+        let a = Who::Term(1);
+        store.put(a, "t1", 7, refs);
+        assert_eq!(store.get(a, "t1", 7).get("e1"), Some(20));
+        let other = store.get(Who::Term(2), "t1", 7);
+        assert_eq!(other.get("e1"), None, "another agent's snapshot");
+        assert_eq!(store.get(a, "t1", 8).get("e1"), None, "a load ended them");
+        assert_eq!(store.get(a, "t2", 7).get("e1"), None);
         store.keep(&["t2".to_string()]);
-        assert_eq!(store.get("t1", 7).get("e1"), None, "a closed tab's go");
+        assert_eq!(store.get(a, "t1", 7).get("e1"), None, "a closed tab's go");
         let (_, refs) = snapshot(&mut rig);
-        store.put("t2", 1, refs);
+        store.put(a, "t2", 1, refs);
         store.drop_tab("t2");
-        assert_eq!(store.get("t2", 1).get("e1"), None);
+        assert_eq!(store.get(a, "t2", 1).get("e1"), None);
     }
 }

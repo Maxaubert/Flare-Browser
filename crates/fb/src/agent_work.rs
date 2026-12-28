@@ -35,13 +35,25 @@ impl Who {
     }
 }
 
+/// How an agent came to another tab without asking for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum News {
+    /// Its click opened it.
+    Opened,
+    /// The tab its click had opened closed again.
+    Back,
+}
+
 #[derive(Debug)]
 struct One {
     tab: Option<String>,
     /// The tab it had before the person's last message gave it another one.
     before: Option<String>,
-    /// Its click opened its tab, and it was not told yet.
-    moved: bool,
+    /// The tab whose page opened its tab after its click: it goes back there when the new one closes by itself (a
+    /// download, a finished sign-in).
+    from: Option<String>,
+    /// It was moved, and not told yet.
+    news: Option<News>,
     /// Its last work on a page in this turn.
     used: Option<Instant>,
     /// Its last request of any kind.
@@ -64,7 +76,8 @@ impl Work {
         let one = self.0.entry(who).or_insert(One {
             tab: None,
             before: None,
-            moved: false,
+            from: None,
+            news: None,
             used: None,
             asked: now,
             listed: None,
@@ -78,7 +91,8 @@ impl Work {
         let one = self.one(who, now);
         let old = one.tab.replace(front.to_string());
         one.before = old.filter(|t| t != front);
-        one.moved = false;
+        one.from = None;
+        one.news = None;
         one.used = None;
     }
 
@@ -95,7 +109,8 @@ impl Work {
     pub fn go(&mut self, who: Who, tab: &str, now: Instant) {
         let one = self.one(who, now);
         one.tab = Some(tab.to_string());
-        one.moved = false;
+        one.from = None;
+        one.news = None;
     }
 
     /// `who` does something on its page now.
@@ -118,19 +133,40 @@ impl Work {
         self.0.get(&who)?.listed.as_deref()
     }
 
-    /// The page of the tab `from` opened the tab `to` after an agent's click: who was at work there goes on in it.
-    pub fn follow(&mut self, from: &str, to: &str) {
+    /// A click of `who` in the tab `from` opened the tab `to`: it goes on there.
+    pub fn follow(&mut self, who: Who, from: &str, to: &str) {
+        if let Some(o) = self.0.get_mut(&who)
+            && o.tab.as_deref() == Some(from)
+        {
+            o.tab = Some(to.to_string());
+            o.before = Some(from.to_string());
+            o.from = Some(from.to_string());
+            o.news = Some(News::Opened);
+        }
+    }
+
+    /// Who followed a click into a tab that is gone now goes back to the page of the click.
+    pub fn settle(&mut self, open: impl Fn(&str) -> bool) {
         for o in self.0.values_mut() {
-            if o.used.is_some() && o.tab.as_deref() == Some(from) {
-                o.before = o.tab.replace(to.to_string());
-                o.moved = true;
+            if o.from.is_some()
+                && !o.tab.as_deref().is_some_and(&open)
+                && let Some(from) = o.from.take().filter(|f| open(f))
+            {
+                o.tab = Some(from);
+                o.news = Some(News::Back);
             }
         }
     }
 
-    /// Whether a click took `who` to its tab since the last call.
-    pub fn take_moved(&mut self, who: Who) -> bool {
-        (self.0.get_mut(&who)).is_some_and(|o| std::mem::take(&mut o.moved))
+    /// What moved `who` since it was told last. Taken: it is told now.
+    pub fn take_news(&mut self, who: Who) -> Option<News> {
+        self.0.get_mut(&who)?.news.take()
+    }
+
+    /// Whether `who` did something on a page within `time`.
+    pub fn busy(&self, who: Who, now: Instant, time: Duration) -> bool {
+        (self.0.get(&who).and_then(|o| o.used))
+            .is_some_and(|t| now.saturating_duration_since(t) < time)
     }
 
     /// The tabs worked in at `now`, and by whom.
@@ -204,16 +240,28 @@ mod tests {
     }
 
     #[test]
-    fn it_follows_a_tab_its_click_opened() {
+    fn only_the_one_that_clicked_follows_and_it_comes_back() {
         let t0 = Instant::now();
         let mut w = Work::default();
         w.begin(A, "t1", t0);
         w.begin(B, "t1", t0);
         w.used(A, t0);
-        w.follow("t1", "t9");
+        w.used(B, t0);
+        w.follow(A, "t1", "t9");
         assert_eq!((w.tab(A), w.tab(B)), (Some("t9"), Some("t1")));
-        assert_eq!(w.before(A), Some("t1"));
-        assert!(w.take_moved(A) && !w.take_moved(A) && !w.take_moved(B));
+        w.settle(|_| true);
+        assert_eq!((w.tab(A), w.before(A)), (Some("t9"), Some("t1")));
+        assert_eq!(w.take_news(A), Some(News::Opened));
+        assert_eq!((w.take_news(A), w.take_news(B)), (None, None));
+        // The new tab was a download: it closed by itself.
+        w.settle(|t| t != "t9");
+        assert_eq!(w.tab(A), Some("t1"));
+        assert_eq!(w.take_news(A), Some(News::Back));
+        // A tab it chose itself, closed: it stays there and is told so.
+        w.follow(A, "t1", "t9");
+        w.go(A, "t9", t0);
+        w.settle(|t| t != "t9");
+        assert_eq!(w.tab(A), Some("t9"));
     }
 
     #[test]

@@ -1717,6 +1717,10 @@ pub fn prompt_key(s: &str) -> String {
 pub fn prompt_params(input: &Value) -> Value {
     let mut p = json!({"turn": "start"});
     if let Some(prompt) = input["prompt"].as_str() {
+        // Claude Code's own word about a background task, not the person's.
+        if prompt.trim_start().starts_with("<task-notification>") {
+            p["notice"] = json!(true);
+        }
         p["prompt"] = json!(prompt_key(prompt));
         if let Some(task) = crate::agents::task_of(&unwrap_pasted(prompt)) {
             p["task"] = json!(task);
@@ -2748,6 +2752,9 @@ mod tests {
         let p = prompt_params(&json!({"prompt": "\nFix\u{200B}  the\ttests\nand more"}));
         assert_eq!(p["task"], "Fix the tests");
         assert!(prompt_params(&json!({"prompt": "/model opus"}))["task"].is_null());
+        assert!(p["notice"].is_null());
+        let p = prompt_params(&json!({"prompt": "<task-notification>done"}));
+        assert_eq!(p["notice"], true);
     }
 
     /// Review of PR 36: a prompt that says nothing of its text (no key, or a long paste's line) is taken for the bar's

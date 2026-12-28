@@ -141,10 +141,15 @@ impl Shell {
             return Vec::new();
         }
         // An agent's click: no popup over the page the person looks at.
-        if self.agent_clicked(tab) && self.window_of(tab).is_some() {
-            let new = self.new_tab_behind(url, tab.to_string());
-            self.agent_opened.push((tab.to_string(), new));
-            return Vec::new();
+        if self.window_of(tab).is_some() {
+            let a = self.agent_asked(tab, false);
+            if a.behind {
+                let new = self.new_tab_behind(url, tab.to_string());
+                if let Some(who) = a.who {
+                    self.agent_opened.push((who, tab.to_string(), new));
+                }
+                return Vec::new();
+            }
         }
         // Only a page on show is clicked.
         if !self.is_visible(tab) || self.app_page_of(tab).is_some() {
