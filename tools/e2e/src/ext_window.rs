@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::ext::{attr_js, fixture};
-use crate::ext_install::{install, start};
+use crate::ext_install::{install, install_any, start};
 use crate::{Ctx, Run};
 
 const FILES: &[(&str, &str)] = &[
@@ -27,6 +27,10 @@ const FILES: &[(&str, &str)] = &[
     (
         "popup.html",
         include_str!("../fixtures/ext-window/popup.html"),
+    ),
+    (
+        "popup-size.js",
+        include_str!("../fixtures/ext-window/popup-size.js"),
     ),
 ];
 
@@ -57,6 +61,7 @@ fn begin(ctx: &Ctx, flags: &[OsString]) -> Result<(tempfile::TempDir, Run, Strin
     loop {
         // The page may still be on its way.
         if let Ok(Value::String(id)) = run.script(false, &attr_js("data-fb-window")) {
+            on_screen(&mut run)?;
             return Ok((ext, run, id));
         }
         if t0.elapsed() > WAIT {
@@ -98,11 +103,119 @@ fn open_and_remove(run: &mut Run) -> Result<(), String> {
     if title != "fb-window popup #/lock" {
         return Err(format!("the window shows {title}"));
     }
+    drawn(run)?;
+    keeps_its_size(run)?;
     if ask(run, "remove")? != 1 {
         return Err("the worker did not find its one window".into());
     }
     run.wait_for("the window's end", WAIT, closed)?;
     alive(run)
+}
+
+/// The page and the worker ask the engine for another size, as Bitwarden does (2026-12-28): the engine would give it to its
+/// own window only, and the view draws nothing from then on. It does that on a real screen; for a parked window it refuses,
+/// and the refusal is what tells here that it was asked.
+fn keeps_its_size(run: &mut Run) -> Result<(), String> {
+    let t0 = Instant::now();
+    let page = loop {
+        if let Value::String(said) = run.script(true, &attr_js("data-fb-update"))? {
+            break said;
+        }
+        if t0.elapsed() > WAIT {
+            return Err("the window's page got no answer to its new size".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let worker = ask(run, "again")?;
+    println!("  a new size, asked by the page: {page}, by the worker: {worker}");
+    fits(run)?;
+    drawn(run)?;
+    if page != "no error" || worker != "no error" {
+        return Err(format!(
+            "the engine was asked for a new size (the page: {page}, the worker: {worker})"
+        ));
+    }
+    Ok(())
+}
+
+/// The page is as wide as its box: the engine did not size it by itself.
+fn fits(run: &mut Run) -> Result<(), String> {
+    let s = run.state().ok_or("no state")?;
+    let want = s["extensions"]["popup"]["fit"]["rect"][2]
+        .as_f64()
+        .unwrap_or(0.0);
+    let v = run.script(true, "[innerWidth, devicePixelRatio]")?;
+    let wide = v[0].as_f64().unwrap_or(0.0) * v[1].as_f64().unwrap_or(0.0);
+    if want <= 0.0 || (wide - want).abs() > 3.0 {
+        return Err(format!(
+            "the page is {wide} px wide ({v}) in a box of {want}: the engine sized it by itself"
+        ));
+    }
+    Ok(())
+}
+
+/// By hand, on a PC whose screen is free: `FB_E2E_ON_SCREEN=1` puts the parked window on the screen, over the others and
+/// without the keys. The engine treats a view out of the window's sight differently there.
+fn on_screen(run: &mut Run) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SetWindowPos,
+    };
+    if std::env::var_os("FB_E2E_ON_SCREEN").is_none() {
+        return Ok(());
+    }
+    let hwnd = run.hwnd()?;
+    // SAFETY: a plain call on the app's own window; nothing is kept.
+    let ok = unsafe {
+        SetWindowPos(
+            hwnd as _,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE,
+        )
+    };
+    println!("  the window is on the screen: {}", ok != 0);
+    std::thread::sleep(Duration::from_millis(1500));
+    Ok(())
+}
+
+/// The window is really drawn (Max, 2026-12-28: a loaded page, and in its box an old picture of another tab): the main
+/// window's pixels in its box are the popup page's blue.
+fn drawn(run: &mut Run) -> Result<(), String> {
+    let sees = run.script(true, "document.visibilityState")?;
+    let s = run.state().ok_or("no state")?;
+    let b = &s["extensions"]["popup"]["fit"]["rect"];
+    let n = |i: usize| i32::try_from(b[i].as_i64().unwrap_or(0)).unwrap_or(0);
+    let area = crate::frames::Area {
+        x: n(0),
+        y: n(1),
+        w: n(2),
+        h: n(3),
+        skip: (0, 0),
+    };
+    if area.w <= 0 || area.h <= 0 {
+        return Err(format!("the window has no box: {b}"));
+    }
+    let rec = crate::frames::Recorder::start(run.hwnd()?, area, [0x1f, 0x5f, 0xd0]);
+    std::thread::sleep(Duration::from_millis(1000));
+    let frames = rec.finish()?;
+    let last = frames.last().ok_or("no frame of the window was read")?;
+    println!(
+        "  drawn: {:.0} % its page's blue (mean {:?}), the page is {sees}",
+        last.page_share * 100.0,
+        last.mean
+    );
+    if last.page_share < 0.5 {
+        return Err(format!(
+            "the window is open and its page ({sees}) is not drawn: {:.0} % blue, mean {:?}; child windows, top first: {}",
+            last.page_share * 100.0,
+            last.mean,
+            fb_win::child_order::describe(&fb_win::child_order::children(run.hwnd()?))
+        ));
+    }
+    Ok(())
 }
 
 /// The engine is up: the crash came within a second.
@@ -193,6 +306,7 @@ pub fn focus(ctx: &Ctx) -> Result<(), String> {
     ask(&mut run, "open")?;
     run.wait_for("the extension's window", WAIT, shown)?;
     std::thread::sleep(Duration::from_millis(1500));
+    drawn(&mut run)?;
     if !shown(&run.state().ok_or("no state")?) {
         return Err("the window did not stay".into());
     }
@@ -215,5 +329,44 @@ pub fn woken(ctx: &Ctx) -> Result<(), String> {
         return Err("the worker did not sleep".into());
     }
     open_and_remove(&mut run)?;
+    run.quit()
+}
+
+/// By name, by hand: a real password manager's page in the window. `FB_E2E_BW` is a copy of its package with the probe's
+/// `content.js` in it and a worker that opens its popup page when asked "open".
+pub fn real(ctx: &Ctx) -> Result<(), String> {
+    let Some(dir) = std::env::var_os("FB_E2E_BW") else {
+        println!("  FB_E2E_BW is not set: nothing to do");
+        return Ok(());
+    };
+    let mut run = start(ctx, &[])?;
+    install_any(&mut run, &dir.to_string_lossy())?;
+    // Its welcome tab comes first, then the page in the first tab.
+    std::thread::sleep(Duration::from_secs(4));
+    run.cmd(json!({"do": "pick", "index": 0}))?;
+    let page = format!("{}/ext-page", ctx.base);
+    run.script(false, &format!("location.href = {page:?}; 'going'"))?;
+    std::thread::sleep(Duration::from_secs(2));
+    on_screen(&mut run)?;
+    println!("  the worker: {}", ask(&mut run, "open")?);
+    run.wait_for("the extension's window", WAIT, shown)?;
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(1000));
+        let facts = run.script(
+            true,
+            "JSON.stringify([location.href, document.visibilityState, innerWidth, innerHeight, \
+             getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor, \
+             document.body.innerText.slice(0, 200)])",
+        )?;
+        println!("  the page: {facts}");
+        // The share of the probe's blue says nothing here: the frames (`FB_E2E_FRAME_DIR`) are to be looked at.
+        let _ = drawn(&mut run);
+        fits(&mut run)?;
+    }
+    // The person clicks "Unlock account" again.
+    println!("  the worker, again: {}", ask(&mut run, "open")?);
+    std::thread::sleep(Duration::from_millis(1500));
+    let _ = drawn(&mut run);
+    fits(&mut run)?;
     run.quit()
 }

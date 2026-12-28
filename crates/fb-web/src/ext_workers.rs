@@ -1,8 +1,14 @@
-//! Keeps an extension's `chrome.windows.remove` from ending the engine, and its `chrome.windows.create` from being refused.
+//! Keeps an extension's `chrome.windows.remove` from ending the engine, its `chrome.windows.create` from being refused, and
+//! its `chrome.windows.update` from leaving a view that draws nothing.
 //!
 //! `create` with a `left` and `top` that the engine does not find on the screen opens nothing, and the caller often
 //! hears no error (2026-12-28, Bitwarden's "Unlock account": it works the place out from `windows.get` of the page's
 //! window). The app puts every such window at the page's corner itself, so the place is left out.
+//!
+//! `update` with a size or a place changes the engine's own window inside ours and tells the app nothing: the view's box
+//! stays as it was and draws no more, so old pixels of the window show in it (2026-12-28, Bitwarden's page asks for its
+//! width as it starts, and its worker for the whole place when "Unlock account" is clicked again). The app alone says
+//! where a view is, so these are left out; `focused` goes through.
 //!
 //! Measured 2026-12-27 (Runtime 159.0.4402.78): `chrome.windows.remove` on any view of ours, a web page's tab too, ends
 //! the engine's browser process, and every page with it. Bitwarden calls it after each unlock. `chrome.tabs.remove` is
@@ -40,6 +46,17 @@ pub const SAFE_WINDOWS: &str = r#"(() => {
           return typeof callback === 'function' ? make(data, callback) : make(data);
         };
         Object.defineProperty(windows, 'create', { value: create, configurable: true, writable: true });
+      }
+      if (typeof windows.update === 'function') {
+        const change = windows.update.bind(windows);
+        const update = function update(id, data, callback) {
+          if (data && typeof data === 'object') {
+            data = { ...data };
+            for (const k of ['left', 'top', 'width', 'height', 'state']) delete data[k];
+          }
+          return typeof callback === 'function' ? change(id, data, callback) : change(id, data);
+        };
+        Object.defineProperty(windows, 'update', { value: update, configurable: true, writable: true });
       }
       done = true;
     } catch (e) {}

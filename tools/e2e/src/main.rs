@@ -226,6 +226,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("ext-window", ext_window::window, Needs::Nothing),
     ("ext-window-woken", ext_window::woken, Needs::Nothing),
     ("ext-window-focus", ext_window::focus, Needs::HiddenDesktop),
+    ("ext-window-real", ext_window::real, Needs::ByName),
     (
         "ext-popup-focus",
         ext_install::popup_focus,

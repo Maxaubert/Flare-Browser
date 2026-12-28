@@ -102,8 +102,9 @@ pub fn waiting_box(scale: f32, zoom: f64) -> PhysRect {
     PhysRect { x: -w, y: -h, w, h }
 }
 
-/// The size of a window an extension asked for, CSS px (Bitwarden asks for 380 x 630; the engine does not say it).
-pub const EXT_WINDOW_CSS: (u32, u32) = (380, 600);
+/// The size of a window an extension asked for, CSS px (the engine does not say what it asked). Bitwarden's page is 480
+/// wide unless the person chose another width in it, and its toolbar popup is this size too.
+pub const EXT_WINDOW_CSS: (u32, u32) = (480, 600);
 
 /// How long such a window may load, out of sight, before it goes.
 pub const EXT_WINDOW_WAIT: Duration = Duration::from_secs(15);
