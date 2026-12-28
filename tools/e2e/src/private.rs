@@ -109,7 +109,10 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     // In F11 the page leaves a line at the top, and the banner says that the window is private.
     run.key("f11")?;
     let s = run.wait_for("the full screen", WAIT, |s| {
-        s["full"]["bars_hidden"] == true && !s["full"]["banner"].is_null()
+        // The page's view follows the window a moment later.
+        s["full"]["bars_hidden"] == true
+            && !s["full"]["banner"].is_null()
+            && s["probe"]["bounds"] == s["ui"]["page_rect"]
     })?;
     let top = s["ui"]["page_rect"][1].as_i64().unwrap_or(0);
     check(

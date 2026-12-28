@@ -42,13 +42,14 @@ use webview2_com::{
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
     BytesReceivedChangedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
     CapturePreviewCompletedHandler, ClearBrowsingDataCompletedHandler,
-    ContainsFullScreenElementChangedEventHandler, ContextMenuRequestedEventHandler,
-    CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, CustomItemSelectedEventHandler,
-    DocumentTitleChangedEventHandler, DownloadStartingEventHandler, ExecuteScriptCompletedHandler,
-    FaviconChangedEventHandler, FindActiveMatchIndexChangedEventHandler,
-    FindMatchCountChangedEventHandler, FindStartCompletedHandler, FocusChangedEventHandler,
-    GetCookiesCompletedHandler, GetFaviconCompletedHandler, HistoryChangedEventHandler,
+    ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler,
+    ContextMenuRequestedEventHandler, CoreWebView2EnvironmentOptions,
+    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    CustomItemSelectedEventHandler, DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
+    ExecuteScriptCompletedHandler, FaviconChangedEventHandler,
+    FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
+    FindStartCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
+    GetFaviconCompletedHandler, HistoryChangedEventHandler,
     IsDocumentPlayingAudioChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
@@ -528,7 +529,7 @@ pub struct WebHost {
     site: Rc<RefCell<Option<(String, PathBuf)>>>,
     /// The scheme pages are told and the default background of each view (`set_page_look`): kept for views made
     /// later.
-    look: Cell<PageLook>,
+    look: Rc<Cell<PageLook>>,
     /// The tabs whose page asks for a popup on a plain click on a link to another site (`set_link_glance`), each with
     /// its script's id once the engine has said it. Kept across a tab's views.
     link_glance: LinkGlance,
@@ -884,7 +885,7 @@ impl WebHost {
             bridge: Rc::default(),
             local_watch: false,
             site: Rc::default(),
-            look: Cell::new(PageLook::default()),
+            look: Rc::new(Cell::new(PageLook::default())),
             link_glance: LinkGlance::default(),
             lent: LentClicks::default(),
             zoom_rule: Rc::default(),
@@ -1597,6 +1598,7 @@ impl WebHost {
         let webview = unsafe { controller.CoreWebView2() }
             .map_err(|x| format!("the page: {}", x.message()))?;
         apply_look(self.look.get(), controller, &webview);
+        ground_by_page(controller, &webview, Rc::clone(&self.look));
         if slot.is_page()
             && let Some((host, folder)) = self.site.borrow().as_ref()
         {
@@ -4305,20 +4307,49 @@ fn apply_look(look: PageLook, controller: &ICoreWebView2Controller, webview: &IC
         ColorScheme::Light => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
         ColorScheme::Dark => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
     };
-    let [r, g, b] = look.background;
-    // SAFETY: live COM objects; the colour is a plain value.
+    // SAFETY: live COM objects.
     unsafe {
         if let Ok(p) = webview.cast::<ICoreWebView2_13>().and_then(|w| w.Profile()) {
             let _ = p.SetPreferredColorScheme(scheme);
         }
-        if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
-            let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+    }
+    set_ground(look, controller, webview);
+}
+
+/// A page of the web with no background of its own lies on white, as in every browser: its text is black then too. The
+/// look's ground is for views that show no such page yet, and for the app's own pages. The colour changes as a new
+/// document comes, so a page that was not there before is never seen on the other one.
+fn ground_by_page(
+    controller: &ICoreWebView2Controller,
+    webview: &ICoreWebView2,
+    look: Rc<Cell<PageLook>>,
+) {
+    let mut token = 0i64;
+    let controller = controller.clone();
+    let h = ContentLoadingEventHandler::create(Box::new(move |w, _args| {
+        if let Some(w) = w {
+            set_ground(look.get(), &controller, &w);
+        }
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { webview.add_ContentLoading(&h, &mut token) };
+}
+
+fn set_ground(look: PageLook, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) {
+    // SAFETY: a live COM object.
+    let at = get_string(|p| unsafe { webview.Source(p) });
+    let [r, g, b] = look.ground_of(&at);
+    if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
+        // SAFETY: a live COM object; the colour is a plain value.
+        let _ = unsafe {
+            c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
                 A: 255,
                 R: r,
                 G: g,
                 B: b,
-            });
-        }
+            })
+        };
     }
 }
 

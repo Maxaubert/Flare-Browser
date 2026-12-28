@@ -1,6 +1,7 @@
 //! `ext-window` (Max's Bitwarden, 2026-12-27: "Unlock account" opened nothing) and `ext-window-woken`. A probe whose
 //! worker does what Bitwarden's does (`fixtures/ext-window`):
 //! - Its `chrome.windows.create` for its own popup page opens that page over the page in front, with another tab open too.
+//! - So does one with a `left` and `top` off the screen, which the engine alone refuses.
 //! - Its `chrome.windows.remove` ends it. By itself that call ends the whole engine (`fb-web/src/ext_workers.rs`), so the
 //!   page behind must still answer after it, also when the page's own window is the one it names.
 //! - A web page's link to that page, clicked, shows nothing: the engine stops the load.
@@ -117,6 +118,12 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     let (_ext, mut run, id) = begin(ctx, &[])?;
     open_and_remove(&mut run)?;
     open_and_remove(&mut run).map_err(|e| format!("the second time: {e}"))?;
+    // With a place, as Bitwarden asks: the engine refuses one that is not on the screen, and says so to nobody.
+    let said = ask(&mut run, "open-placed")?;
+    println!("  with a place: {said}");
+    run.wait_for("the window with a place", WAIT, shown)?;
+    ask(&mut run, "remove")?;
+    run.wait_for("its end", WAIT, closed)?;
     ask(&mut run, "remove-page")?;
     alive(&mut run).map_err(|e| format!("after the page's own window: {e}"))?;
     // A web page's link to the same page, clicked for real (the DevTools click counts as the person's).
