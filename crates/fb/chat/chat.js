@@ -426,13 +426,13 @@
   $('foot').onsubmit = (e) => {
     e.preventDefault();
     const text = field.value.trim();
-    if (waits()) return;
-    if (full()) { clearTimeout(later); later = 0; tell('say', { text }); field.value = ''; slash(); stick = true; button(); } else if (now.state === 'working') tell('stop');
+    if (full()) { if (waits()) return; clearTimeout(later); later = 0; tell('say', { text }); field.value = ''; slash(); stick = true; button(); } else if (now.state === 'working') tell('stop');
   };
   // The app keeps what is typed: this page is made anew when the chat opens in another window.
   let later = 0;
   const keep = () => { if (later) { clearTimeout(later); later = 0; tell('draft', { text: field.value }); } };
-  field.oninput = () => { button(); slash(); clearTimeout(later); later = setTimeout(keep, 300); };
+  // A note about dictation was read by who goes on typing.
+  field.oninput = () => { if (mic.note) dictate({ ...mic, note: '' }); button(); slash(); clearTimeout(later); later = setTimeout(keep, 300); };
   field.onblur = keep;
   field.onkeydown = (e) => {
     if (talks() && !e.isComposing && (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey))) { e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') tell('micoff'); else if (mic.step === 'hears' && !e.repeat) tell('mic'); return; }

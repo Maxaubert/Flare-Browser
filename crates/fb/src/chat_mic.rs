@@ -46,6 +46,11 @@ pub struct Mic {
 }
 
 impl Mic {
+    /// The note was read: a page made anew does not show it again.
+    pub fn seen(&mut self) {
+        self.note = "";
+    }
+
     pub fn busy(&self) -> bool {
         matches!(self.step, Step::Opens | Step::Hears | Step::Writes)
     }
@@ -97,6 +102,20 @@ fn find(checked: bool) -> Result<Engine, No> {
     Ok(Engine::Real { dir, model })
 }
 
+/// The e2e's engine; the real one when its folder has the model (by hand: `chat-mic-real`).
+fn stand_in(folder: PathBuf) -> Engine {
+    let model = folder.join("model.bin");
+    if !model.exists() {
+        return Engine::Says(folder.join("says.txt"));
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let dir = exe.with_file_name(engine::FOLDER);
+    if let Err(name) = engine::check(&dir) {
+        log::warn!("dictation: {name} is missing or is another file");
+    }
+    Engine::Real { dir, model }
+}
+
 /// Words put behind others.
 fn join(before: &str, more: &str) -> String {
     let gap = !before.is_empty() && !before.ends_with(char::is_whitespace);
@@ -123,7 +142,7 @@ impl Ctl {
         self.chat_mic_tell();
         if self.e2e {
             let s = self.chat.mic.stand_in.clone().ok_or(No::Model);
-            return self.chat_mic_go(n, s.map(|s| Engine::Says(s.join("says.txt"))));
+            return self.chat_mic_go(n, s.map(stand_in));
         }
         let checked = self.chat.mic.checked;
         self.chat_mic_work(n, move || {
@@ -286,7 +305,10 @@ impl Ctl {
     }
 
     pub(crate) fn chat_mic_tell(&mut self) {
+        log::info!("dictation: {:?}", self.chat.mic.step);
         self.shell.chat_tell(&self.chat.mic.page().to_string());
+        // The e2e's (nothing in a normal run): no step of it draws the window.
+        self.write_state();
     }
 }
 
@@ -310,5 +332,7 @@ mod tests {
         assert!(!m.busy() && m.page()["step"] == "loads");
         assert_ne!(m.turn(Step::Idle, "x"), n);
         assert!(stop.load(Ordering::SeqCst) && m.page()["note"] == "x");
+        m.seen();
+        assert_eq!(m.page()["note"], "");
     }
 }

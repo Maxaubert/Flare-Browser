@@ -345,6 +345,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("chat-attach", chat::attach, Needs::Nothing),
     ("chat-voice", chat::voice, Needs::Nothing),
     ("chat-mic", chat::mic, Needs::Nothing),
+    ("chat-mic-real", chat::mic_real, Needs::ByName),
     ("chat-delete", chat::delete, Needs::Nothing),
     ("agents-list", agents::list, Needs::Nothing),
     ("agents-hookless", agents::hookless, Needs::Nothing),

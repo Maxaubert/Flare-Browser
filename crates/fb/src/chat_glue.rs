@@ -566,6 +566,9 @@ impl Ctl {
 
     /// The page's words. `id`: the chat it showed when it said them, which may not be the one it shows now.
     fn chat_req(&mut self, id: &str, r: Req) {
+        if matches!(r, Req::Say(_) | Req::Draft(_)) {
+            self.chat.mic.seen();
+        }
         match r {
             Req::Ready => {
                 (self.chat.ready, self.chat.ready_at) = (true, Some(Instant::now()));

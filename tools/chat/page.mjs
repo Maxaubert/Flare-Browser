@@ -203,7 +203,10 @@ async function checks() {
     window.__cb({ data: { t: 'said', text: 'really good' } }); hears('idle');
     ok('the words go where the caret is', f.value === 'Is it good, really good or not?' && f.selectionStart === 23 && !$('#send').disabled && $('#talk').hidden, f.value);
     hears('hears'); key('Escape'); ok('Escape drops it, and the chat stays', said.at(-1).t === 'micoff'); hears('idle', { note: 'Nothing was heard.' });
-    ok('a note says what went wrong', $('#talk').textContent === 'Nothing was heard.'); set('', 0); hears('idle');
+    ok('a note says what went wrong', $('#talk').textContent === 'Nothing was heard.');
+    set('', 0); ok('and goes when the person types', $('#talk').hidden);
+    send([me, ai('', null)], { all: true, chat: 'V', state: 'working' }); hears('hears'); $('#send').click();
+    ok('a tool that works can be stopped meanwhile', said.at(-1).t === 'stop', said.at(-1).t); hears('idle'); send([me, ai('x', 'done')], { all: true, chat: 'V', state: 'idle' });
     }
     // Cards.
     send([{ k: 'ai', text: 'Two:\n![<b>One</b>](https://a.example/1) [100,-](https://evil.example/)\n![Two](https://a.example/2)', steps: [], end: 'done' }], { all: true, chat: 'C' });

@@ -236,6 +236,16 @@ mod tests {
         assert_eq!(m.in_dir(t.path()), Some(p));
     }
 
+    /// By hand: the whole model, from its real place.
+    #[test]
+    #[ignore = "fetches 669 MB"]
+    fn real_fetch() {
+        let t = tempfile::tempdir().unwrap();
+        let mut told = 0;
+        let p = PARAKEET.fetch(t.path(), &GO, &mut |_| told += 1).unwrap();
+        assert!(told > 50 && PARAKEET.in_dir(t.path()) == Some(p), "{told}");
+    }
+
     #[test]
     fn a_model_of_another_program_is_only_read() {
         let (theirs, ours) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

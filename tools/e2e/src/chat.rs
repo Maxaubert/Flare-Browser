@@ -1500,13 +1500,13 @@ pub fn mic(ctx: &Ctx) -> Result<(), String> {
     let hear = |run: &mut Run| {
         js(run, click)?;
         mic_is(run, "hears")?;
-        until("a voice", || {
-            let v = js(
-                run,
-                "+document.getElementById('mic').style.getPropertyValue('--loud')",
-            );
-            (v.ok()?.as_f64()? > 0.3).then_some(())
-        })
+        let mut seen = json!(null);
+        let heard = until("a voice", || {
+            let v = "document.getElementById('mic').style.getPropertyValue('--loud')";
+            seen = js(run, v).ok()?;
+            (seen.as_str()?.parse::<f32>().ok()? > 0.3).then_some(())
+        });
+        heard.map_err(|e| format!("{e}: the page shows {seen}"))
     };
     // The words come behind what is typed, and are not sent.
     js(
@@ -1560,9 +1560,32 @@ pub fn mic(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
-/// Two seconds of a tone: 16 kHz, mono, 16 bits.
+/// By name, by hand: the real engine in the app. `FB_E2E_SPEECH` is a folder with `mic.wav` and `model.bin`.
+pub fn mic_real(ctx: &Ctx) -> Result<(), String> {
+    let Some(dir) = std::env::var_os("FB_E2E_SPEECH") else {
+        println!("  FB_E2E_SPEECH is not set: nothing to do");
+        return Ok(());
+    };
+    let mut run = start(ctx, "/cards", "fb-e2e shop")?;
+    open(&mut run)?;
+    run.cmd(json!({"do": "chat", "what": "speech", "path": std::path::Path::new(&dir)}))?;
+    js(&mut run, "document.getElementById('mic').click()")?;
+    mic_is(&mut run, "hears")?;
+    std::thread::sleep(Duration::from_secs(25));
+    js(&mut run, "document.getElementById('mic').click()")?;
+    let t = Instant::now();
+    mic_is(&mut run, "idle")?;
+    let v = js(&mut run, "document.getElementById('in').value")?;
+    println!("  after {} ms: {v}", t.elapsed().as_millis());
+    if v.as_str().is_none_or(|v| v.split_whitespace().count() < 40) {
+        return Err("too few words".into());
+    }
+    run.quit()
+}
+
+/// Fifteen seconds of a tone: 16 kHz, mono, 16 bits.
 fn tone() -> Vec<u8> {
-    let data: Vec<u8> = (0..32_000)
+    let data: Vec<u8> = (0..240_000)
         .flat_map(|i| (((i as f32 * 0.2).sin() * 9000.0) as i16).to_le_bytes())
         .collect();
     let mut w = b"RIFF".to_vec();
