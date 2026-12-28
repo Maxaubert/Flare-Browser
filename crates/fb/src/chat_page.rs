@@ -80,6 +80,10 @@ pub enum Req {
     /// Read an answer aloud: the page's name for this reading, and its text. And: be quiet.
     Speak(String, String),
     Hush,
+    /// The microphone button; nothing of what it does; the model may be fetched.
+    Mic,
+    MicOff,
+    MicGet,
     Reply(String, Reply),
     Model(Pick),
     New,
@@ -156,6 +160,9 @@ pub fn parse(text: &str) -> Option<(String, Req)> {
         "link" => Req::Link(s("url", 8000)?),
         "speak" => Req::Speak(s("of", 100)?, s("text", chat_voice::TEXT_MAX)?),
         "hush" => Req::Hush,
+        "mic" => Req::Mic,
+        "micoff" => Req::MicOff,
+        "micget" => Req::MicGet,
         "copy" => Req::Copy(s("text", TEXT_MAX * 4)?),
         "draft" => Req::Draft(
             v["text"]

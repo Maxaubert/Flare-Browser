@@ -1,6 +1,7 @@
 //! An answer of the chat read aloud: by Sonara (its Kokoro voice) when it runs on this PC, else by the page itself with
 //! the voices in Windows. Nothing leaves the PC. Sonara's protocol: `docs/protocol-v1.md` in its repo, TCP JSON lines.
 
+use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -46,6 +47,8 @@ fn home() -> Option<PathBuf> {
 struct Link {
     c: TcpStream,
     buf: Vec<u8>,
+    /// What came before the answer to a question.
+    early: VecDeque<Value>,
 }
 
 impl Link {
@@ -63,7 +66,11 @@ impl Link {
         }
         c.set_read_timeout(Some(TICK)).ok()?;
         c.set_write_timeout(Some(WAIT)).ok()?;
-        let mut l = Self { c, buf: Vec::new() };
+        let mut l = Self {
+            c,
+            buf: Vec::new(),
+            early: VecDeque::new(),
+        };
         let me = json!({"name": "flare-browser", "version": env!("CARGO_PKG_VERSION")});
         l.ask(&json!({"type": "hello", "token": v["token"], "client": me, "protocol": {"major": 1, "minor": 0}, "require": ["speak", "control", "subscribe"]}))?;
         l.ask(&json!({"type": "subscribe", "events": ["items"]}))?;
@@ -79,13 +86,21 @@ impl Link {
         self.send(v)?;
         let until = Instant::now() + WAIT;
         while Instant::now() < until {
-            if let Some(a) = self.line().ok()?
-                && !a["ok"].is_null()
-            {
-                return (a["ok"] == true).then_some(a);
+            match self.line().ok()? {
+                Some(a) if !a["ok"].is_null() => return (a["ok"] == true).then_some(a),
+                Some(e) => self.early.push_back(e),
+                None => {}
             }
         }
         None
+    }
+
+    /// The next event, or `None` as in [`Link::line`].
+    fn event(&mut self) -> Result<Option<Value>, ()> {
+        match self.early.pop_front() {
+            Some(e) => Ok(Some(e)),
+            None => self.line(),
+        }
     }
 
     /// The next line, or `None` when none came for a moment. `Err`: it is gone.
@@ -123,11 +138,7 @@ fn read(home: &Path, text: &str, stop: &AtomicBool, began: impl FnOnce()) -> boo
     };
     began();
     loop {
-        if stop.load(Ordering::Relaxed) {
-            let _ = l.ask(&json!({"type": "control", "action": "skip"}));
-            return true;
-        }
-        match l.line() {
+        match l.event() {
             Ok(Some(e)) => {
                 let over = ["finished", "skipped", "failed"];
                 let over = e["phase"].as_str().is_some_and(|p| over.contains(&p));
@@ -138,6 +149,11 @@ fn read(home: &Path, text: &str, stop: &AtomicBool, began: impl FnOnce()) -> boo
             Ok(None) => {}
             Err(()) => return true,
         }
+        // Only while it is still ours: a skip of what comes after would not be.
+        if stop.load(Ordering::Relaxed) {
+            let _ = l.ask(&json!({"type": "control", "action": "skip"}));
+            return true;
+        }
     }
 }
 
@@ -145,8 +161,9 @@ impl Ctl {
     /// Reads `text`, the answer that the page calls `of`; what is read now ends.
     pub(crate) fn chat_speak(&mut self, of: String, text: String) {
         self.chat_hush();
-        if text.trim().is_empty() {
-            return;
+        // The microphone would hear it.
+        if text.trim().is_empty() || self.chat.mic.busy() {
+            return self.chat_voice_tell(&of, By::Nobody);
         }
         self.chat.voices += 1;
         let n = self.chat.voices;
@@ -215,7 +232,11 @@ mod tests {
     use std::net::TcpListener;
 
     /// A stand-in in this process: it hears what it is told, and ends the item by itself or once it is skipped.
-    fn sonara(pid: u32, ends: bool) -> (tempfile::TempDir, std::thread::JoinHandle<Vec<Value>>) {
+    fn sonara(
+        pid: u32,
+        ends: bool,
+        early: bool,
+    ) -> (tempfile::TempDir, std::thread::JoinHandle<Vec<Value>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let dir = tempfile::tempdir().unwrap();
         let port = l.local_addr().unwrap().port();
@@ -233,7 +254,11 @@ mod tests {
                 heard.push(v);
                 let other = json!({"event": "item", "item_id": 6, "phase": "skipped"});
                 let mut out = format!("{other}\n{}\n", json!({"ok": true, "item_id": 7}));
-                if ends && kind == "speak" {
+                // Before its answer, as for a text with nothing to say.
+                if early && kind == "speak" {
+                    let e = json!({"event": "item", "item_id": 7, "phase": "skipped"});
+                    out = format!("{e}\n{out}");
+                } else if ends && kind == "speak" {
                     out += &json!({"event": "item", "item_id": 7, "phase": "finished"}).to_string();
                     out.push('\n');
                 }
@@ -250,7 +275,7 @@ mod tests {
 
     #[test]
     fn sonara_reads_to_the_end() {
-        let (dir, t) = sonara(std::process::id(), true);
+        let (dir, t) = sonara(std::process::id(), true, false);
         let mut began = false;
         assert!(read(dir.path(), "Hello.", &AtomicBool::new(false), || {
             began = true
@@ -261,15 +286,22 @@ mod tests {
     }
 
     #[test]
+    fn an_end_before_the_answer_is_an_end() {
+        let (dir, t) = sonara(std::process::id(), false, true);
+        assert!(read(dir.path(), "...", &AtomicBool::new(false), || ()));
+        assert_eq!(t.join().unwrap().len(), 3);
+    }
+
+    #[test]
     fn a_stop_skips_it() {
-        let (dir, t) = sonara(std::process::id(), false);
+        let (dir, t) = sonara(std::process::id(), false, false);
         assert!(read(dir.path(), "Hello.", &AtomicBool::new(true), || ()));
         assert_eq!(t.join().unwrap()[3]["action"], "skip");
     }
 
     #[test]
     fn another_program_on_its_port_hears_nothing() {
-        let (dir, t) = sonara(4, true);
+        let (dir, t) = sonara(4, true, false);
         assert!(!read(dir.path(), "Hello.", &AtomicBool::new(false), || ()));
         assert!(t.join().unwrap().is_empty());
         let none = tempfile::tempdir().unwrap();

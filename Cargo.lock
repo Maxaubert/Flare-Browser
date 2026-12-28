@@ -1401,6 +1401,7 @@ dependencies = [
  "env_logger",
  "fb-adblock",
  "fb-agents",
+ "fb-dictation",
  "fb-ext",
  "fb-guard",
  "fb-render",
@@ -1448,6 +1449,19 @@ version = "0.2.0"
 dependencies = [
  "log",
  "serde_json",
+]
+
+[[package]]
+name = "fb-dictation"
+version = "0.2.0"
+dependencies = [
+ "fb-win",
+ "log",
+ "sha2",
+ "tempfile",
+ "ureq",
+ "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -24,6 +24,7 @@ use crate::agent_work::Who;
 use crate::chat_cards;
 use crate::chat_files::{self, With, with_paths};
 use crate::chat_list::{Chats, Waits};
+use crate::chat_mic::Mic;
 use crate::chat_offers::Offers;
 use crate::chat_page::{self, Req, Sent};
 use crate::chat_store::{self, is_id};
@@ -71,7 +72,7 @@ pub struct ChatUi {
     view_in: Option<WinId>,
     width: f32,
     /// The page is up and listens.
-    ready: bool,
+    pub ready: bool,
     want_keys: bool,
     has_keys: bool,
     phase: Phase,
@@ -107,6 +108,7 @@ pub struct ChatUi {
     /// The answer that is read aloud, and how many were.
     pub voice: Option<chat_voice::Voice>,
     pub voices: u64,
+    pub mic: Mic,
 }
 
 impl ChatUi {
@@ -154,6 +156,7 @@ impl ChatUi {
             bar_picked: false,
             voice: None,
             voices: 0,
+            mic: Mic::default(),
         }
     }
 
@@ -180,7 +183,7 @@ impl ChatUi {
             "items": c.map_or(0, |c| c.chat.items.len()), "asks": c.map_or(0, |c| c.chat.asks.len()),
             "state": format!("{:?}", c.map_or(State::Idle, |c| c.chat.state())),
             "running": c.and_then(|c| c.live.as_ref()).map(|l| l.run.pid()),
-            "rect": self.placed.map(|r| [r.x, r.y, r.w, r.h]), "list": self.chats.facts(),
+            "mic": self.mic.page()["step"], "rect": self.placed.map(|r| [r.x, r.y, r.w, r.h]), "list": self.chats.facts(),
         })
     }
 }
@@ -277,6 +280,7 @@ impl Ctl {
 
     fn chat_hide(&mut self) {
         self.chat_hush();
+        self.chat_mic_enough();
         self.chat.open_in = None;
         self.chat.has_keys = false;
         self.sync();
@@ -286,6 +290,7 @@ impl Ctl {
 
     fn chat_drop_view(&mut self) {
         self.chat_hush();
+        self.chat_mic_enough();
         if self.chat.view_in.take().is_some() {
             self.shell.chat_close();
         }
@@ -306,6 +311,7 @@ impl Ctl {
     /// The tools and the view end (the quit, or the switch off). The chats stay, in their files.
     pub(crate) fn chat_end(&mut self) {
         self.chat.open_in = None;
+        self.chat_mic_off();
         self.chat_drop_view();
         self.chat_end_all();
         if self.ending
@@ -404,6 +410,7 @@ impl Ctl {
 
     /// What the page lacks: the look, and what changed in the chat.
     pub(crate) fn chat_push(&mut self, all: bool) {
+        self.chat_mic_follow();
         if !self.chat.ready || self.chat_front().is_none() {
             return;
         }
@@ -414,6 +421,9 @@ impl Ctl {
             let still = motion["reduce"] == true;
             let m = json!({"t": "theme", "dark": theme["dark"], "tokens": theme["tokens"], "motion": !still});
             self.shell.chat_tell(&m.to_string());
+        }
+        if all {
+            self.chat_mic_tell();
         }
         let Some(c) = self.chat.chats.front() else {
             return;
@@ -628,6 +638,9 @@ impl Ctl {
             }
             Req::Speak(of, text) => self.chat_speak(of, text),
             Req::Hush => self.chat_hush(),
+            Req::Mic => self.chat_mic(id),
+            Req::MicOff => self.chat_mic_off(),
+            Req::MicGet => self.chat_mic_get(),
             Req::Copy(text) => self.apply(vec![UiAct::CopyText(text)]),
             Req::Draft(text) => {
                 if let Some(c) = self.chat.chats.get(id) {

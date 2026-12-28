@@ -188,6 +188,23 @@ async function checks() {
     speechSynthesis.getVoices = () => [{ name: 'Far', localService: false, default: true, lang: 'en' }, { name: 'Near', localService: true, lang: 'en-US' }];
     plays()[0].click(); tells(said.at(-1).of, 'page'); ok('Windows reads when Sonara does not', spoken.length === 4 && cancels === 0, spoken.length);
     plays()[0].click(); ok('and is stopped', cancels === 1 && said.at(-1).t === 'hush' && plays()[0].title === 'Read aloud');
+    // Dictation.
+    {
+    const f = $('#in'), hears = (step, more) => window.__cb({ data: { t: 'mic', step, pct: 0, mb: 669, note: '', ...more } }), key = (k) => f.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true, bubbles: true }));
+    const set = (v, at) => { f.value = v; f.setSelectionRange(at, at); f.oninput(); };
+    $('#mic').click(); ok('the microphone is asked for', said.at(-1).t === 'mic' && $('#talk').hidden);
+    hears('asks'); const get = $('#talk .yes'); ok('the model is offered with its size', $('#talk').textContent.includes('669\u00a0MB') && !!get);
+    get.click(); ok('and fetched only at a click', said.at(-1).t === 'micget');
+    hears('loads', { pct: 5 }); const line = $('#talk p'); hears('loads', { pct: 40 }); ok('it says how far it is', line.isConnected && line.textContent.includes('40 %') && $('#mic').disabled);
+    set('Is it good, or not?', 11); hears('hears'); ok('a message waits for the words', $('#send').disabled && $('#mic').title === 'Stop and write it down');
+    window.__cb({ data: { t: 'loud', v: 0.2 } }); ok('it shows that it hears', Number($('#mic').style.getPropertyValue('--loud')) > 0.5);
+    let k = said.length; key('Enter'); ok('Enter ends it and sends nothing', said.length === k + 1 && said.at(-1).t === 'mic');
+    hears('writes'); k = said.length; key('Enter'); ok('Enter waits while it is written down', said.length === k);
+    window.__cb({ data: { t: 'said', text: 'really good' } }); hears('idle');
+    ok('the words go where the caret is', f.value === 'Is it good, really good or not?' && f.selectionStart === 23 && !$('#send').disabled && $('#talk').hidden, f.value);
+    hears('hears'); key('Escape'); ok('Escape drops it, and the chat stays', said.at(-1).t === 'micoff'); hears('idle', { note: 'Nothing was heard.' });
+    ok('a note says what went wrong', $('#talk').textContent === 'Nothing was heard.'); set('', 0); hears('idle');
+    }
     // Cards.
     send([{ k: 'ai', text: 'Two:\n![<b>One</b>](https://a.example/1) [100,-](https://evil.example/)\n![Two](https://a.example/2)', steps: [], end: 'done' }], { all: true, chat: 'C' });
     const cards = [...document.querySelectorAll('.card')];

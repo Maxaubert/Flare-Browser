@@ -1446,3 +1446,132 @@ pub fn delete(ctx: &Ctx) -> Result<(), String> {
     })?;
     run.quit()
 }
+
+/// Read aloud: the button turns into a stop, and the close of the chat ends it. (No sound comes from a test.)
+pub fn voice(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/cards", "fb-e2e shop")?;
+    open(&mut run)?;
+    say(&mut run, "hi")?;
+    reads(&mut run, "Hello")?;
+    let is = |run: &mut Run, want: &str| {
+        until(want, || {
+            let v = js(run, "document.querySelector('[data-of]')?.title").ok()?;
+            (v == want).then_some(())
+        })
+    };
+    let click = "document.querySelector('[data-of]').click()";
+    is(&mut run, "Read aloud")?;
+    js(&mut run, click)?;
+    is(&mut run, "Stop reading")?;
+    js(&mut run, click)?;
+    is(&mut run, "Read aloud")?;
+    js(&mut run, click)?;
+    is(&mut run, "Stop reading")?;
+    run.cmd(json!({"do": "chat", "what": "button"}))?;
+    is(&mut run, "Read aloud")?;
+    run.quit()
+}
+
+fn mic_is(run: &mut Run, step: &str) -> Result<Value, String> {
+    run.wait_for(&format!("the microphone: {step}"), WAIT, |s| {
+        s["chat"]["mic"] == step
+    })
+}
+
+/// The microphone button, with a sound file for the microphone and a text for what is heard.
+pub fn mic(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/cards", "fb-e2e shop")?;
+    open(&mut run)?;
+    let click = "document.getElementById('mic').click()";
+    let field = "document.getElementById('in').value";
+    // No model: it asks first, and nothing is fetched.
+    js(&mut run, click)?;
+    mic_is(&mut run, "asks")?;
+    js(
+        &mut run,
+        "[...document.querySelectorAll('#talk button')][0].click()",
+    )?;
+    mic_is(&mut run, "idle")?;
+
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    std::fs::write(dir.path().join("mic.wav"), tone()).map_err(|e| e.to_string())?;
+    std::fs::write(dir.path().join("says.txt"), "Is it good?").map_err(|e| e.to_string())?;
+    run.cmd(json!({"do": "chat", "what": "speech", "path": dir.path()}))?;
+    let hear = |run: &mut Run| {
+        js(run, click)?;
+        mic_is(run, "hears")?;
+        until("a voice", || {
+            let v = js(
+                run,
+                "+document.getElementById('mic').style.getPropertyValue('--loud')",
+            );
+            (v.ok()?.as_f64()? > 0.3).then_some(())
+        })
+    };
+    // The words come behind what is typed, and are not sent.
+    js(
+        &mut run,
+        "(() => { const f = document.getElementById('in'); f.value = 'Hello.'; f.oninput(); f.setSelectionRange(6, 6); })()",
+    )?;
+    hear(&mut run)?;
+    js(&mut run, click)?;
+    let s = mic_is(&mut run, "idle")?;
+    let v = js(&mut run, field)?;
+    if v != "Hello. Is it good?" || s["chat"]["items"] != 0 {
+        return Err(format!("the field holds {v}, {}", s["chat"]));
+    }
+    // Cancel: nothing comes.
+    hear(&mut run)?;
+    js(&mut run, "document.querySelector('#talk button').click()")?;
+    mic_is(&mut run, "idle")?;
+    // Another chat in front: the microphone closes, and the words wait in the chat they were said in.
+    say(&mut run, "hi")?;
+    reads(&mut run, "Hello")?;
+    hear(&mut run)?;
+    js(&mut run, "document.getElementById('new').click()")?;
+    let s = mic_is(&mut run, "idle")?;
+    check(s["chat"]["items"] == 0, "the new chat is in front", &s)?;
+    let v = js(&mut run, field)?;
+    if v != "" {
+        return Err(format!("the new chat got {v}"));
+    }
+    js(&mut run, "document.getElementById('all').click()")?;
+    until("the first chat in the list", || {
+        js(
+            &mut run,
+            "(() => { const b = document.querySelector('#list .go'); b?.click(); return !!b; })()",
+        )
+        .ok()
+        .filter(|v| *v == true)
+    })?;
+    until("the words in the first chat", || {
+        let v = js(&mut run, field).ok()?;
+        (v == "Is it good?").then_some(())
+    })?;
+    // The chat closes while it hears: the same.
+    hear(&mut run)?;
+    run.cmd(json!({"do": "chat", "what": "button"}))?;
+    mic_is(&mut run, "idle")?;
+    press(&mut run)?;
+    until("both", || {
+        let v = js(&mut run, field).ok()?;
+        (v == "Is it good? Is it good?").then_some(())
+    })?;
+    run.quit()
+}
+
+/// Two seconds of a tone: 16 kHz, mono, 16 bits.
+fn tone() -> Vec<u8> {
+    let data: Vec<u8> = (0..32_000)
+        .flat_map(|i| (((i as f32 * 0.2).sin() * 9000.0) as i16).to_le_bytes())
+        .collect();
+    let mut w = b"RIFF".to_vec();
+    w.extend((36 + data.len() as u32).to_le_bytes());
+    w.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    w.extend(16_000u32.to_le_bytes());
+    w.extend(32_000u32.to_le_bytes());
+    w.extend(b"\x02\0\x10\0data");
+    w.extend((data.len() as u32).to_le_bytes());
+    w.extend(data);
+    w
+}

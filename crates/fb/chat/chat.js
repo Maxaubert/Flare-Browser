@@ -6,7 +6,7 @@
   // Each word names the chat it is about: the app may have gone to another one since.
   const tell = (t, more) => host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
-  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), clip: icon('m14.5 8.300-5.800 5.800a3.300 3.300 0 0 1-4.700-4.700l6-6a2.200 2.200 0 0 1 3.100 3.100l-5.900 5.900a1.100 1.100 0 0 1-1.600-1.600l5.300-5.300'), file: icon('M5 2.500h5.500L14 6v9.500H5zM10.500 2.500V6H14'), play: icon('M3.500 7v4H6l3.500 3V4L6 7zM12 6.500a3.500 3.500 0 0 1 0 5M13.800 4.500a6.300 6.300 0 0 1 0 9'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
+  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), clip: icon('m14.5 8.300-5.800 5.800a3.300 3.300 0 0 1-4.700-4.700l6-6a2.200 2.200 0 0 1 3.100 3.100l-5.900 5.900a1.100 1.100 0 0 1-1.600-1.600l5.300-5.300'), file: icon('M5 2.500h5.500L14 6v9.500H5zM10.500 2.500V6H14'), mic: icon('M9 2.500a2.300 2.300 0 0 0-2.300 2.300v3.900a2.300 2.300 0 0 0 4.600 0V4.800A2.300 2.300 0 0 0 9 2.500zM4.300 8.500a4.700 4.700 0 0 0 9.400 0M9 13.200v2.300'), play: icon('M3.500 7v4H6l3.500 3V4L6 7zM12 6.500a3.500 3.500 0 0 1 0 5M13.800 4.500a6.300 6.300 0 0 1 0 9'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
   const LOGO = { claude: '__CLAUDE__', codex: '__CODEX__', agy: '__AGY__' };
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
@@ -283,7 +283,7 @@
   // `out`: given here, and the app has not said it knows of them. A message waits for these too.
   let held = [], count = 0, out = [];
   const coming = () => out.some((f) => f.chat === now.chat);
-  const waits = () => coming() || held.some((f) => !f.ready), full = () => field.value.trim() || held.length || coming();
+  const waits = () => talks() || coming() || held.some((f) => !f.ready), full = () => field.value.trim() || held.length || coming();
   const STEP = 3 * 180000;
   async function small(file) {
     if (!/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(file.type)) return '';
@@ -321,6 +321,36 @@
     if (m.note) { const p = el('p', '', m.note); p.setAttribute('role', 'alert'); box.append(p); }
     button();
   }
+  // Dictation: the app hears and writes; the words come into the field, and the person sends them.
+  let mic = { step: 'idle' };
+  const talks = () => ['opens', 'hears', 'writes'].includes(mic.step);
+  function dictate(m) {
+    const was = mic.step, b = $('mic'), box = $('talk'), on = m.step === 'hears'; mic = m;
+    const what = on ? 'Stop and write it down' : 'Dictate';
+    b.title = what; b.setAttribute('aria-label', what); b.classList.toggle('on', on); b.disabled = ['writes', 'loads'].includes(m.step);
+    if (was !== m.step || !b.firstChild) { svg(b, on ? I.stop : I.mic); b.style.removeProperty('--loud'); }
+    const act = (text, t, go) => { const a = el('button', 'act' + (go ? ' yes' : ''), text); a.type = 'button'; a.onclick = () => { tell(t); field.focus(); }; return a; };
+    if (m.step === 'loads' && was === 'loads') { box.querySelector('p').textContent = `Getting the speech model: ${m.pct} %`; box.querySelector('.bar i').style.width = `${m.pct}%`; return; }
+    const p = (text) => el('p', '', text), dots = () => { const d = el('span', 'dots'); d.append(el('i'), el('i'), el('i')); return d; };
+    const bars = el('span', 'bars'); if (on) for (let n = 0; n < 5; n++) bars.append(el('i'));
+    const bar = el('span', 'bar'); bar.append(el('i'));
+    const say = { opens: () => [dots(), p('Opening the microphone')], hears: () => [bars, p('Listening. Press Enter when you are done.'), act('Cancel', 'micoff')], writes: () => [dots(), p('Writing it down'), act('Cancel', 'micoff')],
+      asks: () => [p(`Dictation needs a speech model, once (${m.mb}\u00a0MB). It runs on this PC: nothing you say is sent out.`), act('Not now', 'micoff'), act('Download', 'micget', true)], loads: () => [p(`Getting the speech model: ${m.pct} %`), act('Cancel', 'micoff'), bar] }[m.step];
+    box.replaceChildren(...(say ? say() : m.note ? [p(m.note)] : [])); box.hidden = !box.firstChild;
+    if (bar.isConnected) bar.firstChild.style.width = `${m.pct}%`;
+    button();
+  }
+  function loud(v) {
+    // A voice is about a tenth of the most there is.
+    const x = Math.min(1, Math.sqrt(v) * 2.2); $('mic').style.setProperty('--loud', x.toFixed(2));
+    $('talk').querySelectorAll('.bars i').forEach((b, n) => { b.style.transform = `scaleY(${Math.max(0.17, x * [0.5, 0.8, 1, 0.75, 0.45][n]).toFixed(2)})`; });
+  }
+  function said(text) {
+    const a = field.selectionStart, z = field.selectionEnd, v = field.value;
+    const t = (a && !/\s/.test(v[a - 1]) ? ' ' : '') + text + (v[z] && !/\s/.test(v[z]) ? ' ' : '');
+    field.setRangeText(t, a, z, 'end'); field.oninput(); field.scrollTop = field.scrollHeight;
+  }
+  $('mic').onclick = () => { tell('mic'); field.focus(); };
   svg($('clip'), I.clip);
   $('clip').onclick = () => $('pick').click();
   $('pick').onchange = () => { attach([...$('pick').files]); $('pick').value = ''; };
@@ -404,7 +434,9 @@
   const keep = () => { if (later) { clearTimeout(later); later = 0; tell('draft', { text: field.value }); } };
   field.oninput = () => { button(); slash(); clearTimeout(later); later = setTimeout(keep, 300); };
   field.onblur = keep;
-  field.onkeydown = (e) => { if (slashKey(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (full() && !e.repeat) $('foot').requestSubmit(); } };
+  field.onkeydown = (e) => {
+    if (talks() && !e.isComposing && (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey))) { e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') tell('micoff'); else if (mic.step === 'hears' && !e.repeat) tell('mic'); return; }
+    if (slashKey(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (full() && !e.repeat) $('foot').requestSubmit(); } };
   $('new').onclick = () => { tell('new'); field.focus(); };
   $('all').onclick = () => tell('list', { on: list.hidden });
   list.onkeydown = (e) => {
@@ -452,6 +484,6 @@
   document.addEventListener('keydown', (e) => { if (list.hidden && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
   new ResizeObserver(() => { document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px'); if (stick) toFoot(); }).observe($('foot'));
   new ResizeObserver(() => { if (stick) toFoot(); }).observe(log);
-  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'files') files(m); else if (m.t === 'pics') drawn(m); else if (m.t === 'voice') voice(m); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
-  button(); tell('ready');
+  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'files') files(m); else if (m.t === 'pics') drawn(m); else if (m.t === 'voice') voice(m); else if (m.t === 'mic') dictate(m); else if (m.t === 'loud') loud(m.v); else if (m.t === 'said') said(m.text); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
+  dictate(mic); tell('ready');
 })();

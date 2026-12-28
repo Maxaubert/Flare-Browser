@@ -272,7 +272,25 @@ Changed since `63088c6` (step 7), for a copy of it: `Talk::say` and `Run::say` t
 `files` (`chat::Attached`); new `run::claude_commands` and `run::codex_skills` (`Event::Commands`); Claude's answer to a command comes
 before its replay, so `Took` is now sent first.
 
+## Voice (built 2026-12-28)
+
+Max: "There needs to be dictation, and there needs to be playback". Picks: Flare's engine, and "Kokoro, the Sonara voice".
+
+- **Read aloud:** a button under each answer. Sonara over its TCP protocol (`runtime.json`), with `interrupt`; its key is sent only
+  when the other end of the connection is the process that the file names (`fb_win::port_owner`). No Sonara: the page's
+  `speechSynthesis`, with a voice of this PC only (`localService`). Code is not read. T3 Code has neither on the desktop.
+- **Dictation:** click, speak, click again (or Enter); Escape drops it. The words go to the caret of the chat they were
+  said in, or behind its draft when another chat is in front; they are never sent by themselves.
+- **Engine:** whisper.cpp's `parakeet-cli.exe`, one process a piece, sound through a pipe (never on the disk). Measured
+  on the EVO-X2, 8 threads: 11 s of speech in 1.6 s, 70 s in 7 s, 212 s in 33 s. So a piece is cut in a pause after about
+  20 s and written down while the person goes on: only the last piece is waited for.
+- **Not taken from Flare:** Whisper, the GPU pack, live words, the resident host, the hot key, the choice of a microphone (it
+  is Windows' default one).
+- **Model:** Parakeet v3, 669 MB, in `%LOCALAPPDATA%\FlareBrowser\speech`, checked by SHA-256. Flare's own copy is linked when it is
+  there. It knows 25 languages of Europe. **Norwegian is not one of them.**
+
 ## Open
 
+- Dictation in Norwegian needs a Whisper model (Flare has Large v3 Turbo; slow without a GPU).
 - The terms for a public release (above): Max asks Anthropic, or the chat stays out of public builds.
 - agy: questions, tools for one run, deleting a session (step 6).

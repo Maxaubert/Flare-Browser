@@ -1,0 +1,24 @@
+[package]
+name = "fb-dictation"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+# Speech to text on this PC. The microphone, the WAV and the download are copied from Flare's flare-dictation and cut to
+# one engine and one model. The engine's files come from tools/fetch-speech.ps1 into bundled/x64 (never committed).
+[dependencies]
+fb-win = { path = "../fb-win" }
+sha2.workspace = true
+ureq.workspace = true
+log.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-sys.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

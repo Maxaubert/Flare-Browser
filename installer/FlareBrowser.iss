@@ -45,7 +45,7 @@ SolidCompression=yes
 OutputBaseFilename=FlareBrowser-Setup-x64-{#AppVersion}
 
 [Files]
-Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#ExeName}"; AppUserModelID: "{#Aumid}"

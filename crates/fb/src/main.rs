@@ -97,6 +97,7 @@ mod chat_cards;
 mod chat_files;
 mod chat_glue;
 mod chat_list;
+mod chat_mic;
 mod chat_offers;
 mod chat_page;
 mod chat_quick;
