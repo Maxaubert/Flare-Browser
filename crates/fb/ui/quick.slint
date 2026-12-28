@@ -19,6 +19,7 @@ import { Theme, Px } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { Icon } from "page.slint";
 import { AgentIcon } from "agent_icon.slint";
+import { ViewThumb } from "scrollbar.slint";
 
 export global QuickLook {
     // The pill's widest, its height on one line, how far it sits above the page area's foot, a line's height and the
@@ -469,6 +470,15 @@ export component QuickBar inherits Rectangle {
                 width: max(0px, root.full-w - self.x - 32px - 18px - root.chip-takes - (root.pick-on ? 34px : 0px));
                 height: root.text-h;
                 clip: true;
+                // The wheel moves the text (Max, 2026-12-28: a long text could not be read back). Presses go to the field
+                // over it.
+                TouchArea {
+                    mouse-cursor: MouseCursor.text;
+                    scroll-event(e) => {
+                        root.scroll-to(root.scroll + e.delta-y);
+                        accept
+                    }
+                }
                 FocusScope {
                     capture-key-pressed(event) => {
                         // Closed: the keys do nothing more here.
@@ -572,6 +582,8 @@ export component QuickBar inherits Rectangle {
                         wrap: word-wrap;
                         accessible-role: text-input;
                         accessible-label: "Message " + root.to-name;
+                        // A text made shorter leaves no empty lines under it.
+                        changed preferred-height => { root.scroll-to(root.scroll); }
                         cursor-position-changed(p) => {
                             // The line with the cursor stays in view (more than 4 lines scroll).
                             if (p.y + root.scroll < 0px) {
@@ -592,6 +604,14 @@ export component QuickBar inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
+            }
+            ViewThumb {
+                x: field.x + field.width - Px.snap(2px);
+                y: field.y;
+                view-h: field.height;
+                content-h: input.preferred-height;
+                scrolled: root.scroll;
+                steady: true;
             }
             // Right, next to send: the tool's icon and the model's name as a small chip (Max, 2026-12-26: "it should also
             // have like an icon, like a claude icon or a chatgpt icon before the model name"). A click, Ctrl+M or Alt+A
@@ -987,7 +1007,10 @@ export component QuickBar inherits Rectangle {
         opacity: root.said < 0.25 ? root.said / 0.25 : root.said < 0.75 ? 1 : (1 - root.said) / 0.25;
     }
     // How far the field's text is scrolled up (more than 4 lines).
-    property <length> scroll: 0px;
+    out property <length> scroll: 0px;
+    function scroll-to(y: length) {
+        root.scroll = min(0px, max(field.height - max(field.height, input.preferred-height), y));
+    }
 }
 
 // The bar's own window: borderless, see-through (its pixels go to Windows with their alpha), owned by the main window
@@ -1018,6 +1041,8 @@ export component QuickWindow inherits Window {
     out property <bool> focused: bar.input-has-focus;
     // How strong the glow under the pill is now (0 to 1; `quick_glow.rs` draws it).
     out property <float> glow-o: bar.glow-o;
+    // How far a long text is scrolled (0: its first line is on top).
+    out property <length> text-scroll: bar.scroll;
     out property <length> box-x: bar.box-x;
     out property <length> box-y: bar.box-y;
     out property <length> box-w: bar.box-w;

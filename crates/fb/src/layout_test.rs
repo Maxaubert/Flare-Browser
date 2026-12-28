@@ -2513,6 +2513,62 @@ fn h5_every_theme_pictures() {
     crate::look::apply_theme(&Appearance::Dark.resolve().palette, true, false);
 }
 
+/// The wheel reads a long quick message back (Max, 2026-12-28), and goes no further than its ends. Pictures with
+/// `FB_LOOK_SHOT_DIR`.
+#[test]
+fn a_long_quick_message_scrolls_with_the_wheel() {
+    use slint::platform::WindowEvent;
+    let pal = fb_theme::look::Appearance::Oled.resolve().palette;
+    let _app = window(1, 1280, 800, false, 2, true);
+    let q = crate::QuickWindow::new().expect("quick bar");
+    crate::look::set_all(&q, &pal);
+    q.set_open(true);
+    for set in [
+        crate::QuickWindow::set_o_wide,
+        crate::QuickWindow::set_o_tall,
+        crate::QuickWindow::set_o_fill,
+        crate::QuickWindow::set_o_content,
+    ] {
+        set(&q, 1.0);
+    }
+    q.set_has_models(true);
+    q.window()
+        .set_size(slint::PhysicalSize::new(640, q.get_tallest() as u32));
+    q.show().expect("shown");
+    let turn = |delta_y: f32| {
+        let position =
+            slint::LogicalPosition::new(q.get_box_x() + 60.0, q.get_box_y() + q.get_box_h() / 2.0);
+        q.window().dispatch_event(WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y,
+        });
+        save_win("quick-long", q.window());
+        q.get_text_scroll()
+    };
+    q.set_text("Two words".into());
+    save_win("quick-short", q.window());
+    assert_eq!((turn(60.0), turn(-60.0)), (0.0, 0.0), "nothing to scroll");
+    let lines: Vec<String> = (1..=20).map(|n| format!("Line {n}")).collect();
+    q.set_text(lines.join("\n").into());
+    save_win("quick-long-top", q.window());
+    let end = turn(-100_000.0);
+    assert!(end < -200.0, "the last line: {end}");
+    assert_eq!(turn(-60.0), end, "no further");
+    assert_eq!(turn(60.0), end + 60.0, "one notch back");
+    save_win("quick-long-mid", q.window());
+    assert_eq!(turn(100_000.0), 0.0, "the first line");
+    turn(-100_000.0);
+    q.set_text("Two words".into());
+    save_win("quick-short-again", q.window());
+    slint::platform::update_timers_and_animations();
+    assert_eq!(
+        q.get_text_scroll(),
+        0.0,
+        "a short text is not scrolled away"
+    );
+}
+
 /// Round H6: Back, Forward and Reload (and Stop) at rest, under the pointer and pressed, cropped and scaled up 6 times,
 /// side by side in one strip per button. Set `FB_LOOK_SHOT_DIR`. Reload's turn is checked by its frame index.
 #[test]

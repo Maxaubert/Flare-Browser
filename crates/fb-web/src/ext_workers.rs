@@ -1,9 +1,13 @@
-//! Keeps an extension's `chrome.windows.remove` from ending the engine.
+//! Keeps an extension's `chrome.windows.remove` from ending the engine, and its `chrome.windows.create` from being refused.
+//!
+//! `create` with a `left` and `top` that the engine does not find on the screen opens nothing, and the caller often
+//! hears no error (2026-12-28, Bitwarden's "Unlock account": it works the place out from `windows.get` of the page's
+//! window). The app puts every such window at the page's corner itself, so the place is left out.
 //!
 //! Measured 2026-12-27 (Runtime 159.0.4402.78): `chrome.windows.remove` on any view of ours, a web page's tab too, ends
 //! the engine's browser process, and every page with it. Bitwarden calls it after each unlock. `chrome.tabs.remove` is
 //! fine: the engine asks us to close the view (`WindowCloseRequested`). Each view is a window with one tab to an
-//! extension, so [`SAFE_REMOVE`] puts the second in the place of the first.
+//! extension, so [`SAFE_WINDOWS`] puts the second in the place of the first.
 //!
 //! An extension's worker is no page, so no document script reaches it. One of our pages hears of each worker as it starts
 //! (`Target.targetCreated`; a worker that slept comes back as a new target), a session runs the script there and goes at
@@ -16,7 +20,7 @@ use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
 
 /// Run in an extension's worker or page. Its answer is `true` once it is in place.
-pub const SAFE_REMOVE: &str = r#"(() => {
+pub const SAFE_WINDOWS: &str = r#"(() => {
   let done = false;
   for (const api of [globalThis.chrome, globalThis.browser]) {
     try {
@@ -29,6 +33,14 @@ pub const SAFE_REMOVE: &str = r#"(() => {
         return undefined;
       };
       Object.defineProperty(windows, 'remove', { value: remove, configurable: true, writable: true });
+      if (typeof windows.create === 'function') {
+        const make = windows.create.bind(windows);
+        const create = function create(data, callback) {
+          if (data && typeof data === 'object') { data = { ...data }; delete data.left; delete data.top; }
+          return typeof callback === 'function' ? make(data, callback) : make(data);
+        };
+        Object.defineProperty(windows, 'create', { value: create, configurable: true, writable: true });
+      }
       done = true;
     } catch (e) {}
   }
@@ -117,7 +129,7 @@ impl Workers {
         let message = serde_json::json!({
             "id": self.message.get(),
             "method": "Runtime.evaluate",
-            "params": { "expression": SAFE_REMOVE, "returnByValue": true },
+            "params": { "expression": SAFE_WINDOWS, "returnByValue": true },
         });
         let params =
             serde_json::json!({ "sessionId": session, "message": message.to_string() }).to_string();

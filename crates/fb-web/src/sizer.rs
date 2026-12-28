@@ -223,7 +223,7 @@ pub(crate) fn prepare(webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
         }
     });
     call(webview, "Page.enable", "{}", |_| {});
-    let source = format!("{NOT_A_TAB}\n{}", crate::ext_workers::SAFE_REMOVE);
+    let source = format!("{NOT_A_TAB}\n{}", crate::ext_workers::SAFE_WINDOWS);
     let params = serde_json::json!({ "source": source }).to_string();
     call(
         webview,
@@ -241,7 +241,7 @@ pub(crate) fn prepare(webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
 /// [`prepare`] for a window an extension asked for: to its page it is a tab, as in Chrome, and its size is the app's.
 pub(crate) fn prepare_window(webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
     call(webview, "Page.enable", "{}", |_| {});
-    let params = serde_json::json!({ "source": crate::ext_workers::SAFE_REMOVE }).to_string();
+    let params = serde_json::json!({ "source": crate::ext_workers::SAFE_WINDOWS }).to_string();
     call(
         webview,
         "Page.addScriptToEvaluateOnNewDocument",

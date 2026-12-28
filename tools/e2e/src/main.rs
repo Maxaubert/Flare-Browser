@@ -36,6 +36,7 @@ mod newtab_smooth;
 mod newtab_url;
 mod omni;
 mod page_full;
+mod page_ground;
 mod page_video;
 mod pages;
 mod pages_nav;
@@ -272,6 +273,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("full-new-tab", zoom::new_tab, Needs::HiddenDesktop),
     ("full-browser", zoom::browser, Needs::Nothing),
     ("page-full", page_full::full, Needs::Nothing),
+    ("page-ground", page_ground::ground_of_pages, Needs::Nothing),
     ("page-video", page_video::video, Needs::Nothing),
     ("media-none", media::none, Needs::Nothing),
     ("media-card", media::card, Needs::Nothing),
