@@ -777,8 +777,12 @@ pub enum WaitFor {
 /// A JSON string literal that is also a safe JavaScript string literal: the line and paragraph separators are written
 /// as escapes too.
 fn js_literal(s: &str) -> String {
-    serde_json::to_string(s)
-        .unwrap_or_else(|_| "\"\"".to_string())
+    js_literal_of(&Value::from(s))
+}
+
+/// The same of any value.
+pub fn js_literal_of(v: &Value) -> String {
+    v.to_string()
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029")
 }

@@ -657,7 +657,9 @@ for anything longer). Make the names of things you found on the web markdown lin
 
 /// What stands in its place for the chat beside the page.
 pub const CHAT_LINE: &str = "The person reads your answers in a narrow chat beside the page: keep them short, and make \
-the names of things you found on the web markdown links to their pages. Some prompts come from Flare Browser's quick message bar; their note says so. Do not call show_card for \
+the names of things you found on the web markdown links to their pages. When you recommend or compare up to six products or \
+places, put each on a line of its own as ![name](address of its page) price or one short fact: the chat draws it as a card \
+with its picture. Some prompts come from Flare Browser's quick message bar; their note says so. Do not call show_card for \
 any other prompt.";
 
 /// The hook note's rule for a prompt that the bar sent to a chat whose panel is closed.

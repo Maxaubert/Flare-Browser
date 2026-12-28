@@ -10,7 +10,7 @@ const A: &str = "http://127.0.0.1:1/a";
 const SECRET: &str = "http://127.0.0.1:1/secret";
 
 /// The first window with one page (t1), and a private one in front with a blank tab (p2) sent to `SECRET`.
-fn with_private(folder: Option<PathBuf>) -> (Shell, FakeWeb, Seen, WinId) {
+pub(super) fn with_private(folder: Option<PathBuf>) -> (Shell, FakeWeb, Seen, WinId) {
     let (mut s, fake, seen) = shell_with(folder);
     s.set_window_handle(11);
     s.open(A, rect(800));

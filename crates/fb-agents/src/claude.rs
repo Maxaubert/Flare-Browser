@@ -9,8 +9,18 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::event::{Ask, AskKind, Command, End, Event, Question, Reply};
+use crate::event::{Ask, AskKind, Command, End, Event, Picture, Question, Reply};
 use crate::run::Talk;
+
+/// The arguments of a process that is only asked for its commands.
+pub const ASK_ARGS: [&str; 6] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+];
 
 /// How to start it.
 #[derive(Debug, Clone, Default)]
@@ -88,8 +98,8 @@ impl Talk for ClaudeTalk {
         self.out.push(self.talk.hello());
     }
 
-    fn say(&mut self, id: &str, text: &str) {
-        self.out.push(self.talk.say(id, text));
+    fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) {
+        self.out.push(self.talk.say(id, text, pictures));
     }
 
     fn model(&mut self, model: &str) {
@@ -131,6 +141,10 @@ pub struct Claude {
     gap: bool,
     stopping: bool,
     ready: bool,
+    /// The message it began with and did not send back yet: a slash command's answer comes before that.
+    began: Option<String>,
+    /// The last one that was said to be taken before it came back.
+    early: String,
 }
 
 /// A question that waits for the person.
@@ -152,8 +166,22 @@ impl Claude {
     }
 
     /// The person's message; `id` (a UUID) comes back in [`Event::Took`].
-    pub fn say(&mut self, id: &str, text: &str) -> String {
-        json!({"type": "user", "uuid": id, "message": {"role": "user", "content": text}})
+    pub fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) -> String {
+        let mut content = json!(text);
+        if !pictures.is_empty() {
+            // The words come last: a slash command before a picture is not one (2.1.358).
+            let mut all: Vec<Value> = (pictures.iter())
+                .map(|p| {
+                    let of = json!({"type": "base64", "media_type": p.kind, "data": &*p.data});
+                    json!({"type": "image", "source": of})
+                })
+                .collect();
+            if !text.is_empty() {
+                all.push(json!({"type": "text", "text": text}));
+            }
+            content = all.into();
+        }
+        json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}})
             .to_string()
     }
 
@@ -217,7 +245,20 @@ impl Claude {
         match m["type"].as_str().unwrap_or_default() {
             "system" if m["subtype"] == "init" => self.init(&m),
             "stream_event" => self.stream(&m["event"]),
-            "assistant" => self.whole(&m["message"]),
+            "command_lifecycle" => {
+                if m["state"] == "started" {
+                    self.began = Some(text(&m["command_uuid"]));
+                }
+                Vec::new()
+            }
+            "assistant" => {
+                let mut out = Vec::new();
+                if m["message"]["model"] == "<synthetic>" {
+                    out.extend(self.took_early());
+                }
+                out.extend(self.whole(&m["message"]));
+                out
+            }
             "user" => self.user(&m),
             "control_request" => self.asks(&m),
             "control_cancel_request" => {
@@ -276,7 +317,7 @@ impl Claude {
             match b["type"].as_str().unwrap_or_default() {
                 "tool_use" => out.push(Event::Step {
                     id: text(&b["id"]),
-                    title: title(b["name"].as_str().unwrap_or_default(), &b["input"]),
+                    title: step(b["name"].as_str().unwrap_or_default(), &b["input"]),
                 }),
                 "text" if !streamed => {
                     self.gap = self.said;
@@ -298,10 +339,30 @@ impl Claude {
                 ok: b["is_error"] != true,
             })
             .collect();
-        if m["isReplay"] == true && m["local_command_run"].is_null() {
-            out.push(Event::Took(text(&m["uuid"])));
+        if m["isReplay"] != true {
+            return out;
+        }
+        if m["local_command_run"].is_null() {
+            let id = text(&m["uuid"]);
+            self.began.take_if(|b| *b == id);
+            if id != self.early {
+                out.push(Event::Took(id));
+            }
+        } else if !self.said {
+            // Some commands (`/compact`) answer nowhere else.
+            let words = command_words(m["message"]["content"].as_str().unwrap_or_default());
+            if !words.is_empty() {
+                out.extend(self.took_early());
+                out.extend(self.text(words));
+            }
         }
         out
+    }
+
+    /// A command's answer comes now: it took that message, whatever else waits.
+    fn took_early(&mut self) -> Option<Event> {
+        self.early = self.began.take()?;
+        Some(Event::Took(self.early.clone()))
     }
 
     fn asks(&mut self, m: &Value) -> Vec<Event> {
@@ -375,13 +436,29 @@ pub(crate) fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
 
+/// What a command of the tool's own printed, without a terminal's colours.
+fn command_words(content: &str) -> String {
+    let inside = content.split_once("<local-command-stdout>");
+    let inside = inside.and_then(|(_, r)| r.rsplit_once("</local-command-stdout>"));
+    let mut parts = inside.map_or("", |(w, _)| w).split('\u{1b}');
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        // "[2m": it ends with its first letter.
+        let end = p.find(|c: char| c.is_ascii_alphabetic());
+        out.push_str(end.map_or("", |n| &p[n + 1..]));
+    }
+    out.trim().to_string()
+}
+
 fn commands(list: &Value) -> Vec<Event> {
     let Some(list) = list.as_array() else {
         return Vec::new();
     };
     let one = |c: &Value| Command {
         name: text(&c["name"]),
-        about: text(&c["description"]),
+        about: text(&c["description"])
+            .trim_end_matches(c["descriptionEnding"].as_str().unwrap_or("\0"))
+            .to_string(),
         args: text(&c["argumentHint"]),
     };
     vec![Event::Commands(list.iter().map(one).collect())]
@@ -443,6 +520,32 @@ fn rules(tool: &str, rules: &Value) -> Option<Vec<String>> {
 }
 
 /// A step in a few words: "Write notes.txt", "Search the web: usb-c cable".
+/// Steps that tell the person nothing: a look at the page, a wait, a question that stands in the chat itself (Max,
+/// 2026-12-28). They get no line; the chat says that it works.
+pub(crate) fn quiet(tool: &str) -> bool {
+    const OURS: [&str; 7] = [
+        "current_page",
+        "list_tabs",
+        "screenshot",
+        "snapshot",
+        "scroll",
+        "wait",
+        "show_card",
+    ];
+    ["AskUserQuestion", "ToolSearch"].contains(&tool)
+        || tool
+            .strip_prefix("mcp__flare-browser__")
+            .is_some_and(|t| OURS.contains(&t))
+}
+
+/// The line of a step; empty for a quiet one.
+pub(crate) fn step(tool: &str, input: &Value) -> String {
+    if quiet(tool) {
+        return String::new();
+    }
+    title(tool, input)
+}
+
 pub(crate) fn title(tool: &str, input: &Value) -> String {
     let get = |k: &str| input[k].as_str().unwrap_or_default();
     let file = |k: &str| {
@@ -471,6 +574,9 @@ pub(crate) fn title(tool: &str, input: &Value) -> String {
         }
         "mcp__flare-browser__navigate" => ("Go to".to_string(), get("url").to_string()),
         "mcp__flare-browser__open_tab" => ("Open a tab".to_string(), get("url").to_string()),
+        "mcp__flare-browser__click" => ("Click on the page".to_string(), String::new()),
+        "mcp__flare-browser__type" => ("Type on the page".to_string(), String::new()),
+        "mcp__flare-browser__press" => ("Press a key on the page".to_string(), String::new()),
         "mcp__flare-browser__list_tabs" => ("Look at the tabs".to_string(), String::new()),
         // mcp__server__open_tab
         _ => {

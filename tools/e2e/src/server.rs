@@ -83,6 +83,10 @@ pub const ICON_SIDE: u32 = 32;
 /// a row that draws it has colours no letter mark has. Written here (stored, not compressed): no image file is
 /// committed.
 pub fn icon_png() -> Vec<u8> {
+    square_png(ICON_SIDE)
+}
+
+fn square_png(side: u32) -> Vec<u8> {
     fn crc(bytes: &[u8]) -> u32 {
         let mut c = 0xFFFF_FFFFu32;
         for &b in bytes {
@@ -104,7 +108,6 @@ pub fn icon_png() -> Vec<u8> {
         out.extend_from_slice(&body);
         out.extend_from_slice(&crc(&body).to_be_bytes());
     }
-    let side = ICON_SIDE;
     // The rows, each after its filter byte (0: none), RGBA.
     let mut raw = Vec::new();
     for y in 0..side {
@@ -584,6 +587,16 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
                 .min(HEAVY_MAX_MB);
             ("200 OK", String::new(), heavy_page(mb))
         }
+        // A list of a shop: a link with a picture to `/page-b` (`chat-attach`).
+        "/cards" => (
+            "200 OK",
+            String::new(),
+            html(
+                "fb-e2e shop",
+                "<ul><li><a href=\"/page-b\"><img src=\"/cards.png\" width=\"80\" height=\"80\" alt=\"\"></a> \
+<a href=\"/page-b\">Soundwell</a></li></ul>",
+            ),
+        ),
         // A page with an icon of its own (PR 12): its `<link>` is in the head, where the engine looks for it.
         "/icon-page" => (
             "200 OK",
@@ -854,8 +867,12 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
             out.write_all(PX_GIF)?;
             return out.flush();
         }
-        "/icon.png" => {
-            let png = icon_png();
+        "/icon.png" | "/cards.png" => {
+            let png = if path == "/cards.png" {
+                square_png(80)
+            } else {
+                icon_png()
+            };
             let mut out = stream;
             write!(
                 out,

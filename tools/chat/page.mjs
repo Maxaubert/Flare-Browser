@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const dir = new URL('../../crates/fb/chat/', import.meta.url), read = (f) => readFileSync(new URL(f, dir), 'utf8');
 const here = resolve(process.argv[2]);
 mkdirSync(here, { recursive: true });
@@ -15,10 +15,10 @@ async function checks() {
   const me = { k: 'me', text: 'hi' }, ai = (text, end = null, steps = []) => ({ k: 'ai', text, steps, end, error: '' });
   try {
     send([me], { all: true, state: 'working' });
-    ok('dots before the first word', !!$('.wait'));
+    ok('it says that it works before the first word', $('.work')?.textContent === 'Working');
     const wide = '```\n' + 'x'.repeat(400) + '\n```\n\nmore';
     send([me, ai('First part.\n\n' + wide)], { state: 'working' }, 1);
-    ok('the dots go with the answer', !$('.wait'));
+    const w1 = $('.work'); ok('and stays under a half written answer', !!w1 && w1 === $('#log').lastElementChild && !$('.said .dots'));
     const p = $('.md p'), pre = $('.md pre');
     pre.scrollLeft = 90; getSelection().selectAllChildren(p);
     send([me, ai('First part.\n\n' + wide + ' and [a link](https://a.no/)')], { state: 'working' }, 1);
@@ -27,6 +27,12 @@ async function checks() {
     ok('and shows the new text', $('.md').textContent.endsWith('and a link'));
     send([me, ai('Short.')], { state: 'working' }, 1);
     const w = $('.ai').offsetWidth;
+    send([me, ai('Short.', 'done')], {}, 1);
+    ok('it is one element all the while, and goes at the end', !$('.work') && !w1.isConnected);
+    send([me, ai('A.', 'done'), { k: 'asked', all: [['<b>Which?</b>', 'The red'], ['Else?', '']] }, ai('B.')], { state: 'working' }, 1);
+    ok('a question stays with its answer, and a new bubble follows', $('.asked').textContent === '<b>Which?</b>The redElse?Skipped' && document.querySelectorAll('.said').length === 2 && $('#log').lastElementChild === $('.work'));
+    send([me, ai('')], { state: 'working' }, 1); ok('looks at the page alone make no bubble', $('.said').hidden && $('.said').offsetHeight === 0 && !!$('.work'));
+    send([me, ai('Now.')], { state: 'working' }, 1); ok('its first word shows it', !$('.said').hidden);
     send([me, ai('Short.', 'done')], {}, 1);
     ok('the bubble keeps its width at the end', $('.ai').offsetWidth === w, `${w} ${$('.ai').offsetWidth}`);
     ok('the copy button comes', !!$('.under button'));
@@ -112,16 +118,83 @@ async function checks() {
     ok('a held Enter deletes nothing', held.defaultPrevented);
     send([], { all: true, chat: 'F', note: 'Not read.' }); listed(null);
     ok('a chat that cannot be read says so', $('.unread')?.textContent === 'Not read.' && !$('.new'));
+    // The "/" menu.
+    const type = (t) => { f.value = t; f.dispatchEvent(new Event('input')); };
+    const key = (k, more) => { const e = new KeyboardEvent('keydown', { key: k, cancelable: true, bubbles: true, ...more }); f.dispatchEvent(e); return e.defaultPrevented; };
+    const count = (t) => said.filter((s) => s.t === t).length, rows = () => [...document.querySelectorAll('.cmd')].map((c) => c.dataset.name);
+    const offer = (state, r = []) => window.__cb({ data: { t: 'offers', state, name: 'S', rows: r } });
+    send([me], { all: true, chat: 'G' });
+    type('/'); ok('"/" asks for the commands', count('offers') === 1 && !$('#cmds').hidden && !!$('#cmds .dots'));
+    offer('ready', [['<b>one</b>', 'x', ''], ['two', 'y', '[a]'], ['deal:two', 'z', '']]);
+    ok('they show, as text', rows().join() === '<b>one</b>,two,deal:two,clear' && !$('.cmd b'));
+    key('ArrowUp'); key('ArrowUp'); ok('the keys go round', $('.cmd[aria-selected=true]').dataset.name === 'deal:two' && document.activeElement === f);
+    type('/tw'); ok('names that begin so come first', rows().join() === 'two,deal:two');
+    const says = count('say');
+    ok('Enter takes it, and sends nothing', key('Enter') && f.value === '/two ' && $('#cmds').hidden && count('say') === says);
+    key('Enter'); ok('and then sends it', said.at(-1).t === 'say' && said.at(-1).text === '/two' && f.value === '');
+    type('/two'); key('Enter'); ok('typed in full it is sent at once', count('say') === says + 2 && f.value === '');
+    type('/t'); const leaves = count('leave'); key('Escape');
+    ok('Escape closes only the menu', $('#cmds').hidden && count('leave') === leaves && f.value === '/t');
+    type('/tw'); ok('more letters bring it back', !$('#cmds').hidden);
+    type('/usr/bin'); ok('a path is no command', $('#cmds').hidden && !key('ArrowDown'));
+    type('see /tw'); ok('nor is one inside a message', $('#cmds').hidden);
+    type('/t'); send([me], { all: true, chat: 'H' }); ok('another chat closes it', $('#cmds').hidden && f.value === '');
+    // Pictures and files.
+    send([me], { all: true, chat: 'I' });
+    const until = async (yes) => { for (let n = 0; n < 60 && !yes(); n++) await wait(50); return yes(); };
+    const cv = document.createElement('canvas'); cv.width = 900; cv.height = 300; cv.getContext('2d').fillRect(0, 0, 400, 300);
+    const png = new File([await new Promise((r) => cv.toBlob(r))], 'a.png', { type: 'image/png' });
+    const png0 = cv.toDataURL();
+    const big = new File([new Uint8Array(700001).fill(7)], 'b.bin');
+    const give = (type, name, all, text = '') => { const d = new DataTransfer(); all.forEach((x) => d.items.add(x)); if (text) d.setData('text/plain', text); const e = new Event(type, { bubbles: true, cancelable: true }); Object.defineProperty(e, name, { value: d }); f.dispatchEvent(e); return e.defaultPrevented; };
+    const of = (t) => said.filter((s) => s.t === t);
+    ok('copied words stay words', !give('paste', 'clipboardData', [png], 'words') && !of('attach').length);
+    ok('a pasted picture is taken', give('paste', 'clipboardData', [png]));
+    ok('it goes to the app in base64', await until(() => of('piece').length === 1) && atob(of('piece')[0].data).length === png.size && of('attach')[0].size === png.size);
+    ok('with a small picture of it', of('attach')[0].preview.startsWith('data:image/webp;base64,') && of('attach')[0].chat === 'I');
+    ok('a dropped file is taken', give('drop', 'dataTransfer', [big]));
+    ok('a large one comes in pieces', await until(() => of('piece').length === 3) && of('piece').slice(1).map((x) => atob(x.data).length).join() === '540000,160001');
+    const loose = (rows, note = '') => window.__cb({ data: { t: 'files', rows, note } }), one = (ready) => ({ id: 'q', name: '<i>x</i>', preview: '', ready });
+    type('early'); const early = count('say'); key('Enter');
+    ok('a message waits for files the app does not know of yet', count('say') === early && $('#send').disabled);
+    window.__cb({ data: { t: 'files', rows: [], note: '', got: of('attach').at(-1).id } }); ok('and goes on once it does', !$('#send').disabled); type('');
+    ok('the first of those given together says so', of('attach').every((a) => a.first === true));
+    loose([one(false)]); type('hi'); const sends = count('say');
+    ok('nothing is sent while one is on its way', $('#send').disabled); key('Enter'); ok('not by Enter either', count('say') === sends && f.value === 'hi');
+    type(''); loose([one(true)]);
+    ok('a file alone can be sent', !$('#send').disabled && !$('#files i'));
+    key('Enter'); ok('and is', count('say') === sends + 1 && said.at(-1).text === '');
+    $('.off').click(); ok('one can be taken away', said.at(-1).t === 'unattach' && said.at(-1).id === 'q');
+    loose([], 'Too large.'); ok('a refusal is said', $('#files').textContent === 'Too large.'); loose([]); ok('and goes', $('#files').hidden);
+    // Enter in the "/" menu.
+    window.__cb({ data: { t: 'offers', state: 'ready', name: 'Claude', rows: [['review-pr', 'x', ''], ['review', 'y', ''], ['stop', 'clears a previous stop', '']] } });
+    const sent = (t) => { type(t); key('Enter'); return said.at(-1).t === 'say' && said.at(-1).text === t && f.value === ''; };
+    ok('one typed in full is sent, whatever longer one there is', sent('/review'));
+    ok('/clear is the new chat, not one that is about clearing', sent('/clear'));
+    ok('one that fits by its words alone is not taken', sent('/previous'));
+    type('/previous'); key('ArrowDown'); key('Enter'); ok('but one gone to is', f.value === '/stop '); type('');
+    // Cards.
+    send([{ k: 'ai', text: 'Two:\n![<b>One</b>](https://a.example/1) [100,-](https://evil.example/)\n![Two](https://a.example/2)', steps: [], end: 'done' }], { all: true, chat: 'C' });
+    const cards = [...document.querySelectorAll('.card')];
+    ok('a line that begins as a picture is a card', cards.length === 2 && cards[0].querySelector('b').textContent === '<b>One</b>' && !cards[0].querySelector('button, .link'));
+    ok('no picture is loaded for it', !document.querySelector('.card img') && !document.querySelector('img[src^=http]'));
+    ok('it says where it goes', cards[0].querySelector('small').textContent === 'a.example' && cards[0].title === 'https://a.example/1');
+    window.__cb({ data: { t: 'pics', all: true, set: [['https://a.example/1', png0], ['https://a.example/2', 'https://evil.example/x.png']] } });
+    ok('its picture comes from the app, and only as data', document.querySelectorAll('.card img').length === 1 && cards[0].querySelector('img').src === png0);
+    cards[0].querySelector('b').click(); ok('a click opens its page', said.at(-1).t === 'link' && said.at(-1).url === 'https://a.example/1');
   } catch (e) { out.push('FAIL ' + e.stack); }
   document.body.replaceChildren(Object.assign(document.createElement('pre'), { id: 'result', textContent: 'RESULT\n' + out.join('\n') + '\nEND' }));
 }
 const stub = 'window.chrome=window.chrome||{};chrome.webview={postMessage(s){(window.__said||[]).push(JSON.parse(s))},addEventListener(_,f){window.__cb=f}};';
 const js = stub + read('md.js') + read('chat.js').replaceAll('__CLAUDE__', '<svg viewBox="0 0 1 1"></svg>') + `;(${checks})();`;
-const file = join(here, 'page.html'), prof = join(here, 'page-profile');
+const file = join(here, 'page.html');
 writeFileSync(file, read('index.html').replace('__CSS__', () => ':root{--text:#eee;--side:#111;--groundSolid:#111}' + read('chat.css')).replace('__JS__', () => js).replaceAll('__NONCE__', 'x'));
-const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-const dom = execFileSync(edge, ['--headless=new', `--user-data-dir=${prof}`, '--window-size=520,820', '--virtual-time-budget=8000', '--dump-dom', pathToFileURL(file).href], { encoding: 'utf8', timeout: 40000, stdio: ['ignore', 'pipe', 'ignore'] });
-rmSync(file); rmSync(prof, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-const got = /RESULT\r?\n([\s\S]*?)\r?\nEND/.exec(dom)?.[1] ?? `FAIL no result (${dom.length}): ${dom.slice(-300)}`;
+// In real time: a picture's work does not wait for a simulated clock.
+const steps = join(here, 'steps.json');
+writeFileSync(steps, JSON.stringify([{ eval: "(async () => { for (let n = 0; n < 300; n++) { const r = document.getElementById('result'); if (r) return r.textContent; await new Promise((ok) => setTimeout(ok, 100)); } return 'no end: ' + document.title; })()" }]));
+const all = execFileSync(process.execPath, [fileURLToPath(new URL('../ntp/headless.mjs', import.meta.url)), pathToFileURL(file).href, here, '520', '820', steps], { encoding: 'utf8', timeout: 60000 });
+rmSync(file); rmSync(steps);
+const said = /^EVAL (.*)$/m.exec(all)?.[1];
+const got = /RESULT\n([\s\S]*?)\nEND/.exec(said ? JSON.parse(said) : '')?.[1] ?? `FAIL no result: ${all.slice(0, 600)}`;
 console.log(got);
 process.exit(got.includes('FAIL') ? 1 : 0);

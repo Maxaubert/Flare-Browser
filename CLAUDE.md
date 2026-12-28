@@ -304,6 +304,9 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
   `--e2e` only stand-ins start (`quick-agent-cmd`, `term-start`) and no model list is read; e2e `quick-pick`.
   Its glow is drawn in Rust under the snapshot (`quick_glow.rs`, page colour `quick_tone.rs`, e2e `quick-glow`, `quick-flicker`: never a clipped or scaled capture, it flashes the page; `quick-tone-cost`). With
   HDR on, DWM blends layered windows in linear light: translucent pixels look stronger on dark pages (`fb_win::advanced_color`, 2.2).
+- Chat step 7 ([docs/chat-plan.md](docs/chat-plan.md), "Step 7 as built"): "/" menu `chat_offers.rs`, pictures and files `chat_files.rs`,
+  cards `chat_cards.rs` + `shell/pics.rs`. The tool can change its own folder, also into a link: write there only under `Held`, and keep
+  what the app reads again in `chat_store::own`. A card's picture is never requested, only read from an open page. e2e `chat-attach`.
 - An agent works in a tab of its own ([docs/chat-plan.md](docs/chat-plan.md), "After step 5"): `agent_work.rs` (who, pure), `helper_host.rs`
   (`helper_tab`: every tool asks it, never `active()`), `shell/agent.rs`, `WebBackend::set_working`. Nothing an agent does moves the
   person's view or keys. e2e `agent-tabs`, `agent-tab-keys`.

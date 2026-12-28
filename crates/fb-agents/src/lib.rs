@@ -20,4 +20,4 @@ pub mod handoff;
 pub mod run;
 
 pub use chat::Chat;
-pub use event::{Ask, AskKind, Command, End, Event, Lost, Question, Reply, lost};
+pub use event::{Ask, AskKind, Command, End, Event, Lost, Picture, Question, Reply, lost};

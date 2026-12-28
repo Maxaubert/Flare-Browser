@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
-use crate::claude::{detail, shown, text, title};
-use crate::event::{Ask, AskKind, Command, End, Event, Question, Reply};
+use crate::claude::{detail, shown, step, text, title};
+use crate::event::{Ask, AskKind, Command, End, Event, Picture, Question, Reply};
 use crate::run::Talk;
 
 /// The program's arguments.
@@ -88,7 +88,7 @@ pub struct Agy {
     requests: u64,
     asked: HashMap<u64, Asked>,
     session: Option<String>,
-    queue: VecDeque<(String, String)>,
+    queue: VecDeque<(String, String, Vec<Picture>)>,
     running: VecDeque<Prompt>,
     stopping: bool,
     /// The stop dropped messages that Antigravity did not have.
@@ -177,9 +177,16 @@ impl Agy {
         }
         // It takes messages in any order until it works on the one before.
         while self.running.back().is_none_or(|p| p.taken)
-            && let Some((id, text)) = self.queue.pop_front()
+            && let Some((id, text, pictures)) = self.queue.pop_front()
         {
-            let p = json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+            let picture =
+                |p: &Picture| json!({"type": "image", "mimeType": p.kind, "data": &*p.data});
+            let mut prompt: Vec<Value> = Vec::new();
+            if !text.is_empty() {
+                prompt.push(json!({"type": "text", "text": text}));
+            }
+            prompt.extend(pictures.iter().map(picture));
+            let p = json!({"sessionId": session, "prompt": prompt});
             let request = self.request("session/prompt", &p, Asked::Prompt);
             self.running.push_back(Prompt {
                 request,
@@ -253,7 +260,7 @@ impl Agy {
                 if self.model.as_ref() == Some(&m) {
                     let mut out = self.stopped_early();
                     let n = out.len();
-                    out.extend(self.queue.drain(..).map(|(id, _)| Event::Took(id)));
+                    out.extend(self.queue.drain(..).map(|(id, ..)| Event::Took(id)));
                     // Nothing waits for it after a stop.
                     if out.len() > n {
                         out.push(Event::TurnEnd(End::Failed(e)));
@@ -411,7 +418,7 @@ impl Agy {
             let c = self.call(u);
             out.push(Event::Step {
                 id: id.clone(),
-                title: title(&c.tool, &c.input),
+                title: step(&c.tool, &c.input),
             });
         }
         let ok = match u["status"].as_str() {
@@ -597,8 +604,9 @@ impl Talk for Agy {
         self.request("initialize", &p, Asked::Hello);
     }
 
-    fn say(&mut self, id: &str, text: &str) {
-        self.queue.push_back((id.to_string(), text.to_string()));
+    fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) {
+        let m = (id.to_string(), text.to_string(), pictures.to_vec());
+        self.queue.push_back(m);
         self.flush();
     }
 

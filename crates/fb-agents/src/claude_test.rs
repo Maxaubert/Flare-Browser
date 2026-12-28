@@ -308,3 +308,92 @@ fn a_session_that_is_not_there_is_told_from_one_that_is_taken() {
     );
     assert_eq!(lost("Not logged in"), None);
 }
+
+/// A message that began, and the same sent back.
+fn began(id: &str) -> Value {
+    json!({"type": "command_lifecycle", "command_uuid": id, "state": "started"})
+}
+
+fn sent_back(id: &str, content: &str) -> Value {
+    json!({"type": "user", "uuid": id, "isReplay": true, "message": {"role": "user", "content": content}})
+}
+
+#[test]
+fn a_commands_answer_stands_under_it_though_another_message_waits() {
+    let mut c = Claude::default();
+    let mut chat = crate::Chat::default();
+    chat.sent("ctx", "/context");
+    chat.sent("b", "Say ok");
+    // 2.1.358 sends the command back only after its answer.
+    let lines = [
+        began("ctx"),
+        json!({"type": "assistant", "message": {"id": "x", "model": "<synthetic>", "content": [{"type": "text", "text": "44k"}]}}),
+        sent_back("ctx", "<command-name>/context</command-name>"),
+        done("44k"),
+        began("b"),
+        sent_back("b", "Say ok"),
+        json!({"type": "assistant", "message": {"id": "y", "model": "m", "content": [{"type": "text", "text": "Ok"}]}}),
+        done("Ok"),
+    ];
+    for e in feed(&mut c, &lines) {
+        chat.apply(e);
+    }
+    use crate::chat::Item;
+    let all: Vec<&str> = (chat.items.iter())
+        .map(|i| match i {
+            Item::Asked(_) => "asked",
+            Item::Mine { text, .. } | Item::Answer { text, .. } | Item::Note(text) => text.as_str(),
+        })
+        .collect();
+    assert_eq!(all, ["/context", "44k", "Say ok", "Ok"]);
+}
+
+#[test]
+fn a_command_that_only_prints_has_an_answer() {
+    let mut c = Claude::default();
+    let mut out = sent_back(
+        "z",
+        "<local-command-stdout>\u{1b}[2mCompacted \u{1b}[22m</local-command-stdout>",
+    );
+    out["local_command_run"] = json!({"command": "compact", "args": ""});
+    let lines = [
+        began("a"),
+        json!({"type": "user", "message": {"role": "user", "content": "A summary of the chat"}}),
+        out,
+        sent_back("a", "<command-name>/compact</command-name>"),
+        done(""),
+    ];
+    assert_eq!(
+        feed(&mut c, &lines),
+        [
+            Event::Took("a".into()),
+            Event::Text("Compacted".into()),
+            Event::TurnEnd(End::Done),
+        ]
+    );
+}
+
+#[test]
+fn pictures_go_before_the_words() {
+    let mut c = Claude::default();
+    let p = crate::Picture {
+        kind: "image/png".into(),
+        file: "C:\\chat\\files\\1-a.png".into(),
+        data: "QUJD".into(),
+    };
+    let of =
+        |l: String| serde_json::from_str::<Value>(&l).expect("json")["message"]["content"].clone();
+    assert_eq!(of(c.say("a", "Hi", &[])), "Hi");
+    let v = of(c.say("a", "/look at it", std::slice::from_ref(&p)));
+    assert_eq!(
+        (
+            &v[0]["type"],
+            &v[0]["source"]["data"],
+            &v[0]["source"]["media_type"]
+        ),
+        (&json!("image"), &json!("QUJD"), &json!("image/png"))
+    );
+    assert_eq!(v[1], json!({"type": "text", "text": "/look at it"}));
+    // An empty text is an error for its service.
+    assert_eq!(of(c.say("a", "", &[p])).as_array().map(Vec::len), Some(1));
+}

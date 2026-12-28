@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::agent_work::Who;
 use crate::chat_glue::ChatUi;
+use crate::chat_offers::Said;
 use crate::chat_store::{self, Tool};
 use crate::quick_agent::{self, Agent, DEFAULT, ListRow, Model, Pick};
 use crate::{Ctl, helper, helper_host};
@@ -435,21 +436,24 @@ impl Ctl {
         &mut self,
         who: Who,
         to: Agent,
-        text: &str,
+        said: &Said,
         quick: bool,
         begins: bool,
     ) -> String {
         if to == Agent::Claude {
-            return text.to_string();
+            return said.text.clone();
         }
         if begins {
             // As the hook does it for Claude: the turn starts dark.
             self.helper.turn_begin();
             self.glow_kick();
         }
+        if said.alone {
+            return said.text.clone();
+        }
         let quick = if quick { json!("chat") } else { json!(false) };
         let facts = self.page_facts(who, self.shell.private(), &quick);
-        page_note(text, &facts)
+        page_note(&said.text, &facts)
     }
 }
 
@@ -578,6 +582,7 @@ mod tests {
         let m = |id: &str, text: &str| Item::Mine {
             id: id.into(),
             text: text.into(),
+            files: Vec::new(),
         };
         let all = [
             m("", "old"),

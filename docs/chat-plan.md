@@ -84,8 +84,8 @@ in its docs only. Not repeated in this repo.
 **Safety**
 
 - An answer is shown as text with a fixed set of formatting. No HTML from it runs, and the page has no network.
-- A link opens as a tab, http and https only. A picture in an answer shows only if a page open in the browser held that
-  same address: a hostile page could otherwise make the agent send data out in a picture's address.
+- A link opens as a tab, http and https only. A picture in an answer is never loaded: a hostile page could otherwise make
+  the agent send data out in a picture's address. A card's picture comes from a page that is open (step 7).
 - A private window has no chat, and its tabs are not visible to one.
 
 **Speed targets** (measured before each merge): the panel opens within 150 ms once it has been opened before; no cost at
@@ -210,6 +210,31 @@ the chat; Codex and the others keep the terminal until their own step.
   files, a question, another model, a stop, two messages in one turn, going on in a new process, and no trace after the delete.
   An SSH session cannot read its sign-in: run it in the desktop session. The first answer took 17 s, later ones 2 to 9 s.
 
+## Step 7 as built (2026-12-28)
+
+- **"/" menu** (`chat_offers.rs`): the tool's own list, read once a run by a short talk of its own at the first "/" (Claude:
+  `initialize`, about 2 s; Codex: `skills/list`, 0.4 s). Commands that need a terminal are left out (`HIDDEN`). A command goes
+  alone, with no note and no copy of the chat before it; Codex gets `$name`. `/clear` is a new chat. Antigravity has no list yet.
+- **Pictures and files** (`chat_files.rs`): paste, drop or the paperclip. At most 20 files, 25 MB each, 50 MB a message. The page
+  hands them over in pieces (a message of its is at most 1 MB). A PNG, JPEG, GIF or WebP (by its bytes) up to 10 MB goes to the tool
+  as a picture, all else as a path. Claude needs pictures before the words, or a command in them does not run (measured).
+- **Where they are:** the copies are in the chat's folder (`files\<n>-<name>`), where the tool can read them. It can also turn that
+  folder into a link, so the app opens it without following one and holds it while it writes or deletes (`Held`). What the
+  app reads again (small pictures, the cards' pictures) is in `chat-log\<id>.d`, where the tool does not work.
+- **Cards** (`chat_cards.rs`, `shell/pics.rs`, `md.js`): a line `![name](address of its page) price`. The answer names a page, never
+  a picture. The app looks on up to six open pages, never a private one, for a link to that address and takes the picture beside it from
+  what the engine already loaded (`Page.getResourceContent`). **No request is made**, so an answer cannot send anything out. No
+  open page has it: the card has an empty square. The card always shows the site it leads to.
+- **Easier to read** (Max, 2026-12-28): questions stay in the chat with their answers (`Item::Asked`), and what the tool says
+  next is a bubble of its own. Steps that tell the person nothing (a look at the page, a wait, the question itself) get no
+  line (`claude::quiet`). "Working" stands at the foot, with its time, for as long as the tool works: it went away with the
+  first word before.
+- **Pictures over 20 MB together** go as files: a request to the model takes 32 MB.
+- **Next:** dictation with Flare's own engine (`flare-dictation`, the models in `%LOCALAPPDATA%\FlareDictation`), and reading
+  an answer aloud with Kokoro through Sonara, else the voices in Windows (Max's picks, 2026-12-28).
+- Not tried with the real tool: pictures and "/" in Antigravity.
+- e2e `chat-attach`; the page's own checks: `node tools/chat/page.mjs <folder>`.
+
 ## After step 5: an agent works in its own tab (Max, 2026-12-27; built 2026-12-28)
 
 Max: "I need to be able to switch tabs, but the agent needs to be able to continue working in the tab that it was
@@ -242,6 +267,10 @@ originally working on." And: a tab that the agent opens stays behind. The person
 - An "other" event for message types that it does not know, with `--include-hook-events`.
 - A step's input, next to its title.
 - The numbers for tokens and context.
+
+Changed since `63088c6` (step 7), for a copy of it: `Talk::say` and `Run::say` take `pictures: &[Picture]`; `Item::Mine` has
+`files` (`chat::Attached`); new `run::claude_commands` and `run::codex_skills` (`Event::Commands`); Claude's answer to a command comes
+before its replay, so `Took` is now sent first.
 
 ## Open
 

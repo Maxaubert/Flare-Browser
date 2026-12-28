@@ -14,11 +14,12 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use fb_agents::End;
-use fb_agents::chat::{Item, Step};
+use fb_agents::chat::{Attached, Item, Step};
 use fb_guard::read_capped;
 use fb_win::atomic::write_atomic;
 use serde_json::{Value, json};
 
+use crate::chat_files::{is_ours, preview_of};
 use crate::quick_agent::{Agent, Pick};
 
 /// A chat goes this long after its last message.
@@ -46,6 +47,8 @@ pub struct Head {
     pub session: String,
     pub of: Option<Agent>,
     pub begun: bool,
+    /// A command went to the session before the copy of the chat could: it still knows nothing of it.
+    pub owed: bool,
     /// The tools that ran in its folder, so that each deletes its own copy. `None`: not known.
     pub tools: Option<Vec<Agent>>,
 }
@@ -79,9 +82,19 @@ pub fn folder(profile: &Path, id: &str) -> Option<PathBuf> {
     is_id(id).then(|| profile.join("chats").join(id))
 }
 
+/// What the app keeps for chat `id` beside its messages: small pictures. The tool does not work there.
+pub fn own(profile: &Path, id: &str) -> Option<PathBuf> {
+    is_id(id).then(|| logs(profile).join(format!("{id}.d")))
+}
+
 fn line(i: &Item) -> Value {
     match i {
-        Item::Mine { text, .. } => json!({"me": text}),
+        Item::Mine { text, files, .. } if files.is_empty() => json!({"me": text}),
+        Item::Mine { text, files, .. } => {
+            let files = files.iter().map(|f| json!([f.name, f.file, f.picture]));
+            json!({"me": text, "files": files.collect::<Vec<_>>()})
+        }
+        Item::Asked(all) => json!({"asked": all}),
         Item::Note(text) => json!({"note": text}),
         Item::Answer { text, steps, end } => {
             let steps: Vec<Value> = steps.iter().map(|s| json!([s.title, s.ok])).collect();
@@ -98,10 +111,25 @@ fn line(i: &Item) -> Value {
 
 fn item(v: &Value) -> Option<Item> {
     if let Some(t) = v["me"].as_str() {
+        let files = v["files"].as_array().into_iter().flatten();
+        let files = files.filter_map(|f| {
+            Some(Attached {
+                name: crate::helper::clean_text(f[0].as_str()?, 200),
+                file: f[1].as_str().filter(|f| is_ours(f))?.to_string(),
+                picture: f[2] == true,
+                preview: "".into(),
+            })
+        });
         return Some(Item::Mine {
             id: String::new(),
             text: t.to_string(),
+            files: files.collect(),
         });
+    }
+    if v["asked"].is_array() {
+        return serde_json::from_value(v["asked"].clone())
+            .ok()
+            .map(Item::Asked);
     }
     if let Some(t) = v["note"].as_str() {
         return Some(Item::Note(t.to_string()));
@@ -130,7 +158,7 @@ fn item(v: &Value) -> Option<Item> {
 pub fn text(h: &Head, items: &[Item]) -> String {
     let head = json!({
         "v": 1, "title": h.title, "used": h.used, "agent": h.pick.agent.word(), "model": h.pick.model,
-        "session": h.session, "of": h.of.map(Agent::word), "begun": h.begun,
+        "session": h.session, "of": h.of.map(Agent::word), "begun": h.begun, "owed": h.owed,
         "tools": h.tools.as_ref().map(|t| t.iter().map(|a| a.word()).collect::<Vec<_>>()),
     });
     let lines: Vec<String> = items.iter().map(|i| line(i).to_string()).collect();
@@ -177,6 +205,7 @@ fn head(line: &str) -> Option<Head> {
         session: session.to_string(),
         of: agent(&v["of"]).or((first && !session.is_empty()).then_some(Agent::Claude)),
         begun: v["begun"] == true && !session.is_empty(),
+        owed: v["owed"] == true,
         tools: tools.or_else(|| first.then(|| vec![Agent::Claude])),
     })
 }
@@ -199,9 +228,19 @@ pub fn read(profile: &Path, id: &str) -> Result<Vec<Item>, String> {
     let all = all?;
     let all = String::from_utf8_lossy(&all);
     let lines = all.lines().skip(1);
-    Ok(lines
+    let mut items: Vec<Item> = lines
         .filter_map(|l| item(&serde_json::from_str(l).ok()?))
-        .collect())
+        .collect();
+    if let Some(dir) = own(profile, id) {
+        for i in &mut items {
+            if let Item::Mine { files, .. } = i {
+                for f in files {
+                    f.preview = preview_of(&dir, &f.file);
+                }
+            }
+        }
+    }
+    Ok(items)
 }
 
 /// What is there: the chats, and the ids of those that are not wholly gone yet.
@@ -395,6 +434,12 @@ pub fn clean(
     }
     tools.map_err(|e| format!("the tool's copy: {e}"))?;
     left.map_err(|e| format!("its folder: {e}"))?;
+    match own(profile, id).map(std::fs::remove_dir_all) {
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("its pictures: {e}"));
+        }
+        _ => {}
+    }
     // Without its mark a file that is left would be a chat again.
     for kind in ["jsonl", "jsonl.tmp", "gone"] {
         let file = logs(profile).join(format!("{id}.{kind}"));
@@ -504,6 +549,7 @@ mod tests {
         Item::Mine {
             id: String::new(),
             text: t.into(),
+            files: Vec::new(),
         }
     }
 
@@ -525,6 +571,7 @@ mod tests {
             session: B.into(),
             of: Some(Agent::Claude),
             begun: true,
+            owed: true,
             tools: Some(vec![Agent::Claude, Agent::Codex]),
         };
         let answer = |end| Item::Answer {
@@ -542,6 +589,15 @@ mod tests {
             answer(Some(End::Done)),
             Item::Note("Codex goes on from here".into()),
             answer(Some(failed)),
+            Item::Mine {
+                id: String::new(),
+                text: String::new(),
+                files: vec![Attached {
+                    name: "a.pdf".into(),
+                    file: "files/1-a.pdf".into(),
+                    ..Attached::default()
+                }],
+            },
         ];
         save(d.path(), A, &text(&h, &items));
         assert_eq!(read(d.path(), A).unwrap(), items);

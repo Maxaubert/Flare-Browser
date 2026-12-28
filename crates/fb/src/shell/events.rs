@@ -358,7 +358,7 @@ impl Shell {
             WebEvent::SiteCookies { id, result } => self.site_cookies_came(id, result),
             WebEvent::Script { id, result } if id >= OWN_SCRIPTS => self.own_answer(id, &result),
             WebEvent::Cdp { id, result, .. } if id >= OWN_SCRIPTS => {
-                if !self.media_answer(id, &result) {
+                if !self.media_answer(id, &result) && !self.pic_answer(id, &result) {
                     self.painted(id, result.is_ok());
                 }
             }

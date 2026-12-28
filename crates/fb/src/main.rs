@@ -93,8 +93,11 @@ mod win_ui;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod agents_test;
+mod chat_cards;
+mod chat_files;
 mod chat_glue;
 mod chat_list;
+mod chat_offers;
 mod chat_page;
 mod chat_quick;
 #[cfg(test)]
@@ -899,6 +902,7 @@ impl Ctl {
         }
         self.ntp_pump();
         self.chat_pump();
+        self.chat_cards_came();
         self.helper_drain();
         // The quick bar's page colour reads, as their answers come.
         self.quick_tone_drain();

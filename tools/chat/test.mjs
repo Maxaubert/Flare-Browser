@@ -22,8 +22,13 @@ test('a link has no link in it: a click opens where the outer one says', () => {
   assert.deepEqual([a.href, a.c], ['https://b.no/y', [T('https://a.no/x')]]);
   assert.ok(p('[](https://b.no/y)')[0].c[0].c.every((x) => x.t !== 'a'));
 });
-test('a picture is only a link, and HTML stays text', () => {
-  assert.equal(p('![x](https://a.no/p.png)')[0].c[0].t, 'a');
+test('a picture is a card or a link, never a picture, and HTML stays text', () => {
+  assert.equal(p('See ![x](https://a.no/p.png)')[0].c[1].t, 'a');
+  const b = p('Two:\n![One](https://a.no/1) - 100,-\n![Two](https://a.no/2_(b))\nEnd');
+  assert.deepEqual(b.map((x) => x.t), ['p', 'card', 'card', 'p']);
+  assert.deepEqual([b[1].name, b[1].href, b[1].c, b[2].url], ['One', 'https://a.no/1', [T('100,-')], 'https://a.no/2_(b)']);
+  assert.equal(p('- ![One](https://a.no/1)')[0].items[0][0].t, 'card');
+  assert.equal(p('![x](javascript:alert(1))')[0].t, 'p');
   assert.deepEqual(p('<img src=x onerror=alert(1)>')[0].c, [T('<img src=x onerror=alert(1)>')]);
 });
 test('blocks', () => {

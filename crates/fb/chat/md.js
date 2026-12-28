@@ -37,17 +37,22 @@ const Md = (() => {
     return out;
   }
   const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/, ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/, HEAD = /^ {0,3}(#{1,6})\s+(.*?)\s*#*$/;
+  // A line that begins as a picture is a card for the page it names. The picture is the app's to find: an address in an answer
+  // is never loaded.
+  const CARD = /^ {0,3}!\[([^\]\n]+)\]\(\s*<?(https?:\/\/[^\s()<>]*(?:\([^\s()<>]*\)[^\s()<>]*)*)>?\s*\)\s*(.*)$/;
+  const card = (l) => { const m = CARD.exec(l), href = m && web(m[2]); return href && { t: 'card', name: m[1], href, url: m[2], c: inline(m[3].replace(/^[-:,\u2013\u2014|]\s*/, '')) }; };
   const HR = /^ {0,3}([-*_])(\s*\1){2,}\s*$/, SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
   const cells = (l) => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => inline(c.trim().replace(/\\\|/g, '|')));
   function parse(src, depth = 0) {
     const lines = String(src).replace(/\r\n?/g, '\n').split('\n'), out = [];
     let i = 0;
-    const special = (l, next) => FENCE.test(l) || HEAD.test(l) || HR.test(l) || ITEM.test(l) || /^ {0,3}>/.test(l) || (l.includes('|') && next !== undefined && next.includes('-') && SEP.test(next));
+    const special = (l, next) => FENCE.test(l) || HEAD.test(l) || HR.test(l) || CARD.test(l) || ITEM.test(l) || /^ {0,3}>/.test(l) || (l.includes('|') && next !== undefined && next.includes('-') && SEP.test(next));
     while (i < lines.length) {
       const l = lines[i];
       let m;
       if (!l.trim()) { i++; continue; }
-      if ((m = FENCE.exec(l))) {
+      if ((m = card(l))) { out.push(m); i++; }
+      else if ((m = FENCE.exec(l))) {
         const body = [], end = new RegExp('^ {0,3}' + (m[1][0] === '`' ? '`' : '~') + '{' + m[1].length + ',}\\s*$');
         // A block not closed yet (the answer is still being written) goes to the end.
         for (i++; i < lines.length && !end.test(lines[i]); i++) body.push(lines[i]);
@@ -98,12 +103,23 @@ const Md = (() => {
       else put(n.c, el({ b: 'strong', i: 'em', s: 's' }[n.t], parent));
     }
   }
-  function draw(blocks, parent) {
+  // Its place is always there, so the text does not jump when the picture comes.
+  function picture(box, data) { if (data) { const i = el('img', box); i.alt = ''; i.src = data; } }
+  function draw(blocks, parent, pic = () => '') {
     for (const b of blocks) {
+      if (b.t === 'card') {
+        const a = el('button', parent, 'card'); a.type = 'button'; a.dataset.url = b.href; a.dataset.of = b.url; a.title = b.href;
+        picture(el('span', a, 'art'), pic(b.url));
+        const t = el('span', a, 'what'); el('b', t).textContent = b.name;
+        if (b.c.length) put(b.c.flatMap(function flat(p) { return p.t === 'a' ? p.c.flatMap(flat) : [p]; }), el('span', t, 'fact'));
+        el('small', t).textContent = new URL(b.href).hostname.replace(/^www\./, '');
+        el('span', a, 'go').textContent = '\u203a';
+        continue;
+      }
       if (b.t === 'p') put(b.c, el('p', parent));
       else if (b.t === 'h') put(b.c, el(b.n < 3 ? 'h3' : 'h4', parent));
       else if (b.t === 'hr') el('hr', parent);
-      else if (b.t === 'quote') draw(b.c, el('blockquote', parent));
+      else if (b.t === 'quote') draw(b.c, el('blockquote', parent), pic);
       else if (b.t === 'code') {
         const box = el('div', parent, 'codebox'), bar = el('div', box, 'codebar');
         el('span', bar).textContent = b.lang || 'text';
@@ -118,11 +134,11 @@ const Md = (() => {
         for (const it of b.items) {
           const li = el('li', l);
           // A line of its own in an item needs no paragraph's room around it.
-          if (it.length && it[0].t === 'p') { put(it[0].c, li); draw(it.slice(1), li); } else draw(it, li);
+          if (it.length && it[0].t === 'p') { put(it[0].c, li); draw(it.slice(1), li, pic); } else draw(it, li, pic);
         }
       }
     }
   }
-  return { parse, inline, draw };
+  return { parse, inline, draw, picture };
 })();
 if (typeof module !== 'undefined') module.exports = Md;

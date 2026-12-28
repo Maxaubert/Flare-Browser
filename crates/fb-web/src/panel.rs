@@ -5,7 +5,8 @@
 //!   site's cookies are here.
 //! - Its page comes from the exe as text (`NavigateToString`), never from a file or an address: an AI tool that can write
 //!   files cannot change it, and no tab can open it.
-//! - It goes nowhere else: every other navigation, a new window, a download, a permission and a dropped file is refused.
+//! - It goes nowhere else: every other navigation, a new window, a download and a permission is refused. A
+//!   dropped file goes to the page, which attaches it; one it does not take would be a navigation.
 //! - It alone has web messages: each one the page posts is a `WebEvent::Said`, and [`tell`] posts one to the page.
 
 use std::cell::Cell;
@@ -70,7 +71,7 @@ fn walls(
         s4.SetIsGeneralAutofillEnabled(false)?;
         controller
             .cast::<ICoreWebView2Controller4>()?
-            .SetAllowExternalDrop(false)?;
+            .SetAllowExternalDrop(true)?;
 
         let shown = Cell::new(false);
         let h = NavigationStartingEventHandler::create(Box::new(move |_w, args| {

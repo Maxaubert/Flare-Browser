@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
-use crate::claude::{cut, detail, shown, text, title};
-use crate::event::{Ask, AskKind, End, Event, Question, Reply};
+use crate::claude::{cut, detail, shown, step as quiet_step, text, title};
+use crate::event::{Ask, AskKind, Command, End, Event, Picture, Question, Reply};
 use crate::run::Talk;
 
 /// The program's arguments.
@@ -47,6 +47,7 @@ struct Message {
     n: u64,
     id: String,
     text: String,
+    pictures: Vec<Picture>,
 }
 
 /// A question that waits for the person.
@@ -137,7 +138,12 @@ impl Codex {
             return;
         }
         while let Some(m) = self.queue.pop_front() {
-            let input = json!([{"type": "text", "text": m.text, "text_elements": []}]);
+            let mut input = Vec::new();
+            if !m.text.is_empty() {
+                input.push(json!({"type": "text", "text": m.text, "text_elements": []}));
+            }
+            let picture = |p: &Picture| json!({"type": "localImage", "path": p.file});
+            input.extend(m.pictures.iter().map(picture));
             let mut p = json!({"threadId": thread, "clientUserMessageId": m.id, "input": input});
             self.given.push(m.clone());
             if let Some(turn) = &self.turn {
@@ -513,12 +519,13 @@ impl Talk for Codex {
         self.request("initialize", &p, Asked::Hello);
     }
 
-    fn say(&mut self, id: &str, text: &str) {
+    fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) {
         self.said_so_far += 1;
         self.queue.push_back(Message {
             n: self.said_so_far,
             id: id.to_string(),
             text: text.to_string(),
+            pictures: pictures.to_vec(),
         });
         self.flush();
     }
@@ -579,6 +586,62 @@ impl Talk for Codex {
     fn lines(&mut self) -> Vec<String> {
         std::mem::take(&mut self.out)
     }
+}
+
+/// A short talk of its own for the skills Codex has (no chat of its is made).
+pub struct Skills {
+    folder: String,
+}
+
+impl Skills {
+    pub fn new(folder: &str) -> Self {
+        let folder = folder.to_string();
+        Self { folder }
+    }
+
+    pub fn hello(&self) -> String {
+        let p = json!({"clientInfo": {"name": "skills", "version": env!("CARGO_PKG_VERSION")}});
+        json!({"id": 1, "method": "initialize", "params": p}).to_string()
+    }
+
+    /// What to send next, or how it ended.
+    pub fn line(&self, line: &str) -> Result<Vec<String>, Result<Vec<Command>, String>> {
+        let m: Value = serde_json::from_str(line).unwrap_or_default();
+        if m.get("method").is_some() {
+            return Ok(Vec::new());
+        }
+        if let Some(e) = m.get("error") {
+            return Err(Err(text(&e["message"])));
+        }
+        match m["id"].as_u64() {
+            Some(1) => {
+                let p = json!({"cwds": [self.folder]});
+                let ask = json!({"id": 2, "method": "skills/list", "params": p});
+                Ok(vec![
+                    json!({"method": "initialized"}).to_string(),
+                    ask.to_string(),
+                ])
+            }
+            Some(2) => Err(Ok(skills(&m["result"]))),
+            _ => Ok(Vec::new()),
+        }
+    }
+}
+
+/// Codex's own words for a skill in a message are `$name`.
+fn skills(r: &Value) -> Vec<Command> {
+    let all = r["data"].as_array().into_iter().flatten();
+    let all = all.flat_map(|d| d["skills"].as_array().into_iter().flatten());
+    all.filter(|s| s["enabled"] != false)
+        .map(|s| {
+            let short = s["interface"]["shortDescription"].as_str();
+            Command {
+                name: text(&s["name"]),
+                about: short.map_or_else(|| text(&s["description"]), String::from),
+                args: String::new(),
+            }
+        })
+        .collect()
 }
 
 /// Deletes every session Codex has of one folder: its own small talk, with no chat in it. Pure.
@@ -891,9 +954,9 @@ fn step(i: &Value) -> Option<String> {
         "fileChange" => change(&i["changes"]),
         "mcpToolCall" => {
             let tool = format!("mcp__{}__{}", text(&i["server"]), text(&i["tool"]));
-            title(&tool, &i["arguments"])
+            quiet_step(&tool, &i["arguments"])
         }
-        "dynamicToolCall" => title(&text(&i["tool"]), &i["arguments"]),
+        "dynamicToolCall" => quiet_step(&text(&i["tool"]), &i["arguments"]),
         "webSearch" => title("WebSearch", i),
         "imageView" => title("Read", &json!({"file_path": i["path"]})),
         "imageGeneration" => "Make a picture".into(),

@@ -1,6 +1,8 @@
 //! The chat as the page draws it, built from a tool's [`Event`]s. Pure.
 
-use crate::event::{Ask, Command, End, Event};
+use std::sync::Arc;
+
+use crate::event::{Ask, AskKind, Command, End, Event, Reply};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -10,11 +12,24 @@ pub struct Step {
     pub ok: Option<bool>,
 }
 
+/// A file or picture that went with a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attached {
+    /// As the person knows it.
+    pub name: String,
+    /// Its path from the chat's folder, with `/`.
+    pub file: String,
+    pub picture: bool,
+    /// A small one of a picture for the page (a `data:` address), empty for none.
+    pub preview: Arc<str>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     Mine {
         id: String,
         text: String,
+        files: Vec<Attached>,
     },
     Answer {
         text: String,
@@ -22,6 +37,8 @@ pub enum Item {
         /// `None` while it is written.
         end: Option<End>,
     },
+    /// Questions the tool asked, each with the person's answer (empty: skipped). What it says next is an answer of its own.
+    Asked(Vec<(String, String)>),
     /// The app's own line between them ("Codex goes on from here").
     Note(String),
 }
@@ -51,10 +68,16 @@ pub struct Chat {
 impl Chat {
     /// The person's message went to the tool.
     pub fn sent(&mut self, id: &str, text: &str) {
+        self.sent_with(id, text, Vec::new());
+    }
+
+    /// The same, with `files`.
+    pub fn sent_with(&mut self, id: &str, text: &str, files: Vec<Attached>) {
         self.sent.push(id.to_string());
         self.items.push(Item::Mine {
             id: id.to_string(),
             text: text.to_string(),
+            files,
         });
     }
 
@@ -65,6 +88,29 @@ impl Chat {
     /// The person answered the question `id`.
     pub fn answered(&mut self, id: &str) {
         self.asks.retain(|a| a.id != id);
+    }
+
+    /// The person's reply to the question `id`. Questions stay in the chat with their answers.
+    pub fn replied(&mut self, id: &str, how: &Reply) {
+        let ask = self.asks.iter().find(|a| a.id == id);
+        if let Some(AskKind::Questions(all)) = ask.map(|a| &a.kind) {
+            let said = |n: usize| match how {
+                Reply::Answers(a) => a.get(n).cloned().unwrap_or_default(),
+                _ => String::new(),
+            };
+            let all = all.iter().enumerate();
+            let asked = Item::Asked(all.map(|(n, q)| (q.text.clone(), said(n))).collect());
+            // Above messages that wait.
+            let at = self.writing();
+            if at.is_some() {
+                self.close(End::Done);
+            }
+            let waits = |i: &Item| matches!(i, Item::Mine { id, .. } if self.sent.contains(id));
+            let end = self.items.iter().position(waits);
+            let at = at.map_or(end.unwrap_or(self.items.len()), |n| n + 1);
+            self.items.insert(at, asked);
+        }
+        self.answered(id);
     }
 
     pub fn state(&self) -> State {
@@ -97,6 +143,8 @@ impl Chat {
                 }
             }
             Event::Text(t) => self.answer().0.push_str(&t),
+            // One that says nothing to the person (`claude::quiet`).
+            Event::Step { title, .. } if title.is_empty() => {}
             Event::Step { id, title } => self.answer().1.push(Step {
                 id,
                 title,
@@ -105,7 +153,7 @@ impl Chat {
             Event::StepDone { id, ok } => {
                 let steps = self.items.iter_mut().rev().filter_map(|i| match i {
                     Item::Answer { steps, .. } => Some(steps),
-                    Item::Mine { .. } | Item::Note(_) => None,
+                    Item::Mine { .. } | Item::Asked(_) | Item::Note(_) => None,
                 });
                 if let Some(s) = steps.flatten().find(|s| s.id == id) {
                     s.ok = Some(ok);
@@ -180,7 +228,7 @@ impl Chat {
         });
         match &mut self.items[at] {
             Item::Answer { text, steps, .. } => (text, steps),
-            Item::Mine { .. } | Item::Note(_) => unreachable!("`at` is an answer"),
+            Item::Mine { .. } | Item::Asked(_) | Item::Note(_) => unreachable!("`at` is an answer"),
         }
     }
 
@@ -204,6 +252,35 @@ impl Chat {
 mod tests {
     use super::*;
     use crate::event::AskKind;
+
+    #[test]
+    fn what_follows_a_question_is_an_answer_of_its_own() {
+        let mut c = Chat::default();
+        c.sent("a", "help");
+        let ask = Event::Ask(Ask {
+            id: "q".into(),
+            kind: AskKind::Questions(vec![crate::event::Question {
+                text: "Which one?".into(),
+                options: vec![],
+                many: false,
+            }]),
+        });
+        let quiet = Event::Step {
+            id: "s".into(),
+            title: String::new(),
+        };
+        let took = Event::Took("a".into());
+        play(&mut c, &[took, Event::Text("First.".into()), quiet, ask]);
+        c.sent("b", "and this");
+        c.replied("q", &Reply::Answers(vec!["The red".into()]));
+        assert_eq!(c.state(), State::Working);
+        play(&mut c, &[Event::Text("Then.".into())]);
+        assert_eq!(c.items[1], answer("First.", Some(End::Done)));
+        let asked = vec![("Which one?".to_string(), "The red".to_string())];
+        assert_eq!(c.items[2], Item::Asked(asked));
+        assert_eq!(c.items[3], answer("Then.", None));
+        assert!(matches!(&c.items[4], Item::Mine { id, .. } if id == "b"));
+    }
 
     fn play(c: &mut Chat, events: &[Event]) {
         events.iter().for_each(|e| c.apply(e.clone()));
