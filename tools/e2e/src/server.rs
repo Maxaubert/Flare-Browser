@@ -588,12 +588,12 @@ pub fn respond(path: &str, cookie: &str) -> (&'static str, String, String) {
             ("200 OK", String::new(), heavy_page(mb))
         }
         // A list of a shop: a link with a picture to `/page-b` (`chat-attach`).
-        "/shop" => (
+        "/cards" => (
             "200 OK",
             String::new(),
             html(
                 "fb-e2e shop",
-                "<ul><li><a href=\"/page-b\"><img src=\"/shop.png\" width=\"80\" height=\"80\" alt=\"\"></a> \
+                "<ul><li><a href=\"/page-b\"><img src=\"/cards.png\" width=\"80\" height=\"80\" alt=\"\"></a> \
 <a href=\"/page-b\">Soundwell</a></li></ul>",
             ),
         ),
@@ -867,8 +867,8 @@ fn answer(stream: TcpStream) -> std::io::Result<()> {
             out.write_all(PX_GIF)?;
             return out.flush();
         }
-        "/icon.png" | "/shop.png" => {
-            let png = if path == "/shop.png" {
+        "/icon.png" | "/cards.png" => {
+            let png = if path == "/cards.png" {
                 square_png(80)
             } else {
                 icon_png()

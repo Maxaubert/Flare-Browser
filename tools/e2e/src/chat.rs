@@ -1067,7 +1067,7 @@ const f = new File([Uint8Array.from(b, (x) => x.charCodeAt(0))], 'one.png', { ty
 window.size = f.size; return f; })()";
 
 pub fn attach(ctx: &Ctx) -> Result<(), String> {
-    let mut run = start(ctx, "/shop", "fb-e2e shop")?;
+    let mut run = start(ctx, "/cards", "fb-e2e shop")?;
     stand_in(&mut run, "codex", CODEX)?;
     open(&mut run)?;
     // "/" shows what the tool has; Enter takes the first that fits.
@@ -1110,7 +1110,7 @@ pub fn attach(ctx: &Ctx) -> Result<(), String> {
     say(&mut run, "")?;
     reads(&mut run, "Read 1-CLAUDE.md: its words.")?;
     // Cards: the picture is the open page's, and nothing is asked of the server for it.
-    let before = crate::server::hits("/shop.png");
+    let before = crate::server::hits("/cards.png");
     let page = format!("{}/page-b", ctx.base);
     say(&mut run, &format!("cards {page}"))?;
     reads(&mut run, "Soundwell")?;
@@ -1121,7 +1121,7 @@ pub fn attach(ctx: &Ctx) -> Result<(), String> {
         );
         (v.ok()? == "1,0").then_some(())
     })?;
-    if before != 1 || crate::server::hits("/shop.png") != 1 {
+    if before != 1 || crate::server::hits("/cards.png") != 1 {
         return Err("the card's picture was asked of the server".into());
     }
     if ctx.shots.is_some() || std::env::var_os("FB_E2E_SHOT_DIR").is_some() {
