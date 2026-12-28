@@ -40,7 +40,7 @@ pub struct Voice {
 
 fn home() -> Option<PathBuf> {
     let own = std::env::var_os("SONARA_HOME").filter(|h| !h.is_empty());
-    let local = || std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("Sonara"));
+    let local = || fb_win::paths::local_app_data().map(|l| l.join("Sonara"));
     own.map(PathBuf::from).or_else(local)
 }
 

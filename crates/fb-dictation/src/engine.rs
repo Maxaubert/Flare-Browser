@@ -181,9 +181,8 @@ fn run(dir: &Path, model: &Path, wav: &[u8], stop: &AtomicBool) -> Result<String
                 Err(_) => break None,
             }
         };
-        // The process is gone, so its pipes are at their end.
-        let out = out.join().unwrap_or_default(); // sync-ok: as said
-        let err = err.join().unwrap_or_default(); // sync-ok: as said
+        let out = out.join().unwrap_or_default(); // sync-ok: its pipe is at its end
+        let err = err.join().unwrap_or_default(); // sync-ok: its pipe is at its end
         // It says that it cannot read the sound with the code 0.
         match err.lines().find(|l| l.starts_with("error:")) {
             Some(l) => Err(l.trim().chars().take(200).collect()),
