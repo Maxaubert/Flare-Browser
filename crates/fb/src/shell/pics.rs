@@ -22,27 +22,24 @@ const ASK_FOR: Duration = Duration::from_secs(10);
 /// Finds for each wanted address the largest picture in, or close to, a link to it. It runs in the app's own world, and
 /// the page's words in its answer are only ever looked up or compared.
 const FIND: &str = r"(function(want){
-const norm=(u,q)=>{try{const x=new URL(u,location.href);x.hash='';if(q)x.search='';return x.href}catch(e){return ''}};
+const norm=(u)=>{try{const x=new URL(u,location.href);x.hash='';for(const k of [...x.searchParams.keys()])if(/^(utm_.*|gclid|fbclid|msclkid|srsltid)$/i.test(k))x.searchParams.delete(k);return x.href}catch(e){return ''}};
 const good=(i)=>i.complete&&i.naturalWidth>=48&&i.naturalHeight>=48&&/^https?:/.test(i.currentSrc);
 const best=(all)=>{let b=null,s=0;for(const i of all){if(!good(i))continue;const r=i.getBoundingClientRect(),n=(r.width*r.height)||1;if(n>s){b=i;s=n}}return b};
 const links=[...document.querySelectorAll('a[href]')].slice(0,5000),out=[];
 for(const w of want){
 let b=null;
-for(const q of [false,true]){
-const t=norm(w,q);
+const t=norm(w);
 for(const a of links){
-if(norm(a.href,q)!==t)continue;
+if(norm(a.href)!==t)continue;
 b=best(a.querySelectorAll('img'));
 for(let e=a.parentElement,n=0;!b&&e&&n<5&&e!==document.body;e=e.parentElement,n++){
-const near=new Set([...e.querySelectorAll('a[href]')].slice(0,40).map((x)=>norm(x.href,true)));
+const near=new Set([...e.querySelectorAll('a[href]')].slice(0,40).map((x)=>norm(x.href)));
 if(near.size>4)break;
 b=best(e.querySelectorAll('img'));
 }
 if(b)break;
 }
-if(!b&&norm(location.href,q)===t)b=best(document.images);
-if(b)break;
-}
+if(!b&&norm(location.href)===t)b=best(document.images);
 if(b)out.push([w,b.currentSrc]);
 }
 return out;
@@ -140,7 +137,10 @@ impl Shell {
             let p = json!({"frameId": ask.frame, "url": src});
             ask.step = Step::Bytes;
             self.pic_call(ask, "Page.getResourceContent", &p);
-        } else {
+        } else if !(self.pic_asks.values())
+            .any(|a| a.tab == ask.tab && matches!(a.step, Step::On | Step::Bytes))
+        {
+            // The last one that needs it: another answer's cards may be read from the same page.
             self.own_seq += 1;
             self.web.cdp(&ask.tab, self.own_seq, "Page.disable", "{}");
         }

@@ -317,7 +317,7 @@ impl Claude {
             match b["type"].as_str().unwrap_or_default() {
                 "tool_use" => out.push(Event::Step {
                     id: text(&b["id"]),
-                    title: title(b["name"].as_str().unwrap_or_default(), &b["input"]),
+                    title: step(b["name"].as_str().unwrap_or_default(), &b["input"]),
                 }),
                 "text" if !streamed => {
                     self.gap = self.said;
@@ -520,6 +520,32 @@ fn rules(tool: &str, rules: &Value) -> Option<Vec<String>> {
 }
 
 /// A step in a few words: "Write notes.txt", "Search the web: usb-c cable".
+/// Steps that tell the person nothing: a look at the page, a wait, a question that stands in the chat itself (Max,
+/// 2026-12-28). They get no line; the chat says that it works.
+pub(crate) fn quiet(tool: &str) -> bool {
+    const OURS: [&str; 7] = [
+        "current_page",
+        "list_tabs",
+        "screenshot",
+        "snapshot",
+        "scroll",
+        "wait",
+        "show_card",
+    ];
+    ["AskUserQuestion", "ToolSearch"].contains(&tool)
+        || tool
+            .strip_prefix("mcp__flare-browser__")
+            .is_some_and(|t| OURS.contains(&t))
+}
+
+/// The line of a step; empty for a quiet one.
+pub(crate) fn step(tool: &str, input: &Value) -> String {
+    if quiet(tool) {
+        return String::new();
+    }
+    title(tool, input)
+}
+
 pub(crate) fn title(tool: &str, input: &Value) -> String {
     let get = |k: &str| input[k].as_str().unwrap_or_default();
     let file = |k: &str| {
@@ -548,6 +574,9 @@ pub(crate) fn title(tool: &str, input: &Value) -> String {
         }
         "mcp__flare-browser__navigate" => ("Go to".to_string(), get("url").to_string()),
         "mcp__flare-browser__open_tab" => ("Open a tab".to_string(), get("url").to_string()),
+        "mcp__flare-browser__click" => ("Click on the page".to_string(), String::new()),
+        "mcp__flare-browser__type" => ("Type on the page".to_string(), String::new()),
+        "mcp__flare-browser__press" => ("Press a key on the page".to_string(), String::new()),
         "mcp__flare-browser__list_tabs" => ("Look at the tabs".to_string(), String::new()),
         // mcp__server__open_tab
         _ => {

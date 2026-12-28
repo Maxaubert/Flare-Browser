@@ -78,13 +78,12 @@ pub struct One {
     pub copy_due: bool,
     /// It went, and the tool has said nothing since.
     copy_sent: bool,
-    /// A command went to the new session before the copy could: it has a session, and still knows nothing.
-    copy_owed: bool,
     /// Typed and not sent.
     pub draft: String,
     /// Attached and not sent, and why the last one was not taken.
     pub attach: Vec<Loose>,
     pub attach_note: String,
+    pub attach_got: String,
     /// The pictures of the cards in its answers.
     pub cards: Cards,
     /// The start that events belong to.
@@ -147,7 +146,7 @@ impl One {
 
     /// The copy of the chat before the message `msg`, when the process that runs may not have it.
     pub fn copy_again(&mut self, msg: &str) -> String {
-        let owed = std::mem::take(&mut self.copy_owed);
+        let owed = std::mem::take(&mut self.head.owed);
         let due = std::mem::take(&mut self.copy_due) || owed;
         let due = due && (self.copy_sent || !self.head.begun || owed);
         let copy = due.then(|| chat_tools::before(&self.chat.items, msg));
@@ -159,14 +158,14 @@ impl One {
     /// The command `msg` goes to the tool alone: a copy that is due goes with the message after it.
     pub fn copy_later(&mut self, msg: &str) {
         let due = self.copy_due && (self.copy_sent || !self.head.begun);
-        self.copy_owed |= due && chat_tools::before(&self.chat.items, msg).is_some();
+        self.head.owed |= due && chat_tools::before(&self.chat.items, msg).is_some();
     }
 
     /// The next start begins a new session.
     pub fn forget_session(&mut self) {
         self.head.session.clear();
         (self.head.begun, self.head.of) = (false, None);
-        (self.copy_due, self.copy_sent, self.copy_owed) = (false, false, false);
+        (self.copy_due, self.copy_sent, self.head.owed) = (false, false, false);
     }
 
     /// Nothing was ever said in it: it is in no list and no file.

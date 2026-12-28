@@ -341,6 +341,7 @@ fn a_commands_answer_stands_under_it_though_another_message_waits() {
     use crate::chat::Item;
     let all: Vec<&str> = (chat.items.iter())
         .map(|i| match i {
+            Item::Asked(_) => "asked",
             Item::Mine { text, .. } | Item::Answer { text, .. } | Item::Note(text) => text.as_str(),
         })
         .collect();

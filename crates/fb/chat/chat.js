@@ -29,6 +29,12 @@
     if (it.text) wrap.append(el('div', 'me', it.text));
     return wrap;
   }
+  // Questions that were answered stay where they were asked.
+  function asked(it) {
+    const box = el('dl', 'asked');
+    for (const [q, a] of it.all) box.append(el('dt', '', q), el('dd', a ? '' : 'skip', a || 'Skipped'));
+    return box;
+  }
   const note = (it) => el('p', 'turned', it.text);
   function answer(it, n) {
     const box = el('div', 'ai');
@@ -49,10 +55,11 @@
     Md.draw(Md.parse(it.text), md, (u) => pics.get(u));
     box.append(md);
     if (md.querySelector('.codebox, table, .card')) box.classList.add('wide');
-    if (!it.end && !it.text && !it.steps.some((s) => s.ok === null)) { const w = svg(el('div'), DOTS); w.setAttribute('aria-label', 'Working'); box.append(w); }
     if (it.end === 'stopped') box.append(el('p', 'note', 'Stopped'));
     if (it.end === 'failed') box.append(el('p', 'note bad', it.error || 'That did not work.'));
     const wrap = el('div', 'said'); wrap.append(box);
+    // Only looks at the page so far.
+    wrap.hidden = !it.text && !it.steps.length && !box.querySelector('.note');
     if (!it.end || !it.text) return wrap;
     const under = el('div', 'under'), c = svg(el('button', 'ib'), I.copy);
     c.type = 'button'; c.title = 'Copy'; c.setAttribute('aria-label', 'Copy the answer');
@@ -61,7 +68,7 @@
     return wrap;
   }
   function copied(b, text, on, off) { tell('copy', { text }); on(); setTimeout(off, 1400); }
-  const draw = (n) => ({ me: mine, note }[items[n].k] || answer)(items[n], n);
+  const draw = (n) => ({ me: mine, note, asked }[items[n].k] || answer)(items[n], n);
   // An answer grows many times a second: only what differs is touched, so a click, a selection or a code block's scroll
   // in it stays.
   function kids(a, b) {
@@ -78,7 +85,7 @@
   }
   function redraw(n) {
     const e = draw(n), had = rows[n];
-    if (had && had.className.includes('said') && e.className === 'said') return kids(had, e);
+    if (had && had.className.includes('said') && e.className === 'said') { had.hidden = e.hidden; return kids(had, e); }
     if (had) had.replaceWith(e);
     rows[n] = e;
   }
@@ -133,6 +140,18 @@
     clearTimeout(holds.get(btns)); set(true); holds.set(btns, setTimeout(set, 600, false));
   }
 
+  // Works: a line at the foot of the chat for as long as it does, whatever stands above it. One element: made anew it would
+  // blink with every word.
+  const work = svg(el('p', 'work'), DOTS), clock = el('span'); let since = 0, tick = 0;
+  work.setAttribute('role', 'status'); work.append('Working', clock);
+  function works(m) {
+    const on = m.state === 'working';
+    if (!on || m.chat !== work.dataset.chat) { clearInterval(tick); tick = since = 0; clock.textContent = ''; }
+    if (!on) return work.remove();
+    if (!since) { since = Date.now(); work.dataset.chat = m.chat; tick = setInterval(() => { const s = Math.floor((Date.now() - since) / 1000); clock.textContent = s < 5 ? '' : s < 60 ? ` ${s} s` : ` ${Math.floor(s / 60)} min ${s % 60} s`; }, 1000); }
+    if (log.lastChild !== work) log.append(work);
+  }
+
   // A step up lets go of the foot at once; near the foot it takes hold again.
   function look() {
     if (log.hidden) return;
@@ -160,7 +179,7 @@
       const had = rows[n]; items[n] = it; redraw(n);
       if (!had) {
         // Questions stay under the last message.
-        log.insertBefore(rows[n], [...asks.values()][0] || null);
+        log.insertBefore(rows[n], [...asks.values()][0] || (work.isConnected ? work : null));
         if (!m.all && n >= fresh) rows[n].classList.add('fresh');
       }
     }
@@ -174,9 +193,7 @@
     for (const k of half.keys()) if (k.startsWith(`${m.chat} `) && !ids.has(k.slice(`${m.chat} `.length))) half.delete(k);
     log.querySelector('.unread')?.remove();
     if (m.note) log.prepend(el('p', 'unread', m.note));
-    if (m.state === 'working' && !items.some((i) => i.k === 'ai' && !i.end)) {
-      const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('role', 'status'); w.setAttribute('aria-label', 'Working'); log.append(w);
-    }
+    works(m);
     now = m;
     if (m.loading && !m.len) { const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('aria-label', 'Loading'); log.append(w); }
     else if (!m.len && !m.asks.length && !m.note) {
@@ -228,8 +245,10 @@
   }
 
   // Pictures and files: the app has them, and this page draws what the app says.
-  let held = [], count = 0;
-  const waits = () => held.some((f) => !f.ready), full = () => field.value.trim() || held.length;
+  // `out`: given here, and the app has not said it knows of them. A message waits for these too.
+  let held = [], count = 0, out = [];
+  const coming = () => out.some((f) => f.chat === now.chat);
+  const waits = () => coming() || held.some((f) => !f.ready), full = () => field.value.trim() || held.length || coming();
   const STEP = 3 * 180000;
   async function small(file) {
     if (!/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(file.type)) return '';
@@ -245,16 +264,19 @@
   function attach(files) {
     const chat = now.chat;
     // One after the other, in the order they were given.
-    for (const file of files) line = line.then(async () => {
-      const id = `f${Date.now().toString(36)}-${++count}`, about = { id, chat };
-      tell('attach', { ...about, name: file.name || 'picture.png', size: file.size, preview: await small(file) });
+    const all = [...files].map((file) => ({ file, about: { id: `f${Date.now().toString(36)}-${++count}`, chat } }));
+    out.push(...all.map((f) => f.about)); button();
+    all.forEach(({ file, about }, n) => line = line.then(async () => {
+      tell('attach', { ...about, first: !n, name: file.name || 'picture.png', size: file.size, preview: await small(file) });
       if (file.size > 25 * 1024 * 1024) return;
-      try { for (let n = 0; n < file.size; n += STEP) tell('piece', { ...about, data: await base64(file.slice(n, n + STEP)) }); } catch { tell('unattach', about); }
-    });
+      try { for (let n = 0; n < file.size; n += STEP) tell('piece', { ...about, data: await base64(file.slice(n, n + STEP)) }); } catch { tell('unattach', { ...about, failed: true }); }
+    }));
     field.focus();
   }
   function files(m) {
     held = m.rows;
+    // They are told in order: all up to this one are known.
+    const got = out.findIndex((f) => f.id === m.got); out = out.slice(got + 1);
     const box = $('files'); box.hidden = !held.length && !m.note;
     box.replaceChildren(...held.map((f) => {
       const t = thing(f), x = svg(el('button', 'off'), I.x); t.setAttribute('role', 'listitem'); t.classList.toggle('waits', !f.ready);
@@ -281,11 +303,14 @@
   // The "/" menu: the tool's commands and skills, while the message is one word that begins with "/".
   const cmds = $('cmds');
   let offers = { state: 'none', rows: [] }, at = 0, off = '';
+  // The app's own, which no tool lists.
+  const OWN = ['clear', 'Start a new chat', ''];
+  let chosen = false;
   const word = () => /^\/(\S*)$/.exec(field.value)?.[1].toLowerCase();
   // Names that begin with it, then parts of a name, then the words about it.
   function found(w) {
-    const rank = ([n, about]) => { const l = n.toLowerCase(); return l.startsWith(w) ? 0 : l.split(/[:_.-]/).some((p) => p.startsWith(w)) ? 1 : l.includes(w) ? 2 : w.length > 2 && about.toLowerCase().includes(w) ? 3 : 9; };
-    return offers.rows.map((r) => [rank(r), r]).filter(([k]) => k < 9).sort((a, b) => a[0] - b[0]).map(([, r]) => r);
+    const rank = ([n, about]) => { const l = n.toLowerCase(); return l === w ? -1 : l.startsWith(w) ? 0 : l.split(/[:_.-]/).some((p) => p.startsWith(w)) ? 1 : l.includes(w) ? 2 : w.length > 2 && about.toLowerCase().includes(w) ? 3 : 9; };
+    return (offers.state === 'ready' ? [...offers.rows, OWN] : []).map((r) => [rank(r), r]).filter(([k]) => k < 9).sort((a, b) => a[0] - b[0]).map(([k, r]) => [...r, k]);
   }
   function hint(text, busy) { const p = el('p', '', busy ? '' : text); if (busy) { svg(p, DOTS); p.append(text); } p.setAttribute('role', 'status'); return p; }
   function slash(moved) {
@@ -298,14 +323,14 @@
     cmds.hidden = !show; field.setAttribute('aria-expanded', show); field.removeAttribute('aria-activedescendant');
     if (!show) return;
     shut();
-    if (!moved) at = 0;
+    if (!moved) { at = 0; chosen = false; }
     if (!rows.length) {
       const say = { ready: 'No commands.', later: `The commands of ${offers.name} show here after your first message.`, failed: 'The commands could not be read.' }[offers.state];
       return cmds.replaceChildren(hint(say || 'Looking for commands', !say));
     }
     at = Math.max(0, Math.min(rows.length - 1, at));
-    cmds.replaceChildren(...rows.map(([name, about, args], n) => {
-      const b = el('div', 'cmd'), line = el('span', '', '/' + name); b.id = `c${n}`; b.dataset.name = name;
+    cmds.replaceChildren(...rows.map(([name, about, args, rank], n) => {
+      const b = el('div', 'cmd'), line = el('span', '', '/' + name); b.id = `c${n}`; b.dataset.name = name; b.dataset.far = rank === 3;
       b.setAttribute('role', 'option'); b.setAttribute('aria-selected', n === at);
       if (args) line.append(el('i', '', args));
       b.append(line); if (about) b.append(el('small', '', about));
@@ -320,10 +345,12 @@
   cmds.onclick = (e) => { const c = e.target.closest('.cmd'); if (c) take(c.dataset.name); };
   function slashKey(e) {
     if (cmds.hidden || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return false;
-    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 6, PageUp: -6 }[e.key], n = cmds.querySelectorAll('.cmd').length, one = cmds.children[at]?.dataset.name;
+    const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 6, PageUp: -6 }[e.key], n = cmds.querySelectorAll('.cmd').length, row = cmds.children[at]?.dataset, one = row?.name;
     if (e.key === 'Escape') { off = field.value; slash(true); e.stopPropagation(); }
     else if (!n) return false;
-    else if (step) { at = Math.abs(step) === 1 ? (at + step + n) % n : at + step; slash(true); }
+    // Only the words about it fit: Enter takes such a one when it was gone to.
+    else if (e.key === 'Enter' && row.far === 'true' && !chosen) return false;
+    else if (step) { chosen = true; at = Math.abs(step) === 1 ? (at + step + n) % n : at + step; slash(true); }
     // Typed in full it is sent.
     else if ((e.key === 'Enter' && !e.shiftKey && field.value !== `/${one}`) || (e.key === 'Tab' && !e.shiftKey)) take(one);
     else return false;
@@ -334,7 +361,7 @@
   $('foot').onsubmit = (e) => {
     e.preventDefault();
     const text = field.value.trim();
-    if (held.length && waits()) return;
+    if (waits()) return;
     if (full()) { clearTimeout(later); later = 0; tell('say', { text }); field.value = ''; slash(); stick = true; button(); } else if (now.state === 'working') tell('stop');
   };
   // The app keeps what is typed: this page is made anew when the chat opens in another window.

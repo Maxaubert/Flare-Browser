@@ -15,10 +15,10 @@ async function checks() {
   const me = { k: 'me', text: 'hi' }, ai = (text, end = null, steps = []) => ({ k: 'ai', text, steps, end, error: '' });
   try {
     send([me], { all: true, state: 'working' });
-    ok('dots before the first word', !!$('.wait'));
+    ok('it says that it works before the first word', $('.work')?.textContent === 'Working');
     const wide = '```\n' + 'x'.repeat(400) + '\n```\n\nmore';
     send([me, ai('First part.\n\n' + wide)], { state: 'working' }, 1);
-    ok('the dots go with the answer', !$('.wait'));
+    const w1 = $('.work'); ok('and stays under a half written answer', !!w1 && w1 === $('#log').lastElementChild && !$('.said .dots'));
     const p = $('.md p'), pre = $('.md pre');
     pre.scrollLeft = 90; getSelection().selectAllChildren(p);
     send([me, ai('First part.\n\n' + wide + ' and [a link](https://a.no/)')], { state: 'working' }, 1);
@@ -27,6 +27,12 @@ async function checks() {
     ok('and shows the new text', $('.md').textContent.endsWith('and a link'));
     send([me, ai('Short.')], { state: 'working' }, 1);
     const w = $('.ai').offsetWidth;
+    send([me, ai('Short.', 'done')], {}, 1);
+    ok('it is one element all the while, and goes at the end', !$('.work') && !w1.isConnected);
+    send([me, ai('A.', 'done'), { k: 'asked', all: [['<b>Which?</b>', 'The red'], ['Else?', '']] }, ai('B.')], { state: 'working' }, 1);
+    ok('a question stays with its answer, and a new bubble follows', $('.asked').textContent === '<b>Which?</b>The redElse?Skipped' && document.querySelectorAll('.said').length === 2 && $('#log').lastElementChild === $('.work'));
+    send([me, ai('')], { state: 'working' }, 1); ok('looks at the page alone make no bubble', $('.said').hidden && $('.said').offsetHeight === 0 && !!$('.work'));
+    send([me, ai('Now.')], { state: 'working' }, 1); ok('its first word shows it', !$('.said').hidden);
     send([me, ai('Short.', 'done')], {}, 1);
     ok('the bubble keeps its width at the end', $('.ai').offsetWidth === w, `${w} ${$('.ai').offsetWidth}`);
     ok('the copy button comes', !!$('.under button'));
@@ -120,8 +126,8 @@ async function checks() {
     send([me], { all: true, chat: 'G' });
     type('/'); ok('"/" asks for the commands', count('offers') === 1 && !$('#cmds').hidden && !!$('#cmds .dots'));
     offer('ready', [['<b>one</b>', 'x', ''], ['two', 'y', '[a]'], ['deal:two', 'z', '']]);
-    ok('they show, as text', rows().length === 3 && !$('.cmd b'));
-    key('ArrowUp'); ok('the keys go round', $('.cmd[aria-selected=true]').dataset.name === 'deal:two' && document.activeElement === f);
+    ok('they show, as text', rows().join() === '<b>one</b>,two,deal:two,clear' && !$('.cmd b'));
+    key('ArrowUp'); key('ArrowUp'); ok('the keys go round', $('.cmd[aria-selected=true]').dataset.name === 'deal:two' && document.activeElement === f);
     type('/tw'); ok('names that begin so come first', rows().join() === 'two,deal:two');
     const says = count('say');
     ok('Enter takes it, and sends nothing', key('Enter') && f.value === '/two ' && $('#cmds').hidden && count('say') === says);
@@ -149,6 +155,10 @@ async function checks() {
     ok('a dropped file is taken', give('drop', 'dataTransfer', [big]));
     ok('a large one comes in pieces', await until(() => of('piece').length === 3) && of('piece').slice(1).map((x) => atob(x.data).length).join() === '540000,160001');
     const loose = (rows, note = '') => window.__cb({ data: { t: 'files', rows, note } }), one = (ready) => ({ id: 'q', name: '<i>x</i>', preview: '', ready });
+    type('early'); const early = count('say'); key('Enter');
+    ok('a message waits for files the app does not know of yet', count('say') === early && $('#send').disabled);
+    window.__cb({ data: { t: 'files', rows: [], note: '', got: of('attach').at(-1).id } }); ok('and goes on once it does', !$('#send').disabled); type('');
+    ok('the first of those given together says so', of('attach').every((a) => a.first === true));
     loose([one(false)]); type('hi'); const sends = count('say');
     ok('nothing is sent while one is on its way', $('#send').disabled); key('Enter'); ok('not by Enter either', count('say') === sends && f.value === 'hi');
     type(''); loose([one(true)]);
@@ -156,6 +166,13 @@ async function checks() {
     key('Enter'); ok('and is', count('say') === sends + 1 && said.at(-1).text === '');
     $('.off').click(); ok('one can be taken away', said.at(-1).t === 'unattach' && said.at(-1).id === 'q');
     loose([], 'Too large.'); ok('a refusal is said', $('#files').textContent === 'Too large.'); loose([]); ok('and goes', $('#files').hidden);
+    // Enter in the "/" menu.
+    window.__cb({ data: { t: 'offers', state: 'ready', name: 'Claude', rows: [['review-pr', 'x', ''], ['review', 'y', ''], ['stop', 'clears a previous stop', '']] } });
+    const sent = (t) => { type(t); key('Enter'); return said.at(-1).t === 'say' && said.at(-1).text === t && f.value === ''; };
+    ok('one typed in full is sent, whatever longer one there is', sent('/review'));
+    ok('/clear is the new chat, not one that is about clearing', sent('/clear'));
+    ok('one that fits by its words alone is not taken', sent('/previous'));
+    type('/previous'); key('ArrowDown'); key('Enter'); ok('but one gone to is', f.value === '/stop '); type('');
     // Cards.
     send([{ k: 'ai', text: 'Two:\n![<b>One</b>](https://a.example/1) [100,-](https://evil.example/)\n![Two](https://a.example/2)', steps: [], end: 'done' }], { all: true, chat: 'C' });
     const cards = [...document.querySelectorAll('.card')];

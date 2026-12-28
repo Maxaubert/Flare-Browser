@@ -431,7 +431,7 @@ impl Ctl {
             let m = json!({"t": "draft", "text": c.draft});
             self.shell.chat_tell(&m.to_string());
         }
-        let files = chat_files::page(&c.attach, &c.attach_note);
+        let files = chat_files::page(&c.attach, &c.attach_note, &c.attach_got);
         if all || other || files != self.chat.sent_files {
             self.shell.chat_tell(&files.to_string());
             self.chat.sent_files = files;
@@ -551,18 +551,24 @@ impl Ctl {
         match r {
             Req::Ready => {
                 (self.chat.ready, self.chat.ready_at) = (true, Some(Instant::now()));
+                self.chat_files_cut();
                 self.chat_push(true);
                 self.sync();
                 self.chat_keys();
             }
             // The tool's own would leave the messages here, and a session the app knows nothing of.
-            Req::Say(text) if text.trim() == "/clear" => self.chat_new(),
+            Req::Say(text) if text.trim() == "/clear" => {
+                if let Some(c) = self.chat.chats.get(id) {
+                    c.draft.clear();
+                }
+                self.chat_new();
+            }
             Req::Offers => self.chat_offers_ask(id),
-            Req::Attach(of, name, size, small) => {
-                self.chat_attach(id, (&of, &name, size), &small);
+            Req::Attach(of, name, size, small, first) => {
+                self.chat_attach(id, (&of, &name, size), &small, first);
             }
             Req::Piece(of, data) => self.chat_piece(id, &of, &data),
-            Req::Unattach(of) => self.chat_unattach(id, &of),
+            Req::Unattach(of, failed) => self.chat_unattach(id, &of, failed),
             Req::Say(text) => {
                 let Some(c) = self.chat.chats.get(id) else {
                     return;
@@ -650,7 +656,7 @@ impl Ctl {
         if let Some(l) = &mut c.live
             && l.run.reply(ask, how)
         {
-            c.chat.answered(ask);
+            c.chat.replied(ask, how);
             c.ask_gone(ask);
         }
         self.chat_ask_card(id);

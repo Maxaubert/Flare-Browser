@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
-use crate::claude::{cut, detail, shown, text, title};
+use crate::claude::{cut, detail, shown, step as quiet_step, text, title};
 use crate::event::{Ask, AskKind, Command, End, Event, Picture, Question, Reply};
 use crate::run::Talk;
 
@@ -954,9 +954,9 @@ fn step(i: &Value) -> Option<String> {
         "fileChange" => change(&i["changes"]),
         "mcpToolCall" => {
             let tool = format!("mcp__{}__{}", text(&i["server"]), text(&i["tool"]));
-            title(&tool, &i["arguments"])
+            quiet_step(&tool, &i["arguments"])
         }
-        "dynamicToolCall" => title(&text(&i["tool"]), &i["arguments"]),
+        "dynamicToolCall" => quiet_step(&text(&i["tool"]), &i["arguments"]),
         "webSearch" => title("WebSearch", i),
         "imageView" => title("Read", &json!({"file_path": i["path"]})),
         "imageGeneration" => "Make a picture".into(),

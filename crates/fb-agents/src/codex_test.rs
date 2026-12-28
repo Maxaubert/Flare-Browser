@@ -461,7 +461,10 @@ fn a_server_s_tool_asks_and_a_form_is_not_answered() {
         p(meta(json!(["session", "always"])), json!({})),
     );
     let (tool, title, detail, chat) = permission(&e);
-    assert_eq!((tool, title), ("mcp__flare-browser__click", "Click"));
+    assert_eq!(
+        (tool, title),
+        ("mcp__flare-browser__click", "Click on the page")
+    );
     assert_eq!(detail, [("ref".to_string(), "e1".to_string())]);
     assert_eq!(chat, ["Every use of mcp__flare-browser__click"]);
     assert!(c.reply("codex-1", &Reply::AllowForChat));

@@ -225,6 +225,13 @@ the chat; Codex and the others keep the terminal until their own step.
   a picture. The app looks on up to six open pages, never a private one, for a link to that address and takes the picture beside it from
   what the engine already loaded (`Page.getResourceContent`). **No request is made**, so an answer cannot send anything out. No
   open page has it: the card has an empty square. The card always shows the site it leads to.
+- **Easier to read** (Max, 2026-12-28): questions stay in the chat with their answers (`Item::Asked`), and what the tool says
+  next is a bubble of its own. Steps that tell the person nothing (a look at the page, a wait, the question itself) get no
+  line (`claude::quiet`). "Working" stands at the foot, with its time, for as long as the tool works: it went away with the
+  first word before.
+- **Pictures over 20 MB together** go as files: a request to the model takes 32 MB.
+- **Next:** dictation with Flare's own engine (`flare-dictation`, the models in `%LOCALAPPDATA%\FlareDictation`), and reading
+  an answer aloud with Kokoro through Sonara, else the voices in Windows (Max's picks, 2026-12-28).
 - Not tried with the real tool: pictures and "/" in Antigravity.
 - e2e `chat-attach`; the page's own checks: `node tools/chat/page.mjs <folder>`.
 

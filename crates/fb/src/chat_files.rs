@@ -28,6 +28,9 @@ pub const FILE_MAX: usize = 25 * 1024 * 1024;
 pub const ALL_MAX: usize = 50 * 1024 * 1024;
 /// A larger picture goes as a file: the tool makes it smaller itself.
 const PICTURE_MAX: usize = 10 * 1024 * 1024;
+/// The pictures of one message together: what is over it goes as files too. A request to the model takes 32 MB, and base64
+/// adds a third.
+const PICTURES_MAX: usize = 20 * 1024 * 1024;
 /// The longest `data:` address of a small picture.
 pub const PREVIEW_MAX: usize = 80_000;
 /// The folder in the chat's own, and what a small picture's file has behind its picture's name.
@@ -245,13 +248,14 @@ pub fn with_paths(text: &str, with: &With, folder: &Path) -> String {
 }
 
 /// For the page: what is attached and not sent.
-pub fn page(all: &[Loose], note: &str) -> Value {
+/// `got`: the last one the page told of.
+pub fn page(all: &[Loose], note: &str, got: &str) -> Value {
     let rows = all.iter().map(|l| {
         json!({
             "id": l.id, "name": l.file.name, "preview": &*l.file.preview, "ready": l.step == Step::Ready,
         })
     });
-    json!({"t": "files", "rows": rows.collect::<Vec<_>>(), "note": note})
+    json!({"t": "files", "rows": rows.collect::<Vec<_>>(), "note": note, "got": got})
 }
 
 /// The same of a message.
@@ -269,11 +273,27 @@ impl One {
             return None;
         }
         let mut out = With::default();
-        for l in std::mem::take(&mut self.attach) {
+        let mut left = PICTURES_MAX;
+        for mut l in std::mem::take(&mut self.attach) {
+            if l.picture.is_some() && l.size > left {
+                (l.picture, l.file.picture) = (None, false);
+            }
+            if l.picture.is_some() {
+                left -= l.size;
+            }
             out.files.push(l.file);
             out.pictures.extend(l.picture);
         }
         Some(out)
+    }
+
+    /// One more reason why a file does not go along.
+    fn attach_failed(&mut self, why: &str) {
+        if !self.attach_note.contains(why) {
+            let gap = if self.attach_note.is_empty() { "" } else { " " };
+            self.attach_note.push_str(gap);
+            self.attach_note.push_str(why);
+        }
     }
 
     /// The page has a file of `size` bytes. Why it cannot go along, if so.
@@ -332,12 +352,41 @@ impl One {
 }
 
 impl Ctl {
-    pub(crate) fn chat_attach(&mut self, id: &str, file: (&str, &str, usize), preview: &str) {
+    /// A new page of the chat: files that the old one was still handing over never come whole.
+    pub(crate) fn chat_files_cut(&mut self) {
+        for c in &mut self.chat.chats.all {
+            let (cut, kept) = std::mem::take(&mut c.attach)
+                .into_iter()
+                .partition(|l| l.step == Step::Comes);
+            c.attach = kept;
+            let cut: Vec<Loose> = cut;
+            for l in cut {
+                c.attach_failed(&format!(
+                    "{} did not get here whole. Add it again.",
+                    l.file.name
+                ));
+            }
+        }
+    }
+
+    pub(crate) fn chat_attach(
+        &mut self,
+        id: &str,
+        file: (&str, &str, usize),
+        preview: &str,
+        first: bool,
+    ) {
         let Some(c) = self.chat.chats.get(id) else {
             return;
         };
         let (of, name, size) = file;
-        c.attach_note = c.attach(of, name, size, preview).err().unwrap_or_default();
+        if first {
+            c.attach_note.clear();
+        }
+        c.attach_got = of.to_string();
+        if let Err(why) = c.attach(of, name, size, preview) {
+            c.attach_failed(&why);
+        }
     }
 
     /// A piece of the file `of`; with the last one it is written, on the files' thread.
@@ -386,7 +435,7 @@ impl Ctl {
             (Some((n, c)), Err(e)) => {
                 log::warn!("a file for the chat was not kept: {e}");
                 let l = c.attach.remove(n);
-                c.attach_note = format!("{} could not be saved.", l.file.name);
+                c.attach_failed(&format!("{} could not be saved.", l.file.name));
             }
             // It was taken away meanwhile.
             (None, Ok((file, _))) => self.chat_file_drop(id, file),
@@ -396,14 +445,19 @@ impl Ctl {
         self.write_state();
     }
 
-    pub(crate) fn chat_unattach(&mut self, id: &str, of: &str) {
+    pub(crate) fn chat_unattach(&mut self, id: &str, of: &str, failed: bool) {
         let Some(c) = self.chat.chats.get(id) else {
             return;
         };
-        c.attach_note.clear();
+        if !failed {
+            c.attach_note.clear();
+        }
         if let Some(n) = c.attach.iter().position(|l| l.id == of) {
-            let file = c.attach.remove(n).file.file;
-            self.chat_file_drop(id, file);
+            let file = c.attach.remove(n).file;
+            if failed {
+                c.attach_failed(&format!("{} could not be read.", file.name));
+            }
+            self.chat_file_drop(id, file.file);
         }
     }
 
@@ -532,6 +586,28 @@ mod tests {
             assert_eq!(c.attach(&format!("n{n}"), "x", 1, ""), Ok(()));
         }
         assert!(c.attach("5", "x", 1, "").is_err());
+    }
+
+    #[test]
+    fn too_many_large_pictures_go_as_files_and_reasons_stay() {
+        let mut c = One::new("a".into(), &Pick::default());
+        for n in ["1", "2", "3"] {
+            assert_eq!(c.attach(n, "a.png", 8 * 1024 * 1024, ""), Ok(()));
+            let l = c.attach.last_mut().unwrap();
+            (l.step, l.file.picture) = (Step::Ready, true);
+            l.picture = Some(Picture {
+                kind: "image/png".into(),
+                file: n.into(),
+                data: "".into(),
+            });
+        }
+        let w = c.take_files().unwrap();
+        assert_eq!((w.pictures.len(), w.files.len()), (2, 3));
+        assert!(!w.files[2].picture, "its path is in the text");
+        for why in ["A.", "B.", "A."] {
+            c.attach_failed(why);
+        }
+        assert_eq!(c.attach_note, "A. B.");
     }
 
     #[test]

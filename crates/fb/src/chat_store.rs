@@ -47,6 +47,8 @@ pub struct Head {
     pub session: String,
     pub of: Option<Agent>,
     pub begun: bool,
+    /// A command went to the session before the copy of the chat could: it still knows nothing of it.
+    pub owed: bool,
     /// The tools that ran in its folder, so that each deletes its own copy. `None`: not known.
     pub tools: Option<Vec<Agent>>,
 }
@@ -92,6 +94,7 @@ fn line(i: &Item) -> Value {
             let files = files.iter().map(|f| json!([f.name, f.file, f.picture]));
             json!({"me": text, "files": files.collect::<Vec<_>>()})
         }
+        Item::Asked(all) => json!({"asked": all}),
         Item::Note(text) => json!({"note": text}),
         Item::Answer { text, steps, end } => {
             let steps: Vec<Value> = steps.iter().map(|s| json!([s.title, s.ok])).collect();
@@ -123,6 +126,11 @@ fn item(v: &Value) -> Option<Item> {
             files: files.collect(),
         });
     }
+    if v["asked"].is_array() {
+        return serde_json::from_value(v["asked"].clone())
+            .ok()
+            .map(Item::Asked);
+    }
     if let Some(t) = v["note"].as_str() {
         return Some(Item::Note(t.to_string()));
     }
@@ -150,7 +158,7 @@ fn item(v: &Value) -> Option<Item> {
 pub fn text(h: &Head, items: &[Item]) -> String {
     let head = json!({
         "v": 1, "title": h.title, "used": h.used, "agent": h.pick.agent.word(), "model": h.pick.model,
-        "session": h.session, "of": h.of.map(Agent::word), "begun": h.begun,
+        "session": h.session, "of": h.of.map(Agent::word), "begun": h.begun, "owed": h.owed,
         "tools": h.tools.as_ref().map(|t| t.iter().map(|a| a.word()).collect::<Vec<_>>()),
     });
     let lines: Vec<String> = items.iter().map(|i| line(i).to_string()).collect();
@@ -197,6 +205,7 @@ fn head(line: &str) -> Option<Head> {
         session: session.to_string(),
         of: agent(&v["of"]).or((first && !session.is_empty()).then_some(Agent::Claude)),
         begun: v["begun"] == true && !session.is_empty(),
+        owed: v["owed"] == true,
         tools: tools.or_else(|| first.then(|| vec![Agent::Claude])),
     })
 }
@@ -225,7 +234,7 @@ pub fn read(profile: &Path, id: &str) -> Result<Vec<Item>, String> {
     if let Some(dir) = own(profile, id) {
         for i in &mut items {
             if let Item::Mine { files, .. } = i {
-                for f in files.iter_mut().filter(|f| f.picture) {
+                for f in files {
                     f.preview = preview_of(&dir, &f.file);
                 }
             }
@@ -562,6 +571,7 @@ mod tests {
             session: B.into(),
             of: Some(Agent::Claude),
             begun: true,
+            owed: true,
             tools: Some(vec![Agent::Claude, Agent::Codex]),
         };
         let answer = |end| Item::Answer {

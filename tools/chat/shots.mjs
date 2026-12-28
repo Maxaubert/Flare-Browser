@@ -47,7 +47,8 @@ const S = {
   answer: chat([me('Is this worth it, or should I get the older one?'), ai(long, [step('Look at the page', true), step('Search the web', true)])]),
   work: chat([me('Is this worth it?'), ai('', ['Read a.md', 'Read b.md', 'Read c.md', 'Search the web', 'Look at the page'].map((x) => step(x, true)).concat(step('Compare the two', null)), null)], { state: 'working' }),
   ask: chat([me('Save the link in my shopping list'), ai('I will add one line.', [], null)], { state: 'needs', asks: [{ id: 'q', tool: 'Bash', title: 'Run a command', detail: [['command', 'echo "https://example.com/very/long/address/that/wraps" >> shopping.txt\necho done'], ['description', 'Add the link']], for_chat: ['Bash: echo:*'] }] }),
-  pick: chat([me('Order one'), ai('', [step('Ask you something', null)], null)], { state: 'needs', asks: [{ id: 'q', questions: [{ text: 'Which shop should I use?', many: false, options: [['Kjell', '189 kr, pick up today'], ['Clas Ohlson', '229 kr, home by Friday']] }] }] }),
+  pick: chat([me('Order one'), ai('Two shops have it.', [], null)], { state: 'needs', asks: [{ id: 'q', questions: [{ text: 'Which shop should I use?', many: false, options: [['Kjell', '189 kr, pick up today'], ['Clas Ohlson', '229 kr, home by Friday']] }] }] }),
+  asked: chat([me('Order one for me'), ai('Two shops near you have it. I need to know which one you want.'), { k: 'asked', all: [['Which shop should I use?', 'Kjell'], ['Should it be a gift?', '']] }, ai('Kjell it is. I put it in the basket there, and stop before the payment.', [step('Click', true)], null)], { state: 'working' }),
   failed: chat([me('Hello'), ai('', [], 'failed', 'You are not signed in. Run claude and sign in there first.'), me('Again'), ai('One, two', [step('Read x', false)], 'stopped')]),
 };
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';

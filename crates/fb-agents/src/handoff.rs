@@ -29,6 +29,10 @@ fn part(i: &Item) -> Option<String> {
             };
             ("assistant", format!("{did}{text}"))
         }
+        Item::Asked(all) => {
+            let one = |(q, a): &(String, String)| format!("(Asked: {q})\n{a}");
+            ("user", all.iter().map(one).collect::<Vec<_>>().join("\n"))
+        }
         Item::Note(_) => return None,
     };
     let text = text.trim();

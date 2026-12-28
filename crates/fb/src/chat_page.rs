@@ -66,11 +66,13 @@ pub fn document(nonce: &str, theme: &Value) -> String {
 pub enum Req {
     Ready,
     Say(String),
-    /// A file for the message: the page's name for it, its own, its size, and a small picture of it or "".
-    Attach(String, String, usize, String),
+    /// A file for the message: the page's name for it, its own, its size, a small picture of it or "", and that it is the
+    /// first of those given together.
+    Attach(String, String, usize, String, bool),
     /// A piece of one, in base64.
     Piece(String, String),
-    Unattach(String),
+    /// Take one away: the person did, or the page could not read it.
+    Unattach(String, bool),
     /// "/" was typed: which commands are there?
     Offers,
     Stop,
@@ -114,9 +116,10 @@ pub fn parse(text: &str) -> Option<(String, Req)> {
             s("name", 1000)?,
             usize::try_from(v["size"].as_u64()?).ok()?,
             v["preview"].as_str()?.to_string(),
+            v["first"] == true,
         ),
         "piece" => Req::Piece(s("id", 40)?, s("data", 900_000)?),
-        "unattach" => Req::Unattach(s("id", 40)?),
+        "unattach" => Req::Unattach(s("id", 40)?, v["failed"] == true),
         "offers" => Req::Offers,
         "stop" => Req::Stop,
         "reply" => Req::Reply(
@@ -165,6 +168,7 @@ fn item(i: &Item) -> Value {
         Item::Mine { text, files, .. } => {
             json!({"k": "me", "text": text, "files": chat_files::of_message(files)})
         }
+        Item::Asked(all) => json!({"k": "asked", "all": all}),
         Item::Note(text) => json!({"k": "note", "text": text}),
         Item::Answer { text, steps, end } => {
             let (end, error) = match end {

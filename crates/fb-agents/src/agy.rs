@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
-use crate::claude::{detail, shown, text, title};
+use crate::claude::{detail, shown, step, text, title};
 use crate::event::{Ask, AskKind, Command, End, Event, Picture, Question, Reply};
 use crate::run::Talk;
 
@@ -418,7 +418,7 @@ impl Agy {
             let c = self.call(u);
             out.push(Event::Step {
                 id: id.clone(),
-                title: title(&c.tool, &c.input),
+                title: step(&c.tool, &c.input),
             });
         }
         let ok = match u["status"].as_str() {
