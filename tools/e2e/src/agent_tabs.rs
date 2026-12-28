@@ -99,3 +99,48 @@ pub fn probe(ctx: &Ctx) -> Result<(), String> {
     measure(&mut run, &tab, "behind, worked in")?;
     run.quit()
 }
+
+/// `agent-tab-keys` (hidden desktop, `--e2e-focus`): the person types in the page in front while an agent clicks and
+/// types in the one behind. Every key of the person's goes to their page, none to the agent's.
+pub fn keys(ctx: &Ctx) -> Result<(), String> {
+    let url = format!("{}/tall", ctx.base);
+    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    let s = run.wait_for("the tall page", WAIT, |s| front_title(s, "fb-e2e tall"))?;
+    let tab = tabs(&s)[0]["id"].as_str().unwrap_or_default().to_string();
+    eval(&mut run, &tab, PAGE)?;
+    run.key("ctrl+t")?;
+    run.cmd(json!({"do": "address", "text": format!("{}/page-a", ctx.base)}))?;
+    let s = run.wait_for("page a", WAIT, |s| front_title(s, "fb-e2e page a"))?;
+    let mine = s["active"].as_str().unwrap_or_default().to_string();
+    eval(&mut run, &mine, PAGE)?;
+    run.cmd(json!({"do": "work-tab", "tab": tab, "on": true}))?;
+    run.cmd(json!({"do": "pane-focus", "tab": mine}))?;
+    eval(&mut run, &mine, "i.focus(); 1")?;
+    let mut classes = Vec::new();
+    for round in 0..12 {
+        for kind in ["mousePressed", "mouseReleased"] {
+            // The button, then the field.
+            let y = if round % 2 == 0 { 20 } else { 80 };
+            let p = json!({"type": kind, "x": 50, "y": y, "button": "left", "clickCount": 1});
+            run.cdp_in(Some(&tab), "Input.dispatchMouseEvent", &p)?;
+        }
+        eval(&mut run, &tab, "i.focus(); 1")?;
+        run.cdp_in(Some(&tab), "Input.insertText", &json!({"text": "-"}))?;
+        let s = run.cmd(json!({"do": "os-key", "key": "x"}))?;
+        classes.push(s["keys_class"].to_string());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let agent = eval(&mut run, &tab, "i.value")?;
+    let person = eval(&mut run, &mine, "i.value")?;
+    println!("  the agent's field {agent}, the person's {person}, the keys at {classes:?}");
+    if agent != "-".repeat(12).as_str() {
+        return Err(format!(
+            "the person's keys went to the agent's page: {agent}"
+        ));
+    }
+    // The hidden desktop's window loses the keys for a moment now and then: not every key has to arrive.
+    if person.as_str().is_none_or(|p| p.len() < 6) {
+        return Err(format!("the person's page lost the keys: {person}"));
+    }
+    run.quit()
+}

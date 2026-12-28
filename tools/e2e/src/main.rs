@@ -155,6 +155,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("boot", boot, Needs::Nothing),
     ("tab-perf", tab_perf::perf, Needs::ByName),
     ("hidden-page-probe", agent_tabs::probe, Needs::ByName),
+    ("agent-tab-keys", agent_tabs::keys, Needs::HiddenDesktop),
     ("tab-spam", tab_spam::spam, Needs::ByName),
     ("newtab-smooth", newtab_smooth::smooth, Needs::Nothing),
     (
