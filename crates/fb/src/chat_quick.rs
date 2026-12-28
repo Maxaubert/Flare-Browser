@@ -10,6 +10,7 @@ use fb_agents::chat::{Item, State};
 use fb_agents::{Ask, AskKind, End, Reply};
 use serde_json::Value;
 
+use crate::chat_files::With;
 use crate::chat_glue::ANSWER_AFTER;
 use crate::chat_list::One;
 use crate::chat_tools;
@@ -362,7 +363,8 @@ impl Ctl {
         };
         let seen = self.chat_seen_now(&id);
         let draft = self.chat.chats.get(&id).map(|c| c.draft.clone());
-        let Some(sent) = self.chat_say(&id, shows, Some((told.clone(), !seen))) else {
+        let Some(sent) = self.chat_say(&id, shows, Some((told.clone(), !seen)), With::default())
+        else {
             return self.chat_not_sent(msg);
         };
         if let Some(c) = self.chat.chats.get(&id) {
@@ -722,9 +724,9 @@ mod tests {
     fn a_quick_message_behind_a_running_turn_keeps_its_own_card_and_dot() {
         use fb_agents::Event;
         let mut c = One::new("c".into(), &Default::default());
-        c.said("a", "one");
+        c.said("a", "one", Vec::new());
         assert_eq!(c.apply_told(Event::Took("a".into())), []);
-        c.said("b", "two");
+        c.said("b", "two", Vec::new());
         (c.told.msg, c.told.quick, c.told.carded) = ("b".into(), true, true);
         c.apply_told(Event::Text("A".into()));
         let over = |text: &str, carded, mine| News::Over {
@@ -747,10 +749,10 @@ mod tests {
         );
         assert!(!c.told.quick);
         // Claude takes it into the turn that runs: the card from before it is not its card.
-        c.said("e", "five");
+        c.said("e", "five", Vec::new());
         c.apply_told(Event::Took("e".into()));
         c.told.carded = true;
-        c.said("f", "six");
+        c.said("f", "six", Vec::new());
         c.told.msg = "f".into();
         assert_eq!(c.apply_told(Event::Took("f".into())), [News::Began]);
         c.apply_told(Event::Text("F".into()));
@@ -759,10 +761,10 @@ mod tests {
             [over("F", false, true)]
         );
         // The same with an answer begun: that one ends there, and has its own card.
-        c.said("j", "seven");
+        c.said("j", "seven", Vec::new());
         c.apply_told(Event::Took("j".into()));
         c.apply_told(Event::Text("J".into()));
-        c.said("k", "eight");
+        c.said("k", "eight", Vec::new());
         c.told.sent(WinId(1), "k".into(), true);
         let n = c.apply_told(Event::Took("k".into()));
         assert_eq!(n, [over("J", false, false), News::Began]);
@@ -773,7 +775,7 @@ mod tests {
         );
         // Two quick messages in a row: the first one's end is not the second one's.
         let quick = |c: &mut One, m: &str| {
-            c.said(m, m);
+            c.said(m, m, Vec::new());
             c.told.sent(WinId(1), m.into(), true);
         };
         quick(&mut c, "g");
@@ -802,7 +804,7 @@ mod tests {
         };
         assert_eq!((end, mine), (&End::Failed("why".into()), &true));
         // The tool ended before it took the message.
-        c.said("d", "three");
+        c.said("d", "three", Vec::new());
         c.told.msg = "d".into();
         let n = c.apply_told(Event::Closed {
             error: Some("x".into()),

@@ -8,6 +8,7 @@ use fb_agents::chat::{Item, State};
 use fb_agents::{Ask, AskKind, Chat, End, Reply};
 use serde_json::{Value, json};
 
+use crate::chat_files;
 use crate::quick_agent::{Agent, Pick};
 
 /// Claude's mark, as the quick message bar draws it.
@@ -65,6 +66,11 @@ pub fn document(nonce: &str, theme: &Value) -> String {
 pub enum Req {
     Ready,
     Say(String),
+    /// A file for the message: the page's name for it, its own, its size, and a small picture of it or "".
+    Attach(String, String, usize, String),
+    /// A piece of one, in base64.
+    Piece(String, String),
+    Unattach(String),
     /// "/" was typed: which commands are there?
     Offers,
     Stop,
@@ -96,7 +102,21 @@ pub fn parse(text: &str) -> Option<(String, Req)> {
     let chat = v["chat"].as_str().filter(|c| c.len() <= 40);
     let req = match v["t"].as_str()? {
         "ready" => Req::Ready,
-        "say" => Req::Say(s("text", TEXT_MAX * 4)?),
+        // With files a message may have no words.
+        "say" => Req::Say(
+            v["text"]
+                .as_str()
+                .filter(|t| t.len() <= TEXT_MAX * 4)?
+                .to_string(),
+        ),
+        "attach" => Req::Attach(
+            s("id", 40)?,
+            s("name", 1000)?,
+            usize::try_from(v["size"].as_u64()?).ok()?,
+            v["preview"].as_str()?.to_string(),
+        ),
+        "piece" => Req::Piece(s("id", 40)?, s("data", 900_000)?),
+        "unattach" => Req::Unattach(s("id", 40)?),
         "offers" => Req::Offers,
         "stop" => Req::Stop,
         "reply" => Req::Reply(
@@ -141,7 +161,10 @@ pub fn parse(text: &str) -> Option<(String, Req)> {
 
 fn item(i: &Item) -> Value {
     match i {
-        Item::Mine { text, .. } => json!({"k": "me", "text": text}),
+        Item::Mine { text, files, .. } if files.is_empty() => json!({"k": "me", "text": text}),
+        Item::Mine { text, files, .. } => {
+            json!({"k": "me", "text": text, "files": chat_files::of_message(files)})
+        }
         Item::Note(text) => json!({"k": "note", "text": text}),
         Item::Answer { text, steps, end } => {
             let (end, error) = match end {
@@ -273,7 +296,9 @@ mod tests {
             "",
             "stop",
             r#"{"t":"run"}"#,
-            r#"{"t":"say","text":""}"#,
+            r#"{"t":"say"}"#,
+            r#"{"t":"attach","id":"a","name":"x","size":-1,"preview":""}"#,
+            r#"{"t":"piece","id":"a","data":""}"#,
             r#"{"t":"reply","id":"q","how":"always"}"#,
             r#"{"t":"reply","how":"allow"}"#,
             r#"{"t":"answers","id":"q","answers":[1]}"#,

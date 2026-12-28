@@ -92,7 +92,7 @@ fn up() -> Codex {
 /// In a turn for the message "a".
 fn in_turn() -> Codex {
     let mut c = up();
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     let (how, p) = one(&mut c);
     assert_eq!(
         (how.as_str(), &p["model"]),
@@ -149,7 +149,7 @@ fn an_answer_in_pieces_with_a_step_between() {
     // Another model is for the next turn.
     c.model("gpt-6-sol");
     assert_eq!(sent(&mut c).len(), 0);
-    c.say("b", "More");
+    c.say("b", "More", &[]);
     let (how, p) = one(&mut c);
     assert_eq!(
         (how.as_str(), &p["model"]),
@@ -161,8 +161,8 @@ fn an_answer_in_pieces_with_a_step_between() {
 fn what_is_said_before_it_is_up_waits() {
     let mut c = codex(Some(T));
     c.hello();
-    c.say("a", "Hi");
-    c.say("b", "And");
+    c.say("a", "Hi", &[]);
+    c.say("b", "And", &[]);
     assert_eq!(one(&mut c).0, "initialize");
     ok(&mut c, &json!({}));
     c.lines();
@@ -188,10 +188,10 @@ fn what_is_said_before_it_is_up_waits() {
 fn a_message_the_turn_did_not_take_begins_the_next_one() {
     // Refused while the turn runs: it waits for its end.
     let mut c = in_turn();
-    c.say("b", "Two");
+    c.say("b", "Two", &[]);
     assert_eq!(one(&mut c).0, "turn/steer");
     assert_eq!(no(&mut c, "no active turn to steer"), []);
-    c.say("c", "Three");
+    c.say("c", "Three", &[]);
     assert_eq!(sent(&mut c).len(), 0);
     assert_eq!(
         end(&mut c, "completed", &Value::Null),
@@ -207,7 +207,7 @@ fn a_message_the_turn_did_not_take_begins_the_next_one() {
 
     // The turn ended before the answer to it: it goes once.
     let mut c = in_turn();
-    c.say("b", "Two");
+    c.say("b", "Two", &[]);
     let steer = c.requests;
     c.lines();
     end(&mut c, "completed", &Value::Null);
@@ -223,12 +223,12 @@ fn a_turn_that_fails_before_it_took_the_message_is_its_answer() {
     let why = json!({"message": "The 'x' model is not supported."});
     let failed = || Event::TurnEnd(End::Failed("The 'x' model is not supported.".into()));
     let mut c = up();
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     ok(&mut c, &json!({"turn": {"id": "t1"}}));
     let got = end(&mut c, "failed", &why);
     assert_eq!(got, [Event::Took("a".into()), failed()]);
     c.lines();
-    c.say("b", "Hi");
+    c.say("b", "Hi", &[]);
     let got = no(&mut c, "The 'x' model is not supported.");
     assert_eq!(got, [Event::Took("b".into()), failed()]);
     // A try of its own again is no end.
@@ -241,7 +241,7 @@ fn a_turn_that_fails_before_it_took_the_message_is_its_answer() {
 fn a_stop_reaches_a_turn_that_has_no_id_yet() {
     let stopped = [Event::TurnEnd(End::Stopped)];
     let mut c = up();
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     c.stop();
     c.lines();
     ok(&mut c, &json!({"turn": {"id": "t1"}}));
@@ -251,7 +251,7 @@ fn a_stop_reaches_a_turn_that_has_no_id_yet() {
         ("turn/interrupt", &json!("t1"))
     );
     // Said after the stop: it is the next turn's.
-    c.say("b", "Go on");
+    c.say("b", "Go on", &[]);
     assert_eq!(sent(&mut c).len(), 0);
     assert_eq!(end(&mut c, "interrupted", &Value::Null), stopped);
     assert_eq!(one(&mut c).1["clientUserMessageId"], "b");
@@ -259,7 +259,7 @@ fn a_stop_reaches_a_turn_that_has_no_id_yet() {
     // A stop is for all that was said before it, however the turn ends.
     for refused in [false, true] {
         let mut c = in_turn();
-        c.say("b", "Two");
+        c.say("b", "Two", &[]);
         let steer = c.requests;
         c.stop();
         if refused {
@@ -274,14 +274,14 @@ fn a_stop_reaches_a_turn_that_has_no_id_yet() {
             [Event::TurnEnd(End::Done), Event::TurnEnd(End::Stopped)]
         );
         assert_eq!(sent(&mut c).len(), 0, "refused: {refused}");
-        c.say("c", "Three");
+        c.say("c", "Three", &[]);
         assert_eq!(one(&mut c).1["clientUserMessageId"], "c");
     }
 
     // Before the session is up.
     let mut c = codex(None);
     c.hello();
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     c.stop();
     ok(&mut c, &json!({}));
     ok(&mut c, &json!({"account": {}, "requiresOpenaiAuth": true}));
@@ -568,10 +568,10 @@ fn the_archived_list_ends_it() {
 #[test]
 fn a_turn_that_never_names_its_message_does_not_begin_again() {
     let mut c = up();
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     assert_eq!(one(&mut c).0, "turn/start");
     ok(&mut c, &json!({"turn": {"id": "t1"}}));
-    c.say("b", "More");
+    c.say("b", "More", &[]);
     assert_eq!(one(&mut c).0, "turn/steer");
     let e = end(&mut c, "completed", &Value::Null);
     assert_eq!(e, [Event::Took("a".into()), Event::TurnEnd(End::Done)]);
@@ -670,4 +670,20 @@ fn its_skills_come_from_a_short_talk() {
     assert_eq!(s.line(&r.to_string()), Err(Ok(all)));
     let no = s.line(r#"{"id":2,"error":{"message":"no"}}"#);
     assert_eq!(no, Err(Err("no".into())));
+}
+
+#[test]
+fn a_picture_goes_by_its_path() {
+    let mut c = up();
+    let p = crate::Picture {
+        kind: "image/png".into(),
+        file: "C:\\chat\\files\\1-a.png".into(),
+        data: "QUJD".into(),
+    };
+    c.say("a", "", &[p]);
+    let (_, p) = one(&mut c);
+    assert_eq!(
+        p["input"],
+        json!([{"type": "localImage", "path": "C:\\chat\\files\\1-a.png"}])
+    );
 }

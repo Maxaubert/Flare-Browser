@@ -6,7 +6,7 @@
   // Each word names the chat it is about: the app may have gone to another one since.
   const tell = (t, more) => host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
-  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
+  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), clip: icon('m14.5 8.300-5.800 5.800a3.300 3.300 0 0 1-4.700-4.700l6-6a2.200 2.200 0 0 1 3.100 3.100l-5.900 5.900a1.100 1.100 0 0 1-1.600-1.600l5.300-5.300'), file: icon('M5 2.500h5.500L14 6v9.500H5zM10.500 2.500V6H14'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
   const LOGO = { claude: '__CLAUDE__', codex: '__CODEX__', agy: '__AGY__' };
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
@@ -17,7 +17,18 @@
 
   svg($('new'), I.plus); svg($('close'), I.x); svg($('all'), I.clock); svg($('down'), I.down);
 
-  function mine(it) { return el('div', 'me', it.text); }
+  // A picture, or a file by its name. `preview` is a small picture in the page's own words: nothing is loaded.
+  function thing(f) {
+    const box = el('div', f.preview ? 'pic' : 'file');
+    if (f.preview) { const i = el('img'); i.src = f.preview; i.alt = f.name; i.title = f.name; i.draggable = false; box.append(i); } else { svg(box, I.file); box.append(el('span', '', f.name)); box.title = f.name; }
+    return box;
+  }
+  function mine(it) {
+    if (!it.files) return el('div', 'me', it.text);
+    const wrap = el('div', 'mine'), all = el('div', 'things'); all.append(...it.files.map(thing)); wrap.append(all);
+    if (it.text) wrap.append(el('div', 'me', it.text));
+    return wrap;
+  }
   const note = (it) => el('p', 'turned', it.text);
   function answer(it, n) {
     const box = el('div', 'ai');
@@ -205,9 +216,9 @@
     if (!was) (list.querySelector('.on .go') || list.querySelector('.go') || $('all')).focus();
   }
   function button() {
-    const stop = now.state === 'working' && !field.value.trim();
+    const stop = now.state === 'working' && !full();
     if (send.dataset.is !== String(stop)) { svg(send, stop ? I.stop : I.up); send.dataset.is = stop; send.setAttribute('aria-label', stop ? 'Stop' : 'Send'); send.title = stop ? 'Stop' : 'Send'; }
-    send.disabled = !stop && !field.value.trim();
+    send.disabled = !stop && (!full() || waits());
   }
   function theme(m) {
     const s = document.documentElement.style;
@@ -215,6 +226,57 @@
     s.colorScheme = m.dark ? 'dark' : 'light'; s.setProperty('--good', m.dark ? '#7fc99a' : '#2f7d4c'); s.setProperty('--shade', m.dark ? '40%' : '14%');
     document.body.classList.toggle('still', !m.motion);
   }
+
+  // Pictures and files: the app has them, and this page draws what the app says.
+  let held = [], count = 0;
+  const waits = () => held.some((f) => !f.ready), full = () => field.value.trim() || held.length;
+  const STEP = 3 * 180000;
+  async function small(file) {
+    if (!/^image\/(png|jpeg|gif|webp|bmp|avif)$/.test(file.type)) return '';
+    try {
+      const b = await createImageBitmap(file), k = Math.min(1, 360 / Math.max(b.width, b.height)), c = el('canvas');
+      c.width = Math.max(1, Math.round(b.width * k)); c.height = Math.max(1, Math.round(b.height * k));
+      const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, c.width, c.height); b.close();
+      return [0.8, 0.5, 0.2].map((q) => c.toDataURL('image/webp', q)).find((u) => u.length < 80000) || '';
+    } catch { return ''; }
+  }
+  const base64 = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
+  let line = Promise.resolve();
+  function attach(files) {
+    const chat = now.chat;
+    // One after the other, in the order they were given.
+    for (const file of files) line = line.then(async () => {
+      const id = `f${Date.now().toString(36)}-${++count}`, about = { id, chat };
+      tell('attach', { ...about, name: file.name || 'picture.png', size: file.size, preview: await small(file) });
+      if (file.size > 25 * 1024 * 1024) return;
+      try { for (let n = 0; n < file.size; n += STEP) tell('piece', { ...about, data: await base64(file.slice(n, n + STEP)) }); } catch { tell('unattach', about); }
+    });
+    field.focus();
+  }
+  function files(m) {
+    held = m.rows;
+    const box = $('files'); box.hidden = !held.length && !m.note;
+    box.replaceChildren(...held.map((f) => {
+      const t = thing(f), x = svg(el('button', 'off'), I.x); t.setAttribute('role', 'listitem'); t.classList.toggle('waits', !f.ready);
+      x.type = 'button'; x.title = 'Remove'; x.setAttribute('aria-label', `Remove ${f.name}`); x.onclick = () => { tell('unattach', { id: f.id }); field.focus(); };
+      t.append(x); return t;
+    }));
+    if (m.note) { const p = el('p', '', m.note); p.setAttribute('role', 'alert'); box.append(p); }
+    button();
+  }
+  svg($('clip'), I.clip);
+  $('clip').onclick = () => $('pick').click();
+  $('pick').onchange = () => { attach([...$('pick').files]); $('pick').value = ''; };
+  field.onpaste = (e) => {
+    const all = [...e.clipboardData.files];
+    // Cells and formatted text come with a picture of themselves: the words are what is meant.
+    if (!all.length || e.clipboardData.getData('text/plain').trim()) return;
+    e.preventDefault(); attach(all);
+  };
+  const brings = (e) => e.dataTransfer?.types.includes('Files') && list.hidden;
+  document.addEventListener('dragover', (e) => { if (brings(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $('drop').hidden = false; } else if (e.target !== field) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; } });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').hidden = true; });
+  document.addEventListener('drop', (e) => { $('drop').hidden = true; if (brings(e)) { e.preventDefault(); attach([...e.dataTransfer.files]); } else if (e.target !== field) e.preventDefault(); });
 
   // The "/" menu: the tool's commands and skills, while the message is one word that begins with "/".
   const cmds = $('cmds');
@@ -272,14 +334,15 @@
   $('foot').onsubmit = (e) => {
     e.preventDefault();
     const text = field.value.trim();
-    if (text) { clearTimeout(later); later = 0; tell('say', { text }); field.value = ''; slash(); stick = true; button(); } else if (now.state === 'working') tell('stop');
+    if (held.length && waits()) return;
+    if (full()) { clearTimeout(later); later = 0; tell('say', { text }); field.value = ''; slash(); stick = true; button(); } else if (now.state === 'working') tell('stop');
   };
   // The app keeps what is typed: this page is made anew when the chat opens in another window.
   let later = 0;
   const keep = () => { if (later) { clearTimeout(later); later = 0; tell('draft', { text: field.value }); } };
   field.oninput = () => { button(); slash(); clearTimeout(later); later = setTimeout(keep, 300); };
   field.onblur = keep;
-  field.onkeydown = (e) => { if (slashKey(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (field.value.trim() && !e.repeat) $('foot').requestSubmit(); } };
+  field.onkeydown = (e) => { if (slashKey(e)) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (full() && !e.repeat) $('foot').requestSubmit(); } };
   $('new').onclick = () => { tell('new'); field.focus(); };
   $('all').onclick = () => tell('list', { on: list.hidden });
   list.onkeydown = (e) => {
@@ -321,6 +384,6 @@
   document.addEventListener('keydown', (e) => { if (list.hidden && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
   new ResizeObserver(() => { document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px'); if (stick) toFoot(); }).observe($('foot'));
   new ResizeObserver(() => { if (stick) toFoot(); }).observe(log);
-  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
+  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'files') files(m); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
   button(); tell('ready');
 })();

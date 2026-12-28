@@ -25,7 +25,13 @@ const cx = { agent: 'codex', model: 'gpt-6-sol', name: 'GPT-6 Sol', asker: 'Code
 const ag = { agent: 'agy', model: 'gemini-4-neon-medium', name: 'Gemini 4 Neon', asker: 'Antigravity' };
 const cmdRows = [['compact', 'Make the chat shorter for the tool, and go on', '[what to keep]'], ['context', 'What fills the memory of this chat', ''], ['compare', 'Compare two or more products in a table', '[products]'], ['recipe', 'Turn the page into a shopping list and short steps', ''], ['shop:deal', 'Is this a good price? Looks at other shops first', '[address]'], ['summary', 'The page in five lines', '']];
 const offers = (state, rows, name = 'Claude') => ({ t: 'offers', state, name, rows });
+// A drawn picture: nothing of a shop's is in here.
+const art = (a, b) => `(() => { const c = document.createElement('canvas'); c.width = 360; c.height = 250; const g = c.getContext('2d'), l = g.createLinearGradient(0, 0, 360, 250); l.addColorStop(0, '${a}'); l.addColorStop(1, '${b}'); g.fillStyle = l; g.fillRect(0, 0, 360, 250); g.strokeStyle = '#fff'; g.lineWidth = 16; g.beginPath(); g.arc(180, 135, 62, Math.PI, 0); g.stroke(); g.fillStyle = '#fff'; g.fillRect(104, 130, 30, 60); g.fillRect(226, 130, 30, 60); return c.toDataURL('image/webp', .8); })()`;
+const files = (rows, note = '') => ({ t: 'files', rows, note });
 const S = {
+  attach: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { type: 'Which of these fits me best?', more: files([{ id: '1', name: 'one.png', preview: 'ART1', ready: true }, { id: '2', name: 'two.png', preview: 'ART2', ready: false }, { id: '3', name: 'Headphones test 2026.pdf', preview: '', ready: true }]) }),
+  attachnote: chat([], { more: files([], 'film.mp4 is too large: 25 MB is the most.') }),
+  attached: chat([{ k: 'me', text: 'What is this, and is it any good?', files: [{ name: 'one.png', preview: 'ART1' }] }, ai('Over-ear headphones with a thick headband.'), { k: 'me', text: '', files: [{ name: 'one.png', preview: 'ART1' }, { name: 'two.png', preview: 'ART2' }, { name: 'Headphones test 2026.pdf', preview: '' }] }, ai('The first one. The test gives it the best sound.')]),
   slash: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { type: '/', more: offers('ready', cmdRows) }),
   slashc: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { type: '/com', more: offers('ready', cmdRows) }),
   slashwait: chat([], { type: '/', more: offers('asked', []) }),
@@ -46,7 +52,7 @@ const S = {
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 for (const t of only.length ? only : ['oled', 'light']) for (const [n, m] of Object.entries(S)) {
   if (some.length && !some.some((x) => n.startsWith(x))) continue;
-  const stub = `window.chrome=window.chrome||{};chrome.webview={postMessage(){setTimeout(()=>{for(const m of ${JSON.stringify([theme(t), m, ...(m.more ? [m.more] : [])]).replace(/</g, '\\u003c')})cb({data:m})},0)},addEventListener(_,f){cb=f}};let cb;`;
+  const stub = `window.chrome=window.chrome||{};chrome.webview={postMessage(){setTimeout(()=>{for(const m of ${JSON.stringify([theme(t), m, ...(m.more ? [m.more] : [])]).replace(/</g, '\\u003c').replaceAll('"ART1"', art('#e2574c', '#5b2a86')).replaceAll('"ART2"', art('#2a9d8f', '#1d3557'))})cb({data:m})},0)},addEventListener(_,f){cb=f}};let cb;`;
   const js = stub + read('md.js') + read('chat.js').replaceAll('__CLAUDE__', () => claude).replaceAll('__CODEX__', () => codex).replaceAll('__AGY__', () => agy) + (m.type ? `;setTimeout(()=>{const f=document.getElementById('in');f.value=${JSON.stringify(m.type)};f.dispatchEvent(new Event('input'))},50)` : '') + (m.open ? ";setTimeout(()=>document.getElementById('model').click(),50)" : '');
   const f = join(here, `${t}-${n}.html`);
   writeFileSync(f, read('index.html').replace('__CSS__', () => read('chat.css')).replace('__JS__', () => js).replaceAll('__NONCE__', 'x'));

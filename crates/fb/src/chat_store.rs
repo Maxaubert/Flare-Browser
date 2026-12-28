@@ -14,11 +14,12 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant, SystemTime};
 
 use fb_agents::End;
-use fb_agents::chat::{Item, Step};
+use fb_agents::chat::{Attached, Item, Step};
 use fb_guard::read_capped;
 use fb_win::atomic::write_atomic;
 use serde_json::{Value, json};
 
+use crate::chat_files::{is_ours, preview_of};
 use crate::quick_agent::{Agent, Pick};
 
 /// A chat goes this long after its last message.
@@ -81,7 +82,11 @@ pub fn folder(profile: &Path, id: &str) -> Option<PathBuf> {
 
 fn line(i: &Item) -> Value {
     match i {
-        Item::Mine { text, .. } => json!({"me": text}),
+        Item::Mine { text, files, .. } if files.is_empty() => json!({"me": text}),
+        Item::Mine { text, files, .. } => {
+            let files = files.iter().map(|f| json!([f.name, f.file, f.picture]));
+            json!({"me": text, "files": files.collect::<Vec<_>>()})
+        }
         Item::Note(text) => json!({"note": text}),
         Item::Answer { text, steps, end } => {
             let steps: Vec<Value> = steps.iter().map(|s| json!([s.title, s.ok])).collect();
@@ -98,9 +103,19 @@ fn line(i: &Item) -> Value {
 
 fn item(v: &Value) -> Option<Item> {
     if let Some(t) = v["me"].as_str() {
+        let files = v["files"].as_array().into_iter().flatten();
+        let files = files.filter_map(|f| {
+            Some(Attached {
+                name: crate::helper::clean_text(f[0].as_str()?, 200),
+                file: f[1].as_str().filter(|f| is_ours(f))?.to_string(),
+                picture: f[2] == true,
+                preview: "".into(),
+            })
+        });
         return Some(Item::Mine {
             id: String::new(),
             text: t.to_string(),
+            files: files.collect(),
         });
     }
     if let Some(t) = v["note"].as_str() {
@@ -199,9 +214,19 @@ pub fn read(profile: &Path, id: &str) -> Result<Vec<Item>, String> {
     let all = all?;
     let all = String::from_utf8_lossy(&all);
     let lines = all.lines().skip(1);
-    Ok(lines
+    let mut items: Vec<Item> = lines
         .filter_map(|l| item(&serde_json::from_str(l).ok()?))
-        .collect())
+        .collect();
+    if let Some(dir) = folder(profile, id) {
+        for i in &mut items {
+            if let Item::Mine { files, .. } = i {
+                for f in files.iter_mut().filter(|f| f.picture) {
+                    f.preview = preview_of(&dir, &f.file);
+                }
+            }
+        }
+    }
+    Ok(items)
 }
 
 /// What is there: the chats, and the ids of those that are not wholly gone yet.
@@ -504,6 +529,7 @@ mod tests {
         Item::Mine {
             id: String::new(),
             text: t.into(),
+            files: Vec::new(),
         }
     }
 
@@ -542,6 +568,15 @@ mod tests {
             answer(Some(End::Done)),
             Item::Note("Codex goes on from here".into()),
             answer(Some(failed)),
+            Item::Mine {
+                id: String::new(),
+                text: String::new(),
+                files: vec![Attached {
+                    name: "a.pdf".into(),
+                    file: "files/1-a.pdf".into(),
+                    ..Attached::default()
+                }],
+            },
         ];
         save(d.path(), A, &text(&h, &items));
         assert_eq!(read(d.path(), A).unwrap(), items);

@@ -1,0 +1,448 @@
+//! Pictures and files that go with a message of the chat (docs/chat-plan.md step 7).
+//!
+//! The page reads what the person pasted, dropped or picked and hands it over in pieces; the app keeps a copy in the
+//! chat's own folder, which goes with the chat. A picture is given to the tool as a picture, any other file as its path in
+//! the message (as T3 Code does it: `attachmentPrompt.ts`, MIT). The copies have a number before their name: a file called
+//! `CLAUDE.md` or `AGENTS.md` must not become the tool's own instructions.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use fb_agents::Picture;
+use fb_agents::chat::Attached;
+use serde_json::{Value, json};
+
+use crate::chat_list::One;
+use crate::{Ctl, chat_store, downloads, with_app};
+
+/// The most that goes with one message: files, bytes of one, and bytes of all.
+pub const MOST: usize = 20;
+pub const FILE_MAX: usize = 25 * 1024 * 1024;
+pub const ALL_MAX: usize = 50 * 1024 * 1024;
+/// A larger picture goes as a file: the tool makes it smaller itself.
+const PICTURE_MAX: usize = 10 * 1024 * 1024;
+/// The longest `data:` address of a small picture.
+pub const PREVIEW_MAX: usize = 80_000;
+/// The folder in the chat's own, and what a small picture's file has behind its picture's name.
+const FILES: &str = "files";
+const PREVIEW: &str = ".small";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// Its pieces come.
+    Comes,
+    Saves,
+    Ready,
+}
+
+/// A file that is not sent yet.
+#[derive(Debug)]
+pub struct Loose {
+    /// The page's name for it.
+    id: String,
+    size: usize,
+    /// Base64, as it comes.
+    data: String,
+    step: Step,
+    file: Attached,
+    picture: Option<Picture>,
+}
+
+/// What goes with a message.
+#[derive(Debug, Clone, Default)]
+pub struct With {
+    pub files: Vec<Attached>,
+    pub pictures: Vec<Picture>,
+}
+
+/// The kind of a picture that every tool takes, by its first bytes.
+fn picture_kind(b: &[u8]) -> Option<&'static str> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if b.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// A small picture for the page: nothing but a `data:` address of one.
+pub fn is_preview(s: &str) -> bool {
+    let data = ["webp", "png", "jpeg"]
+        .iter()
+        .find_map(|k| s.strip_prefix(&format!("data:image/{k};base64,")));
+    s.len() <= PREVIEW_MAX
+        && data.is_some_and(|d| {
+            d.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+        })
+}
+
+/// How a chat's file names `f`, a path of ours in the chat's folder; `None` for any other.
+pub fn is_ours(f: &str) -> bool {
+    f.strip_prefix(FILES)
+        .and_then(|f| f.strip_prefix('/'))
+        .is_some_and(|n| !n.is_empty() && !n.contains(['/', '\\', ':']) && n != "." && n != "..")
+}
+
+/// Writes the file `name` into `folder`. Its path from there, and what it is as a picture.
+fn keep(
+    folder: &Path,
+    name: &str,
+    data: &Arc<str>,
+    preview: &str,
+) -> Result<(String, Option<Picture>), String> {
+    let bytes = STANDARD
+        .decode(data.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let dir = folder.join(FILES);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = downloads::clean_file_name(name);
+    for n in 1..10_000 {
+        let own = format!("{n}-{name}");
+        let file = dir.join(&own);
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&file);
+        let mut to = match made {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        if let Err(e) = std::io::Write::write_all(&mut to, &bytes) {
+            drop(to);
+            let _ = std::fs::remove_file(&file);
+            return Err(e.to_string());
+        }
+        let kind = picture_kind(&bytes).filter(|_| bytes.len() <= PICTURE_MAX);
+        if kind.is_some() && !preview.is_empty() {
+            // Without it the page shows the name.
+            let _ = std::fs::write(dir.join(format!("{own}{PREVIEW}")), preview);
+        }
+        let picture = kind.map(|k| Picture {
+            kind: k.into(),
+            file,
+            data: data.clone(),
+        });
+        return Ok((format!("{FILES}/{own}"), picture));
+    }
+    Err("too many files of that name".into())
+}
+
+fn drop_file(folder: &Path, file: &str) {
+    if is_ours(file) {
+        let _ = std::fs::remove_file(folder.join(file));
+        let _ = std::fs::remove_file(folder.join(format!("{file}{PREVIEW}")));
+    }
+}
+
+/// The small picture of `file`, as it was kept.
+pub fn preview_of(folder: &Path, file: &str) -> Arc<str> {
+    let f = std::fs::File::open(folder.join(format!("{file}{PREVIEW}"))).ok();
+    let s = f.and_then(|f| fb_guard::read_capped_string(f, PREVIEW_MAX as u64).ok());
+    s.filter(|s| is_preview(s)).unwrap_or_default().into()
+}
+
+/// The person's `text` with the paths of what goes along and is no picture for the tool. `folder`: the chat's.
+pub fn with_paths(text: &str, with: &With, folder: &Path) -> String {
+    let files = with.files.iter().filter(|f| !f.picture);
+    let paths: Vec<String> = files
+        .map(|f| {
+            let own = f.file.replace('/', std::path::MAIN_SEPARATOR_STR);
+            format!("- {}", folder.join(own).display())
+        })
+        .collect();
+    if paths.is_empty() {
+        return text.to_string();
+    }
+    let all = format!("Files that I attached:\n{}", paths.join("\n"));
+    if text.is_empty() {
+        all
+    } else {
+        format!("{text}\n\n{all}")
+    }
+}
+
+/// For the page: what is attached and not sent.
+pub fn page(all: &[Loose], note: &str) -> Value {
+    let rows = all.iter().map(|l| {
+        json!({
+            "id": l.id, "name": l.file.name, "preview": &*l.file.preview, "ready": l.step == Step::Ready,
+        })
+    });
+    json!({"t": "files", "rows": rows.collect::<Vec<_>>(), "note": note})
+}
+
+/// The same of a message.
+pub fn of_message(files: &[Attached]) -> Value {
+    let rows = files
+        .iter()
+        .map(|f| json!({"name": f.name, "preview": &*f.preview}));
+    rows.collect()
+}
+
+impl One {
+    /// All that is attached goes with a message now. `None`: some of it is not here yet.
+    pub fn take_files(&mut self) -> Option<With> {
+        if self.attach.iter().any(|l| l.step != Step::Ready) {
+            return None;
+        }
+        let mut out = With::default();
+        for l in std::mem::take(&mut self.attach) {
+            out.files.push(l.file);
+            out.pictures.extend(l.picture);
+        }
+        Some(out)
+    }
+
+    /// The page has a file of `size` bytes. Why it cannot go along, if so.
+    fn attach(&mut self, id: &str, name: &str, size: usize, preview: &str) -> Result<(), String> {
+        let all: usize = self.attach.iter().map(|l| l.size).sum();
+        let name = crate::helper::clean_text(name, 200);
+        let mb = |n: usize| n / (1024 * 1024);
+        if self.attach.iter().any(|l| l.id == id) {
+            return Err(String::new());
+        } else if self.attach.len() >= MOST {
+            return Err(format!("At most {MOST} files go with one message."));
+        } else if size == 0 {
+            return Err(format!("{name} is empty."));
+        } else if size > FILE_MAX {
+            return Err(format!(
+                "{name} is too large: {} MB is the most.",
+                mb(FILE_MAX)
+            ));
+        } else if all + size > ALL_MAX {
+            return Err(format!(
+                "That is too much for one message: {} MB is the most.",
+                mb(ALL_MAX)
+            ));
+        }
+        let preview = Some(preview).filter(|p| is_preview(p)).unwrap_or_default();
+        self.attach.push(Loose {
+            id: id.to_string(),
+            size,
+            data: String::new(),
+            step: Step::Comes,
+            file: Attached {
+                name,
+                file: String::new(),
+                picture: false,
+                preview: preview.into(),
+            },
+            picture: None,
+        });
+        Ok(())
+    }
+
+    /// The next piece of a file. True: that was the last one.
+    fn piece(&mut self, id: &str, data: &str) -> Option<bool> {
+        let l = self.attach.iter_mut();
+        let l = l
+            .into_iter()
+            .find(|l| l.id == id && l.step == Step::Comes)?;
+        let whole = l.size.div_ceil(3) * 4;
+        if l.data.len() + data.len() > whole {
+            return None;
+        }
+        l.data.reserve_exact(whole - l.data.len());
+        l.data.push_str(data);
+        Some(l.data.len() == whole)
+    }
+}
+
+impl Ctl {
+    pub(crate) fn chat_attach(&mut self, id: &str, file: (&str, &str, usize), preview: &str) {
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
+        let (of, name, size) = file;
+        c.attach_note = c.attach(of, name, size, preview).err().unwrap_or_default();
+    }
+
+    /// A piece of the file `of`; with the last one it is written, on the files' thread.
+    pub(crate) fn chat_piece(&mut self, id: &str, of: &str, data: &str) {
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
+        if c.piece(of, data) != Some(true) {
+            return;
+        }
+        let Some(l) = c.attach.iter_mut().find(|l| l.id == of) else {
+            return;
+        };
+        l.step = Step::Saves;
+        let data: Arc<str> = std::mem::take(&mut l.data).into();
+        let (name, preview) = (l.file.name.clone(), l.file.preview.clone());
+        let (id, of) = (id.to_string(), of.to_string());
+        self.chat.chats.store.then(move |p| {
+            let kept = chat_store::folder(p, &id)
+                .ok_or_else(|| "not a chat's id".to_string())
+                .and_then(|f| keep(&f, &name, &data, &preview));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |c| c.chat_file_kept(&id, &of, kept));
+            });
+        });
+    }
+
+    fn chat_file_kept(
+        &mut self,
+        id: &str,
+        of: &str,
+        kept: Result<(String, Option<Picture>), String>,
+    ) {
+        let c = self.chat.chats.get(id);
+        let at = c.and_then(|c| Some((c.attach.iter().position(|l| l.id == of)?, c)));
+        match (at, kept) {
+            (Some((n, c)), Ok((file, picture))) => {
+                let l = &mut c.attach[n];
+                (l.file.file, l.file.picture) = (file, picture.is_some());
+                if picture.is_none() {
+                    l.file.preview = "".into();
+                }
+                (l.picture, l.step) = (picture, Step::Ready);
+            }
+            (Some((n, c)), Err(e)) => {
+                log::warn!("a file for the chat was not kept: {e}");
+                let l = c.attach.remove(n);
+                c.attach_note = format!("{} could not be saved.", l.file.name);
+            }
+            // It was taken away meanwhile.
+            (None, Ok((file, _))) => self.chat_file_drop(id, file),
+            (None, Err(_)) => {}
+        }
+        self.chat_push(false);
+        self.write_state();
+    }
+
+    pub(crate) fn chat_unattach(&mut self, id: &str, of: &str) {
+        let Some(c) = self.chat.chats.get(id) else {
+            return;
+        };
+        c.attach_note.clear();
+        if let Some(n) = c.attach.iter().position(|l| l.id == of) {
+            let file = c.attach.remove(n).file.file;
+            self.chat_file_drop(id, file);
+        }
+    }
+
+    fn chat_file_drop(&self, id: &str, file: String) {
+        let id = id.to_string();
+        self.chat.chats.store.then(move |p| {
+            if let Some(f) = chat_store::folder(p, &id) {
+                drop_file(&f, &file);
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quick_agent::Pick;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+    fn b64(b: &[u8]) -> Arc<str> {
+        STANDARD.encode(b).into()
+    }
+
+    #[test]
+    fn a_file_is_kept_under_a_name_that_is_no_instruction() {
+        let d = tempfile::tempdir().unwrap();
+        let small = "data:image/webp;base64,QUJD";
+        let (a, p) = keep(d.path(), "..\\..\\CLAUDE.md", &b64(b"hi"), small).unwrap();
+        assert_eq!((a.as_str(), p), ("files/1-CLAUDE.md", None));
+        assert_eq!(std::fs::read(d.path().join(&a)).unwrap(), b"hi");
+        assert_eq!(&*preview_of(d.path(), &a), "", "no picture has none");
+        let (b, _) = keep(d.path(), "CLAUDE.md", &b64(b"two"), "").unwrap();
+        assert_eq!(b, "files/2-CLAUDE.md");
+        // What it is, its bytes say, not its name.
+        let (c, p) = keep(d.path(), "x.txt", &b64(PNG), small).unwrap();
+        let p = p.expect("a picture");
+        assert_eq!((p.kind.as_str(), &*p.data), ("image/png", &*b64(PNG)));
+        assert_eq!(&*preview_of(d.path(), &c), small);
+        assert!(is_ours(&a) && is_ours(&c));
+        drop_file(d.path(), &c);
+        assert_eq!(std::fs::read_dir(d.path().join(FILES)).unwrap().count(), 2);
+        assert!(keep(d.path(), "x", &"%%%".into(), "").is_err());
+    }
+
+    #[test]
+    fn only_a_file_of_ours_and_a_small_picture_are_taken_from_the_disk() {
+        for bad in [
+            "",
+            "files",
+            "files/",
+            "files/..",
+            "files/a/b",
+            "files/a\\b",
+            "files/C:x",
+            "/files/a",
+            "../a",
+            "C:\\a",
+        ] {
+            assert!(!is_ours(bad), "{bad}");
+        }
+        assert!(is_preview("data:image/png;base64,QUJD+/=="));
+        for bad in [
+            "",
+            "https://a.no/x.png",
+            "data:text/html;base64,QUJD",
+            "data:image/svg+xml;base64,QUJD",
+            "data:image/png;base64,\"onload=",
+        ] {
+            assert!(!is_preview(bad), "{bad}");
+        }
+        assert!(!is_preview(&format!(
+            "data:image/png;base64,{}",
+            "A".repeat(PREVIEW_MAX)
+        )));
+    }
+
+    #[test]
+    fn a_file_comes_in_pieces_and_never_more_than_it_said() {
+        let mut c = One::new("a".into(), &Pick::default());
+        assert_eq!(c.attach("1", "a.txt", 4, ""), Ok(()));
+        assert_eq!(c.piece("2", "QUJD"), None);
+        assert_eq!(c.piece("1", "QUJD"), Some(false));
+        assert!(c.take_files().is_none(), "it is not here yet");
+        assert_eq!(c.piece("1", "RAAAA"), None);
+        assert_eq!(c.piece("1", "RA=="), Some(true));
+        assert!(c.attach("3", "b", FILE_MAX + 1, "").is_err());
+        assert!(c.attach("3", "b", 0, "").is_err());
+        assert_eq!(c.attach("3", "b", FILE_MAX, ""), Ok(()));
+        assert!(c.attach("4", "c", FILE_MAX, "").is_err(), "all of them");
+        for n in 0..18 {
+            assert_eq!(c.attach(&format!("n{n}"), "x", 1, ""), Ok(()));
+        }
+        assert!(c.attach("5", "x", 1, "").is_err());
+    }
+
+    #[test]
+    fn files_go_as_paths_and_pictures_do_not() {
+        let f = |file: &str, picture| Attached {
+            name: "x".into(),
+            file: file.into(),
+            picture,
+            ..Attached::default()
+        };
+        let dir = Path::new("C:\\p\\chats\\a");
+        let mut w = With {
+            files: vec![f("files/1-a.png", true)],
+            ..With::default()
+        };
+        assert_eq!(with_paths("Hi", &w, dir), "Hi");
+        assert_eq!(with_paths("", &w, dir), "");
+        w.files.push(f("files/2-b.pdf", false));
+        let list = "Files that I attached:\n- C:\\p\\chats\\a\\files\\2-b.pdf";
+        assert_eq!(with_paths("Hi", &w, dir), format!("Hi\n\n{list}"));
+        assert_eq!(with_paths("", &w, dir), list);
+    }
+}

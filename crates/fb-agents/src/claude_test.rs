@@ -371,3 +371,28 @@ fn a_command_that_only_prints_has_an_answer() {
         ]
     );
 }
+
+#[test]
+fn pictures_go_before_the_words() {
+    let mut c = Claude::default();
+    let p = crate::Picture {
+        kind: "image/png".into(),
+        file: "C:\\chat\\files\\1-a.png".into(),
+        data: "QUJD".into(),
+    };
+    let of =
+        |l: String| serde_json::from_str::<Value>(&l).expect("json")["message"]["content"].clone();
+    assert_eq!(of(c.say("a", "Hi", &[])), "Hi");
+    let v = of(c.say("a", "/look at it", std::slice::from_ref(&p)));
+    assert_eq!(
+        (
+            &v[0]["type"],
+            &v[0]["source"]["data"],
+            &v[0]["source"]["media_type"]
+        ),
+        (&json!("image"), &json!("QUJD"), &json!("image/png"))
+    );
+    assert_eq!(v[1], json!({"type": "text", "text": "/look at it"}));
+    // An empty text is an error for its service.
+    assert_eq!(of(c.say("a", "", &[p])).as_array().map(Vec::len), Some(1));
+}

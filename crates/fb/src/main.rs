@@ -93,6 +93,7 @@ mod win_ui;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
 mod agents_test;
+mod chat_files;
 mod chat_glue;
 mod chat_list;
 mod chat_offers;

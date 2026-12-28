@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use fb_agents::chat::State;
-use fb_agents::{Chat, End, Event};
+use fb_agents::chat::{Attached, State};
+use fb_agents::{Chat, End, Event, Picture};
 use serde_json::{Value, json};
 use slint::Model as _;
 
+use crate::chat_files::Loose;
 use crate::chat_glue::new_id;
 use crate::chat_quick::{self, Key, News, Told};
 use crate::chat_store::{self, Found, Head, KEEP, TITLE_MAX};
@@ -41,6 +42,7 @@ pub struct Waits {
     pub text: String,
     /// It came from the quick bar, and nobody sees the chat.
     pub quick: bool,
+    pub pictures: Vec<Picture>,
 }
 
 /// One chat.
@@ -79,6 +81,9 @@ pub struct One {
     copy_owed: bool,
     /// Typed and not sent.
     pub draft: String,
+    /// Attached and not sent, and why the last one was not taken.
+    pub attach: Vec<Loose>,
+    pub attach_note: String,
     /// The start that events belong to.
     pub turn: u64,
     pub asked_at: HashMap<String, Instant>,
@@ -182,15 +187,16 @@ impl One {
     }
 
     /// The person's message.
-    pub fn said(&mut self, id: &str, text: &str) {
-        self.chat.sent(id, text);
+    pub fn said(&mut self, id: &str, text: &str, files: Vec<Attached>) {
+        if self.head.title.is_empty() {
+            let file = files.first().map_or("", |f| f.name.as_str());
+            self.head.title = title(if text.trim().is_empty() { file } else { text });
+        }
+        self.chat.sent_with(id, text, files);
         self.changed = library::now_ms();
         self.head.used = self.head.used.max(self.changed);
         self.fresh = true;
         self.unseen = false;
-        if self.head.title.is_empty() {
-            self.head.title = title(text);
-        }
     }
 
     /// [`One::apply`], and what it means for the cards and the send dot.
@@ -527,6 +533,7 @@ impl Ctl {
         self.chat.chats.shown = id.clone();
         if let Some(c) = self.chat_front()
             && c.draft.is_empty()
+            && c.attach.is_empty()
         {
             c.head.pick = pick;
         }
@@ -878,7 +885,7 @@ mod tests {
 
     fn chat(id: &str, used: i64) -> One {
         let mut c = One::new(id.into(), &Pick::default());
-        c.said("1", &format!("chat {id}"));
+        c.said("1", &format!("chat {id}"), Vec::new());
         c.apply(Event::Took("1".into()));
         c.apply(Event::TurnEnd(End::Done));
         c.head.used = used;
@@ -890,10 +897,10 @@ mod tests {
     fn a_stop_does_not_lose_the_copy_for_the_new_tool() {
         let mut c = chat("a", MIN);
         c.forget_session();
-        c.said("2", "Go on");
+        c.said("2", "Go on", Vec::new());
         assert_eq!(c.copy_again("2"), "", "its start sends it");
         c.stop_drops_copy();
-        c.said("3", "Again");
+        c.said("3", "Again", Vec::new());
         assert!(c.copy_again("3").contains("chat a"));
         assert_eq!(c.copy_again("3"), "", "once");
         // Taken, and refused: nothing says that the tool has it.
@@ -921,7 +928,7 @@ mod tests {
         assert_eq!(c.row(MIN).line, "Just now");
         // A clock that was set back.
         assert_eq!(c.row(0).line, "Just now");
-        c.said("2", "more");
+        c.said("2", "more", Vec::new());
         assert!(c.row(library::now_ms()).line.starts_with("Working"));
         assert_eq!(c.head.title, "chat a", "the first message names it");
         c.apply(Event::Closed {
@@ -936,27 +943,27 @@ mod tests {
         // Another tool goes on with it, and the first thing is a command.
         c.forget_session();
         c.copy_due = true;
-        c.said("2", "/compact");
+        c.said("2", "/compact", Vec::new());
         c.copy_later("2");
         // The new session took the command: it has begun, and still knows nothing of the chat.
         c.head.begun = true;
         c.apply(Event::Took("2".into()));
         c.apply(Event::Text("Done".into()));
         c.apply(Event::TurnEnd(End::Done));
-        c.said("3", "Go on");
+        c.said("3", "Go on", Vec::new());
         assert!(c.copy_again("3").contains("chat a"));
         c.apply(Event::Took("3".into()));
         c.apply(Event::Text("Yes".into()));
-        c.said("4", "And?");
+        c.said("4", "And?", Vec::new());
         assert_eq!(c.copy_again("4"), "");
         // Nothing was said before it: nothing is owed.
         let mut c = One::new("b".into(), &Pick::default());
         c.copy_due = true;
-        c.said("1", "/compact");
+        c.said("1", "/compact", Vec::new());
         c.copy_later("1");
         c.head.begun = true;
         c.copy_due = false;
-        c.said("2", "Hi");
+        c.said("2", "Hi", Vec::new());
         assert_eq!(c.copy_again("2"), "");
     }
 

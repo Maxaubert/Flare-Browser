@@ -582,6 +582,7 @@ mod tests {
         let m = |id: &str, text: &str| Item::Mine {
             id: id.into(),
             text: text.into(),
+            files: Vec::new(),
         };
         let all = [
             m("", "old"),

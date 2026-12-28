@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::event::{Command as Offer, Event, Reply};
+use crate::event::{Command as Offer, Event, Picture, Reply};
 
 /// Longest line taken from a tool (a picture in a step's result is one line). A longer one ends the process.
 const LINE_MAX: u64 = 64 * 1024 * 1024;
@@ -30,8 +30,8 @@ const SUSPENDED: u32 = 0x4 | NO_WINDOW;
 pub trait Talk: Send {
     /// What goes first.
     fn hello(&mut self);
-    /// The person's message; `id` (a UUID) comes back in [`Event::Took`].
-    fn say(&mut self, id: &str, text: &str);
+    /// The person's message; `id` (a UUID) comes back in [`Event::Took`]. `text` may be empty when there are pictures.
+    fn say(&mut self, id: &str, text: &str, pictures: &[Picture]);
     fn model(&mut self, model: &str);
     /// Stops the turn that runs; the process stays.
     fn stop(&mut self);
@@ -142,8 +142,8 @@ impl Run {
     }
 
     /// The person's message; `id` is a UUID. False when it was told to end.
-    pub fn say(&mut self, id: &str, text: &str) -> bool {
-        self.tell(|c| c.say(id, text))
+    pub fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) -> bool {
+        self.tell(|c| c.say(id, text, pictures))
     }
 
     pub fn model(&mut self, model: &str) -> bool {

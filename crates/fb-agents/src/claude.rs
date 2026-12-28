@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use crate::event::{Ask, AskKind, Command, End, Event, Question, Reply};
+use crate::event::{Ask, AskKind, Command, End, Event, Picture, Question, Reply};
 use crate::run::Talk;
 
 /// The arguments of a process that is only asked for its commands.
@@ -98,8 +98,8 @@ impl Talk for ClaudeTalk {
         self.out.push(self.talk.hello());
     }
 
-    fn say(&mut self, id: &str, text: &str) {
-        self.out.push(self.talk.say(id, text));
+    fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) {
+        self.out.push(self.talk.say(id, text, pictures));
     }
 
     fn model(&mut self, model: &str) {
@@ -166,8 +166,22 @@ impl Claude {
     }
 
     /// The person's message; `id` (a UUID) comes back in [`Event::Took`].
-    pub fn say(&mut self, id: &str, text: &str) -> String {
-        json!({"type": "user", "uuid": id, "message": {"role": "user", "content": text}})
+    pub fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) -> String {
+        let mut content = json!(text);
+        if !pictures.is_empty() {
+            // The words come last: a slash command before a picture is not one (2.1.358).
+            let mut all: Vec<Value> = (pictures.iter())
+                .map(|p| {
+                    let of = json!({"type": "base64", "media_type": p.kind, "data": &*p.data});
+                    json!({"type": "image", "source": of})
+                })
+                .collect();
+            if !text.is_empty() {
+                all.push(json!({"type": "text", "text": text}));
+            }
+            content = all.into();
+        }
+        json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}})
             .to_string()
     }
 

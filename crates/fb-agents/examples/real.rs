@@ -144,7 +144,7 @@ fn main() {
         println!("{t}");
         let id = id(n);
         c.sent(&id, t);
-        assert!(r.say(&id, t));
+        assert!(r.say(&id, t, &[]));
     };
     let yes = |a: &Ask| match &a.kind {
         AskKind::Questions(q) => Reply::Answers(q.iter().map(|q| q.options[0].0.clone()).collect()),
@@ -198,7 +198,7 @@ fn main() {
         ] {
             let id = id(n);
             c.sent(&id, t);
-            assert!(r.say(&id, t));
+            assert!(r.say(&id, t, &[]));
             std::thread::sleep(Duration::from_secs(4));
         }
         turn(&mut c, &mut r, &rx, false, yes);

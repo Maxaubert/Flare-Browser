@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-__NONCE__'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'nonce-__NONCE__'; base-uri 'none'; form-action 'none'">
 <title>Chat</title><style>__CSS__</style></head><body>
 <main id="card" aria-label="Chat">
 <header><span class="two"><button class="ib" id="new" type="button" aria-label="New chat" title="New chat"></button><button class="ib" id="all" type="button" aria-label="All chats" title="All chats" aria-pressed="false"></button></span><b id="head" hidden>All chats</b><button id="model" type="button" aria-haspopup="menu" aria-expanded="false"></button><button class="ib" id="close" type="button" aria-label="Close the chat" title="Close the chat"></button><div id="menu" role="menu" aria-label="Model" hidden></div></header>
@@ -8,6 +8,7 @@
 <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
 <button class="ib" id="down" type="button" aria-label="To the newest message" title="To the newest message" hidden></button>
 <div id="cmds" role="listbox" aria-label="Commands" hidden></div>
-<form id="foot"><textarea id="in" rows="1" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cmds" aria-label="Message" placeholder="Ask anything" maxlength="200000"></textarea><button id="send" type="submit"></button></form>
+<form id="foot"><div id="files" role="list" aria-label="Attached" hidden></div><button class="ib" id="clip" type="button" aria-label="Add pictures or files" title="Add pictures or files"></button><input id="pick" type="file" multiple hidden><textarea id="in" rows="1" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cmds" aria-label="Message" placeholder="Ask anything" maxlength="200000"></textarea><button id="send" type="submit"></button></form>
+<div id="drop" hidden><b>Drop to add</b></div>
 </main>
 <script nonce="__NONCE__">__JS__</script></body></html>

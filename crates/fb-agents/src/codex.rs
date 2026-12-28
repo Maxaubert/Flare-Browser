@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde_json::{Value, json};
 
 use crate::claude::{cut, detail, shown, text, title};
-use crate::event::{Ask, AskKind, Command, End, Event, Question, Reply};
+use crate::event::{Ask, AskKind, Command, End, Event, Picture, Question, Reply};
 use crate::run::Talk;
 
 /// The program's arguments.
@@ -47,6 +47,7 @@ struct Message {
     n: u64,
     id: String,
     text: String,
+    pictures: Vec<Picture>,
 }
 
 /// A question that waits for the person.
@@ -137,7 +138,12 @@ impl Codex {
             return;
         }
         while let Some(m) = self.queue.pop_front() {
-            let input = json!([{"type": "text", "text": m.text, "text_elements": []}]);
+            let mut input = Vec::new();
+            if !m.text.is_empty() {
+                input.push(json!({"type": "text", "text": m.text, "text_elements": []}));
+            }
+            let picture = |p: &Picture| json!({"type": "localImage", "path": p.file});
+            input.extend(m.pictures.iter().map(picture));
             let mut p = json!({"threadId": thread, "clientUserMessageId": m.id, "input": input});
             self.given.push(m.clone());
             if let Some(turn) = &self.turn {
@@ -513,12 +519,13 @@ impl Talk for Codex {
         self.request("initialize", &p, Asked::Hello);
     }
 
-    fn say(&mut self, id: &str, text: &str) {
+    fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) {
         self.said_so_far += 1;
         self.queue.push_back(Message {
             n: self.said_so_far,
             id: id.to_string(),
             text: text.to_string(),
+            pictures: pictures.to_vec(),
         });
         self.flush();
     }

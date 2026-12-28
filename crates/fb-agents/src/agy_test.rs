@@ -88,7 +88,7 @@ fn done(c: &mut Agy, request: u64, how: &str) -> Vec<Event> {
 /// Up, with the message "a" sent; its request.
 fn at_work(c: &mut Agy) -> u64 {
     c.hello();
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     ok(c, 1, &json!({"protocolVersion": 1}));
     ok(
         c,
@@ -113,7 +113,7 @@ fn a_chat_from_its_start_to_an_answer() {
     let mut c = agy(None);
     c.hello();
     assert_eq!(one(&mut c).0, "initialize");
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     assert!(sent(&mut c).is_empty(), "not before it is up");
     ok(&mut c, 1, &json!({"protocolVersion": 1}));
     let (m, p) = one(&mut c);
@@ -153,12 +153,12 @@ fn a_chat_from_its_start_to_an_answer() {
     assert_eq!(says(&mut c, "s2", "Bye"), [Event::Text("\n\nBye".into())]);
     assert_eq!(done(&mut c, 4, "end_turn"), [end(End::Done)]);
     // The same model needs no word again, another one does.
-    c.say("b", "More");
+    c.say("b", "More", &[]);
     assert_eq!(one(&mut c).0, "session/prompt");
     done(&mut c, 5, "end_turn");
     c.model("gemini-helium-medium");
     assert!(sent(&mut c).is_empty());
-    c.say("c", "More");
+    c.say("c", "More", &[]);
     assert_eq!(one(&mut c).0, "session/set_model");
 }
 
@@ -166,7 +166,7 @@ fn a_chat_from_its_start_to_an_answer() {
 fn a_model_it_does_not_have_answers_the_message() {
     let mut c = agy(None);
     c.hello();
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     ok(&mut c, 1, &json!({}));
     ok(&mut c, 2, &json!({"sessionId": S}));
     let why = "Unknown model ID: nope";
@@ -176,7 +176,7 @@ fn a_model_it_does_not_have_answers_the_message() {
     );
     sent(&mut c);
     // Nor does the next one go to another model.
-    c.say("b", "Hi");
+    c.say("b", "Hi", &[]);
     assert_eq!(one(&mut c).0, "session/set_model");
 }
 
@@ -223,7 +223,7 @@ fn a_session_goes_on_and_one_that_is_gone_is_told() {
 fn a_message_into_a_turn_goes_on_in_it() {
     let mut c = agy(None);
     let first = at_work(&mut c);
-    c.say("b", "And this");
+    c.say("b", "And this", &[]);
     assert!(
         sent(&mut c).is_empty(),
         "it works on nothing yet: the order is not sure"
@@ -261,7 +261,7 @@ fn a_stop_ends_the_turn_and_its_question() {
     let n = at_work(&mut c);
     let asked = permission_for(&mut c, "run_command", json!({"CommandLine": "del x"}));
     assert_eq!(asked.len(), 2);
-    c.say("b", "Not this");
+    c.say("b", "Not this", &[]);
     sent(&mut c);
     c.stop();
     let out = sent(&mut c);
@@ -274,7 +274,7 @@ fn a_stop_ends_the_turn_and_its_question() {
     done(&mut c, n, "cancelled");
     let e = done(&mut c, n + 1, "cancelled");
     assert_eq!(e.last(), Some(&end(End::Stopped)));
-    c.say("c", "Go on");
+    c.say("c", "Go on", &[]);
     assert_eq!(one(&mut c).0, "session/prompt");
 }
 
@@ -282,7 +282,7 @@ fn a_stop_ends_the_turn_and_its_question() {
 fn a_stop_before_it_is_up_drops_the_message() {
     let mut c = agy(None);
     c.hello();
-    c.say("a", "Hi");
+    c.say("a", "Hi", &[]);
     c.stop();
     ok(&mut c, 1, &json!({}));
     let e = ok(&mut c, 2, &json!({"sessionId": S}));
@@ -462,7 +462,7 @@ fn a_message_into_what_it_says_by_itself_loses_nothing() {
     let n = at_work(&mut c);
     done(&mut c, n, "end_turn");
     assert!(says(&mut c, "s9", "The build").is_empty());
-    c.say("b", "Hi");
+    c.say("b", "Hi", &[]);
     assert_eq!(
         says(&mut c, "s9", " ended."),
         [
@@ -482,7 +482,7 @@ fn what_it_says_by_itself_never_ends_a_message_that_waits() {
     done(&mut c, n, "end_turn");
     says(&mut c, "s9", "The build ended.");
     c.model("other");
-    c.say("b", "Hi");
+    c.say("b", "Hi", &[]);
     assert!(hear(&mut c, &usage).is_empty(), "b waits for its model");
     let late = Event::Text("The build ended.".into());
     ok(&mut c, n + 1, &json!({}));
@@ -493,7 +493,7 @@ fn what_it_says_by_itself_never_ends_a_message_that_waits() {
 
     says(&mut c, "s9", "The build ended.");
     c.model("nope");
-    c.say("c", "Hi");
+    c.say("c", "Hi", &[]);
     let e = no(&mut c, -32602, "why");
     let failed = end(End::Failed("why".into()));
     assert_eq!(e, [took("c"), failed, late, end(End::Done)]);
@@ -505,12 +505,12 @@ fn a_stop_while_the_model_waits_ends_it_once() {
     let n = at_work(&mut c);
     done(&mut c, n, "end_turn");
     c.model("nope");
-    c.say("b", "Hi");
+    c.say("b", "Hi", &[]);
     c.stop();
     assert_eq!(no(&mut c, -32602, "why"), [end(End::Stopped)]);
-    c.say("c", "Hi");
+    c.say("c", "Hi", &[]);
     c.stop();
-    c.say("d", "Hi");
+    c.say("d", "Hi", &[]);
     assert_eq!(
         no(&mut c, -32602, "why"),
         [end(End::Stopped), took("d"), end(End::Failed("why".into()))]
@@ -522,7 +522,7 @@ fn an_error_is_for_its_own_message() {
     let mut c = agy(None);
     let n = at_work(&mut c);
     says(&mut c, "s", "Half");
-    c.say("b", "And this");
+    c.say("b", "And this", &[]);
     let e = no_to(&mut c, n, "overloaded");
     assert_eq!(e, [end(End::Failed("overloaded".into()))]);
     assert_eq!(
@@ -573,5 +573,23 @@ fn only_this_folders_sessions_are_found() {
     assert_eq!(
         f.line(&line(3, &last)),
         Err(Ok(vec!["1".to_string(), "3".to_string()]))
+    );
+}
+
+#[test]
+fn a_picture_goes_with_the_words() {
+    let mut c = agy(None);
+    let r = at_work(&mut c);
+    done(&mut c, r, "end_turn");
+    let p = crate::Picture {
+        kind: "image/png".into(),
+        file: "C:\\chat\\files\\1-a.png".into(),
+        data: "QUJD".into(),
+    };
+    c.say("b", "Hi", &[p]);
+    let all = c.lines().join("\n");
+    assert!(
+        all.contains(r#"{"type":"image","mimeType":"image/png","data":"QUJD"}"#),
+        "{all}"
     );
 }

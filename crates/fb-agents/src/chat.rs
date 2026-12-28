@@ -1,5 +1,7 @@
 //! The chat as the page draws it, built from a tool's [`Event`]s. Pure.
 
+use std::sync::Arc;
+
 use crate::event::{Ask, Command, End, Event};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,11 +12,24 @@ pub struct Step {
     pub ok: Option<bool>,
 }
 
+/// A file or picture that went with a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attached {
+    /// As the person knows it.
+    pub name: String,
+    /// Its path from the chat's folder, with `/`.
+    pub file: String,
+    pub picture: bool,
+    /// A small one of a picture for the page (a `data:` address), empty for none.
+    pub preview: Arc<str>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     Mine {
         id: String,
         text: String,
+        files: Vec<Attached>,
     },
     Answer {
         text: String,
@@ -51,10 +66,16 @@ pub struct Chat {
 impl Chat {
     /// The person's message went to the tool.
     pub fn sent(&mut self, id: &str, text: &str) {
+        self.sent_with(id, text, Vec::new());
+    }
+
+    /// The same, with `files`.
+    pub fn sent_with(&mut self, id: &str, text: &str, files: Vec<Attached>) {
         self.sent.push(id.to_string());
         self.items.push(Item::Mine {
             id: id.to_string(),
             text: text.to_string(),
+            files,
         });
     }
 

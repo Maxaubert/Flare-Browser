@@ -21,10 +21,11 @@ use fb_win::names;
 use serde_json::{Value, json};
 
 use crate::agent_work::Who;
+use crate::chat_files::{self, With, with_paths};
 use crate::chat_list::{Chats, Waits};
 use crate::chat_offers::Offers;
 use crate::chat_page::{self, Req, Sent};
-use crate::chat_store::is_id;
+use crate::chat_store::{self, is_id};
 use crate::chat_tools::{self, Launch, Live, StandIns};
 use crate::quick_agent::{Agent, Model, Pick};
 use crate::shell::{UiAct, WinId};
@@ -82,6 +83,8 @@ pub struct ChatUi {
     /// The "/" menu: what the tools offer, and what the page has of it.
     pub offers: Offers,
     sent_offers: Value,
+    /// What is attached and not sent, as the page has it.
+    sent_files: Value,
     /// The tool and model picked last: a new chat starts with them.
     pub pick: Pick,
     /// The tools this PC has, and Codex's and Antigravity's models (`None`: not looked for yet).
@@ -128,6 +131,7 @@ impl ChatUi {
             sent_list: Value::Null,
             offers: Offers::default(),
             sent_offers: Value::Null,
+            sent_files: Value::Null,
             pick: Some(pick).filter(chat_tools::fits).unwrap_or_default(),
             // Under the e2e nothing of the person's PC is looked at.
             tools: e2e.then(|| Agent::ALL.to_vec()),
@@ -423,6 +427,11 @@ impl Ctl {
             let m = json!({"t": "draft", "text": c.draft});
             self.shell.chat_tell(&m.to_string());
         }
+        let files = chat_files::page(&c.attach, &c.attach_note);
+        if all || other || files != self.chat.sent_files {
+            self.shell.chat_tell(&files.to_string());
+            self.chat.sent_files = files;
+        }
         let offers = self.chat.offers.page(c.head.pick.agent);
         if all || offers != self.chat.sent_offers {
             self.shell.chat_tell(&offers.to_string());
@@ -542,8 +551,25 @@ impl Ctl {
             // The tool's own would leave the messages here, and a session the app knows nothing of.
             Req::Say(text) if text.trim() == "/clear" => self.chat_new(),
             Req::Offers => self.chat_offers_ask(id),
+            Req::Attach(of, name, size, small) => {
+                self.chat_attach(id, (&of, &name, size), &small);
+            }
+            Req::Piece(of, data) => self.chat_piece(id, &of, &data),
+            Req::Unattach(of) => self.chat_unattach(id, &of),
             Req::Say(text) => {
-                self.chat_say(id, text, None);
+                let Some(c) = self.chat.chats.get(id) else {
+                    return;
+                };
+                let Some(with) = c.take_files() else {
+                    // The page waits for them itself; its text comes back.
+                    let m = json!({"t": "draft", "text": text});
+                    return self.shell.chat_tell(&m.to_string());
+                };
+                if text.trim().is_empty() && with.files.is_empty() {
+                    return;
+                }
+                c.attach_note.clear();
+                self.chat_say(id, text, None, with);
                 if let Some(c) = self.chat.chats.get(id) {
                     c.told.quick = false;
                 }
@@ -646,8 +672,10 @@ impl Ctl {
         id: &str,
         text: String,
         told: Option<(String, bool)>,
+        with: With,
     ) -> Option<String> {
         let msg = new_id()?;
+        let folder = chat_store::folder(&self.profile, id)?;
         let agent = self.chat.chats.get(id)?.head.pick.agent;
         if self.chat.chats.get(id)?.other_tool(agent) {
             self.chat_leave_tool(id);
@@ -655,11 +683,12 @@ impl Ctl {
         let c = self.chat.chats.get(id)?;
         let begins = !c.busy();
         let who = Who::Term(c.key.0);
-        c.said(&msg, &text);
+        c.said(&msg, &text, with.files.clone());
+        let (text, quick) = told.unwrap_or((text, false));
+        let text = with_paths(&text, &with, &folder);
         c.draft.clear();
         c.stop_asked = false;
         let runs = c.live.is_some();
-        let (text, quick) = told.unwrap_or((text, false));
         let said = self.chat.offers.said(agent, &text);
         let copy = match (runs, said.alone) {
             (true, false) => c.copy_again(&msg),
@@ -677,7 +706,7 @@ impl Ctl {
             let full = self.chat_text(who, agent, &said, quick, begins);
             let full = format!("{copy}{full}");
             let live = self.chat.chats.get(id)?.live.as_mut();
-            live.is_some_and(|l| l.run.say(&msg, &full))
+            live.is_some_and(|l| l.run.say(&msg, &full, &with.pictures))
         };
         if !went {
             // None runs, or it was told to end (a long quiet): the session goes on in a new one.
@@ -687,6 +716,7 @@ impl Ctl {
                 id: msg.clone(),
                 text,
                 quick,
+                pictures: with.pictures,
             });
             if !c.starting {
                 self.chat_start(id);
@@ -839,7 +869,7 @@ impl Ctl {
                 } else {
                     c.copy_again(&w.id)
                 };
-                say.push((&w.id, format!("{copy}{full}")));
+                say.push((&w.id, format!("{copy}{full}"), &w.pictures));
             }
         }
         let Some(c) = self.chat.chats.get(id) else {
@@ -847,8 +877,8 @@ impl Ctl {
         };
         match r {
             Ok(mut l) => {
-                for (id, text) in &say {
-                    l.run.say(id, text);
+                for (id, text, pictures) in &say {
+                    l.run.say(id, text, pictures);
                 }
                 if std::mem::take(&mut c.stop_asked) {
                     l.run.stop();

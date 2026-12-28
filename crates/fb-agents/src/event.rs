@@ -1,5 +1,19 @@
 //! What a tool says and what the person answers, the same for every tool.
 
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// A picture that goes with a message. Other files go as paths in its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// "image/png", "image/jpeg", "image/gif" or "image/webp", by its bytes.
+    pub kind: String,
+    /// Where it is, for a tool that reads it itself.
+    pub file: PathBuf,
+    /// The same in base64, for one that does not.
+    pub data: Arc<str>,
+}
+
 /// Something the tool said.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
