@@ -286,11 +286,15 @@ Max: "There needs to be dictation, and there needs to be playback". Picks: Flare
   20 s and written down while the person goes on: only the last piece is waited for.
 - **Not taken from Flare:** Whisper, the GPU pack, live words, the resident host, the hot key, the choice of a microphone (it
   is Windows' default one).
-- **Model:** Parakeet v3, 669 MB, in `%LOCALAPPDATA%\FlareBrowser\speech`, checked by SHA-256. Flare's own copy is linked when it is
-  there. It knows 25 languages of Europe. **Norwegian is not one of them.**
+- **Model:** Parakeet v3, 669 MB, in `%LOCALAPPDATA%\FlareBrowser\speech\models`, checked by SHA-256. It knows 25 languages of Europe. **Norwegian is not one of them.**
+
+- **Shared with Flare** (Max, 2026-12-28: "have them share like voices or dictation"): each app looks in the other's folder,
+  checks the file's SHA-256 and makes a second name for it (a hard link): one download, one copy on the disk, and either app
+  can be removed. This side is built. Flare's side is one more folder for its `reuse_models_from`, which wants
+  `<root>\models\<id>.bin`: the root is `%LOCALAPPDATA%\FlareBrowser\speech`. Voices are shared already: both speak through Sonara.
 
 ## Open
 
-- Dictation in Norwegian needs a Whisper model (Flare has Large v3 Turbo; slow without a GPU).
+- Flare does not look in this app's folder yet (its own repo).
 - The terms for a public release (above): Max asks Anthropic, or the chat stays out of public builds.
 - agy: questions, tools for one run, deleting a session (step 6).

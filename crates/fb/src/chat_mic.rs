@@ -74,9 +74,11 @@ enum No {
     Files(&'static str),
 }
 
+/// `models/<name>.bin` below a folder of the app, as Flare has it: Flare looks here for a model too.
 fn folder() -> Option<PathBuf> {
     let local = fb_win::paths::local_app_data()?;
-    Some(local.join(fb_win::names::LOCAL_FOLDER).join("speech"))
+    let speech = local.join(fb_win::names::LOCAL_FOLDER).join("speech");
+    Some(speech.join("models"))
 }
 
 /// The engine, with the model of this app, or the one Flare has here: that folder is only read (Max, 2026-12-28).
