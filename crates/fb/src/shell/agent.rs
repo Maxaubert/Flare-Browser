@@ -6,16 +6,23 @@ use crate::agent_work::Who;
 
 /// So long after an agent's input its page may still open a window for it: a little over the engine's own time.
 const INPUT_OPENS: Duration = Duration::from_secs(8);
-/// The same on a page the person sees: they may click there too, and their own link opens in front.
+/// The same on a page the person sees, once they used the mouse or a key: their own link opens in front.
 const SEEN_OPENS: Duration = Duration::from_secs(2);
 
-/// An agent's last input to a page.
+/// The agents' last input to one page.
 #[derive(Debug)]
 pub(super) struct AgentInput {
-    who: Who,
     at: Instant,
-    /// Its last click or Enter, until a window came of it, and whether that was a middle click.
-    click: Option<(Instant, bool)>,
+    /// The last click or Enter.
+    click_at: Option<Instant>,
+    /// Whose it was and whether with the middle button, until a window came of it.
+    click: Option<(Who, bool)>,
+}
+
+/// Whether a window that a page on show asks for so long after an agent's click there opens behind: always, while the
+/// person touched nothing since (`person`: how long ago they did).
+fn seen_behind(click: Duration, person: Duration) -> bool {
+    click < SEEN_OPENS || (click < INPUT_OPENS && person > click)
 }
 
 /// What a page that asks for a window has to do with an agent.
@@ -41,35 +48,40 @@ impl Shell {
     }
 
     /// `who` sent input to the page of the tab `id`. `click`: one that can open a window, and whether with the middle
-    /// button.
+    /// button. Other input takes no click from the agent that made it.
     pub fn agent_input(&mut self, id: &str, who: Who, click: Option<bool>) {
         let at = Instant::now();
         self.agent_inputs
             .retain(|_, i| i.at.elapsed() < INPUT_OPENS);
-        let old = self.agent_inputs.remove(id).and_then(|i| i.click);
-        let click = click.map(|middle| (at, middle)).or(old);
-        self.agent_inputs
-            .insert(id.to_string(), AgentInput { who, at, click });
+        let i = (self.agent_inputs.entry(id.to_string())).or_insert(AgentInput {
+            at,
+            click_at: None,
+            click: None,
+        });
+        i.at = at;
+        if let Some(middle) = click {
+            i.click_at = Some(at);
+            i.click = Some((who, middle));
+        }
     }
 
-    /// The page of the tab `id` asks for a window (`behind`: by a Ctrl+click or a middle click). One click brings one.
+    /// The page of the tab `id` asks for a window (`behind`: by a Ctrl+click or a middle click). Every one that may come
+    /// of an agent's input opens behind; the agent follows one for each click.
     pub(super) fn agent_asked(&mut self, id: &str, behind: bool) -> Asked {
         let seen = self.is_visible(id);
-        let time = if seen { SEEN_OPENS } else { INPUT_OPENS };
         let Some(i) = self.agent_inputs.get_mut(id) else {
             return Asked {
                 behind: false,
                 who: None,
             };
         };
-        let clicked = (i.click).is_some_and(|(at, middle)| at.elapsed() < time && middle == behind);
-        if clicked {
-            i.click = None;
-        }
+        let person = fb_win::keyboard::since_input();
+        let of_click = (i.click_at).is_some_and(|at| seen_behind(at.elapsed(), person));
+        let mine = of_click || (!seen && i.at.elapsed() < INPUT_OPENS);
+        let click = i.click.take_if(|(_, middle)| mine && *middle == behind);
         Asked {
-            // A page the person does not see never comes in front of them because of an agent.
-            behind: clicked || (!seen && i.at.elapsed() < time),
-            who: clicked.then_some(i.who),
+            behind: mine,
+            who: click.map(|(who, _)| who),
         }
     }
 
@@ -136,5 +148,19 @@ impl Shell {
     /// Closes the tab `id` (Ctrl+Shift+T brings it back). False when it was gone.
     pub fn agent_close(&mut self, id: &str) -> bool {
         self.in_window_of(id, |s| s.close_tab_quiet(id)).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_window_is_the_agents_while_the_person_touched_nothing() {
+        let s = Duration::from_secs;
+        assert!(seen_behind(s(1), s(0)));
+        assert!(seen_behind(s(5), s(60)));
+        assert!(!seen_behind(s(5), s(1)), "it may be the person's own click");
+        assert!(!seen_behind(s(9), s(60)));
     }
 }

@@ -18,3 +18,27 @@ pub fn scan_down(scan: u32) -> bool {
 pub fn scan_down(_scan: u32) -> bool {
     false
 }
+
+/// How long ago the person last used the mouse or a key, in any app (an agent's DevTools input does not count). Zero when
+/// Windows does not say.
+#[cfg(windows)]
+pub fn since_input() -> std::time::Duration {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut i = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `i` is a valid LASTINPUTINFO with its size set.
+    if unsafe { GetLastInputInfo(&mut i) } == 0 {
+        return std::time::Duration::ZERO;
+    }
+    // SAFETY: no arguments.
+    let now = unsafe { GetTickCount() };
+    std::time::Duration::from_millis(now.wrapping_sub(i.dwTime).into())
+}
+
+#[cfg(not(windows))]
+pub fn since_input() -> std::time::Duration {
+    std::time::Duration::ZERO
+}

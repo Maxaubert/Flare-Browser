@@ -25,8 +25,9 @@ fn an_agent_moves_neither_the_view_nor_the_keys() {
     // A link its click opens in a new tab: behind too, and the agent is told.
     let who = crate::agent_work::Who::Term(1);
     s.agent_input("t2", who, Some(false));
-    // Another one's input elsewhere takes nothing from it.
+    // Another one's input, there or elsewhere, takes nothing from it.
     s.agent_input("t1", crate::agent_work::Who::Term(2), None);
+    s.agent_input("t2", crate::agent_work::Who::Term(2), None);
     let link = |tab: &str| WebEvent::NewTab {
         tab: tab.into(),
         url: "http://127.0.0.1:1/e".into(),

@@ -211,7 +211,8 @@ originally working on." And: a tab that the agent opens stays behind. The person
   the turn, or 2 minutes after its last step; such a tab does not sleep.
 - **Private windows stay out:** the window of the agent's own tab counts, not the one in front.
 - **What the person sees:** the agent's icon on the row of its tab; the glow and the pointer only while that tab is in
-  front. On a page that they both use, a link the person clicks within 2 s of the agent's click may open behind.
+  front. On a page that they both use, a link the person clicks within 2 s
+  of the agent's click opens behind; a window that comes later (8 s) does so only while the person touched nothing since.
 - e2e `agent-tabs`, `agent-tab-keys`, `hidden-page-probe` (by name), `rooms-helper`, `private-helper`.
 
 ## What Flare needs from `fb-agents` (its session, 2026-12-27; not built)
