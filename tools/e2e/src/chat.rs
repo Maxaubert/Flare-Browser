@@ -9,6 +9,7 @@
 //! - `chat-quick-more`: Claude's own card, a message behind a running turn, a picked button.
 //! - `chat-errors`: the localhost button.
 //! - `chat-agy`: Antigravity's own stand-in: its answers, questions, a stop and its delete.
+//! - `chat-attach`: the "/" menu, a picture and a file with a message, cards with a page's picture, for two tools.
 //! - `chat-codex`: Codex's own stand-in: a switch of tool in the middle of a chat, and back.
 //! - `chat-window`: opened in another window it moves there with its messages; that window's close leaves the chat.
 
@@ -50,6 +51,7 @@ const line = (l) => {
   if (later) return later.push(l);
   const m = JSON.parse(l);
   if (m.type === 'control_request' && m.request.subtype === 'interrupt') return end('error_during_execution');
+  if (m.type === 'control_request' && m.request.subtype === 'initialize') return say({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [{ name: 'fix-it', description: 'Fixes it', argumentHint: '[what]' }, { name: 'other', description: 'Something else', argumentHint: '' }] } } });
   if (m.type === 'control_response') {
     const r = m.response.response;
     const a = Object.values((r.updatedInput || {}).answers || {})[0];
@@ -57,10 +59,19 @@ const line = (l) => {
     return end();
   }
   if (m.type !== 'user') return;
-  const t = m.message.content;
+  const all = m.message.content, parts = Array.isArray(all) ? all : [{ type: 'text', text: all }];
+  const t = parts.filter((p) => p.type === 'text').map((p) => p.text).join('');
   say({ type: 'system', subtype: 'init', session_id: 's', model: 'stand-in' });
   say({ ...m, isReplay: true });
   if (t === 'die') process.exit(3);
+  if (parts.length > 1 || parts[0].type === 'image') {
+    text(`Saw ${parts.map((p) => (p.type === 'image' ? `${p.source.media_type} ${Buffer.from(p.source.data, 'base64').length}` : 'words')).join(', ')}.`);
+    return end();
+  }
+  if (t.startsWith('/')) { text(`Ran ${t}.`); return end(); }
+  const file = /Files that I attached:\n- (.*)/.exec(t);
+  if (file) { text(`Read ${require('path').basename(file[1])}: ${fs.readFileSync(file[1].trim(), 'utf8')}.`); return end(); }
+  if (t.startsWith('cards ')) { text(`Two:\n![Soundwell](${t.split(/\s/)[1]}) 100,-\n![Gone](https://nowhere.invalid/x)`); return end(); }
   if (t === 'slow') {
     // It ends when the test says so; the test speaks as this chat's helper meanwhile.
     fs.writeFileSync(here('term'), process.env.FB_TERM_ID || '');
@@ -110,6 +121,7 @@ const did = {
   'account/read': () => ({ account: fs.existsSync(here('out')) ? null : { type: 'chatgpt' }, requiresOpenaiAuth: true }),
   'thread/start': (p) => ({ thread: { id: (thread = require('crypto').randomUUID()) }, model: p.model || 'its own' }),
   'thread/resume': (p) => ({ thread: { id: (thread = p.threadId) }, model: p.model || 'its own' }),
+  'skills/list': () => ({ data: [{ skills: [{ name: 'pdf:read', description: 'Reads one', enabled: true }, { name: 'off', description: 'Not on', enabled: false }] }] }),
   'thread/list': (p) => ({ data: fs.existsSync(here('deleted.txt')) ? [] : [{ id: 'one', cwd: p.cwd }] }),
   'thread/delete': (p) => { fs.appendFileSync(here('deleted.txt'), p.threadId + '\n'); return {}; },
   'turn/interrupt': () => { setTimeout(() => end('interrupted'), 0); return {}; },
@@ -119,6 +131,9 @@ const did = {
     setTimeout(() => {
       tell('turn/started', { turn: { id: 'u' + turn } });
       tell('item/started', { item: { type: 'userMessage', id: 'm' + turn, clientId: p.clientUserMessageId } });
+      const pic = p.input.find((i) => i.type === 'localImage');
+      if (pic) { text(`Codex saw ${fs.readFileSync(pic.path).length}.`); return end('completed'); }
+      if (words.startsWith('$')) { text(`Codex used ${words}.`); return end('completed'); }
       if (words === 'wait') return text('Codex works on it.');
       if (words === 'ask') return put({ id: (asked = 0), method: 'item/commandExecution/requestApproval', params: { threadId: thread, turnId: 'u' + turn, itemId: 'c1', command: 'del y', cwd: 'C:\\x', reason: 'To tidy up' } });
       const told = all.includes('<chat_history>') && all.includes('Hello');
@@ -1024,6 +1039,122 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> Result<T, String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Err(format!("not in time: {what}"))
+}
+
+/// Pastes a file into the chat's field, and waits until it can be sent. `make` is a script's value for a `File`.
+fn paste(run: &mut Run, make: &str) -> Result<(), String> {
+    js(
+        run,
+        &format!(
+            "(() => {{ const d = new DataTransfer(); d.items.add({make}); \
+             document.getElementById('in').dispatchEvent(new ClipboardEvent('paste', \
+             {{ clipboardData: d, bubbles: true, cancelable: true }})); return 1; }})()"
+        ),
+    )?;
+    until("the file is in the field", || {
+        let v = js(
+            run,
+            "!document.querySelector('#files .off') ? '' : document.getElementById('send').disabled ? 'waits' : 'ready'",
+        );
+        (v.ok()? == "ready").then_some(())
+    })
+}
+
+/// A drawn picture of a few bytes, as a `File`; what it holds is its own length's.
+const PICTURE: &str = "(() => { const c = document.createElement('canvas'); c.width = c.height = 90; \
+c.getContext('2d').fillRect(0, 0, 40, 40); const b = atob(c.toDataURL().split(',')[1]); \
+const f = new File([Uint8Array.from(b, (x) => x.charCodeAt(0))], 'one.png', { type: 'image/png' }); \
+window.size = f.size; return f; })()";
+
+pub fn attach(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/shop", "fb-e2e shop")?;
+    stand_in(&mut run, "codex", CODEX)?;
+    open(&mut run)?;
+    // "/" shows what the tool has; Enter takes the first that fits.
+    let slash = |run: &mut Run, typed: &str, want: &str| {
+        js(
+            run,
+            &format!(
+                "(() => {{ const f = document.getElementById('in'); f.focus(); f.value = {}; f.setSelectionRange(9, 9); \
+                 f.dispatchEvent(new Event('input')); return 1; }})()",
+                json!(typed)
+            ),
+        )?;
+        until(&format!("{want} in the menu"), || {
+            let v = js(run, "document.getElementById('cmds').innerText").ok()?;
+            v.as_str()?.contains(want).then_some(())
+        })?;
+        js(
+            run,
+            "(() => { const f = document.getElementById('in'); f.dispatchEvent(new KeyboardEvent('keydown', \
+             { key: 'Enter', bubbles: true, cancelable: true })); return f.value; })()",
+        )
+    };
+    let v = slash(&mut run, "/fi", "fix-it")?;
+    if v != "/fix-it " {
+        return Err(format!("Enter took {v}"));
+    }
+    say(&mut run, "/fix-it now")?;
+    reads(&mut run, "Ran /fix-it now.")?;
+    // A picture goes before the words, whole.
+    paste(&mut run, PICTURE)?;
+    let size = js(&mut run, "window.size")?;
+    say(&mut run, "What is it?")?;
+    reads(&mut run, &format!("Saw image/png {size}, words."))?;
+    let v = js(&mut run, "document.querySelectorAll('.things img').length")?;
+    if v != 1 {
+        return Err(format!("the message shows {v} pictures"));
+    }
+    // A file goes as a path that the tool can read, under a name that is no instruction.
+    paste(&mut run, "new File(['its words'], 'CLAUDE.md')")?;
+    say(&mut run, "")?;
+    reads(&mut run, "Read 1-CLAUDE.md: its words.")?;
+    // Cards: the picture is the open page's, and nothing is asked of the server for it.
+    let before = crate::server::hits("/shop.png");
+    let page = format!("{}/page-b", ctx.base);
+    say(&mut run, &format!("cards {page}"))?;
+    reads(&mut run, "Soundwell")?;
+    until("the card's picture", || {
+        let v = js(
+            &mut run,
+            "[...document.querySelectorAll('.card')].map((c) => (c.querySelector('img')?.naturalWidth > 0 ? 1 : 0)).join()",
+        );
+        (v.ok()? == "1,0").then_some(())
+    })?;
+    if before != 1 || crate::server::hits("/shop.png") != 1 {
+        return Err("the card's picture was asked of the server".into());
+    }
+    if ctx.shots.is_some() || std::env::var_os("FB_E2E_SHOT_DIR").is_some() {
+        let path = shots_dir(ctx, &run)?.join("chat-attach.png");
+        run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
+    }
+    let logs = run.profile().join("chat-log");
+    let kept = || {
+        let all = std::fs::read_dir(&logs).ok()?.flatten();
+        let d = all
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|x| x == "d"))?;
+        Some(std::fs::read_dir(d).ok()?.count())
+    };
+    until("the small picture and the card's are kept", || {
+        (kept()? == 2).then_some(())
+    })?;
+    js(&mut run, "document.querySelector('.card b').click()")?;
+    until("the card's page", || {
+        (crate::server::hits("/page-b") > 0).then_some(())
+    })?;
+    // The same for Codex, in its own way.
+    pick(&mut run, "codex", "GPT")?;
+    slash(&mut run, "/pd", "pdf:read")?;
+    say(&mut run, "/pdf:read it")?;
+    reads(&mut run, "Codex used $pdf:read it.")?;
+    paste(&mut run, PICTURE)?;
+    say(&mut run, "")?;
+    reads(&mut run, &format!("Codex saw {size}."))?;
+    // All of it goes with the chat.
+    sure_drop(&mut run, "/fix-it now")?;
+    until("the pictures are gone", || kept().is_none().then_some(()))?;
+    run.quit()
 }
 
 /// The localhost button's errors go to the chat, not to the terminal with the page's server.

@@ -78,3 +78,22 @@ fn a_cards_picture_comes_from_the_page_and_from_no_request() {
         "not a question here"
     );
 }
+
+#[test]
+fn a_private_page_is_never_asked() {
+    let (mut s, fake, _, _) = super::private::with_private(None);
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: "https://a.no/list".into(),
+    });
+    s.on_event(loaded_in("t1", "https://a.no/list"));
+    let from = fake.calls().len();
+    s.pics_ask("chat", &["https://a.no/1".to_string()], Some("p2"));
+    let asked: Vec<String> = (fake.calls().into_iter().skip(from))
+        .filter_map(|c| match c {
+            Call::Cdp(tab, ..) => Some(tab),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, ["t1"]);
+}
