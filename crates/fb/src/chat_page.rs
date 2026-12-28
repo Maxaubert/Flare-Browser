@@ -9,6 +9,7 @@ use fb_agents::{Ask, AskKind, Chat, End, Reply};
 use serde_json::{Value, json};
 
 use crate::chat_files;
+use crate::chat_voice;
 use crate::quick_agent::{Agent, Pick};
 
 /// Claude's mark, as the quick message bar draws it.
@@ -76,6 +77,9 @@ pub enum Req {
     /// "/" was typed: which commands are there?
     Offers,
     Stop,
+    /// Read an answer aloud: the page's name for this reading, and its text. And: be quiet.
+    Speak(String, String),
+    Hush,
     Reply(String, Reply),
     Model(Pick),
     New,
@@ -150,6 +154,8 @@ pub fn parse(text: &str) -> Option<(String, Req)> {
         "close" => Req::Close,
         "leave" => Req::Leave,
         "link" => Req::Link(s("url", 8000)?),
+        "speak" => Req::Speak(s("of", 100)?, s("text", chat_voice::TEXT_MAX)?),
+        "hush" => Req::Hush,
         "copy" => Req::Copy(s("text", TEXT_MAX * 4)?),
         "draft" => Req::Draft(
             v["text"]

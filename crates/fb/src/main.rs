@@ -104,6 +104,7 @@ mod chat_quick;
 mod chat_side_test;
 mod chat_store;
 mod chat_tools;
+mod chat_voice;
 #[cfg(test)]
 mod chip_test;
 mod claude_args;

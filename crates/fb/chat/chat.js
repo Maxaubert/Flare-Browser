@@ -6,7 +6,7 @@
   // Each word names the chat it is about: the app may have gone to another one since.
   const tell = (t, more) => host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
-  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), clip: icon('m14.5 8.300-5.800 5.800a3.300 3.300 0 0 1-4.700-4.700l6-6a2.200 2.200 0 0 1 3.100 3.100l-5.900 5.900a1.100 1.100 0 0 1-1.600-1.600l5.300-5.300'), file: icon('M5 2.500h5.500L14 6v9.500H5zM10.500 2.500V6H14'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
+  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), clip: icon('m14.5 8.300-5.800 5.800a3.300 3.300 0 0 1-4.700-4.700l6-6a2.200 2.200 0 0 1 3.100 3.100l-5.900 5.900a1.100 1.100 0 0 1-1.600-1.600l5.300-5.300'), file: icon('M5 2.500h5.500L14 6v9.500H5zM10.500 2.500V6H14'), play: icon('M3.500 7v4H6l3.500 3V4L6 7zM12 6.500a3.500 3.500 0 0 1 0 5M13.800 4.500a6.300 6.300 0 0 1 0 9'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
   const LOGO = { claude: '__CLAUDE__', codex: '__CODEX__', agy: '__AGY__' };
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
@@ -64,9 +64,44 @@
     const under = el('div', 'under'), c = svg(el('button', 'ib'), I.copy);
     c.type = 'button'; c.title = 'Copy'; c.setAttribute('aria-label', 'Copy the answer');
     c.onclick = () => copied(c, it.text, () => svg(c, I.ok), () => svg(c, I.copy));
-    under.append(c); wrap.append(under);
+    const of = `${now.chat} ${n}`, on = read.of === of, p = svg(el('button', 'ib'), on ? I.stop : I.play), what = on ? 'Stop reading' : 'Read aloud';
+    p.type = 'button'; p.title = what; p.setAttribute('aria-label', what); p.dataset.of = of;
+    p.onclick = () => aloud(of, n);
+    under.append(c, p); wrap.append(under);
     return wrap;
   }
+  // Reading aloud: the app has it done, or says that this page does it with the voices in Windows.
+  let read = { of: '' }, reads = 0;
+  const talk = window.speechSynthesis;
+  function hush(of) {
+    const was = read; read = { of };
+    if (was.page) { was.page = false; talk.cancel(); }
+    log.querySelectorAll('[data-of]').forEach((p) => { const on = p.dataset.of === of, what = on ? 'Stop reading' : 'Read aloud'; if (p.title !== what) { svg(p, on ? I.stop : I.play); p.title = what; p.setAttribute('aria-label', what); } });
+  }
+  // What a person would read out: no code, and a stop after each part.
+  function words(n) {
+    const md = rows[n].querySelector('.md').cloneNode(true);
+    md.querySelectorAll('.codebox, img, button').forEach((e) => e.remove());
+    md.querySelectorAll('td, th').forEach((e) => e.append(', '));
+    md.querySelectorAll('p, li, tr, h1, h2, h3, h4, h5, h6, .card').forEach((e) => { if (!/[.!?:,]\s*$/.test(e.textContent)) e.append('.'); e.append('\n'); });
+    return md.textContent.replace(/,\s*\n/g, '.\n').replace(/\n\s*\n+/g, '\n').trim().slice(0, 60000);
+  }
+  function aloud(of, n) {
+    if (read.of === of) { hush(''); return tell('hush'); }
+    const text = words(n); if (!text) return;
+    hush(of); read.text = text; read.id = `r${++reads}`; tell('speak', { of: read.id, text });
+  }
+  function voice(m) {
+    // Each reading has a name of its own: a word about the one before is not about this one.
+    if (!read.id || m.of !== read.id || m.by === 'app') return;
+    if (!m.by) return hush('');
+    // A voice of this PC: the others send the text away. In parts: a long one stops halfway in some voices.
+    const mine = read, v = talk.getVoices().filter((x) => x.localService), pick = v.find((x) => x.default) || v[0], over = () => { if (read === mine) { mine.page = false; hush(''); tell('hush'); } };
+    if (!pick) return over();
+    const parts = mine.text.split('\n').filter((x) => x.trim()); mine.page = true;
+    parts.forEach((t, k) => { const u = new SpeechSynthesisUtterance(t); u.voice = pick; u.lang = pick.lang; if (k === parts.length - 1) u.onend = over; u.onerror = over; talk.speak(u); });
+  }
+  talk?.getVoices();
   function copied(b, text, on, off) { tell('copy', { text }); on(); setTimeout(off, 1400); }
   const draw = (n) => ({ me: mine, note, asked }[items[n].k] || answer)(items[n], n);
   // An answer grows many times a second: only what differs is touched, so a click, a selection or a code block's scroll
@@ -417,6 +452,6 @@
   document.addEventListener('keydown', (e) => { if (list.hidden && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
   new ResizeObserver(() => { document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px'); if (stick) toFoot(); }).observe($('foot'));
   new ResizeObserver(() => { if (stick) toFoot(); }).observe(log);
-  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'files') files(m); else if (m.t === 'pics') drawn(m); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
+  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'files') files(m); else if (m.t === 'pics') drawn(m); else if (m.t === 'voice') voice(m); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
   button(); tell('ready');
 })();

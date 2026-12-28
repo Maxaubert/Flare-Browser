@@ -173,6 +173,21 @@ async function checks() {
     ok('/clear is the new chat, not one that is about clearing', sent('/clear'));
     ok('one that fits by its words alone is not taken', sent('/previous'));
     type('/previous'); key('ArrowDown'); key('Enter'); ok('but one gone to is', f.value === '/stop '); type('');
+    // Reading aloud.
+    const spoken = []; let cancels = 0; window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+    Object.assign(speechSynthesis, { getVoices: () => [{ name: 'Far', localService: false, default: true, lang: 'en' }], speak: (u) => spoken.push(u), cancel: () => cancels++ });
+    send([me, ai('# Head\n\nOne **two**.\n\n```js\nlet x\n```\n\n- a\n- b', 'done'), me, ai('Other.', 'done')], { all: true, chat: 'V' });
+    const plays = () => [...document.querySelectorAll('[data-of]')], tells = (of, by) => window.__cb({ data: { t: 'voice', of, by } });
+    plays()[0].click(); const s1 = said.at(-1);
+    ok('an answer is read without its marks and code', s1.t === 'speak' && s1.text === 'Head.\nOne two.\na.\nb.', JSON.stringify(s1.text));
+    tells(s1.of, 'app'); ok('its button stops it', plays()[0].title === 'Stop reading' && plays()[1].title === 'Read aloud');
+    plays()[1].click(); const s2 = said.at(-1); tells(s1.of, '');
+    ok('another one takes over', s2.of !== s1.of && plays()[0].title === 'Read aloud' && plays()[1].title === 'Stop reading');
+    tells(s2.of, ''); ok('and it ends by itself', plays()[1].title === 'Read aloud');
+    plays()[0].click(); tells(said.at(-1).of, 'page'); ok('a voice that sends the text away is never used', !spoken.length && plays()[0].title === 'Read aloud' && said.at(-1).t === 'hush');
+    speechSynthesis.getVoices = () => [{ name: 'Far', localService: false, default: true, lang: 'en' }, { name: 'Near', localService: true, lang: 'en-US' }];
+    plays()[0].click(); tells(said.at(-1).of, 'page'); ok('Windows reads when Sonara does not', spoken.length === 4 && cancels === 0, spoken.length);
+    plays()[0].click(); ok('and is stopped', cancels === 1 && said.at(-1).t === 'hush' && plays()[0].title === 'Read aloud');
     // Cards.
     send([{ k: 'ai', text: 'Two:\n![<b>One</b>](https://a.example/1) [100,-](https://evil.example/)\n![Two](https://a.example/2)', steps: [], end: 'done' }], { all: true, chat: 'C' });
     const cards = [...document.querySelectorAll('.card')];

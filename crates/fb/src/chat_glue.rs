@@ -28,6 +28,7 @@ use crate::chat_offers::Offers;
 use crate::chat_page::{self, Req, Sent};
 use crate::chat_store::{self, is_id};
 use crate::chat_tools::{self, Launch, Live, StandIns};
+use crate::chat_voice;
 use crate::quick_agent::{Agent, Model, Pick};
 use crate::shell::{UiAct, WinId};
 use crate::{AppWindow, Ctl, helper_host, settings_file, settings_writer, with_app, with_win};
@@ -103,6 +104,9 @@ pub struct ChatUi {
     pub stand_ins: StandIns,
     /// The person picked in the quick bar, and nothing went with that pick yet.
     pub bar_picked: bool,
+    /// The answer that is read aloud, and how many were.
+    pub voice: Option<chat_voice::Voice>,
+    pub voices: u64,
 }
 
 impl ChatUi {
@@ -148,6 +152,8 @@ impl ChatUi {
             turns: 0,
             stand_ins: StandIns::default(),
             bar_picked: false,
+            voice: None,
+            voices: 0,
         }
     }
 
@@ -270,6 +276,7 @@ impl Ctl {
     }
 
     fn chat_hide(&mut self) {
+        self.chat_hush();
         self.chat.open_in = None;
         self.chat.has_keys = false;
         self.sync();
@@ -278,6 +285,7 @@ impl Ctl {
     }
 
     fn chat_drop_view(&mut self) {
+        self.chat_hush();
         if self.chat.view_in.take().is_some() {
             self.shell.chat_close();
         }
@@ -618,6 +626,8 @@ impl Ctl {
                 let acts = self.shell.chat_link(&url);
                 self.apply(acts);
             }
+            Req::Speak(of, text) => self.chat_speak(of, text),
+            Req::Hush => self.chat_hush(),
             Req::Copy(text) => self.apply(vec![UiAct::CopyText(text)]),
             Req::Draft(text) => {
                 if let Some(c) = self.chat.chats.get(id) {
