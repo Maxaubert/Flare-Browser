@@ -21,6 +21,7 @@ use fb_win::names;
 use serde_json::{Value, json};
 
 use crate::agent_work::Who;
+use crate::chat_cards;
 use crate::chat_files::{self, With, with_paths};
 use crate::chat_list::{Chats, Waits};
 use crate::chat_offers::Offers;
@@ -85,6 +86,8 @@ pub struct ChatUi {
     sent_offers: Value,
     /// What is attached and not sent, as the page has it.
     sent_files: Value,
+    /// The cards whose pictures the page has.
+    sent_cards: Vec<String>,
     /// The tool and model picked last: a new chat starts with them.
     pub pick: Pick,
     /// The tools this PC has, and Codex's and Antigravity's models (`None`: not looked for yet).
@@ -132,6 +135,7 @@ impl ChatUi {
             offers: Offers::default(),
             sent_offers: Value::Null,
             sent_files: Value::Null,
+            sent_cards: Vec::new(),
             pick: Some(pick).filter(chat_tools::fits).unwrap_or_default(),
             // Under the e2e nothing of the person's PC is looked at.
             tools: e2e.then(|| Agent::ALL.to_vec()),
@@ -431,6 +435,9 @@ impl Ctl {
         if all || other || files != self.chat.sent_files {
             self.shell.chat_tell(&files.to_string());
             self.chat.sent_files = files;
+        }
+        if let Some(m) = chat_cards::page(&c.cards, &mut self.chat.sent_cards, all || other) {
+            self.shell.chat_tell(&m.to_string());
         }
         let offers = self.chat.offers.page(c.head.pick.agent);
         if all || offers != self.chat.sent_offers {
@@ -909,7 +916,10 @@ impl Ctl {
         };
         let (mut keep, mut over) = (false, false);
         let mut news = Vec::new();
+        let (mut said, mut done) = (false, false);
         for mut e in events {
+            said |= matches!(e, Event::Text(_));
+            done |= matches!(e, Event::TurnEnd(_));
             match &mut e {
                 Event::Took(_) => {
                     // With no id there is nothing to go on with later.
@@ -958,6 +968,9 @@ impl Ctl {
         }
         c.quiet_since = Some(Instant::now());
         let who = Who::Term(c.key.0);
+        if said || done {
+            self.chat_cards_look(id, done);
+        }
         if over {
             self.work_stop(who);
             self.chat_glow_off();

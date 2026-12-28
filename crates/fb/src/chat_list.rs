@@ -11,6 +11,7 @@ use fb_agents::{Chat, End, Event, Picture};
 use serde_json::{Value, json};
 use slint::Model as _;
 
+use crate::chat_cards::{self, Cards};
 use crate::chat_files::Loose;
 use crate::chat_glue::new_id;
 use crate::chat_quick::{self, Key, News, Told};
@@ -84,6 +85,8 @@ pub struct One {
     /// Attached and not sent, and why the last one was not taken.
     pub attach: Vec<Loose>,
     pub attach_note: String,
+    /// The pictures of the cards in its answers.
+    pub cards: Cards,
     /// The start that events belong to.
     pub turn: u64,
     pub asked_at: HashMap<String, Instant>,
@@ -521,7 +524,11 @@ impl Ctl {
         }
         let id = id.to_string();
         chats.store.then(move |p| {
-            let r = chat_store::read(p, &id);
+            let r = chat_store::read(p, &id).map(|items| {
+                let own = chat_store::own(p, &id);
+                let cards = own.map(|d| chat_cards::kept(&d, &items));
+                (items, cards.unwrap_or_default())
+            });
             let _ = slint::invoke_from_event_loop(move || with_app(move |c| c.chat_read(&id, r)));
         });
     }
@@ -541,14 +548,14 @@ impl Ctl {
         self.chat_to(&id);
     }
 
-    fn chat_read(&mut self, id: &str, r: Result<Vec<fb_agents::chat::Item>, String>) {
+    fn chat_read(&mut self, id: &str, r: Result<(Vec<fb_agents::chat::Item>, Cards), String>) {
         let Some(c) = self.chat.chats.get(id) else {
             return;
         };
         c.loading = false;
         c.broken = r.is_err();
-        let items = match r {
-            Ok(items) => items,
+        let (items, cards) = match r {
+            Ok(all) => all,
             Err(e) => {
                 log::warn!("a chat could not be read: {e}");
                 self.chat_start_read(id);
@@ -557,6 +564,7 @@ impl Ctl {
         };
         // What was said since stands under it.
         c.chat.items.splice(0..0, items);
+        c.cards.extend(cards);
         c.loaded = true;
         if c.unsaved.is_some() {
             self.chat.chats.save(id);

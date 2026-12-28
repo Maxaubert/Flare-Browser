@@ -150,7 +150,7 @@ impl Shell {
 
     /// The tab `id` is a web page of some window's list whose page can be asked. Never a suspended one: the question
     /// would wake it.
-    fn media_tab(&self, id: &str) -> bool {
+    pub(super) fn media_tab(&self, id: &str) -> bool {
         let listed = std::iter::once(&self.win)
             .chain(self.parked.values())
             .any(|w| w.tabs.get_any(id).is_some());

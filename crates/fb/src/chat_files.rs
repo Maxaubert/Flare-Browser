@@ -4,8 +4,13 @@
 //! chat's own folder, which goes with the chat. A picture is given to the tool as a picture, any other file as its path in
 //! the message (as T3 Code does it: `attachmentPrompt.ts`, MIT). The copies have a number before their name: a file called
 //! `CLAUDE.md` or `AGENTS.md` must not become the tool's own instructions.
+//!
+//! The tool may change its folder in every way, also into a link to another one. So the app never follows a link there
+//! ([`Held`]), and what it reads again (the small pictures) is not there but in [`chat_store::own`].
 
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -58,7 +63,7 @@ pub struct With {
 }
 
 /// The kind of a picture that every tool takes, by its first bytes.
-fn picture_kind(b: &[u8]) -> Option<&'static str> {
+pub fn picture_kind(b: &[u8]) -> Option<&'static str> {
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if b.starts_with(b"\xff\xd8\xff") {
@@ -91,9 +96,63 @@ pub fn is_ours(f: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && !n.contains(['/', '\\', ':']) && n != "." && n != "..")
 }
 
-/// Writes the file `name` into `folder`. Its path from there, and what it is as a picture.
+/// The chat's folder and the one for files in it, both real ones and held: while this lives neither can be moved, deleted
+/// or made a link.
+struct Held {
+    dir: PathBuf,
+    all: [File; 2],
+}
+
+impl Held {
+    fn new(folder: &Path, make: bool) -> Result<Self, String> {
+        let dir = folder.join(FILES);
+        if make {
+            std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        }
+        let top = hold(folder)?;
+        if make && let Err(e) = std::fs::create_dir(&dir) {
+            // One that is there is looked at below.
+            if e.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(e.to_string());
+            }
+        }
+        let all = [top, hold(&dir)?];
+        Ok(Self { dir, all })
+    }
+
+    /// Still no links. An empty folder can be made one while it is held; one with a file in it cannot.
+    fn real(&self) -> bool {
+        self.all.iter().all(is_real)
+    }
+}
+
+/// FILE_ATTRIBUTE_REPARSE_POINT: a link or a junction.
+fn is_real(f: &File) -> bool {
+    f.metadata()
+        .is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+}
+
+fn hold(dir: &Path) -> Result<File, String> {
+    let f = OpenOptions::new()
+        // FILE_LIST_DIRECTORY and FILE_READ_ATTRIBUTES; others may only read meanwhile.
+        .access_mode(0x81)
+        .share_mode(1)
+        // FILE_FLAG_BACKUP_SEMANTICS (a folder) and FILE_FLAG_OPEN_REPARSE_POINT (the link itself).
+        .custom_flags(0x0220_0000)
+        .open(dir)
+        .map_err(|e| e.to_string())?;
+    if is_real(&f) {
+        Ok(f)
+    } else {
+        Err("the chat's folder is a link".into())
+    }
+}
+
+/// Writes the file `name` into `folder`, the tool's; its small picture into `own`. Its path from `folder`, and what it is
+/// as a picture.
 fn keep(
     folder: &Path,
+    own_dir: &Path,
     name: &str,
     data: &Arc<str>,
     preview: &str,
@@ -101,21 +160,24 @@ fn keep(
     let bytes = STANDARD
         .decode(data.as_bytes())
         .map_err(|e| e.to_string())?;
-    let dir = folder.join(FILES);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let held = Held::new(folder, true)?;
     let name = downloads::clean_file_name(name);
     for n in 1..10_000 {
         let own = format!("{n}-{name}");
-        let file = dir.join(&own);
-        let made = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&file);
+        let (file, small) = (held.dir.join(&own), own_dir.join(format!("{own}{PREVIEW}")));
+        // The tool may have deleted the file of an older message: its small picture stays that one's.
+        if small.exists() {
+            continue;
+        }
+        let made = OpenOptions::new().write(true).create_new(true).open(&file);
         let mut to = match made {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
         };
+        if !held.real() {
+            return Err("the chat's folder became a link".into());
+        }
         if let Err(e) = std::io::Write::write_all(&mut to, &bytes) {
             drop(to);
             let _ = std::fs::remove_file(&file);
@@ -124,7 +186,7 @@ fn keep(
         let kind = picture_kind(&bytes).filter(|_| bytes.len() <= PICTURE_MAX);
         if kind.is_some() && !preview.is_empty() {
             // Without it the page shows the name.
-            let _ = std::fs::write(dir.join(format!("{own}{PREVIEW}")), preview);
+            let _ = std::fs::create_dir_all(own_dir).and_then(|()| std::fs::write(&small, preview));
         }
         let picture = kind.map(|k| Picture {
             kind: k.into(),
@@ -136,16 +198,28 @@ fn keep(
     Err("too many files of that name".into())
 }
 
-fn drop_file(folder: &Path, file: &str) {
-    if is_ours(file) {
-        let _ = std::fs::remove_file(folder.join(file));
-        let _ = std::fs::remove_file(folder.join(format!("{file}{PREVIEW}")));
+fn drop_file(folder: &Path, own_dir: &Path, file: &str) {
+    if !is_ours(file) {
+        return;
+    }
+    let _ = std::fs::remove_file(small_of(own_dir, file));
+    match Held::new(folder, false) {
+        Ok(h) if h.real() => {
+            let _ = std::fs::remove_file(folder.join(file));
+        }
+        Ok(_) => log::warn!("a chat's folder became a link: its file stays"),
+        Err(e) => log::warn!("a chat's file stays: {e}"),
     }
 }
 
+fn small_of(own_dir: &Path, file: &str) -> PathBuf {
+    let name = file.rsplit('/').next().unwrap_or_default();
+    own_dir.join(format!("{name}{PREVIEW}"))
+}
+
 /// The small picture of `file`, as it was kept.
-pub fn preview_of(folder: &Path, file: &str) -> Arc<str> {
-    let f = std::fs::File::open(folder.join(format!("{file}{PREVIEW}"))).ok();
+pub fn preview_of(own_dir: &Path, file: &str) -> Arc<str> {
+    let f = File::open(small_of(own_dir, file)).ok();
     let s = f.and_then(|f| fb_guard::read_capped_string(f, PREVIEW_MAX as u64).ok());
     s.filter(|s| is_preview(s)).unwrap_or_default().into()
 }
@@ -283,8 +357,9 @@ impl Ctl {
         let (id, of) = (id.to_string(), of.to_string());
         self.chat.chats.store.then(move |p| {
             let kept = chat_store::folder(p, &id)
+                .zip(chat_store::own(p, &id))
                 .ok_or_else(|| "not a chat's id".to_string())
-                .and_then(|f| keep(&f, &name, &data, &preview));
+                .and_then(|(f, own)| keep(&f, &own, &name, &data, &preview));
             let _ = slint::invoke_from_event_loop(move || {
                 with_app(move |c| c.chat_file_kept(&id, &of, kept));
             });
@@ -335,8 +410,8 @@ impl Ctl {
     fn chat_file_drop(&self, id: &str, file: String) {
         let id = id.to_string();
         self.chat.chats.store.then(move |p| {
-            if let Some(f) = chat_store::folder(p, &id) {
-                drop_file(&f, &file);
+            if let Some((f, own)) = chat_store::folder(p, &id).zip(chat_store::own(p, &id)) {
+                drop_file(&f, &own, &file);
             }
         });
     }
@@ -356,22 +431,56 @@ mod tests {
     #[test]
     fn a_file_is_kept_under_a_name_that_is_no_instruction() {
         let d = tempfile::tempdir().unwrap();
+        let own = d.path().join("own");
         let small = "data:image/webp;base64,QUJD";
-        let (a, p) = keep(d.path(), "..\\..\\CLAUDE.md", &b64(b"hi"), small).unwrap();
+        let (a, p) = keep(d.path(), &own, "..\\..\\CLAUDE.md", &b64(b"hi"), small).unwrap();
         assert_eq!((a.as_str(), p), ("files/1-CLAUDE.md", None));
         assert_eq!(std::fs::read(d.path().join(&a)).unwrap(), b"hi");
-        assert_eq!(&*preview_of(d.path(), &a), "", "no picture has none");
-        let (b, _) = keep(d.path(), "CLAUDE.md", &b64(b"two"), "").unwrap();
+        assert_eq!(&*preview_of(&own, &a), "", "no picture has none");
+        let (b, _) = keep(d.path(), &own, "CLAUDE.md", &b64(b"two"), "").unwrap();
         assert_eq!(b, "files/2-CLAUDE.md");
         // What it is, its bytes say, not its name.
-        let (c, p) = keep(d.path(), "x.txt", &b64(PNG), small).unwrap();
+        let (c, p) = keep(d.path(), &own, "x.txt", &b64(PNG), small).unwrap();
         let p = p.expect("a picture");
         assert_eq!((p.kind.as_str(), &*p.data), ("image/png", &*b64(PNG)));
-        assert_eq!(&*preview_of(d.path(), &c), small);
+        assert_eq!(&*preview_of(&own, &c), small);
         assert!(is_ours(&a) && is_ours(&c));
-        drop_file(d.path(), &c);
+        drop_file(d.path(), &own, &c);
         assert_eq!(std::fs::read_dir(d.path().join(FILES)).unwrap().count(), 2);
-        assert!(keep(d.path(), "x", &"%%%".into(), "").is_err());
+        assert!(keep(d.path(), &own, "x", &"%%%".into(), "").is_err());
+    }
+
+    #[test]
+    fn a_folder_that_is_a_link_is_never_written_or_deleted_in() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n);
+        let own = at("own");
+        // A junction needs no rights, so the tool can make one.
+        let link = |from: &Path, to: &Path| {
+            let done = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([from, to])
+                .output();
+            assert!(done.unwrap().status.success());
+        };
+        std::fs::create_dir_all(at("theirs").join(FILES)).unwrap();
+        std::fs::write(at("theirs").join("1-a"), "x").unwrap();
+        std::fs::write(at("theirs").join("files/1-a"), "x").unwrap();
+        std::fs::create_dir(at("chat")).unwrap();
+        link(&at("chat").join(FILES), &at("theirs"));
+        link(&at("chat2"), &at("theirs"));
+        for chat in ["chat", "chat2"] {
+            assert!(keep(&at(chat), &own, "b", &b64(b"hi"), "").is_err());
+            drop_file(&at(chat), &own, "files/1-a");
+        }
+        assert!(at("theirs").join("1-a").exists() && at("theirs").join("files/1-a").exists());
+        assert_eq!(std::fs::read_dir(at("theirs")).unwrap().count(), 2);
+        // A real one cannot be swapped while the app is at it.
+        let h = Held::new(&at("chat3"), true).unwrap();
+        assert!(std::fs::rename(at("chat3").join(FILES), at("chat3").join("x")).is_err());
+        assert!(std::fs::rename(at("chat3"), at("x")).is_err());
+        drop(h);
+        assert!(std::fs::rename(at("chat3"), at("x")).is_ok());
     }
 
     #[test]

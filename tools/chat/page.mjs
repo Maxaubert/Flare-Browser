@@ -138,6 +138,7 @@ async function checks() {
     const until = async (yes) => { for (let n = 0; n < 60 && !yes(); n++) await wait(50); return yes(); };
     const cv = document.createElement('canvas'); cv.width = 900; cv.height = 300; cv.getContext('2d').fillRect(0, 0, 400, 300);
     const png = new File([await new Promise((r) => cv.toBlob(r))], 'a.png', { type: 'image/png' });
+    const png0 = cv.toDataURL();
     const big = new File([new Uint8Array(700001).fill(7)], 'b.bin');
     const give = (type, name, all, text = '') => { const d = new DataTransfer(); all.forEach((x) => d.items.add(x)); if (text) d.setData('text/plain', text); const e = new Event(type, { bubbles: true, cancelable: true }); Object.defineProperty(e, name, { value: d }); f.dispatchEvent(e); return e.defaultPrevented; };
     const of = (t) => said.filter((s) => s.t === t);
@@ -155,6 +156,15 @@ async function checks() {
     key('Enter'); ok('and is', count('say') === sends + 1 && said.at(-1).text === '');
     $('.off').click(); ok('one can be taken away', said.at(-1).t === 'unattach' && said.at(-1).id === 'q');
     loose([], 'Too large.'); ok('a refusal is said', $('#files').textContent === 'Too large.'); loose([]); ok('and goes', $('#files').hidden);
+    // Cards.
+    send([{ k: 'ai', text: 'Two:\n![<b>One</b>](https://a.example/1) [100,-](https://evil.example/)\n![Two](https://a.example/2)', steps: [], end: 'done' }], { all: true, chat: 'C' });
+    const cards = [...document.querySelectorAll('.card')];
+    ok('a line that begins as a picture is a card', cards.length === 2 && cards[0].querySelector('b').textContent === '<b>One</b>' && !cards[0].querySelector('button, .link'));
+    ok('no picture is loaded for it', !document.querySelector('.card img') && !document.querySelector('img[src^=http]'));
+    ok('it says where it goes', cards[0].querySelector('small').textContent === 'a.example' && cards[0].title === 'https://a.example/1');
+    window.__cb({ data: { t: 'pics', all: true, set: [['https://a.example/1', png0], ['https://a.example/2', 'https://evil.example/x.png']] } });
+    ok('its picture comes from the app, and only as data', document.querySelectorAll('.card img').length === 1 && cards[0].querySelector('img').src === png0);
+    cards[0].querySelector('b').click(); ok('a click opens its page', said.at(-1).t === 'link' && said.at(-1).url === 'https://a.example/1');
   } catch (e) { out.push('FAIL ' + e.stack); }
   document.body.replaceChildren(Object.assign(document.createElement('pre'), { id: 'result', textContent: 'RESULT\n' + out.join('\n') + '\nEND' }));
 }

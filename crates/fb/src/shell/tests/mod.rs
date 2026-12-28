@@ -17,6 +17,7 @@ mod omni;
 mod painted;
 mod perms;
 mod pick;
+mod pics;
 mod popup;
 mod private;
 mod quick;

@@ -80,6 +80,11 @@ pub fn folder(profile: &Path, id: &str) -> Option<PathBuf> {
     is_id(id).then(|| profile.join("chats").join(id))
 }
 
+/// What the app keeps for chat `id` beside its messages: small pictures. The tool does not work there.
+pub fn own(profile: &Path, id: &str) -> Option<PathBuf> {
+    is_id(id).then(|| logs(profile).join(format!("{id}.d")))
+}
+
 fn line(i: &Item) -> Value {
     match i {
         Item::Mine { text, files, .. } if files.is_empty() => json!({"me": text}),
@@ -217,7 +222,7 @@ pub fn read(profile: &Path, id: &str) -> Result<Vec<Item>, String> {
     let mut items: Vec<Item> = lines
         .filter_map(|l| item(&serde_json::from_str(l).ok()?))
         .collect();
-    if let Some(dir) = folder(profile, id) {
+    if let Some(dir) = own(profile, id) {
         for i in &mut items {
             if let Item::Mine { files, .. } = i {
                 for f in files.iter_mut().filter(|f| f.picture) {
@@ -420,6 +425,12 @@ pub fn clean(
     }
     tools.map_err(|e| format!("the tool's copy: {e}"))?;
     left.map_err(|e| format!("its folder: {e}"))?;
+    match own(profile, id).map(std::fs::remove_dir_all) {
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("its pictures: {e}"));
+        }
+        _ => {}
+    }
     // Without its mark a file that is left would be a chat again.
     for kind in ["jsonl", "jsonl.tmp", "gone"] {
         let file = logs(profile).join(format!("{id}.{kind}"));

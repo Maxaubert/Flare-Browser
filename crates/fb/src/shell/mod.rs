@@ -107,6 +107,7 @@ mod ntp;
 mod omni;
 mod perms;
 mod pick;
+mod pics;
 mod popup;
 mod private;
 mod quick;
@@ -865,6 +866,9 @@ pub struct Shell {
     /// video really floats, and the tab whose video would have (`media.rs`).
     media: BTreeMap<String, media::Media>,
     media_asks: BTreeMap<u64, media::MediaAsk>,
+    /// The pages asked for the pictures of the chat's cards, and what they gave (`pics.rs`).
+    pic_asks: BTreeMap<u64, pics::PicAsk>,
+    pics: Vec<pics::Found>,
     /// The app's world in a page: its document and the world's context.
     media_worlds: BTreeMap<String, (u64, i64)>,
     media_count: u64,
@@ -1080,6 +1084,8 @@ impl Shell {
             audio: BTreeSet::new(),
             media: BTreeMap::new(),
             media_asks: BTreeMap::new(),
+            pic_asks: BTreeMap::new(),
+            pics: Vec::new(),
             media_worlds: BTreeMap::new(),
             media_count: 0,
             media_order: 0,

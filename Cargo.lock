@@ -1417,6 +1417,7 @@ dependencies = [
  "raw-window-handle",
  "rusqlite",
  "serde_json",
+ "sha2",
  "slint",
  "slint-build",
  "tempfile",

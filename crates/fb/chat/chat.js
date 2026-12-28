@@ -12,7 +12,7 @@
   const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const svg = (e, s) => { e.innerHTML = s; return e; };
-  let items = [], rows = [], asks = new Map(), now = { state: 'idle', agent: 'claude', model: '', models: [] }, stick = true, last = 0, open = new Set();
+  let items = [], rows = [], asks = new Map(), now = { state: 'idle', agent: 'claude', model: '', models: [] }, stick = true, last = 0, open = new Set(), pics = new Map();
   const toFoot = () => { log.scrollTop = log.scrollHeight; last = log.scrollTop; };
 
   svg($('new'), I.plus); svg($('close'), I.x); svg($('all'), I.clock); svg($('down'), I.down);
@@ -46,9 +46,9 @@
       box.append(ul);
     }
     const md = el('div', 'md');
-    Md.draw(Md.parse(it.text), md);
+    Md.draw(Md.parse(it.text), md, (u) => pics.get(u));
     box.append(md);
-    if (md.querySelector('.codebox, table')) box.classList.add('wide');
+    if (md.querySelector('.codebox, table, .card')) box.classList.add('wide');
     if (!it.end && !it.text && !it.steps.some((s) => s.ok === null)) { const w = svg(el('div'), DOTS); w.setAttribute('aria-label', 'Working'); box.append(w); }
     if (it.end === 'stopped') box.append(el('p', 'note', 'Stopped'));
     if (it.end === 'failed') box.append(el('p', 'note bad', it.error || 'That did not work.'));
@@ -357,9 +357,15 @@
   $('down').onclick = () => { stick = true; toFoot(); };
   log.onscroll = look;
   log.onclick = (e) => {
-    const a = e.target.closest('.link'), c = e.target.closest('.copy');
+    const a = e.target.closest('.link, .card'), c = e.target.closest('.copy');
     if (a) tell('link', { url: a.dataset.url });
     if (c) copied(c, c.closest('.codebox').querySelector('pre').textContent, () => (c.textContent = 'Copied'), () => (c.textContent = 'Copy'));
+  };
+  // The pictures of the cards, by their pages' addresses.
+  const drawn = (m) => {
+    if (m.all) pics.clear();
+    for (const [u, d] of m.set) if (d.startsWith('data:image/')) pics.set(u, d);
+    for (const c of log.querySelectorAll('.card')) { const b = c.querySelector('.art'); if (!b.firstChild) Md.picture(b, pics.get(c.dataset.of)); }
   };
   const shut = (back) => { if (!menu.hidden) { menu.hidden = true; chip.setAttribute('aria-expanded', 'false'); if (back) chip.focus(); } };
   chip.onclick = () => {
@@ -384,6 +390,6 @@
   document.addEventListener('keydown', (e) => { if (list.hidden && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
   new ResizeObserver(() => { document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px'); if (stick) toFoot(); }).observe($('foot'));
   new ResizeObserver(() => { if (stick) toFoot(); }).observe(log);
-  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'files') files(m); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
+  host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'files') files(m); else if (m.t === 'pics') drawn(m); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });
   button(); tell('ready');
 })();
