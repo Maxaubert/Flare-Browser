@@ -1,4 +1,4 @@
-//! The chat beside the page (docs/chat-plan.md): chats with Claude Code or Codex, which run in the background
+//! The chat beside the page (docs/chat-plan.md): chats with Claude Code, Codex or Antigravity, which run in the background
 //! (`fb-agents`), in a panel at the window's right side. Its page is `chat_page.rs`, its view `shell/chat.rs`, the chats' list
 //! `chat_list.rs`, what differs per tool `chat_tools.rs`.
 //!
@@ -24,7 +24,7 @@ use crate::agent_work::Who;
 use crate::chat_list::Chats;
 use crate::chat_page::{self, Req, Sent};
 use crate::chat_store::is_id;
-use crate::chat_tools::{self, IN_CHAT, Launch, Live, StandIns};
+use crate::chat_tools::{self, Launch, Live, StandIns};
 use crate::quick_agent::{Agent, Model, Pick};
 use crate::shell::{UiAct, WinId};
 use crate::{AppWindow, Ctl, helper_host, settings_file, settings_writer, with_app, with_win};
@@ -80,9 +80,10 @@ pub struct ChatUi {
     sent_list: Value,
     /// The tool and model picked last: a new chat starts with them.
     pub pick: Pick,
-    /// The tools this PC has and Codex's models (`None`: not looked for yet).
+    /// The tools this PC has, and Codex's and Antigravity's models (`None`: not looked for yet).
     pub tools: Option<Vec<Agent>>,
     pub codex: Option<Vec<Model>>,
+    pub agy: Option<Vec<Model>>,
     /// Views that died in a row, when the last one began to listen, and when the next may come.
     view_fails: usize,
     ready_at: Option<Instant>,
@@ -123,8 +124,10 @@ impl ChatUi {
             sent_list: Value::Null,
             pick: Some(pick).filter(chat_tools::fits).unwrap_or_default(),
             // Under the e2e nothing of the person's PC is looked at.
-            tools: e2e.then(|| IN_CHAT.to_vec()),
+            tools: e2e.then(|| Agent::ALL.to_vec()),
             codex: None,
+            // None is read under the e2e: the list the app has.
+            agy: e2e.then(Vec::new),
             view_fails: 0,
             ready_at: None,
             view_after: None,
@@ -718,7 +721,7 @@ impl Ctl {
         }
         let pick = c.head.pick.clone();
         if !c.head.begun {
-            // Claude Code takes our id; Codex tells its own.
+            // Claude Code takes our id; the others tell their own.
             c.head.session = if pick.agent == Agent::Claude {
                 new
             } else {
@@ -852,7 +855,7 @@ impl Ctl {
                     // With no id there is nothing to go on with later.
                     (c.head.begun, keep) = (!c.head.session.is_empty(), true);
                 }
-                Event::Ready { session, .. } if c.started_with.agent == Agent::Codex => {
+                Event::Ready { session, .. } if c.started_with.agent != Agent::Claude => {
                     if is_id(session) {
                         c.head.session.clone_from(session);
                         keep = true;

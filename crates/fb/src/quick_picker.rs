@@ -104,10 +104,6 @@ impl Picker {
             .unwrap_or_else(|| model.to_string())
     }
 
-    pub fn saved_pick(&self) -> Option<&Pick> {
-        self.saved.as_ref()
-    }
-
     /// The pick for a new open: the tool that runs (the chip shows it, so Enter never ends a session the bar did not
     /// say it would), with the last model picked for it when that was saved for the same tool; with nothing running,
     /// [`quick_agent::first_pick`].
@@ -307,8 +303,9 @@ impl Ctl {
     /// Antigravity's models came from the worker (empty: they could not be read).
     fn picker_agy(&mut self, list: Vec<Model>) {
         log::info!("agy models: {} read", list.len());
-        self.win.picker.agy = Some(list);
+        self.win.picker.agy = Some(list.clone());
         self.win.picker.loading = false;
+        self.chat_agy_found(list);
         self.picker_news();
     }
 
@@ -402,7 +399,7 @@ impl Ctl {
     /// is the pick, else the pick.
     pub(crate) fn quick_to_name(&self) -> String {
         let pick = &self.win.picker.pick;
-        if self.quick_in_chat() {
+        if self.quick_chat_on() {
             return pick.agent.name().into();
         }
         let title = (self.quick_running().filter(|r| r.agent == pick.agent))

@@ -1470,11 +1470,7 @@ impl Ctl {
                     self.chat_sweep();
                 }
                 _ => {
-                    let agent = if what == "codex" {
-                        crate::quick_agent::Agent::Codex
-                    } else {
-                        crate::quick_agent::Agent::Claude
-                    };
+                    let agent = crate::quick_agent::Agent::from_word(&what).unwrap_or_default();
                     self.chat.stand_ins.insert(agent, path.into());
                     // What an earlier run still owes can go now.
                     self.chat_find();

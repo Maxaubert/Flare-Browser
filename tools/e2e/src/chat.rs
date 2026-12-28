@@ -8,6 +8,7 @@
 //! - `chat-quick`: the quick bar and the localhost button write to the chat, never to a terminal; its cards.
 //! - `chat-quick-more`: Claude's own card, a message behind a running turn, a picked button.
 //! - `chat-errors`: the localhost button.
+//! - `chat-agy`: Antigravity's own stand-in: its answers, questions, a stop and its delete.
 //! - `chat-codex`: Codex's own stand-in: a switch of tool in the middle of a chat, and back.
 //! - `chat-window`: opened in another window it moves there with its messages; that window's close leaves the chat.
 
@@ -131,6 +132,49 @@ require('readline').createInterface({ input: process.stdin }).on('line', (l) => 
   const m = JSON.parse(l);
   if (m.id === asked && m.result) { asked = null; text(`Codex heard ${m.result.decision}.`); return end('completed'); }
   if (m.id !== undefined && did[m.method]) put({ id: m.id, result: did[m.method](m.params) });
+}).on('close', () => process.exit(0));
+"#;
+
+/// Speaks as `agy acp` does (1.6.4), and cleans up as `agy conversations clean` does.
+const AGY: &str = r#"
+const fs = require('fs'), here = (f) => require('path').join(__dirname, f);
+if (process.argv[2] === 'conversations') { fs.writeFileSync(here('cleaned.txt'), process.argv.slice(3).join(' ')); process.exit(0); }
+const put = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+const tell = (update) => put({ method: 'session/update', params: { sessionId: session, update } });
+const text = (t) => tell({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t }, messageId: 'm' + n });
+let session = '', n = 0, model = 'no model', open = null, kid = '';
+const end = (stopReason) => { const id = open; open = null; put({ id, result: { stopReason } }); };
+const up = (p) => {
+  const s = p.mcpServers[0], own = p._meta.antigravity;
+  const leak = Object.keys(process.env).some((k) => k.includes('HELPER_TOKEN'));
+  kid = `${s.env.some((e) => e.name.includes('HELPER_TOKEN')) ? 'tools' : 'no tools'} ${leak ? 'LEAK' : 'clean'} ${own.systemPrompt.append.length > 100 ? 'taught' : 'untaught'}`;
+  return { sessionId: session, models: { currentModelId: 'its own' } };
+};
+const did = {
+  initialize: () => ({ protocolVersion: 1 }),
+  'session/new': (p) => { session = require('crypto').randomUUID(); fs.writeFileSync(here('session.txt'), session); fs.writeFileSync(here('folder.txt'), p.cwd); return up(p); },
+  'session/resume': (p) => { session = p.sessionId; return up(p); },
+  'session/set_model': (p) => { model = p.modelId; return {}; },
+  'session/list': (p) => ({ sessions: [{ sessionId: fs.readFileSync(here('session.txt'), 'utf8'), cwd: p.cwd }, { sessionId: '11111111-1111-4111-8111-111111111111', cwd: 'C:\\other' }] }),
+};
+const call = { toolCallId: 'c1', name: 'run_command', args: { CommandLine: 'del z', toolSummary: 'To tidy up' } };
+require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const m = JSON.parse(l);
+  if (m.method === 'session/cancel') { setTimeout(() => open !== null && end('cancelled'), 0); return; }
+  if (m.method === 'session/prompt') {
+    const all = m.params.prompt[0].text, words = all.split('\n\n<browser_note>')[0].split("The person's new message:\n\n").pop();
+    open = m.id; n++;
+    if (words === 'wait') return text('Antigravity works on it.');
+    if (words === 'ask') { tell({ sessionUpdate: 'tool_call', status: 'in_progress', ...call }); return put({ id: '1', method: 'session/request_permission', params: { sessionId: session, toolCall: call, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }] } }); }
+    if (words === 'choose') return put({ id: '2', method: 'elicitation/create', params: { sessionId: session, mode: 'form', requestedSchema: { type: 'object', properties: { q1: { type: 'string', title: 'Which one?', oneOf: [{ const: '1', title: 'Red' }, { const: '2', title: 'Blue' }] }, q1_other: { type: 'string', title: 'Other' } } } } });
+    const told = all.includes('<chat_history>') && all.includes('Hello');
+    text(`Antigravity answers ${words} with ${model}, ${told ? 'told' : 'untold'}, ${all.includes('<browser_note>') ? 'page' : 'no page'}, ${kid}, from ${process.pid} clean`);
+    return end('end_turn');
+  }
+  if (m.id === '1' && m.result) { text(`Antigravity heard ${m.result.outcome.optionId}.`); return end('end_turn'); }
+  if (m.id === '2' && m.result) { text(`You picked ${JSON.stringify(m.result.content)}.`); return end('end_turn'); }
+  if (m.method === 'session/new' && fs.existsSync(here('out'))) return put({ id: m.id, error: { code: -32000, message: 'Authentication required' } });
+  if (did[m.method]) put({ id: m.id, result: did[m.method](m.params) });
 }).on('close', () => process.exit(0));
 "#;
 
@@ -666,6 +710,89 @@ pub fn codex(ctx: &Ctx) -> Result<(), String> {
     pick(&mut run, "codex", "GPT")?;
     say(&mut run, "four")?;
     reads(&mut run, "codex login")?;
+    run.quit()
+}
+
+pub fn agy(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    stand_in(&mut run, "agy", AGY)?;
+    tool(&mut run)?;
+    open(&mut run)?;
+    say(&mut run, "hi")?;
+    reads(&mut run, "Hello")?;
+    let all = pick(&mut run, "agy", "Gemini")?;
+    println!("  the list: {all}");
+    say(&mut run, "one")?;
+    let l = reads(&mut run, "Antigravity answers one")?;
+    // It has the browser's tools, and what it runs in a shell does not get their token.
+    if !l.contains("Antigravity goes on from here")
+        || !l.contains(" with gemini-")
+        || !l.contains(", told, page, tools clean taught,")
+    {
+        return Err(format!("the switch: {l:?}"));
+    }
+    if ctx.shots.is_some() || std::env::var_os("FB_E2E_SHOT_DIR").is_some() {
+        let path = shots_dir(ctx, &run)?.join("chat-agy.png");
+        run.cmd(json!({"do": "snapshot", "path": path.to_string_lossy()}))?;
+    }
+    say(&mut run, "ask")?;
+    let l = reads(&mut run, "del z")?;
+    if !l.contains("Antigravity asks to use") || !l.contains("To tidy up") {
+        return Err(format!("the question: {l:?}"));
+    }
+    std::thread::sleep(Duration::from_millis(900));
+    if click(&mut run, "Allow")? != true {
+        return Err("no Allow button to click".into());
+    }
+    reads(&mut run, "Antigravity heard allow.")?;
+    say(&mut run, "choose")?;
+    reads(&mut run, "Which one?")?;
+    std::thread::sleep(Duration::from_millis(900));
+    if click(&mut run, "Blue")? != true {
+        return Err("no Blue button to click".into());
+    }
+    let l = reads(&mut run, "You picked")?;
+    if !l.contains(r#"You picked {"q1":"2"}"#) {
+        return Err(format!("the pick: {l:?}"));
+    }
+    say(&mut run, "wait")?;
+    reads(&mut run, "Antigravity works on it.")?;
+    js(&mut run, "document.getElementById('send').click()")?;
+    reads(&mut run, "Stopped")?;
+    // The quick bar goes to the chat, not to the terminal.
+    run.cmd(json!({"do": "chat", "what": "button"}))?;
+    run.wait_for("the panel closed", WAIT, |s| s["chat"]["phase"] == "Hidden")?;
+    quick(ctx, &mut run, "three")?;
+    let s = card(&mut run, "Antigravity")?;
+    check(
+        s["term"]["made"] == false,
+        "no terminal was made for it",
+        &s,
+    )?;
+    press(&mut run)?;
+    let l = reads(&mut run, "Antigravity answers three")?;
+    if !l[l.find("Antigravity answers three").unwrap_or(0)..].contains(", untold, page,") {
+        return Err(format!("the stop made it forget: {l:?}"));
+    }
+    // Deleted: its own session, by its id, and no other.
+    sure_drop(&mut run, "hi")?;
+    let dir = run.profile().join("stand-in");
+    let t0 = Instant::now();
+    let cleaned = loop {
+        match std::fs::read_to_string(dir.join("cleaned.txt")) {
+            Ok(t) if !t.is_empty() => break t,
+            _ if t0.elapsed() > BOOT => return Err("Antigravity still has its copy".into()),
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    let id = std::fs::read_to_string(dir.join("session.txt")).map_err(|e| e.to_string())?;
+    if cleaned != format!("clean --yes {id}") {
+        return Err(format!("it was told {cleaned:?}, its session is {id}"));
+    }
+    std::fs::write(dir.join("out"), "").map_err(|e| e.to_string())?;
+    pick(&mut run, "agy", "Gemini")?;
+    say(&mut run, "four")?;
+    reads(&mut run, "agy login")?;
     run.quit()
 }
 

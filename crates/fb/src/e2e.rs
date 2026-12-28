@@ -728,7 +728,15 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
                 .filter(|w| {
                     matches!(
                         *w,
-                        "button" | "switch" | "tool" | "codex" | "row" | "drop" | "all" | "sweep"
+                        "button"
+                            | "switch"
+                            | "tool"
+                            | "codex"
+                            | "agy"
+                            | "row"
+                            | "drop"
+                            | "all"
+                            | "sweep"
                     )
                 })?
                 .to_string(),

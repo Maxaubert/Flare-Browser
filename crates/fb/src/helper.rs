@@ -712,8 +712,8 @@ pub fn plain_tools(text: &str) -> String {
     text.replace(&format!("mcp__{}__", fb_win::names::HELPER_MCP_NAME), "")
 }
 
-/// The same instructions for Codex in the chat.
-pub fn codex_prompt(actions: bool) -> String {
+/// The same instructions for Codex and Antigravity in the chat.
+pub fn plain_prompt(actions: bool) -> String {
     let all = system_prompt(actions).replace(CARD_LINE, CHAT_LINE);
     plain_tools(&all.replace("You are Claude, running inside", "You run inside"))
 }

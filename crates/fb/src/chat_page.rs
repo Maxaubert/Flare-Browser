@@ -24,6 +24,14 @@ fn codex_icon() -> String {
         .replace("fill=\"#e8e6df\"", "fill=\"currentColor\"")
 }
 
+/// Antigravity's.
+fn agy_icon() -> String {
+    include_str!("../ui/quick/agent-agy.svg").trim().replace(
+        "<svg ",
+        "<svg width=\"18\" height=\"18\" aria-hidden=\"true\" ",
+    )
+}
+
 /// The longest message of the person's.
 pub const TEXT_MAX: usize = 200_000;
 
@@ -47,7 +55,8 @@ pub fn document(nonce: &str, theme: &Value) -> String {
         .replace(
             "__JS__",
             &js.replace("__CLAUDE__", CLAUDE_ICON)
-                .replace("__CODEX__", &codex_icon()),
+                .replace("__CODEX__", &codex_icon())
+                .replace("__AGY__", &agy_icon()),
         )
 }
 
@@ -222,7 +231,14 @@ mod tests {
         assert!(d.contains("--side:rgba(1,2,3,1.000);"));
         assert_eq!(d.matches("<script").count(), 1);
         assert!(d.contains("script-src 'nonce-abc123'") && d.contains("default-src 'none'"));
-        for gap in ["__NONCE__", "__CSS__", "__JS__", "__CLAUDE__"] {
+        for gap in [
+            "__NONCE__",
+            "__CSS__",
+            "__JS__",
+            "__CLAUDE__",
+            "__CODEX__",
+            "__AGY__",
+        ] {
             assert!(!d.contains(gap), "{gap}");
         }
         // The engine takes 2 MB of text at most.

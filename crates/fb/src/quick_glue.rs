@@ -1217,7 +1217,7 @@ impl Ctl {
 
     fn quick_send_msg(&mut self, msg: &Msg) -> Sent {
         use crate::quick_agent::Plan;
-        if self.quick_in_chat() {
+        if self.quick_chat_on() {
             return self.quick_to_chat(msg);
         }
         let running = self.quick_running();

@@ -34,10 +34,11 @@ pub enum Lost {
     Taken,
 }
 
-/// Claude Code 2.1.358 and codex-cli 0.180.0.
+/// Claude Code 2.1.358, codex-cli 0.180.0 and agy 1.6.4.
 pub fn lost(error: &str) -> Option<Lost> {
     if error.contains("No conversation found with session ID")
         || error.contains("no rollout found for thread id")
+        || error.contains("Session not found: ")
     {
         Some(Lost::Unknown)
     } else if error.contains("Session ID") && error.contains("is already in use") {

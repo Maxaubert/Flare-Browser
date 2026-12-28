@@ -7,7 +7,7 @@
   const tell = (t, more) => host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
   const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
-  const LOGO = { claude: '__CLAUDE__', codex: '__CODEX__' };
+  const LOGO = { claude: '__CLAUDE__', codex: '__CODEX__', agy: '__AGY__' };
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
