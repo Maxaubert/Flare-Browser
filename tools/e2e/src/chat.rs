@@ -1174,6 +1174,19 @@ pub fn errors(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// `chat-early`: what is sent before the page was told which chat it shows is not lost. On GitHub a message was, now and
+/// then, right after the chat opened (2026-12-28).
+pub fn early(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    open(&mut run)?;
+    js(
+        &mut run,
+        "window.chrome.webview.postMessage(JSON.stringify({ t: 'say', chat: '', text: 'hi' })); 1",
+    )?;
+    reads(&mut run, "Hello")?;
+    run.quit()
+}
+
 fn row<'a>(s: &'a Value, title: &str) -> Option<&'a Value> {
     let rows = s["chat"]["list"]["rows"].as_array()?;
     rows.iter()
