@@ -261,7 +261,7 @@ fn speaks(
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let key = (names::ENV_TERM_ID.to_string(), l.key.to_string());
     if l.pick.agent == Agent::Agy {
-        // Not its own process: what it runs in a shell could use the browser's tools with them, without asking.
+        // Not to its own process, so not to what it runs in a shell (its session's file does hold them: docs/chat-plan.md).
         let mut ours = env.clone();
         helper_host::add_env(&mut ours);
         ours.push(key);
@@ -582,5 +582,24 @@ mod tests {
         assert!(c.contains("old") && !c.contains("new\""), "{c}");
         assert_eq!(before(&all[2..], "a"), None);
         assert_eq!(before(&all, "?"), None);
+    }
+
+    /// By hand only: `FB_AGY_FOLDER` is the folder of `fb-agents`' example `real`, run with Antigravity just before.
+    #[test]
+    #[ignore = "needs the real Antigravity, signed in"]
+    fn antigravity_forgets_a_real_chat() {
+        let folder = PathBuf::from(std::env::var_os("FB_AGY_FOLDER").expect("FB_AGY_FOLDER"));
+        let tool = || find_tool(Agent::Agy, &folder, &StandIns::default(), false).expect("agy");
+        forget_agy(&folder, &folder, tool()).expect("deleted");
+        let t = tool();
+        let place = Place {
+            program: t.program,
+            folder: folder.clone(),
+            env: t.env,
+        };
+        let left = fb_agents::run::agy_sessions(&place, &folder, FORGET_MAX);
+        assert_eq!(left, Ok(Vec::new()));
+        // Nothing to delete is no error.
+        forget_agy(&folder, &folder, tool()).expect("again");
     }
 }

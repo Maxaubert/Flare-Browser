@@ -349,10 +349,41 @@ fn only_the_apps_own_tools_run_without_a_question() {
         ),
         ("snapshot", json!({})),
         ("mcp__flare-browser__snapshot", json!({})),
+        ("mcp_mcp__flare-browser__snapshot", json!({})),
+        (
+            "call_mcp_tool",
+            json!({"ServerName": "flare-browser__snapshot", "ToolName": "", "Arguments": {}}),
+        ),
     ] {
         let e = permission_for(&mut c, name, args);
         assert!(matches!(e.last(), Some(Event::Ask(_))), "{name}: {e:?}");
     }
+}
+
+#[test]
+fn nothing_it_sends_is_left_out_of_the_question() {
+    let mut c = agy(None);
+    at_work(&mut c);
+    let mut shows = |name: &str, args: Value| {
+        let e = permission_for(&mut c, name, args);
+        let Some(Event::Ask(Ask {
+            kind: AskKind::Permission { detail, .. },
+            ..
+        })) = e.last()
+        else {
+            panic!("{e:?}");
+        };
+        format!("{detail:?}")
+    };
+    let of = |a: Value| json!({"ServerName": "x", "ToolName": "t", "Arguments": a});
+    assert!(shows("call_mcp_tool", of(json!({"to": "all"}))).contains("all"));
+    assert!(shows("call_mcp_tool", of(json!("rm -r"))).contains("rm -r"));
+    let mut more = of(json!({"to": "all"}));
+    more["to"] = json!("one");
+    let s = shows("call_mcp_tool", more);
+    assert!(s.contains("one") && s.contains("all"), "{s}");
+    let args = json!({"CommandLine": "x", "toolSummary": ["hidden"]});
+    assert!(shows("run_command", args).contains("hidden"));
 }
 
 #[test]
@@ -418,6 +449,24 @@ fn what_it_says_by_itself_later_is_an_answer_of_its_own() {
     assert!(hear(&mut c, &usage).is_empty());
     assert!(permission_for(&mut c, "run_command", json!({"CommandLine": "x"})).is_empty());
     assert_eq!(sent(&mut c)[0]["result"], pick(json!("deny")));
+}
+
+#[test]
+fn a_message_into_what_it_says_by_itself_loses_nothing() {
+    let mut c = agy(None);
+    let n = at_work(&mut c);
+    done(&mut c, n, "end_turn");
+    assert!(says(&mut c, "s9", "The build").is_empty());
+    c.say("b", "Hi");
+    assert_eq!(
+        says(&mut c, "s9", " ended."),
+        [
+            took("b"),
+            Event::Text("The build".into()),
+            Event::Text(" ended.".into())
+        ]
+    );
+    assert_eq!(done(&mut c, n + 1, "end_turn"), [end(End::Done)]);
 }
 
 #[test]

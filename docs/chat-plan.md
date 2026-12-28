@@ -33,10 +33,10 @@ in its docs only. Not repeated in this repo.
 - **One process per session.** Two on one Claude session lost a message with no warning. One result per message is not
   guaranteed (an empty turn can come first after a resume).
 - **Sessions.** Claude: `claude purge <folder>` deletes one folder's data, which fits our fixed folder. Codex:
-  `thread/delete`. agy: no way found yet.
+  `thread/delete`. agy: see step 6.
 - **MCP for one run.** Works for Claude (`--mcp-config` with `--strict-mcp-config`) and Codex (`thread/start` with
   `config.mcp_servers`): each called a small test tool, and Codex's own config file did not change (tested here
-  2026-12-27, claude 2.1.358, codex-cli 0.180.0). agy: not tested.
+  2026-12-27, claude 2.1.358, codex-cli 0.180.0). agy: see step 6.
 - **Shape.** One chat model with three thin drivers, in a crate that Flare can share. A small protocol test at each update
   of a tool; unknown message types are let through.
 - **Drawing.** 1000 messages in headless Edge: 296 MB for the whole browser, against 227 MB for a blank page.
@@ -180,15 +180,35 @@ the chat; Codex and the others keep the terminal until their own step.
 - **The page in front**: Codex has no hook for it, so each message carries a note (`<browser_note>`) that the chat does not show.
 - **A question shows every field that Codex sends** and we do not know: a yes covers it too.
 - **Deleting** a chat deletes at each tool it ran with (`Head::ran`; Codex: `thread/list` for the folder, then `thread/delete`).
-- The quick bar opens with the tool and model of the chat its text goes to, unless the person picked in the bar since, or
-  used Antigravity there last (the terminal has that one). Another tool picked there goes on in that
-  chat, but in a new one while the chat works. The bar, the cards and the localhost button take Codex as they take Claude. Antigravity still uses the terminal.
+- The quick bar opens with the tool and model of the chat its text goes to, unless the person picked in the bar since. Another tool picked there goes on in that
+  chat, but in a new one while the chat works. The bar, the cards and the localhost button take Codex as they take Claude.
 - `Run::start` takes a `Talk` (one per tool): Flare's session is to know that the crate changed there.
 
 - **The copy goes again** with the next message when the tool said nothing to the one that carried it (refused, or blocked by a
   hook of the person's): taken is not read.
 - **Tried with the real Codex** (2026-12-28, 0.180.0): it knew what was said to Claude before the switch, asked before it
   clicked on the page, and read the page that opened.
+
+## Step 6 as built (2026-12-28)
+
+- `fb-agents/src/agy.rs` speaks ACP with `agy acp` (1.6.4). Recorded on the main PC first; nothing that the chat needs is missing.
+- **It asks only when its own setting says so.** With `toolPermission: "always-proceed"` in its `settings.json` it runs commands and
+  the browser's tools without a question. The chat has no setting over that (Max's rule: each tool's own settings).
+  It offers a yes for once only, so its question has no "for this chat" button.
+- **Its questions** are forms (`elicitation/create`): asked for in `initialize`, else they come as a list in the text.
+- **A message into a turn** is one more `session/prompt`: the one before is answered at once and the turn goes on. It is sent only
+  once the message before it is at work (T3 Code found that the order is not sure before that).
+- **The model** goes before the message (`session/set_model`); a model it does not know answers the message with the error.
+- **The browser's tools** come with `session/new` and are "eager" (`_meta.antigravity`), else it reads a file about each one first.
+  Which tools need no question is decided by the server's own name and tool, never by the text of the title.
+- **The helper's token** goes to the MCP server only, not to the process. But agy writes the server's variables into the session's
+  own file (`conversations\<id>.db`), so its shell could read it there. It is a new one at each start of the app, and
+  Claude's and Codex's shells have it too.
+- **Deleting:** `session/list` finds the folder's sessions, `agy conversations clean --yes <ids>` deletes them. That leaves
+  `~/.gemini/antigravity-cli/brain/<id>` with all that was said, so the app deletes that folder first.
+- **Checks by hand:** `fb-agents`' example `real` with `agy.exe`, then the test `antigravity_forgets_a_real_chat`. Done 2026-12-28:
+  files, a question, another model, a stop, two messages in one turn, going on in a new process, and no trace after the delete.
+  An SSH session cannot read its sign-in: run it in the desktop session. The first answer took 17 s, later ones 2 to 9 s.
 
 ## After step 5: an agent works in its own tab (Max, 2026-12-27; built 2026-12-28)
 

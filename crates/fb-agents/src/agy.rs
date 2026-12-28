@@ -197,9 +197,13 @@ impl Agy {
             return Vec::new();
         };
         p.taken = true;
-        let took = Event::Took(p.id.clone());
+        let mut out = vec![Event::Took(p.id.clone())];
+        // The message came into something it said by itself: that goes on in this answer.
+        if !self.late.is_empty() {
+            out.push(Event::Text(std::mem::take(&mut self.late)));
+        }
         self.flush();
-        vec![took]
+        out
     }
 
     fn answered(&mut self, id: u64, m: &Value) -> Vec<Event> {
@@ -406,7 +410,16 @@ impl Agy {
             &u["rawInput"]
         };
         let mut input = args.as_object().cloned().unwrap_or_default();
-        let says = input.remove("toolSummary").map(|s| text(&s));
+        // Only words are its words. Whatever else it sends stays in sight, under its own name.
+        let says = match input.remove("toolSummary") {
+            Some(Value::String(s)) => Some(s),
+            Some(v) => {
+                input.insert("toolSummary".into(), v);
+                None
+            }
+            None => None,
+        };
+        let mut ours = None;
         let mut named = |from: &str, to: &str| {
             if let Some(v) = input.remove(from) {
                 input.insert(to.into(), v);
@@ -431,27 +444,36 @@ impl Agy {
             }
             "ask_question" => "AskUserQuestion".into(),
             "call_mcp_tool" => {
-                let tool = format!(
-                    "mcp__{}__{}",
-                    text(&input.remove("ServerName").unwrap_or_default()),
-                    text(&input.remove("ToolName").unwrap_or_default())
-                );
-                if let Some(Value::Object(a)) = input.remove("Arguments") {
-                    input.extend(a);
+                let server = field(&input, "ServerName");
+                let tool = field(&input, "ToolName");
+                if !own.is_empty() && server == own {
+                    ours = Some(tool.clone());
                 }
-                tool
+                // The tool's own arguments, when there is nothing else to show; else all of it, as it came.
+                if input.len() == 3
+                    && let Some(Value::Object(a)) = input.get("Arguments").cloned()
+                {
+                    input = a;
+                }
+                format!("mcp__{server}__{tool}")
             }
             _ => match name.strip_prefix("mcp_") {
                 None => name,
                 Some(rest) => {
-                    let ours = rest.strip_prefix(own).and_then(|t| t.strip_prefix('_'));
-                    ours.filter(|_| !own.is_empty())
-                        .map_or_else(|| rest.into(), |t| format!("mcp__{own}__{t}"))
+                    let t = rest.strip_prefix(own).and_then(|t| t.strip_prefix('_'));
+                    ours = t.filter(|_| !own.is_empty()).map(String::from);
+                    match &ours {
+                        Some(t) => format!("mcp__{own}__{t}"),
+                        // Another server's name must not read as ours.
+                        None if rest.starts_with("mcp__") => name,
+                        None => rest.into(),
+                    }
                 }
             },
         };
         Call {
             tool,
+            ours,
             input: Value::Object(input),
             says: says.filter(|s| !s.trim().is_empty()),
         }
@@ -474,7 +496,7 @@ impl Agy {
                     return Vec::new();
                 };
                 let c = self.call(&p["toolCall"]);
-                if self.allowed(&c.tool) {
+                if self.allowed(&c) {
                     self.out.push(result(id, &pick(yes)));
                     return Vec::new();
                 }
@@ -509,19 +531,20 @@ impl Agy {
         out
     }
 
-    fn allowed(&self, tool: &str) -> bool {
-        self.start.server.as_ref().is_some_and(|s| {
-            let own = tool.strip_prefix("mcp__").and_then(|t| {
-                let t = t.strip_prefix(s.name.as_str())?;
-                t.strip_prefix("__")
-            });
-            own.is_some_and(|t| s.allowed.iter().any(|a| a == t))
-        })
+    fn allowed(&self, c: &Call) -> bool {
+        let allowed = self.start.server.iter().flat_map(|s| &s.allowed);
+        (c.ours.as_ref()).is_some_and(|t| allowed.into_iter().any(|a| a == t))
     }
+}
+
+fn field(input: &Map<String, Value>, k: &str) -> String {
+    input.get(k).map(text).unwrap_or_default()
 }
 
 struct Call {
     tool: String,
+    /// The tool's name, when it is one of the app's own server. What needs no question goes by this, never by `tool`.
+    ours: Option<String>,
     input: Value,
     /// Its own words about it: never in a title.
     says: Option<String>,
