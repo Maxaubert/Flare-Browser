@@ -75,7 +75,7 @@ impl Shell {
             // A floating video plays on in its own window, silent or paused too.
             audio: self.audio.contains(id) || self.floats(id),
             downloading: self.downloading(id),
-            keep_awake: self.keep_awake.contains(id),
+            keep_awake: self.keep_awake.contains(id) || self.working.contains(id),
             pinned: t.pinned,
             busy: self.busy(id, page, true),
             viewless: !self.has_view(id),
@@ -112,6 +112,7 @@ impl Shell {
     /// The tab menu's "Sleep now" can act on the tab `id` now (see [`Shell::sleep_now`]).
     pub(super) fn can_sleep_now(&self, id: &str) -> bool {
         !self.is_visible(id)
+            && !self.working.contains(id)
             && !is_private(id)
             && self.has_view(id)
             && !self.downloading(id)

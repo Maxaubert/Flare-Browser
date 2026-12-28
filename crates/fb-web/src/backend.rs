@@ -985,6 +985,8 @@ pub trait WebBackend {
     /// Low (`MemoryUsageTargetLevel`, spec section 10.1). Hiding a page (an overlay over the front one) does not
     /// change it. A new view starts behind when it opens hidden.
     fn set_background(&mut self, tab: &str, background: bool);
+    /// An agent works in the tab's page: while it is hidden, its frames, input and pictures go on as if it was shown.
+    fn set_working(&mut self, tab: &str, on: bool);
     /// Sets the preferred colour scheme pages are told and the default background colour of every view, now and for
     /// the views made later (look plan P2). The profile has one scheme, so it is the same for all views.
     fn set_page_look(&mut self, look: PageLook);

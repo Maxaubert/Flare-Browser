@@ -463,17 +463,21 @@ impl Shell {
     /// Back, forward, reload and stop of the tab in front. A page tab (Settings, History, Bookmarks, Downloads) has none of
     /// them: its page is the browser's own. The answer says who takes the keys.
     pub fn go(&mut self, nav: Nav) -> Vec<UiAct> {
-        let Some(id) = self.shown_tab().map(str::to_string) else {
-            return Vec::new();
-        };
-        if self.app_page_of(&id).is_some() {
-            return Vec::new();
+        if let Some(id) = self.shown_tab().map(str::to_string) {
+            self.go_in(&id, nav);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn go_in(&mut self, id: &str, nav: Nav) {
+        if self.app_page_of(id).is_some() {
+            return;
         }
         match nav {
-            Nav::Reload => self.reload(&id),
+            Nav::Reload => self.reload(id),
             _ => {
-                self.touch(&id);
-                if let Some(p) = self.pages.get_mut(&id) {
+                self.touch(id);
+                if let Some(p) = self.pages.get_mut(id) {
                     p.quiet = None;
                     let goes = match nav {
                         Nav::Back => p.can_back,
@@ -484,10 +488,9 @@ impl Shell {
                         p.wait = None;
                     }
                 }
-                self.web.go(&id, nav);
+                self.web.go(id, nav);
             }
         }
-        Vec::new()
     }
 
     /// The internal page open over the page area, if any.

@@ -43,6 +43,8 @@ pub enum Call {
     LinkGlance(String, bool),
     /// `set_background` of the tab's page.
     Background(String, bool),
+    /// [`WebBackend::set_working`].
+    Working(String, bool),
     /// `set_page_look`: the scheme and the background.
     PageLook(PageLook),
     /// `close_all` (the window is ending).
@@ -430,6 +432,13 @@ impl WebBackend for FakeWeb {
         let mut s = self.state.borrow_mut();
         s.calls.push(Call::PageLook(look));
         s.look = Some(look);
+    }
+
+    fn set_working(&mut self, tab: &str, on: bool) {
+        self.state
+            .borrow_mut()
+            .calls
+            .push(Call::Working(tab.into(), on));
     }
 
     fn set_background(&mut self, tab: &str, background: bool) {

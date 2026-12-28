@@ -64,6 +64,7 @@ pub(crate) fn window(
         wash: Default::default(),
         unborn: 0.0,
         bump: 0.0,
+        agent: 0,
     };
     app.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
         row("One", true),
@@ -2635,6 +2636,7 @@ fn m1_rows(active: usize, pinned: usize, offsets: &[f32]) -> slint::ModelRc<crat
             wash: Default::default(),
             unborn: 0.0,
             bump: 0.0,
+            agent: 0,
         })
         .collect();
     slint::ModelRc::new(slint::VecModel::from(rows))
@@ -2885,6 +2887,7 @@ fn m1_glide_pictures() {
                     wash: Default::default(),
                     unborn: 0.0,
                     bump: 0.0,
+                    agent: 0,
                 });
             }
             // Row 3 is the new tab above (the model is the same length here for the test's sake: rows 3.. slide).
@@ -2933,6 +2936,7 @@ fn m1_glide_pictures() {
                         wash: Default::default(),
                         unborn: if i == 3 { 1.0 - k as f32 / 2.0 } else { 0.0 },
                         bump: 0.0,
+                        agent: 0,
                     }
                 })
                 .collect();
@@ -3061,6 +3065,7 @@ fn t1_rows(
                 wash: c(w.rest),
                 unborn: 0.0,
                 bump: 0.0,
+                agent: 0,
             }
         })
         .collect();

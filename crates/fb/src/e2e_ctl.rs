@@ -800,6 +800,7 @@ impl Ctl {
                 }
             }
             Cmd::MenuClose => self.shell.close_menu(),
+            Cmd::WorkTab(tab, on) => self.shell.work_tab(&tab, on),
             Cmd::Sidebar => self.shell.toggle_sidebar(),
             Cmd::Resize(w, h) => app.window().set_size(slint::PhysicalSize::new(w, h)),
             Cmd::Drag { from, to } => {
@@ -819,7 +820,11 @@ impl Ctl {
                 self.shell.drag_release();
                 self.apply(acts);
             }
-            Cmd::Cdp { method, params } => self.shell.run_cdp(id, &method, &params),
+            Cmd::Cdp {
+                method,
+                params,
+                tab,
+            } => self.shell.run_cdp(tab.as_deref(), id, &method, &params),
             Cmd::Type(text) => {
                 // The field takes the keys, then the text is typed into it (the same path as the field's own
                 // edit: its text, then the handler).
@@ -1296,10 +1301,15 @@ impl Ctl {
                     // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
                     // send dot).
                     m @ ("tabs" | "page_text" | "hello" | "page" | "turn" | "navigate"
-                    | "open_tab" | "switch_tab" | "close_tab") => {
+                    | "open_tab" | "switch_tab" | "close_tab" | "screenshot" | "snapshot"
+                    | "click" | "type" | "press" | "scroll" | "wait") => {
                         let (tx, answer) = std::sync::mpsc::channel();
+                        // The request may write the state: not with the last one's answer.
+                        self.helper.e2e_answer = None;
                         self.helper_request(m, &params, tx);
                         self.helper.e2e_answer = answer.try_recv().ok();
+                        // A page's answer comes later.
+                        self.helper.e2e_waits = Some(answer);
                         Ok(())
                     }
                     _ => {

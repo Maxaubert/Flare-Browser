@@ -309,13 +309,6 @@ impl Shell {
         std::mem::take(&mut self.win.room_switched)
     }
 
-    /// What a list of tab numbers was made from: the window and its room in front (0: it has no rooms).
-    pub fn front_room_key(&self) -> (WinId, u32) {
-        let tabs = &self.win.tabs;
-        let room = tabs.front_room().map_or(0, |k| tabs.rooms()[k].id());
-        (self.win_id, room)
-    }
-
     /// The selected window's rooms, for the e2e.
     pub fn rooms_json(&self) -> serde_json::Value {
         let tabs = &self.win.tabs;

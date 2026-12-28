@@ -33,7 +33,7 @@ fn windows(s: &Value) -> Vec<Value> {
 }
 
 /// The state describes the window at `index` from here on.
-fn focus(run: &mut Run, index: usize) -> Result<(), String> {
+pub(crate) fn focus(run: &mut Run, index: usize) -> Result<(), String> {
     run.cmd(json!({"do": "focus-window", "index": index}))?;
     Ok(())
 }

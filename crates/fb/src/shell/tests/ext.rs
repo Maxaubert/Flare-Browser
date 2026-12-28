@@ -87,7 +87,7 @@ fn scripts_and_devtools_calls_go_to_the_front_tab_or_the_popup() {
     s.new_tab("about:blank", Place::End, true);
     s.run_script(false, 1, "1+1");
     s.run_script(true, 2, "document.title");
-    s.run_cdp(3, "Runtime.evaluate", "{}");
+    s.run_cdp(None, 3, "Runtime.evaluate", "{}");
     let calls = fake.calls();
     assert!(calls.contains(&Call::Script("t2".into(), 1, "1+1".into())));
     assert!(calls.contains(&Call::ViewScript(

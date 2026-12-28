@@ -256,3 +256,45 @@ fn the_agents_draw() {
         false,
     );
 }
+
+/// The row of a tab says which agent works in it, open and in the rail.
+#[test]
+fn a_tab_shows_the_agent_at_work_in_it() {
+    use slint::Model;
+    for (tone, pal, dark) in [
+        ("dark", fb_theme::look::Palette::dark(), true),
+        ("light", fb_theme::look::Palette::light(), false),
+    ] {
+        crate::look::apply_theme(&pal, dark, false);
+        for collapsed in [false, true] {
+            let app = window(1, 900, 560, collapsed, 0, false);
+            app.global::<Motion>().set_reduce(true);
+            crate::look::join(&app, &app);
+            app.global::<crate::Theme>().set_light(!dark);
+            let first = app.get_rows().row_data(0).expect("a row");
+            let rows = [
+                ("USB-C cables - Kjell & Company", 0, false),
+                ("USB-C to USB-C cable 2 m - Komplett", 1, true),
+                ("Weekend weather in Bergen - Yr", 2, false),
+                ("Cheapest price for USB-C cables", 3, false),
+                ("Front page - NRK", 0, false),
+            ];
+            let rows = rows.map(|(title, agent, pinned)| crate::TabRow {
+                id: title.into(),
+                title: title.into(),
+                active: agent == 0 && title.starts_with("USB"),
+                agent,
+                pinned,
+                ..first.clone()
+            });
+            app.set_rows(slint::ModelRc::new(slint::VecModel::from(rows.to_vec())));
+            let name = if collapsed { "rail" } else { "open" };
+            save(&format!("agent-tabs-{name}-{tone}"), app.window());
+        }
+    }
+    crate::look::apply_theme(
+        &fb_theme::look::Appearance::Dark.resolve().palette,
+        true,
+        false,
+    );
+}
