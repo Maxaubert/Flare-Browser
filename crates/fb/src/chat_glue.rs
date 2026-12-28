@@ -89,6 +89,8 @@ pub struct ChatUi {
     /// The number of the last start.
     turns: u64,
     pub stand_ins: StandIns,
+    /// The person picked in the quick bar, and nothing went with that pick yet.
+    pub bar_picked: bool,
 }
 
 impl ChatUi {
@@ -127,6 +129,7 @@ impl ChatUi {
             view_after: None,
             turns: 0,
             stand_ins: StandIns::default(),
+            bar_picked: false,
         }
     }
 
@@ -539,6 +542,7 @@ impl Ctl {
             Req::Reply(ask, how) => self.chat_answer(id, &ask, &how),
             Req::Model(pick) => {
                 if self.chat.rows().iter().any(|r| r.is(&pick)) {
+                    self.chat.bar_picked = false;
                     self.chat_model(id, pick);
                 }
             }
@@ -785,8 +789,8 @@ impl Ctl {
         let mut news = Vec::new();
         let waiting = std::mem::take(&mut c.waiting);
         let first = waiting.first().map(|w| w.0.clone()).unwrap_or_default();
-        let copy = (!c.head.begun).then(|| chat_tools::before(&c.chat.items, &first));
-        let copy = copy.flatten().unwrap_or_default();
+        c.copy_due |= !c.head.begun;
+        let copy = c.copy_again(&first);
         let mut say = Vec::new();
         if let Ok(l) = &r {
             for (n, (id, text, quick)) in waiting.iter().enumerate() {
@@ -805,8 +809,7 @@ impl Ctl {
                 }
                 if std::mem::take(&mut c.stop_asked) {
                     l.run.stop();
-                } else {
-                    c.copy_due = false;
+                    c.stop_drops_copy();
                 }
                 c.head.ran(l.agent);
                 c.live = Some(l);

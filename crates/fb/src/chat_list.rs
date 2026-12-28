@@ -63,8 +63,10 @@ pub struct One {
     /// What it was started with, and a Stop that came before it ran.
     pub started_with: Pick,
     pub stop_asked: bool,
-    /// A Stop may have dropped the message that carried the copy of the chat for a new session.
+    /// The next message carries the copy of the chat for a new session.
     pub copy_due: bool,
+    /// It went, and the tool has said nothing since.
+    copy_sent: bool,
     /// Typed and not sent.
     pub draft: String,
     /// The start that events belong to.
@@ -127,15 +129,18 @@ impl One {
 
     /// The copy of the chat before the message `msg`, when the process that runs may not have it.
     pub fn copy_again(&mut self, msg: &str) -> String {
-        let due = std::mem::take(&mut self.copy_due) && !self.head.begun;
+        let due = std::mem::take(&mut self.copy_due) && (self.copy_sent || !self.head.begun);
         let copy = due.then(|| chat_tools::before(&self.chat.items, msg));
-        copy.flatten().unwrap_or_default()
+        let copy = copy.flatten().unwrap_or_default();
+        self.copy_sent |= !copy.is_empty();
+        copy
     }
 
     /// The next start begins a new session.
     pub fn forget_session(&mut self) {
         self.head.session.clear();
         (self.head.begun, self.head.of) = (false, None);
+        (self.copy_due, self.copy_sent) = (false, false);
     }
 
     /// Nothing was ever said in it: it is in no list and no file.
@@ -192,6 +197,12 @@ impl One {
 
     pub fn apply(&mut self, e: Event) {
         let before = self.chat.state();
+        match e {
+            Event::Text(_) | Event::Step { .. } => self.copy_sent = false,
+            // It said nothing to the message with the copy: it may never have got it (refused, or blocked by a hook).
+            Event::TurnEnd(End::Done | End::Failed(_)) => self.copy_due |= self.copy_sent,
+            _ => {}
+        }
         let ended = matches!(e, Event::TurnEnd(_)) || matches!(e, Event::Closed { .. });
         self.chat.apply(e);
         self.unsaved.get_or_insert_with(Instant::now);
@@ -866,7 +877,15 @@ mod tests {
         c.said("3", "Again");
         assert!(c.copy_again("3").contains("chat a"));
         assert_eq!(c.copy_again("3"), "", "once");
-        // It had taken the message with the copy when the Stop came.
+        // Taken, and refused: nothing says that the tool has it.
+        c.head.begun = true;
+        c.apply(Event::TurnEnd(End::Failed("no".into())));
+        assert!(c.copy_again("3").contains("chat a"));
+        c.apply(Event::Text("Yes".into()));
+        c.apply(Event::TurnEnd(End::Done));
+        assert_eq!(c.copy_again("3"), "", "it answered");
+        // It had taken and read the message with the copy when the Stop came.
+        c.head.begun = false;
         c.stop_drops_copy();
         c.head.begun = true;
         assert_eq!(c.copy_again("3"), "");

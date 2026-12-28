@@ -294,8 +294,13 @@ impl Ctl {
         goes_on(all, library::now_ms()).map(str::to_string)
     }
 
-    /// The tool and model of that chat: the bar opens with them, so that a message changes no chat's tool by itself.
+    /// The tool and model of that chat: the bar opens with them, so that a message changes no chat's tool by itself. Not
+    /// after a pick in the bar that no message went with yet, nor with a tool that only the terminal has.
     pub(crate) fn bar_pick_of_chat(&self) -> Option<Pick> {
+        let of_terminal = |p: &Pick| !IN_CHAT.contains(&p.agent);
+        if self.chat.bar_picked || self.win.picker.saved_pick().is_some_and(of_terminal) {
+            return None;
+        }
         let id = self.quick_chat_on().then(|| self.quick_goes_to())??;
         let c = self.chat.chats.all.iter().find(|c| c.id == id)?;
         chat_tools::fits(&c.head.pick).then(|| c.head.pick.clone())
@@ -349,6 +354,7 @@ impl Ctl {
         }
         if of_bar {
             self.chat_model(&id, pick);
+            self.chat.bar_picked = false;
         }
         let told = quick_attach::compose(&msg.text, &msg.attach);
         let shows = if of_bar {

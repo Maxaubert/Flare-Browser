@@ -180,7 +180,8 @@ the chat; Codex and the others keep the terminal until their own step.
 - **The page in front**: Codex has no hook for it, so each message carries a note (`<browser_note>`) that the chat does not show.
 - **A question shows every field that Codex sends** and we do not know: a yes covers it too.
 - **Deleting** a chat deletes at each tool it ran with (`Head::ran`; Codex: `thread/list` for the folder, then `thread/delete`).
-- The quick bar opens with the tool and model of the chat its text goes to. Another tool picked there goes on in that
+- The quick bar opens with the tool and model of the chat its text goes to, unless the person picked in the bar since, or
+  used Antigravity there last (the terminal has that one). Another tool picked there goes on in that
   chat, but in a new one while the chat works. The bar, the cards and the localhost button take Codex as they take Claude. Antigravity still uses the terminal.
 - `Run::start` takes a `Talk` (one per tool): Flare's session is to know that the crate changed there.
 

@@ -104,6 +104,10 @@ impl Picker {
             .unwrap_or_else(|| model.to_string())
     }
 
+    pub fn saved_pick(&self) -> Option<&Pick> {
+        self.saved.as_ref()
+    }
+
     /// The pick for a new open: the tool that runs (the chip shows it, so Enter never ends a session the bar did not
     /// say it would), with the last model picked for it when that was saved for the same tool; with nothing running,
     /// [`quick_agent::first_pick`].
@@ -484,6 +488,7 @@ impl Ctl {
         };
         self.win.picker.touched = true;
         self.win.picker.picks += 1;
+        self.chat.bar_picked = true;
         self.save_pick();
         self.sync_picker();
         self.write_state();
