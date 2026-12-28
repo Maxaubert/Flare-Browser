@@ -34,6 +34,15 @@ const SWEEP_FIRST: Duration = Duration::from_secs(600);
 const CLOCK_SET: i64 = 3_600_000;
 const SWEEP_EVERY: Duration = Duration::from_secs(24 * 3600);
 
+/// A message of the person's that waits for its tool.
+#[derive(Debug, Clone, Default)]
+pub struct Waits {
+    pub id: String,
+    pub text: String,
+    /// It came from the quick bar, and nobody sees the chat.
+    pub quick: bool,
+}
+
 /// One chat.
 #[derive(Default)]
 pub struct One {
@@ -55,11 +64,10 @@ pub struct One {
     unseen: bool,
     unsaved: Option<Instant>,
     pub live: Option<Live>,
-    /// A process is being started, first of all by reading what was said (`wait_read`); the messages that wait for it (id,
-    /// text, a quick one).
+    /// A process is being started, first of all by reading what was said (`wait_read`); the messages that wait for it.
     pub starting: bool,
     pub wait_read: bool,
-    pub waiting: Vec<(String, String, bool)>,
+    pub waiting: Vec<Waits>,
     /// What it was started with, and a Stop that came before it ran.
     pub started_with: Pick,
     pub stop_asked: bool,
@@ -67,6 +75,8 @@ pub struct One {
     pub copy_due: bool,
     /// It went, and the tool has said nothing since.
     copy_sent: bool,
+    /// A command went to the new session before the copy could: it has a session, and still knows nothing.
+    copy_owed: bool,
     /// Typed and not sent.
     pub draft: String,
     /// The start that events belong to.
@@ -129,18 +139,26 @@ impl One {
 
     /// The copy of the chat before the message `msg`, when the process that runs may not have it.
     pub fn copy_again(&mut self, msg: &str) -> String {
-        let due = std::mem::take(&mut self.copy_due) && (self.copy_sent || !self.head.begun);
+        let owed = std::mem::take(&mut self.copy_owed);
+        let due = std::mem::take(&mut self.copy_due) || owed;
+        let due = due && (self.copy_sent || !self.head.begun || owed);
         let copy = due.then(|| chat_tools::before(&self.chat.items, msg));
         let copy = copy.flatten().unwrap_or_default();
         self.copy_sent |= !copy.is_empty();
         copy
     }
 
+    /// The command `msg` goes to the tool alone: a copy that is due goes with the message after it.
+    pub fn copy_later(&mut self, msg: &str) {
+        let due = self.copy_due && (self.copy_sent || !self.head.begun);
+        self.copy_owed |= due && chat_tools::before(&self.chat.items, msg).is_some();
+    }
+
     /// The next start begins a new session.
     pub fn forget_session(&mut self) {
         self.head.session.clear();
         (self.head.begun, self.head.of) = (false, None);
-        (self.copy_due, self.copy_sent) = (false, false);
+        (self.copy_due, self.copy_sent, self.copy_owed) = (false, false, false);
     }
 
     /// Nothing was ever said in it: it is in no list and no file.
@@ -910,6 +928,36 @@ mod tests {
             error: Some("x".into()),
         });
         assert!(c.row(library::now_ms()).line.starts_with("Did not work"));
+    }
+
+    #[test]
+    fn a_copy_that_a_command_cannot_carry_goes_with_the_next_message() {
+        let mut c = chat("a", MIN);
+        // Another tool goes on with it, and the first thing is a command.
+        c.forget_session();
+        c.copy_due = true;
+        c.said("2", "/compact");
+        c.copy_later("2");
+        // The new session took the command: it has begun, and still knows nothing of the chat.
+        c.head.begun = true;
+        c.apply(Event::Took("2".into()));
+        c.apply(Event::Text("Done".into()));
+        c.apply(Event::TurnEnd(End::Done));
+        c.said("3", "Go on");
+        assert!(c.copy_again("3").contains("chat a"));
+        c.apply(Event::Took("3".into()));
+        c.apply(Event::Text("Yes".into()));
+        c.said("4", "And?");
+        assert_eq!(c.copy_again("4"), "");
+        // Nothing was said before it: nothing is owed.
+        let mut c = One::new("b".into(), &Pick::default());
+        c.copy_due = true;
+        c.said("1", "/compact");
+        c.copy_later("1");
+        c.head.begun = true;
+        c.copy_due = false;
+        c.said("2", "Hi");
+        assert_eq!(c.copy_again("2"), "");
     }
 
     #[test]

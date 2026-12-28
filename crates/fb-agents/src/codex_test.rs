@@ -643,3 +643,31 @@ fn another_thread_s_words_are_not_the_answer() {
     assert_eq!(c.line(&l), []);
     assert_eq!(c.line("not json"), []);
 }
+
+#[test]
+fn its_skills_come_from_a_short_talk() {
+    let s = Skills::new("C:\\chat");
+    let ask = s
+        .line(r#"{"id":1,"result":{"userAgent":"x"}}"#)
+        .expect("more");
+    let ask: Value = serde_json::from_str(&ask[1]).expect("json");
+    assert_eq!(
+        (&ask["method"], &ask["params"]["cwds"][0]),
+        (&json!("skills/list"), &json!("C:\\chat"))
+    );
+    assert_eq!(s.line(r#"{"method":"x","params":{}}"#), Ok(Vec::new()));
+    let r = json!({"id": 2, "result": {"data": [{"cwd": "C:\\chat", "skills": [
+        {"name": "sheet:sheet", "description": "Long words", "enabled": true, "interface": {"shortDescription": "Makes sheets"}},
+        {"name": "off", "description": "No", "enabled": false},
+        {"name": "draw", "description": "Draws"},
+    ]}]}});
+    let c = |n: &str, a: &str| Command {
+        name: n.into(),
+        about: a.into(),
+        args: String::new(),
+    };
+    let all = vec![c("sheet:sheet", "Makes sheets"), c("draw", "Draws")];
+    assert_eq!(s.line(&r.to_string()), Err(Ok(all)));
+    let no = s.line(r#"{"id":2,"error":{"message":"no"}}"#);
+    assert_eq!(no, Err(Err("no".into())));
+}

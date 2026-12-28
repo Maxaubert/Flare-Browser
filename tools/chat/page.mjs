@@ -112,6 +112,27 @@ async function checks() {
     ok('a held Enter deletes nothing', held.defaultPrevented);
     send([], { all: true, chat: 'F', note: 'Not read.' }); listed(null);
     ok('a chat that cannot be read says so', $('.unread')?.textContent === 'Not read.' && !$('.new'));
+    // The "/" menu.
+    const type = (t) => { f.value = t; f.dispatchEvent(new Event('input')); };
+    const key = (k, more) => { const e = new KeyboardEvent('keydown', { key: k, cancelable: true, bubbles: true, ...more }); f.dispatchEvent(e); return e.defaultPrevented; };
+    const count = (t) => said.filter((s) => s.t === t).length, rows = () => [...document.querySelectorAll('.cmd')].map((c) => c.dataset.name);
+    const offer = (state, r = []) => window.__cb({ data: { t: 'offers', state, name: 'S', rows: r } });
+    send([me], { all: true, chat: 'G' });
+    type('/'); ok('"/" asks for the commands', count('offers') === 1 && !$('#cmds').hidden && !!$('#cmds .dots'));
+    offer('ready', [['<b>one</b>', 'x', ''], ['two', 'y', '[a]'], ['deal:two', 'z', '']]);
+    ok('they show, as text', rows().length === 3 && !$('.cmd b'));
+    key('ArrowUp'); ok('the keys go round', $('.cmd[aria-selected=true]').dataset.name === 'deal:two' && document.activeElement === f);
+    type('/tw'); ok('names that begin so come first', rows().join() === 'two,deal:two');
+    const says = count('say');
+    ok('Enter takes it, and sends nothing', key('Enter') && f.value === '/two ' && $('#cmds').hidden && count('say') === says);
+    key('Enter'); ok('and then sends it', said.at(-1).t === 'say' && said.at(-1).text === '/two' && f.value === '');
+    type('/two'); key('Enter'); ok('typed in full it is sent at once', count('say') === says + 2 && f.value === '');
+    type('/t'); const leaves = count('leave'); key('Escape');
+    ok('Escape closes only the menu', $('#cmds').hidden && count('leave') === leaves && f.value === '/t');
+    type('/tw'); ok('more letters bring it back', !$('#cmds').hidden);
+    type('/usr/bin'); ok('a path is no command', $('#cmds').hidden && !key('ArrowDown'));
+    type('see /tw'); ok('nor is one inside a message', $('#cmds').hidden);
+    type('/t'); send([me], { all: true, chat: 'H' }); ok('another chat closes it', $('#cmds').hidden && f.value === '');
   } catch (e) { out.push('FAIL ' + e.stack); }
   document.body.replaceChildren(Object.assign(document.createElement('pre'), { id: 'result', textContent: 'RESULT\n' + out.join('\n') + '\nEND' }));
 }

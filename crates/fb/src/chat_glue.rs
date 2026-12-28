@@ -21,7 +21,8 @@ use fb_win::names;
 use serde_json::{Value, json};
 
 use crate::agent_work::Who;
-use crate::chat_list::Chats;
+use crate::chat_list::{Chats, Waits};
+use crate::chat_offers::Offers;
 use crate::chat_page::{self, Req, Sent};
 use crate::chat_store::is_id;
 use crate::chat_tools::{self, Launch, Live, StandIns};
@@ -78,6 +79,9 @@ pub struct ChatUi {
     sent: Sent,
     /// The list, as the page has it.
     sent_list: Value,
+    /// The "/" menu: what the tools offer, and what the page has of it.
+    pub offers: Offers,
+    sent_offers: Value,
     /// The tool and model picked last: a new chat starts with them.
     pub pick: Pick,
     /// The tools this PC has, and Codex's and Antigravity's models (`None`: not looked for yet).
@@ -122,6 +126,8 @@ impl ChatUi {
             chats: Chats::new(profile),
             sent: Sent::default(),
             sent_list: Value::Null,
+            offers: Offers::default(),
+            sent_offers: Value::Null,
             pick: Some(pick).filter(chat_tools::fits).unwrap_or_default(),
             // Under the e2e nothing of the person's PC is looked at.
             tools: e2e.then(|| Agent::ALL.to_vec()),
@@ -417,6 +423,11 @@ impl Ctl {
             let m = json!({"t": "draft", "text": c.draft});
             self.shell.chat_tell(&m.to_string());
         }
+        let offers = self.chat.offers.page(c.head.pick.agent);
+        if all || offers != self.chat.sent_offers {
+            self.shell.chat_tell(&offers.to_string());
+            self.chat.sent_offers = offers;
+        }
         if all {
             self.chat.sent_list = Value::Null;
         }
@@ -528,6 +539,9 @@ impl Ctl {
                 self.sync();
                 self.chat_keys();
             }
+            // The tool's own would leave the messages here, and a session the app knows nothing of.
+            Req::Say(text) if text.trim() == "/clear" => self.chat_new(),
+            Req::Offers => self.chat_offers_ask(id),
             Req::Say(text) => {
                 self.chat_say(id, text, None);
                 if let Some(c) = self.chat.chats.get(id) {
@@ -646,17 +660,21 @@ impl Ctl {
         c.stop_asked = false;
         let runs = c.live.is_some();
         let (text, quick) = told.unwrap_or((text, false));
-        let copy = if runs {
-            c.copy_again(&msg)
-        } else {
-            String::new()
+        let said = self.chat.offers.said(agent, &text);
+        let copy = match (runs, said.alone) {
+            (true, false) => c.copy_again(&msg),
+            (true, true) => {
+                c.copy_later(&msg);
+                String::new()
+            }
+            _ => String::new(),
         };
         if begins {
             // It works in the tab the person looks at now, and stays there.
             self.work_begin(who);
         }
         let went = runs && {
-            let full = self.chat_text(who, agent, &text, quick, begins);
+            let full = self.chat_text(who, agent, &said, quick, begins);
             let full = format!("{copy}{full}");
             let live = self.chat.chats.get(id)?.live.as_mut();
             live.is_some_and(|l| l.run.say(&msg, &full))
@@ -665,7 +683,11 @@ impl Ctl {
             // None runs, or it was told to end (a long quiet): the session goes on in a new one.
             let c = self.chat.chats.get(id)?;
             c.live = None;
-            c.waiting.push((msg.clone(), text, quick));
+            c.waiting.push(Waits {
+                id: msg.clone(),
+                text,
+                quick,
+            });
             if !c.starting {
                 self.chat_start(id);
             }
@@ -801,15 +823,23 @@ impl Ctl {
         let who = Who::Term(c.key.0);
         let mut news = Vec::new();
         let waiting = std::mem::take(&mut c.waiting);
-        let first = waiting.first().map(|w| w.0.clone()).unwrap_or_default();
         c.copy_due |= !c.head.begun;
-        let copy = c.copy_again(&first);
         let mut say = Vec::new();
         if let Ok(l) = &r {
-            for (n, (id, text, quick)) in waiting.iter().enumerate() {
-                let full = self.chat_text(who, l.agent, text, *quick, n == 0);
-                let copy = if n == 0 { copy.as_str() } else { "" };
-                say.push((id, format!("{copy}{full}")));
+            for (n, w) in waiting.iter().enumerate() {
+                let said = self.chat.offers.said(l.agent, &w.text);
+                let full = self.chat_text(who, l.agent, &said, w.quick, n == 0);
+                let Some(c) = self.chat.chats.get(id) else {
+                    return;
+                };
+                // The first message takes the copy of the chat along; a command cannot.
+                let copy = if said.alone {
+                    c.copy_later(&w.id);
+                    String::new()
+                } else {
+                    c.copy_again(&w.id)
+                };
+                say.push((&w.id, format!("{copy}{full}")));
             }
         }
         let Some(c) = self.chat.chats.get(id) else {
@@ -866,6 +896,10 @@ impl Ctl {
                 Event::Ask(a) => {
                     c.asked_at.insert(a.id.clone(), Instant::now());
                 }
+                Event::Commands(all) => self
+                    .chat
+                    .offers
+                    .heard(c.started_with.agent, std::mem::take(all)),
                 Event::AskGone(id) => c.ask_gone(id),
                 Event::Closed { error } => {
                     over |= c.busy();

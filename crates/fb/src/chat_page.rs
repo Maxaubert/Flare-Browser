@@ -65,6 +65,8 @@ pub fn document(nonce: &str, theme: &Value) -> String {
 pub enum Req {
     Ready,
     Say(String),
+    /// "/" was typed: which commands are there?
+    Offers,
     Stop,
     Reply(String, Reply),
     Model(Pick),
@@ -95,6 +97,7 @@ pub fn parse(text: &str) -> Option<(String, Req)> {
     let req = match v["t"].as_str()? {
         "ready" => Req::Ready,
         "say" => Req::Say(s("text", TEXT_MAX * 4)?),
+        "offers" => Req::Offers,
         "stop" => Req::Stop,
         "reply" => Req::Reply(
             s("id", 200)?,

@@ -308,3 +308,66 @@ fn a_session_that_is_not_there_is_told_from_one_that_is_taken() {
     );
     assert_eq!(lost("Not logged in"), None);
 }
+
+/// A message that began, and the same sent back.
+fn began(id: &str) -> Value {
+    json!({"type": "command_lifecycle", "command_uuid": id, "state": "started"})
+}
+
+fn sent_back(id: &str, content: &str) -> Value {
+    json!({"type": "user", "uuid": id, "isReplay": true, "message": {"role": "user", "content": content}})
+}
+
+#[test]
+fn a_commands_answer_stands_under_it_though_another_message_waits() {
+    let mut c = Claude::default();
+    let mut chat = crate::Chat::default();
+    chat.sent("ctx", "/context");
+    chat.sent("b", "Say ok");
+    // 2.1.358 sends the command back only after its answer.
+    let lines = [
+        began("ctx"),
+        json!({"type": "assistant", "message": {"id": "x", "model": "<synthetic>", "content": [{"type": "text", "text": "44k"}]}}),
+        sent_back("ctx", "<command-name>/context</command-name>"),
+        done("44k"),
+        began("b"),
+        sent_back("b", "Say ok"),
+        json!({"type": "assistant", "message": {"id": "y", "model": "m", "content": [{"type": "text", "text": "Ok"}]}}),
+        done("Ok"),
+    ];
+    for e in feed(&mut c, &lines) {
+        chat.apply(e);
+    }
+    use crate::chat::Item;
+    let all: Vec<&str> = (chat.items.iter())
+        .map(|i| match i {
+            Item::Mine { text, .. } | Item::Answer { text, .. } | Item::Note(text) => text.as_str(),
+        })
+        .collect();
+    assert_eq!(all, ["/context", "44k", "Say ok", "Ok"]);
+}
+
+#[test]
+fn a_command_that_only_prints_has_an_answer() {
+    let mut c = Claude::default();
+    let mut out = sent_back(
+        "z",
+        "<local-command-stdout>\u{1b}[2mCompacted \u{1b}[22m</local-command-stdout>",
+    );
+    out["local_command_run"] = json!({"command": "compact", "args": ""});
+    let lines = [
+        began("a"),
+        json!({"type": "user", "message": {"role": "user", "content": "A summary of the chat"}}),
+        out,
+        sent_back("a", "<command-name>/compact</command-name>"),
+        done(""),
+    ];
+    assert_eq!(
+        feed(&mut c, &lines),
+        [
+            Event::Took("a".into()),
+            Event::Text("Compacted".into()),
+            Event::TurnEnd(End::Done),
+        ]
+    );
+}

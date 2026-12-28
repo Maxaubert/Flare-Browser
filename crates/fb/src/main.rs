@@ -95,6 +95,7 @@ mod win_ui;
 mod agents_test;
 mod chat_glue;
 mod chat_list;
+mod chat_offers;
 mod chat_page;
 mod chat_quick;
 #[cfg(test)]

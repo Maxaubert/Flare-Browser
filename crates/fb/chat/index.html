@@ -7,6 +7,7 @@
 <div id="list" role="list" aria-label="All chats" hidden></div>
 <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
 <button class="ib" id="down" type="button" aria-label="To the newest message" title="To the newest message" hidden></button>
-<form id="foot"><textarea id="in" rows="1" aria-label="Message" placeholder="Ask anything" maxlength="200000"></textarea><button id="send" type="submit"></button></form>
+<div id="cmds" role="listbox" aria-label="Commands" hidden></div>
+<form id="foot"><textarea id="in" rows="1" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cmds" aria-label="Message" placeholder="Ask anything" maxlength="200000"></textarea><button id="send" type="submit"></button></form>
 </main>
 <script nonce="__NONCE__">__JS__</script></body></html>

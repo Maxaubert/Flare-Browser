@@ -4,7 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const dir = new URL('../../crates/fb/chat/', import.meta.url), read = (f) => readFileSync(new URL(f, dir), 'utf8');
-const [out, ...only] = process.argv.slice(2), here = resolve(out);
+// "=name" draws only the pictures whose name begins so.
+const some = process.argv.slice(3).filter((a) => a[0] === '=').map((a) => a.slice(1));
+const [out, ...only] = process.argv.slice(2).filter((a) => a[0] !== '='), here = resolve(out);
 mkdirSync(here, { recursive: true });
 const claude = /const CLAUDE_ICON: &str = r##"(.*?)"##;/s.exec(readFileSync(new URL('../../crates/fb/src/chat_page.rs', import.meta.url), 'utf8'))[1];
 const codex = readFileSync(new URL('../../crates/fb/ui/quick/agent-openai.svg', import.meta.url), 'utf8').trim().replace('<svg ', '<svg width="18" height="18" aria-hidden="true" ').replace('fill="#e8e6df"', 'fill="currentColor"');
@@ -21,7 +23,13 @@ const chat = (items, more) => ({ ...base, len: items.length, set: items.map((x, 
 const long = '**Yes, get the new one.** It plays for 75 hours, more than twice as long, and it folds up.\n\n### What differs\n\n- Battery: `75 h` against `35 h`\n- Bluetooth 5.4\n  - and two devices at once\n\n| Model | Price | Hours |\n|---|---|---|\n| CH730N | 1 490,- | 75 |\n| CH720N | 990,- | 35 |\n\n```js\nconst better = models.sort((a, b) => b.hours - a.hours)[0]; // a long line that has to scroll\n```\n\nMore at [What Hi-Fi?](https://www.whathifi.com/).';
 const cx = { agent: 'codex', model: 'gpt-6-sol', name: 'GPT-6 Sol', asker: 'Codex' };
 const ag = { agent: 'agy', model: 'gemini-4-neon-medium', name: 'Gemini 4 Neon', asker: 'Antigravity' };
+const cmdRows = [['compact', 'Make the chat shorter for the tool, and go on', '[what to keep]'], ['context', 'What fills the memory of this chat', ''], ['compare', 'Compare two or more products in a table', '[products]'], ['recipe', 'Turn the page into a shopping list and short steps', ''], ['shop:deal', 'Is this a good price? Looks at other shops first', '[address]'], ['summary', 'The page in five lines', '']];
+const offers = (state, rows, name = 'Claude') => ({ t: 'offers', state, name, rows });
 const S = {
+  slash: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { type: '/', more: offers('ready', cmdRows) }),
+  slashc: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { type: '/com', more: offers('ready', cmdRows) }),
+  slashwait: chat([], { type: '/', more: offers('asked', []) }),
+  slashlater: chat([], { ...ag, type: '/', more: offers('later', [], 'Antigravity') }),
   codex: chat([], cx),
   models: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { ...cx, open: true }),
   turned: chat([me('Is this worth it, or should I get the older one?'), ai('**Yes, get the new one.** It plays for 75 hours, more than twice as long.', [step('Look at the page', true)]), { k: 'note', text: 'Codex goes on from here' }, me('And where is it cheapest?'), ai('Kjell has it for `1 490,-`. The other two shops are 100 kr above that.', [step('Search the web', true)])], cx),
@@ -37,8 +45,9 @@ const S = {
 };
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 for (const t of only.length ? only : ['oled', 'light']) for (const [n, m] of Object.entries(S)) {
-  const stub = `window.chrome=window.chrome||{};chrome.webview={postMessage(){setTimeout(()=>{for(const m of ${JSON.stringify([theme(t), m]).replace(/</g, '\\u003c')})cb({data:m})},0)},addEventListener(_,f){cb=f}};let cb;`;
-  const js = stub + read('md.js') + read('chat.js').replaceAll('__CLAUDE__', () => claude).replaceAll('__CODEX__', () => codex).replaceAll('__AGY__', () => agy) + (m.open ? ";setTimeout(()=>document.getElementById('model').click(),50)" : '');
+  if (some.length && !some.some((x) => n.startsWith(x))) continue;
+  const stub = `window.chrome=window.chrome||{};chrome.webview={postMessage(){setTimeout(()=>{for(const m of ${JSON.stringify([theme(t), m, ...(m.more ? [m.more] : [])]).replace(/</g, '\\u003c')})cb({data:m})},0)},addEventListener(_,f){cb=f}};let cb;`;
+  const js = stub + read('md.js') + read('chat.js').replaceAll('__CLAUDE__', () => claude).replaceAll('__CODEX__', () => codex).replaceAll('__AGY__', () => agy) + (m.type ? `;setTimeout(()=>{const f=document.getElementById('in');f.value=${JSON.stringify(m.type)};f.dispatchEvent(new Event('input'))},50)` : '') + (m.open ? ";setTimeout(()=>document.getElementById('model').click(),50)" : '');
   const f = join(here, `${t}-${n}.html`);
   writeFileSync(f, read('index.html').replace('__CSS__', () => read('chat.css')).replace('__JS__', () => js).replaceAll('__NONCE__', 'x'));
   const prof = join(here, 'profile');

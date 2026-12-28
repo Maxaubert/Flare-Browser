@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::event::{Event, Reply};
+use crate::event::{Command as Offer, Event, Reply};
 
 /// Longest line taken from a tool (a picture in a step's result is one line). A longer one ends the process.
 const LINE_MAX: u64 = 64 * 1024 * 1024;
@@ -203,6 +203,28 @@ pub fn agy_sessions(place: &Place, of: &Path, max: Duration) -> Result<Vec<Strin
     let mut talk = crate::agy::Sessions::new(&of.to_string_lossy());
     let first = talk.hello();
     small_talk(place, &crate::agy::ARGS, first, max, |l| talk.line(l))
+}
+
+/// The skills Codex has, as [`forget_codex`] waits.
+pub fn codex_skills(place: &Place, max: Duration) -> Result<Vec<Offer>, String> {
+    let talk = crate::codex::Skills::new(&place.folder.to_string_lossy());
+    small_talk(place, &crate::codex::ARGS, talk.hello(), max, |l| {
+        talk.line(l)
+    })
+}
+
+/// The slash commands and skills Claude Code has, as [`forget_codex`] waits. Nothing is said, so it keeps no session.
+pub fn claude_commands(place: &Place, max: Duration) -> Result<Vec<Offer>, String> {
+    let mut talk = crate::claude::Claude::default();
+    let first = talk.hello();
+    small_talk(place, &crate::claude::ASK_ARGS, first, max, |l| {
+        for e in talk.line(l) {
+            if let Event::Commands(all) = e {
+                return Err(Ok(all));
+            }
+        }
+        Ok(Vec::new())
+    })
 }
 
 /// A process of its own for a few questions: `line` gives what to send next, or how it ended.
