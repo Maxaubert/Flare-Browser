@@ -2,12 +2,15 @@
 //!
 //! - `hidden-page-probe` (by name): what a page behind the front one still does: its frames, timers, clicks, keys, wheel
 //!   and pictures, as it is and when an agent works in it. It prints, and checks nothing.
+//! - `agent-tabs`: two agents work in two tabs while the person goes to another tab, room and window. Nothing an agent
+//!   does moves the person's view.
+//! - `agent-tab-keys`: the person types while an agent works behind.
 
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::tabs::{WAIT, front_title, tabs};
+use crate::tabs::{WAIT, check, front_title, ids, open_tab, start, tabs};
 use crate::{Ctx, Run};
 
 const PAGE: &str = r#"(() => {
@@ -142,5 +145,135 @@ pub fn keys(ctx: &Ctx) -> Result<(), String> {
     if person.as_str().is_none_or(|p| p.len() < 6) {
         return Err(format!("the person's page lost the keys: {person}"));
     }
+    run.quit()
+}
+
+/// One tool call of the agent `who`; the answer may come later.
+fn agent(run: &mut Run, who: u64, method: &str, mut params: Value) -> Result<String, String> {
+    params["agent"] = json!(who);
+    let of = |s: &Value| s["term"]["helper"]["answer"].as_str().map(str::to_string);
+    let s = run.cmd(json!({"do": "card", "method": method, "params": params}))?;
+    if let Some(a) = of(&s) {
+        return Ok(a);
+    }
+    let s = run.wait_for(&format!("{method}'s answer"), WAIT, |s| of(s).is_some())?;
+    Ok(of(&s).unwrap_or_default())
+}
+
+/// The same, with `want` in the answer.
+fn says(run: &mut Run, who: u64, method: &str, params: Value, want: &str) -> Result<(), String> {
+    let a = agent(run, who, method, params)?;
+    if a.contains(want) {
+        return Ok(());
+    }
+    Err(format!("{method} of agent {who}, for {want:?}: {a}"))
+}
+
+fn begin(run: &mut Run, who: u64) -> Result<(), String> {
+    let p = json!({"term": who, "turn": "start"});
+    run.cmd(json!({"do": "card", "method": "page", "params": p}))?;
+    Ok(())
+}
+
+pub fn tabs_of_their_own(ctx: &Ctx) -> Result<(), String> {
+    let (a, b) = (11, 12);
+    let url = |p: &str| json!({"url": format!("{}{p}", ctx.base)});
+    let mut run = start(ctx, "/opener", "fb-e2e opener")?;
+    begin(&mut run, a)?;
+    open_tab(&mut run, ctx, "/page-b", "fb-e2e page b")?;
+    begin(&mut run, b)?;
+    let s = open_tab(&mut run, ctx, "/page-c", "fb-e2e page c")?;
+    let mine = s["active"].clone();
+    let icons = |s: &Value| {
+        s["term"]["helper"]["work"]
+            .as_object()
+            .map_or(0, |o| o.len())
+    };
+    let stays = |run: &mut Run, what: &str| {
+        let s = run.cmd(json!({"do": "noop"}))?;
+        check(s["active"] == mine, what, &s)
+    };
+
+    // Each reads its own page, not the one in front.
+    says(&mut run, a, "page_text", json!({}), "/opener")?;
+    says(&mut run, b, "page_text", json!({}), "/page-b")?;
+    let s = run.wait_for("two tabs worked in", WAIT, |s| icons(s) == 2)?;
+    check(s["active"] == mine, "the view stays", &s)?;
+
+    // A click on a link that opens a new tab: behind, and the agent goes along.
+    let link = json!({"text": "a link that opens a new window"});
+    says(&mut run, a, "click", link, "clicked")?;
+    run.wait_for("the link's tab behind", WAIT, |s| {
+        ids(s).len() == 4 && s["active"] == mine
+    })?;
+    says(
+        &mut run,
+        a,
+        "press",
+        json!({"key": "Enter"}),
+        "opened a new tab",
+    )?;
+    says(&mut run, a, "wait", json!({"load": true}), "true")?;
+    says(&mut run, a, "page_text", json!({}), "/popup-target")?;
+
+    // The other one goes somewhere, back, and opens a tab.
+    says(&mut run, b, "navigate", url("/page-a"), "/page-a")?;
+    says(&mut run, b, "wait", json!({"load": true}), "true")?;
+    says(&mut run, b, "page_text", json!({}), "/page-a")?;
+    says(&mut run, b, "navigate", json!({"action": "back"}), "back")?;
+    says(&mut run, b, "wait", json!({"text": "Page B"}), "true")?;
+    says(&mut run, b, "open_tab", url("/tall"), "/tall")?;
+    says(&mut run, b, "wait", json!({"load": true}), "true")?;
+    says(&mut run, b, "scroll", json!({"dy": 400}), "ok")?;
+    says(&mut run, b, "screenshot", json!({}), "png")?;
+    stays(&mut run, "the view stays through all of it")?;
+
+    // The person goes to another room, then to a private window: both work on, and see nothing of the private one.
+    let list = agent(&mut run, a, "tabs", json!({}))?;
+    let list: Value = serde_json::from_str(&list).map_err(|e| e.to_string())?;
+    let rows = list["result"]["tabs"]
+        .as_array()
+        .or(list["tabs"].as_array());
+    let rows = rows.ok_or(format!("the list: {list}"))?.clone();
+    let place = |k: &str| rows.iter().position(|t| t[k] == true).map(|i| i + 1);
+    let (yours, front) = (place("yours"), place("front"));
+    if rows.len() != 5 || yours.is_none() || front.is_none() || yours == front {
+        return Err(format!("the list says whose is whose: {list}"));
+    }
+    run.cmd(json!({"do": "room-new"}))?;
+    crate::rooms::go(&mut run, 1)?;
+    run.wait_for("the new room", WAIT, |s| ids(s).len() == 1)?;
+    says(&mut run, a, "page_text", json!({}), "/popup-target")?;
+    crate::private::open_private(&mut run, 2)?;
+    run.cmd(json!({"do": "address", "text": format!("{}/page-c?secret", ctx.base)}))?;
+    run.wait_for("the private page", WAIT, |s| {
+        front_title(s, "fb-e2e page c")
+    })?;
+    says(&mut run, b, "page_text", json!({}), "/tall")?;
+    if agent(&mut run, b, "tabs", json!({}))?.contains("secret") {
+        return Err("an agent saw a private tab".into());
+    }
+    // The numbers of the list it has still mean the same tabs.
+    let n = json!({"number": front});
+    says(&mut run, a, "switch_tab", n, "/page-c")?;
+    says(&mut run, a, "page_text", json!({}), "/page-c")?;
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(
+        s["url"].as_str().is_some_and(|u| u.contains("secret")),
+        "the private window stays in front",
+        &s,
+    )?;
+
+    // Its own tab closed: it is told, and does not go on in the person's.
+    let n = json!({"numbers": [front]});
+    says(&mut run, a, "close_tab", n, "\"own_closed\":true")?;
+    says(&mut run, a, "page_text", json!({}), "was closed")?;
+
+    // The turns end: no page is kept going.
+    for who in [a, b] {
+        let p = json!({"term": who, "phase": "stop"});
+        run.cmd(json!({"do": "card", "method": "turn", "params": p}))?;
+    }
+    run.wait_for("nobody at work", WAIT, |s| icons(s) == 0)?;
     run.quit()
 }

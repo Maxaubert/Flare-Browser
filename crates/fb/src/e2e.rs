@@ -937,9 +937,9 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "card" => Cmd::Card {
             method: match v["method"].as_str()? {
                 m @ ("card" | "question" | "notice" | "stop" | "tabs" | "page_text" | "hello"
-                | "page" | "turn" | "navigate" | "open_tab" | "switch_tab" | "close_tab") => {
-                    m.to_string()
-                }
+                | "page" | "turn" | "navigate" | "open_tab" | "switch_tab" | "close_tab"
+                | "screenshot" | "snapshot" | "click" | "type" | "press" | "scroll"
+                | "wait") => m.to_string(),
                 _ => return None,
             },
             params: v["params"].clone(),

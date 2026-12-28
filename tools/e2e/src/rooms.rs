@@ -370,36 +370,33 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("the list has the room in front only: {list}"));
     }
     go(&mut run, 1)?;
-    // Another tool's new list does not make the first one's numbers good.
+    // Another tool's new list does not change what the first one's numbers mean.
     ask(&mut run, "tabs", json!({"from": 2}))?;
-    for (method, params) in [
-        ("close_tab", json!({"numbers": [1], "from": 1})),
-        ("switch_tab", json!({"number": 1, "from": 1})),
-    ] {
-        let a = ask(&mut run, method, params)?.to_string();
-        if !a.contains("switched rooms") {
-            return Err(format!("{method} with another room's numbers: {a}"));
-        }
+    let a = ask(&mut run, "switch_tab", json!({"number": 1, "from": 1}))?.to_string();
+    if !a.contains("page-a") {
+        return Err(format!("the first room's number: {a}"));
+    }
+    let a = ask(&mut run, "switch_tab", json!({"number": 1, "from": 2}))?.to_string();
+    if !a.contains("page-c") {
+        return Err(format!("the second room's number: {a}"));
     }
     let s = run.cmd(json!({"do": "noop"}))?;
-    check(front_title(&s, "fb-e2e page c"), "nothing closed", &s)?;
-    for from in [2, 1] {
-        if from == 1 {
-            ask(&mut run, "tabs", json!({"from": 1}))?;
-        }
-        let a = ask(&mut run, "switch_tab", json!({"number": 1, "from": from}))?.to_string();
-        if !a.contains("page-c") {
-            return Err(format!("{from} after a new list: {a}"));
-        }
-    }
-    // A room behind is removed: its tabs are among these now.
+    check(front_title(&s, "fb-e2e page c"), "the view stays", &s)?;
+    // A room behind is removed: its tabs are among these now, and a number still names its tab.
     run.cmd(json!({"do": "room-new"}))?;
     run.cmd(json!({"do": "room-remove", "index": 0}))?;
     let s = run.wait_for("Work's tabs here", WAIT, |s| ids(s).len() == 3)?;
     check(rooms_of(&s).len() == 2, "two rooms are left", &s)?;
+    ask(&mut run, "close_tab", json!({"numbers": [1], "from": 1}))?;
+    let s = run.wait_for("one tab less", WAIT, |s| ids(s).len() == 2)?;
+    check(
+        !s["tabs"].to_string().contains("/page-a"),
+        "page a closed",
+        &s,
+    )?;
     let a = ask(&mut run, "close_tab", json!({"numbers": [1], "from": 1}))?.to_string();
-    if !a.contains("switched rooms") {
-        return Err(format!("numbers from before a room was removed: {a}"));
+    if !a.contains("closed since") {
+        return Err(format!("the number of a closed tab: {a}"));
     }
     run.quit()
 }

@@ -291,6 +291,7 @@ pub struct Host {
     served: u64,
     /// The last answer the e2e's own request got at once.
     pub e2e_answer: Option<String>,
+    pub e2e_waits: Option<std::sync::mpsc::Receiver<String>>,
     /// The actions under way.
     jobs: Vec<Running>,
     /// The refs of each tab's last snapshot the model saw, with its document.
@@ -341,6 +342,7 @@ impl Host {
             seq: HELPER_IDS,
             served: 0,
             e2e_answer: None,
+            e2e_waits: None,
             jobs: Vec::new(),
             refs: RefStore::default(),
             navs: HashMap::new(),
@@ -451,6 +453,7 @@ impl Host {
             "jobs": self.jobs.iter().map(|r| r.job.op()).collect::<Vec<_>>(),
             "acted": self.acted,
             "answer": self.e2e_answer,
+            "work": self.work_icons,
         })
     }
 
@@ -1555,6 +1558,11 @@ impl Ctl {
     /// The actions' clock: a wait may be due to look again, a job past its time ends.
     pub(crate) fn helper_tick(&mut self) {
         self.work_sync();
+        if let Some(a) = (self.helper.e2e_waits.as_ref()).and_then(|r| r.try_recv().ok()) {
+            self.helper.e2e_answer = Some(a);
+            self.helper.e2e_waits = None;
+            self.write_state();
+        }
         if self.helper.jobs.is_empty() {
             return;
         }

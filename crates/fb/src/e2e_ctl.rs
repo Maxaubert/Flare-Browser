@@ -1301,10 +1301,15 @@ impl Ctl {
                     // A browser action of Claude's, or a quiet request, through the helper's own path (the glow, the
                     // send dot).
                     m @ ("tabs" | "page_text" | "hello" | "page" | "turn" | "navigate"
-                    | "open_tab" | "switch_tab" | "close_tab") => {
+                    | "open_tab" | "switch_tab" | "close_tab" | "screenshot" | "snapshot"
+                    | "click" | "type" | "press" | "scroll" | "wait") => {
                         let (tx, answer) = std::sync::mpsc::channel();
+                        // The request may write the state: not with the last one's answer.
+                        self.helper.e2e_answer = None;
                         self.helper_request(m, &params, tx);
                         self.helper.e2e_answer = answer.try_recv().ok();
+                        // A page's answer comes later.
+                        self.helper.e2e_waits = Some(answer);
                         Ok(())
                     }
                     _ => {

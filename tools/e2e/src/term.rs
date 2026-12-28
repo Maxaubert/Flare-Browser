@@ -1477,7 +1477,7 @@ pub fn helper(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("current_page: {page:?}"));
     }
     let tabs = text_of(4);
-    if !tabs.contains("(front) \"fb-e2e boot\"") {
+    if !tabs.contains("(the person's front tab) \"fb-e2e boot\"") {
         return Err(format!("list_tabs: {tabs:?}"));
     }
     let shot = a
@@ -1795,7 +1795,8 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("the item page: {page:?}"));
     }
     let (tabs, _) = answer(&a, 16);
-    if !tabs.contains("(front) \"fb-e2e page a\"") || !tabs.contains("fb-e2e shop results charger")
+    if !tabs.contains("(your tab) \"fb-e2e page a\"")
+        || !tabs.contains("fb-e2e shop results charger")
     {
         return Err(format!("list_tabs: {tabs:?}"));
     }
@@ -1852,7 +1853,7 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
         "  snapshot, click by text, type, Enter, a result clicked and read, Back, open_tab, switch_tab; covered click refused, wait ran out, type by ref"
     );
 
-    // Review of PR 24: switch_tab fronts the tab it names; a load wait waits for the new page, not the one being
+    // Review of PR 24: switch_tab goes to the tab it names; a load wait waits for the new page, not the one being
     // left (the slow page answers late); a page load ends the refs; a scroll moves the page; the terminal keeps the
     // keys through all of it.
     let base = &ctx.base;
@@ -1876,7 +1877,7 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
     let d = mcp_run(&mut run, &dir, &calls4)?;
     all_ok(&d, &[2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15], &names4)?;
     let (tabs, _) = answer(&d, 3);
-    if !tabs.contains("2. (front) \"fb-e2e page a\"") {
+    if !tabs.contains("2. (your tab) \"fb-e2e page a\"") {
         return Err(format!("list_tabs after switch_tab 2: {tabs:?}"));
     }
     let (came, _) = answer(&d, 5);
@@ -1903,7 +1904,7 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
         _ => return Err(format!("the scroll: before {before:?}, after {after:?}")),
     }
     let (tabs, _) = answer(&d, 15);
-    if !tabs.contains("1. (front) \"fb-e2e shop results cable\"") {
+    if !tabs.contains("1. (your tab) (the person's front tab) \"fb-e2e shop results cable\"") {
         return Err(format!("list_tabs after switch_tab 1: {tabs:?}"));
     }
 
@@ -1925,18 +1926,20 @@ pub fn acts(ctx: &Ctx) -> Result<(), String> {
         return Err(format!("close_tab 2: {closed:?}"));
     }
     let (tabs, _) = answer(&d, 4);
-    if !tabs.contains("1. (front) \"fb-e2e shop results cable\"") || tabs.contains("2. ") {
+    if !tabs.contains("1. (your tab) (the person's front tab) \"fb-e2e shop results cable\"")
+        || tabs.contains("2. ")
+    {
         return Err(format!("list_tabs after close_tab 2: {tabs:?}"));
     }
     let s = run.state().ok_or("no state")?;
     if term(&s)["focused"] != true {
         return Err(format!(
-            "the terminal lost the keys to a page the helper fronted: {}",
+            "the terminal lost the keys to a page: {}",
             term(&s)
         ));
     }
     println!(
-        "  switch_tab fronts its tab, wait load waits for the slow page, a load ends the refs, scroll moves the page, the terminal keeps the keys"
+        "  switch_tab goes to its tab, wait load waits for the slow page, a load ends the refs, scroll moves the page, the terminal keeps the keys"
     );
 
     // The settings page: Ctrl+, from the terminal opens its tab, and again keeps it (2026-12-12: pages are tabs);
