@@ -19,11 +19,11 @@ use serde_json::{Value, json};
 
 use crate::act_job::{self, Call, Ids, Job, JobError, Op, Out, RefMap, RefStore, Target};
 use crate::act_web::{self, Button, WaitFor};
+use crate::agent_work::{Who, Work};
 use crate::glow;
 use crate::helper;
 use crate::shell::{HELPER_IDS, HelperDone};
 use crate::{Ctl, with_app};
-use fb_web::url::Phase;
 use fb_win::helper_pipe::{Handler, HelperServer};
 use fb_win::names;
 
@@ -38,8 +38,11 @@ const WAIT_BUSY: Duration = Duration::from_secs(16);
 /// begins, such as a held tab's, does not hold later waits).
 const NAV_MARK_MAX: Duration = Duration::from_secs(35);
 
-/// An action's input is refused when its page is not the one the person sees.
-const NOT_SHOWN: &str = "the page is not the one in front any more (another tab came to the front, or a menu or the address bar of Flare Browser opened over it); nothing more was sent to it";
+/// An action's input is refused when its tab went, or the person has something open over its page.
+const NOT_SHOWN: &str = "your tab was closed, or shows a page of the browser's own, or a menu or the address bar of Flare Browser opened over it; nothing more was sent to it";
+
+/// The agent's own tab is gone: it does not go on in the person's.
+const TAB_CLOSED: &str = "the tab you worked in was closed: open one with open_tab, or take one of list_tabs with switch_tab";
 
 /// What every shell started in the panel gets, once the helper runs.
 #[derive(Clone)]
@@ -296,9 +299,9 @@ pub struct Host {
     navs: HashMap<String, NavMark>,
     /// The actions' clock starts here.
     t0: Instant,
-    /// The window and its room in front when `list_tabs` last numbered the tabs for each session (`from`, 0: one that
-    /// did not say).
-    listed: HashMap<u64, (crate::shell::WinId, u32)>,
+    /// Which tab each agent works in, and the tabs worked in now with the icon of who does.
+    pub work: Work,
+    pub work_icons: HashMap<String, i32>,
     /// Actions done (for the e2e).
     acted: u64,
     /// The glow around the page while Claude works (PR 25, `glow.rs`), and its switch (Settings page,
@@ -342,7 +345,8 @@ impl Host {
             refs: RefStore::default(),
             navs: HashMap::new(),
             t0: Instant::now(),
-            listed: HashMap::new(),
+            work: Work::default(),
+            work_icons: HashMap::new(),
             acted: 0,
         }
     }
@@ -669,19 +673,6 @@ fn op_of(method: &str, p: &Value) -> Result<Op, String> {
     })
 }
 
-/// The tab numbers of a list made at `listed` are not the tabs of `now` (each a window and its room in front, 0 with no
-/// rooms): the person went to another room, or removed one. With no rooms in it the numbers go to the window used last,
-/// whichever that is. No list at all counts as old in a window with rooms.
-fn old_numbers(
-    listed: Option<(crate::shell::WinId, u32)>,
-    now: (crate::shell::WinId, u32),
-) -> bool {
-    match listed {
-        Some(at) => at != now && (at.1 != 0 || now.1 != 0),
-        None => now.1 != 0,
-    }
-}
-
 impl Ctl {
     /// Runs `f` on the window whose terminal the request came from (a closed or unnamed one: the window selected).
     pub(crate) fn in_sender<T>(&mut self, params: &Value, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -694,26 +685,67 @@ impl Ctl {
         r
     }
 
-    /// The page in front, for the note that goes with a prompt ([`helper::hook_note`]).
-    pub(crate) fn page_facts(&self, private: bool, quick: &Value) -> Value {
+    /// The person's message begins a turn of `who`: it works in the tab in front of this window (not a private one).
+    pub(crate) fn work_begin(&mut self, who: Who) {
+        if let Some(t) = self.shell.active().filter(|_| !self.shell.private()) {
+            self.helper.work.begin(who, t, Instant::now());
+        }
+    }
+
+    /// The turn of `who` is over: its page rests like any other.
+    pub(crate) fn work_stop(&mut self, who: Who) {
+        self.helper.work.stop(who);
+        self.work_sync();
+    }
+
+    /// The page of the agent `who`, for the note that goes with a prompt ([`helper::hook_note`]).
+    pub(crate) fn page_facts(&mut self, who: Who, private: bool, quick: &Value) -> Value {
         let actions = self.helper.actions;
         if private {
             return json!({"private": true, "actions": actions, "quick": quick});
         }
-        let p = self.shell.page();
+        let open = |t: &&str| self.shell.window_of(t).is_some();
+        let own = self.helper.work.tab(who).filter(open);
+        let tab = own.or(self.shell.active()).map(str::to_string);
+        let before = self.helper.work.before(who).filter(open).is_some();
+        let internal = tab.as_deref().and_then(|t| self.shell.internal_of(t));
+        let p = tab.as_deref().and_then(|t| self.shell.page_of(t));
+        let of = |f: fn(&crate::shell::PageState) -> &str, max| {
+            helper::clean_text(p.map(f).unwrap_or_default(), max)
+        };
         json!({
-            "tab": self.shell.active(),
-            "url": helper::clean_text(&p.url, helper::HREF_MAX),
-            "title": helper::clean_text(&p.title, helper::FIELD_MAX),
-            "loading": p.loading,
-            "internal": self.shell.internal_page().map(|p| p.label()),
+            "tab": tab,
+            "url": of(|p| &p.url, helper::HREF_MAX),
+            "title": of(|p| &p.title, helper::FIELD_MAX),
+            "loading": p.is_some_and(|p| p.loading),
+            "internal": internal,
+            // The person's message came while it works, from another tab; it worked in another one before.
+            "elsewhere": tab.as_deref() != self.shell.active(),
+            "before": before,
             "actions": actions,
             "quick": quick,
         })
     }
 
-    /// One helper request on the UI thread; the answer goes to `tx` now or when the engine answers.
+    /// One helper request on the UI thread; the answer goes to `tx` now or when the engine answers. One about tabs or
+    /// a page runs in the window of the agent's own tab, wherever the person is.
     pub(crate) fn helper_request(&mut self, method: &str, params: &Value, tx: Sender<String>) {
+        let who = Who::of(params);
+        let back = self.win_id;
+        self.work_sync();
+        if helper::TAB_METHODS.contains(&method) {
+            let own = (self.helper.work.tab(who)).and_then(|t| self.shell.window_of(t));
+            // With no tab yet: the one in front in the window it was started in.
+            if let Some(w) = own.or(helper::sender_window(params).map(crate::shell::WinId)) {
+                self.select(w);
+            }
+        }
+        self.helper_request_here(who, method, params, tx);
+        self.work_sync();
+        self.select(back);
+    }
+
+    fn helper_request_here(&mut self, who: Who, method: &str, params: &Value, tx: Sender<String>) {
         let host = &mut self.helper;
         host.served += 1;
         let now = Instant::now();
@@ -728,8 +760,7 @@ impl Ctl {
             let _ = tx.send(helper::answer_err(crate::shell::PRIVATE_PAGE));
             return;
         }
-        let front = self.shell.active().map(str::to_string);
-        let internal = self.shell.internal_page().map(|p| p.label());
+        let now_at = Instant::now();
         let acts = matches!(
             method,
             "open_tab"
@@ -755,10 +786,17 @@ impl Ctl {
             self.glow_kick();
         }
         // Claude's first browser action after a quick message: its send dot bursts into the glow (or fades with
-        // the glow turned off). Like the glow, it is not tied to a session: a browser action carries no tab, so a
-        // second Claude tab at work in the browser also ends an armed dot's wait (docs/quick-message.md 2.2).
+        // the glow turned off, or round a tab the person does not see). The first agent at work ends an armed dot's
+        // wait, whichever it is (docs/quick-message.md 2.2).
         if works {
-            self.quick_dot_work(glow);
+            self.each_window(|c| {
+                let sees = c
+                    .helper
+                    .work
+                    .tab(who)
+                    .is_none_or(|t| c.shell.active() == Some(t));
+                c.quick_dot_work(glow && sees);
+            });
         }
         let answer = match method {
             "hello" => {
@@ -769,7 +807,13 @@ impl Ctl {
                 let now = host.glow_now();
                 match params["phase"].as_str() {
                     Some("start") => host.turn_begin(),
-                    Some("stop") => host.turn_end(now),
+                    Some("stop") => {
+                        host.work.stop(who);
+                        // Another agent may still be at work.
+                        if host.work.at_work(now_at).is_empty() {
+                            host.turn_end(now);
+                        }
+                    }
                     _ => {
                         let _ = tx.send(helper::answer_err("phase is start or stop"));
                         return;
@@ -802,6 +846,13 @@ impl Ctl {
                     host.turn_begin();
                     self.glow_kick();
                 }
+                // A chat took its tab as the message went (`chat_say`).
+                let chat_asks = params["term"]
+                    .as_u64()
+                    .is_some_and(crate::chat_quick::is_chat);
+                if start && !chat_asks {
+                    self.in_sender(params, |c| c.work_begin(who));
+                }
                 // Whether the quick message bar sent this prompt: its note then asks for the card.
                 let chat = start && self.chat_quick_turn(params);
                 let quick = start
@@ -813,7 +864,8 @@ impl Ctl {
                         })
                     });
                 let quick = if chat { json!("chat") } else { json!(quick) };
-                helper::answer_ok(self.page_facts(private, &quick))
+                let facts = self.in_sender(params, |c| c.page_facts(who, private, &quick));
+                helper::answer_ok(facts)
             }
             "card" => match self.in_sender(params, |c| match params["term"].as_u64() {
                 Some(k) if crate::chat_quick::is_chat(k) => c.chat_helper_card(k, params),
@@ -844,16 +896,24 @@ impl Ctl {
                 Err(e) => helper::answer_err(&e),
             },
             "tabs" => {
-                let from = params["from"].as_u64().unwrap_or(0);
-                self.helper.listed.insert(from, self.shell.front_room_key());
-                helper::answer_ok(json!({ "tabs": self.helper_tabs() }))
-            }
-            // The numbers it has are another room's tabs.
-            "switch_tab" | "close_tab" if self.room_since_list(params) => {
-                helper::answer_err("the person switched rooms: call list_tabs again")
+                let ids = self.shell.tabs().ids();
+                self.helper.work.list(who, ids, now_at);
+                let mut a = json!({ "tabs": self.helper_tabs(who) });
+                // Its own tab is in another room.
+                let own = self.helper.work.tab(who).map(str::to_string);
+                if let Some(p) = own
+                    .filter(|t| self.shell.tabs().get(t).is_none())
+                    .and_then(|t| self.shell.page_of(&t))
+                {
+                    a["own"] = json!({
+                        "url": helper::clean_text(&p.url, helper::HREF_MAX),
+                        "title": helper::clean_text(&p.title, helper::FIELD_MAX),
+                    });
+                }
+                helper::answer_ok(a)
             }
             "page_text" | "screenshot" => {
-                let tab = match self.helper_front(front, internal) {
+                let tab = match self.helper_page(who, method) {
                     Ok(t) => t,
                     Err(e) => {
                         let _ = tx.send(helper::answer_err(&e));
@@ -888,22 +948,27 @@ impl Ctl {
                 match fb_web::url::normalize_url(params["url"].as_str().unwrap_or_default()) {
                     Err(_) => helper::answer_err("refused: only http and https addresses open"),
                     Ok(url) => {
-                        if method == "open_tab" {
-                            // The terminal keeps the keys.
-                            let id = self.shell.new_tab_quiet(&url);
-                            self.helper_went(&id);
-                            self.sync();
-                            self.helper.acted += 1;
-                            helper::answer_ok(json!({ "url": url }))
-                        } else if front.is_some() && self.shell.helper_navigate(&url) {
-                            // A page tab (Settings, History, Downloads) became a web tab with a new id.
-                            let tab = self.shell.active().unwrap_or_default().to_string();
-                            self.helper_went(&tab);
-                            self.sync();
-                            self.helper.acted += 1;
-                            helper::answer_ok(json!({ "url": url }))
+                        let went = if method == "open_tab" {
+                            // Behind: the person's view never moves by itself (Max, 2026-12-27).
+                            let own = self.helper.work.tab(who).map(str::to_string);
+                            Ok(self.shell.agent_new_tab(&url, own.as_deref()))
                         } else {
-                            helper::answer_err("no tab is open")
+                            self.helper_tab(who, "wait").and_then(|t| {
+                                self.shell
+                                    .agent_navigate(&t, &url)
+                                    .ok_or_else(|| TAB_CLOSED.into())
+                            })
+                        };
+                        match went {
+                            Ok(tab) => {
+                                self.helper.work.go(who, &tab, now_at);
+                                self.helper.work.used(who, now_at);
+                                self.helper_went(&tab);
+                                self.sync();
+                                self.helper.acted += 1;
+                                helper::answer_ok(json!({ "url": url }))
+                            }
+                            Err(e) => helper::answer_err(&e),
                         }
                     }
                 }
@@ -918,26 +983,30 @@ impl Ctl {
                         return;
                     }
                 };
-                let p = self.shell.page();
-                let can = match nav {
+                let tab = match self.helper_tab(who, "wait") {
+                    Ok(t) => t,
+                    Err(e) => {
+                        let _ = tx.send(helper::answer_err(&e));
+                        return;
+                    }
+                };
+                let internal = self.shell.internal_of(&tab);
+                let can = self.shell.page_of(&tab).is_some_and(|p| match nav {
                     fb_web::Nav::Back => p.can_back,
                     fb_web::Nav::Forward => p.can_forward,
-                    _ => front.is_some(),
-                };
+                    _ => true,
+                });
                 if can {
                     // The terminal keeps the keys: the page is not focused.
-                    self.shell.go_quiet(nav);
-                    let now_internal = self.shell.internal_page().map(|p| p.label());
-                    if let Some(tab) = &front {
-                        // Forward from an internal page leaves it for the tab's next page: a navigation too.
-                        if now_internal.is_none()
-                            && (internal.is_none() || nav == fb_web::Nav::Forward)
-                        {
-                            self.helper_went(tab);
-                        } else {
-                            // Only an internal page opened or closed over it: no navigation to wait for.
-                            self.helper.refs.drop_tab(tab);
-                        }
+                    self.shell.agent_go(&tab, nav);
+                    let now_internal = self.shell.internal_of(&tab);
+                    // Forward from an internal page leaves it for the tab's next page: a navigation too.
+                    if now_internal.is_none() && (internal.is_none() || nav == fb_web::Nav::Forward)
+                    {
+                        self.helper_went(&tab);
+                    } else {
+                        // Only an internal page opened or closed over it: no navigation to wait for.
+                        self.helper.refs.drop_tab(&tab);
                     }
                     self.sync();
                     self.helper.acted += 1;
@@ -949,26 +1018,25 @@ impl Ctl {
                     helper::answer_ok(a)
                 } else {
                     helper::answer_err(&format!(
-                        "the front tab cannot go {}",
+                        "your tab cannot go {}",
                         params["action"].as_str().unwrap_or_default()
                     ))
                 }
             }
             "switch_tab" => {
-                let ids = self.shell.tabs().ids();
                 let n = params["number"].as_u64().unwrap_or(0) as usize;
-                match n.checked_sub(1).and_then(|i| ids.get(i)).cloned() {
-                    None => helper::answer_err(&format!(
-                        "there is no tab {n}: list_tabs numbers {} tabs",
-                        ids.len()
-                    )),
-                    Some(id) => {
-                        // The terminal keeps the keys: the page is not focused, not even once a sleeping tab's view
-                        // is ready.
-                        self.shell.pick_quiet(&id);
+                match self.helper_numbered(who, &[n]).map(|mut ids| ids.remove(0)) {
+                    Err(e) => helper::answer_err(&e),
+                    Ok(id) => {
+                        // The agent goes there; the person's view and keys stay.
+                        self.helper.work.go(who, &id, now_at);
+                        self.helper.work.used(who, now_at);
+                        if self.shell.wake_behind(&id) {
+                            self.helper_went(&id);
+                        }
                         self.sync();
                         self.helper.acted += 1;
-                        let p = self.shell.page();
+                        let p = self.shell.page_of(&id).cloned().unwrap_or_default();
                         helper::answer_ok(json!({
                             "number": n,
                             "url": helper::clean_text(&p.url, helper::HREF_MAX),
@@ -978,7 +1046,6 @@ impl Ctl {
                 }
             }
             "close_tab" => {
-                let ids = self.shell.tabs().ids();
                 let nums: Vec<usize> = params["numbers"]
                     .as_array()
                     .map(|l| {
@@ -989,32 +1056,28 @@ impl Ctl {
                     })
                     .unwrap_or_default();
                 // Every number is read against the list as it was, before any tab closes.
-                match nums.iter().find(|n| **n == 0 || **n > ids.len()) {
-                    Some(n) => helper::answer_err(&format!(
-                        "there is no tab {n}: list_tabs numbers {} tabs; nothing was closed",
-                        ids.len()
-                    )),
-                    None if nums.is_empty() => helper::answer_err("give numbers"),
-                    None => {
-                        let picked: Vec<String> = nums.iter().map(|n| ids[n - 1].clone()).collect();
+                match self.helper_numbered(who, &nums) {
+                    Err(e) => helper::answer_err(&format!("{e}; nothing was closed")),
+                    Ok(picked) if picked.is_empty() => helper::answer_err("give numbers"),
+                    Ok(picked) => {
+                        let mut closed = 0;
                         for id in &picked {
                             self.helper.refs.drop_tab(id);
-                            self.shell.close_tab_quiet(id);
+                            closed += usize::from(self.shell.agent_close(id));
                         }
                         self.sync();
                         self.helper.acted += 1;
-                        let p = self.shell.page();
+                        let own = self.helper.work.tab(who);
                         helper::answer_ok(json!({
-                            "closed": picked.len(),
+                            "closed": closed,
                             "open": self.shell.tabs().ids().len(),
-                            "url": helper::clean_text(&p.url, helper::HREF_MAX),
-                            "title": helper::clean_text(&p.title, helper::FIELD_MAX),
+                            "own_closed": own.is_some_and(|t| self.shell.window_of(t).is_none()),
                         }))
                     }
                 }
             }
             "snapshot" | "click" | "type" | "press" | "scroll" | "wait" => {
-                self.helper_act(method, params, front, internal, tx);
+                self.helper_act(who, method, params, tx);
                 return;
             }
             _ => helper::answer_err("unknown method"),
@@ -1022,16 +1085,11 @@ impl Ctl {
         let _ = tx.send(answer);
     }
 
-    /// Whether the numbers of the session that asks may be another room's tabs.
-    fn room_since_list(&self, params: &Value) -> bool {
-        let from = params["from"].as_u64().unwrap_or(0);
-        let listed = self.helper.listed.get(&from).copied();
-        old_numbers(listed, self.shell.front_room_key())
-    }
-
     /// The tabs as `list_tabs` reads them.
-    fn helper_tabs(&self) -> Vec<Value> {
+    fn helper_tabs(&self, who: Who) -> Vec<Value> {
         let front = self.shell.active();
+        let own = self.helper.work.tab(who);
+        let before = self.helper.work.before(who);
         self.shell
             .tabs()
             .ids()
@@ -1042,6 +1100,8 @@ impl Ctl {
                 if let Some(page) = self.shell.app_page_of(id) {
                     return json!({
                         "front": front == Some(id.as_str()),
+                        "yours": own == Some(id.as_str()),
+                        "before": before == Some(id.as_str()),
                         "url": "",
                         "title": page.title(),
                         "internal": page.title(),
@@ -1049,6 +1109,8 @@ impl Ctl {
                 }
                 json!({
                     "front": front == Some(id.as_str()),
+                    "yours": own == Some(id.as_str()),
+                    "before": before == Some(id.as_str()),
                     "url": helper::clean_text(p.map_or("", |p| p.url.as_str()), helper::HREF_MAX),
                     "title": helper::clean_text(p.map_or("", |p| p.title.as_str()), helper::FIELD_MAX),
                 })
@@ -1056,41 +1118,142 @@ impl Ctl {
             .collect()
     }
 
-    /// The front tab, when it shows a web page.
-    fn helper_front(
-        &self,
-        front: Option<String>,
-        internal: Option<&str>,
-    ) -> Result<String, String> {
-        let tab = front.ok_or("no tab is open")?;
-        if let Some(label) = internal {
-            return Err(format!(
-                "the front tab shows the browser's own {label} page, not a web page"
-            ));
+    /// The tab the agent `who` works in, for a request about its page: the tab in front when it has none yet. Its page
+    /// goes on while hidden from here ([`Ctl::work_sync`]).
+    fn helper_tab(&mut self, who: Who, method: &str) -> Result<String, String> {
+        let now = Instant::now();
+        let tab = match self.helper.work.tab(who).map(str::to_string) {
+            Some(t) if self.shell.window_of(&t).is_some() => t,
+            Some(_) => return Err(TAB_CLOSED.into()),
+            None => {
+                let t = self.shell.active().ok_or("no tab is open")?.to_string();
+                self.helper.work.go(who, &t, now);
+                t
+            }
+        };
+        self.helper.work.used(who, now);
+        self.work_sync();
+        if self.shell.wake_behind(&tab) {
+            self.helper_went(&tab);
+            if method != "wait" {
+                return Err(
+                    "your tab slept and loads its page again: wait (load), then try again".into(),
+                );
+            }
         }
         Ok(tab)
     }
 
-    /// Starts an action on the front tab's page (PR 24).
-    fn helper_act(
-        &mut self,
-        method: &str,
-        params: &Value,
-        front: Option<String>,
-        internal: Option<&str>,
-        tx: Sender<String>,
-    ) {
-        let tab = match self.helper_front(front, internal) {
+    /// The same, when it shows a web page.
+    fn helper_page(&mut self, who: Who, method: &str) -> Result<String, String> {
+        let tab = self.helper_tab(who, method)?;
+        match self.shell.internal_of(&tab) {
+            Some(label) => Err(format!(
+                "your tab shows the browser's own {label} page, not a web page"
+            )),
+            None => Ok(tab),
+        }
+    }
+
+    /// The tabs `numbers` name in the last list that `who` got (with none, in the tabs as they are).
+    fn helper_numbered(&self, who: Who, numbers: &[usize]) -> Result<Vec<String>, String> {
+        let now = self.shell.tabs().ids();
+        let ids = self.helper.work.listed(who).unwrap_or(&now);
+        let of = |n: &usize| {
+            let id = n.checked_sub(1).and_then(|i| ids.get(i)).ok_or(format!(
+                "there is no tab {n}: list_tabs numbers {} tabs",
+                ids.len()
+            ))?;
+            if self.shell.window_of(id).is_none() {
+                return Err(format!("tab {n} was closed since: call list_tabs again"));
+            }
+            Ok(id.clone())
+        };
+        numbers.iter().map(of).collect()
+    }
+
+    /// The pages agents work in go on while hidden, and the sidebar shows who works where.
+    pub(crate) fn work_sync(&mut self) {
+        for (from, to) in self.shell.take_agent_opened() {
+            self.helper.work.follow(&from, &to);
+        }
+        let mut icons: HashMap<String, i32> = HashMap::new();
+        let on = self.helper.work.at_work(Instant::now());
+        if on.is_empty() && self.helper.work_icons.is_empty() {
+            return;
+        }
+        let on: Vec<(String, Who)> = on.into_iter().map(|(t, w)| (t.to_string(), w)).collect();
+        for (tab, who) in on {
+            if self.shell.window_of(&tab).is_some() && !icons.contains_key(&tab) {
+                let icon = self.work_icon(who);
+                icons.insert(tab, icon);
+            }
+        }
+        if icons == self.helper.work_icons {
+            return;
+        }
+        let old = std::mem::replace(&mut self.helper.work_icons, icons);
+        for t in old
+            .keys()
+            .filter(|t| !self.helper.work_icons.contains_key(*t))
+        {
+            self.shell.work_tab(t, false);
+        }
+        for t in self.helper.work_icons.keys() {
+            if !old.contains_key(t) {
+                self.shell.work_tab(t, true);
+            }
+        }
+        self.each_window(|c| {
+            c.sync();
+            c.glow_kick();
+        });
+        self.write_state();
+    }
+
+    /// The icon of the agent `who` ([`quick_agent::Agent::index`]; one we do not know: the prompt's mark).
+    fn work_icon(&mut self, who: Who) -> i32 {
+        let agent = match who {
+            Who::Term(k) if crate::chat_quick::is_chat(k) => self.chat_agent(k),
+            Who::Term(k) => {
+                let mut found = None;
+                self.each_window(|c| {
+                    found = found.or(c
+                        .win
+                        .quick
+                        .sessions
+                        .get(&k)
+                        .and_then(|s| s.agent.as_ref())
+                        .map(|a| a.0));
+                });
+                found
+            }
+            _ => None,
+        };
+        agent.map_or(3, crate::quick_agent::Agent::index)
+    }
+
+    /// Starts an action on the page of the agent's tab (PR 24).
+    fn helper_act(&mut self, who: Who, method: &str, params: &Value, tx: Sender<String>) {
+        let tab = match self.helper_page(who, method) {
             Ok(t) => t,
             Err(e) => {
                 let _ = tx.send(helper::answer_err(&e));
                 return;
             }
         };
-        // Input goes only to a page the person sees: not under a menu or the centered bar (its view is hidden behind
-        // a still, or about to be). Reading and waiting still work.
+        // Its last click opened a new tab, which came after the answer: input meant for the old page goes nowhere.
+        let moved = self.helper.work.take_moved(who);
+        if moved && matches!(method, "click" | "type" | "press" | "scroll") {
+            let _ = tx.send(helper::answer_err(
+                "your click opened a new tab, and you work in that tab now: nothing was sent to it. Take a snapshot of it; switch_tab goes back to the old one",
+            ));
+            return;
+        }
+        // No input to a page in front under a menu or the centered bar: the person sees a still of it. Reading and
+        // waiting still work.
         let input = matches!(method, "click" | "type" | "press" | "scroll");
-        if input && matches!(self.shell.phase(), Phase::Still | Phase::Covering(_)) {
+        if input && self.shell.under_overlay(&tab) {
             let _ = tx.send(helper::answer_err(
                 "a menu or the address bar of Flare Browser is open over the page; wait a moment and try again, or ask the person to close it",
             ));
@@ -1178,12 +1341,12 @@ impl Ctl {
         }
     }
 
-    /// Whether input may go to the tab `tab`'s page now: it is in front, a web page, and not hidden behind a still (a
-    /// menu, the centered bar).
-    fn helper_may_input(&self, tab: &str) -> bool {
-        self.shell.active() == Some(tab)
-            && self.shell.internal_page().is_none()
-            && !matches!(self.shell.phase(), Phase::Still | Phase::Covering(_))
+    /// Whether input may go to the tab `tab`'s page now: it is there, a web page, and not in front behind a still (a
+    /// menu, the centered bar). The person may look at another tab.
+    fn helper_may_input(&mut self, tab: &str) -> bool {
+        self.shell.window_of(tab).is_some()
+            && self.shell.internal_of(tab).is_none()
+            && !self.shell.under_overlay(tab)
     }
 
     /// Starts a job on the tab `tab`'s page. `local` are the refs of a hidden snapshot (a click by text): they serve
@@ -1247,8 +1410,15 @@ impl Ctl {
                     let _ = run.tx.send(helper::answer_err(NOT_SHOWN));
                     return;
                 }
-                // Claude's pointer (PR 25) goes where this step clicks, scrolls or types.
-                let (goes, focus) = pointer_of(&calls);
+                if input {
+                    self.shell.agent_input(&tab);
+                }
+                // Claude's pointer (PR 25) goes where this step clicks, scrolls or types, on the page in front.
+                let (goes, focus) = if self.shell.active() == Some(tab.as_str()) {
+                    pointer_of(&calls)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
                 for c in calls {
                     self.shell
                         .helper_cdp(&tab, c.id, &c.method, &c.params.to_string());
@@ -1384,6 +1554,7 @@ impl Ctl {
 
     /// The actions' clock: a wait may be due to look again, a job past its time ends.
     pub(crate) fn helper_tick(&mut self) {
+        self.work_sync();
         if self.helper.jobs.is_empty() {
             return;
         }
@@ -1588,26 +1759,6 @@ fn shot_answer(png: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbers_of_another_room_are_old() {
-        use crate::shell::WinId;
-        let at = |win, room| (WinId(win), room);
-        for (listed, now, old) in [
-            (Some(at(1, 0)), at(1, 0), false),
-            (Some(at(1, 0)), at(2, 0), false),
-            (Some(at(1, 1)), at(1, 1), false),
-            (Some(at(1, 1)), at(1, 2), true),
-            // The rooms are gone, or it is another window's room.
-            (Some(at(1, 1)), at(1, 0), true),
-            (Some(at(1, 1)), at(2, 0), true),
-            (Some(at(1, 0)), at(2, 1), true),
-            (None, at(1, 0), false),
-            (None, at(1, 1), true),
-        ] {
-            assert_eq!(old_numbers(listed, now), old, "{listed:?} {now:?}");
-        }
-    }
 
     #[test]
     fn actions_are_on_unless_turned_off() {

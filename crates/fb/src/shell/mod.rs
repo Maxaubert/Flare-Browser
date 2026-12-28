@@ -91,6 +91,7 @@ use crate::library::{
 use crate::permissions::{Choice, DrawerView, PERMISSIONS_TOKEN, Permissions, Setting, SiteItem};
 use crate::shield::{AdblockOp, Shield, ShieldView};
 
+mod agent;
 mod air;
 mod chat;
 mod drag;
@@ -922,6 +923,11 @@ pub struct Shell {
     window_ask: Option<u64>,
     /// The tab each page opened behind it last: the next one goes after it, in the order of the clicks.
     last_behind: BTreeMap<String, String>,
+    /// The tabs an agent works in: their pages go on while hidden, and never sleep (`agent.rs`).
+    working: BTreeSet<String>,
+    /// The page an agent last sent input to, and when; and the tabs that opened of it.
+    agent_click: Option<(String, Instant)>,
+    agent_opened: Vec<(String, String)>,
     /// A tab a page opens is being made: its view is not hidden at birth.
     opening_by_page: bool,
     /// What a new blank tab opens.
@@ -1097,6 +1103,9 @@ impl Shell {
             page_opened: BTreeSet::new(),
             window_ask: None,
             last_behind: BTreeMap::new(),
+            working: BTreeSet::new(),
+            agent_click: None,
+            agent_opened: Vec::new(),
             opening_by_page: false,
             start_page: Default::default(),
             opening_start: false,
@@ -1504,6 +1513,9 @@ impl Shell {
     /// Makes a page's view, its corners as this window has them.
     fn open_page_view(&mut self, id: &str, url: &str, area: PhysRect, visible: bool) {
         self.web.open(id, url, area, visible);
+        if self.working.contains(id) {
+            self.web.set_working(id, true);
+        }
         if self.win.page_corners > 0.0 {
             self.web
                 .set_view_corners(&Slot::page(id), self.win.page_corners);
@@ -1869,7 +1881,7 @@ impl Shell {
 
     /// A tab the page of `tab` opened behind it: after the last one it opened so, while that one still stands
     /// somewhere after the page in this window, else beside the page.
-    fn new_tab_behind(&mut self, url: &str, tab: String) {
+    fn new_tab_behind(&mut self, url: &str, tab: String) -> String {
         // The place in its room, which may not be the one in front.
         let tabs = &self.win.tabs;
         let room = tabs.room_of(&tab);
@@ -1881,7 +1893,8 @@ impl Shell {
         let last = last.filter(|l| at(l) > at(&tab)).cloned();
         let place = Place::After(last.unwrap_or_else(|| tab.clone()));
         let id = self.open_by_page(url, place, false);
-        self.last_behind.insert(tab, id);
+        self.last_behind.insert(tab, id.clone());
+        id
     }
 
     fn open_by_page(&mut self, url: &str, place: Place, front: bool) -> String {
@@ -1932,23 +1945,6 @@ impl Shell {
             self.win.focus_when_ready = before;
         }
         r
-    }
-
-    /// Fronts the tab `id` for the browsing helper; the keys stay where they are. False when it was not fronted.
-    pub fn pick_quiet(&mut self, id: &str) -> bool {
-        self.quietly(|s| !s.pick(id).is_empty())
-    }
-
-    /// A new tab in front at `url` for the browsing helper; the keys stay where they are.
-    pub fn new_tab_quiet(&mut self, url: &str) -> String {
-        self.quietly(|s| s.new_tab(url, Place::End, true))
-    }
-
-    /// Back, forward or reload for the browsing helper; the keys stay where they are.
-    pub fn go_quiet(&mut self, nav: Nav) {
-        self.quietly(|s| {
-            let _ = s.go(nav);
-        });
     }
 
     /// Closes the tab `id` for the browsing helper; the keys stay where they are (Ctrl+Shift+T brings it back).

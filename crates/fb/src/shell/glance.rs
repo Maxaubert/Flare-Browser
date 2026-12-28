@@ -140,6 +140,12 @@ impl Shell {
             self.go_to(tab, url);
             return Vec::new();
         }
+        // An agent's click: no popup over the page the person looks at.
+        if self.agent_clicked(tab) && self.window_of(tab).is_some() {
+            let new = self.new_tab_behind(url, tab.to_string());
+            self.agent_opened.push((tab.to_string(), new));
+            return Vec::new();
+        }
         // Only a page on show is clicked.
         if !self.is_visible(tab) || self.app_page_of(tab).is_some() {
             return Vec::new();

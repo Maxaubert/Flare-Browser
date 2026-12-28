@@ -16,6 +16,7 @@
 
 mod act_job;
 mod act_web;
+mod agent_work;
 mod agents;
 mod agents_glue;
 mod ambient;
@@ -1749,6 +1750,7 @@ impl Ctl {
         let show = p.w > 0
             && p.h > 0
             && self.shell.phase() == fb_web::url::Phase::Live
+            && (self.shell.active()).is_some_and(|t| self.helper.work_icons.contains_key(t))
             && self.shell.internal_page().is_none()
             && !self.shell.ext_popup_open();
         if !show {
@@ -3282,6 +3284,7 @@ impl Ctl {
             page: r.app_page.map_or(r.start_icon, shell::AppPage::number),
             unborn: 0.0,
             bump: 0.0,
+            agent: self.helper.work_icons.get(&r.id).map_or(0, |i| i + 1),
         }
     }
 

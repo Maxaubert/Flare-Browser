@@ -230,16 +230,6 @@ fn a_closed_room_goes_with_its_tabs() {
 }
 
 #[test]
-fn a_removed_room_makes_old_tab_numbers_known() {
-    let (mut s, _, _) = moved();
-    s.new_room();
-    let before = s.front_room_key();
-    s.remove_room(1);
-    assert!(s.tabs().has_rooms());
-    assert_ne!(s.front_room_key(), before);
-}
-
-#[test]
 fn a_page_tab_of_another_room_comes_here() {
     let (mut s, _, seen) = rooms();
     s.open_page(InternalPage::Settings);

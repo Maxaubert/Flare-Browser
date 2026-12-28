@@ -443,8 +443,13 @@ impl Shell {
                 }
                 // A link clicked with Ctrl or the middle button is for later: the page stays, with the keys. So does
                 // the room in front when a page of another one opens a window.
-                if behind || self.win.tabs.is_hidden(&tab) {
-                    self.new_tab_behind(&url, tab);
+                // An agent's click opens nothing over the page the person looks at: the agent goes on in the new tab.
+                let agent = self.agent_clicked(&tab);
+                if behind || agent || self.win.tabs.is_hidden(&tab) {
+                    let new = self.new_tab_behind(&url, tab.clone());
+                    if agent {
+                        self.agent_opened.push((tab, new));
+                    }
                     return Vec::new();
                 }
                 // The tab opens beside its page, in front, as Chrome does for a click on a `target=_blank` link.

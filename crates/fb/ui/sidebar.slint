@@ -44,6 +44,8 @@ export struct TabRow {
     group-front: bool,
     unborn: float,
     bump: float,
+    // An agent works in the tab: its icon as `AgentIcon` numbers them, plus one (0: none).
+    agent: int,
 }
 
 // A row that is not in the list: a closed tab keeping its slot while it shrinks (`f` its height, 1 to 0), or a pinned
@@ -769,7 +771,7 @@ component SideRow inherits Rectangle {
         }
         if !root.collapsed: Text {
             x: 32px;
-            width: max(0px, parent.width - 32px - 26px);
+            width: max(0px, parent.width - 32px - (root.tab.agent > 0 ? 48px : 26px));
             height: parent.height;
             text: root.tab.title;
             font-family: Theme.font-ui;
@@ -777,6 +779,23 @@ component SideRow inherits Rectangle {
             color: root.tab.active ? Theme.text : Theme.text-soft;
             vertical-alignment: center;
             overflow: elide;
+        }
+        // The agent at work in this tab: beside the close button's place, or on the page's icon in the rail.
+        if root.tab.agent > 0: Rectangle {
+            x: root.collapsed ? parent.width - self.width : parent.width - 28px - self.width;
+            y: root.collapsed ? parent.height - self.height : (parent.height - self.height) / 2;
+            width: root.collapsed ? 14px : 16px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.collapsed ? Theme.side-flat : transparent;
+            accessible-role: image;
+            accessible-label: "An agent works in this tab";
+            AgentIcon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                icon: root.tab.agent - 1;
+                size: root.collapsed ? 11px : 14px;
+            }
         }
         // A pinned tab shows its pin; an unpinned one its close button, on hover or in front.
         if !root.collapsed && root.tab.pinned: Path {

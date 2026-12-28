@@ -3,8 +3,8 @@
 use super::*;
 
 #[test]
-fn the_helpers_switch_to_a_sleeping_tab_leaves_the_keys_where_they_are() {
-    let (mut s, _fake, seen) = shell();
+fn an_agent_moves_neither_the_view_nor_the_keys() {
+    let (mut s, fake, seen) = shell();
     s.restore(
         &saved(&["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"], 0),
         None,
@@ -12,20 +12,36 @@ fn the_helpers_switch_to_a_sleeping_tab_leaves_the_keys_where_they_are() {
     );
     drain(&mut s, &seen);
     assert!(s.is_asleep("t2"));
-    assert!(s.pick_quiet("t2"));
-    assert_eq!(s.active(), Some("t2"));
-    assert!(!s.is_asleep("t2"));
-    // Its view becomes ready: the page does not take the keys (a person's click on the row would).
+    assert!(s.wake_behind("t2") && !s.is_asleep("t2"));
+    s.work_tab("t2", true);
+    assert!(s.sleep_guard("t2").is_some(), "it stays awake");
+    let new = s.agent_new_tab("http://127.0.0.1:1/c", Some("t2"));
+    assert_eq!(s.tabs().ids(), ["t1", "t2", new.as_str()]);
+    s.agent_go("t2", Nav::Back);
+    assert_eq!(
+        s.agent_navigate("t2", "http://127.0.0.1:1/d").as_deref(),
+        Some("t2")
+    );
+    // A link its click opens in a new tab: behind too, and the agent is told.
+    s.agent_input("t2");
+    let link = |tab: &str| WebEvent::NewTab {
+        tab: tab.into(),
+        url: "http://127.0.0.1:1/e".into(),
+        behind: false,
+        link: true,
+        ask: None,
+    };
+    s.on_event(link("t2"));
+    let opened = s.take_agent_opened();
+    assert!(matches!(opened.as_slice(), [(from, _)] if from == "t2"));
+    assert_eq!(s.active(), Some("t1"));
     let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
-    assert!(events.iter().any(|e| matches!(e, WebEvent::Ready { .. })));
     let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
     assert!(acts.is_empty(), "{acts:?}");
-    // A new tab and Back by the helper leave them too.
-    s.new_tab_quiet("http://127.0.0.1:1/c");
-    s.go_quiet(Nav::Back);
-    let events: Vec<WebEvent> = seen.lock().unwrap().drain(..).collect();
-    let acts: Vec<UiAct> = events.into_iter().flat_map(|e| s.on_event(e)).collect();
-    assert!(acts.is_empty(), "{acts:?}");
+    assert!(fake.calls().contains(&Call::Working("t2".into(), true)));
+    // The person's own click still opens in front.
+    s.on_event(link("t1"));
+    assert_ne!(s.active(), Some("t1"));
 }
 
 /// Audit 2026-12-13, 1: the only view closed before the next tab woke, and the engine lets the browser go

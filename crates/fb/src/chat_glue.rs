@@ -20,6 +20,7 @@ use fb_web::url::{Act, Phase, PhysRect, WebShow};
 use fb_win::names;
 use serde_json::{Value, json};
 
+use crate::agent_work::Who;
 use crate::chat_list::Chats;
 use crate::chat_page::{self, Req, Sent};
 use crate::chat_store::is_id;
@@ -573,7 +574,7 @@ impl Ctl {
     /// A turn is over: the glow round the page goes (it comes with the turn's first browser action), unless another chat
     /// still works. The helper cannot tell the chats apart.
     pub(crate) fn chat_glow_off(&mut self) {
-        if self.chat.chats.works() {
+        if self.chat.chats.works() || !self.helper.work.at_work(Instant::now()).is_empty() {
             return;
         }
         let now = self.helper.glow_now();
@@ -635,6 +636,7 @@ impl Ctl {
         }
         let c = self.chat.chats.get(id)?;
         let begins = !c.busy();
+        let who = Who::Term(c.key.0);
         c.said(&msg, &text);
         c.draft.clear();
         c.stop_asked = false;
@@ -645,8 +647,12 @@ impl Ctl {
         } else {
             String::new()
         };
+        if begins {
+            // It works in the tab the person looks at now, and stays there.
+            self.work_begin(who);
+        }
         let went = runs && {
-            let full = self.chat_text(agent, &text, quick, begins);
+            let full = self.chat_text(who, agent, &text, quick, begins);
             let full = format!("{copy}{full}");
             let live = self.chat.chats.get(id)?.live.as_mut();
             live.is_some_and(|l| l.run.say(&msg, &full))
@@ -681,11 +687,13 @@ impl Ctl {
         }
         c.asked_at.clear();
         c.forget_session();
+        let who = Who::Term(c.key.0);
         if !c.empty() {
             let name = c.head.pick.agent.name();
             c.chat.note(&format!("{name} goes on from here"));
         }
         log::info!("a chat goes on with another tool");
+        self.work_stop(who);
         self.chat_glow_off();
         self.chat_news(id, news);
     }
@@ -786,6 +794,7 @@ impl Ctl {
             return;
         };
         c.starting = false;
+        let who = Who::Term(c.key.0);
         let mut news = Vec::new();
         let waiting = std::mem::take(&mut c.waiting);
         let first = waiting.first().map(|w| w.0.clone()).unwrap_or_default();
@@ -794,7 +803,7 @@ impl Ctl {
         let mut say = Vec::new();
         if let Ok(l) = &r {
             for (n, (id, text, quick)) in waiting.iter().enumerate() {
-                let full = self.chat_text(l.agent, text, *quick, n == 0);
+                let full = self.chat_text(who, l.agent, text, *quick, n == 0);
                 let copy = if n == 0 { copy.as_str() } else { "" };
                 say.push((id, format!("{copy}{full}")));
             }
@@ -880,7 +889,9 @@ impl Ctl {
             news.extend(c.apply_told(e));
         }
         c.quiet_since = Some(Instant::now());
+        let who = Who::Term(c.key.0);
         if over {
+            self.work_stop(who);
             self.chat_glow_off();
         }
         self.chat_push(false);

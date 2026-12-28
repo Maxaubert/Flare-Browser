@@ -19,6 +19,7 @@ use fb_win::job::{Job, resume_threads};
 use fb_win::names;
 use serde_json::{Value, json};
 
+use crate::agent_work::Who;
 use crate::chat_glue::ChatUi;
 use crate::chat_store::{self, Tool};
 use crate::quick_agent::{self, Agent, DEFAULT, ListRow, Model, Pick};
@@ -334,7 +335,14 @@ impl Ctl {
     }
 
     /// What the tool gets for the person's `text`: Codex, the note about the page too. `begins`: no turn runs.
-    pub(crate) fn chat_text(&mut self, to: Agent, text: &str, quick: bool, begins: bool) -> String {
+    pub(crate) fn chat_text(
+        &mut self,
+        who: Who,
+        to: Agent,
+        text: &str,
+        quick: bool,
+        begins: bool,
+    ) -> String {
         if to != Agent::Codex {
             return text.to_string();
         }
@@ -344,7 +352,7 @@ impl Ctl {
             self.glow_kick();
         }
         let quick = if quick { json!("chat") } else { json!(false) };
-        let facts = self.page_facts(self.shell.private(), &quick);
+        let facts = self.page_facts(who, self.shell.private(), &quick);
         page_note(text, &facts)
     }
 }

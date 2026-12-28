@@ -14,7 +14,7 @@ use crate::chat_glue::ANSWER_AFTER;
 use crate::chat_list::One;
 use crate::chat_tools::{self, IN_CHAT};
 use crate::helper::{self, CARD_TITLE_MAX, CARD_VERDICT_MAX};
-use crate::quick_agent::{Pick, Running};
+use crate::quick_agent::{Agent, Pick, Running};
 use crate::quick_attach::{self, Attachment};
 use crate::quick_glue::{
     CardAction, CardKind, CardModel, Mood, Msg, Question, QuestionOption, Sent,
@@ -304,6 +304,11 @@ impl Ctl {
         let id = self.quick_chat_on().then(|| self.quick_goes_to())??;
         let c = self.chat.chats.all.iter().find(|c| c.id == id)?;
         chat_tools::fits(&c.head.pick).then(|| c.head.pick.clone())
+    }
+
+    /// The tool of the chat `key`.
+    pub(crate) fn chat_agent(&mut self, key: u64) -> Option<Agent> {
+        self.chat_of(key).map(|c| c.head.pick.agent)
     }
 
     fn chat_of(&mut self, key: u64) -> Option<&mut One> {

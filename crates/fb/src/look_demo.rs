@@ -68,6 +68,7 @@ mod tests {
             wash: Default::default(),
             unborn: 0.0,
             bump: 0.0,
+            agent: 0,
         };
         a.set_rows(slint::ModelRc::new(slint::VecModel::from(vec![
             row("First tab", false),
