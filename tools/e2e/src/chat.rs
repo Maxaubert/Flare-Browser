@@ -751,6 +751,9 @@ pub fn agy(ctx: &Ctx) -> Result<(), String> {
     if click(&mut run, "Blue")? != true {
         return Err("no Blue button to click".into());
     }
+    if click(&mut run, "Answer")? != true {
+        return Err("no Answer button to click".into());
+    }
     let l = reads(&mut run, "You picked")?;
     if !l.contains(r#"You picked {"q1":"2"}"#) {
         return Err(format!("the pick: {l:?}"));

@@ -90,7 +90,6 @@ pub struct Agy {
     session: Option<String>,
     queue: VecDeque<(String, String)>,
     running: VecDeque<Prompt>,
-    failed: Option<String>,
     stopping: bool,
     /// The stop dropped messages that Antigravity did not have.
     dropped: bool,
@@ -114,7 +113,6 @@ impl Agy {
             session: None,
             queue: VecDeque::new(),
             running: VecDeque::new(),
-            failed: None,
             stopping: false,
             dropped: false,
             waiting: HashMap::new(),
@@ -197,12 +195,18 @@ impl Agy {
             return Vec::new();
         };
         p.taken = true;
-        let mut out = vec![Event::Took(p.id.clone())];
+        let id = p.id.clone();
+        let out = self.took(id);
+        self.flush();
+        out
+    }
+
+    fn took(&mut self, id: String) -> Vec<Event> {
+        let mut out = vec![Event::Took(id)];
         // The message came into something it said by itself: that goes on in this answer.
         if !self.late.is_empty() {
             out.push(Event::Text(std::mem::take(&mut self.late)));
         }
-        self.flush();
         out
     }
 
@@ -247,12 +251,14 @@ impl Agy {
             (Asked::Model(m), Some(e)) => {
                 // Not with another model than the person picked.
                 if self.model.as_ref() == Some(&m) {
-                    let mut out: Vec<Event> = (self.queue.drain(..))
-                        .map(|(id, _)| Event::Took(id))
-                        .collect();
-                    let stopped = self.stopped_early();
-                    out.push(Event::TurnEnd(End::Failed(e)));
-                    out.extend(stopped);
+                    let mut out = self.stopped_early();
+                    let n = out.len();
+                    out.extend(self.queue.drain(..).map(|(id, _)| Event::Took(id)));
+                    // Nothing waits for it after a stop.
+                    if out.len() > n {
+                        out.push(Event::TurnEnd(End::Failed(e)));
+                        out.extend(self.said_late());
+                    }
                     return out;
                 }
                 let out = self.stopped_early();
@@ -267,8 +273,24 @@ impl Agy {
     /// The stop came before any message was sent.
     fn stopped_early(&mut self) -> Vec<Event> {
         self.dropped = false;
-        let stopped = std::mem::take(&mut self.stopping);
-        (stopped.then_some(Event::TurnEnd(End::Stopped)).into_iter()).collect()
+        if !std::mem::take(&mut self.stopping) {
+            return Vec::new();
+        }
+        let mut out = vec![Event::TurnEnd(End::Stopped)];
+        if self.queue.is_empty() {
+            out.extend(self.said_late());
+        }
+        out
+    }
+
+    /// What it said by itself, as an answer of its own.
+    fn said_late(&mut self) -> Vec<Event> {
+        self.piece = None;
+        if self.late.is_empty() {
+            return Vec::new();
+        }
+        let late = std::mem::take(&mut self.late);
+        vec![Event::Text(late), Event::TurnEnd(End::Done)]
     }
 
     fn prompt_done(&mut self, request: u64, r: &Value, error: Option<String>) -> Vec<Event> {
@@ -279,7 +301,7 @@ impl Agy {
         if let Some(p) = self.running.remove(at)
             && !p.taken
         {
-            out.push(Event::Took(p.id));
+            out.extend(self.took(p.id));
         }
         let error = error.or_else(|| match r["stopReason"].as_str() {
             Some("refusal") => {
@@ -290,15 +312,13 @@ impl Agy {
             }
             _ => None,
         });
-        if error.is_some() {
-            self.failed = error;
-        }
-        if !self.running.is_empty() {
+        if !self.running.is_empty() && (error.is_none() || self.stopping) {
             // The turn goes on under the next message.
             out.extend(self.taken());
             return out;
         }
-        let end = match self.failed.take() {
+        // With another message there an error is this one's end, not that one's.
+        let end = match error {
             Some(e) => End::Failed(e),
             None if r["stopReason"] == "cancelled" => End::Stopped,
             None => End::Done,
@@ -311,6 +331,9 @@ impl Agy {
     fn over(&mut self, end: End) -> Vec<Event> {
         self.piece = None;
         self.steps.clear();
+        if !self.stopping {
+            self.refuse_all();
+        }
         let mut out: Vec<Event> = (self.waiting.drain())
             .map(|(id, _)| Event::AskGone(id))
             .collect();
@@ -347,10 +370,9 @@ impl Agy {
             Some("agent_message_chunk") => return self.text(u),
             Some("agent_thought_chunk") => return self.taken(),
             // It ends each of the model's replies.
-            Some("usage_update") if self.running.is_empty() && !self.late.is_empty() => {
-                let late = std::mem::take(&mut self.late);
-                self.piece = None;
-                return vec![Event::Text(late), Event::TurnEnd(End::Done)];
+            // A message that waits for its model stands below already: the text goes into its answer.
+            Some("usage_update") if self.running.is_empty() && self.queue.is_empty() => {
+                return self.said_late();
             }
             Some("tool_call" | "tool_call_update") if !self.running.is_empty() => {
                 return self.step(u);
@@ -531,6 +553,17 @@ impl Agy {
         out
     }
 
+    /// The protocol wants each question answered. The turn's end takes them away.
+    fn refuse_all(&mut self) {
+        for w in self.waiting.values() {
+            let r = match w.how {
+                How::Pick(..) => cancelled(),
+                How::Form(_) => json!({"action": "cancel"}),
+            };
+            self.out.push(result(&w.id, &r));
+        }
+    }
+
     fn allowed(&self, c: &Call) -> bool {
         let allowed = self.start.server.iter().flat_map(|s| &s.allowed);
         (c.ours.as_ref()).is_some_and(|t| allowed.into_iter().any(|a| a == t))
@@ -583,14 +616,7 @@ impl Talk for Agy {
             return;
         }
         (self.stopping, self.dropped) = (true, self.dropped || waits);
-        // The protocol wants each question answered; the turn's end takes them away.
-        for w in self.waiting.values() {
-            let r = match w.how {
-                How::Pick(..) => cancelled(),
-                How::Form(_) => json!({"action": "cancel"}),
-            };
-            self.out.push(result(&w.id, &r));
-        }
+        self.refuse_all();
         let p = json!({"sessionId": self.session});
         let m = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": p});
         self.out.push(m.to_string());

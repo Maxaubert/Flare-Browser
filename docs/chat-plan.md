@@ -203,7 +203,7 @@ the chat; Codex and the others keep the terminal until their own step.
   Which tools need no question is decided by the server's own name and tool, never by the text of the title.
 - **The helper's token** goes to the MCP server only, not to the process. But agy writes the server's variables into the session's
   own file (`conversations\<id>.db`), so its shell could read it there. It is a new one at each start of the app, and
-  Claude's and Codex's shells have it too.
+  Claude's shell has it too.
 - **Deleting:** `session/list` finds the folder's sessions, `agy conversations clean --yes <ids>` deletes them. That leaves
   `~/.gemini/antigravity-cli/brain/<id>` with all that was said, so the app deletes that folder first.
 - **Checks by hand:** `fb-agents`' example `real` with `agy.exe`, then the test `antigravity_forgets_a_real_chat`. Done 2026-12-28:

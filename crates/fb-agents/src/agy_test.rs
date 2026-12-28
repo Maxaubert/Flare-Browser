@@ -40,6 +40,11 @@ fn ok(c: &mut Agy, id: u64, r: &Value) -> Vec<Event> {
     c.line(&json!({"jsonrpc": "2.0", "id": id, "result": r}).to_string())
 }
 
+fn no_to(c: &mut Agy, id: u64, why: &str) -> Vec<Event> {
+    let e = json!({"code": -32603, "message": why});
+    c.line(&json!({"jsonrpc": "2.0", "id": id, "error": e}).to_string())
+}
+
 fn no(c: &mut Agy, code: i64, why: &str) -> Vec<Event> {
     let e = json!({"code": code, "message": why});
     c.line(&json!({"jsonrpc": "2.0", "id": c.requests, "error": e}).to_string())
@@ -467,6 +472,78 @@ fn a_message_into_what_it_says_by_itself_loses_nothing() {
         ]
     );
     assert_eq!(done(&mut c, n + 1, "end_turn"), [end(End::Done)]);
+}
+
+#[test]
+fn what_it_says_by_itself_never_ends_a_message_that_waits() {
+    let usage = json!({"sessionUpdate": "usage_update"});
+    let mut c = agy(None);
+    let n = at_work(&mut c);
+    done(&mut c, n, "end_turn");
+    says(&mut c, "s9", "The build ended.");
+    c.model("other");
+    c.say("b", "Hi");
+    assert!(hear(&mut c, &usage).is_empty(), "b waits for its model");
+    let late = Event::Text("The build ended.".into());
+    ok(&mut c, n + 1, &json!({}));
+    // No word of its own before its end: the text is not kept for the next one.
+    let e = done(&mut c, n + 2, "refusal");
+    assert_eq!(e[..2], [took("b"), late.clone()]);
+    assert!(matches!(e[2], Event::TurnEnd(End::Failed(_))), "{e:?}");
+
+    says(&mut c, "s9", "The build ended.");
+    c.model("nope");
+    c.say("c", "Hi");
+    let e = no(&mut c, -32602, "why");
+    let failed = end(End::Failed("why".into()));
+    assert_eq!(e, [took("c"), failed, late, end(End::Done)]);
+}
+
+#[test]
+fn a_stop_while_the_model_waits_ends_it_once() {
+    let mut c = agy(None);
+    let n = at_work(&mut c);
+    done(&mut c, n, "end_turn");
+    c.model("nope");
+    c.say("b", "Hi");
+    c.stop();
+    assert_eq!(no(&mut c, -32602, "why"), [end(End::Stopped)]);
+    c.say("c", "Hi");
+    c.stop();
+    c.say("d", "Hi");
+    assert_eq!(
+        no(&mut c, -32602, "why"),
+        [end(End::Stopped), took("d"), end(End::Failed("why".into()))]
+    );
+}
+
+#[test]
+fn an_error_is_for_its_own_message() {
+    let mut c = agy(None);
+    let n = at_work(&mut c);
+    says(&mut c, "s", "Half");
+    c.say("b", "And this");
+    let e = no_to(&mut c, n, "overloaded");
+    assert_eq!(e, [end(End::Failed("overloaded".into()))]);
+    assert_eq!(
+        says(&mut c, "s2", "Good"),
+        [took("b"), Event::Text("Good".into())]
+    );
+    assert_eq!(done(&mut c, n + 1, "end_turn"), [end(End::Done)]);
+}
+
+#[test]
+fn a_question_left_at_the_end_is_answered() {
+    let mut c = agy(None);
+    let n = at_work(&mut c);
+    permission_for(&mut c, "run_command", json!({"CommandLine": "x"}));
+    let e = done(&mut c, n, "end_turn");
+    assert!(matches!(
+        &e[..],
+        [Event::AskGone(_), Event::TurnEnd(End::Done)]
+    ));
+    let out = sent(&mut c);
+    assert_eq!((out.len(), &out[0]["result"]), (1, &cancelled()));
 }
 
 #[test]

@@ -404,7 +404,10 @@ impl Ctl {
 
     /// Antigravity's models are known (empty: they could not be read).
     pub(crate) fn chat_agy_found(&mut self, models: Vec<Model>) {
-        self.chat.agy = Some(models);
+        // A list that was read stays when a later read fails.
+        if !models.is_empty() || self.chat.agy.is_none() {
+            self.chat.agy = Some(models);
+        }
         self.chat_models_new();
     }
 
@@ -412,7 +415,11 @@ impl Ctl {
         let ui = &mut self.chat;
         let here = ui.tools.clone().unwrap_or_default();
         if !here.is_empty() {
-            let new = quick_agent::first_pick(Some(&ui.pick), &here, |a| ui.models(a));
+            let read = |a| a != Agent::Agy || ui.agy.as_ref().is_some_and(|l| !l.is_empty());
+            let saved = Some(&ui.pick);
+            let new = quick_agent::first_pick(saved, &here, |a| {
+                quick_agent::or_keep(saved, a, read(a), ui.models(a))
+            });
             let old = std::mem::replace(&mut ui.pick, new.clone());
             for c in &mut ui.chats.all {
                 if c.empty() && c.head.pick == old {

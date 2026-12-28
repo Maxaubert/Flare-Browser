@@ -116,7 +116,10 @@ impl Picker {
             },
             // Not looked for yet: the last pick as it is.
             (None, saved) => match self.tools.as_deref() {
-                Some(tools) => quick_agent::first_pick(saved, tools, |a| self.models(a)),
+                Some(tools) => quick_agent::first_pick(saved, tools, |a| {
+                    let read = a != Agent::Agy || self.agy.as_ref().is_some_and(|l| !l.is_empty());
+                    quick_agent::or_keep(saved, a, read, self.models(a))
+                }),
                 None => quick_agent::first_pick(saved, &Agent::ALL, |_| Vec::new()),
             },
         }
@@ -259,6 +262,10 @@ impl Ctl {
             return;
         }
         self.win.picker.loading = true;
+        // Another window read them.
+        if let Some(l) = self.chat.agy.as_ref().filter(|l| !l.is_empty()) {
+            self.win.picker.agy = Some(l.clone());
+        }
         let agy_known = (self.win.picker.agy.as_ref()).is_some_and(|l| !l.is_empty());
         let spawned = std::thread::Builder::new()
             .name("fb-agent-models".into())

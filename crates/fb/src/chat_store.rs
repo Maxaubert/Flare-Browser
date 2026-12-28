@@ -299,9 +299,13 @@ fn tools_forget(
     let codex = |t| crate::chat_tools::forget_codex(profile, &dir, t);
     let agy = |t| crate::chat_tools::forget_agy(profile, &dir, t);
     let Some(all) = owes(profile, id) else {
-        // It had Claude, and maybe Codex, if that is here.
-        find(Agent::Claude).and_then(|t| purge(profile, id, &t))?;
-        return find(Agent::Codex).map_or(Ok(()), codex);
+        // It had Claude, and maybe the others, if they are here.
+        let done = [
+            find(Agent::Claude).and_then(|t| purge(profile, id, &t)),
+            find(Agent::Codex).map_or(Ok(()), codex),
+            find(Agent::Agy).map_or(Ok(()), agy),
+        ];
+        return done.into_iter().collect();
     };
     // Each is tried, whatever the others say.
     let done = all.iter().map(|a| match a {
@@ -627,7 +631,7 @@ mod tests {
         let tool = |name: &str, body: &str| {
             let f = d.path().join(name);
             std::fs::write(&f, body).unwrap();
-            // It is Claude's; Codex is not on this PC.
+            // It is Claude's; the others are not on this PC.
             move |a| match a {
                 Agent::Claude => Ok(Tool {
                     program: f.clone(),
@@ -659,12 +663,12 @@ mod tests {
             });
             (all.into_inner(), r.is_ok())
         };
-        use Agent::{Claude, Codex};
+        use Agent::{Agy, Claude, Codex};
         assert_eq!(asked(Some(&[Claude, Codex])), (vec![Claude, Codex], false));
         assert_eq!(asked(Some(&[Codex])), (vec![Codex], false));
         // None ran: nothing is owed, whatever is on this PC.
         assert_eq!(asked(Some(&[])), (vec![], true));
-        assert_eq!(asked(None), (vec![Claude], false));
+        assert_eq!(asked(None), (vec![Claude, Codex, Agy], false));
         // A chat of a version that had Claude only.
         let old = json!({"v": 1, "title": "x", "model": "opus", "session": B, "begun": true});
         let h = head(&old.to_string()).unwrap();
