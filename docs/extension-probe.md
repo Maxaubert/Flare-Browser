@@ -212,11 +212,12 @@ Found through Bitwarden 2026.11.0: "Unlock account" in its inline menu opened no
 | `chrome.tabs.remove`, `window.close()` | Fine: `WindowCloseRequested`. |
 | `chrome.windows.update` with a place off the screen | Refused by the engine ("Bounds must be at least 50% within visible screen space"). |
 | `chrome.windows.create` with such a place | Refused the same way; the caller's callback has `lastError`, which Bitwarden does not read (2026-12-28). It works the place out from `chrome.windows.get` of the page's window. |
+| `chrome.windows.update` with a size or place that is on the screen | The engine changes its own window inside ours and tells the app nothing. The view's box stays, and **draws nothing from then on**: old pixels of the window show in it (2026-12-28, Bitwarden's page asks for 480 px as it starts). A parked window's place is refused, so only the numbers (`innerWidth` against the box) tell it there. |
 | `chrome.action.openPopup` | "Could not find an active browser window." |
 
 So the app gives the request a view and never sends that view to the address itself. In each worker as it starts, it puts a
 `windows.remove` that closes the window's tabs (`fb-web/src/ext_workers.rs`), and a `windows.create` that leaves the place
-out: the app puts the window at the page's corner itself. The page that asked may hold on to the
+out: the app puts the window at the page's corner itself. A `windows.update` leaves out the size, place and state too. The page that asked may hold on to the
 window, so the host lets it go only to pages of an extension, never to the web (`extension_windows` in `host.rs`). It
 opens in the window in front, over a link popup too, which stays.
 

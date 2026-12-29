@@ -15,6 +15,12 @@ const todo = {
     const said = await new Promise((ok) => chrome.windows.create({ ...o, url: `${page}?uilocation=popout&singleActionPopout=auth_unlockExtension` }, () => ok(chrome.runtime.lastError?.message || 'no error')));
     return { window: [w.left, w.top, w.width, w.height], at: [o.left, o.top], said };
   },
+  // A second "Unlock account" while the window is open: Bitwarden puts it in front and in its place again.
+  again: async () => {
+    const [t] = await mine();
+    const o = { focused: true, width: 600, height: 630, left: 40, top: 90 };
+    return new Promise((ok) => chrome.windows.update(t.windowId, o, () => ok(chrome.runtime.lastError?.message || 'no error')));
+  },
   remove: async () => {
     const all = await mine();
     for (const t of all) await chrome.windows.remove(t.windowId);
