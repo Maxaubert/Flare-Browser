@@ -255,6 +255,9 @@ async function checks() {
       window.__cb({ data: { t: 'list', rows: null } }); ok('and the name is back', $('#head').textContent === 'Which <b>one</b>?');
       $('#model').click(); const m = $('#menu').getBoundingClientRect(), field = $('#foot').getBoundingClientRect();
       ok('the models open above the field, all in sight', !$('#menu').hidden && m.bottom <= field.top && m.top >= 0 && m.right <= innerWidth); $('#model').click();
+      send([me], { all: true, ...now, models: [] }); $('#model').click(); const none = document.querySelectorAll('#menu button').length;
+      send([me], { all: true, ...now, models: [{ agent: 'codex', id: 'late', name: 'Late' }] });
+      ok('models that come late fill the open menu', none === 0 && $('#menu span').textContent === 'Late' && document.activeElement === $('#menu button')); $('#model').click();
       // The narrowest panel.
       const card = $('#card'); card.style.right = `${innerWidth - 220}px`; send([me], { all: true, ...now, name: 'A model with quite a long name' });
       const tops = ['clip', 'model', 'mic', 'send'].map((i) => $('#' + i).getBoundingClientRect()), mid = (r) => (r.top + r.bottom) / 2;

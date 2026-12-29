@@ -724,6 +724,13 @@ fn no_card(run: &mut Run) -> Result<Value, String> {
 /// Picks the first model of `agent` in the chat's own list; the list's names.
 fn pick(run: &mut Run, agent: &str, model: &str) -> Result<Value, String> {
     js(run, "document.getElementById('model').click(); 1")?;
+    // The list may come a moment after the page.
+    let until = std::time::Instant::now() + WAIT;
+    while js(run, "document.querySelectorAll('#menu button').length")? == 0
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(200));
+    }
     let all = js(
         run,
         &format!(

@@ -251,7 +251,10 @@
     log.querySelector('.unread')?.remove();
     if (m.note) log.prepend(el('p', 'unread', m.note));
     works(m);
+    const names = (s) => s.models.map((x) => x.agent + x.id).join(), more = names(m) !== names(now);
     now = m;
+    // The models can come after a quick click on their button.
+    if (more && !menu.hidden) offer();
     if (!known) { known = true; for (const [t, more] of early.splice(0)) tell(t, more); }
     if (m.loading && !m.len) { const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('aria-label', 'Loading'); log.append(w); }
     else if (!m.len && !m.asks.length && !m.note) {
@@ -486,17 +489,20 @@
     for (const c of log.querySelectorAll('.card')) { const b = c.querySelector('.art'); if (!b.firstChild) Md.picture(b, pics.get(c.dataset.of)); }
   };
   const shut = (back) => { if (!menu.hidden) { menu.hidden = true; chip.setAttribute('aria-expanded', 'false'); if (back) chip.focus(); } };
-  chip.onclick = () => {
-    if (!menu.hidden) return shut();
+  const offer = () => {
     menu.replaceChildren(...now.models.map((m) => {
       const on = m.id === now.model && m.agent === now.agent, b = svg(el('button'), LOGO[m.agent]); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', on);
       b.append(el('span', '', m.name)); if (on) b.insertAdjacentHTML('beforeend', I.ok);
       b.onclick = () => { shut(); tell('model', { agent: m.agent, id: m.id }); field.focus(); };
       return b;
     }));
+    (menu.querySelector('[aria-checked=true]') || menu.firstChild)?.focus();
+  };
+  chip.onclick = () => {
+    if (!menu.hidden) return shut();
     off = field.value; slash(true);
     menu.hidden = false; chip.setAttribute('aria-expanded', 'true');
-    (menu.querySelector('[aria-checked=true]') || menu.firstChild)?.focus();
+    offer();
   };
   menu.onkeydown = (e) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...menu.children];
