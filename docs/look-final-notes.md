@@ -234,6 +234,8 @@ items 9 and 14). Since 2026-12-17 Classic has the dock too (see below). The top 
   on Downloads while files come, a ring with a check when one ended well. Tooltips sit above the row, beside the rail.
   The buttons are accessible buttons; there is no Tab-key focus in the foot (there was none before).
 - The shadow is three faint layers (the software renderer draws no drop shadow).
+- 2026-12-29: a slow pointer made the dock shake (a tile turned back up to 141 times in one pass at 225 %). Every edge is now
+  worked out from the exact sizes and rounded by itself; never add up rounded sizes here. Test: `a_slow_pointer_does_not_shake_the_tiles`.
 - Checked with headless frames only (`foot_dock_test.rs`, pictures with `FB_LOOK_SHOT_DIR`), not on screen.
 
 ## Foot dock: opaque rainbow tiles, an editable list (2026-12-17)

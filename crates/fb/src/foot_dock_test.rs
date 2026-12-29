@@ -241,6 +241,76 @@ fn the_row_magnifies_toward_the_pointer_and_stays_in_the_sidebar() {
     assert_eq!(a, d.buttons());
 }
 
+/// How often a path turns back, in steps of `unit`.
+fn turns(path: &[f32], unit: f32) -> usize {
+    let steps: Vec<f32> = (path.windows(2))
+        .map(|p| ((p[1] - p[0]) / unit).round())
+        .filter(|s| *s != 0.0)
+        .collect();
+    (steps.windows(2)).filter(|s| s[0] * s[1] < 0.0).count()
+}
+
+/// A slow pointer along the dock: every tile glides, none shakes (Max, 2026-12-29: "it jitters and vibrates a bit
+/// especially when hovering over it slowly"). A tile's edges were worked out from its neighbours' rounded sizes, so each
+/// one that rounded up or down pushed all the others to and fro.
+#[test]
+fn a_slow_pointer_does_not_shake_the_tiles() {
+    let mut shaken: Vec<String> = Vec::new();
+    for (rail, scale) in [
+        (false, 1.0_f32),
+        (false, 1.5),
+        (false, 2.25),
+        (true, 1.0),
+        (true, 2.25),
+    ] {
+        let size = ((900.0 * scale) as u32, (560.0 * scale) as u32);
+        let d = Dock::new(rail, (900, 560));
+        d.app
+            .window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale,
+            });
+        d.app
+            .window()
+            .set_size(slint::PhysicalSize::new(size.0, size.1));
+        d.run(100);
+        let rest = d.buttons();
+        let (first, last) = (centre(rest[0]), centre(rest[6]));
+        let at = |f: f32| {
+            (
+                first.0 + (last.0 - first.0) * f,
+                first.1 + (last.1 - first.1) * f,
+            )
+        };
+        d.move_to(at(0.0).0, at(0.0).1);
+        d.run(400);
+        // One device pixel at a time.
+        let n = ((last.0 - first.0 + last.1 - first.1).abs() * scale) as usize;
+        let mut lefts = vec![Vec::new(); 7];
+        let mut rights = vec![Vec::new(); 7];
+        for k in 0..=n {
+            let p = at(k as f32 / n as f32);
+            d.move_to(p.0, p.1);
+            for (i, b) in d.buttons().iter().enumerate() {
+                let start = if rail { b.1 } else { b.0 };
+                lefts[i].push(start);
+                rights[i].push(start + b.2);
+            }
+        }
+        for i in 0..7 {
+            let (l, r) = (
+                turns(&lefts[i], 1.0 / scale),
+                turns(&rights[i], 1.0 / scale),
+            );
+            // Away from the pointer as it comes, and back as it goes: a few turns are the motion itself.
+            if l > 4 || r > 4 {
+                shaken.push(format!("rail {rail} at {scale}: tile {i}: {l} and {r}"));
+            }
+        }
+    }
+    assert!(shaken.is_empty(), "turned back too often: {shaken:#?}");
+}
+
 #[test]
 fn the_growth_eases_in_and_out() {
     let d = Dock::new(false, (900, 560));
