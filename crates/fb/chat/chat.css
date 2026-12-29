@@ -82,7 +82,13 @@ form:focus-within{border-color:color-mix(in srgb,var(--text) 28%,transparent)}
 .cmd{padding:7px 12px 8px;border-radius:13px;line-height:1.4}.cmd:hover{background:var(--veil)}.cmd[aria-selected=true]{background:var(--veil2)}
 .cmd span,.cmd small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cmd span{font-weight:600;font-size:14px}.cmd i{font-style:normal;font-weight:400;color:var(--dim);margin-left:8px}.cmd small{font-size:12.5px;color:var(--dim)}
 #cmds p{display:flex;gap:10px;align-items:center;margin:0;padding:8px 12px;font-size:13.5px;color:var(--dim)}
-#clip{width:36px;height:36px;border-radius:50%}
+#clip,#mic{width:36px;height:36px;border-radius:50%;flex:none}
+#mic.on{background:var(--text);color:var(--groundSolid);box-shadow:0 0 0 calc(var(--loud,0)*7px) color-mix(in srgb,var(--text) 22%,transparent);transition:box-shadow .12s linear}
+#mic{margin-right:8px}#mic:disabled{color:var(--dim);opacity:.5}
+#talk{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;width:100%;min-height:36px;padding:4px 4px 4px 12px;font-size:13.5px;color:var(--textSoft);line-height:1.4}#talk[hidden]{display:none}
+#talk p{flex:1 1 190px;margin:0}#talk .act{padding:7px 14px;border-radius:12px;background:var(--veil2);color:var(--text);font-weight:600;font-size:13px}#talk .act.yes{background:var(--accent);color:var(--onAccent)}
+#talk .bars{display:flex;gap:3px;align-items:center;height:18px;flex:none}#talk .bars i{width:3px;height:18px;border-radius:2px;background:var(--text);transform:scaleY(.17);transition:transform .12s linear}
+#talk .bar{flex-basis:100%;height:4px;border-radius:2px;background:var(--veil2);overflow:hidden;margin-right:8px}#talk .bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
 #files{display:flex;flex-wrap:wrap;gap:8px;width:100%;padding:4px 4px 2px}#files p{width:100%;margin:0 6px;font-size:12.5px;color:var(--danger)}
 .pic,.file{position:relative;flex:none}.pic img{display:block;border-radius:14px;object-fit:cover;background:var(--veil)}
 #files .pic img{width:60px;height:60px}.file{display:flex;gap:8px;align-items:center;max-width:220px;height:40px;padding:0 14px 0 11px;border-radius:13px;background:var(--veil2);font-size:13px}.file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.file .i{color:var(--dim)}

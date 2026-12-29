@@ -51,6 +51,11 @@ jobs:
         shell: pwsh
         run: ./tools/fetch-conpty.ps1
 
+      # Dictation's engine (whisper.cpp's parakeet-cli), hash-checked the same way. The speech model is never fetched here.
+      - name: Fetch the speech engine
+        shell: pwsh
+        run: ./tools/fetch-speech.ps1
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
@@ -107,6 +112,7 @@ jobs:
             target/release/fb-claude.exe
             target/release/conpty.dll
             target/release/OpenConsole.exe
+            target/release/speech/
             target/release/THIRD-PARTY-NOTICES.md
             target/release/THIRD-PARTY-CRATES.md
           if-no-files-found: ignore

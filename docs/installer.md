@@ -10,7 +10,7 @@ Inno Setup 6.7, `installer/FlareBrowser.iss`. Build it with:
 pwsh -NoProfile -File tools/build-installer.ps1
 ```
 
-It fetches ConPTY, builds the release, copies seven files to `target\installer\stage`, checks them, and writes
+It fetches ConPTY and the speech engine, builds the release, copies seven files and the folder `speech` to `target\installer\stage`, checks them, and writes
 `target\installer\FlareBrowser-Setup-x64-<version>.exe`. It never starts the setup. `-NoBuild -From <folder>` takes a
 build that is there already, `-Out <folder>` puts the result elsewhere.
 

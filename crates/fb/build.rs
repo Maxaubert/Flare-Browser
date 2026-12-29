@@ -20,6 +20,7 @@ fn main() {
     if target_windows {
         write_resource();
         copy_bundled_conpty();
+        copy_speech();
         copy_notices();
         // An 8 MiB main thread stack, as macOS and Linux give. Windows gives 1 MiB, and in a debug build
         // Slint's window constructor puts several copies of the window struct on it (Flare, #346).
@@ -89,6 +90,30 @@ fn copy_bundled_conpty() {
                 from.display()
             );
         }
+    }
+}
+
+/// The speech engine's files (tools/fetch-speech.ps1) go into `speech` next to the exe; `fb-dictation` checks their hashes
+/// before it uses them. Without them the app starts, and the chat's microphone says that they are missing.
+fn copy_speech() {
+    let from = Path::new("../fb-dictation/bundled/x64");
+    println!("cargo:rerun-if-changed={}", from.display());
+    let Some(to) = profile_dir().map(|p| p.join("speech")) else {
+        println!("cargo:warning=cannot find the profile folder; the speech engine is not copied");
+        return;
+    };
+    let Ok(files) = fs::read_dir(from) else {
+        println!("cargo:warning=the speech engine is missing: run tools/fetch-speech.ps1");
+        return;
+    };
+    let made = fs::create_dir_all(&to);
+    let copied = made.and_then(|()| {
+        files
+            .flatten()
+            .try_for_each(|f| fs::copy(f.path(), to.join(f.file_name())).map(|_| ()))
+    });
+    if let Err(e) = copied {
+        println!("cargo:warning=cannot copy the speech engine next to the exe: {e}");
     }
 }
 

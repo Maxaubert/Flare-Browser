@@ -23,6 +23,7 @@ $version = $Matches[1]
 
 if (-not $NoBuild) {
     & "$PSScriptRoot\fetch-conpty.ps1"
+    & "$PSScriptRoot\fetch-speech.ps1"
     cargo build --release --locked -p fb
     if ($LASTEXITCODE) { throw 'the build failed' }
 }
@@ -37,6 +38,13 @@ $files += Join-Path $repo 'LICENSE'
 foreach ($f in $files) {
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "missing: $f" }
     Copy-Item -LiteralPath $f -Destination $stage
+}
+# Dictation's engine, with the runtime it needs: the files the script fetches, and no other.
+$speech = Join-Path $From 'speech'
+if (-not (Test-Path (Join-Path $speech 'parakeet-cli.exe'))) { throw "missing: $speech (run tools\fetch-speech.ps1 and build)" }
+New-Item -ItemType Directory -Path (Join-Path $stage 'speech') | Out-Null
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $repo 'crates\fb-dictation\bundled\x64') -File) {
+    Copy-Item -LiteralPath (Join-Path $speech $f.Name) -Destination (Join-Path $stage 'speech')
 }
 # A clean Windows has no Visual C++ runtime (.cargo/config.toml builds it in).
 foreach ($name in 'FlareBrowser.exe', 'fb-claude.exe') {

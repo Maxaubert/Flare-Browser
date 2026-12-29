@@ -173,6 +173,41 @@ async function checks() {
     ok('/clear is the new chat, not one that is about clearing', sent('/clear'));
     ok('one that fits by its words alone is not taken', sent('/previous'));
     type('/previous'); key('ArrowDown'); key('Enter'); ok('but one gone to is', f.value === '/stop '); type('');
+    // Reading aloud.
+    const spoken = []; let cancels = 0; window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+    Object.assign(speechSynthesis, { getVoices: () => [{ name: 'Far', localService: false, default: true, lang: 'en' }], speak: (u) => spoken.push(u), cancel: () => cancels++ });
+    send([me, ai('# Head\n\nOne **two**.\n\n```js\nlet x\n```\n\n- a\n- b', 'done'), me, ai('Other.', 'done')], { all: true, chat: 'V' });
+    const plays = () => [...document.querySelectorAll('[data-of]')], tells = (of, by) => window.__cb({ data: { t: 'voice', of, by } });
+    plays()[0].click(); const s1 = said.at(-1);
+    ok('an answer is read without its marks and code', s1.t === 'speak' && s1.text === 'Head.\nOne two.\na.\nb.', JSON.stringify(s1.text));
+    tells(s1.of, 'app'); ok('its button stops it', plays()[0].title === 'Stop reading' && plays()[1].title === 'Read aloud');
+    plays()[1].click(); const s2 = said.at(-1); tells(s1.of, '');
+    ok('another one takes over', s2.of !== s1.of && plays()[0].title === 'Read aloud' && plays()[1].title === 'Stop reading');
+    tells(s2.of, ''); ok('and it ends by itself', plays()[1].title === 'Read aloud');
+    plays()[0].click(); tells(said.at(-1).of, 'page'); ok('a voice that sends the text away is never used', !spoken.length && plays()[0].title === 'Read aloud' && said.at(-1).t === 'hush');
+    speechSynthesis.getVoices = () => [{ name: 'Far', localService: false, default: true, lang: 'en' }, { name: 'Near', localService: true, lang: 'en-US' }];
+    plays()[0].click(); tells(said.at(-1).of, 'page'); ok('Windows reads when Sonara does not', spoken.length === 4 && cancels === 0, spoken.length);
+    plays()[0].click(); ok('and is stopped', cancels === 1 && said.at(-1).t === 'hush' && plays()[0].title === 'Read aloud');
+    // Dictation.
+    {
+    const f = $('#in'), hears = (step, more) => window.__cb({ data: { t: 'mic', step, pct: 0, mb: 669, note: '', ...more } }), key = (k) => f.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true, bubbles: true }));
+    const set = (v, at) => { f.value = v; f.setSelectionRange(at, at); f.oninput(); };
+    $('#mic').click(); ok('the microphone is asked for', said.at(-1).t === 'mic' && $('#talk').hidden);
+    hears('asks'); const get = $('#talk .yes'); ok('the model is offered with its size', $('#talk').textContent.includes('669\u00a0MB') && !!get);
+    get.click(); ok('and fetched only at a click', said.at(-1).t === 'micget');
+    hears('loads', { pct: 5 }); const line = $('#talk p'); hears('loads', { pct: 40 }); ok('it says how far it is', line.isConnected && line.textContent.includes('40 %') && $('#mic').disabled);
+    set('Is it good, or not?', 11); hears('hears'); ok('a message waits for the words', $('#send').disabled && $('#mic').title === 'Stop and write it down');
+    window.__cb({ data: { t: 'loud', v: 0.2 } }); ok('it shows that it hears', Number($('#mic').style.getPropertyValue('--loud')) > 0.5);
+    let k = said.length; key('Enter'); ok('Enter ends it and sends nothing', said.length === k + 1 && said.at(-1).t === 'mic');
+    hears('writes'); k = said.length; key('Enter'); ok('Enter waits while it is written down', said.length === k);
+    window.__cb({ data: { t: 'said', text: 'really good' } }); hears('idle');
+    ok('the words go where the caret is', f.value === 'Is it good, really good or not?' && f.selectionStart === 23 && !$('#send').disabled && $('#talk').hidden, f.value);
+    hears('hears'); key('Escape'); ok('Escape drops it, and the chat stays', said.at(-1).t === 'micoff'); hears('idle', { note: 'Nothing was heard.' });
+    ok('a note says what went wrong', $('#talk').textContent === 'Nothing was heard.');
+    set('', 0); ok('and goes when the person types', $('#talk').hidden);
+    send([me, ai('', null)], { all: true, chat: 'V', state: 'working' }); hears('hears'); $('#send').click();
+    ok('a tool that works can be stopped meanwhile', said.at(-1).t === 'stop', said.at(-1).t); hears('idle'); send([me, ai('x', 'done')], { all: true, chat: 'V', state: 'idle' });
+    }
     // Cards.
     send([{ k: 'ai', text: 'Two:\n![<b>One</b>](https://a.example/1) [100,-](https://evil.example/)\n![Two](https://a.example/2)', steps: [], end: 'done' }], { all: true, chat: 'C' });
     const cards = [...document.querySelectorAll('.card')];

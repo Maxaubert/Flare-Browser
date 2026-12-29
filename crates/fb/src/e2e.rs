@@ -68,7 +68,7 @@ pub enum Cmd {
     /// A click on the zoom chip; the choice at a place of Settings' "Page zoom".
     ZoomChip,
     /// The chat: a click on its button ("button"), its Settings switch ("switch"), or the program that stands in for
-    /// the tool ("tool", with its path).
+    /// the tool ("tool", with its path) or for the microphone and what it hears ("speech", with a folder).
     Chat(String, String),
     ZoomDefault(usize),
     /// A click on the address field's count of errors; on the terminal's offer of a local address, or on its x.
@@ -737,6 +737,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
                             | "drop"
                             | "all"
                             | "sweep"
+                            | "speech"
                     )
                 })?
                 .to_string(),

@@ -10,6 +10,8 @@ What ships, and where its notice is:
   (cargo-about). Slint's crates are the one exception: their licence is below.
 - Slint: below.
 - ConPTY (`conpty.dll` and `OpenConsole.exe` beside the exe): below.
+- whisper.cpp's Parakeet runner and Microsoft's C++ runtime (the folder `speech` beside the exe): below.
+- The speech model: not shipped; fetched when the person asks for it, credited below.
 - The WebView2 loader, linked into the exe: below.
 - SQLite, built into the exe: below.
 - adblock-rust: below, with the full MPL-2.0 text at the end.
@@ -79,6 +81,44 @@ SixtyFPS is only liable for conflicting rights of third parties if SixtyFPS was 
 
 Unless required by law, SixtyFPS won't be liable for any direct, indirect, incidental, or consequential damages arising in any way out of the use of the Software.
 ```
+
+## whisper.cpp b5130 (`speech\parakeet-cli.exe`, `parakeet.dll`, `ggml*.dll`)
+
+- Made by the ggml authors (https://github.com/ggml-org/whisper.cpp). Taken unmodified from the release's
+  `whisper-bin-x64.zip`, fetched and hash-checked by `tools/fetch-speech.ps1`. Its licence:
+
+```text
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+- `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` and `vcomp140.dll` beside it are Microsoft's Visual C++ runtime,
+  unmodified, distributed under the terms of the Visual Studio licence for its redistributable files.
+
+## The speech model (not shipped)
+
+"Parakeet TDT 0.6B v3" by NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/), as converted to ggml's format and made smaller (q8_0) by ggml-org
+(https://huggingface.co/ggml-org/parakeet-GGUF). The chat's microphone fetches it from there after a click on Download.
 
 ## ConPTY 1.25.260303002-preview (`conpty.dll`, `OpenConsole.exe`)
 

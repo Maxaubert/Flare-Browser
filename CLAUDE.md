@@ -233,6 +233,9 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
   tab's id does (cards, send dot, `FB_TERM_ID`); ask `is_chat` before a card's `from` or `to` is taken for a tab.
   Two tools (step 5): `chat_tools.rs` finds, starts and lists them; a switch in the middle of a chat is `chat_leave_tool`, and the
   new tool gets a copy (`fb-agents/src/handoff.rs`). A tool is added there and as a `Talk`. e2e `chat-codex`.
+  Voice (docs/chat-plan.md "Voice"): read aloud by Sonara, else Windows (`chat_voice.rs`); dictation `chat_mic.rs` over
+  `crates/fb-dictation` (`tools/fetch-speech.ps1` before the first build). `%LOCALAPPDATA%\FlareDictation\models` may be READ for the
+  model (Max, 2026-12-28), nothing else of Flare's. Never the real microphone or Sonara under `--e2e`. e2e `chat-voice`, `chat-mic`.
 - `crates/fb-agents` (chat step 1, [docs/chat-plan.md](docs/chat-plan.md)): AI tools with no terminal. `event.rs` (the same for every
   tool), `chat.rs` (the chat as drawn), `claude.rs` (Claude Code's JSON lines, pure), `run.rs` (the process; `adopt` must put it
   in the job and resume it). No app name and no `fb-*` crate in it: Flare may take it over. After a Claude Code

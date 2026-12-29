@@ -24,6 +24,7 @@ fb-store = { path = "../fb-store" }
 fb-tabs = { path = "../fb-tabs" }
 fb-render = { path = "../fb-render" }
 fb-agents = { path = "../fb-agents" }
+fb-dictation = { path = "../fb-dictation" }
 fb-shells = { path = "../fb-shells" }
 fb-term = { path = "../fb-term" }
 fb-web = { path = "../fb-web" }

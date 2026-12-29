@@ -37,6 +37,10 @@ const S = {
   slashc: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { type: '/com', more: offers('ready', cmdRows) }),
   slashwait: chat([], { type: '/', more: offers('asked', []) }),
   slashlater: chat([], { ...ag, type: '/', more: offers('later', [], 'Antigravity') }),
+  mica: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { more: { t: 'mic', step: 'asks', pct: 0, mb: 669, note: '' } }),
+  micb: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { more: { t: 'mic', step: 'loads', pct: 34, mb: 669, note: '' } }),
+  micc: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { more: { t: 'mic', step: 'hears', pct: 0, mb: 669, note: '' }, then: { t: 'loud', v: 0.12 } }),
+  micd: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { more: { t: 'mic', step: 'writes', pct: 0, mb: 669, note: '' } }),
   codex: chat([], cx),
   models: chat([me('Is this worth it?'), ai('**Yes.** It plays for 75 hours.')], { ...cx, open: true }),
   turned: chat([me('Is this worth it, or should I get the older one?'), ai('**Yes, get the new one.** It plays for 75 hours, more than twice as long.', [step('Look at the page', true)]), { k: 'note', text: 'Codex goes on from here' }, me('And where is it cheapest?'), ai('Kjell has it for `1 490,-`. The other two shops are 100 kr above that.', [step('Search the web', true)])], cx),
@@ -54,7 +58,7 @@ const S = {
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 for (const t of only.length ? only : ['oled', 'light']) for (const [n, m] of Object.entries(S)) {
   if (some.length && !some.some((x) => n.startsWith(x))) continue;
-  const stub = `window.chrome=window.chrome||{};chrome.webview={postMessage(){setTimeout(()=>{for(const m of ${JSON.stringify([theme(t), m, ...(m.more ? [m.more] : [])]).replace(/</g, '\\u003c').replaceAll('"ART1"', art('#e2574c', '#5b2a86')).replaceAll('"ART2"', art('#2a9d8f', '#1d3557'))})cb({data:m})},0)},addEventListener(_,f){cb=f}};let cb;`;
+  const stub = `window.chrome=window.chrome||{};chrome.webview={postMessage(){setTimeout(()=>{for(const m of ${JSON.stringify([theme(t), m, ...(m.more ? [m.more] : []), ...(m.then ? [m.then] : [])]).replace(/</g, '\\u003c').replaceAll('"ART1"', art('#e2574c', '#5b2a86')).replaceAll('"ART2"', art('#2a9d8f', '#1d3557'))})cb({data:m})},0)},addEventListener(_,f){cb=f}};let cb;`;
   const js = stub + read('md.js') + read('chat.js').replaceAll('__CLAUDE__', () => claude).replaceAll('__CODEX__', () => codex).replaceAll('__AGY__', () => agy) + (m.type ? `;setTimeout(()=>{const f=document.getElementById('in');f.value=${JSON.stringify(m.type)};f.dispatchEvent(new Event('input'))},50)` : '') + (m.open ? ";setTimeout(()=>document.getElementById('model').click(),50)" : '');
   const f = join(here, `${t}-${n}.html`);
   writeFileSync(f, read('index.html').replace('__CSS__', () => read('chat.css')).replace('__JS__', () => js).replaceAll('__NONCE__', 'x'));

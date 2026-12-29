@@ -97,6 +97,7 @@ mod chat_cards;
 mod chat_files;
 mod chat_glue;
 mod chat_list;
+mod chat_mic;
 mod chat_offers;
 mod chat_page;
 mod chat_quick;
@@ -104,6 +105,7 @@ mod chat_quick;
 mod chat_side_test;
 mod chat_store;
 mod chat_tools;
+mod chat_voice;
 #[cfg(test)]
 mod chip_test;
 mod claude_args;

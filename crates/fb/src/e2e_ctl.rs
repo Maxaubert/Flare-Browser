@@ -1465,6 +1465,7 @@ impl Ctl {
                 "row" => app.invoke_chat_row(path.into()),
                 "drop" => app.invoke_chat_drop(path.into()),
                 "all" => app.invoke_chats_all(),
+                "speech" => self.chat.mic.stand_in = Some(path.into()),
                 "sweep" => {
                     self.chat_find();
                     self.chat_sweep();
