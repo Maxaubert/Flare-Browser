@@ -204,11 +204,19 @@
   function place(e) {
     if (e.offsetHeight > log.clientHeight - $('foot').offsetHeight - 60) { stick = false; log.scrollTop = e.offsetTop - log.offsetTop - 24; $('down').hidden = false; }
   }
+  // Its question went while somebody typed in it: the rest of the answer, which may be a secret, must not become a message
+  // (which is kept as a draft). The keys go nowhere until a pause.
+  let lost = false, typed = -1e9;
+  // The message that was typed in the chat that was here last: the app may bring that one back before it heard the words.
+  let left = { at: -1e9 };
   function chat(m) {
+    const at = document.activeElement?.closest('.ask');
     if (!known) { stick = true; document.body.dataset.chat = m.chat; }
     else if (m.chat !== now.chat) {
       // What is typed belongs to the chat that was here; the new one's own comes right after this.
-      keep(); shut(); field.value = ''; slash(); stick = true; document.body.dataset.chat = m.chat;
+      const back = left.chat === m.chat && performance.now() - left.at < 1000 ? left.text : '';
+      left = { chat: now.chat, text: field.value, at: performance.now() };
+      keep(); shut(); field.value = back; slash(); stick = true; document.body.dataset.chat = m.chat;
     }
     look(); // its scroll event may still be on the way
     const fresh = items.length;
@@ -232,6 +240,7 @@
       if (log.hidden) came = e; else place(e);
     }
     for (const k of half.keys()) if (k.startsWith(`${m.chat} `) && !ids.has(k.slice(`${m.chat} `.length))) half.delete(k);
+    if (at && !at.isConnected && performance.now() - typed < 1000) lost = true;
     log.querySelector('.unread')?.remove();
     if (m.note) log.prepend(el('p', 'unread', m.note));
     works(m);
@@ -488,7 +497,11 @@
   document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target) && !chip.contains(e.target)) shut(); if (!cmds.hidden && !cmds.contains(e.target) && e.target !== field) { off = field.value; slash(true); } });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { if (!menu.hidden) shut(true); else if (!list.hidden) tell('list', { on: false }); else tell('leave'); } });
   // Typing anywhere goes to the field.
-  document.addEventListener('keydown', (e) => { if (list.hidden && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
+  document.addEventListener('keydown', (e) => {
+    const before = typed; typed = performance.now();
+    if (lost && document.activeElement === document.body && typed - before < 1000) return;
+    lost = false;
+    if (list.hidden && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) field.focus(); });
   new ResizeObserver(() => { document.documentElement.style.setProperty('--foot', $('foot').offsetHeight + 'px'); if (stick) toFoot(); }).observe($('foot'));
   new ResizeObserver(() => { if (stick) toFoot(); }).observe(log);
   host.addEventListener('message', (e) => { const m = e.data; if (m.t === 'theme') theme(m); else if (m.t === 'chat') chat(m); else if (m.t === 'list') chats(m.rows); else if (m.t === 'files') files(m); else if (m.t === 'pics') drawn(m); else if (m.t === 'voice') voice(m); else if (m.t === 'mic') dictate(m); else if (m.t === 'loud') loud(m.v); else if (m.t === 'said') said(m.text); else if (m.t === 'offers') { offers = m; slash(true); } else if (m.t === 'hold') log.querySelectorAll('.ask .btns').forEach((b) => { if (!b.parentNode.querySelector('fieldset')) hold(b); }); else if (m.t === 'draft') { if (!field.value) { field.value = m.text; off = m.text; button(); } } else if (m.t === 'focus' && list.hidden) field.focus(); });

@@ -298,12 +298,19 @@ impl Codex {
         let first = self.first.take();
         // What was handed over before a stop goes with it, however the turn ended.
         let stopped = std::mem::take(&mut self.stopping);
-        let dropped = std::mem::take(&mut self.dropped) || (stopped && !left.is_empty());
         let end = if stopped && end != End::Done {
             End::Stopped
         } else {
             end
         };
+        // It was done, so the message it began with is answered, also when Codex never said that it took it (a hook of the
+        // person's blocked it, or Codex names it otherwise): sent again, that one would begin turn after turn.
+        if end == End::Done
+            && let Some(at) = left.iter().position(|m| Some(&m.id) == first.as_ref())
+        {
+            out.push(Event::Took(left.remove(at).id));
+        }
+        let dropped = std::mem::take(&mut self.dropped) || (stopped && !left.is_empty());
         match end {
             // It dropped them, as Claude Code does.
             End::Stopped => {}
@@ -315,11 +322,6 @@ impl Codex {
                     if matches!(a, Asked::Steer(_)) {
                         *a = Asked::Other;
                     }
-                }
-                // Not the one it began with (a hook of the person's blocked it, or Codex names it otherwise): sent again,
-                // that one would begin turn after turn.
-                if let Some(at) = left.iter().position(|m| Some(&m.id) == first.as_ref()) {
-                    out.push(Event::Took(left.remove(at).id));
                 }
                 self.again(left);
             }
