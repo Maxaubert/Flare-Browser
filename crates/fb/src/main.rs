@@ -3232,6 +3232,13 @@ impl Ctl {
         })
     }
 
+    /// The site colour `base` as a front row's and a resting row's fill.
+    pub(crate) fn washes(&self, base: tab_colour::Base) -> (slint::Color, slint::Color) {
+        let w = tab_colour::wash(base, &self.tint_ground, self.tint_prefs.intensity);
+        let c = |p: [u8; 4]| slint::Color::from_argb_u8(p[3], p[0], p[1], p[2]);
+        (c(w.front), c(w.rest))
+    }
+
     /// One sidebar row as Slint draws it.
     fn row(&mut self, r: &RowView) -> TabRow {
         let icon = self.tab_icon(&r.id, &r.url, &r.title);
@@ -3254,9 +3261,7 @@ impl Ctl {
                     .get(&host)
                     .unwrap_or_else(|| tab_colour::hashed(key))
             };
-            let w = tab_colour::wash(base, &self.tint_ground, self.tint_prefs.intensity);
-            let c = |p: [u8; 4]| slint::Color::from_argb_u8(p[3], p[0], p[1], p[2]);
-            (c(w.front), c(w.rest))
+            self.washes(base)
         } else {
             (
                 slint::Color::from_rgb_u8(tr, tg, tb),

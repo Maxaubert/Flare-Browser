@@ -1,6 +1,6 @@
 // The tiles at the sidebar's top (docs/tiles.md): tabs with a home address, as wide boxes with the site's icon. With no
 // tile the grid has no height. `tiles_glue.rs` sets the `TileList` global and answers its callbacks.
-import { Theme, Px, Motion } from "theme.slint";
+import { Theme, Px } from "theme.slint";
 
 export struct TileItem {
     id: string,
@@ -12,6 +12,9 @@ export struct TileItem {
     tint: color,
     active: bool,
     loading: bool,
+    // Coloured tabs: the tile in front takes its site's colour, as the front row of the list does.
+    coloured: bool,
+    front: color,
 }
 
 export global TileList {
@@ -125,15 +128,21 @@ export component TileGrid inherits Rectangle {
             width: root.edge(self.at-col + 1) - root.gap - self.x;
             height: root.tile-h;
             border-radius: 9px;
-            background: ta.pressed ? Theme.text.with-alpha(0.18) : t.active ? Theme.text.with-alpha(0.15)
+            property <bool> own: t.active && t.coloured;
+            // A click shows its new state at once, as on a row.
+            background: self.own ? t.front : ta.pressed ? Theme.text.with-alpha(0.18) : t.active ? Theme.text.with-alpha(0.15)
                 : ta.has-hover ? Theme.text.with-alpha(0.11) : Theme.text.with-alpha(0.065);
-            animate background { duration: Motion.d(90ms); easing: ease-out; }
             opacity: self.lifted ? 0.35 : 1;
             accessible-role: button;
             accessible-label: t.title;
             accessible-checkable: true;
             accessible-checked: t.active;
             accessible-action-default => { TileList.open(t.id); }
+            // The pointer's light, over the colour too.
+            if self.own && (ta.has-hover || ta.pressed): Rectangle {
+                border-radius: parent.border-radius;
+                background: Theme.text.with-alpha(ta.pressed ? 0.09 : 0.05);
+            }
             TileFace { tile: t; }
             ta := TouchArea {
                 property <string> down;

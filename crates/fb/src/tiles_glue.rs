@@ -5,12 +5,15 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use fb_tabs::restore::SavedTint;
 use fb_tabs::sidebar::{ROW_PITCH, SidebarMode};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::shell::{RowView, UiAct, WinId};
+use crate::tab_colour::{Base, hashed};
 use crate::{
-    AppWindow, Ctl, MARK_LARGE, TileItem, TileList, icon_image, icon_px, set_rows, with_win,
+    AppWindow, Ctl, MARK_LARGE, TileItem, TileList, icon_image, icon_px, page_look, set_rows,
+    with_win,
 };
 
 pub(crate) const SETTINGS_KEY: &str = "sidebar_tiles";
@@ -108,6 +111,15 @@ impl Ctl {
         });
         let mark = self.site_mark(&home.url, &home.title, MARK_LARGE);
         let icon = own.or(mark.icon);
+        // The colour of the icon that is shown: the home's, also while the tab is at another site.
+        let host = page_look::host_of(&home.url);
+        let kept = || {
+            home.tint.map(|t| match t {
+                SavedTint::Colour(r, g, b) => Base::Colour((r, g, b)),
+                SavedTint::Neutral => Base::Neutral,
+            })
+        };
+        let base = (self.tint_cache.get(&host).or_else(kept)).unwrap_or_else(|| hashed(&host));
         TileItem {
             id: r.id.as_str().into(),
             title: r.title.as_str().into(),
@@ -117,6 +129,8 @@ impl Ctl {
             tint: mark.tint,
             active: r.active,
             loading: r.loading,
+            coloured: self.tint_prefs.on,
+            front: self.washes(base).0,
         }
     }
 
