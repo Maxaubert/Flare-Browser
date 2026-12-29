@@ -98,8 +98,8 @@ const line = (l) => {
   if (t === 'wait') return text('Working on it.');
   if (t === 'deaf') { deaf = true; return text('I hear nothing.'); }
   if (t === 'orphan') {
-    // It ends, and what it started holds its pipes open.
-    spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'inherit', 'inherit'] });
+    // It ends, and what it started holds its pipes open. Detached: Node ends the others with itself.
+    spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] });
     text('I left one running.');
     return setTimeout(() => process.exit(3), 300);
   }
@@ -592,7 +592,7 @@ pub fn secret(ctx: &Ctx) -> Result<(), String> {
     let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
     stand_in(&mut run, "codex", CODEX)?;
     open(&mut run)?;
-    pick(&mut run, "codex", "GPT-6 Sol")?;
+    pick(&mut run, "codex", "GPT")?;
     say(&mut run, "secret")?;
     reads(&mut run, "What is the key?")?;
     std::thread::sleep(Duration::from_millis(900));
