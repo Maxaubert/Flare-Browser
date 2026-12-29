@@ -124,6 +124,21 @@ async function checks() {
     send([me], { all: true, chat: 'D2', state: 'needs', asks: [{ id: 'k', questions: [{ text: 'Key?', options: [], many: false, secret: true }] }] });
     const secret = $('.own'); secret.value = 'hunter2'; secret.dispatchEvent(new Event('input')); $('.ask .btn').click();
     ok('a secret is typed unseen, and given as it is', secret.type === 'password' && said.at(-1).t === 'answers' && said.at(-1).answers[0] === 'hunter2');
+    // Its question goes while somebody types in it: the rest of the secret must not land in the message, which is kept.
+    const onKey = () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }));
+    const needs = () => send([me], { all: true, chat: 'D2', state: 'needs', asks: [{ id: 'k2', questions: [{ text: 'Key?', options: [], many: false, secret: true }] }] });
+    for (const [how, go] of [['ends', () => send([me], { chat: 'D2' }, 1)], ['is behind another chat', () => send([me], { all: true, chat: 'D4' })]]) {
+      needs(); $('.own').focus(); onKey(); go(); onKey(); await wait(600); onKey(); await wait(600); onKey();
+      ok(`the rest of a secret goes nowhere when its question ${how}`, document.activeElement !== f, document.activeElement.id);
+      await wait(1100); onKey();
+      ok('after a pause a key writes a message again', document.activeElement === f);
+    }
+    // Away and back before the app heard the last words: it sends the older draft.
+    const words = (t) => { f.value = t; f.dispatchEvent(new Event('input')); };
+    send([me], { all: true, chat: 'Q' }); words('old and new');
+    send([me], { all: true, chat: 'R' }); ok('the other chat starts empty', f.value === '');
+    send([me], { all: true, chat: 'Q' }); window.__cb({ data: { t: 'draft', text: 'old' } });
+    ok('an older draft does not win', f.value === 'old and new', f.value); words(''); await wait(400);
     send([me, ai('[bank.no](https://evil.no/x)', 'done')], { all: true, chat: 'D3' });
     ok('a name that is another site has the real one beside it', $('.link').textContent === 'bank.no (evil.no)' && $('.link').dataset.url === 'https://evil.no/x', $('.link').outerHTML);
     listed([chatRow('x')]);
