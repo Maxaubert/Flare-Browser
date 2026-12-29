@@ -187,6 +187,52 @@ fn a_hung_scroll_read_goes_on_without_it() {
     assert_eq!(reads(&fake, "t1").len(), 1);
 }
 
+/// A silent call behind another tab was frozen after 5 minutes and closed after 30 (measured 2026-12-29).
+#[test]
+fn a_tab_in_a_call_never_sleeps() {
+    let (s, fake, seen) = shell();
+    let mut s = s.with_sleep(SleepConfig {
+        on: true,
+        suspend_after: 5 * SEC,
+        discard_after: 30 * SEC,
+        pinned_awake: true,
+    });
+    s.set_capture_source(Box::new(OpenNow));
+    s.on_store(
+        PERMISSIONS_TOKEN,
+        fb_store::Answer::Permissions(vec![fb_store::PermissionRow {
+            origin: ORIGIN.into(),
+            kind: "camera".into(),
+            allow: true,
+        }]),
+    );
+    s.open("http://127.0.0.1:1/a", rect(800));
+    for u in ["b", "c"] {
+        s.new_tab(&format!("http://127.0.0.1:1/{u}"), Place::End, true);
+    }
+    for t in ["t1", "t2", "t3"] {
+        s.on_event(loaded_in(t, "http://127.0.0.1:1/x"));
+    }
+    drain(&mut s, &seen);
+    // t1 shares the screen, t2 may use the camera, and Windows says that the camera is open.
+    s.on_event(WebEvent::Shares { tab: "t1".into() });
+    ask(&mut s, "t2", 1, fb_web::PermissionKind::Camera);
+    let t0 = Instant::now();
+    for t in [0, 5, 30, 3600] {
+        s.tick(t0 + t * SEC);
+    }
+    for t in ["t1", "t2"] {
+        assert_eq!(s.sleep_guard(t), Some(fb_tabs::sleep::Guard::Call), "{t}");
+        assert!(reads(&fake, t).is_empty(), "{t} must stay awake");
+    }
+    // The page goes to another site: the sharing is over and the tab may sleep.
+    s.on_event(WebEvent::Url {
+        tab: "t1".into(),
+        url: "http://127.0.0.1:2/".into(),
+    });
+    assert_ne!(s.sleep_guard("t1"), Some(fb_tabs::sleep::Guard::Call));
+}
+
 #[test]
 fn audio_downloads_keep_awake_and_pinned_tabs_never_sleep() {
     let dir = tempfile::tempdir().unwrap();

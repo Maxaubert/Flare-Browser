@@ -6,7 +6,7 @@
 //!   engine's `TrySuspend`; the engine keeps the page, its scripts and timers stop).
 //! - Level 2 (discard): after [`SleepConfig::discard_after`] its view is closed. Only the address, title, icon and
 //!   scroll position are kept; a click loads it again.
-//! - Never: the front tab, a tab shown in another pane of its split, a tab that plays audio, one with a download under way, one the person keeps awake, a
+//! - Never: the front tab, a tab shown in another pane of its split, a tab that plays audio, one in a call or sharing the screen, one with a download under way, one the person keeps awake, a
 //!   pinned one when [`SleepConfig::pinned_awake`] is on, and one the app says is busy (no view yet, loading, or
 //!   held for the extensions). While one of these holds, the idle clock does not run: it starts again from zero
 //!   when the reason ends, so a tab that played music for an hour does not sleep the moment the music stops.
@@ -78,6 +78,7 @@ pub enum Guard {
     Front,
     Shown,
     Audio,
+    Call,
     Download,
     KeepAwake,
     Pinned,
@@ -90,6 +91,7 @@ impl Guard {
             Guard::Front => "front",
             Guard::Shown => "shown",
             Guard::Audio => "audio",
+            Guard::Call => "call",
             Guard::Download => "download",
             Guard::KeepAwake => "keep-awake",
             Guard::Pinned => "pinned",
@@ -105,6 +107,8 @@ pub struct TabFacts {
     /// Shown in a pane beside the front tab (split view): a visible page never sleeps.
     pub shown: bool,
     pub audio: bool,
+    /// Its page has the camera or microphone open, or asked to share the screen: a frozen page ends the call.
+    pub call: bool,
     pub downloading: bool,
     pub keep_awake: bool,
     pub pinned: bool,
@@ -131,6 +135,8 @@ pub fn guard(cfg: &SleepConfig, f: &TabFacts) -> Option<Guard> {
         Some(Guard::Shown)
     } else if f.audio {
         Some(Guard::Audio)
+    } else if f.call {
+        Some(Guard::Call)
     } else if f.downloading {
         Some(Guard::Download)
     } else if f.keep_awake {
@@ -342,6 +348,13 @@ mod tests {
                     ..behind()
                 },
                 Guard::Audio,
+            ),
+            (
+                TabFacts {
+                    call: true,
+                    ..behind()
+                },
+                Guard::Call,
             ),
             (
                 TabFacts {

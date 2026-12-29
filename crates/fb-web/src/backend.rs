@@ -458,6 +458,11 @@ pub enum WebEvent {
         tab: String,
         playing: bool,
     },
+    /// The page (or a frame in it) asked to share the screen (`ScreenCaptureStarting`): the engine's own picker comes
+    /// next. The engine never says that sharing ended.
+    Shares {
+        tab: String,
+    },
     /// The browser process of the tab ended or the controller was closed under us.
     Gone {
         tab: String,
@@ -578,6 +583,7 @@ impl WebEvent {
             | WebEvent::Suspended { tab, .. }
             | WebEvent::Resumed { tab, .. }
             | WebEvent::Audio { tab, .. }
+            | WebEvent::Shares { tab }
             | WebEvent::Gone { tab, .. }
             | WebEvent::Bridge { tab, .. }
             | WebEvent::Cdp { tab, .. }
@@ -770,6 +776,7 @@ impl WebEvent {
             WebEvent::Suspended { .. } => "Suspended",
             WebEvent::Resumed { .. } => "Resumed",
             WebEvent::Audio { .. } => "Audio",
+            WebEvent::Shares { .. } => "Shares",
             WebEvent::Gone { .. } => "Gone",
             WebEvent::Script { .. } => "Script",
             WebEvent::Cdp { .. } => "Cdp",

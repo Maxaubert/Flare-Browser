@@ -446,7 +446,7 @@ the last one asks first while a private download is still coming in.
 ### 10.1 Levers
 
 1. Restored tabs start asleep (section 7).
-2. Tab sleeping in two levels. Level 1: a hidden tab is suspended after 5 minutes (`TrySuspend`, memory target level Low). Level 2: after 30 minutes the controller is closed. Only the URL, title, favicon and scroll position are kept. A click reloads the tab. Tabs that play audio, have a download, or are pinned as "keep awake" never sleep.
+2. Tab sleeping in two levels. Level 1: a hidden tab is suspended after 5 minutes (`TrySuspend`, memory target level Low). Level 2: after 30 minutes the controller is closed. Only the URL, title, favicon and scroll position are kept. A click reloads the tab. Tabs that play audio, are in a call (camera or microphone open, or the page asked to share the screen), have a download, or are pinned as "keep awake" never sleep.
 3. One environment and one profile, so one browser process and one GPU process.
 4. `--process-per-site`, if measured to help. Measured: -26 % with 10 tabs of one site, no change with 10 sites. Kept.
    Pages behind the front one get memory target level Low: -33 % with 10 tabs. Kept.

@@ -54,9 +54,9 @@ use webview2_com::{
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
-    ServerCertificateErrorDetectedEventHandler, SourceChangedEventHandler,
-    StateChangedEventHandler, TrySuspendCompletedHandler, WindowCloseRequestedEventHandler,
-    take_pwstr,
+    ScreenCaptureStartingEventHandler, ServerCertificateErrorDetectedEventHandler,
+    SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
+    WindowCloseRequestedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -1728,6 +1728,7 @@ impl WebHost {
         hear_full_screen(&webview, ViewSink::new(&self.sink, slot));
         if slot.is_page() {
             hear_audio(&webview, ViewSink::new(&self.sink, slot));
+            hear_sharing(&webview, ViewSink::new(&self.sink, slot));
         }
         self.hold_downloads(&webview, slot)?;
         self.hear_keys(controller, slot);
@@ -2652,6 +2653,21 @@ fn hear_audio(webview: &ICoreWebView2, sink: ViewSink) {
     }));
     // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
     let _ = unsafe { w8.add_IsDocumentPlayingAudioChanged(&h, &mut token) };
+}
+
+/// A page that asks to share the screen is told, so its tab never sleeps. Only heard: the engine shows its picker as
+/// always. An older Runtime without `ICoreWebView2_27` tells nothing.
+fn hear_sharing(webview: &ICoreWebView2, sink: ViewSink) {
+    let Ok(w27) = webview.cast::<ICoreWebView2_27>() else {
+        return;
+    };
+    let mut token = 0i64;
+    let h = ScreenCaptureStartingEventHandler::create(Box::new(move |_w, _a| {
+        sink.send(|tab| WebEvent::Shares { tab });
+        Ok(())
+    }));
+    // SAFETY: the view and the handler are live COM objects; `token` is a valid out value.
+    let _ = unsafe { w27.add_ScreenCaptureStarting(&h, &mut token) };
 }
 
 /// The page itself asked for the window, not a frame in it (an ad, a widget of another site). False when the Runtime

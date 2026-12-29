@@ -399,6 +399,13 @@ impl Shell {
                 // A call woke the page (a script, a navigation, a find): it is awake again.
                 self.woke_from_level_1(&tab);
             }
+            WebEvent::Shares { tab } => {
+                if let Some(p) = self.pages.get(&tab) {
+                    log::info!("a page asked to share the screen");
+                    let origin = fb_web::walls::origin_of(p.address());
+                    self.perms.shares(&tab, origin);
+                }
+            }
             WebEvent::Audio { tab, playing } => {
                 if playing && self.pages.contains_key(&tab) {
                     self.audio.insert(tab);
