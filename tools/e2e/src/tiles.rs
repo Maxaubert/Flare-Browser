@@ -145,7 +145,7 @@ pub fn drag(ctx: &Ctx) -> Result<(), String> {
         homes(s) == ["page-b", "page-a"]
     })?;
     // The tab onto the grid.
-    let scale = s["scale"].as_f64().unwrap_or(1.0);
+    let scale = s["ui"]["scale"].as_f64().unwrap_or(1.0);
     let y = (s["tiles"]["y"].as_f64().unwrap_or(0.0) + 20.0) * scale;
     run.cmd(json!({"do": "drag-start", "index": 2}))?;
     run.cmd(json!({"do": "drag-to", "x": 60, "y": y as i64}))?;
