@@ -1589,7 +1589,8 @@ fn wire_card(w: &CardWindow, win: WinId) {
     });
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
-    w.window().on_winit_window_event(move |_, ev| {
+    w.window().on_winit_window_event(move |w, ev| {
+        crate::scale_guard::follow(w, ev);
         if let WindowEvent::RedrawRequested = ev {
             crate::quick_stamps::card_frame();
         }

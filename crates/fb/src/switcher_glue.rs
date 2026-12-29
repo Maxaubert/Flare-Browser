@@ -203,6 +203,7 @@ impl Ctl {
                 return;
             }
         };
+        crate::scale_guard::watch(w.window());
         w.set_items(slint::ModelRc::from(self.win.sw.model.clone()));
         if let Some(app) = self.win.app.upgrade() {
             crate::look::join(&w, &app);
