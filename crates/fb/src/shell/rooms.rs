@@ -108,7 +108,8 @@ impl Shell {
         if !self.win.tabs.swap_room(k) {
             return Vec::new();
         }
-        if self.win.tabs.is_empty() {
+        // No tab of its own: the tiles alone are not a page.
+        if self.active().is_none() {
             if let Some(b) = before.as_deref()
                 && self.win.find.open
                 && self.has_view(b)
@@ -149,7 +150,7 @@ impl Shell {
         };
         if self.room_busy()
             || self.win.tabs.front_room() == Some(k)
-            || self.win.tabs.index_of(id).is_none()
+            || self.win.tabs.get(id).is_none_or(|t| t.tile)
         {
             return Vec::new();
         }
@@ -161,7 +162,7 @@ impl Shell {
             self.end_full();
         }
         // The new tab is in front before the move, so the move does not change the front.
-        let last = self.win.tabs.len() == 1;
+        let last = !self.win.tabs.others_than(id);
         if last {
             self.new_start_tab(Place::End, true);
         }
@@ -217,7 +218,7 @@ impl Shell {
 
     /// A window with rooms has no tab in front (its last one went to another window): it gets a new one.
     pub fn refill(&mut self) {
-        if self.win.tabs.is_empty() && self.win.tabs.has_rooms() {
+        if self.active().is_none() && self.win.tabs.has_rooms() {
             self.new_start_tab(Place::End, true);
         }
     }
@@ -248,10 +249,15 @@ impl Shell {
             return;
         };
         let tabs = usable_tabs(&saved.tabs);
+        let shown = self.active().map(str::to_string);
         // Only the lists change places: no view hides or shows.
         if self.win.tabs.swap_room(k) {
             self.adopt_saved(&tabs, saved.active, &saved.splits);
             self.win.tabs.swap_room(front);
+            // A tile in front does not stay so through a change of rooms.
+            if let Some(id) = shown {
+                self.win.tabs.pick(&id);
+            }
         }
     }
 
@@ -267,24 +273,29 @@ impl Shell {
                 pages.push((id, page));
                 continue;
             }
-            // It still waited for the start's extensions: it sleeps at the address it was to open.
-            if self.hold_tab.as_deref() == Some(id.as_str()) {
-                self.hold_tab = None;
-                if let (Some(url), Some(p)) = (self.held_url.take(), self.pages.get_mut(&id)) {
-                    p.url = url;
-                    p.committed.clear();
-                }
-            }
-            if self.ext_tab.as_deref() == Some(id.as_str()) {
-                self.ext_tab = None;
-            }
-            self.perms.tab_closed(&id);
-            if self.win.shown.remove(&id) {
-                self.web.set_visible(&id, false);
-            }
-            self.discard(&id, None);
+            self.park_tab(&id);
         }
         (rooms, pages)
+    }
+
+    /// Puts the tab `id` to sleep, which left the list of the closing window for another one's.
+    pub(super) fn park_tab(&mut self, id: &str) {
+        // It still waited for the start's extensions: it sleeps at the address it was to open.
+        if self.hold_tab.as_deref() == Some(id) {
+            self.hold_tab = None;
+            if let (Some(url), Some(p)) = (self.held_url.take(), self.pages.get_mut(id)) {
+                p.url = url;
+                p.committed.clear();
+            }
+        }
+        if self.ext_tab.as_deref() == Some(id) {
+            self.ext_tab = None;
+        }
+        self.perms.tab_closed(id);
+        if self.win.shown.remove(id) {
+            self.web.set_visible(id, false);
+        }
+        self.discard(id, None);
     }
 
     /// Takes in the rooms of a window that closed. A browser page this window has already is not taken twice.

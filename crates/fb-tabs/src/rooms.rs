@@ -262,7 +262,8 @@ impl TabModel {
         }
     }
 
-    /// The room `k` comes to the front. False: it is there already, or unknown.
+    /// The room `k` comes to the front, and the tiles with it. No tab is in front when it has none of its own. False: it
+    /// is there already, or unknown.
     pub fn swap_room(&mut self, k: usize) -> bool {
         let Some(front) = self.front_room() else {
             return false;
@@ -271,20 +272,23 @@ impl TabModel {
         let Some(mut p) = self.rooms.get_mut(k).and_then(|r| r.parked.take()) else {
             return false;
         };
+        // The tiles are the window's, not a room's: a hidden room has none.
+        let tiles = self.take_tiles();
         self.swap_set(&mut p);
         self.rooms[front].parked = Some(p);
+        self.adopt_tiles(tiles);
         true
     }
 
     /// Moves the tab `id` to the end of its group in the room `k`, in front there. The room in front stays. None:
-    /// nothing was done.
+    /// nothing was done (a tile is in every room already).
     pub fn move_to_room(&mut self, id: &str, k: usize) -> Option<Closed> {
-        let pinned = self.get_any(id)?.pinned;
+        let tab = self.get_any(id).filter(|t| !t.tile)?.clone();
         if k >= self.rooms.len() || self.room_tabs(k).iter().any(|t| t.id == id) {
             return None;
         }
         let closed = self.close(id)?;
-        self.in_room(k, |m| m.insert(id, pinned, true));
+        self.in_room(k, |m| m.insert(&tab, true));
         Some(closed)
     }
 
@@ -436,6 +440,31 @@ mod tests {
     }
 
     #[test]
+    fn the_tiles_are_in_the_room_in_front_whichever_it_is() {
+        let mut m = two_rooms();
+        let tile = m.open(&Place::End, true);
+        assert!(m.make_tile(&tile));
+        assert!(m.swap_room(1));
+        assert_eq!(m.ids(), [tile.as_str(), "t4", "t5", "t6"]);
+        assert_eq!(m.active(), Some("t6"));
+        assert!(m.mru().contains(&tile));
+        // The room left behind has none, and the tab used last there is its front.
+        assert!(m.room_tabs(0).iter().all(|t| !t.tile));
+        assert_eq!(m.room_view(0).0, Some("t2"));
+        assert!(m.move_to_room(&tile, 0).is_none());
+        assert!(m.swap_room(0));
+        assert_eq!(m.ids(), [tile.as_str(), "t1", "t2", "t3"]);
+        // A room with no tab of its own: the tiles are there, and none of them is in front.
+        let k = m.add_room().expect("room");
+        assert!(m.swap_room(k));
+        assert_eq!((m.ids(), m.active()), (vec![tile.clone()], None));
+        assert!(m.swap_room(0) && m.merge_room(1));
+        assert_eq!(m.ids(), [tile.as_str(), "t1", "t4", "t2", "t3", "t5", "t6"]);
+        assert_eq!(m.take_tiles().len(), 1);
+        assert_eq!(m.tile_count(), 0);
+    }
+
+    #[test]
     fn the_first_new_room_names_the_tabs_there_are_and_does_not_switch() {
         let mut m = TabModel::new();
         m.open(&Place::End, true);
@@ -483,7 +512,16 @@ mod tests {
         let new = m.open(&Place::After("t5".into()), false);
         assert_eq!(m.room_tabs(1).last().unwrap().id, new);
         assert_eq!(m.active(), front.as_deref());
-        assert!(!m.insert("t5", false, true), "it is in the window already");
+        assert!(
+            !m.insert(
+                &PageTab {
+                    id: "t5".into(),
+                    ..PageTab::default()
+                },
+                true
+            ),
+            "it is in the window already"
+        );
         // Its last tab goes: the room stays.
         for id in ["t4", "t5", &new] {
             m.close(id);

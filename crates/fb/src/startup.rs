@@ -887,7 +887,7 @@ impl Ctl {
                         return;
                     };
                     c.shell.restore_window(&saved, page_rect(&app));
-                    if c.shell.tabs().is_empty() {
+                    if c.shell.active().is_none() {
                         c.close_window_now(id);
                         return;
                     }

@@ -1,6 +1,6 @@
 # Tiles
 
-Status: plan, 2026-12-29, waits for Max's yes. The look is mockup A of that day: wide tiles at the top of the sidebar, as Zen's
+Status: approved by Max 2026-12-29 (address both ways, the same tiles in every room), being built. The look is mockup A of that day: wide tiles at the top of the sidebar, as Zen's
 "Essentials".
 
 ## What it does

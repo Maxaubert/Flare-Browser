@@ -119,6 +119,14 @@ impl TabModel {
         tabs::pinned_count(&self.state.tabs)
     }
 
+    pub fn tile_count(&self) -> usize {
+        tabs::tile_count(&self.state.tabs)
+    }
+
+    pub fn is_tile(&self, id: &str) -> bool {
+        self.get_any(id).is_some_and(|t| t.tile)
+    }
+
     /// The used list, most recent first.
     pub fn mru(&self) -> &[String] {
         &self.mru
@@ -177,12 +185,15 @@ impl TabModel {
 
     /// Takes in a tab that another window's model gave up ([`TabModel::close`]), at the end of its group; its id
     /// stays. `front` puts it in front. False when the id is in the list already.
-    pub fn insert(&mut self, id: &str, pinned: bool, front: bool) -> bool {
+    pub fn insert(&mut self, tab: &PageTab, front: bool) -> bool {
+        let id = &tab.id;
         if self.get_any(id).is_some() {
             return false;
         }
         self.state = tabs::add_tab(&self.state, id, &Place::End, front);
-        if pinned {
+        if tab.tile {
+            self.state = tabs::set_tile(&self.state, id);
+        } else if tab.pinned {
             self.state = tabs::set_pinned(&self.state, id, true);
         }
         self.after_change();
@@ -192,7 +203,8 @@ impl TabModel {
     /// Closes a tab. None when it is unknown. A pane of a split in front hands over to the pane used last (the
     /// split ends when one tab is left). Else closing the tab in front hands over to the tab used last before it
     /// (pick 9.4E-mru, as Firefox does); with none used before (a restore that has not settled), the right
-    /// neighbour, else the left (`tabs::close_tab`). A tab of a room that is not in front closes there.
+    /// neighbour, else the left (`tabs::close_tab`). A tab of a room that is not in front closes there. The front
+    /// never goes to a tile nobody opened: with only such ones left, no tab is in front.
     pub fn close(&mut self, id: &str) -> Option<Closed> {
         if self.is_hidden(id) {
             self.in_room_of(id, |m| m.close(id));
@@ -207,7 +219,7 @@ impl TabModel {
             .then(|| {
                 self.mru
                     .iter()
-                    .find(|t| t.as_str() != id && self.index_of(t).is_some())
+                    .find(|t| t.as_str() != id && self.get(t).is_some_and(|t| !t.cold))
                     .cloned()
             })
             .flatten();
@@ -224,12 +236,73 @@ impl TabModel {
         self.state = tabs::close_tab(&self.state, id);
         if let Some(next) = used_last {
             self.state = tabs::pick_tab(&self.state, &next);
+        } else if before.as_deref() == Some(id) {
+            self.state.active_id = None;
         }
         self.after_change();
         Some(Closed {
             front: self.state.active_id.clone(),
             front_changed: self.state.active_id != before,
         })
+    }
+
+    // ---- tiles (docs/tiles.md) ----
+
+    /// Makes a tab a tile, the last of them. It leaves its split. False: unknown, in a hidden room, or one already.
+    pub fn make_tile(&mut self, id: &str) -> bool {
+        if self.get(id).is_none_or(|t| t.tile) {
+            return false;
+        }
+        self.leave_split(id);
+        self.state = tabs::set_tile(&self.state, id);
+        self.after_change();
+        true
+    }
+
+    /// Closes the page of the tile `id`: the tab closes, and a new one that nobody opened stands in its place. The
+    /// answer has that one's id.
+    pub fn close_tile_page(&mut self, id: &str) -> Option<(Closed, String)> {
+        let at = self.index_of(id).filter(|&i| self.state.tabs[i].tile)?;
+        let closed = self.close(id)?;
+        let new = PageTab {
+            id: self.ids.next_id(),
+            pinned: true,
+            tile: true,
+            cold: true,
+        };
+        let id = new.id.clone();
+        self.state.tabs.insert(at, new);
+        self.after_change();
+        Some((closed, id))
+    }
+
+    /// A tab beside `id` has a page of its own, or is more than a tile nobody opened.
+    pub fn others_than(&self, id: &str) -> bool {
+        self.state.tabs.iter().any(|t| t.id != id && !t.cold)
+    }
+
+    /// Gives up the tiles (another room comes to the front, or the window closes). A tile in front hands over to the tab
+    /// used last.
+    pub fn take_tiles(&mut self) -> Vec<PageTab> {
+        let n = self.tile_count();
+        if n == 0 {
+            return Vec::new();
+        }
+        let tiles: Vec<PageTab> = self.state.tabs.drain(..n).collect();
+        self.mru.retain(|t| tiles.iter().all(|x| x.id != *t));
+        if self.active().is_some_and(|a| self.index_of(a).is_none()) {
+            let first = self.state.tabs.first().map(|t| &t.id);
+            self.state.active_id = self.mru.first().or(first).cloned();
+        }
+        self.after_change();
+        tiles
+    }
+
+    /// Takes in tiles after its own. The tab in front stays.
+    pub fn adopt_tiles(&mut self, tiles: Vec<PageTab>) {
+        let at = self.tile_count();
+        self.state.tabs.splice(at..at, tiles);
+        self.after_change();
     }
 
     /// Fronts a tab. True when the tab in front changed.
@@ -306,10 +379,13 @@ impl TabModel {
     /// cannot land between the tabs of a split: it goes to the nearer end of the group.
     /// Where a tab from another list would stand when its row is let go before row `row`: a pinned one stays in the
     /// pinned block, any other after it, and none between the rows of a split.
-    pub fn landing_slot(&self, pinned: bool, row: usize) -> usize {
-        let block = self.pinned_count();
-        if pinned {
-            return row.min(block);
+    pub fn landing_slot(&self, tab: &PageTab, row: usize) -> usize {
+        let (tiles, block) = (self.tile_count(), self.pinned_count());
+        if tab.tile {
+            return row.min(tiles);
+        }
+        if tab.pinned {
+            return row.clamp(tiles, block);
         }
         let mut to = row.clamp(block, self.len());
         for k in 0..self.splits.len() {
@@ -604,6 +680,9 @@ impl TabModel {
     pub(crate) fn after_change(&mut self) {
         let ids = self.ids();
         let active = self.state.active_id.clone();
+        if let Some(t) = (self.state.tabs.iter_mut()).find(|t| Some(&t.id) == active.as_ref()) {
+            t.cold = false;
+        }
         if let Some(w) = &self.walk
             && !walk_holds(w, &ids, active.as_deref())
         {
@@ -623,6 +702,40 @@ mod tests {
     use super::*;
     use crate::split::Side;
 
+    fn plain(id: &str) -> PageTab {
+        PageTab {
+            id: id.to_string(),
+            ..PageTab::default()
+        }
+    }
+
+    #[test]
+    fn a_tile_stays_when_its_page_closes_and_is_nobodys_next() {
+        let mut m = TabModel::new();
+        let ids: Vec<String> = (0..3).map(|_| m.open(&Place::End, true)).collect();
+        assert!(m.make_tile(&ids[0]) && m.make_tile(&ids[1]) && !m.make_tile(&ids[1]));
+        assert_eq!((m.tile_count(), m.pinned_count()), (2, 2));
+        // Two tiles behind that nobody opened: the last page of the window is the third tab.
+        assert!(!m.others_than(&ids[2]));
+        m.pick(&ids[0]);
+        let (closed, new) = m.close_tile_page(&ids[0]).expect("a tile");
+        assert_eq!(closed.front.as_deref(), Some(ids[2].as_str()));
+        assert_eq!(m.ids(), [new.clone(), ids[1].clone(), ids[2].clone()]);
+        assert!(m.get(&new).is_some_and(|t| t.tile && t.cold));
+        // Opened, it takes the front back as any tab does.
+        m.pick(&new);
+        m.pick(&ids[2]);
+        assert_eq!(m.close(&ids[2]).and_then(|c| c.front), Some(new.clone()));
+        // Only tiles nobody opened are left: none of them comes to the front.
+        let (closed, _) = m.close_tile_page(&new).expect("a tile");
+        assert_eq!(closed.front, None);
+        assert!(m.active().is_none() && m.len() == 2);
+        assert!(m.close_tile_page("t99").is_none());
+        // The next tab is in front, asked or not.
+        let id = m.open(&Place::End, false);
+        assert_eq!(m.active(), Some(id.as_str()));
+    }
+
     #[test]
     fn a_tab_moves_to_another_model_with_its_id() {
         let ids = Ids::default();
@@ -631,12 +744,18 @@ mod tests {
         let (one, two) = (a.open(&Place::End, true), a.open(&Place::End, true));
         let three = b.open(&Place::End, true);
         assert!(a.close(&two).is_some());
-        assert!(b.insert(&two, false, true));
-        assert!(!b.insert(&two, false, true));
+        assert!(b.insert(&plain(&two), true));
+        assert!(!b.insert(&plain(&two), true));
         assert_eq!(a.ids(), [one]);
         assert_eq!(b.ids(), [three, two.clone()]);
         assert_eq!(b.active(), Some(two.as_str()));
-        assert!(b.insert("p", true, false));
+        assert!(b.insert(
+            &PageTab {
+                pinned: true,
+                ..plain("p")
+            },
+            false
+        ));
         assert_eq!(b.ids()[0], "p");
         assert_eq!(b.active(), Some(two.as_str()));
     }
@@ -808,8 +927,10 @@ mod tests {
     fn a_row_from_another_list_keeps_to_its_block() {
         let (mut m, [a, _, _]) = three();
         m.set_pinned(&a, true);
-        assert_eq!((m.landing_slot(true, 0), m.landing_slot(true, 9)), (0, 1));
-        assert_eq!((m.landing_slot(false, 0), m.landing_slot(false, 9)), (1, 3));
+        let pin = m.get(&a).cloned().unwrap();
+        assert_eq!((m.landing_slot(&pin, 0), m.landing_slot(&pin, 9)), (0, 1));
+        let tab = plain("x");
+        assert_eq!((m.landing_slot(&tab, 0), m.landing_slot(&tab, 9)), (1, 3));
     }
 
     // ---- split view ----

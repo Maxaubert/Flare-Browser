@@ -120,6 +120,7 @@ mod spare;
 mod split;
 mod start;
 mod switch;
+mod tiles;
 mod win;
 mod windows;
 mod zoom;
@@ -546,6 +547,10 @@ pub struct RowView {
     pub title: String,
     pub active: bool,
     pub pinned: bool,
+    /// It is a tile; it is away from its home; a tab that is none can become one (docs/tiles.md).
+    pub tile: bool,
+    pub tile_away: bool,
+    pub can_tile: bool,
     pub loading: bool,
     /// The carry's offset of this row along the sidebar (logical pixels).
     pub offset: f32,
@@ -752,6 +757,12 @@ pub enum MenuItem {
     PrivateWindow,
     /// The list of the window's other rooms opens: the tab goes to the one picked.
     ToRoom,
+    /// The tab becomes a tile, its page the home; or a tile is a normal tab again.
+    Tile,
+    /// The tile goes to its home, takes the page it is at as its home, or gets a typed one.
+    GoHome,
+    HomeHere,
+    HomeEdit,
 }
 
 impl MenuItem {
@@ -772,6 +783,10 @@ impl MenuItem {
             12 => Some(MenuItem::Mute),
             13 => Some(MenuItem::PrivateWindow),
             14 => Some(MenuItem::ToRoom),
+            15 => Some(MenuItem::Tile),
+            16 => Some(MenuItem::GoHome),
+            17 => Some(MenuItem::HomeHere),
+            18 => Some(MenuItem::HomeEdit),
             _ => None,
         }
     }
@@ -981,6 +996,8 @@ pub struct Shell {
     glance_keys: Rc<std::cell::Cell<bool>>,
     /// Views of ended popups, and of tabs whose link was a file, kept until the downloads they started end, by download.
     glance_lingering: BTreeMap<u64, (WinId, String)>,
+    /// The homes of the tiles, by tab id (`tiles.rs`).
+    tiles: BTreeMap<String, tiles::Home>,
     /// The tabs whose page has the pinned link rule.
     linked: BTreeSet<String>,
     /// The site card's calls so far, the clears under way and the sites whose last one failed with no card to say so (`site.rs`).
@@ -1134,6 +1151,7 @@ impl Shell {
             ntp_loaded: BTreeMap::new(),
             glance_keys: Rc::default(),
             glance_lingering: BTreeMap::new(),
+            tiles: BTreeMap::new(),
             linked: BTreeSet::new(),
             site_seq: 0,
             site_jobs: Vec::new(),
@@ -1328,6 +1346,16 @@ impl Shell {
             }
             let id = self.win.tabs.open(&Place::End, false);
             ids.insert(*i, id.clone());
+            if t.tile && recordable(&t.url) {
+                self.adopt_tile(&id, t);
+                if t.awake {
+                    self.keep_awake.insert(id.clone());
+                }
+                if *i == saved_active || front.is_none() {
+                    front = Some(id);
+                }
+                continue;
+            }
             if t.pinned {
                 self.win.tabs.set_pinned(&id, true);
             }
@@ -1544,6 +1572,7 @@ impl Shell {
         match self.pages.get_mut(id) {
             Some(p) if p.tint != Some(tint) => {
                 p.tint = Some(tint);
+                self.note_home(id);
                 true
             }
             _ => false,
@@ -1671,6 +1700,9 @@ impl Shell {
                     title,
                     active: Some(t.id.as_str()) == active,
                     pinned: t.pinned,
+                    tile: t.tile,
+                    tile_away: self.tile_away(&t.id),
+                    can_tile: self.can_tile(&t.id),
                     loading: page.is_some_and(|p| p.loading),
                     // The rows make a gap for a tab carried here from another window.
                     offset: if let Some(slot) = self.incoming_slot() {
@@ -1966,7 +1998,8 @@ impl Shell {
         // With rooms the window has more than this one's tabs: it stays.
         if self.win.tabs.index_of(id).is_some()
             && !self.win.tabs.has_rooms()
-            && self.win.tabs.len() == 1
+            && !self.win.tabs.others_than(id)
+            && !self.nothing_to_close(id)
             && self.last_tab_closes_window()
         {
             return vec![UiAct::CloseWindow];
@@ -1974,13 +2007,19 @@ impl Shell {
         self.close_tab_here(id)
     }
 
-    /// [`Shell::close_tab`] that always keeps the window (a fresh tab takes the last one's place).
+    /// The tab `id` is a tile that nobody opened: it has no page, and a close leaves it as it is.
+    fn nothing_to_close(&self, id: &str) -> bool {
+        self.win.tabs.get(id).is_some_and(|t| t.cold)
+    }
+
+    /// [`Shell::close_tab`] that always keeps the window (a fresh tab takes the last one's place). A tile stays: its page
+    /// closes, and it sleeps at its home.
     fn close_tab_here(&mut self, id: &str) -> Vec<UiAct> {
         if self.win.tabs.is_hidden(id) {
             self.close_hidden(id);
             return Vec::new();
         }
-        if self.win.tabs.index_of(id).is_none() {
+        if self.win.tabs.index_of(id).is_none() || self.nothing_to_close(id) {
             return Vec::new();
         }
         let started = Instant::now();
@@ -1993,19 +2032,28 @@ impl Shell {
             && !self.is_held(id)
             && self.win.tabs.split_of(id).is_none();
         let mut acts = Vec::new();
-        if self.win.tabs.len() == 1 {
+        if !self.win.tabs.others_than(id) {
             self.new_start_tab(Place::End, true);
             acts.push(UiAct::FocusAddress);
         }
         let before = self.active().map(str::to_string);
-        let index = self.win.tabs.index_of(id);
+        let home = self.tiles.get(id).cloned();
+        let awake = self.keep_awake.contains(id);
+        // A tile does not join the closed tabs.
+        let index = self.win.tabs.index_of(id).filter(|_| home.is_none());
         let pinned = self.win.tabs.get(id).is_some_and(|t| t.pinned);
         // A page tab in front hands the front back to the tab it was opened from (Max, 2026-12-12), unless it is a
         // pane: the front stays in its split.
         let back_to = (before.as_deref() == Some(id) && self.win.tabs.split_of(id).is_none())
             .then(|| self.win.app_tabs.return_to(&self.win.tabs, id))
             .flatten();
-        let Some(mut closed) = self.win.tabs.close(id) else {
+        let (closed, tile) = if home.is_some() {
+            (self.win.tabs.close_tile_page(id))
+                .map_or((None, None), |(c, new)| (Some(c), Some(new)))
+        } else {
+            (self.win.tabs.close(id), None)
+        };
+        let Some(mut closed) = closed else {
             return acts;
         };
         self.win.app_tabs.forget(id);
@@ -2018,6 +2066,13 @@ impl Shell {
         // Closed at the end, once the next front tab has its view: the engine lets the browser go with its
         // last view, and waking a sleeping tab after that would start a whole new one (audit 2026-12-13, 1).
         let had_view = self.release_tab(id, index, pinned);
+        if let (Some(home), Some(new)) = (home, tile) {
+            self.tiles.insert(new.clone(), home);
+            self.sleep_at_home(&new);
+            if awake {
+                self.keep_awake.insert(new);
+            }
+        }
         // The view to close stays up when it is on the screen; with no next view to wait for it goes below.
         // The view of a tab whose link was a file waits unseen for its download: closing it could end that.
         let downloads = self.glance_lingering.values().any(|(_, t)| t == id);
@@ -2061,6 +2116,7 @@ impl Shell {
         self.asleep.remove(id);
         // The view's own mute stays: a lingering page goes on silent.
         self.muted.remove(id);
+        self.tiles.remove(id);
         self.win.shown.remove(id);
         if self.win.full.as_deref() == Some(id) {
             self.win.full = None;
@@ -2338,6 +2394,19 @@ impl Shell {
                 Vec::new()
             }
             MenuItem::Close => self.close_tab(&id),
+            MenuItem::Tile if self.win.tabs.is_tile(&id) => self.remove_tile(&id),
+            MenuItem::Tile => {
+                self.add_tile(&id);
+                Vec::new()
+            }
+            MenuItem::GoHome => self.go_home(&id),
+            MenuItem::HomeHere => {
+                if let Some(url) = self.home_here(&id) {
+                    self.set_home(&id, &url);
+                }
+                Vec::new()
+            }
+            MenuItem::HomeEdit => self.edit_home(&id),
             MenuItem::NewWindow => vec![UiAct::TearOff {
                 tab: id,
                 dragged: false,

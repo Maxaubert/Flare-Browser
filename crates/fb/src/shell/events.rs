@@ -235,7 +235,18 @@ impl Shell {
         if let WebEvent::NewTab { ask, .. } = &e {
             self.window_ask = *ask;
         }
+        let tile = match &e {
+            WebEvent::Title { tab, .. } | WebEvent::Favicon { tab, .. }
+                if self.tiles.contains_key(tab) =>
+            {
+                Some(tab.clone())
+            }
+            _ => None,
+        };
         let acts = self.take_event(e);
+        if let Some(id) = tile {
+            self.note_home(&id);
+        }
         // Nobody's view became the window the page asked for: the page is told so, or it waits for ever.
         if let Some(ask) = self.window_ask.take() {
             self.web.answer_window(ask, None);

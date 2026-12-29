@@ -158,7 +158,7 @@ impl Shell {
         // A pinned tab's rule. A tab that is not pinned, or a link on its own site, gets a new tab, as for any request
         // for a window: a frame of the page can make this one, and it must not move the page around it.
         if !asked {
-            let pinned = self.win.tabs.get(tab).is_some_and(|t| t.pinned);
+            let pinned = (self.win.tabs.get(tab)).is_some_and(|t| t.pinned && !t.tile);
             let same = self
                 .pages
                 .get(tab)
@@ -465,12 +465,12 @@ impl Shell {
         vec![self.keys_to_front()]
     }
 
-    /// Every pinned tab's page has the link rule's script, and no other tab's.
+    /// Every pinned tab's page has the link rule's script, and no other tab's (a tile goes anywhere).
     pub(super) fn sync_link_glance(&mut self) {
         let want: BTreeSet<String> = std::iter::once(&self.win)
             .chain(self.parked.values())
             .flat_map(|w| w.tabs.all_tabs())
-            .filter(|t| t.pinned && self.has_view(&t.id))
+            .filter(|t| t.pinned && !t.tile && self.has_view(&t.id))
             .map(|t| t.id.clone())
             .collect();
         if want == self.linked {

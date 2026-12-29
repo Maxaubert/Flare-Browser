@@ -122,8 +122,11 @@ impl Shell {
             return Vec::new();
         };
         let pinned = self.win.tabs.pinned_count();
-        let (first, count) = if tab.pinned {
-            (0, pinned)
+        let tiles = self.win.tabs.tile_count();
+        let (first, count) = if tab.tile {
+            (0, tiles)
+        } else if tab.pinned {
+            (tiles, pinned - tiles)
         } else {
             (pinned, self.win.tabs.len() - pinned)
         };
@@ -281,7 +284,8 @@ impl Shell {
             return was;
         };
         let title = self.drag_title(&id);
-        let pinned = self.win.tabs.get(&id).is_some_and(|t| t.pinned);
+        let tab = self.win.tabs.get(&id).cloned().unwrap_or_default();
+        let pinned = tab.pinned;
         let page = self.app_page_of(&id);
         // The zone on show there keeps its side against flicker.
         let shown = self
@@ -299,7 +303,7 @@ impl Shell {
             .and_then(|base| self.zone_at((&id, pinned, page), &base, at, shown.as_ref()));
         let pitch = f64::from(ROW_PITCH);
         let row = ((frame.at.1 - frame.list_top) / pitch).round().max(0.0) as usize;
-        let slot = self.win.tabs.landing_slot(pinned, row);
+        let slot = self.win.tabs.landing_slot(&tab, row);
         self.win.incoming = Some(Incoming {
             id,
             title,

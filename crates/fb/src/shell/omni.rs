@@ -73,6 +73,7 @@ impl Shell {
         self.close_bookmark_menu();
         self.drop_pick();
         self.win.quick = Omni::Closed;
+        self.win.home_edit = None;
         self.win.omni = Omni::Open;
         // Its list starts with the recent pages and the bookmarks (the field holds the page's address, selected, not
         // typed text).
@@ -144,6 +145,9 @@ impl Shell {
             return Vec::new();
         }
         let picked = self.lib.selected().and_then(|i| self.lib.pick(i));
+        if let Some(acts) = self.home_typed(picked.clone(), text, fade) {
+            return acts;
+        }
         if let Some(Picked::Tab(id)) = picked {
             return self.switch_from_omni(&id);
         }
@@ -159,7 +163,13 @@ impl Shell {
 
     /// A click on the row at `index` of the centered bar's list.
     pub fn pick_omni(&mut self, index: usize, fade: bool) -> Vec<UiAct> {
-        match self.lib.pick(index) {
+        let picked = self.lib.pick(index);
+        if picked.is_some()
+            && let Some(acts) = self.home_typed(picked.clone(), "", fade)
+        {
+            return acts;
+        }
+        match picked {
             Some(Picked::Tab(id)) => self.switch_from_omni(&id),
             Some(Picked::Url(url)) => {
                 self.lib.end_suggest();

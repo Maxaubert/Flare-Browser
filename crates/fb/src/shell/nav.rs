@@ -381,6 +381,11 @@ impl Shell {
                         ..SavedTab::default()
                     });
                 }
+                if t.tile
+                    && let Some(tile) = self.saved_tile(&t.id)
+                {
+                    return Some(tile);
+                }
                 let p = self.pages.get(&t.id)?;
                 // An address over the reader's cap is saved as its origin when that can open, so the tab
                 // comes back. Any other address is saved as it is (the restore parses and checks it), so
@@ -415,6 +420,7 @@ impl Shell {
                     url,
                     title: saved_title(p),
                     pinned: t.pinned,
+                    tile: false,
                 })
             })
             .collect();
