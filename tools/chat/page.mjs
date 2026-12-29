@@ -14,6 +14,14 @@ async function checks() {
   const send = (items, more = {}, from = 0) => window.__cb({ data: { ...base, len: items.length, set: items.map((x, i) => [i, x]).slice(from), ...more } });
   const me = { k: 'me', text: 'hi' }, ai = (text, end = null, steps = []) => ({ k: 'ai', text, steps, end, error: '' });
   try {
+    // Sent before the page knows its chat (2026-12-28: it was lost): it waits, and what is typed after it stays.
+    const f0 = $('#in'); f0.value = 'early'; f0.dispatchEvent(new Event('input')); $('#send').click();
+    f0.value = 'more'; f0.dispatchEvent(new Event('input'));
+    ok('a message waits for the chat', !said.some((s) => s.t === 'say'), JSON.stringify(said));
+    send([], { all: true, chat: 'Z' });
+    const s0 = said.filter((s) => s.t === 'say');
+    ok('and goes to it, once', s0.length === 1 && s0[0].text === 'early' && s0[0].chat === 'Z', JSON.stringify(said));
+    ok('what is typed stays', f0.value === 'more'); f0.value = ''; f0.dispatchEvent(new Event('input'));
     send([me], { all: true, state: 'working' });
     ok('it says that it works before the first word', $('.work')?.textContent === 'Working');
     const wide = '```\n' + 'x'.repeat(400) + '\n```\n\nmore';

@@ -3,8 +3,13 @@
 // nothing of the AI tools. The app's words come as nodes of text (`textContent`), never as HTML.
 (() => {
   const $ = (id) => document.getElementById(id), host = window.chrome.webview;
-  // Each word names the chat it is about: the app may have gone to another one since.
-  const tell = (t, more) => host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
+  // Each word names the chat it is about: the app may have gone to another one since. Until the first chat is here there
+  // is none to name, and the app can do nothing with the word: it waits, and goes out with that chat's name.
+  let known = false; const early = [];
+  const tell = (t, more) => {
+    if (!known && !['ready', 'close', 'leave'].includes(t)) return early.push([t, more]);
+    host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
+  };
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
   const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), clip: icon('m14.5 8.300-5.800 5.800a3.300 3.300 0 0 1-4.700-4.700l6-6a2.200 2.200 0 0 1 3.100 3.100l-5.900 5.900a1.100 1.100 0 0 1-1.600-1.600l5.300-5.300'), file: icon('M5 2.500h5.500L14 6v9.500H5zM10.500 2.500V6H14'), mic: icon('M9 2.500a2.300 2.300 0 0 0-2.300 2.300v3.900a2.300 2.300 0 0 0 4.600 0V4.800A2.300 2.300 0 0 0 9 2.500zM4.300 8.500a4.700 4.700 0 0 0 9.400 0M9 13.200v2.300'), play: icon('M3.500 7v4H6l3.500 3V4L6 7zM12 6.500a3.500 3.500 0 0 1 0 5M13.800 4.500a6.300 6.300 0 0 1 0 9'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
   const LOGO = { claude: '__CLAUDE__', codex: '__CODEX__', agy: '__AGY__' };
@@ -200,7 +205,8 @@
     if (e.offsetHeight > log.clientHeight - $('foot').offsetHeight - 60) { stick = false; log.scrollTop = e.offsetTop - log.offsetTop - 24; $('down').hidden = false; }
   }
   function chat(m) {
-    if (m.chat !== now.chat) {
+    if (!known) { stick = true; document.body.dataset.chat = m.chat; }
+    else if (m.chat !== now.chat) {
       // What is typed belongs to the chat that was here; the new one's own comes right after this.
       keep(); shut(); field.value = ''; slash(); stick = true; document.body.dataset.chat = m.chat;
     }
@@ -230,6 +236,7 @@
     if (m.note) log.prepend(el('p', 'unread', m.note));
     works(m);
     now = m;
+    if (!known) { known = true; for (const [t, more] of early.splice(0)) tell(t, more); }
     if (m.loading && !m.len) { const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('aria-label', 'Loading'); log.append(w); }
     else if (!m.len && !m.asks.length && !m.note) {
       const e = svg(el('div', 'new'), LOGO[m.agent]); e.append(el('b', '', 'What are you looking for?'), m.about); log.append(e);
