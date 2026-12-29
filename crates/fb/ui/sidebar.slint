@@ -192,7 +192,9 @@ export component DockButton inherits Rectangle {
     in property <int> ring-mode: 0;
     in property <float> ring-f: 0.25;
     callback activate();
-    property <length> glyph: self.ring-mode == 2 ? self.width * 0.45 : self.width * 0.55;
+    // What the glyph and the rings go by: the tile itself may be a device pixel longer or shorter along the dock.
+    in property <length> size: self.width;
+    property <length> glyph: self.ring-mode == 2 ? root.size * 0.45 : root.size * 0.55;
     height: self.width;
     border-radius: root.radius;
     border-width: root.ring.alpha > 0 ? 1.3px : 0px;
@@ -227,7 +229,7 @@ export component DockButton inherits Rectangle {
         stroke-line-cap: round;
         stroke-line-join: round;
     }
-    property <length> ring-d: root.width * 0.82;
+    property <length> ring-d: root.size * 0.82;
     if root.ring-mode != 0: Rectangle {
         x: (root.width - root.ring-d) / 2;
         y: (root.height - root.ring-d) / 2;
@@ -308,29 +310,29 @@ export component FootDock inherits Rectangle {
     pure function kind-of(i: int) -> int {
         return i >= 0 && i < root.n ? root.tiles[i].kind : -2;
     }
-    // Every tile's x, y and size in the window, in order (seven slots; the frame tests). A slot past the count is 0 wide.
+    // Every tile's x, y and length along the dock in the window, in order (seven slots; the frame tests). A slot past the count is 0 wide.
     out property <[length]> boxes: [
-        root.absolute-position.x + root.tx(0), root.absolute-position.y + root.ty(0), root.w[0],
-        root.absolute-position.x + root.tx(1), root.absolute-position.y + root.ty(1), root.w[1],
-        root.absolute-position.x + root.tx(2), root.absolute-position.y + root.ty(2), root.w[2],
-        root.absolute-position.x + root.tx(3), root.absolute-position.y + root.ty(3), root.w[3],
-        root.absolute-position.x + root.tx(4), root.absolute-position.y + root.ty(4), root.w[4],
-        root.absolute-position.x + root.tx(5), root.absolute-position.y + root.ty(5), root.w[5],
-        root.absolute-position.x + root.tx(6), root.absolute-position.y + root.ty(6), root.w[6],
+        root.absolute-position.x + root.tx(0), root.absolute-position.y + root.ty(0), root.len[0],
+        root.absolute-position.x + root.tx(1), root.absolute-position.y + root.ty(1), root.len[1],
+        root.absolute-position.x + root.tx(2), root.absolute-position.y + root.ty(2), root.len[2],
+        root.absolute-position.x + root.tx(3), root.absolute-position.y + root.ty(3), root.len[3],
+        root.absolute-position.x + root.tx(4), root.absolute-position.y + root.ty(4), root.len[4],
+        root.absolute-position.x + root.tx(5), root.absolute-position.y + root.ty(5), root.len[5],
+        root.absolute-position.x + root.tx(6), root.absolute-position.y + root.ty(6), root.len[6],
     ];
     // The place of Settings' tile (-1: not in the dock) and its box in the window (the e2e's click).
     property <int> si: root.kind-of(0) == 0 ? 0 : root.kind-of(1) == 0 ? 1 : root.kind-of(2) == 0 ? 2
         : root.kind-of(3) == 0 ? 3 : root.kind-of(4) == 0 ? 4 : root.kind-of(5) == 0 ? 5 : root.kind-of(6) == 0 ? 6 : -1;
     out property <length> box-x: root.si >= 0 ? root.absolute-position.x + root.bx(root.si) : 0px;
     out property <length> box-y: root.si >= 0 ? root.absolute-position.y + root.by(root.si) : 0px;
-    out property <length> box-w: root.si >= 0 ? root.w[root.si] : 0px;
-    out property <length> box-h: root.si >= 0 ? root.w[root.si] : 0px;
+    out property <length> box-w: root.si >= 0 ? root.bw(root.si) : 0px;
+    out property <length> box-h: root.si >= 0 ? root.bh(root.si) : 0px;
     // The place of Downloads' tile and its box (the downloads card hangs by it).
     property <int> di: root.kind-of(0) == 2 ? 0 : root.kind-of(1) == 2 ? 1 : root.kind-of(2) == 2 ? 2
         : root.kind-of(3) == 2 ? 3 : root.kind-of(4) == 2 ? 4 : root.kind-of(5) == 2 ? 5 : root.kind-of(6) == 2 ? 6 : -1;
     out property <length> dl-box-x: root.di >= 0 ? root.absolute-position.x + root.bx(root.di) : 0px;
     out property <length> dl-box-y: root.di >= 0 ? root.absolute-position.y + root.by(root.di) : 0px;
-    out property <length> dl-box-w: root.di >= 0 ? root.w[root.di] : 0px;
+    out property <length> dl-box-w: root.di >= 0 ? root.bw(root.di) : 0px;
 
     property <bool> hovered: ta.has-hover;
     // A lifted tile ends the magnifying: the places are the rest places.
@@ -402,26 +404,44 @@ export component FootDock inherits Rectangle {
         return Px.snap(root.grown[k] * root.fit);
     }
     property <[length]> w: [root.w1(0), root.w1(1), root.w1(2), root.w1(3), root.w1(4), root.w1(5), root.w1(6)];
-    // How far each tile starts from the first one.
-    pure function p1(k: int) -> length {
-        return root.pref(root.w, k) + root.gap * k;
-    }
-    property <[length]> pre: [root.p1(0), root.p1(1), root.p1(2), root.p1(3), root.p1(4), root.p1(5), root.p1(6)];
+    // Along the dock every edge comes from the exact sizes and is rounded by itself, last of all. Worked out from rounded
+    // sizes, each tile that rounded up or down pushed all the others to and fro (Max, 2026-12-29: a slow pointer made the
+    // dock shake). So a tile is at times one device pixel longer or shorter (`len`) than it is thick (`w`).
     property <int> last: max(0, root.n - 1);
-    property <length> long: root.pre[root.last] + root.w[root.last] + 2 * root.pad + 2px;
-    property <length> panel-w: root.vertical ? 42px : root.long;
-    property <length> panel-h: root.vertical ? root.long : 44px;
-    property <length> panel-x: Px.snap(max(1px, (root.width - root.panel-w) / 2));
-    property <length> panel-y: root.vertical ? Px.snap(root.height - 4px - root.panel-h) : 6px;
+    property <length> long: root.g-sum * root.fit + root.gap * root.last + 2 * root.pad + 2px;
+    property <length> begin: root.vertical ? root.height - 4px - root.long : max(1px, (root.width - root.long) / 2);
+    // (The hair more: the ends of a dock that fills its room stand still, at times right between two device pixels.)
+    pure function edge(k: int) -> length {
+        return root.begin + 0.02px + 1px + root.pad + root.pref(root.grown, k) * root.fit + root.gap * k;
+    }
+    pure function s1(k: int) -> length {
+        return Px.snap(root.edge(k));
+    }
+    pure function l1(k: int) -> length {
+        // At rest every tile has the one size.
+        return root.amount <= 0 ? root.w[k] : k < root.n ? Px.snap(root.edge(k) + root.grown[k] * root.fit) - Px.snap(root.edge(k)) : 0px;
+    }
+    property <[length]> from-at: [root.s1(0), root.s1(1), root.s1(2), root.s1(3), root.s1(4), root.s1(5), root.s1(6)];
+    property <[length]> len: [root.l1(0), root.l1(1), root.l1(2), root.l1(3), root.l1(4), root.l1(5), root.l1(6)];
+    property <length> panel-x: root.vertical ? Px.snap(max(1px, (root.width - 42px) / 2)) : Px.snap(root.begin);
+    property <length> panel-y: root.vertical ? Px.snap(root.begin) : 6px;
+    property <length> panel-w: root.vertical ? 42px : Px.snap(root.begin + root.long) - root.panel-x;
+    property <length> panel-h: root.vertical ? Px.snap(root.begin + root.long) - root.panel-y : 44px;
     pure function bx(i: int) -> length {
-        return root.vertical ? Px.snap((root.width - root.w[i]) / 2) : Px.snap(root.panel-x + 1px + root.pad + root.pre[i]);
+        return root.vertical ? Px.snap((root.width - root.w[i]) / 2) : root.from-at[i];
     }
     // A row's tiles stand on one line and grow up out of the panel.
     pure function by(i: int) -> length {
-        return root.vertical ? Px.snap(root.panel-y + 1px + root.pad + root.pre[i]) : Px.snap(root.panel-y + 38px - root.w[i]);
+        return root.vertical ? root.from-at[i] : Px.snap(root.panel-y + 38px) - root.w[i];
+    }
+    pure function bw(i: int) -> length {
+        return root.vertical ? root.w[i] : root.len[i];
+    }
+    pure function bh(i: int) -> length {
+        return root.vertical ? root.len[i] : root.w[i];
     }
     pure function inside(i: int, x: length, y: length) -> bool {
-        return root.w[i] > 0px && x >= root.bx(i) && x < root.bx(i) + root.w[i] && y >= root.by(i) && y < root.by(i) + root.w[i];
+        return root.w[i] > 0px && x >= root.bx(i) && x < root.bx(i) + root.bw(i) && y >= root.by(i) && y < root.by(i) + root.bh(i);
     }
     pure function hit(x: length, y: length) -> int {
         return root.inside(0, x, y) ? 0 : root.inside(1, x, y) ? 1 : root.inside(2, x, y) ? 2
@@ -530,7 +550,7 @@ export component FootDock inherits Rectangle {
         if (moved) { root.reorder(kind, to); }
     }
     function open-menu(i: int) {
-        root.menu(root.kind-of(i), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i), root.w[i], root.w[i]);
+        root.menu(root.kind-of(i), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i), root.bw(i), root.bh(i));
     }
     function point(x: length, y: length) {
         root.at = root.vertical ? y - (root.height - 4px) : x - root.width / 2;
@@ -543,7 +563,7 @@ export component FootDock inherits Rectangle {
                 // The tooltip stands by the tile's rest size: in the row above the size it grows to, in the rail beside.
                 let room = root.vertical ? 0px : 14px;
                 root.tip(root.label-of(root.kind-of(i)), root.absolute-position.x + root.bx(i), root.absolute-position.y + root.by(i) - room,
-                    root.w[i], root.w[i] + room);
+                    root.bw(i), root.bh(i) + room);
             }
         }
     }
@@ -597,8 +617,8 @@ export component FootDock inherits Rectangle {
         x: root.tx(root.from);
         y: root.ty(root.from);
         z: 1;
-        width: root.w[root.from];
-        height: self.width;
+        width: root.bw(root.from);
+        height: root.bh(root.from);
         border-radius: 9px;
         background: Theme.side-flat;
     }
@@ -609,7 +629,9 @@ export component FootDock inherits Rectangle {
         z: root.lifted && i == root.from ? 1 : 0;
         // The others slide aside; the lifted one stays on the pointer.
         animate x, y { duration: root.lifted && i != root.from ? Motion.d(150ms) : 0ms; easing: ease-out; }
-        width: root.w[i];
+        width: root.bw(i);
+        height: root.bh(i);
+        size: root.w[i];
         background: root.colour-at(i);
         ink: root.ink-at(i);
         ring: root.ring-at(i);
