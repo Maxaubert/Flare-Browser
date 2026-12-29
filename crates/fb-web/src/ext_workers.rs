@@ -5,6 +5,10 @@
 //! hears no error (2026-12-28, Bitwarden's "Unlock account": it works the place out from `windows.get` of the page's
 //! window). The app puts every such window at the page's corner itself, so the place is left out.
 //!
+//! `create` answers `undefined` in this engine, window or not, where Chrome answers the window. Bitwarden reads the `id` of
+//! the answer for a passkey: that threw, the site heard "failed" at once and the window stayed empty (Max, 2026-12-29). So
+//! the new window is looked for, by its page among the tabs that were not there before, and that one is the answer.
+//!
 //! `update` with a size or a place changes the engine's own window inside ours and tells the app nothing: the view's box
 //! stays as it was and draws no more, so old pixels of the window show in it (2026-12-28, Bitwarden's page asks for its
 //! width as it starts, and its worker for the whole place when "Unlock account" is clicked again). The app alone says
@@ -30,7 +34,7 @@ pub const SAFE_WINDOWS: &str = r#"(() => {
   let done = false;
   for (const api of [globalThis.chrome, globalThis.browser]) {
     try {
-      const { windows, tabs } = api || {};
+      const { windows, tabs, runtime } = api || {};
       if (!windows || !tabs || typeof windows.remove !== 'function') continue;
       const remove = function remove(id, callback) {
         const all = tabs.query({ windowId: id }).then((l) => tabs.remove(l.map((t) => t.id))).then(() => undefined);
@@ -41,9 +45,28 @@ pub const SAFE_WINDOWS: &str = r#"(() => {
       Object.defineProperty(windows, 'remove', { value: remove, configurable: true, writable: true });
       if (typeof windows.create === 'function') {
         const make = windows.create.bind(windows);
+        const page = (u) => { try { return new URL(u, runtime.getURL('/')).href.split(/[?#]/)[0]; } catch (e) { return ''; } };
         const create = function create(data, callback) {
           if (data && typeof data === 'object') { data = { ...data }; delete data.left; delete data.top; }
-          return typeof callback === 'function' ? make(data, callback) : make(data);
+          const url = data && [].concat(data.url || [])[0], want = url ? page(url) : '';
+          // Asked before the window is there.
+          const before = tabs.query({}).then((l) => new Set(l.map((t) => t.id)));
+          before.catch(() => {});
+          const find = async (made) => {
+            if (made || !want) return made;
+            try {
+              const had = await before;
+              for (let n = 0; n < 60; n++) {
+                const t = (await tabs.query({})).find((t) => !had.has(t.id) && [t.pendingUrl, t.url].some((u) => u && page(u) === want));
+                if (t) return await windows.get(t.windowId, { populate: true });
+                await new Promise((ok) => setTimeout(ok, 50));
+              }
+            } catch (e) {}
+            return made;
+          };
+          if (typeof callback !== 'function') return make(data).then(find);
+          // An error is heard inside the engine's own call only.
+          return make(data, (made) => { if (runtime.lastError || made) callback(made); else find(made).then(callback); });
         };
         Object.defineProperty(windows, 'create', { value: create, configurable: true, writable: true });
       }

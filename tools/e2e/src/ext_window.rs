@@ -118,6 +118,33 @@ fn open_and_remove(run: &mut Run) -> Result<(), String> {
     alive(run)
 }
 
+/// The answer to `windows.create` is the window (2026-12-29, Bitwarden's passkeys: with no answer the site heard "failed" at
+/// once), and the worker hears of that window's end.
+fn says_which(run: &mut Run) -> Result<(), String> {
+    for how in ["passkey", "passkey-promise"] {
+        let w = ask(run, how)?;
+        println!("  the window's number, {how}: {w}");
+        if !w["id"].is_i64() || w["id"] != w["its"] || w["tab"] != true {
+            return Err(format!("{how}: the answer is not the new window: {w}"));
+        }
+        run.wait_for("the passkey's window", WAIT, shown)?;
+        run.script(true, "setTimeout(() => window.close(), 50); 'closing'")?;
+        run.wait_for("the passkey window's end", WAIT, closed)?;
+        let t0 = Instant::now();
+        loop {
+            let gone = ask(run, "gone")?;
+            if gone.as_array().is_some_and(|g| g.contains(&w["id"])) {
+                break;
+            }
+            if t0.elapsed() > WAIT {
+                return Err(format!("{how}: the worker did not hear of its end: {gone}"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    Ok(())
+}
+
 /// The page and the worker ask the engine for another size, as Bitwarden does (2026-12-28): the engine would give it to its
 /// own window only, and the view draws nothing from then on. It does that on a real screen; for a parked window it refuses,
 /// and the refusal is what tells here that it was asked.
@@ -237,6 +264,7 @@ pub fn window(ctx: &Ctx) -> Result<(), String> {
     let (_ext, mut run, id) = begin(ctx, &[])?;
     open_and_remove(&mut run)?;
     open_and_remove(&mut run).map_err(|e| format!("the second time: {e}"))?;
+    says_which(&mut run)?;
     // With a place, as Bitwarden asks: the engine refuses one that is not on the screen, and says so to nobody.
     let said = ask(&mut run, "open-placed")?;
     println!("  with a place: {said}");
