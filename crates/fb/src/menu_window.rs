@@ -61,8 +61,8 @@ struct Want {
     items: Vec<slint::SharedString>,
     glyphs: Vec<slint::SharedString>,
     /// The tab menu's: pinned, may sleep, kept awake, may split, in a split, may move, a web tab, has a link,
-    /// muted, other rooms.
-    flags: [bool; 10],
+    /// muted, other rooms, a tile, a tile away from its home, may be a tile.
+    flags: [bool; 13],
 }
 
 /// Where the panel goes: at the point asked for, kept inside the window.
@@ -114,6 +114,9 @@ fn wanted(app: &AppWindow) -> Option<Want> {
                 app.get_menu_has_link(),
                 app.get_menu_muted(),
                 app.get_menu_can_room(),
+                app.get_menu_tile(),
+                app.get_menu_tile_away(),
+                app.get_menu_can_tile(),
             ],
         });
     }
@@ -124,7 +127,7 @@ fn wanted(app: &AppWindow) -> Option<Want> {
             at: (app.get_bookmark_menu_x(), app.get_bookmark_menu_y()),
             items: bookmarks,
             glyphs: list(app.get_bookmark_menu_glyphs()),
-            flags: [false; 10],
+            flags: [false; 13],
         });
     }
     let site = list(app.get_site_menu_items());
@@ -134,7 +137,7 @@ fn wanted(app: &AppWindow) -> Option<Want> {
             at: (app.get_site_menu_x(), app.get_site_menu_y()),
             items: site,
             glyphs: list(app.get_site_menu_glyphs()),
-            flags: [false; 10],
+            flags: [false; 13],
         });
     }
     let tool = list(app.get_tool_menu_items());
@@ -143,7 +146,7 @@ fn wanted(app: &AppWindow) -> Option<Want> {
         at: (app.get_tool_menu_x(), app.get_tool_menu_y()),
         items: tool,
         glyphs: list(app.get_tool_menu_glyphs()),
-        flags: [false; 10],
+        flags: [false; 13],
     })
 }
 
@@ -294,6 +297,9 @@ impl Ctl {
             link,
             muted,
             room,
+            tile,
+            tile_away,
+            can_tile,
         ] = want.flags;
         w.set_pinned(pinned);
         w.set_can_sleep(sleep);
@@ -305,6 +311,9 @@ impl Ctl {
         w.set_has_link(link);
         w.set_muted(muted);
         w.set_can_room(room);
+        w.set_tile(tile);
+        w.set_tile_away(tile_away);
+        w.set_can_tile(can_tile);
         w.set_glyphs(slint::ModelRc::new(slint::VecModel::from(
             want.glyphs.clone(),
         )));

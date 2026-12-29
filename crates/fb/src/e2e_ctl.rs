@@ -714,6 +714,7 @@ impl Ctl {
         state["window"] = self.win_id.0.into();
         state["windows"] = self.shell.windows_json();
         state["rooms"] = self.shell.rooms_json();
+        state["tiles"] = self.tiles_json(&app);
         state["tool_menu"] = (self.shell.tool_menu())
             .map(|t| {
                 (crate::toolbar::menu(t).into_iter())
@@ -742,7 +743,7 @@ impl Ctl {
                 self.submit(&text);
             }
             Cmd::Pick(i) => {
-                let top = f64::from(app.get_list_top());
+                let top = f64::from(self.list_top(&app));
                 let y = top + f64::from(ROW_PITCH) * i as f64 + 10.0;
                 let acts = self.shell.drag_press(i, y, top);
                 self.shell.drag_release();
@@ -762,7 +763,7 @@ impl Ctl {
             Cmd::DragStart(i) => {
                 let scale = app.window().scale_factor().max(0.1);
                 let x = app.get_sidebar_w() as f32 / scale / 2.0;
-                let y = app.get_list_top() + ROW_PITCH * i as f32 + 15.0;
+                let y = self.list_top(&app) + ROW_PITCH * i as f32 + 15.0;
                 self.tab_press(i, x, y);
             }
             Cmd::DragTo(x, y, None) => self.tab_drag_at(x, y),
@@ -789,7 +790,7 @@ impl Ctl {
                 self.apply(acts);
             }
             Cmd::Menu(i) => {
-                let top = app.get_list_top();
+                let top = self.list_top(&app);
                 let x = app.get_sidebar_w() as f32 / app.window().scale_factor() - 30.0;
                 self.open_menu(i, x, top + ROW_PITCH * i as f32 + 15.0);
             }
@@ -804,7 +805,7 @@ impl Ctl {
             Cmd::Sidebar => self.shell.toggle_sidebar(),
             Cmd::Resize(w, h) => app.window().set_size(slint::PhysicalSize::new(w, h)),
             Cmd::Drag { from, to } => {
-                let top = f64::from(app.get_list_top());
+                let top = f64::from(self.list_top(&app));
                 let p = f64::from(ROW_PITCH);
                 let start = top + p * from as f64 + 10.0;
                 // The leading edge passes the middle of the row before the slot (down) or of the slot's row (up).
@@ -1117,6 +1118,14 @@ impl Ctl {
             Cmd::RoomColour(k, colour) => self.shell.set_room_colour(k, colour),
             Cmd::RoomRemove(k) => self.shell.remove_room(k),
             Cmd::RoomClose(k) => self.close_room(k),
+            Cmd::TileOpen(i) => {
+                if let Some(t) = self.tile_id(i) {
+                    self.tile_open(&t);
+                }
+            }
+            Cmd::TileCarry(i, to) => self.tile_carry_e2e(&app, i, Some(to)),
+            Cmd::TileOut(i) => self.tile_carry_e2e(&app, i, None),
+            Cmd::TilesToggle => self.toggle_tiles(),
             Cmd::CloseAllWindows => fb_win::loop_window::post_close_to_all(),
             Cmd::StayReady => self.toggle_stay_ready(),
             Cmd::QuitForReal => self.quit_for_real(),

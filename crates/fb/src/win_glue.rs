@@ -274,7 +274,7 @@ impl Ctl {
                     c.shell.restore_window(&saved, page_rect(&app));
                 }
                 c.open_handed();
-                if c.shell.tabs().is_empty() {
+                if c.shell.active().is_none() {
                     let acts = c.shell.new_blank_tab();
                     c.apply(acts);
                 }
@@ -297,7 +297,7 @@ impl Ctl {
             && self.select(from)
         {
             self.shell.refill();
-            if self.shell.tabs().is_empty() {
+            if self.shell.active().is_none() {
                 self.close_window_now(from);
             } else {
                 self.sync();
@@ -326,7 +326,7 @@ impl Ctl {
             && self.select(from)
         {
             self.shell.refill();
-            if self.shell.tabs().is_empty() {
+            if self.shell.active().is_none() {
                 self.close_window_now(from);
             } else {
                 self.sync();

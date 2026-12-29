@@ -319,6 +319,11 @@ pub enum Cmd {
     RoomRemove(usize),
     /// Remove's "Close tabs".
     RoomClose(usize),
+    /// Tiles (docs/tiles.md): a click on one, one dragged to another's place or out to the list's top, the setting.
+    TileOpen(usize),
+    TileCarry(usize, usize),
+    TileOut(usize),
+    TilesToggle,
     /// winit's own window is destroyed: no wake-up of the event loop arrives after this.
     LoseLoopWindow,
     /// The detached window's own close (its title bar's X).
@@ -848,6 +853,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         }
         "room-remove" => Cmd::RoomRemove(index("index")?),
         "room-close" => Cmd::RoomClose(index("index")?),
+        "tile-open" => Cmd::TileOpen(index("index")?),
+        "tile-carry" => Cmd::TileCarry(index("index")?, index("to")?),
+        "tile-out" => Cmd::TileOut(index("index")?),
+        "tiles-toggle" => Cmd::TilesToggle,
         "lose-loop-window" => Cmd::LoseLoopWindow,
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {

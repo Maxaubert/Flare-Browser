@@ -97,6 +97,8 @@ pub(super) struct WinState {
     pub(super) popup_focus_due: bool,
     /// The centered address bar (PR 13).
     pub(super) omni: Omni,
+    /// The tile whose home the open bar changes.
+    pub(super) home_edit: Option<String>,
     /// The quick message bar (Ctrl+Space, docs/quick-message.md): open, closed, or fading out (or pinching to a dot
     /// after a send), as the centered bar. It is drawn in a window of its own over the live page
     /// (`quick_window.rs`): only a background set to Blur or Both needs the page's still (`quick_still`).
@@ -192,6 +194,7 @@ impl WinState {
             switch: None,
             walk_left: false,
             omni: Omni::Closed,
+            home_edit: None,
             quick: Omni::Closed,
             quick_still: false,
             pick: None,

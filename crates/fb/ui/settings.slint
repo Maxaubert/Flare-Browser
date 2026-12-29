@@ -15,6 +15,7 @@ import { WallpaperPicker, NewThumb } from "newtab.slint";
 import { Accordion } from "accordion.slint";
 import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow, DotGrid } from "appearance.slint";
 import { RoomList, RoomItem } from "rooms.slint";
+import { TileList } from "tiles.slint";
 
 // The settings search (pick 6.4A): whether every word of the query is in a text (a case-blind substring match). Rust
 // answers it (`settings_find.rs`): Slint's strings have no "contains".
@@ -51,6 +52,7 @@ export global SettingsKeys {
     out property <string> zoom: "page zoom size bigger smaller larger text percent default sites ctrl plus minus";
     out property <string> hide-fwd: "hide forward button back arrow next navigation layout when it cannot go";
     out property <string> tab-slide: "tab switch effect slide fade animation another tab page rises fades switch";
+    out property <string> tab-tiles: "tiles in the sidebar essentials favourites favorites pinned icons boxes grid home address";
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
     out property <string> rooms: "rooms room project projects workspace group tabs sets switch new room name colour remove ctrl+shift+page down up";
@@ -1018,7 +1020,7 @@ export component SettingsPage inherits Rectangle {
         || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place)));
     property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd)
         || root.shows(0, SettingsKeys.zoom);
-    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep)
+    property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-tiles) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep)
         || root.shows(2, SettingsKeys.rooms);
     property <bool> n-edit: root.newtab-web && root.shows(3, SettingsKeys.nt-edit);
     property <bool> n-above-count: root.n-edit
@@ -1314,8 +1316,15 @@ export component SettingsPage inherits Rectangle {
                     checked: root.tab-slide;
                     toggled => { root.tab-slide-toggled(); }
                 }
-                if root.shows(2, SettingsKeys.tab-colours): SwitchRow {
+                if root.shows(2, SettingsKeys.tab-tiles): SwitchRow {
                     divider: root.shows(2, SettingsKeys.tab-slide);
+                    title: "Tiles in the sidebar";
+                    line: "Right-click a tab to add it. It opens at its home address after a restart.";
+                    checked: TileList.on;
+                    toggled => { TileList.toggled(); }
+                }
+                if root.shows(2, SettingsKeys.tab-colours): SwitchRow {
+                    divider: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-tiles);
                     title: "Coloured tabs";
                     line: "Each site's colour. Needs the Inset or Quiet Pro window.";
                     checked: root.tab-colours;
@@ -1332,7 +1341,7 @@ export component SettingsPage inherits Rectangle {
                     }
                 }
                 if root.shows(2, SettingsKeys.tab-sleep): StackRow {
-                    divider: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-colours);
+                    divider: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-tiles) || root.shows(2, SettingsKeys.tab-colours);
                     title: "Tab sleeping";
                     line: "Unused tabs sleep to save memory. Times: settings.json, under sleep.";
                 }

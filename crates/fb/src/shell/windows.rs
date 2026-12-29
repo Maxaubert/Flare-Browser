@@ -124,7 +124,11 @@ impl Shell {
 
     /// Forgets a window that never got a tab (it could not be made).
     pub fn drop_empty_window(&mut self, id: WinId) {
-        if self.parked.get(&id).is_some_and(|w| w.tabs.is_empty()) {
+        if self
+            .parked
+            .get(&id)
+            .is_some_and(|w| w.tabs.active().is_none())
+        {
             self.parked.remove(&id);
             // The saved window it was made for still waits for one.
             for (win, _) in &mut self.unopened {
@@ -178,6 +182,12 @@ impl Shell {
         self.close_menu();
         self.close_ext_popup("its window closed");
         let heir = self.normal_beside(id).filter(|_| closed.is_none());
+        let mut tiles = Vec::new();
+        if heir.is_some() && self.win.tabs.tile_count() > 0 {
+            self.end_full();
+            self.drop_hold();
+            tiles = self.park_tiles();
+        }
         let leaving = heir
             .filter(|_| self.win.tabs.has_rooms())
             .map(|w| (w, self.park_rooms()));
@@ -224,6 +234,13 @@ impl Shell {
         if let Some((dest, rooms)) = leaving {
             self.take_in_rooms(dest, rooms);
         }
+        if let Some(dest) = heir.filter(|_| !tiles.is_empty()) {
+            let back = self.win_id;
+            if self.select(dest) {
+                self.take_in_tiles(tiles);
+                self.select(back);
+            }
+        }
         self.sync_rooms_on();
         true
     }
@@ -255,7 +272,9 @@ impl Shell {
             self.close_glance();
         }
         let page = self.app_page_of(id);
-        let pinned = self.win.tabs.get(id).is_some_and(|t| t.pinned);
+        let Some(tab) = self.win.tabs.get(id).cloned() else {
+            return false;
+        };
         if self.has_view(id) {
             // A suspended page is woken first: the engine does not move one that sleeps well.
             if self.woke_from_level_1(id) {
@@ -317,7 +336,7 @@ impl Shell {
             return true;
         }
         let before = self.active().map(str::to_string);
-        self.win.tabs.insert(id, pinned, true);
+        self.win.tabs.insert(&tab, true);
         if let Some(p) = page {
             self.win.app_tabs.adopt(id, p);
         }

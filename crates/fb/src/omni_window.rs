@@ -414,8 +414,13 @@ impl Ctl {
         self.win.owin.open_ms = None;
         crate::look::join(w, &app);
         w.set_open(true);
-        let url = app.get_url();
-        w.invoke_show(url);
+        // A tile's home is changed in it (docs/tiles.md): it shows that, not the page's address.
+        let home = self.shell.home_edited().map(slint::SharedString::from);
+        w.set_hint(match home {
+            Some(_) => "Home address of this tile".into(),
+            None => "Search or type an address".into(),
+        });
+        w.invoke_show(home.unwrap_or_else(|| app.get_url()));
         self.win.owin.dims = self.win.backdrop.search().index() != 0;
         self.win.owin.rows.clear();
         self.sync_omni_rows();

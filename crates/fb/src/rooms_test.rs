@@ -203,7 +203,7 @@ fn a_typed_name_is_said_at_each_letter() {
     });
     save("rooms-typed-before", app.window());
     // The first room's field, as in the picture.
-    let position = slint::LogicalPosition::new(700.0, 680.0);
+    let position = slint::LogicalPosition::new(700.0, 748.0);
     let button = PointerEventButton::Left;
     let w = app.window();
     w.dispatch_event(WindowEvent::WindowActiveChanged(true));
@@ -271,8 +271,8 @@ fn remove_asks_what_happens_to_the_tabs() {
         let p = tone(dark);
         // The window, Remove, and the two answers (as in the pictures).
         for (size, remove, close) in [
-            ((1280u32, 900u32), (1180.0, 671.0), (598.0, 746.0)),
-            ((560, 900), (493.0, 762.0), (377.0, 814.0)),
+            ((1280u32, 900u32), (1180.0, 739.0), (598.0, 814.0)),
+            ((560, 1000), (493.0, 846.0), (377.0, 916.0)),
         ] {
             let app = h3_settings_window(&t, size.0, size.1, crate::settings_nav::TABS);
             set(&app, &p, &["Kitchen renovation", "Work"], 0);

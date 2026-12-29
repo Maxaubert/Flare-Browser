@@ -110,6 +110,9 @@ pub struct SavedTab {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    /// A tile (docs/tiles.md), and `url` is its home: where it was in the run before is not kept. It is saved as pinned
+    /// too, so a build that knows no tiles shows a pinned tab. Written only when set.
+    pub tile: bool,
     /// The person said "keep awake" for it: it never sleeps (spec section 10.1). Written only when set, so a file
     /// without it is still version 1.
     pub awake: bool,
@@ -230,6 +233,7 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
                     .map(clean_title)
                     .unwrap_or_default(),
                 pinned: o.get("pinned").and_then(Value::as_bool) == Some(true),
+                tile: false,
                 awake: o.get("awake").and_then(Value::as_bool) == Some(true),
                 by_page: o.get("by_page").and_then(Value::as_bool) == Some(true),
                 icon: o
@@ -244,10 +248,12 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
                     .and_then(Value::as_str)
                     .and_then(SavedTint::from_word),
             };
+            let web = |u: &str| u.starts_with("https://") || u.starts_with("http://");
+            tab.tile =
+                tab.pinned && web(&tab.url) && o.get("tile").and_then(Value::as_bool) == Some(true);
             // An icon and its colour (when a file has an icon) are kept only with their own http(s) address (a file from before the
             // address was saved may have misfiled them under another site). The shell checks the site.
-            let web = tab.icon_url.starts_with("https://") || tab.icon_url.starts_with("http://");
-            if !web {
+            if !web(&tab.icon_url) {
                 tab.icon_url = String::new();
                 if o.contains_key("icon") {
                     tab.icon = None;
@@ -261,8 +267,9 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
 }
 
 fn parse_closed(v: &Value) -> Option<ClosedTab> {
-    // The closed list never keeps an icon or a colour (they belong to open tabs only).
+    // The closed list never keeps an icon or a colour (they belong to open tabs only), and a tile does not close.
     let tab = SavedTab {
+        tile: false,
         icon: None,
         tint: None,
         ..parse_tab(v)?
@@ -305,7 +312,7 @@ pub fn parse_session(raw: &str) -> Result<Loaded, String> {
 /// The tabs as kept, the place of the tab in front, and where in the file each kept tab stood.
 type ReadTabs = (Vec<SavedTab>, usize, Vec<usize>);
 
-/// The tab list and the place of the tab in front: bad entries dropped, pinned tabs first, at most
+/// The tab list and the place of the tab in front: bad entries dropped, tiles and pinned tabs first, at most
 /// [`MAX_TABS`] (the tab in front is kept through the cut). The tab in front follows its tab through the
 /// moves; when it was dropped, the first tab is.
 fn read_tabs(o: &Map<String, Value>) -> Result<ReadTabs, String> {
@@ -324,8 +331,8 @@ fn read_tabs(o: &Map<String, Value>) -> Result<ReadTabs, String> {
         .enumerate()
         .filter_map(|(i, v)| parse_tab(v).map(|t| (i, t)))
         .collect();
-    let (pinned, rest): (Vec<_>, Vec<_>) = good.into_iter().partition(|(_, t)| t.pinned);
-    let mut ordered: Vec<(usize, SavedTab)> = pinned.into_iter().chain(rest).collect();
+    let mut ordered = good;
+    ordered.sort_by_key(|(_, t)| (!t.tile, !t.pinned));
     // The tab in front past the cut takes the last kept place, so the cut never costs it (the tabs before
     // it are all kept, so pinned tabs stay first).
     if let Some(at) = want.and_then(|w| ordered.iter().position(|(i, _)| *i == w))
@@ -620,6 +627,9 @@ fn read_closed(o: &Map<String, Value>) -> Vec<ClosedTab> {
 
 fn tab_json(t: &SavedTab) -> Value {
     let mut v = json!({"url": t.url, "title": t.title, "pinned": t.pinned});
+    if t.tile {
+        v["tile"] = json!(true);
+    }
     if t.awake {
         v["awake"] = json!(true);
     }
@@ -778,6 +788,30 @@ mod tests {
             }],
             ..Session::default()
         }
+    }
+
+    #[test]
+    fn a_tile_is_saved_and_a_session_without_one_does_not_change() {
+        let mut s = sample();
+        assert!(!session_json(&s).contains("tile"));
+        // In the file they may stand anywhere: tiles, pinned tabs, others.
+        s.tabs[1].pinned = true;
+        s.tabs[1].tile = true;
+        let text = session_json(&s);
+        // A build that knows no tiles reads a pinned tab at the home address.
+        assert!(text.contains("\"pinned\"") && text.contains("\"tile\""));
+        let back = parse_session(&text).unwrap();
+        assert_eq!(back.version, SESSION_VERSION);
+        let tiles: Vec<bool> = back.session.tabs.iter().map(|t| t.tile).collect();
+        assert_eq!(tiles, [true, false, false]);
+        assert_eq!(back.session.tabs[1].title, "Pinned");
+        // The tab in front follows its tab.
+        assert_eq!(back.session.active, 0);
+        // A tile needs a site for its home, and is pinned.
+        let bad = r#"{"version":2,"windows":[{"tabs":[{"url":"about:blank","pinned":true,"tile":true},
+            {"url":"https://a.example/","tile":true}]}]}"#;
+        let back = parse_session(bad).unwrap().session;
+        assert!(back.tabs.len() == 2 && back.tabs.iter().all(|t| !t.tile));
     }
 
     #[test]

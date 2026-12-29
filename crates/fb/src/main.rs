@@ -89,6 +89,9 @@ mod sun;
 mod tab_colour;
 mod tab_motion;
 mod tab_slide;
+mod tiles_glue;
+#[cfg(test)]
+mod tiles_test;
 mod win_ui;
 // The version resource text is built by `build.rs`; its tests run here.
 #[cfg(test)]
@@ -715,6 +718,8 @@ struct Ctl {
     /// The keys the e2e typed as Windows delivers them (`os-key`), and where each went.
     os_keys: Vec<serde_json::Value>,
     tab_effect: bool,
+    /// Tiles are boxes over the tab list, not rows of it (docs/tiles.md).
+    tiles_on: bool,
     tab_effect_file: std::path::PathBuf,
     /// Each tab's decoded icon, by the icon's count.
     icons: HashMap<String, (u64, u32, Option<slint::Image>)>,
@@ -2223,8 +2228,10 @@ impl Ctl {
         self.sync_page_full(&app);
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
-        let mut rows: Vec<TabRow> = v.rows.iter().map(|r| self.row(r)).collect();
-        self.sync_tab_motion(&app, &v, &mut rows);
+        self.show_tiles(&app, &v.rows);
+        let listed = &v.rows[self.win.tiles.shown..];
+        let mut rows: Vec<TabRow> = listed.iter().map(|r| self.row(r)).collect();
+        self.sync_tab_motion(&app, listed, &mut rows);
         if rows.len() == self.win.rows.row_count() {
             for (i, r) in rows.into_iter().enumerate() {
                 if self.win.rows.row_data(i).as_ref() != Some(&r) {
@@ -2299,6 +2306,9 @@ impl Ctl {
             app.set_menu_has_link(v.rows.get(i).is_some_and(|r| r.has_link));
             app.set_menu_muted(v.rows.get(i).is_some_and(|r| r.muted));
             app.set_menu_can_room(self.shell.tabs().has_rooms());
+            app.set_menu_tile(v.rows.get(i).is_some_and(|r| r.tile));
+            app.set_menu_tile_away(v.rows.get(i).is_some_and(|r| r.tile_away));
+            app.set_menu_can_tile(self.tiles_on && v.rows.get(i).is_some_and(|r| r.can_tile));
         }
         self.show_split(&app, v.split.as_ref());
         let glance = v.glance.as_ref();
@@ -2675,10 +2685,9 @@ impl Ctl {
 
     /// The shell's rows reach the motion: it hands back each row's offset, unborn and bump, and the ghost rows.
     /// Off (plain rows, no ghosts) under `--e2e` and when the window's motions are reduced.
-    fn sync_tab_motion(&mut self, app: &AppWindow, v: &ShellView, rows: &mut [TabRow]) {
+    fn sync_tab_motion(&mut self, app: &AppWindow, listed: &[RowView], rows: &mut [TabRow]) {
         let carried = self.shell.carry_id().map(str::to_string);
-        self.win.tab_ins = v
-            .rows
+        self.win.tab_ins = listed
             .iter()
             .map(|r| tab_motion::RowIn {
                 id: r.id.clone(),

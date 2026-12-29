@@ -336,6 +336,9 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
   `fb-store/src/forget.rs` (`to_value`, `from_value`, `forget_in`): each copy owes it in `backups\owed.json` until done. The C runtime is static (`.cargo/config.toml`). e2e `default-browser-row`, `open-url-handoff`, `backup-*`.
 - Rooms ([docs/rooms.md](docs/rooms.md)): `Shell::tabs()` is the room in front only; code about every tab uses `all_tabs`,
   `all_ids` or `get_any`. `session.json` is version 3 only while a window has rooms. e2e `rooms*`.
+- Tiles ([docs/tiles.md](docs/tiles.md)): a tile is a tab (`PageTab::tile`, always first and pinned) with a home in `Shell::tiles`
+  (`shell/tiles.rs`). The grid is `ui/tiles.slint` + `tiles_glue.rs`; the list's rows start after `win.tiles.shown` tabs, so a
+  row number from the window goes through `Ctl::tab_at_row` and a list top through `Ctl::list_top`. e2e `tiles*`.
 - `tools/ram`: `fb-ram`, the RAM tool (private working set of the job's processes, `fb_win::mem`). Run by hand before a
   merge that touches the engine, tabs or terminal: `fb-ram --exe target/release/FlareBrowser.exe --runs 3 --out <tmp>`,
   then copy the table into `docs/ram.md`. CI runs `--quick` only. Results: [docs/ram.md](docs/ram.md).

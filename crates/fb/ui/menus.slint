@@ -117,6 +117,10 @@ export component PopupMenu inherits Window {
     in property <bool> muted;
     // The window has other rooms: "Move to room..." shows.
     in property <bool> can-room;
+    // A tile (docs/tiles.md): no Pin, Split or Move to room. One away from its home; and a tab that can become a tile.
+    in property <bool> tile;
+    in property <bool> tile-away;
+    in property <bool> can-tile;
     // The site card: wider, for its words.
     in property <bool> wide;
     in property <[string]> items;
@@ -132,16 +136,17 @@ export component PopupMenu inherits Window {
     out property <length> want-w: root.tab ? 188px : min(root.wide ? 248px : max(208px, root.rooms-w * 1px), root.max-w - 8px);
     // The tab menu's rows (counted here: a layout's preferred height does not follow its `if` rows before it is
     // drawn): six always, and the ones the flags add. 28 px a row, the line and the padding 17 px.
-    property <int> tab-count: 6 + (root.web-tab ? 2 : 0) + (root.has-link ? 1 : 0) + (root.can-sleep ? 1 : 0)
-        + (root.can-split ? 1 : 0) + (root.in-split ? 2 : 0) + (root.can-move ? 1 : 0)
-        + (root.can-room ? 1 : 0);
+    property <int> tab-count: 6 + (root.can-tile ? 1 : 0) + (root.tile ? 1 : 0) + (root.tile-away ? 2 : 0) + (root.web-tab ? 2 : 0) + (root.has-link ? 1 : 0) + (root.can-sleep ? 1 : 0)
+        + (root.can-split && !root.tile ? 1 : 0) + (root.in-split ? 2 : 0) + (root.can-move ? 1 : 0)
+        + (root.can-room && !root.tile ? 1 : 0);
     property <length> tab-h: root.tab-count * 28px + 17px;
     out property <length> want-h: root.tab ? min(root.tab-h, max(36px, root.max-h - 8px)) : MenuFit.panel-h(root.items.length, root.max-h);
     out property <length> rows-content-h: root.items.length * 28px;
     out property <length> rows-view-h: root.want-h - 8px;
     // The tab menu's rows: 0 new tab, 1 reload, 2 pin or unpin, 3 close, 4 sleep now, 5 keep awake or allow sleep,
     // 6 split with current tab, 7 remove from split, 8 separate all, 9 move to new window, 10 duplicate, 11 copy link,
-    // 12 mute or unmute, 13 new private window, 14 move to room.
+    // 12 mute or unmute, 13 new private window, 14 move to room,
+    // 15 add to tiles or remove tile, 16 go to home, 17 use this page as home, 18 change address.
     callback tab-picked(int);
     callback picked(int);
 
@@ -201,7 +206,27 @@ export component PopupMenu inherits Window {
                     icon: root.muted ? Glyphs.volume : Glyphs.volume-off;
                     picked => { root.tab-picked(12); }
                 }
-                MenuItem {
+                if root.tile-away: MenuItem {
+                    label: "Go to home";
+                    icon: Glyphs.home;
+                    picked => { root.tab-picked(16); }
+                }
+                if root.tile-away: MenuItem {
+                    label: "Use this page as home";
+                    icon: Glyphs.target;
+                    picked => { root.tab-picked(17); }
+                }
+                if root.tile: MenuItem {
+                    label: "Change address...";
+                    icon: Glyphs.sliders;
+                    picked => { root.tab-picked(18); }
+                }
+                if root.tile || root.can-tile: MenuItem {
+                    label: root.tile ? "Remove tile" : "Add to tiles";
+                    icon: root.tile ? Glyphs.minus-circle : Glyphs.grid;
+                    picked => { root.tab-picked(15); }
+                }
+                if !root.tile: MenuItem {
                     label: root.pinned ? "Unpin tab" : "Pin tab";
                     icon: root.pinned ? Glyphs.pin-off : Glyphs.pin;
                     picked => { root.tab-picked(2); }
@@ -211,12 +236,12 @@ export component PopupMenu inherits Window {
                     icon: Glyphs.window-new;
                     picked => { root.tab-picked(9); }
                 }
-                if root.can-room: MenuItem {
+                if root.can-room && !root.tile: MenuItem {
                     label: "Move to room...";
                     icon: Glyphs.door;
                     picked => { root.tab-picked(14); }
                 }
-                if root.can-split: MenuItem {
+                if root.can-split && !root.tile: MenuItem {
                     label: "Split with current tab";
                     icon: Glyphs.split;
                     picked => { root.tab-picked(6); }
@@ -252,7 +277,7 @@ export component PopupMenu inherits Window {
                     }
                 }
                 MenuItem {
-                    label: "Close tab";
+                    label: root.tile ? "Close page" : "Close tab";
                     icon: Glyphs.menu-close;
                     picked => { root.tab-picked(3); }
                 }

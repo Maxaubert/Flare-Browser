@@ -574,6 +574,10 @@ fn start(
         tab_effect: tab_slide::enabled_from(
             &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_slide::SETTINGS_KEY),
         ),
+        tiles_on: settings_file::read(&profile.join(names::SETTINGS_FILE))
+            .get(tiles_glue::SETTINGS_KEY)
+            .as_bool()
+            .unwrap_or(true),
         tab_effect_file: profile.join(names::SETTINGS_FILE),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
@@ -887,7 +891,7 @@ impl Ctl {
                         return;
                     };
                     c.shell.restore_window(&saved, page_rect(&app));
-                    if c.shell.tabs().is_empty() {
+                    if c.shell.active().is_none() {
                         c.close_window_now(id);
                         return;
                     }

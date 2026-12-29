@@ -9,6 +9,7 @@ import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
 import { SiteMark } from "page.slint";
 import { RoomList, RoomSwitch } from "rooms.slint";
+import { TileList, TileGrid } from "tiles.slint";
 
 export struct TabRow {
     id: string,
@@ -1292,7 +1293,7 @@ export component Sidebar inherits Rectangle {
     in property <string> agent-front;
     callback agent-open(string);
     property <length> agent-slot: root.collapsed ? 36px : 46px;
-    property <int> agents-shown: max(1, min(4, min(root.agents.length, floor((body.height - root.now-h) * 0.4 / root.agent-slot))));
+    property <int> agents-shown: max(1, min(4, min(root.agents.length, floor((body.height - grid.height - root.now-h) * 0.4 / root.agent-slot))));
     out property <length> agents-h: root.agents.length == 0 ? 0px : root.agents-shown * root.agent-slot + 9px;
     out property <length> agents-y: agents-box.absolute-position.y;
     // The chats beside the page (`chat_list.rs`), above the agents: at most 4 rows and a third of the room there; the rest
@@ -1305,9 +1306,9 @@ export component Sidebar inherits Rectangle {
     callback chat-row(string);
     callback chat-drop(string);
     callback chats-all();
-    property <length> chats-room: body.height - root.now-h - root.agents-h - root.agent-slot - 9px - 68px;
+    property <length> chats-room: body.height - grid.height - root.now-h - root.agents-h - root.agent-slot - 9px - 68px;
     property <length> chats-more-h: root.chats-more && root.chats-room >= 32px ? 32px : 0px;
-    property <int> chats-shown: max(1, min(4, min(root.chats.length, floor((body.height - root.now-h - root.agents-h - root.chats-more-h) * 0.34 / root.agent-slot))));
+    property <int> chats-shown: max(1, min(4, min(root.chats.length, floor((body.height - grid.height - root.now-h - root.agents-h - root.chats-more-h) * 0.34 / root.agent-slot))));
     out property <length> chats-h: root.chats.length == 0 || root.chats-room < 0px ? 0px : root.chats-shown * root.agent-slot + root.chats-more-h + 9px;
     out property <length> chats-y: chats-box.absolute-position.y;
     property <int> chat-hov: -1;
@@ -1339,7 +1340,7 @@ export component Sidebar inherits Rectangle {
     in property <NowCard> now-card;
     callback media(int);
     property <length> now-slot: root.collapsed ? 36px : root.now-card.controls ? 82px : 48px;
-    property <length> now-room: body.height - (root.agents.length > 0 ? root.agent-slot + 9px : 0px);
+    property <length> now-room: body.height - grid.height - (root.agents.length > 0 ? root.agent-slot + 9px : 0px);
     out property <length> now-h: root.now-card.shown && root.now-room - root.now-slot >= 64px ? root.now-slot : 0px;
     out property <length> now-y: now-box.absolute-position.y;
 
@@ -1420,7 +1421,7 @@ export component Sidebar inherits Rectangle {
     // with the New tab row when it is the last one.
     property <length> list-was;
     changed list-h => {
-        if (root.list-h < root.list-was && root.mark-i >= 0) {
+        if (root.list-h < root.list-was && root.mark-i >= 0 && !TileList.front) {
             root.front-in-sight(root.mark-i * 32px, root.mark-i == root.rows.length - 1 ? list.content-height : root.mark-i * 32px + 32px);
         }
         root.list-was = root.list-h;
@@ -1433,6 +1434,11 @@ export component Sidebar inherits Rectangle {
     callback room-menu(length, length, length, length);
     out property <length> room-y: room.absolute-position.y;
     out property <length> room-h: room.height;
+    // The tiles over the list (docs/tiles.md; 0 high: none), and one is carried (Escape puts it back).
+    out property <length> tiles-y: grid.absolute-position.y;
+    out property <length> tiles-h: grid.height;
+    out property <bool> tile-lifted: grid.lifted;
+    public function cancel-tile-drag() { grid.cancel(); }
     // Another room's tabs: the list stands where that room's front tab shows, never past its end.
     property <int> room-id: RoomList.front-id;
     changed room-id => {
@@ -1459,11 +1465,21 @@ export component Sidebar inherits Rectangle {
         }
         body := Rectangle {
             vertical-stretch: 1;
-            list := Flickable {
+            // The tiles (docs/tiles.md), over the list: no height with none. Placed by hand: in the layout, their limit would
+            // go by a height that goes by theirs.
+            grid := TileGrid {
                 x: 0px;
                 y: 0px;
                 width: parent.width;
-                height: max(0px, body.height - root.now-h - root.agents-h - root.chats-h);
+                collapsed: root.collapsed;
+                most: body.height * 0.4;
+                tip(t, x, y, w, h) => { root.tip(t, x, y, w, h); }
+            }
+            list := Flickable {
+                x: 0px;
+                y: grid.height;
+                width: parent.width;
+                height: max(0px, body.height - grid.height - root.now-h - root.agents-h - root.chats-h);
                 // An opening row's negative tail is left out: the scroll to the end (`changed row-count`) runs once, while
                 // that row still grows, and must land where the list ends when it is done.
                 content-height: max(self.height, root.rows.length * 32px + max(0px, root.tab-tail) + 32px + 4px);
@@ -1508,7 +1524,7 @@ export component Sidebar inherits Rectangle {
                     border-radius: Theme.radius-row;
                     background: root.tinted && root.mark-i >= 0 && root.mark-i < root.rows.length && root.rows[root.mark-i].coloured
                         ? root.rows[root.mark-i].tint : Theme.text.with-alpha(root.collapsed ? 0.14 : 0.09);
-                    visible: root.mark-i >= 0 && !root.carrying;
+                    visible: root.mark-i >= 0 && !root.carrying && !TileList.front;
                     // In the rail the chip is all there is of the title: a short accent bar on its left edge (mockup 9.10,
                     // "the front tab keeps an accent bar") says which icon is the front tab, in any theme (look W3).
                     if root.collapsed: Rectangle {

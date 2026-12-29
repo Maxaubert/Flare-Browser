@@ -9,6 +9,7 @@ import { Sidebar, TabRow, GhostRow, BookmarkItem, DockTile, AgentRow, NowCard } 
 import { WebBar, NavButtons, ToolRow, PrivateChip, ExtButtonItem, WebButton, PermIcon } from "bar.slint";
 import { Tip } from "tip.slint";
 import { RoomList, RoomItem } from "rooms.slint";
+import { TileList, TileItem } from "tiles.slint";
 import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
 import { GlanceLayer } from "glance.slint";
@@ -182,6 +183,7 @@ export { SettingsFind, SettingsSections, DefaultBrowser } from "settings.slint";
 export { ClearData }
 export { Appear, ThemeSwatch } from "appearance.slint";
 export { RoomList, RoomItem }
+export { TileList, TileItem }
 export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
 // Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
@@ -735,6 +737,10 @@ export component AppWindow inherits Window {
     callback dock-reorder(int, int);
     out property <bool> dock-lifted: side.dock-lifted;
     public function cancel-dock-drag() { side.cancel-dock-drag(); }
+    out property <length> tiles-y: side.tiles-y;
+    out property <length> tiles-h: side.tiles-h;
+    out property <bool> tile-lifted: side.tile-lifted;
+    public function cancel-tile-drag() { side.cancel-tile-drag(); }
     in property <bool> show-history;
     in property <bool> show-bookmarks;
     in property <bool> show-shield;
@@ -985,6 +991,10 @@ export component AppWindow inherits Window {
     in property <bool> menu-has-link;
     in property <bool> menu-muted;
     in property <bool> menu-can-room;
+    // A tile (docs/tiles.md), one away from its home, and a tab that can become one.
+    in property <bool> menu-tile;
+    in property <bool> menu-tile-away;
+    in property <bool> menu-can-tile;
     // The room row's list opens (its box).
     callback room-menu(length, length, length, length);
     // The tooltip's bubble drawn by Slint: only when its own window could not show (PR 23), and never over the page.
@@ -1244,6 +1254,10 @@ export component AppWindow inherits Window {
         capture-key-pressed(event) => {
             if (side.dock-lifted && event.text == Key.Escape) {
                 side.cancel-dock-drag();
+                return accept;
+            }
+            if (side.tile-lifted && event.text == Key.Escape) {
+                side.cancel-tile-drag();
                 return accept;
             }
             if (root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {

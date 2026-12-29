@@ -63,6 +63,7 @@ mod tab_spam;
 mod tabs;
 mod term;
 mod term_ready;
+mod tiles;
 mod tips;
 mod toolbar_pins;
 mod windows;
@@ -428,6 +429,10 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("rooms-windows", rooms::windows, Needs::Nothing),
     ("rooms-helper", rooms::helper, Needs::Nothing),
     ("rooms-terminal", rooms::terminal, Needs::Nothing),
+    ("tiles", tiles::tiles, Needs::Nothing),
+    ("tiles-restart", tiles::restart, Needs::Nothing),
+    ("tiles-drag", tiles::drag, Needs::Nothing),
+    ("tiles-off", tiles::off, Needs::Nothing),
     ("rooms-keys", rooms::keys, Needs::HiddenDesktop),
     ("rooms-downgrade", rooms::downgrade, Needs::ByName),
     ("private-window", private::window, Needs::Nothing),

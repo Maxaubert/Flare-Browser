@@ -1,13 +1,17 @@
 //! The tab list as plain values (adapted from Flare's `flare-tabs/src/tabs.rs` to page tabs): every
 //! function takes a state and gives the next one. Pinned tabs always come first; a move or a pin keeps
-//! each tab inside its own group.
+//! each tab inside its own group. Tiles (docs/tiles.md) are the first of the pinned tabs.
 
 /// One page tab: its id and whether it is pinned. What the page says (address, title, icon) lives with
 /// the app, which keeps it per tab id.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PageTab {
     pub id: String,
     pub pinned: bool,
+    /// It is a tile: a tab with a home address, which the app keeps. A tile is always `pinned` too.
+    pub tile: bool,
+    /// A tile whose page nobody opened since the start or since it was closed. No close hands the front to it.
+    pub cold: bool,
 }
 
 /// The tabs in order, and the one in front.
@@ -20,6 +24,11 @@ pub struct TabState {
 /// How many tabs are pinned (they are the first ones).
 pub fn pinned_count(tabs: &[PageTab]) -> usize {
     tabs.iter().take_while(|t| t.pinned).count()
+}
+
+/// How many tabs are tiles (they are the first ones).
+pub fn tile_count(tabs: &[PageTab]) -> usize {
+    tabs.iter().take_while(|t| t.tile).count()
 }
 
 /// The place of the tab `id`.
@@ -52,7 +61,7 @@ pub fn add_tab(s: &TabState, id: &str, place: &Place, front: bool) -> TabState {
         at,
         PageTab {
             id: id.to_string(),
-            pinned: false,
+            ..PageTab::default()
         },
     );
     TabState {
@@ -119,8 +128,8 @@ pub fn step_tab(s: &TabState, dir: i32) -> TabState {
 }
 
 /// Moves a tab. `to_index` is the slot in the CURRENT list to land in front of; the removed slot is
-/// corrected for (Flare's rule). The tab stays inside its group: a pinned tab among the pinned ones, an
-/// unpinned one after them. Unknown id: a copy of the list.
+/// corrected for (Flare's rule). The tab stays inside its group: a tile among the tiles, a pinned tab among the
+/// pinned ones, an unpinned one after them. Unknown id: a copy of the list.
 pub fn reorder_tabs(tabs: &[PageTab], id: &str, to_index: usize) -> Vec<PageTab> {
     let mut next = tabs.to_vec();
     let Some(from) = index_of(&next, id) else {
@@ -132,9 +141,11 @@ pub fn reorder_tabs(tabs: &[PageTab], id: &str, to_index: usize) -> Vec<PageTab>
     } else {
         to_index
     };
-    let pinned = pinned_count(&next);
-    let at = if moved.pinned {
-        aim.min(pinned)
+    let (tiles, pinned) = (tile_count(&next), pinned_count(&next));
+    let at = if moved.tile {
+        aim.min(tiles)
+    } else if moved.pinned {
+        aim.clamp(tiles, pinned)
     } else {
         aim.clamp(pinned, next.len())
     };
@@ -143,7 +154,7 @@ pub fn reorder_tabs(tabs: &[PageTab], id: &str, to_index: usize) -> Vec<PageTab>
 }
 
 /// Pins or unpins a tab. A pinned tab goes to the end of the pinned group, an unpinned one to the start
-/// of the unpinned group. Unknown id or no change: unchanged.
+/// of the unpinned group; a tile is no tile then. Unknown id or no change: unchanged.
 pub fn set_pinned(s: &TabState, id: &str, pinned: bool) -> TabState {
     let Some(from) = index_of(&s.tabs, id) else {
         return s.clone();
@@ -154,8 +165,27 @@ pub fn set_pinned(s: &TabState, id: &str, pinned: bool) -> TabState {
     let mut tabs = s.tabs.clone();
     let mut moved = tabs.remove(from);
     moved.pinned = pinned;
+    moved.tile = false;
+    moved.cold = false;
     let at = pinned_count(&tabs);
     tabs.insert(at, moved);
+    TabState {
+        tabs,
+        active_id: s.active_id.clone(),
+    }
+}
+
+/// Makes a tab a tile, the last of them (`cold`: nobody opened it yet). Unknown id, or one already: unchanged.
+pub fn set_tile(s: &TabState, id: &str, cold: bool) -> TabState {
+    let Some(from) = index_of(&s.tabs, id).filter(|&i| !s.tabs[i].tile) else {
+        return s.clone();
+    };
+    let mut tabs = s.tabs.clone();
+    let mut moved = tabs.remove(from);
+    moved.pinned = true;
+    moved.tile = true;
+    moved.cold = cold && s.active_id.as_deref() != Some(id);
+    tabs.insert(tile_count(&tabs), moved);
     TabState {
         tabs,
         active_id: s.active_id.clone(),
@@ -174,6 +204,7 @@ mod tests {
                 .map(|(i, id)| PageTab {
                     id: id.to_string(),
                     pinned: i < pinned,
+                    ..PageTab::default()
                 })
                 .collect(),
             active_id: Some(active.to_string()),
@@ -256,6 +287,28 @@ mod tests {
         assert_eq!(m("b", 0), ["p1", "p2", "b", "a"]);
         assert_eq!(m("p1", 4), ["p2", "p1", "a", "b"]);
         assert_eq!(m("p2", 0), ["p2", "p1", "a", "b"]);
+    }
+
+    #[test]
+    fn tiles_stand_before_the_pinned_tabs_and_keep_to_themselves() {
+        let s = st(&["p1", "a", "b"], 1, "b");
+        let s = set_tile(&set_tile(&s, "b", true), "a", true);
+        assert_eq!(ids(&s), ["b", "a", "p1"]);
+        assert_eq!((tile_count(&s.tabs), pinned_count(&s.tabs)), (2, 3));
+        // The one in front has its page; the other was never opened.
+        assert_eq!((s.tabs[0].cold, s.tabs[1].cold), (false, true));
+        assert_eq!(set_tile(&s, "a", true), s);
+        let m = |id, to| {
+            let ids = |t: PageTab| t.id;
+            let moved = reorder_tabs(&s.tabs, id, to).into_iter();
+            moved.map(ids).collect::<Vec<_>>()
+        };
+        assert_eq!(m("b", 3), ["a", "b", "p1"]);
+        assert_eq!(m("p1", 0), ["b", "a", "p1"]);
+        // No longer a tile: a normal tab, the first of them.
+        let off = set_pinned(&s, "b", false);
+        assert_eq!(ids(&off), ["a", "p1", "b"]);
+        assert!(!off.tabs[2].tile && !off.tabs[2].pinned);
     }
 
     #[test]

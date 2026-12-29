@@ -187,7 +187,9 @@ impl Shell {
         let windows = std::iter::once(&self.win).chain(self.parked.values());
         for w in windows.filter(|w| !w.private) {
             for t in w.tabs.all_tabs().filter(|t| t.pinned) {
-                if let Some(p) = self.pages.get(&t.id) {
+                if let Some(h) = self.tile_home(&t.id) {
+                    hosts.insert(crate::page_look::host_of(&h.url));
+                } else if let Some(p) = self.pages.get(&t.id) {
                     hosts.insert(crate::page_look::host_of(&p.url));
                 }
             }

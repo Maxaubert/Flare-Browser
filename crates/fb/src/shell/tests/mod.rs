@@ -30,6 +30,7 @@ mod spare;
 mod split;
 mod start;
 mod switch;
+mod tiles;
 mod windows;
 mod zoom;
 
@@ -487,7 +488,8 @@ fn a_menu_row_closes_the_menu_then_acts() {
     assert_eq!(MenuItem::of_index(12), Some(MenuItem::Mute));
     assert_eq!(MenuItem::of_index(13), Some(MenuItem::PrivateWindow));
     assert_eq!(MenuItem::of_index(14), Some(MenuItem::ToRoom));
-    assert_eq!(MenuItem::of_index(15), None);
+    assert_eq!(MenuItem::of_index(18), Some(MenuItem::HomeEdit));
+    assert_eq!(MenuItem::of_index(19), None);
 }
 
 // ---- site permissions (look pick 16A) ----
