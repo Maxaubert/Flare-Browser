@@ -507,6 +507,17 @@ fn questions_and_more_access() {
         sent(&mut c)[0]["result"],
         json!({"answers": {"q": {"answers": ["Red"]}}})
     );
+    // The tool gets a secret as it was typed; that it is one goes along to the page.
+    let q =
+        json!({"questions": [{"id": "k", "question": "Key?", "isSecret": true, "options": null}]});
+    let e = ask(&mut c, &json!(9), "item/tool/requestUserInput", q);
+    let [Event::Ask(a)] = &e[..] else {
+        panic!("{e:?}");
+    };
+    assert!(matches!(&a.kind, AskKind::Questions(q) if q[0].secret));
+    assert!(c.reply(&a.id, &Reply::Answers(vec!["hunter2".into()])));
+    let said = &sent(&mut c)[0]["result"];
+    assert_eq!(said["answers"]["k"]["answers"], json!(["hunter2"]));
 
     let want = json!({"network": {"enabled": true}});
     let p = json!({"permissions": want, "cwd": "C:\\chat"});

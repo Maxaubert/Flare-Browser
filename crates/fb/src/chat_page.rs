@@ -212,7 +212,7 @@ fn ask(a: &Ask) -> Value {
         AskKind::Questions(q) => {
             let q: Vec<Value> = q
                 .iter()
-                .map(|q| json!({"text": q.text, "options": q.options, "many": q.many}))
+                .map(|q| json!({"text": q.text, "options": q.options, "many": q.many, "secret": q.secret}))
                 .collect();
             json!({"id": a.id, "questions": q})
         }

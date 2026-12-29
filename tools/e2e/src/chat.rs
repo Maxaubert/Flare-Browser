@@ -11,6 +11,8 @@
 //! - `chat-agy`: Antigravity's own stand-in: its answers, questions, a stop and its delete.
 //! - `chat-attach`: the "/" menu, a picture and a file with a message, cards with a page's picture, for two tools.
 //! - `chat-codex`: Codex's own stand-in: a switch of tool in the middle of a chat, and back.
+//! - `chat-hangs`: a tool that ended while its pipe is held open, and one that does not stop: both chats go on.
+//! - `chat-secret`: a secret answer reaches the tool, and is in no file of the profile.
 //! - `chat-window`: opened in another window it moves there with its messages; that window's close leaves the chat.
 
 use std::ffi::OsString;
@@ -46,10 +48,11 @@ const text = (t) => say({ type: 'assistant', message: { id: 'm' + Math.random(),
 const end = (subtype = 'success') => say({ type: 'result', subtype, is_error: subtype !== 'success' });
 const has = (a) => process.argv.includes(a);
 // What comes during the slow turn waits for its end, as in the real tool.
-let later = null;
+let later = null, deaf = false;
 const line = (l) => {
   if (later) return later.push(l);
   const m = JSON.parse(l);
+  if (deaf) return;
   if (m.type === 'control_request' && m.request.subtype === 'interrupt') return end('error_during_execution');
   if (m.type === 'control_request' && m.request.subtype === 'initialize') return say({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [{ name: 'fix-it', description: 'Fixes it', argumentHint: '[what]' }, { name: 'other', description: 'Something else', argumentHint: '' }] } } });
   if (m.type === 'control_response') {
@@ -93,6 +96,13 @@ const line = (l) => {
     return end();
   }
   if (t === 'wait') return text('Working on it.');
+  if (t === 'deaf') { deaf = true; return text('I hear nothing.'); }
+  if (t === 'orphan') {
+    // It ends, and what it started holds its pipes open. Detached: Node ends the others with itself.
+    spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'] });
+    text('I left one running.');
+    return setTimeout(() => process.exit(3), 300);
+  }
   if (t === 'ask') return say({ type: 'control_request', request_id: 'q1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'del x', description: 'Tidy up' }, permission_suggestions: [] } });
   if (t === 'choose') return say({ type: 'control_request', request_id: 'q2', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false, options: [{ label: 'Red', description: 'the first' }, { label: 'Blue', description: '' }] }] } } });
   if (t.includes('BEGIN PAGE CONTENT')) { text('I saw the errors.'); return end(); }
@@ -135,6 +145,7 @@ const did = {
       if (pic) { text(`Codex saw ${fs.readFileSync(pic.path).length}.`); return end('completed'); }
       if (words.startsWith('$')) { text(`Codex used ${words}.`); return end('completed'); }
       if (words === 'wait') return text('Codex works on it.');
+      if (words === 'secret') return put({ id: (asked = 0), method: 'item/tool/requestUserInput', params: { threadId: thread, turnId: 'u' + turn, itemId: 'k1', questions: [{ id: 'k', header: 'Key', question: 'What is the key?', isOther: false, isSecret: true, options: null }] } });
       if (words === 'ask') return put({ id: (asked = 0), method: 'item/commandExecution/requestApproval', params: { threadId: thread, turnId: 'u' + turn, itemId: 'c1', command: 'del y', cwd: 'C:\\x', reason: 'To tidy up' } });
       const told = all.includes('<chat_history>') && all.includes('Hello');
       text(`Codex answers ${words} with ${p.model || 'no model'}, ${told ? 'told' : 'untold'}, ${all.includes('<browser_note>') ? 'page' : 'no page'}, from ${process.pid} clean`);
@@ -145,6 +156,7 @@ const did = {
 };
 require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const m = JSON.parse(l);
+  if (m.id === asked && m.result && m.result.answers) { asked = null; text(`Codex got ${m.result.answers.k.answers[0].length} letters.`); return end('completed'); }
   if (m.id === asked && m.result) { asked = null; text(`Codex heard ${m.result.decision}.`); return end('completed'); }
   if (m.id !== undefined && did[m.method]) put({ id: m.id, result: did[m.method](m.params) });
 }).on('close', () => process.exit(0));
@@ -553,6 +565,79 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
     run.quit()?;
     gone(&run, second)?;
     gone(&run, third)
+}
+
+pub fn hangs(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    open(&mut run)?;
+    let over = |s: &Value| s["chat"]["running"].is_null() && s["chat"]["state"] == "Idle";
+    say(&mut run, "orphan")?;
+    reads(&mut run, "I left one running.")?;
+    run.wait_for("the end of a tool whose pipe is held open", WAIT, over)?;
+    say(&mut run, "deaf")?;
+    reads(&mut run, "I hear nothing.")?;
+    let t0 = Instant::now();
+    js(&mut run, "document.getElementById('send').click()")?;
+    run.wait_for("the end of a tool that does not stop", WAIT, over)?;
+    println!("  ended {:.1} s after the stop", t0.elapsed().as_secs_f32());
+    reads(&mut run, "It did not stop in time")?;
+    say(&mut run, "hi")?;
+    reads(&mut run, " again clean")?;
+    // `quit` fails when anything is left.
+    run.quit()
+}
+
+pub fn secret(ctx: &Ctx) -> Result<(), String> {
+    const KEY: &str = "hunter2-7f3a91";
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    stand_in(&mut run, "codex", CODEX)?;
+    open(&mut run)?;
+    pick(&mut run, "codex", "GPT")?;
+    say(&mut run, "secret")?;
+    reads(&mut run, "What is the key?")?;
+    std::thread::sleep(Duration::from_millis(900));
+    let kind = js(
+        &mut run,
+        &format!(
+            "(() => {{ const f = document.querySelector('.own'); f.value = '{KEY}'; \
+             f.dispatchEvent(new Event('input')); return f.type; }})()"
+        ),
+    )?;
+    if kind != "password" {
+        return Err(format!("the field shows what is typed: {kind}"));
+    }
+    if click(&mut run, "Answer")? != true {
+        return Err("no Answer button to click".into());
+    }
+    let l = reads(&mut run, &format!("Codex got {} letters.", KEY.len()))?;
+    if !l.contains("Answered") || l.contains(KEY) {
+        return Err(format!("the answer in the chat: {l:?}"));
+    }
+    // The next tool is told of the chat.
+    pick(&mut run, "claude", "Sonnet")?;
+    say(&mut run, "hi")?;
+    reads(&mut run, " told ")?;
+    run.quit()?;
+    let (mut files, mut dirs) = (0, vec![run.profile().to_path_buf()]);
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if let Ok(b) = std::fs::read(&p) {
+                files += 1;
+                let wide: Vec<u8> = KEY.encode_utf16().flat_map(u16::to_le_bytes).collect();
+                if [KEY.as_bytes(), &wide]
+                    .iter()
+                    .any(|k| b.windows(k.len()).any(|w| w == *k))
+                {
+                    return Err(format!("the secret is in {}", p.display()));
+                }
+            }
+        }
+    }
+    println!("  not in any of {files} files");
+    Ok(())
 }
 
 pub fn window(ctx: &Ctx) -> Result<(), String> {

@@ -24,6 +24,9 @@ pub struct Attached {
     pub preview: Arc<str>,
 }
 
+/// What stands for a secret answer: the chat goes to a file, to the page and to the next tool.
+pub const ANSWERED: &str = "Answered";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     Mine {
@@ -37,7 +40,8 @@ pub enum Item {
         /// `None` while it is written.
         end: Option<End>,
     },
-    /// Questions the tool asked, each with the person's answer (empty: skipped). What it says next is an answer of its own.
+    /// Questions the tool asked, each with the person's answer (empty: skipped, [`ANSWERED`] for a secret one). What it says
+    /// next is an answer of its own.
     Asked(Vec<(String, String)>),
     /// The app's own line between them ("Codex goes on from here").
     Note(String),
@@ -95,7 +99,10 @@ impl Chat {
         let ask = self.asks.iter().find(|a| a.id == id);
         if let Some(AskKind::Questions(all)) = ask.map(|a| &a.kind) {
             let said = |n: usize| match how {
-                Reply::Answers(a) => a.get(n).cloned().unwrap_or_default(),
+                Reply::Answers(a) => match a.get(n) {
+                    Some(a) if all[n].secret && !a.is_empty() => ANSWERED.to_string(),
+                    a => a.cloned().unwrap_or_default(),
+                },
                 _ => String::new(),
             };
             let all = all.iter().enumerate();
@@ -263,6 +270,7 @@ mod tests {
                 text: "Which one?".into(),
                 options: vec![],
                 many: false,
+                secret: false,
             }]),
         });
         let quiet = Event::Step {
@@ -280,6 +288,33 @@ mod tests {
         assert_eq!(c.items[2], Item::Asked(asked));
         assert_eq!(c.items[3], answer("Then.", None));
         assert!(matches!(&c.items[4], Item::Mine { id, .. } if id == "b"));
+    }
+
+    #[test]
+    fn a_secret_answer_is_not_kept() {
+        let mut c = Chat::default();
+        let q = |text: &str, secret| crate::event::Question {
+            text: text.into(),
+            options: vec![],
+            many: false,
+            secret,
+        };
+        let kind = AskKind::Questions(vec![q("Name?", false), q("Key?", true)]);
+        for how in [
+            Reply::Answers(vec!["me".into(), "hunter2".into()]),
+            Reply::Deny,
+        ] {
+            let ask = Ask {
+                id: "q".into(),
+                kind: kind.clone(),
+            };
+            play(&mut c, &[Event::Ask(ask)]);
+            c.replied("q", &how);
+        }
+        let all = |a: &str, b: &str| {
+            Item::Asked(vec![("Name?".into(), a.into()), ("Key?".into(), b.into())])
+        };
+        assert_eq!(c.items, [all("me", ANSWERED), all("", "")]);
     }
 
     fn play(c: &mut Chat, events: &[Event]) {

@@ -615,19 +615,20 @@ impl Talk for Agy {
         self.model = Some(model.to_string());
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> bool {
         let waits = !self.queue.is_empty();
         self.queue.clear();
         if self.running.is_empty() {
             // As soon as there is something to stop.
             self.stopping |= waits;
-            return;
+            return self.stopping;
         }
         (self.stopping, self.dropped) = (true, self.dropped || waits);
         self.refuse_all();
         let p = json!({"sessionId": self.session});
         let m = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": p});
         self.out.push(m.to_string());
+        true
     }
 
     fn reply(&mut self, id: &str, reply: &Reply) -> bool {
@@ -808,6 +809,7 @@ fn form(p: &Value) -> Option<(Vec<Question>, Vec<Field>)> {
                 .map(|(_, label)| (label.clone(), String::new()))
                 .collect(),
             many,
+            secret: false,
         });
         fields.push(Field {
             name: name.clone(),
