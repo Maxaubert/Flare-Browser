@@ -430,6 +430,7 @@ impl Ctl {
         };
         let about = json!({
             "chat": c.id,
+            "title": c.title(),
             "loading": !c.loaded && !c.broken,
             "note": if c.broken { UNREAD } else { "" },
             "agent": c.head.pick.agent.word(),

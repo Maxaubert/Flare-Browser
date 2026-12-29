@@ -237,6 +237,29 @@ async function checks() {
     send([me, ai('', null)], { all: true, chat: 'V', state: 'working' }); hears('hears'); $('#send').click();
     ok('a tool that works can be stopped meanwhile', said.at(-1).t === 'stop', said.at(-1).t); hears('idle'); send([me, ai('x', 'done')], { all: true, chat: 'V', state: 'idle' });
     }
+    // The look like T3 Code's (2026-12-29): the chat's name on top, the model in the field, the steps in one line.
+    {
+      const st = (title, ok = true) => ({ title, ok }), three = [st('Look at the page'), st('Search the web'), st('Look at the page')], now = { chat: 'L', title: 'Which <b>one</b>?' };
+      send([], { all: true, chat: 'L0' }); ok('a chat with no name is a new one', $('#head').textContent === 'New chat');
+      send([me, ai('', null, three)], { all: true, state: 'working', ...now });
+      ok('the name is on top, as text', $('#head').textContent === 'Which <b>one</b>?' && !$('#head b'));
+      ok('steps are a list while it works', document.querySelectorAll('.steps li').length === 3 && !$('.sum'));
+      send([me, ai('Done.', 'done', three)], now, 1);
+      ok('and one line at the end, each named once', !$('.steps') && $('.sum').textContent === 'Look at the page, Search the web' && !$('.sum').classList.contains('bad'), $('.ai').innerHTML);
+      const b = $('.sum'); b.focus(); b.click();
+      ok('it opens, and keeps the keys', document.querySelectorAll('.steps li').length === 3 && $('.sum').getAttribute('aria-expanded') === 'true' && document.activeElement === $('.sum'));
+      $('.sum').click(); ok('and folds again', !$('.steps') && $('.md').textContent === 'Done.');
+      send([me, ai('Done.', 'done', [st('Read a'), st('Read b', false)])], { all: true, ...now }); ok('a step that failed shows in the line', $('.sum').classList.contains('bad'));
+      send([me, ai('Done.', 'done', [st('Read a')])], { all: true, ...now }); ok('one step is just that', !$('.sum') && document.querySelectorAll('.steps li').length === 1);
+      window.__cb({ data: { t: 'list', rows: [] } }); ok('the list names itself', $('#head').textContent === 'All chats');
+      window.__cb({ data: { t: 'list', rows: null } }); ok('and the name is back', $('#head').textContent === 'Which <b>one</b>?');
+      $('#model').click(); const m = $('#menu').getBoundingClientRect(), field = $('#foot').getBoundingClientRect();
+      ok('the models open above the field, all in sight', !$('#menu').hidden && m.bottom <= field.top && m.top >= 0 && m.right <= innerWidth); $('#model').click();
+      // The narrowest panel.
+      const card = $('#card'); card.style.right = `${innerWidth - 220}px`; send([me], { all: true, ...now, name: 'A model with quite a long name' });
+      const tops = ['clip', 'model', 'mic', 'send'].map((i) => $('#' + i).getBoundingClientRect()), mid = (r) => (r.top + r.bottom) / 2;
+      ok('the buttons stay in one row in the narrowest panel', tops.every((r) => Math.abs(mid(r) - mid(tops[0])) < 2 && r.right <= 220), JSON.stringify(tops)); card.style.right = '';
+    }
     // Cards.
     send([{ k: 'ai', text: 'Two:\n![<b>One</b>](https://a.example/1) [100,-](https://evil.example/)\n![Two](https://a.example/2)', steps: [], end: 'done' }], { all: true, chat: 'C' });
     const cards = [...document.querySelectorAll('.card')];

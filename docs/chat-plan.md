@@ -19,7 +19,7 @@ researches the protocols, the terms and a shared crate; its results are needed b
 | Extras | Pictures and files; slash commands and skills; another tool in the middle of a chat (a shortened copy goes along) |
 | Basics | Streaming answers, stop, permission questions, the model list, old chats |
 | Cut | The change view (no projects, so it would be nearly empty) |
-| Look | "3 Float" ([mockup](mockups/2026-12-27-chat-panel.html), its shop pictures are left out here): a rounded card that floats beside the page, light bubbles for the person, dark ones for the answers, the accent on the send button only, the model chip in the middle of the top, the text field floating at the foot. Shown on OLED with the person's own accent; it must follow every theme. |
+| Look | **Since 2026-12-29 like T3 Code** (Max picked it from a page with three looks: "A: T3 Code"): the panel is flat and fills its place, answers have no bubble and the full width, the person's words sit in a quiet grey bubble, the chat's name is on top, the model picker is in the message field, and the steps of an answer that is done are one line that opens. The app's own theme and accent stay. Before that: "3 Float" ([mockup](mockups/2026-12-27-chat-panel.html), its shop pictures are left out here): a rounded card that floats beside the page, light bubbles for the person, dark ones for the answers, the accent on the send button only, the model chip in the middle of the top, the text field floating at the foot. Shown on OLED with the person's own accent; it must follow every theme. |
 
 ## What the research found (Flare session, 2026-12-27)
 
