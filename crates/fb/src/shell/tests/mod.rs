@@ -489,7 +489,8 @@ fn a_menu_row_closes_the_menu_then_acts() {
     assert_eq!(MenuItem::of_index(13), Some(MenuItem::PrivateWindow));
     assert_eq!(MenuItem::of_index(14), Some(MenuItem::ToRoom));
     assert_eq!(MenuItem::of_index(18), Some(MenuItem::HomeEdit));
-    assert_eq!(MenuItem::of_index(19), None);
+    assert_eq!(MenuItem::of_index(19), Some(MenuItem::IconEdit));
+    assert_eq!(MenuItem::of_index(20), None);
 }
 
 // ---- site permissions (look pick 16A) ----
