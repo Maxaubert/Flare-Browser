@@ -45,6 +45,8 @@ mod glow_window;
 mod helper;
 mod helper_cli;
 mod helper_host;
+mod icon_pack;
+mod icon_picker;
 mod import_file;
 mod import_run;
 mod library;
@@ -1225,6 +1227,7 @@ impl Ctl {
                         app.invoke_focus_ext_dialog();
                     }
                 }
+                UiAct::FocusIcons => self.focus_icon_pick(),
                 UiAct::FocusQuick => self.focus_quick(true),
                 UiAct::CloseQuick => self.quick_close(),
                 UiAct::QuickSend(text) => {
@@ -2230,6 +2233,7 @@ impl Ctl {
         let v = self.shell.view();
         // The rows: changed ones are set in place, so a row being pressed keeps its state.
         self.show_tiles(&app, &v.rows);
+        self.show_icon_pick(&app);
         let listed = &v.rows[self.win.tiles.shown..];
         let mut rows: Vec<TabRow> = listed.iter().map(|r| self.row(r)).collect();
         self.sync_tab_motion(&app, listed, &mut rows);

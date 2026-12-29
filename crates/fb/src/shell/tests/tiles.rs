@@ -198,6 +198,44 @@ fn a_typed_home_is_an_address_or_nothing() {
 }
 
 #[test]
+fn a_picked_icon_stays_with_its_tile() {
+    let (mut s, _, seen) = away();
+    let face = |s: &Shell, id: &str| s.tile_home(id).and_then(|h| h.face.clone());
+    assert!(s.edit_icon("t2").is_empty(), "only a tile has one");
+    let acts = pick_menu(&mut s, "t1", MenuItem::IconEdit);
+    assert_eq!(acts, [UiAct::FocusIcons]);
+    assert_eq!(s.icon_edited(), Some("t1"));
+    assert!(s.overlay_open(), "the page is covered by its still");
+    s.set_face("t1", Some("s:youtube #f04f4f".into()));
+    assert_eq!(s.close_icon_edit(), [UiAct::FocusPage]);
+    assert!(s.icon_edited().is_none() && !s.overlay_open());
+    // A new address keeps it, and so does the saved session.
+    s.set_home("t1", "http://127.0.0.1:1/new");
+    assert_eq!(face(&s, "t1").as_deref(), Some("s:youtube #f04f4f"));
+    let saved = s.saved_tile("t1").expect("a tile");
+    assert_eq!(saved.face.as_deref(), Some("s:youtube #f04f4f"));
+    s.adopt_tile("t1", &saved);
+    assert_eq!(face(&s, "t1"), saved.face);
+    // A file somebody changed: not an icon's name.
+    let bad = SavedTab {
+        face: Some("../x".into()),
+        ..saved
+    };
+    s.adopt_tile("t1", &bad);
+    assert!(face(&s, "t1").is_none());
+    // The card goes with its tile, and gives way to the centered bar.
+    pick_menu(&mut s, "t1", MenuItem::IconEdit);
+    s.open_omni();
+    drain(&mut s, &seen);
+    assert!(s.icon_edited().is_none());
+    s.close_omni(false);
+    pick_menu(&mut s, "t1", MenuItem::IconEdit);
+    pick_menu(&mut s, "t1", MenuItem::Tile);
+    drain(&mut s, &seen);
+    assert!(s.icon_edited().is_none() && !s.overlay_open());
+}
+
+#[test]
 fn a_removed_tile_is_a_tab_and_one_nobody_opened_goes() {
     let (mut s, _, seen) = away();
     pick_menu(&mut s, "t1", MenuItem::Tile);

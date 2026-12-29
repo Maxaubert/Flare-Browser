@@ -2,5 +2,6 @@
 .claude/
 .playwright-mcp/
 /crates/fb-term/bundled/
+/crates/fb/bundled/
 /crates/fb-dictation/bundled/
 tools/ntp/media/

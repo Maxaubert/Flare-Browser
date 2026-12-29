@@ -40,6 +40,7 @@ base64.workspace = true
 sha2.workspace = true
 raw-window-handle.workspace = true
 png.workspace = true
+flate2.workspace = true
 zune-jpeg.workspace = true
 pulldown-cmark.workspace = true
 windows-sys.workspace = true

@@ -60,6 +60,8 @@ sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
 png = "=0.18.1"
+# Unpacks the tiles' icons (`icon_pack.rs`); zip has it already.
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 # JPEG bytes from the engine (the quick bar's page colour, quick_tone.rs) decoded on a worker. The version Slint
 # already pulls in (through image), so no new code ships.
 zune-jpeg = "=0.5.17"

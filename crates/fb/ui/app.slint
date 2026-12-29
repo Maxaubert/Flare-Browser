@@ -10,6 +10,7 @@ import { WebBar, NavButtons, ToolRow, PrivateChip, ExtButtonItem, WebButton, Per
 import { Tip } from "tip.slint";
 import { RoomList, RoomItem } from "rooms.slint";
 import { TileList, TileItem } from "tiles.slint";
+import { TileIcons, IconPicker, IconCell, IconLine } from "tile_icons.slint";
 import { SuggestList, SuggestRow, HistoryPage, BookmarksPage, HistRow } from "library.slint";
 import { FindBar } from "find.slint";
 import { GlanceLayer } from "glance.slint";
@@ -184,6 +185,7 @@ export { ClearData }
 export { Appear, ThemeSwatch } from "appearance.slint";
 export { RoomList, RoomItem }
 export { TileList, TileItem }
+export { TileIcons, IconCell, IconLine }
 export { ControlsDemo, SettingsDemo } from "look_demo.slint";
 
 // Where the window's parts sit (logical pixels, window coordinates), for the e2e's small-window layout check (audit
@@ -697,6 +699,8 @@ export component AppWindow inherits Window {
     in property <string> ext-dialog-source;
     in property <string> ext-dialog-error;
     callback ext-dialog-answer(bool);
+    public function focus-icon-pick() { icon-pick.focus-field(); }
+    public function icon-pick-to(top: length) { icon-pick.go-to(top); }
     public function focus-ext-dialog() { ext-dialog.focus-dialog(); }
     public function ext-dialog-toggle-details() { ext-dialog.toggle-details(); }
     out property <bool> ext-dialog-has-focus: ext-dialog.dialog-has-focus;
@@ -2032,6 +2036,16 @@ export component AppWindow inherits Window {
         picked(i) => { root.suggest-picked(i); }
     }
 
+
+    // A tile's icons, beside the tiles (docs/tiles.md).
+    icon-pick := IconPicker {
+        width: root.width;
+        height: root.height;
+        visible: TileIcons.open;
+        area-x: page.absolute-position.x;
+        area-y: page.absolute-position.y;
+        tiles-y: root.tiles-y;
+    }
 
     // The extensions' dialog and the added bubble, over the page's still (PR 14).
     ext-dialog := ExtDialog {

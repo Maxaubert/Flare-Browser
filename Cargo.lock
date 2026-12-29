@@ -1412,6 +1412,7 @@ dependencies = [
  "fb-theme",
  "fb-web",
  "fb-win",
+ "flate2",
  "log",
  "png",
  "pulldown-cmark",

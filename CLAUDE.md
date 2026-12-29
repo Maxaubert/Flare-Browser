@@ -167,6 +167,8 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
 - New tab fallback (2026-12-19): a late web page puts the Slint page over its own tab only (15 s after load, 30 s in all;
   `shell/ntp.rs`), and a late `report_ready` brings it back. Only two real load failures in a row turn the web page off,
   for 5 minutes. The Slint page's drawn background is one still frame: a drift redrew a 4K page in software.
+- A tile's own icon ([docs/tiles.md](docs/tiles.md)): `icon_pack.rs` (the pack, search, `Face`), `icon_picker.rs` + `ui/tile_icons.slint` (the card).
+  `pwsh -NoProfile -File tools/fetch-icons.ps1` before the first build; no logo goes into the repo. e2e `tiles-icon`.
 - Right-click menus: every row has a line icon (native: `Glyphs` + `MenuGlyph` in `ui/menus.slint`, a new list row
   needs a glyph name; new tab page: `ICONS` in `ntp/app.js`). Tab menu row numbers are `MenuItem::of_index` (0..12).
   Mute is per tab for the run (`Shell::muted`, `WebBackend::set_muted`). The tile menu's ops are `tile_op` messages,

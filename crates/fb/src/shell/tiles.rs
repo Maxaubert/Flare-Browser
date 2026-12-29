@@ -17,6 +17,8 @@ pub struct Home {
     /// The address the icon was seen on: the home's own site.
     pub icon_url: String,
     pub tint: Option<SavedTint>,
+    /// The icon the person picked in place of the site's (`icon_pack::Face`).
+    pub face: Option<String>,
 }
 
 impl Home {
@@ -163,6 +165,7 @@ impl Shell {
         };
         let moves = !same_page(&old.url, &url) && !self.tile_away(id);
         let mut home = Home::at(url.clone());
+        home.face = old.face;
         if icon_site_matches(&old.icon_url, &url) {
             home.icon = old.icon;
             home.icon_url = old.icon_url;
@@ -235,6 +238,7 @@ impl Shell {
             },
             icon,
             tint: home.tint,
+            face: home.face.clone(),
             ..SavedTab::default()
         })
     }
@@ -251,9 +255,47 @@ impl Shell {
             home.icon = icon;
             home.icon_url.clone_from(&t.icon_url);
         }
+        home.face = (t.face.as_deref())
+            .and_then(crate::icon_pack::Face::read)
+            .map(|f| f.text());
         self.win.tabs.make_tile(id, true);
         self.tiles.insert(id.to_string(), home);
         self.sleep_at_home(id);
+    }
+
+    // ---- the icon the person picks ----
+
+    /// "Change icon...": the card opens over the page (`icon_picker.rs`).
+    pub fn edit_icon(&mut self, id: &str) -> Vec<UiAct> {
+        if !self.win.tabs.is_tile(id) {
+            return Vec::new();
+        }
+        self.lib.end_suggest();
+        self.menu_opens();
+        self.win.icon_edit = Some(id.to_string());
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusIcons]
+    }
+
+    /// The tile whose icon the open card changes.
+    pub fn icon_edited(&self) -> Option<&str> {
+        let id = self.win.icon_edit.as_deref()?;
+        self.win.tabs.is_tile(id).then_some(id)
+    }
+
+    pub fn close_icon_edit(&mut self) -> Vec<UiAct> {
+        if self.win.icon_edit.take().is_none() {
+            return Vec::new();
+        }
+        self.follow_overlay(Instant::now());
+        vec![UiAct::FocusPage]
+    }
+
+    /// The tile `id` shows the icon `face` (None: its site's).
+    pub fn set_face(&mut self, id: &str, face: Option<String>) {
+        if let Some(home) = self.tiles.get_mut(id) {
+            home.face = face;
+        }
     }
 
     // ---- the home address typed in the centered bar ----

@@ -1126,6 +1126,7 @@ impl Ctl {
             Cmd::TileCarry(i, to) => self.tile_carry_e2e(&app, i, Some(to)),
             Cmd::TileOut(i) => self.tile_carry_e2e(&app, i, None),
             Cmd::TilesToggle => self.toggle_tiles(),
+            Cmd::TileIcon(act, with) => self.icon_pick_e2e(&act, &with),
             Cmd::CloseAllWindows => fb_win::loop_window::post_close_to_all(),
             Cmd::StayReady => self.toggle_stay_ready(),
             Cmd::QuitForReal => self.quit_for_real(),

@@ -16,6 +16,9 @@ Status: approved by Max 2026-12-29 (address both ways, the same tiles in every r
 - Ctrl+W and Close close its page only: the tile stays, uses no memory, and the next click opens the home address.
 - A tab's right click menu has "Add to tiles": the page it shows becomes the home. A tile's menu has "Go to home", "Use this page
   as home", "Change address..." and "Remove tile". A removed tile is a normal tab again, and one with no page just goes.
+- "Change icon..." (Max, 2026-12-29) opens a card beside the tiles: a search over about 6,300 icons (AI, other logos, symbols), a tab for
+  each, and the colour: the icon's own or one of seven. A pick shows at once and the card stays; Enter, Escape or a click elsewhere ends
+  it. "Site's icon" goes back. The icon and its colour stay with the tile, also when its address changes. Own pictures were left out.
 - Tiles are dragged among each other. A tab dragged onto the tiles becomes one, a tile dragged into the list becomes a tab.
 - Pinned rows stay as they are, under the tiles.
 - Settings > Tabs > "Tiles in the sidebar", on at first. Off: tiles are rows at the top of the list, and keep their home.
@@ -30,12 +33,19 @@ Status: approved by Max 2026-12-29 (address both ways, the same tiles in every r
    stays the same file, byte for byte. An older version must read the file and show a tile as a pinned tab.
 2. `shell/tiles.rs`: a click, a close to sleep, home, the restart. Only http and https addresses.
 3. `ui/tiles.slint` and `tiles_glue.rs`: the grid, its names for screen readers, the menu, the address field, drag.
-4. The setting, its search words, `docs/spec.md`, `CLAUDE.md`.
+4. The icons: `tools/fetch-icons.ps1` gets three pinned packages (Simple Icons, Lucide, Lobe Icons; SHA-256 checked) and
+   `tools/icons/pack.mjs` packs them into `crates/fb/bundled/icons.pack` (3.5 MB, git-ignored: no logo is in the public repo), which
+   `build.rs` puts in the exe. `icon_pack.rs` reads it: the list is unpacked while it is used only, each picture by itself.
+   `icon_picker.rs` + `ui/tile_icons.slint` are the card, an overlay like the extensions' dialog (`UiAct::FocusIcons`); only the lines in
+   sight are made. `Home::face` is saved as `face` (`s:youtube #f04f4f`), written only when set; an id this build does not have
+   shows the site's icon. A logo too dark or too light for the theme is drawn in the text colour. The sets have no logo of Amazon,
+   LinkedIn, Slack or Outlook.
+5. The setting, its search words, `docs/spec.md`, `CLAUDE.md`.
 
 ## Tests
 
 Unit tests of the model (order, close, rooms, restore, an old file), the shell with the fake backend, layout facts and pictures in dark
-and light. E2e: `tiles` (add, browse away, close, click), `tiles-restart` (home again, asleep), `tiles-drag`, `tiles-off`.
+and light. E2e: `tiles` (add, browse away, close, click), `tiles-restart` (home again, asleep), `tiles-drag`, `tiles-off`, `tiles-icon` (pick, colour, restart).
 
 ## Left out
 
