@@ -206,7 +206,8 @@ fn wire(w: &DownloadsPopup, win: WinId) {
     w.on_all(move || with_win(win, Ctl::dl_popup_all));
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(move |_, ev| {
+    w.window().on_winit_window_event(move |w, ev| {
+        crate::scale_guard::follow(w, ev);
         match ev {
             WindowEvent::RedrawRequested => with_win(win, Ctl::dl_popup_redraw_asked),
             WindowEvent::ScaleFactorChanged { .. } => {

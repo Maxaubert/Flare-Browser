@@ -617,6 +617,7 @@ impl Ctl {
         w.window()
             .set_size(slint::WindowSize::Logical(slint::LogicalSize::new(lw, lh)));
         wire_term_window(&w, self.win_id);
+        crate::scale_guard::watch(w.window());
         if let Err(e) = w.show() {
             log::warn!("the terminal window could not show: {e}");
             self.win.term.dock.detached_closed();

@@ -89,6 +89,7 @@ pub(crate) fn wire_winit_events(
     let mut reapply = Reapply::new(placed, Instant::now());
     let weak = app.as_weak();
     app.window().on_winit_window_event(move |w, ev| {
+        crate::scale_guard::follow(w, ev);
         // Told before Slint takes the keys from its focused item, so the address field's `blurred` finds it set.
         if let WindowEvent::Focused(has) = ev
             && let Some(app) = weak.upgrade()

@@ -173,7 +173,8 @@ fn wire(w: &PopupMenu, app: &AppWindow, win: WinId) {
     });
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::event::WindowEvent;
-    w.window().on_winit_window_event(move |_, ev| {
+    w.window().on_winit_window_event(move |w, ev| {
+        crate::scale_guard::follow(w, ev);
         if let WindowEvent::RedrawRequested = ev {
             with_win(win, Ctl::menu_redraw_asked);
         }

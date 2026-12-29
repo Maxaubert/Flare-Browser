@@ -130,6 +130,7 @@ mod menu_window;
 mod now_card_test;
 #[cfg(test)]
 mod rc_text;
+mod scale_guard;
 mod settings_file;
 mod settings_find;
 mod settings_nav;
