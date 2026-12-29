@@ -9,6 +9,8 @@ Status: approved by Max 2026-12-29 (address both ways, the same tiles in every r
   four stand in pairs, any other number three in a row. In the narrow sidebar they stand under each other.
 - With no tiles there is nothing: no gap, no line, no text.
 - A click opens the tab where it was left. The person can go to any page in it.
+- The tile you are on has the colour of its site, as the front tab's row has (Max, 2026-12-29); the others are grey. With
+  "Coloured tabs" off it is a lighter grey.
 - After a restart of the browser every tile is at its home address again, asleep until the first click. A tile that was in front
   loads its home.
 - Ctrl+W and Close close its page only: the tile stays, uses no memory, and the next click opens the home address.
