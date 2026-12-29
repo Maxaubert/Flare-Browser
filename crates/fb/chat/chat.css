@@ -8,7 +8,8 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:defa
 ::selection{background:color-mix(in srgb,var(--accent) 35%,transparent)}
 svg{display:block;flex:none}
 .i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-#card{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--groundSolid);overflow:hidden}
+/* The same card as the page beside it (docs/window-look.md). */
+#card{position:fixed;inset:0 6px 6px 0;display:flex;flex-direction:column;background:var(--groundSolid);border-radius:8px;overflow:hidden}
 header{display:flex;align-items:center;gap:4px;height:48px;padding:0 8px;flex:none;position:relative;z-index:3}
 .ib{width:30px;height:30px;flex:none;border-radius:8px;display:grid;place-items:center;color:var(--dim);transition:background .15s,color .15s}
 .ib .i{width:16px;height:16px}
