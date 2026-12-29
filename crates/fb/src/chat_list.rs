@@ -242,6 +242,11 @@ impl One {
     }
 
     /// Its row now, `now` in ms since 1970.
+    /// Its name, empty before the first message.
+    pub fn title(&self) -> &str {
+        &self.head.title
+    }
+
     fn row(&self, now: i64) -> Row {
         let state = self.chat.state();
         let since = |t: i64| Duration::from_millis(u64::try_from(now - t).unwrap_or(0));

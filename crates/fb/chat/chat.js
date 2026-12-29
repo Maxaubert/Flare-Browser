@@ -11,7 +11,7 @@
     host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
   };
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
-  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), clip: icon('m14.5 8.300-5.800 5.800a3.300 3.300 0 0 1-4.700-4.700l6-6a2.200 2.200 0 0 1 3.100 3.100l-5.900 5.900a1.100 1.100 0 0 1-1.600-1.600l5.300-5.300'), file: icon('M5 2.500h5.500L14 6v9.500H5zM10.500 2.500V6H14'), mic: icon('M9 2.500a2.300 2.300 0 0 0-2.300 2.300v3.900a2.300 2.300 0 0 0 4.600 0V4.800A2.300 2.300 0 0 0 9 2.500zM4.300 8.500a4.700 4.700 0 0 0 9.400 0M9 13.200v2.300'), play: icon('M3.500 7v4H6l3.500 3V4L6 7zM12 6.500a3.500 3.500 0 0 1 0 5M13.800 4.500a6.300 6.300 0 0 1 0 9'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
+  const I = { plus: icon('M9 4v10M4 9h10'), x: icon('m5 5 8 8M13 5l-8 8'), up: icon('M9 14.5v-11M4.5 8 9 3.5 13.5 8'), stop: icon('M6 6h6v6H6z'), dn: icon('m5 7 4 4 4-4'), side: icon('m7 4.500 4.500 4.500L7 13.500'), down: icon('M9 3.5v11M4.5 10 9 14.5l4.500-4.500'), ok: icon('m4 9.500 3.500 3.500L14 6'), clock: icon('M9 2.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM9 5.500V9l2.300 1.500'), clip: icon('m14.5 8.300-5.800 5.800a3.300 3.300 0 0 1-4.700-4.700l6-6a2.200 2.200 0 0 1 3.100 3.100l-5.900 5.900a1.100 1.100 0 0 1-1.600-1.600l5.300-5.300'), file: icon('M5 2.500h5.500L14 6v9.500H5zM10.500 2.500V6H14'), mic: icon('M9 2.500a2.300 2.300 0 0 0-2.300 2.300v3.900a2.300 2.300 0 0 0 4.600 0V4.800A2.300 2.300 0 0 0 9 2.500zM4.300 8.500a4.700 4.700 0 0 0 9.400 0M9 13.200v2.300'), play: icon('M3.500 7v4H6l3.500 3V4L6 7zM12 6.500a3.500 3.500 0 0 1 0 5M13.800 4.500a6.300 6.300 0 0 1 0 9'), copy: icon('M7 7h7.500v7.500H7zM11 7V3.500H3.500V11H7') };
   const LOGO = { claude: '__CLAUDE__', codex: '__CODEX__', agy: '__AGY__' };
   const DOTS = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>';
   const log = $('log'), field = $('in'), send = $('send'), menu = $('menu'), chip = $('model');
@@ -43,8 +43,15 @@
   const note = (it) => el('p', 'turned', it.text);
   function answer(it, n) {
     const box = el('div', 'ai');
-    // A long list of steps folds to its last three.
-    if (it.steps.length) {
+    // When the answer is there, its steps are one line that opens. Until then a long list folds to its last three.
+    const fold = it.end && it.steps.length > 1;
+    if (fold) {
+      const b = el('button', 'sum'), bad = it.steps.some((s) => s.ok === false);
+      b.type = 'button'; b.setAttribute('aria-expanded', open.has(n)); svg(b, bad ? I.x : I.ok); if (bad) b.classList.add('bad');
+      b.append(el('span', '', [...new Set(it.steps.map((s) => s.title))].join(', '))); b.insertAdjacentHTML('beforeend', I.side);
+      b.onclick = () => { if (!open.delete(n)) open.add(n); redraw(n); }; box.append(b);
+    }
+    if (it.steps.length && (!fold || open.has(n))) {
       const ul = el('ul', 'steps'), all = open.has(n) || it.steps.length <= 4, hidden = all ? 0 : it.steps.length - 3;
       if (hidden) {
         const li = el('li'), b = el('button', '', `${hidden} more steps`);
@@ -244,7 +251,10 @@
     log.querySelector('.unread')?.remove();
     if (m.note) log.prepend(el('p', 'unread', m.note));
     works(m);
+    const names = (s) => s.models.map((x) => x.agent + x.id).join(), more = names(m) !== names(now);
     now = m;
+    // The models can come after a quick click on their button.
+    if (more && !menu.hidden) offer();
     if (!known) { known = true; for (const [t, more] of early.splice(0)) tell(t, more); }
     if (m.loading && !m.len) { const w = svg(el('div', 'ai wait'), DOTS); w.setAttribute('aria-label', 'Loading'); log.append(w); }
     else if (!m.len && !m.asks.length && !m.note) {
@@ -252,14 +262,15 @@
     }
     const name = m.name;
     svg(chip, LOGO[m.agent]); chip.append(el('span', '', name)); chip.insertAdjacentHTML('beforeend', I.dn); chip.setAttribute('aria-label', `Model: ${name}`);
-    button();
+    head(); button();
     if (stick) toFoot();
   }
   // All chats, newest first. The rows are kept: a click under way stays on its own.
   const list = $('list'), lines = new Map();
+  const head = () => { $('head').textContent = list.hidden ? now.title || 'New chat' : 'All chats'; };
   function chats(all) {
     const on = !!all, was = !list.hidden;
-    list.hidden = !on; $('head').hidden = !on; log.hidden = on; $('foot').hidden = on; chip.hidden = on; slash(true); $('all').setAttribute('aria-pressed', on);
+    list.hidden = !on; head(); log.hidden = on; $('foot').hidden = on; chip.hidden = on; slash(true); $('all').setAttribute('aria-pressed', on);
     if (on) { shut(); $('down').hidden = true; } else if (was) { if (stick) toFoot(); if (came?.isConnected) place(came); came = null; field.focus(); }
     if (!on) return;
     const ids = new Set(all.map((c) => c.id));
@@ -478,17 +489,20 @@
     for (const c of log.querySelectorAll('.card')) { const b = c.querySelector('.art'); if (!b.firstChild) Md.picture(b, pics.get(c.dataset.of)); }
   };
   const shut = (back) => { if (!menu.hidden) { menu.hidden = true; chip.setAttribute('aria-expanded', 'false'); if (back) chip.focus(); } };
-  chip.onclick = () => {
-    if (!menu.hidden) return shut();
+  const offer = () => {
     menu.replaceChildren(...now.models.map((m) => {
       const on = m.id === now.model && m.agent === now.agent, b = svg(el('button'), LOGO[m.agent]); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', on);
       b.append(el('span', '', m.name)); if (on) b.insertAdjacentHTML('beforeend', I.ok);
       b.onclick = () => { shut(); tell('model', { agent: m.agent, id: m.id }); field.focus(); };
       return b;
     }));
+    (menu.querySelector('[aria-checked=true]') || menu.firstChild)?.focus();
+  };
+  chip.onclick = () => {
+    if (!menu.hidden) return shut();
     off = field.value; slash(true);
     menu.hidden = false; chip.setAttribute('aria-expanded', 'true');
-    (menu.querySelector('[aria-checked=true]') || menu.firstChild)?.focus();
+    offer();
   };
   menu.onkeydown = (e) => {
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], all = [...menu.children];

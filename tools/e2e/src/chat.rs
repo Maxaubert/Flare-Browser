@@ -262,6 +262,15 @@ fn reads(run: &mut Run, text: &str) -> Result<String, String> {
     }
 }
 
+/// The chat's name, on top of the page.
+fn named(run: &mut Run, name: &str) -> Result<(), String> {
+    let v = js(run, "document.getElementById('head').textContent")?;
+    if v == name {
+        return Ok(());
+    }
+    Err(format!("the chat is called {v}, not {name:?}"))
+}
+
 /// Types `text` into the field and sends it as the page's own button does.
 fn say(run: &mut Run, text: &str) -> Result<(), String> {
     js(
@@ -556,8 +565,10 @@ pub fn ends(ctx: &Ctx) -> Result<(), String> {
         ));
     }
     reads(&mut run, "What are you looking for?")?;
+    named(&mut run, "New chat")?;
     say(&mut run, "hi")?;
     reads(&mut run, " new clean")?;
+    named(&mut run, "hi")?;
     let third = pids(&mut run)?;
     say(&mut run, "wait")?;
     reads(&mut run, "Working on it.")?;
@@ -713,6 +724,13 @@ fn no_card(run: &mut Run) -> Result<Value, String> {
 /// Picks the first model of `agent` in the chat's own list; the list's names.
 fn pick(run: &mut Run, agent: &str, model: &str) -> Result<Value, String> {
     js(run, "document.getElementById('model').click(); 1")?;
+    // The list may come a moment after the page.
+    let until = std::time::Instant::now() + WAIT;
+    while js(run, "document.querySelectorAll('#menu button').length")? == 0
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(200));
+    }
     let all = js(
         run,
         &format!(
