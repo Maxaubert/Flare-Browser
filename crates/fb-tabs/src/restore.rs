@@ -104,6 +104,9 @@ impl SavedTint {
     }
 }
 
+/// The longest picked icon that is read back.
+const FACE_MAX: usize = 80;
+
 /// One saved tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedTab {
@@ -126,6 +129,8 @@ pub struct SavedTab {
     /// own address stands in for it).
     pub icon_url: String,
     pub tint: Option<SavedTint>,
+    /// The icon the person picked for a tile, as the app writes it (`s:youtube #f04f4f`). Written only when set.
+    pub face: Option<String>,
 }
 
 /// A closed tab: what it was and where it stood when it closed.
@@ -247,10 +252,14 @@ fn parse_tab(v: &Value) -> Option<SavedTab> {
                     .get("tint")
                     .and_then(Value::as_str)
                     .and_then(SavedTint::from_word),
+                face: None,
             };
             let web = |u: &str| u.starts_with("https://") || u.starts_with("http://");
             tab.tile =
                 tab.pinned && web(&tab.url) && o.get("tile").and_then(Value::as_bool) == Some(true);
+            tab.face = (o.get("face").and_then(Value::as_str))
+                .filter(|f| tab.tile && !f.is_empty() && f.len() <= FACE_MAX && f.is_ascii())
+                .map(str::to_string);
             // An icon and its colour (when a file has an icon) are kept only with their own http(s) address (a file from before the
             // address was saved may have misfiled them under another site). The shell checks the site.
             if !web(&tab.icon_url) {
@@ -630,6 +639,9 @@ fn tab_json(t: &SavedTab) -> Value {
     if t.tile {
         v["tile"] = json!(true);
     }
+    if let Some(face) = &t.face {
+        v["face"] = json!(face);
+    }
     if t.awake {
         v["awake"] = json!(true);
     }
@@ -804,6 +816,19 @@ mod tests {
         assert_eq!(back.version, SESSION_VERSION);
         let tiles: Vec<bool> = back.session.tabs.iter().map(|t| t.tile).collect();
         assert_eq!(tiles, [true, false, false]);
+        // The picked icon goes along, for a tile only, and a text that cannot be one is dropped.
+        assert!(!text.contains("face"));
+        s.tabs[1].face = Some("s:youtube #f04f4f".into());
+        let kept = parse_session(&session_json(&s)).unwrap().session.tabs[0]
+            .face
+            .clone();
+        assert_eq!(kept.as_deref(), Some("s:youtube #f04f4f"));
+        s.tabs[1].face = Some("x".repeat(81));
+        assert!(
+            parse_session(&session_json(&s)).unwrap().session.tabs[0]
+                .face
+                .is_none()
+        );
         assert_eq!(back.session.tabs[1].title, "Pinned");
         // The tab in front follows its tab.
         assert_eq!(back.session.active, 0);

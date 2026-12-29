@@ -234,6 +234,7 @@ pub(crate) fn wire_window(app: &AppWindow, win: WinId) {
     foot_dock_glue::wire_dock(app, win);
     rooms_glue::wire_rooms(app, win);
     tiles_glue::wire_tiles(app, win);
+    icon_picker::wire(app, win);
     agents_glue::wire_agents(app, win);
     wire_settings(app, win);
     term_glue::wire_term(app, win);

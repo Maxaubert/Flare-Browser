@@ -287,6 +287,6 @@ fn tile_menu_pictures() {
         }
     }
     // New tab, private, reload, duplicate, copy, mute, awake and close, with: a tab's add, pin, window, room and split; a
-    // tile's address, remove and window; and its two ways home.
-    assert_eq!(heights[..3], [13.0, 11.0, 13.0]);
+    // tile's address, icon, remove and window; and its two ways home.
+    assert_eq!(heights[..3], [13.0, 12.0, 14.0]);
 }

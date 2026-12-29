@@ -54,6 +54,7 @@ Needs Windows 10 or 11 with the WebView2 Runtime (part of Windows 11) and Rust (
 ```sh
 pwsh -NoProfile -File tools/fetch-conpty.ps1   # the terminal's ConPTY, hash-checked
 pwsh -NoProfile -File tools/fetch-speech.ps1   # dictation's engine, hash-checked
+pwsh -NoProfile -File tools/fetch-icons.ps1    # the icons for tiles, hash-checked (needs Node)
 cargo build --release -p fb          # target/release/FlareBrowser.exe
 FlareBrowser.exe [--user-data-dir <dir>] [url]
 ```

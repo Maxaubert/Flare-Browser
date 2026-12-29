@@ -4,6 +4,7 @@
 //!   tile without a view, and the next click opens its home. Its address is changed by typing.
 //! - `tiles-restart`: a tile that was on another page is at its home after a restart, asleep, in every room.
 //! - `tiles-drag`: tiles change places, a tab dropped on them becomes one, a tile dropped on the list becomes a tab.
+//! - `tiles-icon`: an icon and a colour are picked in the card over the page; both are there after a restart, and the site's own icon comes back.
 //! - `tiles-off`: the switch makes them rows and back; the homes stay.
 
 use std::time::Duration;
@@ -158,6 +159,50 @@ pub fn drag(ctx: &Ctx) -> Result<(), String> {
     run.cmd(json!({"do": "tile-out", "index": 0}))?;
     let s = run.wait_for("two tiles and a tab", WAIT, |s| homes(s).len() == 2)?;
     check(ids(&s).len() == 3, "nothing closed", &s)?;
+    run.quit()
+}
+
+pub fn icon(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx, "/page-a", "fb-e2e page a")?;
+    two_tiles(ctx, &mut run)?;
+    let act = |run: &mut Run, act: &str, with: &str| {
+        run.cmd(json!({"do": "tile-icon", "act": act, "with": with}))
+    };
+    menu(&mut run, 0, 19)?;
+    run.wait_for("the card", WAIT, |s| {
+        s["tiles"]["picker"]["offered"].as_u64() > Some(100)
+    })?;
+    act(&mut run, "find", "chatgpt")?;
+    let s = run.wait_for("the search", WAIT, |s| {
+        s["tiles"]["picker"]["first"][0] == "a:openai"
+    })?;
+    check(
+        s["tiles"]["picker"]["drawn"].as_u64() > Some(0),
+        "drawn",
+        &s,
+    )?;
+    shot(ctx, &mut run, "tiles-icon")?;
+    act(&mut run, "take", "a:openai")?;
+    act(&mut run, "colour", "2")?;
+    let has = |s: &Value| {
+        list(s)[0]["face"] == "a:openai #f04f4f"
+            && list(s)[0]["face_drawn"] == true
+            && list(s)[1]["face"].is_null()
+    };
+    let s = run.wait_for("the tile has it at once", WAIT, has)?;
+    check(!s["tiles"]["picker"].is_null(), "the card stays", &s)?;
+    act(&mut run, "done", "")?;
+    run.wait_for("the page is back", WAIT, |s| {
+        s["tiles"]["picker"].is_null() && s["overlay"]["phase"] == "live"
+    })?;
+    run.quit()?;
+    let profile = run.take_profile()?;
+    let mut run = Run::start_on(ctx, "", &[], profile)?;
+    run.wait_for("after a restart", START, |s| homes(s).len() == 2 && has(s))?;
+    shot(ctx, &mut run, "tiles-icon-restart")?;
+    menu(&mut run, 0, 19)?;
+    act(&mut run, "site", "")?;
+    run.wait_for("the site's icon", WAIT, |s| list(s)[0]["face"].is_null())?;
     run.quit()
 }
 

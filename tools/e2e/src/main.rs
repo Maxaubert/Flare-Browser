@@ -433,6 +433,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("tiles-restart", tiles::restart, Needs::Nothing),
     ("tiles-drag", tiles::drag, Needs::Nothing),
     ("tiles-off", tiles::off, Needs::Nothing),
+    ("tiles-icon", tiles::icon, Needs::Nothing),
     ("rooms-keys", rooms::keys, Needs::HiddenDesktop),
     ("rooms-downgrade", rooms::downgrade, Needs::ByName),
     ("private-window", private::window, Needs::Nothing),

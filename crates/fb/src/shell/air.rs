@@ -84,6 +84,7 @@ impl Shell {
             (self.pick_covers(), "element pick"),
             (self.suggesting_here(), "suggestions"),
             (self.dialog_here(), "dialog"),
+            (self.icon_edited().is_some(), "tile icons"),
             (self.win.bubble.is_some(), "bubble"),
         ]
         .into_iter()
@@ -110,6 +111,7 @@ impl Shell {
             || self.pick_covers()
             || (self.suggesting_here() && self.win.omni == Omni::Closed)
             || self.dialog_here()
+            || self.icon_edited().is_some()
     }
 
     /// A menu opened: a toolbar popup gives way to it (one thing over the page at a time).
@@ -128,6 +130,11 @@ impl Shell {
     }
 
     fn follow_air(&mut self, now: Instant) {
+        // One thing over the page at a time: the card of a tile's icons gives way, and goes with its tile.
+        let other = self.dialog_here() || self.quick_covers() || self.pick_covers();
+        if other || self.win.omni != Omni::Closed || self.icon_edited().is_none() {
+            self.win.icon_edit = None;
+        }
         // Another overlay ends the added bubble: the bubble's catch of clicks on the page area must never sit over
         // the extensions page, a menu or the dialog.
         if self.win.bubble.is_some() && self.other_overlay_open() {

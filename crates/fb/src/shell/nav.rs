@@ -402,6 +402,7 @@ impl Shell {
                 Some(SavedTab {
                     awake: self.keep_awake.contains(&t.id),
                     by_page: p.own.is_led(),
+                    face: None,
                     icon: p
                         .favicon
                         .as_ref()

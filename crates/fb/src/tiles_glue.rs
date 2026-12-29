@@ -9,6 +9,7 @@ use fb_tabs::restore::SavedTint;
 use fb_tabs::sidebar::{ROW_PITCH, SidebarMode};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
+use crate::icon_pack::Face;
 use crate::shell::{RowView, UiAct, WinId};
 use crate::tab_colour::{Base, hashed};
 use crate::{
@@ -17,6 +18,8 @@ use crate::{
 };
 
 pub(crate) const SETTINGS_KEY: &str = "sidebar_tiles";
+
+type Picked = (slint::Image, Option<[u8; 3]>);
 
 /// The tiles' part of a window.
 #[derive(Default)]
@@ -28,6 +31,8 @@ pub struct TilesUi {
     cols: usize,
     /// The icons as drawn, by tab: what they were made from, and the picture.
     icons: HashMap<String, (u64, slint::Image)>,
+    /// The same for the icons the person picked, with their colour (`None`: this build does not have that one).
+    faces: HashMap<String, (u64, Option<Picked>)>,
     /// The carried tile is over the list, `y` in the window.
     leaving: Option<f32>,
 }
@@ -87,30 +92,54 @@ impl Ctl {
             .tiles
             .icons
             .retain(|id, _| rows[..n].iter().any(|r| r.id == *id));
+        (self.win.tiles.faces).retain(|id, _| rows[..n].iter().any(|r| r.id == *id));
         set_rows(&self.win.tiles.model, items, |a, b| a.id == b.id);
+    }
+
+    /// The icon the person picked for the tile `id`, and its colour.
+    fn tile_face(&mut self, id: &str, face: Option<&str>, px: u32) -> Option<Picked> {
+        let face = face.and_then(Face::read)?;
+        let mut h = DefaultHasher::new();
+        (face.text(), px, self.icon_ground()).hash(&mut h);
+        let made = h.finish();
+        if let Some((_, img)) = self.win.tiles.faces.get(id).filter(|(of, _)| *of == made) {
+            return img.clone();
+        }
+        let img = self.face_picture(&face, px);
+        (self.win.tiles.faces).insert(id.to_string(), (made, img.clone()));
+        img
     }
 
     /// A tile's box: its home's icon, wherever the tab is now, and the tab's own title.
     fn tile_item(&mut self, app: &AppWindow, r: &RowView) -> TileItem {
         let home = self.shell.tile_home(&r.id).cloned().unwrap_or_default();
         let px = icon_px(MARK_LARGE, app.window().scale_factor());
-        let own = home.icon.as_ref().and_then(|png| {
-            let mut h = DefaultHasher::new();
-            (png, px).hash(&mut h);
-            let made = h.finish();
-            let kept = self.win.tiles.icons.get(&r.id);
-            if let Some((_, img)) = kept.filter(|(of, _)| *of == made) {
-                return Some(img.clone());
-            }
-            let img = icon_image(png, px)?;
-            self.win
-                .tiles
-                .icons
-                .insert(r.id.clone(), (made, img.clone()));
-            Some(img)
-        });
+        let face = self.tile_face(&r.id, home.face.as_deref(), px);
+        let own = home
+            .icon
+            .as_ref()
+            .filter(|_| face.is_none())
+            .and_then(|png| {
+                let mut h = DefaultHasher::new();
+                (png, px).hash(&mut h);
+                let made = h.finish();
+                let kept = self.win.tiles.icons.get(&r.id);
+                if let Some((_, img)) = kept.filter(|(of, _)| *of == made) {
+                    return Some(img.clone());
+                }
+                let img = icon_image(png, px)?;
+                self.win
+                    .tiles
+                    .icons
+                    .insert(r.id.clone(), (made, img.clone()));
+                Some(img)
+            });
         let mark = self.site_mark(&home.url, &home.title, MARK_LARGE);
-        let icon = own.or(mark.icon);
+        let picked = face.as_ref().map(|(_, c)| match c {
+            Some([r, g, b]) => Base::Colour((*r, *g, *b)),
+            None => Base::Neutral,
+        });
+        let icon = face.map(|(img, _)| img).or(own).or(mark.icon);
         // The colour of the icon that is shown: the home's, also while the tab is at another site.
         let host = page_look::host_of(&home.url);
         let kept = || {
@@ -119,7 +148,9 @@ impl Ctl {
                 SavedTint::Neutral => Base::Neutral,
             })
         };
-        let base = (self.tint_cache.get(&host).or_else(kept)).unwrap_or_else(|| hashed(&host));
+        let base = picked
+            .or_else(|| self.tint_cache.get(&host).or_else(kept))
+            .unwrap_or_else(|| hashed(&host));
         TileItem {
             id: r.id.as_str().into(),
             title: r.title.as_str().into(),
@@ -241,8 +272,10 @@ impl Ctl {
     pub(crate) fn tiles_json(&self, app: &AppWindow) -> serde_json::Value {
         let v = self.shell.view();
         let list = v.rows.iter().filter(|r| r.tile).map(|r| {
-            let home = self.shell.tile_home(&r.id).map(|h| h.url.as_str());
-            serde_json::json!({"id": r.id, "home": home, "away": r.tile_away, "title": r.title})
+            let h = self.shell.tile_home(&r.id);
+            let (home, face) = (h.map(|h| &h.url), h.and_then(|h| h.face.as_ref()));
+            let drawn = self.win.tiles.faces.get(&r.id).is_some_and(|f| f.1.is_some());
+            serde_json::json!({"id": r.id, "home": home, "face": face, "face_drawn": drawn, "away": r.tile_away, "title": r.title})
         });
         serde_json::json!({
             "on": self.tiles_on,
@@ -252,6 +285,7 @@ impl Ctl {
             "h": app.get_tiles_h(),
             "aimed": app.global::<TileList>().get_aimed(),
             "list": list.collect::<Vec<_>>(),
+            "picker": self.icon_pick_json(app),
         })
     }
 

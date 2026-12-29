@@ -24,6 +24,7 @@ $version = $Matches[1]
 if (-not $NoBuild) {
     & "$PSScriptRoot\fetch-conpty.ps1"
     & "$PSScriptRoot\fetch-speech.ps1"
+    & "$PSScriptRoot\fetch-icons.ps1"
     cargo build --release --locked -p fb
     if ($LASTEXITCODE) { throw 'the build failed' }
 }

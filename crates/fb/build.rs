@@ -14,6 +14,7 @@ const BUNDLED: [&str; 2] = ["conpty.dll", "OpenConsole.exe"];
 const NOTICES: [&str; 2] = ["THIRD-PARTY-NOTICES.md", "THIRD-PARTY-CRATES.md"];
 
 fn main() {
+    embed_icons();
     slint_build::compile("ui/app.slint").expect("Slint UI failed to compile");
     // The target, not the host: `cfg!(windows)` in a build script describes the machine running it.
     let target_windows = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
@@ -115,6 +116,18 @@ fn copy_speech() {
     if let Err(e) = copied {
         println!("cargo:warning=cannot copy the speech engine next to the exe: {e}");
     }
+}
+
+/// The icons a tile can have (tools/fetch-icons.ps1) go into the exe, for `icon_pack.rs`. Without them the picker is empty.
+fn embed_icons() {
+    let from = Path::new("bundled/icons.pack");
+    println!("cargo:rerun-if-changed={}", from.display());
+    let pack = fs::read(from).unwrap_or_else(|_| {
+        println!("cargo:warning=the tiles' icons are missing: run tools/fetch-icons.ps1");
+        Vec::new()
+    });
+    let to = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("icons.pack");
+    fs::write(&to, pack).expect("write the icons for the exe");
 }
 
 /// The third-party notices (PR 21, audit finding 1) go next to the built exe, so they ship with it, as the shield

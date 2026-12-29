@@ -1,0 +1,341 @@
+// The card a tile's icon is picked in (docs/tiles.md; mockup A of 2026-12-29): beside the tiles, over the page's still.
+// `icon_picker.rs` makes the lines in sight and obeys the callbacks.
+import { Theme, Px, Motion } from "theme.slint";
+import { Glyphs } from "glyphs.slint";
+import { Field, TextButton, Icon } from "page.slint";
+import { ViewThumb } from "scrollbar.slint";
+
+export struct IconCell {
+    key: string,
+    name: string,
+    icon: image,
+    // The arrow keys are at it; the tile has it.
+    at: bool,
+    on: bool,
+}
+
+export struct IconLine {
+    y: length,
+    // A heading ("": a line of icons).
+    head: string,
+    cells: [IconCell],
+}
+
+export global TileIcons {
+    in property <bool> open;
+    in-out property <string> find;
+    // Which tab is lit (-1: a search shows all).
+    in property <int> tab;
+    in property <int> total;
+    in property <string> none;
+    in property <[IconLine]> lines;
+    in property <length> content-h;
+    // The name of the icon the arrow keys are at.
+    in property <string> at-name;
+    in property <bool> has-face;
+    // The colour's place: 0 the icon's own, then `colours`; -1 none.
+    in property <int> colour;
+    in property <[color]> colours;
+    in property <[string]> colour-names;
+    // The round for the icon's own colour.
+    in property <image> wheel;
+    in-out property <bool> has-keys;
+    callback searched(string);
+    callback tabbed(int);
+    callback scrolled(length, length);
+    callback picked(string);
+    callback coloured(int);
+    callback site();
+    callback step(int, int);
+    callback enter();
+    callback done();
+}
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    width: label.preferred-width + 20px;
+    height: 26px;
+    border-radius: 13px;
+    background: root.on ? Theme.text.with-alpha(0.14) : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-family: Theme.font-ui;
+        font-size: 12.5px;
+        font-weight: root.on ? 600 : 400;
+        color: root.on || ta.has-hover ? Theme.text : Theme.dim;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Round inherits Rectangle {
+    in property <color> fill;
+    in property <bool> wheel;
+    in property <string> name;
+    in property <bool> on;
+    in property <bool> enabled;
+    callback clicked();
+    width: 24px;
+    height: 24px;
+    opacity: root.enabled ? 1 : 0.35;
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        border-width: root.on ? Px.snap(2px) : 0px;
+        border-color: Theme.text;
+    }
+    Rectangle {
+        property <length> side: root.on ? 14px : ta.has-hover && root.enabled ? 20px : 18px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: self.side;
+        height: self.side;
+        border-radius: self.side / 2;
+        background: root.wheel ? transparent : root.fill;
+        border-width: root.wheel ? 0px : Px.hair();
+        border-color: Theme.divider;
+    }
+    if root.wheel: Image {
+        x: Px.snap((parent.width - self.width) / 2);
+        y: Px.snap((parent.height - self.height) / 2);
+        width: Px.snap(14px);
+        height: Px.snap(14px);
+        source: TileIcons.wheel;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconPicker inherits Rectangle {
+    // The page area, and where the tiles begin (window coordinates).
+    in property <length> area-x;
+    in property <length> area-y;
+    in property <length> tiles-y;
+    public function focus-field() { field.focus-in(); }
+    // The card scrolls to `top`.
+    public function go-to(top: length) {
+        view.content-y = -min(top, max(0px, view.content-height - view.height));
+    }
+    property <length> card-w: min(388px, root.width - 16px);
+    property <length> cell: (root.card-w - 28px) / 8;
+    property <string> over;
+    // For the e2e and the pictures.
+    out property <length> card-x: card.x;
+    out property <length> card-y: card.y;
+    out property <length> card-h: card.height;
+    changed visible => {
+        root.over = "";
+        if (!self.visible) { TileIcons.has-keys = false; }
+    }
+    // A click anywhere else ends it.
+    TouchArea {
+        clicked => { TileIcons.done(); }
+        scroll-event(e) => { return accept; }
+    }
+    card := Rectangle {
+        x: max(8px, min(root.area-x + 8px, root.width - root.card-w - 8px));
+        y: max(8px, min(root.tiles-y, root.height - self.height - 8px));
+        width: root.card-w;
+        height: min(520px, root.height - 16px);
+        background: Theme.side-flat;
+        border-radius: 12px;
+        border-width: Px.hair();
+        border-color: Theme.divider;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: Theme.shadow-card;
+        clip: true;
+        TouchArea { scroll-event(e) => { return accept; } }
+        keys := FocusScope {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 54px;
+            capture-key-pressed(event) => {
+                if (event.text == Key.DownArrow) { TileIcons.step(0, 1); return accept; }
+                if (event.text == Key.UpArrow) { TileIcons.step(0, -1); return accept; }
+                // Left and Right are the text's until the arrows are among the icons.
+                if (event.text == Key.LeftArrow && TileIcons.at-name != "") { TileIcons.step(-1, 0); return accept; }
+                if (event.text == Key.RightArrow && TileIcons.at-name != "") { TileIcons.step(1, 0); return accept; }
+                reject
+            }
+            field := Field {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                placeholder: TileIcons.total > 0 ? "Search \{TileIcons.total} icons" : "Search icons";
+                text <=> TileIcons.find;
+                edited(t) => { TileIcons.searched(t); }
+                accepted(t) => { TileIcons.enter(); }
+                escape => { TileIcons.done(); }
+                changed focused => { TileIcons.has-keys = self.focused; }
+            }
+        }
+        HorizontalLayout {
+            x: 12px;
+            y: 54px;
+            height: 28px;
+            spacing: 4px;
+            alignment: start;
+            for t[i] in ["For you", "AI", "Logos", "Symbols"]: Tab {
+                text: t;
+                on: TileIcons.tab == i;
+                clicked => {
+                    TileIcons.tabbed(i);
+                    field.focus-in();
+                }
+            }
+        }
+        view := Flickable {
+            x: 0px;
+            y: 88px;
+            width: parent.width;
+            height: max(0px, foot.y - self.y);
+            content-height: max(self.height, TileIcons.content-h);
+            interactive: false;
+            changed content-y => { TileIcons.scrolled(-self.content-y, self.height); }
+            changed height => { TileIcons.scrolled(-self.content-y, self.height); }
+            for l in TileIcons.lines: Rectangle {
+                x: 14px;
+                y: l.y;
+                width: root.card-w - 28px;
+                height: l.head != "" ? 30px : 44px;
+                if l.head != "": Text {
+                    x: 4px;
+                    width: parent.width - 4px;
+                    height: 100%;
+                    text: l.head;
+                    font-family: Theme.font-ui;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.dim;
+                    vertical-alignment: center;
+                }
+                for c[k] in l.cells: Rectangle {
+                    x: k * root.cell;
+                    width: root.cell;
+                    height: 44px;
+                    accessible-role: button;
+                    accessible-label: c.name;
+                    accessible-action-default => { TileIcons.picked(c.key); }
+                    Rectangle {
+                        x: (parent.width - 40px) / 2;
+                        y: 2px;
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 9px;
+                        background: ta.pressed ? Theme.text.with-alpha(0.18) : c.on ? Theme.text.with-alpha(0.14) : c.at || ta.has-hover ? Theme.hover : transparent;
+                        border-width: c.at ? 1.5px : 0px;
+                        border-color: Theme.accent;
+                        Image {
+                            x: Px.snap((parent.width - self.width) / 2);
+                            y: Px.snap((parent.height - self.height) / 2);
+                            width: Px.snap(22px);
+                            height: Px.snap(22px);
+                            source: c.icon;
+                        }
+                    }
+                    ta := TouchArea {
+                        clicked => { TileIcons.picked(c.key); }
+                        changed has-hover => {
+                            if (self.has-hover) { root.over = c.name; } else if (root.over == c.name) { root.over = ""; }
+                        }
+                    }
+                }
+            }
+        }
+        if TileIcons.none != "": Text {
+            x: 0px;
+            y: view.y + 48px;
+            width: parent.width;
+            text: TileIcons.none;
+            font-family: Theme.font-ui;
+            font-size: 13px;
+            color: Theme.dim;
+            horizontal-alignment: center;
+        }
+        ViewThumb {
+            x: parent.width - self.width - 4px;
+            y: view.y + 4px;
+            view-h: max(0px, view.height - 8px);
+            content-h: view.content-height - 8px;
+            scrolled: view.content-y;
+            steady: true;
+        }
+        foot := Rectangle {
+            x: 0px;
+            y: parent.height - self.height;
+            width: parent.width;
+            height: 78px;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: Px.hair();
+                background: Theme.divider;
+            }
+            // The name of what the pointer or the keys are at, as no tooltip can lie over the card.
+            Text {
+                x: 14px;
+                y: 8px;
+                width: parent.width - 28px;
+                height: 18px;
+                text: root.over != "" ? root.over : TileIcons.at-name != "" ? TileIcons.at-name
+                    : TileIcons.has-face ? "Colour" : "Pick an icon, then its colour";
+                font-family: Theme.font-ui;
+                font-size: 12px;
+                color: Theme.dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                x: 12px;
+                y: 36px;
+                height: 28px;
+                spacing: 4px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Round {
+                        name: "The icon's own colour";
+                        wheel: true;
+                        on: TileIcons.colour == 0;
+                        enabled: TileIcons.has-face;
+                        clicked => { TileIcons.coloured(0); }
+                    }
+                }
+                for c[i] in TileIcons.colours: VerticalLayout {
+                    alignment: center;
+                    Round {
+                        name: TileIcons.colour-names[i];
+                        fill: c;
+                        on: TileIcons.colour == i + 1;
+                        enabled: TileIcons.has-face;
+                        clicked => { TileIcons.coloured(i + 1); }
+                    }
+                }
+            }
+            if TileIcons.has-face: TextButton {
+                x: parent.width - self.width - 12px;
+                y: 36px;
+                kind: 0;
+                label: "Site's icon";
+                clicked => { TileIcons.site(); }
+            }
+        }
+    }
+}

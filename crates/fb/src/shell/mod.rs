@@ -239,6 +239,8 @@ pub enum UiAct {
     FocusPopup,
     /// The extensions' dialog takes the keys (Escape cancels it; Enter does not confirm, PR 14).
     FocusDialog,
+    /// The card with a tile's icons shows, its field with the keys.
+    FocusIcons,
     /// The quick message bar opens (Ctrl+Space) and takes the keys, its field empty.
     FocusQuick,
     /// Ctrl+Space with the quick message bar open: it closes (the key toggles it), as by Escape.
@@ -763,6 +765,8 @@ pub enum MenuItem {
     GoHome,
     HomeHere,
     HomeEdit,
+    /// The card with the icons a tile can have.
+    IconEdit,
 }
 
 impl MenuItem {
@@ -787,6 +791,7 @@ impl MenuItem {
             16 => Some(MenuItem::GoHome),
             17 => Some(MenuItem::HomeHere),
             18 => Some(MenuItem::HomeEdit),
+            19 => Some(MenuItem::IconEdit),
             _ => None,
         }
     }
@@ -2407,6 +2412,7 @@ impl Shell {
                 Vec::new()
             }
             MenuItem::HomeEdit => self.edit_home(&id),
+            MenuItem::IconEdit => self.edit_icon(&id),
             MenuItem::NewWindow => vec![UiAct::TearOff {
                 tab: id,
                 dragged: false,

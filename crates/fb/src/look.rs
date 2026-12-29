@@ -266,6 +266,7 @@ mod tests {
                 include_str!("../ui/downloads_popup.slint"),
             ),
             ("ext_dialog", include_str!("../ui/ext_dialog.slint")),
+            ("tile_icons", include_str!("../ui/tile_icons.slint")),
             ("extensions", include_str!("../ui/extensions.slint")),
             ("faces", include_str!("../ui/faces.slint")),
             ("find", include_str!("../ui/find.slint")),

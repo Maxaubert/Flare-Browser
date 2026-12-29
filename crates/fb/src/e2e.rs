@@ -324,6 +324,8 @@ pub enum Cmd {
     TileCarry(usize, usize),
     TileOut(usize),
     TilesToggle,
+    /// The card with a tile's icons: "find", "take", "colour", "site" or "done", and with what.
+    TileIcon(String, String),
     /// winit's own window is destroyed: no wake-up of the event loop arrives after this.
     LoseLoopWindow,
     /// The detached window's own close (its title bar's X).
@@ -857,6 +859,10 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         "tile-carry" => Cmd::TileCarry(index("index")?, index("to")?),
         "tile-out" => Cmd::TileOut(index("index")?),
         "tiles-toggle" => Cmd::TilesToggle,
+        "tile-icon" => {
+            let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+            Cmd::TileIcon(text("act"), text("with"))
+        }
         "lose-loop-window" => Cmd::LoseLoopWindow,
         "term-close-window" => Cmd::TermCloseWindow,
         "term-key" => Cmd::TermKey {
