@@ -106,8 +106,9 @@ impl Talk for ClaudeTalk {
         self.out.push(self.talk.model(model));
     }
 
-    fn stop(&mut self) {
-        self.out.push(self.talk.stop());
+    fn stop(&mut self) -> bool {
+        self.out.extend(self.talk.stop());
+        self.talk.stopping
     }
 
     fn reply(&mut self, id: &str, reply: &Reply) -> bool {
@@ -118,7 +119,9 @@ impl Talk for ClaudeTalk {
     }
 
     fn line(&mut self, line: &str) -> Vec<Event> {
-        self.talk.line(line)
+        let events = self.talk.line(line);
+        self.out.append(&mut self.talk.refused);
+        events
     }
 
     fn lines(&mut self) -> Vec<String> {
@@ -140,11 +143,17 @@ pub struct Claude {
     said: bool,
     gap: bool,
     stopping: bool,
+    /// The messages it did not take yet, those of them that a stop drops, and whether a turn runs.
+    given: Vec<String>,
+    drops: Vec<String>,
+    turn: bool,
     ready: bool,
     /// The message it began with and did not send back yet: a slash command's answer comes before that.
     began: Option<String>,
     /// The last one that was said to be taken before it came back.
     early: String,
+    /// Answers of our own to what no person is asked about.
+    refused: Vec<String>,
 }
 
 /// A question that waits for the person.
@@ -154,6 +163,8 @@ struct Waiting {
     questions: bool,
     /// What it offers for a yes that lasts.
     offers: Vec<Value>,
+    /// An agent of its own asks, which may work on after the turn.
+    agent: bool,
 }
 
 /// Most text of a step's title.
@@ -167,6 +178,7 @@ impl Claude {
 
     /// The person's message; `id` (a UUID) comes back in [`Event::Took`].
     pub fn say(&mut self, id: &str, text: &str, pictures: &[Picture]) -> String {
+        self.given.push(id.to_string());
         let mut content = json!(text);
         if !pictures.is_empty() {
             // The words come last: a slash command before a picture is not one (2.1.358).
@@ -190,10 +202,15 @@ impl Claude {
         self.control(json!({"subtype": "set_model", "model": model}))
     }
 
-    /// Stops the turn that runs; the process stays.
-    pub fn stop(&mut self) -> String {
+    /// Stops the turn that runs, and the messages that wait; the process stays. `None` when it does nothing: said all the
+    /// same, a failure of the next turn would read as a stop.
+    pub fn stop(&mut self) -> Option<String> {
+        if !self.turn && self.given.is_empty() {
+            return None;
+        }
         self.stopping = true;
-        self.control(json!({"subtype": "interrupt"}))
+        self.drops.clone_from(&self.given);
+        Some(self.control(json!({"subtype": "interrupt"})))
     }
 
     /// The answer to the question `id`. `None` when it waits no more, or when the answer is not one to that question.
@@ -202,6 +219,7 @@ impl Claude {
             input,
             questions,
             offers,
+            ..
         } = self.waiting.get(id)?;
         let questions = input["questions"].as_array().filter(|_| *questions);
         let answer = match (reply, questions) {
@@ -235,6 +253,25 @@ impl Claude {
 
     /// One line from the tool.
     pub fn line(&mut self, line: &str) -> Vec<Event> {
+        let events = self.heard(line);
+        for e in &events {
+            match e {
+                Event::Took(id) => {
+                    self.given.retain(|g| g != id);
+                    self.turn = true;
+                }
+                Event::TurnEnd(_) => {
+                    self.turn = false;
+                    let drops = std::mem::take(&mut self.drops);
+                    self.given.retain(|g| !drops.contains(g));
+                }
+                _ => {}
+            }
+        }
+        events
+    }
+
+    fn heard(&mut self, line: &str) -> Vec<Event> {
         let Ok(m) = serde_json::from_str::<Value>(line) else {
             return Vec::new();
         };
@@ -368,6 +405,10 @@ impl Claude {
     fn asks(&mut self, m: &Value) -> Vec<Event> {
         let (id, r) = (text(&m["request_id"]), &m["request"]);
         if r["subtype"] != "can_use_tool" {
+            // Nobody here can answer it (a server's form, for one), and with no answer it would wait for ever.
+            let e = json!({"subtype": "error", "request_id": id, "error": "not supported here"});
+            let e = json!({"type": "control_response", "response": e});
+            self.refused.push(e.to_string());
             return Vec::new();
         }
         let input = r["input"].clone();
@@ -380,15 +421,27 @@ impl Claude {
             Some(q) => AskKind::Questions(q.iter().map(question).collect()),
             None => {
                 let tool = text(&r["tool_name"]);
-                let (kept, says) = for_this_chat(&tool, &r["permission_suggestions"]);
-                offers = kept;
+                let mut says = Vec::new();
+                // Some questions are to be answered one by one, whatever else it sends.
+                if r["suppress_always_allow_rule"] != true {
+                    (offers, says) = for_this_chat(&tool, &r["permission_suggestions"]);
+                }
+                let mut detail = detail(&input);
+                for (name, k) in [
+                    ("blocked path", "blocked_path"),
+                    ("Claude says", "decision_reason"),
+                ] {
+                    if let Some(v) = r[k].as_str().filter(|v| !v.trim().is_empty()) {
+                        detail.push((name.to_string(), shown(v)));
+                    }
+                }
                 AskKind::Permission {
                     title: match tool.as_str() {
                         // Its description is the tool's own words: the command is what counts.
                         "Bash" | "PowerShell" => "Run a command".to_string(),
                         _ => title(&tool, &input),
                     },
-                    detail: detail(&input),
+                    detail,
                     for_chat: says,
                     tool,
                 }
@@ -398,6 +451,7 @@ impl Claude {
             input,
             questions,
             offers,
+            agent: r["agent_id"].is_string(),
         };
         self.waiting.insert(id.clone(), waiting);
         vec![Event::Ask(Ask { id, kind })]
@@ -408,11 +462,17 @@ impl Claude {
         let stopped = std::mem::take(&mut self.stopping);
         self.gap = false;
         self.streamed.clear();
-        let mut out: Vec<Event> = self
-            .waiting
-            .drain()
-            .map(|(id, _)| Event::AskGone(id))
-            .collect();
+        let mut out = Vec::new();
+        for (id, w) in std::mem::take(&mut self.waiting) {
+            // The card goes with the turn. An agent that works on would wait for its answer for ever.
+            if w.agent {
+                let no = json!({"behavior": "deny", "message": "Nobody answered before the turn ended."});
+                let r = json!({"subtype": "success", "request_id": id, "response": no});
+                let r = json!({"type": "control_response", "response": r});
+                self.refused.push(r.to_string());
+            }
+            out.push(Event::AskGone(id));
+        }
         let last = text(&m["result"]);
         let end = if stopped && m["subtype"] != "success" {
             End::Stopped
@@ -472,6 +532,7 @@ fn question(q: &Value) -> Question {
             .map(|o| (text(&o["label"]), text(&o["description"])))
             .collect(),
         many: q["multiSelect"] == true,
+        secret: false,
     }
 }
 

@@ -120,6 +120,11 @@ async function checks() {
     ok('half an answer is kept', document.querySelectorAll('.opt')[1].getAttribute('aria-checked') === 'true' && document.querySelectorAll('.own')[1].value === 'because' && !$('.ask .btn').disabled);
     send([me], { all: true, chat: 'D' }); asked();
     ok('and goes with its question', !$('.opt[aria-checked=true]') && document.querySelectorAll('.own')[1].value === '');
+    send([me], { all: true, chat: 'D2', state: 'needs', asks: [{ id: 'k', questions: [{ text: 'Key?', options: [], many: false, secret: true }] }] });
+    const secret = $('.own'); secret.value = 'hunter2'; secret.dispatchEvent(new Event('input')); $('.ask .btn').click();
+    ok('a secret is typed unseen, and given as it is', secret.type === 'password' && said.at(-1).t === 'answers' && said.at(-1).answers[0] === 'hunter2');
+    send([me, ai('[bank.no](https://evil.no/x)', 'done')], { all: true, chat: 'D3' });
+    ok('a name that is another site has the real one beside it', $('.link').textContent === 'bank.no (evil.no)' && $('.link').dataset.url === 'https://evil.no/x', $('.link').outerHTML);
     listed([chatRow('x')]);
     const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true, bubbles: true });
     $('.x').dispatchEvent(held);

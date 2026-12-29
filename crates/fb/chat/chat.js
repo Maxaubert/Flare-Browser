@@ -160,7 +160,7 @@
         o.onclick = () => { const was = picks[n].has(k); if (!q.many) picks[n].clear(); if (was) picks[n].delete(k); else picks[n].add(k); if (!q.many) own[n].value = ''; mark(); ready(); };
         f.append(o);
       });
-      const t = el('input', 'own'); t.placeholder = 'Something else'; t.setAttribute('aria-label', `Your own answer to: ${q.text}`); t.maxLength = 4000;
+      const t = el('input', 'own'); t.placeholder = q.secret ? 'Not shown and not kept' : 'Something else'; if (q.secret) { t.type = 'password'; t.autocomplete = 'off'; } t.setAttribute('aria-label', `Your own answer to: ${q.text}`); t.maxLength = 4000;
       t.oninput = () => { if (!q.many && t.value.trim()) { picks[n].clear(); mark(); } ready(); };
       t.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!go.disabled) go.click(); } };
       t.value = mine.texts[n]; own[n] = t; f.append(t); mark(); box.append(f);

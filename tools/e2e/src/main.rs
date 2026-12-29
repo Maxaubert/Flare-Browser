@@ -337,6 +337,8 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("chat-walls", chat::walls, Needs::Nothing),
     ("chat-ends", chat::ends, Needs::Nothing),
     ("chat-window", chat::window, Needs::Nothing),
+    ("chat-hangs", chat::hangs, Needs::Nothing),
+    ("chat-secret", chat::secret, Needs::Nothing),
     ("chat-list", chat::list, Needs::Nothing),
     ("chat-quick", chat::quick_bar, Needs::Nothing),
     ("chat-quick-more", chat::quick_more, Needs::Nothing),

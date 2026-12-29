@@ -182,6 +182,7 @@ fn a_question_gets_an_answer_and_never_a_bare_yes() {
             ("Coffee".into(), "Strong".into()),
         ],
         many: false,
+        secret: false,
     };
     assert_eq!(
         got,
@@ -216,7 +217,10 @@ fn another_tool_with_questions_in_it_takes_a_yes() {
 fn a_stop_is_not_a_failure() {
     let mut c = Claude::default();
     let broke = json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["broke"]});
-    c.stop();
+    // With nothing to stop it is not said: the next failure would read as a stop.
+    assert!(c.stop().is_none());
+    c.say("m", "x", &[]);
+    assert!(c.stop().is_some());
     assert_eq!(
         feed(&mut c, std::slice::from_ref(&broke)),
         [Event::TurnEnd(End::Stopped)]
@@ -396,4 +400,56 @@ fn pictures_go_before_the_words() {
     assert_eq!(v[1], json!({"type": "text", "text": "/look at it"}));
     // An empty text is an error for its service.
     assert_eq!(of(c.say("a", "", &[p])).as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_question_that_wants_an_answer_each_time_offers_no_yes_that_lasts() {
+    let rule = json!([{"type": "addRules", "behavior": "allow", "destination": "session",
+        "rules": [{"toolName": "Bash", "ruleContent": "npm test"}]}]);
+    let mut m = ask("Bash", json!({"command": "npm test"}), rule);
+    let offered = |m: &Value| match &feed(&mut Claude::default(), std::slice::from_ref(m))[..] {
+        [
+            Event::Ask(Ask {
+                kind:
+                    AskKind::Permission {
+                        for_chat, detail, ..
+                    },
+                ..
+            }),
+        ] => (for_chat.len(), detail.clone()),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!(offered(&m).0, 1);
+    m["request"]["suppress_always_allow_rule"] = true.into();
+    m["request"]["blocked_path"] = "C:\\x".into();
+    let (n, detail) = offered(&m);
+    assert_eq!(n, 0);
+    assert!(detail.contains(&("blocked path".into(), "C:\\x".into())));
+}
+
+#[test]
+fn nothing_the_tool_asks_waits_for_ever() {
+    let mut t = ClaudeTalk::default();
+    // A form of a server: no person can fill it in here.
+    let form = json!({"type": "control_request", "request_id": "f1", "request": {"subtype": "elicitation"}});
+    assert!(t.line(&form.to_string()).is_empty());
+    let all = t.lines();
+    let v: Value = serde_json::from_str(&all[0]).expect("json");
+    assert_eq!(all.len(), 1);
+    assert_eq!(
+        (&v["response"]["subtype"], &v["response"]["request_id"]),
+        (&json!("error"), &json!("f1"))
+    );
+    // An agent's question that is open as the turn ends gets a no; one of the turn itself just goes.
+    let mut agents = ask("Bash", json!({"command": "x"}), json!([]));
+    agents["request"]["agent_id"] = "a".into();
+    for (q, answers) in [
+        (agents, 1),
+        (ask("Bash", json!({"command": "x"}), json!([])), 0),
+    ] {
+        t.line(&q.to_string());
+        let gone = t.line(&done("").to_string());
+        assert_eq!(gone[0], Event::AskGone("q1".into()));
+        assert_eq!(t.lines().len(), answers);
+    }
 }

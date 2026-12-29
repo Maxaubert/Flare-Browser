@@ -109,6 +109,8 @@ pub struct Question {
     /// Each option: its label, and a line about it.
     pub options: Vec<(String, String)>,
     pub many: bool,
+    /// The answer is a secret (a password): it goes to the tool that asked and is kept nowhere.
+    pub secret: bool,
 }
 
 /// The person's answer to an [`Ask`].

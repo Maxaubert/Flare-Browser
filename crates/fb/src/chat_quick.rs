@@ -171,6 +171,12 @@ pub(crate) fn ask_card(key: u64, who: &str, a: &Ask) -> CardModel {
             }
             c
         }
+        // A secret is typed in the chat, in a field that does not show it.
+        AskKind::Questions(all) if all.iter().any(|q| q.secret) => {
+            let mut c = CardModel::needs_you("It waits for your answer in the chat.");
+            c.title = helper::clean_text(&format!("{who} asks you something"), CARD_TITLE_MAX);
+            c
+        }
         AskKind::Questions(all) => {
             let mut c = CardModel::needs_you("");
             c.kind = CardKind::Question;
@@ -675,8 +681,18 @@ mod tests {
                     ("Two".into(), String::new()),
                 ],
                 many: false,
+                secret: false,
             }])),
         );
+        let secret = fb_agents::Question {
+            text: "The password?".into(),
+            options: Vec::new(),
+            many: false,
+            secret: true,
+        };
+        let s = ask_card(KEYS, "Codex", &ask(AskKind::Questions(vec![secret])));
+        assert!(s.questions.is_empty() && !crate::card_glue::pickable(&s));
+        assert_eq!(s.action, Some(CardAction::OpenChat));
         assert_eq!((c.kind, c.title.as_str()), (CardKind::Question, "Which?"));
         assert_eq!((c.questions[0].options[1].n, c.ask.as_str()), (2, "q"));
         assert!(crate::card_glue::pickable(&c));

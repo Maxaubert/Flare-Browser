@@ -19,8 +19,15 @@ test('only web addresses are links', () => {
 });
 test('a link has no link in it: a click opens where the outer one says', () => {
   const a = p('[https://a.no/x](https://b.no/y)')[0].c[0];
-  assert.deepEqual([a.href, a.c], ['https://b.no/y', [T('https://a.no/x')]]);
+  assert.deepEqual([a.href, a.host, a.c], ['https://b.no/y', 'b.no', [T('https://a.no/x')]]);
   assert.ok(p('[](https://b.no/y)')[0].c[0].c.every((x) => x.t !== 'a'));
+});
+test('a name that is another site gets the real one beside it', () => {
+  const host = (name, to = 'https://evil.no/y') => p(`[${name}](${to})`)[0].c[0].host;
+  for (const n of ['bank.no', 'www.bank.no/login', '**bank.no**', '`bank.no`', 'go to https://bank.no now', 'evil.no@bank.no', 'bank\u200b.no', '(bank.no)']) assert.equal(host(n), 'evil.no', n);
+  for (const n of ['the shop', 'evil.no', 'www.evil.no/other', 'v2.0.1', '3.5', 'Node 20']) assert.equal(host(n), undefined, n);
+  assert.equal(host('bank.no', 'https://www.bank.no/x'), undefined);
+  assert.equal(p('See https://a.no/x')[0].c[1].host, undefined);
 });
 test('a picture is a card or a link, never a picture, and HTML stays text', () => {
   assert.equal(p('See ![x](https://a.no/p.png)')[0].c[1].t, 'a');

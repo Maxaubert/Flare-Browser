@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,6 +19,15 @@ const ERRORS: usize = 6;
 const ERROR_MAX: usize = 400;
 /// How long its last error words are waited for once it says no more.
 const LAST_WORDS: Duration = Duration::from_millis(500);
+/// How long what comes after the process ended is still heard: a program it left running can hold its pipe open.
+const LAST_STEPS: Duration = Duration::from_secs(5);
+/// Between two looks at a process that says nothing: whether it ended, and whether a stop is overdue.
+const LOOK: Duration = Duration::from_secs(1);
+/// How long a tool may take to stop its turn. Then its process is ended.
+const STOP_MAX: Duration = Duration::from_secs(10);
+const DEAF: &str = "It did not stop in time, so it was ended. Your next message starts it again.";
+/// Lines that were read and not looked at yet. With more, the tool waits.
+const AHEAD: usize = 4;
 
 /// `CREATE_NO_WINDOW`, and with it `CREATE_SUSPENDED`
 #[cfg(windows)]
@@ -33,8 +42,9 @@ pub trait Talk: Send {
     /// The person's message; `id` (a UUID) comes back in [`Event::Took`]. `text` may be empty when there are pictures.
     fn say(&mut self, id: &str, text: &str, pictures: &[Picture]);
     fn model(&mut self, model: &str);
-    /// Stops the turn that runs; the process stays.
-    fn stop(&mut self);
+    /// Stops the turn that runs; the process stays. False when there is nothing to stop: no [`Event::TurnEnd`] is to
+    /// come then.
+    fn stop(&mut self) -> bool;
     /// False when the question waits no more, or when this is no answer to it.
     fn reply(&mut self, id: &str, reply: &Reply) -> bool;
     /// One line from the tool. After an [`Event::Closed`] nothing more is read from it.
@@ -45,6 +55,10 @@ pub trait Talk: Send {
 
 /// Lines for the writer's thread; `None` once the process is told to end (its input closes with the last sender).
 type Lines = Arc<Mutex<Option<Sender<String>>>>;
+
+/// When a tool that was told to stop has to have done it. Changed only while the talk is locked: a turn that ends just then
+/// is never taken for the next one.
+type StopBy = Arc<Mutex<Option<Instant>>>;
 
 fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -72,7 +86,24 @@ pub struct Place {
 pub struct Run {
     talk: Arc<Mutex<Box<dyn Talk>>>,
     lines: Lines,
-    child: Child,
+    child: Arc<Mutex<Child>>,
+    stop_by: StopBy,
+}
+
+/// What the reader's thread has for the one that listens. The pipe's end is the end of these.
+enum Piece {
+    Line(Vec<u8>),
+    TooMuch,
+}
+
+/// Why nothing more is heard.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    /// The tool said so itself.
+    Said(Option<String>),
+    Quiet,
+    TooMuch,
+    Deaf,
 }
 
 impl Run {
@@ -102,6 +133,9 @@ impl Run {
             let _ = child.kill();
             return Err(io::Error::other("no pipes"));
         };
+        let child = Arc::new(Mutex::new(child));
+        let stop_by = StopBy::default();
+        let (piece, pieces) = sync_channel::<Piece>(AHEAD);
         let words = Arc::new(Mutex::new(VecDeque::new()));
         let kept = words.clone();
         let (said, all_said) = channel::<()>();
@@ -120,23 +154,48 @@ impl Run {
                     let _ = said.send(());
                 })
             })
+            .and_then(|_| named("read").spawn(move || read(from, &piece)))
             .and_then(|_| {
                 let (talk, lines) = (talk.clone(), lines.clone());
+                let (child, stop_by) = (child.clone(), stop_by.clone());
+                let mut on = on;
                 named("out").spawn(move || {
-                    read(from, &talk, &lines, on, move || {
-                        // A program it left running may hold the pipe open: no longer than this, on this thread.
-                        // sync-ok: the reader's own thread, half a second at most
-                        let _ = all_said.recv_timeout(LAST_WORDS);
-                        let words = words.lock().unwrap_or_else(PoisonError::into_inner);
-                        words.iter().cloned().collect::<Vec<_>>().join("\n")
-                    })
+                    let gone = || matches!(held(&child).try_wait(), Ok(Some(_)));
+                    let end = hear(&pieces, &talk, &lines, &stop_by, gone, &mut on);
+                    // Nothing more is said to it, and its input closes.
+                    *held(&lines) = None;
+                    let error = match end {
+                        Ended::Said(e) => e,
+                        Ended::Deaf => {
+                            let _ = held(&child).kill();
+                            Some(DEAF.to_string())
+                        }
+                        Ended::TooMuch => {
+                            Some("The tool sent more than the chat can take.".to_string())
+                        }
+                        Ended::Quiet => {
+                            // A program it left running may hold the pipe open: no longer than this, on this thread.
+                            // sync-ok: the reader's own thread, half a second at most
+                            let _ = all_said.recv_timeout(LAST_WORDS);
+                            let words = held(&words);
+                            Some(words.iter().cloned().collect::<Vec<_>>().join("\n"))
+                        }
+                    };
+                    on(Event::Closed {
+                        error: error.filter(|e| !e.is_empty()),
+                    });
                 })
             });
         if let Err(e) = threads {
-            let _ = child.kill();
+            let _ = held(&child).kill();
             return Err(e);
         }
-        let run = Run { talk, lines, child };
+        let run = Run {
+            talk,
+            lines,
+            child,
+            stop_by,
+        };
         run.tell(|c| c.hello());
         Ok(run)
     }
@@ -150,8 +209,17 @@ impl Run {
         self.tell(|c| c.model(model))
     }
 
+    /// Stops the turn that runs; the process stays. One that has not stopped after ten seconds is ended, and
+    /// [`Event::Closed`] says so. False when there is nothing to stop.
     pub fn stop(&mut self) -> bool {
-        self.tell(|c| c.stop())
+        let mut talk = held(&self.talk);
+        let stops = talk.stop();
+        send(&mut **talk, &self.lines);
+        if stops {
+            // A second stop does not give it more time.
+            held(&self.stop_by).get_or_insert(Instant::now() + STOP_MAX);
+        }
+        stops
     }
 
     /// False when the question is gone, or when this is no answer to it.
@@ -167,17 +235,18 @@ impl Run {
 
     /// Ends it now, without a wait.
     pub fn kill(&mut self) {
-        let _ = self.child.kill();
+        let _ = held(&self.child).kill();
     }
 
     /// Ends it now and waits until it is gone, with the files it held.
-    pub fn end(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait(); // sync-ok: the caller's own thread, and the process was killed
+    pub fn end(self) {
+        let mut child = held(&self.child);
+        let _ = child.kill();
+        let _ = child.wait(); // sync-ok: the caller's own thread, and the process was killed
     }
 
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        held(&self.child).id()
     }
 
     fn tell(&self, say: impl FnOnce(&mut dyn Talk)) -> bool {
@@ -237,6 +306,8 @@ fn small_talk<T>(
 ) -> Result<T, String> {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let mut child = command(&place.program, &args, place)
+        // Nobody reads its error words here: with a pipe it would stand still once that is full.
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
     let r = talk_to(&mut child, first, max, line);
@@ -279,7 +350,7 @@ fn talk_to<T>(
 impl Drop for Run {
     fn drop(&mut self) {
         // What it started itself ends with the job that `adopt` put it in.
-        let _ = self.child.kill();
+        let _ = held(&self.child).kill();
     }
 }
 
@@ -297,50 +368,79 @@ fn command(program: &Path, args: &[String], place: &Place) -> Command {
     c
 }
 
-fn read(
-    from: impl Read,
+/// Reads its lines until its pipe closes.
+fn read(from: impl Read, to: &SyncSender<Piece>) {
+    let mut from = BufReader::new(from);
+    loop {
+        let mut buf = Vec::new();
+        let piece = match from.by_ref().take(LINE_MAX).read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) if n as u64 == LINE_MAX && !buf.ends_with(b"\n") => Piece::TooMuch,
+            Ok(_) => Piece::Line(buf),
+        };
+        let last = matches!(piece, Piece::TooMuch);
+        if to.send(piece).is_err() || last {
+            return;
+        }
+    }
+}
+
+/// Hears it until there is nothing more to come. The pipe alone does not say so: what the tool started may hold it open, and
+/// the chat would work for ever. `gone`: whether the process has ended.
+fn hear(
+    from: &Receiver<Piece>,
     talk: &Mutex<Box<dyn Talk>>,
     lines: &Lines,
-    mut on: impl FnMut(Event),
-    last_words: impl FnOnce() -> String,
-) {
-    let mut from = BufReader::new(from);
-    let mut buf = Vec::new();
-    let mut too_long = false;
+    stop_by: &StopBy,
+    mut gone: impl FnMut() -> bool,
+    on: &mut impl FnMut(Event),
+) -> Ended {
+    let mut ended: Option<Instant> = None;
     loop {
-        buf.clear();
-        match from.by_ref().take(LINE_MAX).read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) if n as u64 == LINE_MAX && !buf.ends_with(b"\n") => {
-                too_long = true;
-                break;
-            }
-            Ok(_) => {}
+        // Looked at each time: one that does not stop may well go on talking.
+        let by = *held(stop_by);
+        let left = match (ended, by) {
+            (Some(at), _) => LAST_STEPS.saturating_sub(at.elapsed()).min(LAST_WORDS),
+            (None, Some(by)) => by.saturating_duration_since(Instant::now()).min(LOOK),
+            (None, None) => LOOK,
+        };
+        if left.is_zero() {
+            return if ended.is_some() {
+                Ended::Quiet
+            } else {
+                Ended::Deaf
+            };
         }
-        let line = String::from_utf8_lossy(&buf);
+        // sync-ok: this thread is there to wait, a second at most each time
+        let line = match from.recv_timeout(left) {
+            Ok(Piece::Line(l)) => l,
+            Ok(Piece::TooMuch) => return Ended::TooMuch,
+            Err(RecvTimeoutError::Disconnected) => return Ended::Quiet,
+            Err(RecvTimeoutError::Timeout) if ended.is_some() => return Ended::Quiet,
+            Err(RecvTimeoutError::Timeout) => {
+                if gone() {
+                    ended = Some(Instant::now());
+                }
+                continue;
+            }
+        };
+        let line = String::from_utf8_lossy(&line);
         let events = {
             let mut talk = held(talk);
             let events = talk.line(line.trim());
             send(&mut **talk, lines);
+            if events.iter().any(|e| matches!(e, Event::TurnEnd(_))) {
+                *held(stop_by) = None;
+            }
             events
         };
         for e in events {
-            let end = matches!(e, Event::Closed { .. });
-            on(e);
-            if end {
-                return;
+            if let Event::Closed { error } = e {
+                return Ended::Said(error);
             }
+            on(e);
         }
     }
-    // The pipe closes before a process that sent too much ends: its last words would be waited for.
-    let error = if too_long {
-        "The tool sent more than the chat can take.".to_string()
-    } else {
-        last_words()
-    };
-    on(Event::Closed {
-        error: Some(error).filter(|e| !e.is_empty()),
-    });
 }
 
 fn keep_last(err: impl Read, kept: &Mutex<VecDeque<String>>) {
@@ -372,30 +472,60 @@ fn keep_last(err: impl Read, kept: &Mutex<VecDeque<String>>) {
 mod tests {
     use super::*;
 
-    fn heard(out: &str) -> Vec<Event> {
+    const TOOK: &str = r#"{"type":"user","uuid":"m","isReplay":true,"message":{"content":"x"}}"#;
+
+    /// What is heard from `from`; `stop`: when a stop is overdue.
+    fn hears(from: &Receiver<Piece>, stop: Option<Instant>, gone: bool) -> (Vec<Event>, Ended) {
         let mut got = Vec::new();
-        read(
-            out.as_bytes(),
-            &Mutex::new(Box::new(crate::claude::ClaudeTalk::default())),
-            &Lines::default(),
-            |e| got.push(e),
-            || "why".into(),
-        );
-        got
+        let talk: Box<dyn Talk> = Box::new(crate::claude::ClaudeTalk::default());
+        let (talk, by) = (Mutex::new(talk), Arc::new(Mutex::new(stop)));
+        let end = hear(from, &talk, &Lines::default(), &by, || gone, &mut |e| {
+            got.push(e);
+        });
+        (got, end)
     }
 
     #[test]
     fn the_end_of_the_pipe_is_the_end_of_the_tool() {
-        let closed = Event::Closed {
-            error: Some("why".into()),
+        let heard = |out: &str| {
+            let (to, from) = sync_channel(AHEAD);
+            read(out.as_bytes(), &to);
+            drop(to);
+            hears(&from, None, false)
         };
-        assert_eq!(heard(""), std::slice::from_ref(&closed));
-        let took = r#"{"type":"user","uuid":"m","isReplay":true,"message":{"content":"x"}}"#;
+        assert_eq!(heard(""), (Vec::new(), Ended::Quiet));
         // A last line with no line end counts too.
         assert_eq!(
-            heard(&format!("noise\r\n{took}")),
-            [Event::Took("m".into()), closed]
+            heard(&format!("noise\r\n{TOOK}")),
+            (vec![Event::Took("m".into())], Ended::Quiet)
         );
+    }
+
+    #[test]
+    fn a_pipe_that_stays_open_does_not_hold_the_end() {
+        // `to` lives on, as the pipe of a program that the tool left running does.
+        let (to, from) = sync_channel(AHEAD);
+        to.send(Piece::Line(TOOK.into())).expect("room");
+        assert_eq!(
+            hears(&from, None, true),
+            (vec![Event::Took("m".into())], Ended::Quiet)
+        );
+    }
+
+    #[test]
+    fn a_stop_that_is_not_done_in_time_ends_it() {
+        let (to, from) = sync_channel(AHEAD);
+        let soon = Some(Instant::now() + Duration::from_millis(50));
+        assert_eq!(hears(&from, soon, false).1, Ended::Deaf);
+        // The turn that ends takes the limit away.
+        let done = r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#;
+        to.send(Piece::Line(done.into())).expect("room");
+        let soon = Some(Instant::now() + Duration::from_millis(200));
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(600));
+            drop(to);
+        });
+        assert_eq!(hears(&from, soon, false).1, Ended::Quiet);
     }
 
     #[test]

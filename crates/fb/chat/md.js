@@ -1,13 +1,27 @@
 'use strict';
 // An answer's text to a tree of plain pieces (no HTML is ever made from it): `Md.parse(text)` gives blocks
 // { t: 'p'|'h'|'code'|'ul'|'ol'|'quote'|'table'|'hr', ... } whose text is a list of inline pieces
-// { t: 'text'|'b'|'i'|'s'|'code'|'a', v | c, href }. `Md.draw(blocks, parent)` puts them in the page as nodes.
+// { t: 'text'|'b'|'i'|'s'|'code'|'a', v | c, href, host? }. `Md.draw(blocks, parent)` puts them in the page as nodes.
 const Md = (() => {
   const DEPTH = 6;
   // Only a whole web address is a link; anything else stays the text it is.
   const web = (u) => {
     try { const x = new URL(u); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null; } catch { return null; }
   };
+  // The words of a drawn text, for a look at what a reader sees.
+  const words = (list) => list.map((n) => n.v ?? (n.c ? words(n.c) : '')).join('');
+  // The site that the name of a link says it goes to, or null. What does not show in it hides nothing.
+  function says(name) {
+    if (name.length > 4000) return '';
+    const s = name.replace(/[\p{C}\p{M}\u115f\u1160\u3164\uffa0]/gu, '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}/]{1,50}$/gu, '');
+    // An @ can put another site's name in front of the real one: '' is no site, so the real one always shows.
+    if (/[@\uff20\ufe6b]/.test(s)) return '';
+    const m = /^(?:[a-z]+:\/\/)?([\p{L}\p{N}_-]+(?:[.\u3002\uff0e][\p{L}\p{N}_-]+)+)(?:[/\\:?#]\S*)?$/iu.exec(s) || /https?:\/\/([^\s/\\:?#]+)/i.exec(s);
+    // "3.5" and "v2.0.1" are versions.
+    if (!m || /^v?\d+(?:\.\d+){1,2}$/i.test(m[1])) return null;
+    const u = web(`https://${m[1]}`);
+    return u ? new URL(u).hostname : m[1].toLowerCase();
+  }
   const INLINE = /(`+)([\s\S]*?[^`])\1(?!`)|!?\[([^\]\n]*)\]\(\s*<?([^\s()<>]*(?:\([^\s()<>]*\)[^\s()<>]*)*)>?(?:\s+"[^"\n]*")?\s*\)|\*\*(?=\S)([\s\S]*?\S)\*\*|__(?=\S)([\s\S]*?\S)__(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\*(?=[^\s*])([^*\n]*[^\s*])\*|(?<!\w)_(?=[^\s_])([^_\n]*[^\s_])_(?!\w)|(https?:\/\/[^\s<>"'`]+)|\\([\\`*_{}\[\]()#+\-.!~|>])/g;
   function inline(s, depth = 0) {
     const out = [];
@@ -21,7 +35,10 @@ const Md = (() => {
       else if (m[4] !== undefined) {
         const href = web(m[4]);
         // The address of a link that says another address is shown too: the text must not lie about where it goes.
-        if (href) out.push({ t: 'a', href, c: inline(m[3] || href, DEPTH).flatMap((p) => (p.t === 'a' ? p.c : [p])) }); else text(m[0]);
+        if (href) {
+          const c = inline(m[3] || href, DEPTH).flatMap((p) => (p.t === 'a' ? p.c : [p])), u = new URL(href), site = says(words(c)), own = (s) => s.replace(/^www\./, '');
+          out.push(site !== null && own(site) !== own(u.hostname) ? { t: 'a', href, host: u.host, c } : { t: 'a', href, c });
+        } else text(m[0]);
       } else if (m[5] ?? m[6]) out.push({ t: 'b', c: inline(m[5] ?? m[6], depth + 1) });
       else if (m[7]) out.push({ t: 's', c: inline(m[7], depth + 1) });
       else if (m[8] ?? m[9]) out.push({ t: 'i', c: inline(m[8] ?? m[9], depth + 1) });
@@ -99,7 +116,7 @@ const Md = (() => {
     for (const n of list) {
       if (n.t === 'text') n.v.split('\n').forEach((v, k) => { if (k) el('br', parent); parent.append(v); });
       else if (n.t === 'code') el('code', parent).textContent = n.v;
-      else if (n.t === 'a') { const a = el('button', parent, 'link'); a.type = 'button'; a.dataset.url = n.href; a.title = n.href; put(n.c, a); }
+      else if (n.t === 'a') { const a = el('button', parent, 'link'); a.type = 'button'; a.dataset.url = n.href; a.title = n.href; put(n.c, a); if (n.host) el('span', a, 'host').textContent = ` (${n.host})`; }
       else put(n.c, el({ b: 'strong', i: 'em', s: 's' }[n.t], parent));
     }
   }

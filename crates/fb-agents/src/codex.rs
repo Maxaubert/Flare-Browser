@@ -535,7 +535,7 @@ impl Talk for Codex {
         self.model = Some(model.to_string());
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> bool {
         let waits = !self.queue.is_empty();
         self.queue.clear();
         if self.turn.is_some() {
@@ -545,6 +545,7 @@ impl Talk for Codex {
             // As soon as there is something to stop.
             (self.stopping, self.dropped) = (true, waits);
         }
+        self.stopping
     }
 
     fn reply(&mut self, id: &str, reply: &Reply) -> bool {
@@ -936,6 +937,7 @@ fn question(q: &Value) -> Question {
             .map(|o| (text(&o["label"]), text(&o["description"])))
             .collect(),
         many: false,
+        secret: q["isSecret"] == true,
     }
 }
 
