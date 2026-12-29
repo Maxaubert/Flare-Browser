@@ -134,7 +134,7 @@ impl Ctl {
         let front = tabs.front_room();
         g.set_front(front.map_or(-1, |k| k as i32));
         let row = tabs.active().and_then(|a| tabs.index_of(a)).unwrap_or(0);
-        g.set_front_row(row as i32);
+        g.set_front_row(row.saturating_sub(self.win.tiles.shown) as i32);
         // Last: the list scrolls to the front row when this changes.
         g.set_front_id(front.map_or(0, |k| tabs.rooms()[k].id() as i32));
         g.set_can_add(tabs.rooms().len() < fb_tabs::rooms::MAX_ROOMS);

@@ -34,7 +34,7 @@ pub struct DragUi {
     pane: Overlay,
     chip: Overlay,
     /// The pointer as last heard (client px).
-    pointer: (i32, i32),
+    pub(crate) pointer: (i32, i32),
     /// The screen composes in linear light, asked once per drag.
     linear: Option<bool>,
     /// What the card and the chip were drawn for.
@@ -106,7 +106,7 @@ impl Ctl {
         let size = app.window().size();
         let acts = self
             .shell
-            .drag_press(i, f64::from(y), f64::from(app.get_list_top()));
+            .drag_press(i, f64::from(y), f64::from(self.list_top(&app)));
         self.shell.drag_frame(
             f64::from(x),
             f64::from(app.get_sidebar_w() as f32 / scale),
@@ -167,7 +167,8 @@ impl Ctl {
     /// would go.
     fn drag_over(&mut self, found: Option<(WinId, (i32, i32))>) {
         let dest = found.and_then(|(id, at)| {
-            let app = self.parked.get(&id)?.app.upgrade()?;
+            let ui = self.parked.get(&id)?;
+            let app = ui.app.upgrade()?;
             let scale = app.window().scale_factor().max(0.1);
             let size = app.window().size();
             let logical = |v: i32| f64::from(v as f32 / scale);
@@ -180,7 +181,7 @@ impl Ctl {
                         f64::from(size.width as f32 / scale),
                         f64::from(size.height as f32 / scale),
                     ),
-                    list_top: f64::from(app.get_list_top()),
+                    list_top: f64::from(ui.tiles.list_top(&app)),
                 },
             ))
         });
@@ -237,7 +238,11 @@ impl Ctl {
         let on_screen = unsafe { ClientToScreen(self.win.hwnd as HWND, &raw mut p) } != 0;
         self.win.dropped = on_screen.then_some((p.x, p.y));
         self.win.drag_ui.landed = self.shell.drag_shown().is_some_and(|d| d.preview.is_some());
+        let tile = self.tile_landing();
         let acts = self.shell.drag_release();
+        if let Some(id) = tile {
+            self.shell.add_tile(&id);
+        }
         self.apply(acts);
         self.sync();
     }

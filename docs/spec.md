@@ -417,6 +417,9 @@ copies: the tabs came back each time, with no crash card. Not checked: sign-out,
 Rooms (2026-12-25, [rooms.md](rooms.md)): a window's tabs can be in named sets, one shown at a time. With no rooms nothing
 changes. `session.json` is version 3 only while a window has rooms, and an older version still opens the room in front.
 
+Tiles (2026-12-29, [tiles.md](tiles.md)): a tab with a home address, shown as a wide icon box over the tab list. It goes anywhere,
+and is at its home again after a restart or after its page was closed. With no tiles nothing shows. Setting `sidebar_tiles`.
+
 Private windows (2026-12-25, [private-windows.md](private-windows.md)): Ctrl+Shift+N or a tab's menu. Their tabs use the engine's
 InPrivate profile, which ends with the last of them; nothing of them reaches the history, the session, the closed tabs or
 another saved record. Extensions are off, AI tools get nothing of them, and no tab moves between the two kinds. Closing

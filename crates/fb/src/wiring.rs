@@ -232,6 +232,7 @@ pub(crate) fn wire_window(app: &AppWindow, win: WinId) {
     toolbar_glue::wire_toolbar(app, win);
     foot_dock_glue::wire_dock(app, win);
     rooms_glue::wire_rooms(app, win);
+    tiles_glue::wire_tiles(app, win);
     agents_glue::wire_agents(app, win);
     wire_settings(app, win);
     term_glue::wire_term(app, win);
@@ -260,7 +261,7 @@ pub(crate) fn wire_window(app: &AppWindow, win: WinId) {
 
 /// The sidebar, the address row, the menu, the tooltips and the keys.
 fn wire_tabs(app: &AppWindow, win: WinId) {
-    app.on_tab_pressed(move |i, x, y| with_win(win, move |c| c.tab_press(row_index(i), x, y)));
+    app.on_tab_pressed(move |i, x, y| with_win(win, move |c| c.tab_press(c.tab_at_row(i), x, y)));
     app.on_tab_moved(move |x, y| with_win(win, move |c| c.tab_drag(x, y)));
     app.on_tab_released(move || with_win(win, Ctl::tab_release));
     app.on_tab_cancelled(move || with_win(win, Ctl::tab_cancel));
@@ -272,11 +273,11 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
     app.on_tab_close(move |i| {
         with_win(win, move |c| {
             c.hide_tip();
-            let acts = c.shell.close_index(row_index(i));
+            let acts = c.shell.close_index(c.tab_at_row(i));
             c.apply(acts);
         })
     });
-    app.on_tab_menu(move |i, x, y| with_win(win, move |c| c.open_menu(row_index(i), x, y)));
+    app.on_tab_menu(move |i, x, y| with_win(win, move |c| c.open_menu(c.tab_at_row(i), x, y)));
     app.on_new_tab(move || {
         with_win(win, |c| {
             c.hide_tip();

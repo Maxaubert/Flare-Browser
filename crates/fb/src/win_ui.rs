@@ -128,6 +128,8 @@ pub(crate) struct WinUi {
     pub(crate) dock: foot_dock_glue::DockUi,
     /// The rooms as last handed to the window (docs/rooms.md).
     pub(crate) rooms: rooms_glue::RoomsUi,
+    /// The tiles as last handed to the window (docs/tiles.md).
+    pub(crate) tiles: tiles_glue::TilesUi,
     /// The extensions' page and buttons as last handed to the window (their generation and popup).
     pub(crate) ext_shown: Option<(u64, Option<String>)>,
     /// The dialog's card as last shown, with the extensions' generation it was of.
@@ -227,6 +229,7 @@ impl WinUi {
             toolbar: toolbar_glue::ToolbarUi::new(profile),
             dock: foot_dock_glue::DockUi::new(profile),
             rooms: rooms_glue::RoomsUi::default(),
+            tiles: tiles_glue::TilesUi::default(),
             ext_shown: None,
             dialog_shown: None,
             tab_motion: tab_motion::TabMotion::default(),

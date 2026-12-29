@@ -5,7 +5,7 @@ use fb_tabs::restore::URL_MAX;
 use fb_tabs::tabs::PageTab;
 use fb_web::url::host_label;
 
-use super::nav::NEW_TAB;
+use super::nav::{NEW_TAB, icon_site_matches};
 use super::*;
 
 /// Where a tile goes back to, and what its box shows wherever the tab is.
@@ -63,7 +63,7 @@ impl Shell {
     }
 
     /// The tab menu's "Add to tiles" can act on the tab `id`.
-    pub(super) fn can_tile(&self, id: &str) -> bool {
+    pub fn can_tile(&self, id: &str) -> bool {
         !self.win.tabs.is_tile(id) && self.home_here(id).is_some()
     }
 
@@ -81,7 +81,7 @@ impl Shell {
         let Some(url) = self.home_here(id) else {
             return false;
         };
-        if !self.win.tabs.make_tile(id) {
+        if !self.win.tabs.make_tile(id, false) {
             return false;
         }
         self.tiles.insert(id.to_string(), Home::at(url));
@@ -109,6 +109,35 @@ impl Shell {
         } else {
             Vec::new()
         }
+    }
+
+    /// The tile `id` was dragged to the place `at` among the tiles.
+    pub fn place_tile(&mut self, id: &str, at: usize) {
+        let tabs = &self.win.tabs;
+        let Some(from) = (tabs.index_of(id)).filter(|&f| f != at && tabs.is_tile(id)) else {
+            return;
+        };
+        // A slot is a gap between tabs, counted with the tab still in its place.
+        let slot = if from < at { at + 1 } else { at };
+        self.win
+            .tabs
+            .reorder(id, slot.min(self.win.tabs.tile_count()));
+    }
+
+    /// The tile `id` was let go over the list, at the place `at` of all tabs: a normal tab there. One that nobody opened
+    /// comes along asleep.
+    pub fn tile_to_list(&mut self, id: &str, at: usize) {
+        if !self.win.tabs.is_tile(id) {
+            return;
+        }
+        self.win.tabs.set_pinned(id, false);
+        self.tiles.remove(id);
+        let from = self.win.tabs.index_of(id).unwrap_or(0);
+        self.win
+            .tabs
+            .reorder(id, if from < at { at + 1 } else { at });
+        self.sync_link_glance();
+        self.forget_unkept_icons();
     }
 
     /// What the page says of the tile's home: its title while the tab is there, and the icon of its site.
@@ -222,7 +251,7 @@ impl Shell {
             home.icon = icon;
             home.icon_url.clone_from(&t.icon_url);
         }
-        self.win.tabs.make_tile(id);
+        self.win.tabs.make_tile(id, true);
         self.tiles.insert(id.to_string(), home);
         self.sleep_at_home(id);
     }

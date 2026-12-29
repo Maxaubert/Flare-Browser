@@ -201,6 +201,8 @@ export component OmniBar inherits Rectangle {
     // The bar is open (false while it fades out), and the page is covered by its still (it may show now).
     in property <bool> open;
     in property <bool> covered;
+    // What the field asks for.
+    in property <string> hint: "Search or type an address";
     // Drawn in a window of its own (`OmniWindow`): the window is the bar (no dim, shadow or entrance here: the app moves and
     // fades the window), and `room` is the list's room (the app knows the main window's height).
     in property <bool> windowed: false;
@@ -451,7 +453,7 @@ export component OmniBar inherits Rectangle {
                 vertical-alignment: center;
                 single-line: true;
                 accessible-role: text-input;
-                accessible-label: "Search or type an address";
+                accessible-label: root.hint;
                 edited => {
                     // New text: the best matches at the list's top come into view, even when the row count stays
                     // the same (review of PR 20, 5).
@@ -470,7 +472,7 @@ export component OmniBar inherits Rectangle {
             if input.text == "": Text {
                 width: parent.width;
                 height: parent.height;
-                text: "Search or type an address";
+                text: root.hint;
                 font-family: Theme.font-ui;
                 font-size: 16px;
                 color: Theme.dim2;
@@ -537,6 +539,7 @@ export component OmniWindow inherits Window {
     default-font-family: Theme.font-ui;
     in property <bool> open;
     in property <[SuggestRow]> rows;
+    in property <string> hint <=> bar.hint;
     in property <length> room;
     in property <string> fill-typed;
     in property <string> fill-text;

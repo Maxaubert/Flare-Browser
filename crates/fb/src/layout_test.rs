@@ -276,7 +276,7 @@ fn the_looks_draw() {
 }
 
 /// Lets the window's 150 ms animations end before a picture.
-fn settle() {
+pub(crate) fn settle() {
     std::thread::sleep(std::time::Duration::from_millis(200));
     slint::platform::update_timers_and_animations();
 }
@@ -2221,7 +2221,7 @@ fn the_setup_screen_steps_picks_and_ends() {
 
 /// Saves any window's snapshot as a PNG under `FB_LOOK_SHOT_DIR`, laid over a mid grey so the corners of the
 /// transparent card windows show. Returns the number of drawn pixels.
-fn save_win(name: &str, w: &slint::Window) -> usize {
+pub(crate) fn save_win(name: &str, w: &slint::Window) -> usize {
     settle();
     let shot = w.take_snapshot().expect("a snapshot");
     let (sw, sh) = (shot.width(), shot.height());
@@ -2730,7 +2730,7 @@ fn m1_band(c: &(Vec<u8>, usize, usize)) -> Option<(usize, usize)> {
     Some((top, bot))
 }
 
-fn m1_sheet(name: &str, tiles: &[(Vec<u8>, usize, usize)]) {
+pub(crate) fn m1_sheet(name: &str, tiles: &[(Vec<u8>, usize, usize)]) {
     let Ok(dir) = std::env::var("FB_LOOK_SHOT_DIR") else {
         return;
     };
@@ -3015,6 +3015,15 @@ fn m1_glide_pictures() {
 // ---- Round T1: coloured tabs ----
 
 /// A 16 px icon of the sample sites, as their favicons look: (title, host, picture).
+/// The same as the window takes it.
+pub(crate) fn t1_icon_image(kind: &str) -> Option<slint::Image> {
+    t1_icon(kind).map(|im| {
+        slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
+            &im.pixels, im.width, im.height,
+        ))
+    })
+}
+
 fn t1_icon(kind: &str) -> Option<crate::png_image::Rgba> {
     let (bg, fg): ([u8; 4], Option<[u8; 4]>) = match kind {
         "youtube" => ([229, 45, 39, 255], Some([255, 255, 255, 255])),
@@ -3055,7 +3064,7 @@ fn t1_icon(kind: &str) -> Option<crate::png_image::Rgba> {
 }
 
 /// Twelve rows of sample sites, built the way the window builds them (the icon's colour, the cache, the wash).
-fn t1_rows(
+pub(crate) fn t1_rows(
     pal: &fb_theme::look::Palette,
     dark: bool,
     k: crate::tab_colour::Intensity,

@@ -192,7 +192,7 @@ impl TabModel {
         }
         self.state = tabs::add_tab(&self.state, id, &Place::End, front);
         if tab.tile {
-            self.state = tabs::set_tile(&self.state, id);
+            self.state = tabs::set_tile(&self.state, id, tab.cold);
         } else if tab.pinned {
             self.state = tabs::set_pinned(&self.state, id, true);
         }
@@ -249,12 +249,13 @@ impl TabModel {
     // ---- tiles (docs/tiles.md) ----
 
     /// Makes a tab a tile, the last of them. It leaves its split. False: unknown, in a hidden room, or one already.
-    pub fn make_tile(&mut self, id: &str) -> bool {
+    /// `cold`: it has no page yet (a saved one).
+    pub fn make_tile(&mut self, id: &str, cold: bool) -> bool {
         if self.get(id).is_none_or(|t| t.tile) {
             return false;
         }
         self.leave_split(id);
-        self.state = tabs::set_tile(&self.state, id);
+        self.state = tabs::set_tile(&self.state, id, cold);
         self.after_change();
         true
     }
@@ -713,7 +714,9 @@ mod tests {
     fn a_tile_stays_when_its_page_closes_and_is_nobodys_next() {
         let mut m = TabModel::new();
         let ids: Vec<String> = (0..3).map(|_| m.open(&Place::End, true)).collect();
-        assert!(m.make_tile(&ids[0]) && m.make_tile(&ids[1]) && !m.make_tile(&ids[1]));
+        assert!(
+            m.make_tile(&ids[0], true) && m.make_tile(&ids[1], true) && !m.make_tile(&ids[1], true)
+        );
         assert_eq!((m.tile_count(), m.pinned_count()), (2, 2));
         // Two tiles behind that nobody opened: the last page of the window is the third tab.
         assert!(!m.others_than(&ids[2]));

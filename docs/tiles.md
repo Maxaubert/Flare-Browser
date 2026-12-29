@@ -19,14 +19,15 @@ Status: approved by Max 2026-12-29 (address both ways, the same tiles in every r
 - Settings > Tabs > "Tiles in the sidebar", on at first. Off: tiles are rows at the top of the list, and keep their home.
 - Rooms: the same tiles show in every room. A second window has its own, none at first. A window that closes gives its tiles to the one that stays.
   A private window has none.
+- Tiles follow the sleep setting of pinned tabs (`pinned_awake`). A tile opened in a new window by the menu goes there as a tile.
 
 ## How it is built
 
-1. `fb-tabs`: `Tab.home: Option<String>`; the order is tiles, pinned, others; add, remove, set the home, move, and what a close
+1. `fb-tabs`: `PageTab.tile` and `cold` (nobody opened it); the homes are the shell's. The order is tiles, pinned, others; add, remove, set the home, move, and what a close
    does. Tiles go along when another room comes to the front. `restore.rs` writes `home` only when set, so a session with no tiles
    stays the same file, byte for byte. An older version must read the file and show a tile as a pinned tab.
 2. `shell/tiles.rs`: a click, a close to sleep, home, the restart. Only http and https addresses.
-3. `ui/sidebar.slint` and `tiles_glue.rs`: the grid, its keys and names for screen readers, the menu, the address field, drag.
+3. `ui/tiles.slint` and `tiles_glue.rs`: the grid, its names for screen readers, the menu, the address field, drag.
 4. The setting, its search words, `docs/spec.md`, `CLAUDE.md`.
 
 ## Tests

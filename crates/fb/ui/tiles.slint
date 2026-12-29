@@ -1,0 +1,207 @@
+// The tiles at the sidebar's top (docs/tiles.md): tabs with a home address, as wide boxes with the site's icon. With no
+// tile the grid has no height. `tiles_glue.rs` sets the `TileList` global and answers its callbacks.
+import { Theme, Px, Motion } from "theme.slint";
+
+export struct TileItem {
+    id: string,
+    title: string,
+    icon: image,
+    has-icon: bool,
+    // With no icon: the site's letter on its colour.
+    letter: string,
+    tint: color,
+    active: bool,
+    loading: bool,
+}
+
+export global TileList {
+    in property <[TileItem]> tiles;
+    // How many stand side by side.
+    in property <int> cols: 1;
+    // A tile is the tab in front: no row of the list is.
+    in property <bool> front;
+    // A tab carried over the grid becomes a tile when it is let go.
+    in property <bool> aimed;
+    // A tile carried over the list becomes a tab when it is let go.
+    in property <bool> leaving;
+    // The setting.
+    in property <bool> on: true;
+    callback toggled();
+    callback open(string);
+    callback closed(string);
+    callback menu(string, length, length);
+    // The carried tile and the pointer in the grid (as wide as given), then in the window; and its end (`true`: let go).
+    callback carried(string, length, length, length, length);
+    callback dropped(string, bool);
+}
+
+component TileFace inherits Rectangle {
+    in property <TileItem> tile;
+    if root.tile.has-icon: Image {
+        x: Px.snap((parent.width - self.width) / 2);
+        y: Px.snap((parent.height - self.height) / 2);
+        width: Px.snap(20px);
+        height: Px.snap(20px);
+        source: root.tile.icon;
+        image-fit: contain;
+        opacity: root.tile.loading ? 0.5 : 1;
+    }
+    if !root.tile.has-icon: Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        background: root.tile.tint;
+        opacity: root.tile.loading ? 0.5 : 1;
+        Text {
+            text: root.tile.letter;
+            color: white;
+            font-family: Theme.font-ui;
+            font-size: 11px;
+            font-weight: 600;
+        }
+    }
+}
+
+export component TileGrid inherits Rectangle {
+    in property <bool> collapsed;
+    // The most height it takes; more tiles scroll.
+    in property <length> most;
+    callback tip(string, length, length, length, length);
+    property <int> n: TileList.tiles.length;
+    property <length> gap: root.collapsed ? 4px : 6px;
+    property <length> tile-h: root.collapsed ? 34px : 44px;
+    property <length> side: root.collapsed ? (root.width - 34px) / 2 : 6px;
+    property <length> pitch: root.tile-h + root.gap;
+    property <int> lines: root.n == 0 ? 0 : ceil(root.n / TileList.cols);
+    property <length> full: root.lines * root.pitch;
+    // Whole lines only.
+    property <length> shown: min(root.full, max(1, floor(root.most / root.pitch)) * root.pitch);
+    property <length> room: root.width - 2 * root.side;
+    property <length> tile-w: (root.room - (TileList.cols - 1) * root.gap) / TileList.cols;
+    // The tile that is carried.
+    property <string> held;
+    property <TileItem> held-tile;
+    property <length> mx;
+    property <length> my;
+    height: root.n == 0 ? 0px : root.shown + 6px;
+    visible: root.n > 0;
+    // The carried tile is drawn over the list.
+    z: 1;
+    out property <bool> lifted: root.held != "";
+    public function cancel() { root.end(false); }
+    // Another tile came or went under the pointer: the carry is over.
+    changed n => { root.end(false); }
+
+    pure function edge(col: int) -> length {
+        return Px.snap(root.side + col * (root.tile-w + root.gap));
+    }
+    function end(kept: bool) {
+        if (root.held != "") {
+            let id = root.held;
+            root.held = "";
+            TileList.dropped(id, kept);
+        }
+    }
+    if TileList.aimed: Rectangle {
+        x: root.side - 3px;
+        y: 0px;
+        width: root.room + 6px;
+        height: root.shown + 1px;
+        border-radius: 11px;
+        border-width: Px.snap(1.5px);
+        border-color: Theme.accent;
+    }
+    view := Flickable {
+        y: 2px;
+        width: parent.width;
+        height: root.shown;
+        content-height: root.full;
+        mouse-drag-pan-enabled: false;
+        for t[i] in TileList.tiles: Rectangle {
+            property <int> at-col: Math.mod(i, TileList.cols);
+            property <bool> lifted: root.held != "" && t.id == root.held;
+            x: root.edge(self.at-col);
+            y: floor(i / TileList.cols) * root.pitch;
+            width: root.edge(self.at-col + 1) - root.gap - self.x;
+            height: root.tile-h;
+            border-radius: 9px;
+            background: ta.pressed ? Theme.text.with-alpha(0.18) : t.active ? Theme.text.with-alpha(0.15)
+                : ta.has-hover ? Theme.text.with-alpha(0.11) : Theme.text.with-alpha(0.065);
+            animate background { duration: Motion.d(90ms); easing: ease-out; }
+            opacity: self.lifted ? 0.35 : 1;
+            accessible-role: button;
+            accessible-label: t.title;
+            accessible-checkable: true;
+            accessible-checked: t.active;
+            accessible-action-default => { TileList.open(t.id); }
+            TileFace { tile: t; }
+            ta := TouchArea {
+                property <string> down;
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.tip(t.title, parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
+                    } else {
+                        root.tip("", 0px, 0px, 0px, 0px);
+                    }
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        root.tip("", 0px, 0px, 0px, 0px);
+                        self.down = e.button == PointerEventButton.left ? t.id : "";
+                    } else if (e.kind == PointerEventKind.cancel) {
+                        self.down = "";
+                        root.end(false);
+                    } else if (e.kind == PointerEventKind.move && self.pressed && (self.down != "" || root.held != "")) {
+                        if (root.held == "" && max(abs((self.mouse-x - self.pressed-x) / 1px), abs((self.mouse-y - self.pressed-y) / 1px)) >= 5) {
+                            root.held-tile = t;
+                            root.held = self.down;
+                            // No click any more, also when Escape ends the carry and the button goes up after it.
+                            self.down = "";
+                        }
+                        if (root.held != "") {
+                            root.mx = self.absolute-position.x - root.absolute-position.x + self.mouse-x;
+                            root.my = self.absolute-position.y - root.absolute-position.y + self.mouse-y;
+                            TileList.carried(root.held, root.mx - root.side, root.my - 2px - view.content-y, root.room,
+                                self.absolute-position.y + self.mouse-y);
+                        }
+                    } else if (e.kind == PointerEventKind.up) {
+                        if (e.button == PointerEventButton.right) {
+                            TileList.menu(t.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        } else if (e.button == PointerEventButton.middle) {
+                            TileList.closed(t.id);
+                        } else if (root.held != "") {
+                            root.end(true);
+                        } else if (e.button == PointerEventButton.left && self.down == t.id && self.has-hover) {
+                            TileList.open(t.id);
+                        }
+                        self.down = "";
+                    }
+                }
+            }
+        }
+    }
+    if view.content-height > view.height + 1px: Rectangle {
+        x: parent.width - self.width - 1px;
+        y: view.y - view.content-y / view.content-height * view.height;
+        width: Px.snap(3px);
+        height: view.height * view.height / view.content-height;
+        border-radius: self.width / 2;
+        background: Theme.text.with-alpha(0.3);
+    }
+    // The carried tile follows the pointer; over the list it is a tab again, and says so by its outline.
+    if root.held != "": Rectangle {
+        x: Px.snap(root.mx - self.width / 2);
+        y: Px.snap(root.my - self.height / 2);
+        width: Px.snap(min(root.tile-w, 62px));
+        height: root.tile-h;
+        border-radius: 9px;
+        background: Theme.side-flat;
+        Rectangle {
+            border-radius: 9px;
+            background: Theme.text.with-alpha(0.2);
+            border-width: Px.snap(1.5px);
+            border-color: TileList.leaving ? Theme.accent : transparent;
+        }
+        TileFace { tile: root.held-tile; }
+    }
+}

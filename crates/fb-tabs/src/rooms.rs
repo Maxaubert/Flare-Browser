@@ -443,7 +443,7 @@ mod tests {
     fn the_tiles_are_in_the_room_in_front_whichever_it_is() {
         let mut m = two_rooms();
         let tile = m.open(&Place::End, true);
-        assert!(m.make_tile(&tile));
+        assert!(m.make_tile(&tile, false));
         assert!(m.swap_room(1));
         assert_eq!(m.ids(), [tile.as_str(), "t4", "t5", "t6"]);
         assert_eq!(m.active(), Some("t6"));

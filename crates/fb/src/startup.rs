@@ -574,6 +574,10 @@ fn start(
         tab_effect: tab_slide::enabled_from(
             &settings_file::read(&profile.join(names::SETTINGS_FILE)).get(tab_slide::SETTINGS_KEY),
         ),
+        tiles_on: settings_file::read(&profile.join(names::SETTINGS_FILE))
+            .get(tiles_glue::SETTINGS_KEY)
+            .as_bool()
+            .unwrap_or(true),
         tab_effect_file: profile.join(names::SETTINGS_FILE),
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));

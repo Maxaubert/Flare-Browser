@@ -122,11 +122,18 @@ impl Ctl {
             return;
         }
         if let Some(app) = self.win.app.upgrade()
-            && app.get_dock_lifted()
+            && (app.get_dock_lifted() || app.get_tile_lifted())
             // SAFETY: a plain query of a key's state.
             && unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } < 0
         {
-            app.invoke_cancel_dock_drag();
+            // Outside this borrow: a tile that goes back calls the controller again.
+            let app = self.win.app.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(app) = app.upgrade() {
+                    app.invoke_cancel_dock_drag();
+                    app.invoke_cancel_tile_drag();
+                }
+            });
         }
     }
 

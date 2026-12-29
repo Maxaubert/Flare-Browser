@@ -175,8 +175,8 @@ pub fn set_pinned(s: &TabState, id: &str, pinned: bool) -> TabState {
     }
 }
 
-/// Makes a tab a tile, the last of them. Unknown id, or one already: unchanged.
-pub fn set_tile(s: &TabState, id: &str) -> TabState {
+/// Makes a tab a tile, the last of them (`cold`: nobody opened it yet). Unknown id, or one already: unchanged.
+pub fn set_tile(s: &TabState, id: &str, cold: bool) -> TabState {
     let Some(from) = index_of(&s.tabs, id).filter(|&i| !s.tabs[i].tile) else {
         return s.clone();
     };
@@ -184,7 +184,7 @@ pub fn set_tile(s: &TabState, id: &str) -> TabState {
     let mut moved = tabs.remove(from);
     moved.pinned = true;
     moved.tile = true;
-    moved.cold = s.active_id.as_deref() != Some(id);
+    moved.cold = cold && s.active_id.as_deref() != Some(id);
     tabs.insert(tile_count(&tabs), moved);
     TabState {
         tabs,
@@ -292,12 +292,12 @@ mod tests {
     #[test]
     fn tiles_stand_before_the_pinned_tabs_and_keep_to_themselves() {
         let s = st(&["p1", "a", "b"], 1, "b");
-        let s = set_tile(&set_tile(&s, "b"), "a");
+        let s = set_tile(&set_tile(&s, "b", true), "a", true);
         assert_eq!(ids(&s), ["b", "a", "p1"]);
         assert_eq!((tile_count(&s.tabs), pinned_count(&s.tabs)), (2, 3));
         // The one in front has its page; the other was never opened.
         assert_eq!((s.tabs[0].cold, s.tabs[1].cold), (false, true));
-        assert_eq!(set_tile(&s, "a"), s);
+        assert_eq!(set_tile(&s, "a", true), s);
         let m = |id, to| {
             let ids = |t: PageTab| t.id;
             let moved = reorder_tabs(&s.tabs, id, to).into_iter();
