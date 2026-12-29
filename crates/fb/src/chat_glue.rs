@@ -564,14 +564,8 @@ impl Ctl {
         }
     }
 
-    /// The page's words. `id`: the chat it showed when it said them, which may not be the one it shows now. Empty: it was
-    /// not told of a chat yet, and what was typed is for the one it is about to show (it was lost before, 2026-12-29).
+    /// The page's words. `id`: the chat it showed when it said them, which may not be the one it shows now.
     fn chat_req(&mut self, id: &str, r: Req) {
-        let front = match self.chat.chats.front() {
-            Some(c) if id.is_empty() => c.id.clone(),
-            _ => String::new(),
-        };
-        let id = if id.is_empty() { front.as_str() } else { id };
         if matches!(r, Req::Say(_) | Req::Draft(_)) {
             self.chat.mic.seen();
         }
