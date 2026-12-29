@@ -55,7 +55,7 @@ embed-resource = "=3.0.12"
 webview2-com = "=0.39.1"
 # Extension packages (fb-ext): the zip body of a CRX, read only (inflate through zlib-rs), and the SHA-256 that
 # makes an extension's id from its public key. The versions are Flare's.
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha2 = "=0.10.9"
 # PNG bytes from the engine (a page's icon, a still of a page) decoded for the window. The version Slint already
 # pulls in, as Flare pins it.
@@ -64,7 +64,7 @@ png = "=0.18.1"
 flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
 # JPEG bytes from the engine (the quick bar's page colour, quick_tone.rs) decoded on a worker. The version Slint
 # already pulls in (through image), so no new code ships.
-zune-jpeg = "=0.5.17"
+zune-jpeg = "=0.5.19"
 # A card's markdown read as Slint's StyledText reads it (fb card_body: no link, tag or image the card did not mean).
 # The version Slint already pulls in, default features off as Slint has it.
 pulldown-cmark = { version = "=0.13.6", default-features = false }
@@ -78,7 +78,7 @@ rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled
 adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 # The filter lists' fetch (fb-adblock): the HTTP client Flare uses, with the system's TLS (schannel) and the Windows
 # certificate store, so no CA bundle and no ring.
-ureq = { version = "=3.6.0", default-features = false, features = ["native-tls-no-default"] }
+ureq = { version = "=3.6.1", default-features = false, features = ["native-tls-no-default"] }
 
 # The terminal panel (plan PR 8), Flare's versions: alacritty_terminal for the emulation, portable-pty over the
 # bundled ConPTY, and the grid painter's text stack (cosmic-text, skrifa).
