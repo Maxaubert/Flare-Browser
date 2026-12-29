@@ -29,7 +29,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::still_cover::StillPixels;
 
-/// The `settings.json` key ("Tab switch effect", Settings > General). A missing or broken value is on.
+/// The `settings.json` key ("Tab switch effect", Settings > General). A missing or broken value is off (Max, 2026-12-29: a switch
+/// is instant).
 pub const SETTINGS_KEY: &str = "tab_switch_effect";
 
 /// The slide (ms), as the picked mockup has it.
@@ -47,9 +48,9 @@ pub const ASPECT_TOL: f64 = 0.03;
 /// The rows of the stand-in's pixels (one column, stretched over the page area).
 pub const SWEEP_ROWS: u32 = 256;
 
-/// The saved choice: on unless the file says false.
+/// The saved choice: off unless the file says true.
 pub fn enabled_from(v: &Value) -> bool {
-    v.as_bool().unwrap_or(true)
+    v.as_bool().unwrap_or(false)
 }
 
 /// Which way the pictures go: 1 (up) when the new tab is lower in the list, -1 (down) when higher. None when
@@ -708,9 +709,9 @@ mod tests {
     }
 
     #[test]
-    fn the_setting_is_on_unless_it_says_false() {
-        assert!(enabled_from(&Value::Null));
-        assert!(enabled_from(&json!("no")));
+    fn the_setting_is_off_unless_it_says_true() {
+        assert!(!enabled_from(&Value::Null));
+        assert!(!enabled_from(&json!("no")));
         assert!(enabled_from(&json!(true)));
         assert!(!enabled_from(&json!(false)));
     }

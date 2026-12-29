@@ -51,7 +51,7 @@ and pictures of the earlier rounds that showed glass are gone; older pictures ma
 - **Sidebar**: tabs only, the New tab row under the last tab, and the foot dock (9.16D: by default Settings, History, Downloads, Ad blocking, Terminal, Collapse; opaque rainbow tiles, the list is editable, see "Foot dock: opaque rainbow tiles" below).
   A hover chip glides between rows; the front-tab chip moves at once (Max, 2026-12-16). Tabs are tinted from their favicon (memory only: the cache is
   never written to disk). The collapse button turns the sidebar into an icon rail.
-- **Tab switch** (9.14C): the page rises into place (setting `tab_switch_effect`), the sidebar's front tab shape
+- **Tab switch** (9.14C): at once; with the setting `tab_switch_effect` (off by default) the page rises into place. The sidebar's front tab shape
   is on the new row at once, and the Ctrl+Tab picture switcher.
 - **Pages as tabs**: Settings (sections Look, Layout, Tabs, New tab, Search and Downloads, Privacy and Shield,
   Extensions, Terminal and AI, Keyboard, Advanced, with a search field), History and Downloads.

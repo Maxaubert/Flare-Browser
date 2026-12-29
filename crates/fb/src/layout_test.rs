@@ -3024,7 +3024,7 @@ pub(crate) fn t1_icon_image(kind: &str) -> Option<slint::Image> {
     })
 }
 
-fn t1_icon(kind: &str) -> Option<crate::png_image::Rgba> {
+pub(crate) fn t1_icon(kind: &str) -> Option<crate::png_image::Rgba> {
     let (bg, fg): ([u8; 4], Option<[u8; 4]>) = match kind {
         "youtube" => ([229, 45, 39, 255], Some([255, 255, 255, 255])),
         "github" => ([24, 23, 28, 255], Some([245, 245, 245, 255])),

@@ -11,7 +11,35 @@ use crate::{AppWindow, Motion, TileItem, TileList};
 
 const SLACK: f32 = 0.6;
 
+/// A tile's fill when it is in front: YouTube's red and so on, from the icon, as the app makes it.
+fn front_of(kind: &str, pal: &fb_theme::look::Palette, dark: bool) -> slint::Color {
+    use crate::tab_colour::{Base, Found, Ground, Intensity, dominant, hashed, wash};
+    let base = match crate::layout_test::t1_icon(kind).as_ref().map(dominant) {
+        Some(Found::Colour(c)) => Base::Colour(c),
+        Some(Found::Neutral) => Base::Neutral,
+        _ => hashed(kind),
+    };
+    let [r, g, b, a] = wash(base, &Ground::of(pal, dark), Intensity::Normal).front;
+    slint::Color::from_argb_u8(a, r, g, b)
+}
+
 fn fill(app: &AppWindow, n: usize, collapsed: bool, front: Option<usize>) {
+    fill_in(
+        app,
+        n,
+        collapsed,
+        front,
+        (&fb_theme::look::Palette::dark(), true),
+    );
+}
+
+fn fill_in(
+    app: &AppWindow,
+    n: usize,
+    collapsed: bool,
+    front: Option<usize>,
+    (pal, dark): (&fb_theme::look::Palette, bool),
+) {
     let kinds = [
         "youtube", "github", "green", "purple", "none", "orange", "blue",
     ];
@@ -27,6 +55,8 @@ fn fill(app: &AppWindow, n: usize, collapsed: bool, front: Option<usize>) {
                 tint: slint::Color::from_rgb_u8(0x4a, 0x7b, 0xc8),
                 active: front == Some(i),
                 loading: false,
+                coloured: true,
+                front: front_of(kinds[i % kinds.len()], pal, dark),
             }
         })
         .collect();
@@ -177,7 +207,7 @@ fn tiles_pictures() {
             crate::look::join(&app, &app);
             let row = if front.is_some() { usize::MAX } else { 2 };
             app.set_rows(t1_rows(&pal, dark, Intensity::Normal, true, row));
-            fill(&app, n, collapsed, front);
+            fill_in(&app, n, collapsed, front, (&pal, dark));
             draw(&app);
             if over {
                 to(&app, 40.0, app.get_tiles_y() + 20.0);
@@ -187,6 +217,33 @@ fn tiles_pictures() {
         }
         crate::layout_test::m1_sheet(&format!("tiles-{tone}"), &sheet);
     }
+}
+
+/// The tile you are on has its site's colour, the others are grey; with coloured tabs off it is grey too.
+#[test]
+fn the_tile_in_front_takes_its_sites_colour() {
+    let app = window(1, 1280, 800, false, 0, true);
+    let at = |app: &AppWindow, x: f32| {
+        let shot = app.window().take_snapshot().expect("a snapshot");
+        let y = app.get_tiles_y() as usize + 8;
+        let i = (y * shot.width() as usize + x as usize) * 4;
+        let p = &shot.as_bytes()[i..i + 3];
+        (i32::from(p[0]), i32::from(p[1]), i32::from(p[2]))
+    };
+    let spread = |(r, g, b): (i32, i32, i32)| r.max(g).max(b) - r.min(g).min(b);
+    // Two tiles, YouTube in front.
+    fill(&app, 2, false, Some(0));
+    draw(&app);
+    let (on, off) = (at(&app, 30.0), at(&app, 150.0));
+    assert!(on.0 > on.1 + 15 && on.0 > on.2 + 15, "red: {on:?}");
+    assert!(spread(off) < 10, "grey: {off:?}");
+    let g = app.global::<TileList>();
+    let mut t = slint::Model::row_data(&g.get_tiles(), 0).expect("a tile");
+    t.coloured = false;
+    slint::Model::set_row_data(&g.get_tiles(), 0, t);
+    draw(&app);
+    let plain = at(&app, 30.0);
+    assert!(spread(plain) < 10, "grey: {plain:?}");
 }
 
 /// The tab menu on a tab, on a tile at its home, and on one away from it.
