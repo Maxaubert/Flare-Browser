@@ -2,6 +2,8 @@
 const page = chrome.runtime.getURL('popup.html');
 const mine = () => chrome.tabs.query({ url: `${page}*` });
 const born = Math.random();
+const gone = [];
+chrome.windows.onRemoved.addListener((id) => gone.push(id));
 const todo = {
   born: async () => born,
   open: async () => {
@@ -15,6 +17,19 @@ const todo = {
     const said = await new Promise((ok) => chrome.windows.create({ ...o, url: `${page}?uilocation=popout&singleActionPopout=auth_unlockExtension` }, () => ok(chrome.runtime.lastError?.message || 'no error')));
     return { window: [w.left, w.top, w.width, w.height], at: [o.left, o.top], said };
   },
+  // For a passkey (2026-12-29): Bitwarden goes on with the window's `id`, and hears by it that the window was closed.
+  passkey: async () => {
+    const o = { type: 'popup', focused: true, width: 380, height: 570, url: `${page}?uilocation=popout#/fido2` };
+    const w = await new Promise((ok) => chrome.windows.create(o, ok));
+    const [t] = await mine();
+    return { id: w.id, its: t.windowId, tab: w.tabs[0].id === t.id };
+  },
+  'passkey-promise': async () => {
+    const w = await chrome.windows.create({ type: 'popup', url: 'popup.html?uilocation=popout#/fido2' });
+    const [t] = await mine();
+    return { id: w.id, its: t.windowId, tab: w.tabs[0].id === t.id };
+  },
+  gone: async () => gone,
   // A second "Unlock account" while the window is open: Bitwarden puts it in front and in its place again.
   again: async () => {
     const [t] = await mine();

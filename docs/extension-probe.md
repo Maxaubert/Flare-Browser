@@ -205,7 +205,7 @@ Found through Bitwarden 2026.11.0: "Unlock account" in its inline menu opened no
 
 | What | Result |
 |---|---|
-| `chrome.windows.create`, `chrome.tabs.create` from a worker | Raise `NewWindowRequested` on a page's view, as the person's own (`IsUserInitiated`), without size, place or name, and with the page as their source. The call answers `undefined`. |
+| `chrome.windows.create`, `chrome.tabs.create` from a worker | Raise `NewWindowRequested` on a page's view, as the person's own (`IsUserInitiated`), without size, place or name, and with the page as their source. The call answers `undefined`, where Chrome answers the window. Bitwarden goes on with its `id` for a passkey, so that threw: the site heard "failed" at once and the window stayed empty (Max, 2026-12-29). |
 | A web page's click on a link to, or `window.open` of, the same extension page | The same event with the same facts. The two cannot be told apart there. |
 | The request answered with a new view (`SetNewWindow`) | The extension's page loads. A web page's does not: the engine stops it, as Chrome does for a page that is not web accessible. |
 | `chrome.windows.remove` on any view, a web page's tab too | **Ends the engine's browser process**, with every page. |
@@ -217,7 +217,8 @@ Found through Bitwarden 2026.11.0: "Unlock account" in its inline menu opened no
 
 So the app gives the request a view and never sends that view to the address itself. In each worker as it starts, it puts a
 `windows.remove` that closes the window's tabs (`fb-web/src/ext_workers.rs`), and a `windows.create` that leaves the place
-out: the app puts the window at the page's corner itself. A `windows.update` leaves out the size, place and state too. The page that asked may hold on to the
+out: the app puts the window at the page's corner itself. It answers with the new window, found by its page
+among the tabs that were not there before. A `windows.update` leaves out the size, place and state too. The page that asked may hold on to the
 window, so the host lets it go only to pages of an extension, never to the web (`extension_windows` in `host.rs`). It
 opens in the window in front, over a link popup too, which stays.
 
