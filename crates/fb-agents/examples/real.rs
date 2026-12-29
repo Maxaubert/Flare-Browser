@@ -40,15 +40,30 @@ fn go(_: u32) -> std::io::Result<()> {
     Ok(())
 }
 
+/// When the person stops the turn.
+#[derive(Clone, Copy, PartialEq)]
+enum Stop {
+    Never,
+    /// As soon as the message is sent.
+    AtOnce,
+    AtText,
+    /// In the middle of a command.
+    InStep,
+}
+
 fn turn(
     c: &mut Chat,
     r: &mut Run,
     rx: &Receiver<Event>,
-    stop_early: bool,
+    stop: Stop,
     answer: impl Fn(&Ask) -> Reply,
 ) {
     let from = Instant::now();
     let mut first = None;
+    let mut stopped = None;
+    if stop == Stop::AtOnce && r.stop() {
+        stopped = Some(Instant::now());
+    }
     while c.state() != State::Idle {
         let e = rx
             .recv_timeout(Duration::from_secs(90))
@@ -60,10 +75,26 @@ fn turn(
         }
         if matches!(e, Event::Text(_)) && first.is_none() {
             first = Some(from.elapsed());
-            if stop_early {
-                r.stop();
-            }
         }
+        let now = match stop {
+            Stop::AtText => matches!(e, Event::Text(_)),
+            Stop::InStep => matches!(e, Event::Step { .. }),
+            Stop::Never | Stop::AtOnce => false,
+        };
+        if now && stopped.is_none() {
+            // Well into the command.
+            if stop == Stop::InStep {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            assert!(r.stop(), "there is a turn to stop");
+            stopped = Some(Instant::now());
+        }
+        if matches!(e, Event::TurnEnd(_))
+            && let Some(t) = stopped
+        {
+            println!("  STOPPED after {:?}: {e:?}", t.elapsed());
+        }
+        assert!(!matches!(e, Event::Closed { .. }), "it was ended: {e:?}");
         c.apply(e);
     }
     println!(
@@ -156,14 +187,14 @@ fn main() {
         1,
         "Write one.txt with the word hi with your tool for files, not a shell, then say done.",
     );
-    turn(&mut c, &mut r, &rx, false, |_| Reply::AllowForChat);
+    turn(&mut c, &mut r, &rx, Stop::Never, |_| Reply::AllowForChat);
     say(
         &mut c,
         &mut r,
         2,
         "Write two.txt the same way, then say done.",
     );
-    turn(&mut c, &mut r, &rx, false, |_| {
+    turn(&mut c, &mut r, &rx, Stop::Never, |_| {
         // Codex's yes is for the same file only, Antigravity's for once.
         assert!(is_codex || is_agy, "asked again after a yes for the chat");
         Reply::Allow
@@ -174,7 +205,7 @@ fn main() {
         3,
         "I pick tea over coffee. Ask me tea or coffee if you have a tool for questions, else just name my pick.",
     );
-    turn(&mut c, &mut r, &rx, false, yes);
+    turn(&mut c, &mut r, &rx, Stop::Never, yes);
     r.model(models[1]);
     say(
         &mut c,
@@ -182,10 +213,19 @@ fn main() {
         4,
         "Which model are you? One short sentence.",
     );
-    turn(&mut c, &mut r, &rx, false, yes);
+    turn(&mut c, &mut r, &rx, Stop::Never, yes);
     r.model(models[0]);
     say(&mut c, &mut r, 5, "Count from 1 to 300 in words.");
-    turn(&mut c, &mut r, &rx, true, yes);
+    turn(&mut c, &mut r, &rx, Stop::AtText, yes);
+    let run =
+        |s: u32| format!("Run this command and wait for it: ping -n {s} 127.0.0.1. Then say done.");
+    say(&mut c, &mut r, 9, &run(40));
+    turn(&mut c, &mut r, &rx, Stop::InStep, yes);
+    say(&mut c, &mut r, 10, "Say hi.");
+    turn(&mut c, &mut r, &rx, Stop::AtOnce, yes);
+    // Seconds with no word from it: it is not taken for one that ended.
+    say(&mut c, &mut r, 11, &run(8));
+    turn(&mut c, &mut r, &rx, Stop::Never, yes);
     if is_agy {
         // A message into a turn, and the app's own server.
         println!("Two messages, one turn");
@@ -201,7 +241,7 @@ fn main() {
             assert!(r.say(&id, t, &[]));
             std::thread::sleep(Duration::from_secs(4));
         }
-        turn(&mut c, &mut r, &rx, false, yes);
+        turn(&mut c, &mut r, &rx, Stop::Never, yes);
         let more = rx.recv_timeout(Duration::from_secs(4));
         println!("  after the turn: {more:?}");
     }
@@ -215,7 +255,7 @@ fn main() {
     start.resume = true;
     let mut r = begin(&start, Some(c.session.clone()), tx);
     say(&mut c, &mut r, 6, "What drink did I pick? One word.");
-    turn(&mut c, &mut r, &rx, false, yes);
+    turn(&mut c, &mut r, &rx, Stop::Never, yes);
     let answers = c
         .items
         .iter()

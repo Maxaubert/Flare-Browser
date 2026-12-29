@@ -7,7 +7,7 @@
   // is none to name, and the app can do nothing with the word: it waits, and goes out with that chat's name.
   let known = false; const early = [];
   const tell = (t, more) => {
-    if (!known && !['ready', 'close', 'leave'].includes(t)) return early.push([t, more]);
+    if (!known && !['ready', 'close', 'leave', 'list', 'new', 'pick', 'drop'].includes(t)) return early.push([t, more]);
     host.postMessage(JSON.stringify({ t, chat: now.chat || '', ...more }));
   };
   const icon = (d) => `<svg class="i" viewBox="0 0 18 18" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -160,7 +160,7 @@
         o.onclick = () => { const was = picks[n].has(k); if (!q.many) picks[n].clear(); if (was) picks[n].delete(k); else picks[n].add(k); if (!q.many) own[n].value = ''; mark(); ready(); };
         f.append(o);
       });
-      const t = el('input', 'own'); t.placeholder = q.secret ? 'Not shown and not kept' : 'Something else'; if (q.secret) { t.type = 'password'; t.autocomplete = 'off'; } t.setAttribute('aria-label', `Your own answer to: ${q.text}`); t.maxLength = 4000;
+      const t = el('input', 'own'); t.placeholder = q.secret ? 'Hidden, and not saved in this chat' : 'Something else'; if (q.secret) { t.type = 'password'; t.autocomplete = 'off'; } t.setAttribute('aria-label', `Your own answer to: ${q.text}`); t.maxLength = 4000;
       t.oninput = () => { if (!q.many && t.value.trim()) { picks[n].clear(); mark(); } ready(); };
       t.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); if (!go.disabled) go.click(); } };
       t.value = mine.texts[n]; own[n] = t; f.append(t); mark(); box.append(f);

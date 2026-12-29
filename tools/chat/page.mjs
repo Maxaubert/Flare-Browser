@@ -21,6 +21,7 @@ async function checks() {
     send([], { all: true, chat: 'Z' });
     const s0 = said.filter((s) => s.t === 'say');
     ok('and goes to it, once', s0.length === 1 && s0[0].text === 'early' && s0[0].chat === 'Z', JSON.stringify(said));
+    window.__cb({ data: { t: 'draft', text: 'saved before' } });
     ok('what is typed stays', f0.value === 'more'); f0.value = ''; f0.dispatchEvent(new Event('input'));
     send([me], { all: true, state: 'working' });
     ok('it says that it works before the first word', $('.work')?.textContent === 'Working');
