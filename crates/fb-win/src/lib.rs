@@ -25,6 +25,7 @@ pub mod front_key;
 pub mod helper_pipe;
 pub mod job;
 pub mod keyboard;
+pub mod keys_home;
 pub mod languages;
 #[cfg(windows)]
 pub mod layered;

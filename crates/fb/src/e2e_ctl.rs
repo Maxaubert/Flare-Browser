@@ -1446,6 +1446,11 @@ impl Ctl {
                     });
                 }
             }
+            Cmd::OsAway(on) => {
+                if self.real_focus {
+                    fb_win::window_park::other_in_front(self.win.hwnd, on);
+                }
+            }
             Cmd::OsKey(key) => {
                 if self.real_focus {
                     let p = fb_win::page_key::press(key.vk, key.ctrl, key.shift, key.alt);

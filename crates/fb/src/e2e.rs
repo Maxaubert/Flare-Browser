@@ -245,6 +245,8 @@ pub enum Cmd {
     OsKey(Key),
     /// Ctrl and one notch of the wheel, sent to the page as `OsKey` sends a key.
     OsWheel(bool),
+    /// Another window comes to the front (true), or this one again, as the person's Alt+Tab does it.
+    OsAway(bool),
     /// The terminal panel's dock buttons (`"place": "right" | "bottom" | "left" | "detach"`), as the person's click.
     TermDock(i32),
     /// The panel's New, a tab's close button, and Hide.
@@ -776,6 +778,7 @@ pub fn parse_cmd(text: &str) -> Option<(u64, Cmd)> {
         }),
         "popup-key" => Cmd::PopupKey(parse_key(v["key"].as_str()?)?),
         "os-wheel" => Cmd::OsWheel(v["up"].as_bool()?),
+        "os-away" => Cmd::OsAway(v["on"].as_bool()?),
         "os-key" => Cmd::OsKey(parse_key(v["key"].as_str()?)?),
         "term-dock" => Cmd::TermDock(match v["place"].as_str()? {
             "right" => 0,

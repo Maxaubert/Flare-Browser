@@ -124,6 +124,44 @@ pub fn activate(hwnd: isize) {
     }
 }
 
+/// Brings a small window of its own to the front (`on`), or `hwnd` again, with no word on who gets the keys: what the
+/// person's Alt+Tab does (`--e2e-focus` on a hidden desktop only).
+pub fn other_in_front(hwnd: isize, on: bool) {
+    use std::cell::Cell;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SetForegroundWindow, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    };
+    thread_local!(static OTHER: Cell<isize> = const { Cell::new(0) });
+    if !on_test_desktop() {
+        return;
+    }
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    // SAFETY: a window of a system class, made and destroyed on this thread, and one the caller owns.
+    unsafe {
+        if on && OTHER.get() == 0 {
+            let other = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP | WS_VISIBLE,
+                -32000,
+                -32000,
+                10,
+                10,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            OTHER.set(other as isize);
+            SetForegroundWindow(other);
+        } else if !on {
+            SetForegroundWindow(hwnd as HWND);
+            DestroyWindow(OTHER.replace(0) as HWND);
+        }
+    }
+}
+
 /// What the harness checks of an `--e2e` window: where it is, how it is styled, whether it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParkReport {

@@ -289,6 +289,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ),
     ("page-full-esc", page_full::escape, Needs::HiddenDesktop),
     ("page-full-keys", page_full::keys, Needs::HiddenDesktop),
+    ("window-back-keys", page_full::back, Needs::HiddenDesktop),
     ("permission-icon", permission_icon::dark, Needs::Nothing),
     ("local-chip", local::chip, Needs::Nothing),
     ("local-chip-light", local::chip_light, Needs::Nothing),

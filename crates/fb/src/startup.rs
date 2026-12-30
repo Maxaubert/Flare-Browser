@@ -582,6 +582,9 @@ fn start(
     }));
     CTL.with(|c| *c.borrow_mut() = Some(Rc::clone(&ctl)));
     quick_key_glue::install(hwnd);
+    if !fb_win::keys_home::install(hwnd) {
+        log::warn!("the keys will not go back to the page: the window's listener could not be set");
+    }
     ctl.borrow_mut().shell.set_window_handle(hwnd);
     // Its updates go through the controller, so the thread starts once the controller is there.
     ctl.borrow_mut().adblock = start_adblock(adblock_config);
