@@ -3,7 +3,7 @@
 //! 2026-12-30: Space did nothing on a video after a switch to another window).
 //!
 //! The window procedure notes which child (a page's or the chat's window) has the keys when the window stops being
-//! active, and gives them to that same child when the window next gets them. With no child noted (the address field, the
+//! active, and gives them to that same child when it is active again. With no child noted (the address field, the
 //! find bar or the terminal had the keys: the window draws these itself) nothing is moved. A small window owned by this one (the
 //! centered bar, the quick message bar) gives the keys back by rules of its own, so nothing is noted for it.
 //!
@@ -23,11 +23,17 @@ mod os {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GA_ROOT, GW_OWNER, GetAncestor, GetWindow, IsChild, IsWindowVisible, SIZE_MINIMIZED,
-        WA_INACTIVE, WM_ACTIVATE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE,
+        GA_ROOT, GW_OWNER, GetAncestor, GetWindow, IsChild, IsIconic, IsWindowVisible,
+        PostMessageW, SIZE_MINIMIZED, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_KILLFOCUS, WM_NCDESTROY,
+        WM_SETFOCUS, WM_SIZE,
     };
 
     const SUBCLASS_ID: usize = 0x4642_4B48;
+
+    /// Posted to the window as it is activated: the keys go to the child once Windows is done. During the activation it
+    /// moves them to the window again, more than once for a minimised one (traced 2026-12-30). A posted message
+    /// still comes before the next key or click.
+    const GIVE: u32 = WM_APP + 0x0B48;
 
     thread_local! {
         /// The child each main window gives the keys to when it next gets them.
@@ -83,34 +89,44 @@ mod os {
         {
             NOTED.with(|n| n.borrow_mut().insert(me, child));
         }
+        if msg == GIVE {
+            // SAFETY: plain window-manager calls; a window that is gone by now is no child of ours. A window still
+            // minimised keeps what is noted for its next activation.
+            unsafe {
+                if IsIconic(h) == 0
+                    && let Some(child) = NOTED.with(|n| n.borrow_mut().remove(&me))
+                {
+                    let c = child as HWND;
+                    if IsChild(h, c) != 0 && IsWindowVisible(c) != 0 && GetFocus() == h {
+                        SetFocus(c);
+                        seen();
+                    }
+                }
+            }
+            return 0;
+        }
+        if msg == WM_ACTIVATE && (w & 0xFFFF) as u32 != WA_INACTIVE {
+            // SAFETY: plain queries and a message to our own window.
+            unsafe {
+                let has = GetFocus();
+                if !has.is_null() && IsChild(h, has) != 0 {
+                    NOTED.with(|n| n.borrow_mut().insert(me, has as isize));
+                }
+                if NOTED.with(|n| n.borrow().contains_key(&me)) {
+                    PostMessageW(h, GIVE, 0, 0);
+                }
+            }
+        }
         if msg == WM_SETFOCUS || msg == WM_NCDESTROY {
             HOLDER.with(|m| m.borrow_mut().remove(&me));
         }
         if msg == WM_NCDESTROY {
             NOTED.with(|n| n.borrow_mut().remove(&me));
         }
-        // The activation's own default handling moves the keys to the window, even from a child that has them by now (a
-        // window that comes back from minimised gets the keys first and is activated after).
-        let kept = (msg == WM_ACTIVATE && (w & 0xFFFF) as u32 != WA_INACTIVE)
-            // SAFETY: a plain query.
-            .then(|| unsafe { GetFocus() } as isize);
         // SAFETY: the next procedure in the chain, with the same arguments.
         let r = unsafe { DefSubclassProc(h, msg, w, l) };
-        // After the window's own handling, which counts who has the keys.
-        let child = if msg == WM_SETFOCUS {
-            NOTED.with(|n| n.borrow_mut().remove(&me))
-        } else {
-            kept
-        };
-        if let Some(child) = child {
-            // SAFETY: plain window-manager calls; a window that is gone by now is no child of ours.
-            unsafe {
-                let c = child as HWND;
-                if IsChild(h, c) != 0 && IsWindowVisible(c) != 0 && GetFocus() == h {
-                    SetFocus(c);
-                    seen();
-                }
-            }
+        if msg == WM_KILLFOCUS {
+            seen();
         }
         r
     }
@@ -138,8 +154,8 @@ mod tests {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, SW_MINIMIZE, SW_RESTORE, ShowWindow, WS_CHILD,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, PM_REMOVE, PeekMessageW, SW_MINIMIZE,
+        SW_RESTORE, ShowWindow, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
     };
 
     /// A small window off the screen: `parent` is its parent (a child) or its owner (a pop-up).
@@ -164,6 +180,17 @@ mod tests {
         }
     }
 
+    /// The messages posted to this thread's windows.
+    fn pump() {
+        // SAFETY: an empty message is filled in by the call; only this thread's own messages.
+        unsafe {
+            let mut m = std::mem::zeroed();
+            while PeekMessageW(&raw mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&raw const m);
+            }
+        }
+    }
+
     #[test]
     fn the_child_that_had_the_keys_gets_them_again() {
         let null = std::ptr::null_mut();
@@ -181,6 +208,7 @@ mod tests {
                 SetActiveWindow(other);
                 assert_ne!(GetFocus(), had);
                 SetActiveWindow(main);
+                pump();
                 assert_eq!(GetFocus(), had, "who had the keys has them again");
             }
             // Minimised: Windows takes the keys first and says so later.
@@ -190,6 +218,7 @@ mod tests {
                 ShowWindow(main, SW_MINIMIZE);
                 assert_ne!(GetFocus(), had);
                 ShowWindow(main, SW_RESTORE);
+                pump();
                 SetFocus(main);
                 assert_eq!(
                     GetFocus(),
@@ -198,23 +227,27 @@ mod tests {
                 );
                 ShowWindow(main, SW_MINIMIZE);
                 ShowWindow(main, SW_RESTORE);
+                pump();
                 assert_eq!(GetFocus(), main, "the window had them itself");
                 SetFocus(had);
                 super::seen();
                 ShowWindow(main, SW_MINIMIZE);
                 ShowWindow(main, SW_RESTORE);
+                pump();
                 assert_eq!(GetFocus(), had, "the view has them again");
             }
             // The window's own bar: it gives the keys back by its own rules.
             SetFocus(page);
             SetActiveWindow(bar);
             SetActiveWindow(main);
+            pump();
             assert_eq!(GetFocus(), main);
             // A page that is gone by now is left alone.
             SetFocus(page);
             SetActiveWindow(other);
             DestroyWindow(page);
             SetActiveWindow(main);
+            pump();
             assert_eq!(GetFocus(), main);
             for w in [bar, other, main] {
                 DestroyWindow(w);
