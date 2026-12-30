@@ -125,6 +125,9 @@ pub struct Permissions {
     /// What the person set in an icon's menu in a private tab (None: it asks), for that tab until it leaves the origin.
     /// It goes before the saved answer.
     own: Vec<(Held, Option<bool>)>,
+    /// Tabs whose page asked to share the screen, with its origin, until the tab leaves it or closes (the engine does not
+    /// say when sharing ends).
+    sharing: Vec<(String, Option<String>)>,
     ops: Vec<StoreOp>,
     answers: Vec<(u64, bool)>,
     /// How many questions were settled, and how the last one was (the e2e reads it: what a page then gets also
@@ -294,6 +297,7 @@ impl Permissions {
         self.grants.retain(|g| g.tab != tab);
         self.blocks.retain(|g| g.tab != tab);
         self.own.retain(|(g, _)| g.tab != tab);
+        self.sharing.retain(|(t, _)| t != tab);
     }
 
     /// The tab's page is now at `url` (a navigation began or ended). What belonged to another origin ends: a
@@ -314,6 +318,8 @@ impl Permissions {
         self.grants.retain(|g| g.tab != tab || same(&g.origin));
         self.blocks.retain(|g| g.tab != tab || same(&g.origin));
         self.own.retain(|(g, _)| g.tab != tab || same(&g.origin));
+        self.sharing
+            .retain(|(t, o)| t != tab || (origin.is_some() && o.as_deref() == origin));
     }
 
     /// The drawer for `tab`.
@@ -503,6 +509,22 @@ impl Permissions {
     /// Does any tab hold a camera or microphone grant? Only then is the consent store read (once a second).
     pub fn holds_live(&self) -> bool {
         self.grants.iter().any(|g| is_live(g.kind))
+    }
+
+    /// The page of `tab`, at `origin`, asked to share the screen.
+    pub fn shares(&mut self, tab: &str, origin: Option<String>) {
+        self.sharing.retain(|(t, _)| t != tab);
+        self.sharing.push((tab.to_string(), origin));
+    }
+
+    /// The page of `tab` is in a call, as far as can be known: it asked to share the screen, or it may use the camera or
+    /// microphone and that one is open now.
+    pub fn in_call(&self, tab: &str) -> bool {
+        self.sharing.iter().any(|(t, _)| t == tab)
+            || self
+                .grants
+                .iter()
+                .any(|g| g.tab == tab && self.is_open_now(g.kind))
     }
 
     /// Windows' answer for the camera and the microphone; true when it changed.

@@ -74,6 +74,7 @@ impl Shell {
             shown: self.is_visible(id),
             // A floating video plays on in its own window, silent or paused too.
             audio: self.audio.contains(id) || self.floats(id),
+            call: self.perms.in_call(id),
             downloading: self.downloading(id),
             keep_awake: self.keep_awake.contains(id) || self.working.contains(id),
             pinned: t.pinned,
