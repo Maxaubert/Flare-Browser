@@ -108,6 +108,12 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
     if saved_bytes(&path, FILE_LEN)? != file_bytes() {
         return Err("the saved bytes differ from the server's".into());
     }
+    // The engine's own (empty) downloads window never opened: the app logs it if it does (Max, 2026-12-30).
+    let log = std::fs::read_to_string(run.profile().join("logs").join("fb.log"))
+        .map_err(|e| format!("the app's log: {e}"))?;
+    if log.contains("own downloads window opened") {
+        return Err("the engine opened its own downloads window".into());
+    }
     // The engine's partial file is gone: only the file is in the folder.
     let names = names_in(&dir);
     if names != [FILE_NAME] {
