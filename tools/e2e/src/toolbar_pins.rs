@@ -162,12 +162,25 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
                 .collect()
         })
         .unwrap_or_default();
+    let mut want = vec![
+        ("Downloads".to_string(), true, false),
+        ("Terminal".to_string(), false, false),
+        ("Settings".to_string(), true, true),
+    ];
+    // The window's own buttons (2026-12-30), all shown.
+    for b in [
+        "Collapse sidebar",
+        "Back",
+        "Forward",
+        "Reload",
+        "Bookmark star",
+        "Chat",
+        "New tab row",
+    ] {
+        want.push((b.to_string(), true, false));
+    }
     check(
-        rows == [
-            ("Downloads".to_string(), true, false),
-            ("Terminal".to_string(), false, false),
-            ("Settings".to_string(), true, true),
-        ],
+        rows == want,
         &format!("the section lists every tool ({rows:?})"),
         &s,
     )?;
