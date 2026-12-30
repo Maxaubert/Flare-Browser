@@ -924,10 +924,7 @@ impl Ctl {
     /// activated).
     fn keys_back(&self) {
         if self.real_focus {
-            // SAFETY: SetFocus on our own live window, from its own thread.
-            unsafe {
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.win.hwnd as *mut _);
-            }
+            fb_win::keys_home::take(self.win.hwnd);
         }
     }
 
@@ -1018,12 +1015,7 @@ impl Ctl {
                     let fresh = matches!(act, UiAct::FocusOmni);
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The bar shows the page's address, and so does the toolbar field.
                         app.invoke_drop_typed();
@@ -1055,12 +1047,7 @@ impl Ctl {
                 UiAct::FocusHistory => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The page was blank, the field empty: the search starts empty.
                         app.set_history_query("".into());
@@ -1070,12 +1057,7 @@ impl Ctl {
                 UiAct::FocusBookmarks => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The page shows first, so it can take the keys.
                         app.set_bookmarks_open(true);
@@ -1085,12 +1067,7 @@ impl Ctl {
                 UiAct::FocusFind => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The bar shows first, so its field can take the keys.
                         app.set_find_open(true);
@@ -1100,12 +1077,7 @@ impl Ctl {
                 UiAct::FocusDownloads => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The list shows first, so it can take the keys.
                         app.set_downloads_open(true);
@@ -1115,12 +1087,7 @@ impl Ctl {
                 UiAct::FocusShield => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The page shows first, so it can take the keys.
                         app.set_shield_open(true);
@@ -1135,12 +1102,7 @@ impl Ctl {
                 UiAct::FocusExtensions => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The page shows first, so it can take the keys.
                         app.set_extensions_open(true);
@@ -1150,12 +1112,7 @@ impl Ctl {
                 UiAct::FocusSettings => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The page shows first, so it can take the keys.
                         app.set_settings_open(true);
@@ -1165,12 +1122,7 @@ impl Ctl {
                 UiAct::FocusSetup => {
                     if let Some(app) = self.win.app.upgrade() {
                         if self.real_focus {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The page shows first, so it can take the keys.
                         app.set_setup_open(true);
@@ -1215,12 +1167,7 @@ impl Ctl {
                     if let Some(app) = self.win.app.upgrade() {
                         // Not for a window behind: that would bring it over the one in use.
                         if self.real_focus && self.shell.front() == self.win_id {
-                            // SAFETY: SetFocus on our own live window, from its own thread.
-                            unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                                    self.win.hwnd as *mut _,
-                                );
-                            }
+                            fb_win::keys_home::take(self.win.hwnd);
                         }
                         // The dialog shows first, so it can take the keys.
                         app.set_ext_dialog_open(true);

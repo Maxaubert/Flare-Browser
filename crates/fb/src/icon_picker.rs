@@ -531,10 +531,7 @@ impl Ctl {
             return;
         };
         if self.real_focus && self.shell.front() == self.win_id {
-            // SAFETY: SetFocus on our own live window, from its own thread.
-            unsafe {
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.win.hwnd as *mut _);
-            }
+            fb_win::keys_home::take(self.win.hwnd);
         }
         self.show_icon_pick(&app);
         app.invoke_focus_icon_pick();

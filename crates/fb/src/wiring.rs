@@ -531,10 +531,7 @@ fn wire_records(app: &AppWindow, win: WinId) {
     app.on_address_gained(move || {
         with_win(win, |c| {
             if c.real_focus {
-                // SAFETY: SetFocus on our own live window, from its own thread.
-                unsafe {
-                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(c.win.hwnd as *mut _);
-                }
+                fb_win::keys_home::take(c.win.hwnd);
             }
         })
     });

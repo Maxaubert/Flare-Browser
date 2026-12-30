@@ -24,8 +24,9 @@ mod os {
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GA_ROOT, GW_OWNER, GetAncestor, GetWindow, IsChild, IsIconic, IsWindowVisible,
-        PostMessageW, SIZE_MINIMIZED, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_KILLFOCUS, WM_NCDESTROY,
-        WM_SETFOCUS, WM_SIZE,
+        PostMessageW, SIZE_MINIMIZED, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_KILLFOCUS,
+        WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_POINTERDOWN,
+        WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_TOUCH, WM_XBUTTONDOWN,
     };
 
     const SUBCLASS_ID: usize = 0x4642_4B48;
@@ -52,6 +53,31 @@ mod os {
         if !root.is_null() && root != has {
             HOLDER.with(|m| m.borrow_mut().insert(root as isize, has as isize));
         }
+    }
+
+    /// Gives the keys to the child noted for the main window `h`, if the window itself has them. A window still minimised
+    /// keeps what is noted for its next activation.
+    fn give(h: HWND) {
+        // SAFETY: plain window-manager calls on our own window; a window that is gone by now is no child of it.
+        unsafe {
+            if IsIconic(h) == 0
+                && let Some(child) = NOTED.with(|n| n.borrow_mut().remove(&(h as isize)))
+            {
+                let c = child as HWND;
+                if IsChild(h, c) != 0 && IsWindowVisible(c) != 0 && GetFocus() == h {
+                    SetFocus(c);
+                    seen();
+                }
+            }
+        }
+    }
+
+    /// The app gives the keys to the main window `hwnd` itself (the address field, a bar): nothing noted before counts.
+    pub fn take(hwnd: isize) {
+        NOTED.with(|n| n.borrow_mut().remove(&hwnd));
+        HOLDER.with(|m| m.borrow_mut().remove(&hwnd));
+        // SAFETY: SetFocus on our own live window, from its own thread.
+        unsafe { SetFocus(hwnd as HWND) };
     }
 
     unsafe extern "system" fn proc_(
@@ -90,20 +116,22 @@ mod os {
             NOTED.with(|n| n.borrow_mut().insert(me, child));
         }
         if msg == GIVE {
-            // SAFETY: plain window-manager calls; a window that is gone by now is no child of ours. A window still
-            // minimised keeps what is noted for its next activation.
-            unsafe {
-                if IsIconic(h) == 0
-                    && let Some(child) = NOTED.with(|n| n.borrow_mut().remove(&me))
-                {
-                    let c = child as HWND;
-                    if IsChild(h, c) != 0 && IsWindowVisible(c) != 0 && GetFocus() == h {
-                        SetFocus(c);
-                        seen();
-                    }
-                }
-            }
+            give(h);
             return 0;
+        }
+        // The click that brought the window to the front is handled before the posted message: the child has the keys
+        // first, so what the click then picks (the address field) keeps them.
+        if matches!(
+            msg,
+            WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN
+                | WM_MBUTTONDOWN
+                | WM_XBUTTONDOWN
+                | WM_NCLBUTTONDOWN
+                | WM_POINTERDOWN
+                | WM_TOUCH
+        ) {
+            give(h);
         }
         if msg == WM_ACTIVATE && (w & 0xFFFF) as u32 != WA_INACTIVE {
             // SAFETY: plain queries and a message to our own window.
@@ -139,7 +167,7 @@ mod os {
 }
 
 #[cfg(windows)]
-pub use os::{install, seen};
+pub use os::{install, seen, take};
 
 #[cfg(not(windows))]
 pub fn install(_hwnd: isize) -> bool {
@@ -149,13 +177,17 @@ pub fn install(_hwnd: isize) -> bool {
 #[cfg(not(windows))]
 pub fn seen() {}
 
+#[cfg(not(windows))]
+pub fn take(_hwnd: isize) {}
+
 #[cfg(all(test, windows))]
 mod tests {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, DispatchMessageW, PM_REMOVE, PeekMessageW, SW_MINIMIZE,
-        SW_RESTORE, ShowWindow, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+        SW_RESTORE, SendMessageW, ShowWindow, WM_LBUTTONDOWN, WS_CHILD, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
     };
 
     /// A small window off the screen: `parent` is its parent (a child) or its owner (a pop-up).
@@ -236,6 +268,26 @@ mod tests {
                 pump();
                 assert_eq!(GetFocus(), had, "the view has them again");
             }
+            // Back by a click on the address field: it is handled before the posted message, and the field keeps the keys.
+            SetFocus(page);
+            SetActiveWindow(other);
+            SetActiveWindow(main);
+            SendMessageW(main, WM_LBUTTONDOWN, 0, 0);
+            assert_eq!(
+                GetFocus(),
+                page,
+                "a click on anything else leaves the keys with the page"
+            );
+            super::take(main as isize);
+            pump();
+            assert_eq!(GetFocus(), main);
+            // Back because the app asks for the address field.
+            SetFocus(page);
+            SetActiveWindow(other);
+            SetActiveWindow(main);
+            super::take(main as isize);
+            pump();
+            assert_eq!(GetFocus(), main);
             // The window's own bar: it gives the keys back by its own rules.
             SetFocus(page);
             SetActiveWindow(bar);

@@ -461,12 +461,10 @@ impl QuickWin {
 /// no `SetForegroundWindow`: with the app in front the active window comes to the front with it, and on the e2e's
 /// hidden desktop (never in front) a refused `SetForegroundWindow` flashes the caption, which moves the keys about.
 pub(crate) fn take_keys(h: isize) {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
-    // SAFETY: plain window-manager calls on our own window, from its thread.
-    unsafe {
-        SetActiveWindow(h as HWND);
-        SetFocus(h as HWND);
-    }
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
+    // SAFETY: a plain window-manager call on our own window, from its thread.
+    unsafe { SetActiveWindow(h as HWND) };
+    fb_win::keys_home::take(h);
 }
 
 /// A hash of a picture's bytes (the e2e compares what is on the screen with what Slint draws now).

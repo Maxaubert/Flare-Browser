@@ -677,12 +677,7 @@ impl Ctl {
         }
         if let Some(app) = self.win.app.upgrade() {
             if self.real_focus {
-                // SAFETY: SetFocus on our own live window, from its own thread.
-                unsafe {
-                    windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                        self.win.hwnd as *mut _,
-                    );
-                }
+                fb_win::keys_home::take(self.win.hwnd);
             }
             app.invoke_focus_term();
         }
