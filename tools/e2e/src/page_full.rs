@@ -221,3 +221,60 @@ pub fn keys(ctx: &Ctx) -> Result<(), String> {
     })?;
     run.quit()
 }
+
+/// The person goes to another window and comes back: what had the keys has them again, the page (Space on a video, with
+/// no click first) or the find bar.
+pub fn back(ctx: &Ctx) -> Result<(), String> {
+    let url = format!("{}/full", ctx.base);
+    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    run.wait_for("the page", WAIT, |s| {
+        front_title(s, TITLE) && s["loading"] != true
+    })?;
+    let window = |s: &Value| s["keys_class"] == "Window Class";
+    let page = |s: &Value| {
+        s["keys_class"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Chrome_")
+    };
+    // A page's way out of full screen gives it the keys.
+    enter(&mut run)?;
+    run.cmd(json!({"do": "os-key", "key": "esc"}))?;
+    run.wait_for("the page with the keys", WAIT, |s| {
+        s["full"]["on"] == false && page(s)
+    })?;
+    run.script(
+        false,
+        "void addEventListener('keydown', (e) => { if (e.code === 'Space') document.title = 'space' })",
+    )?;
+    for _ in 0..2 {
+        run.cmd(json!({"do": "os-away", "on": true}))?;
+        run.wait_for("another window in front", WAIT, |s| {
+            s["keys_class"] == "Static"
+        })?;
+        run.cmd(json!({"do": "os-away", "on": false}))?;
+        run.wait_for("the page with the keys again", WAIT, page)?;
+    }
+    run.cmd(json!({"do": "os-key", "key": "space"}))?;
+    run.wait_for("Space in the page", WAIT, |s| front_title(s, "space"))?;
+
+    run.key("ctrl+f")?;
+    run.wait_for("the find bar with the keys", WAIT, |s| {
+        s["find"]["focused"] == true && window(s)
+    })?;
+    run.cmd(json!({"do": "os-away", "on": true}))?;
+    run.wait_for("another window in front again", WAIT, |s| {
+        s["keys_class"] == "Static"
+    })?;
+    run.cmd(json!({"do": "os-away", "on": false}))?;
+    run.wait_for("the window with the keys", WAIT, window)?;
+    // A page that takes them has done so by then.
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let s = run.cmd(json!({"do": "noop"}))?;
+    check(
+        window(&s) && s["find"]["focused"] == true,
+        "the find bar has the keys again",
+        &s,
+    )?;
+    run.quit()
+}

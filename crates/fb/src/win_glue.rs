@@ -136,6 +136,11 @@ impl Ctl {
         self.shell.set_ui_scale(app.window().scale_factor());
         self.shell.place(page_rect(app));
         quick_key_glue::install(hwnd);
+        if !fb_win::keys_home::install(hwnd) {
+            log::warn!(
+                "the keys will not go back to the page: the window's listener could not be set"
+            );
+        }
         if let Some(p) = place {
             self.shell.set_window_place(id, p);
         }

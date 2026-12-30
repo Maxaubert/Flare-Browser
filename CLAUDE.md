@@ -268,6 +268,8 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
   window over the monitor on its own thread, lifts by itself after 3 s; never under `--e2e`). A real Escape is the engine's; the DevTools one does not count. The
   engine grants full screen to a parked page only after CDP `Page.bringToFront`. e2e `page-full`, `page-full-esc` (hidden desktop).
   On the way out the page takes the keys back only when `Shell::page_keys_after_full` says so (e2e `page-full-keys`, hidden desktop).
+- Back from another window (`fb_win::keys_home`): Windows gives the keys to the main window itself; the child that had them
+  (a page, the chat) gets them again. Not for the window's own bars. e2e `window-back-keys` (hidden desktop).
 - F11 (`shell/zoom.rs`, `WinState::browser_full`): `Shell::bars_hidden` (F11 or a page in full screen) decides the window's
   mode and `bars-hidden` in `app.slint`; `page-full` still means a page's own. While it is on, `UiAct::FocusAddress` opens
   the centered bar. The mouse leaves by the banner the top edge brings (`full_edge_tick`; the only banner that takes
