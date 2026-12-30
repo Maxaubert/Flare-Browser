@@ -188,8 +188,10 @@ pub fn open_switch_close(ctx: &Ctx) -> Result<(), String> {
         active(s) == "t1" && front_title(s, "fb-e2e page a") && views_follow_front(s)
     })?;
     check_park(&s)?;
-    // Ctrl+Tab goes to the tab used before (t3), Ctrl+2 to the second row.
+    // Ctrl+Tab goes to the tab used before (t3) once Ctrl is let go, Ctrl+2 to the second row.
     run.key("ctrl+tab")?;
+    let s = run.wait_for("the walk under way", WAIT, |s| s["walking"] == true)?;
+    check(active(&s) == "t1", "the page stays while Ctrl is held", &s)?;
     run.cmd(json!({"do": "ctrl-up"}))?;
     run.wait_for("Ctrl+Tab to t3", WAIT, |s| {
         active(s) == "t3" && views_follow_front(s)

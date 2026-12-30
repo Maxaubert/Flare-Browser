@@ -70,10 +70,14 @@ fn saved(run: &crate::Run) -> Value {
 /// Waits for the saved pins to be `want`: the app writes them on its settings thread, after the state shows them.
 fn check_saved(run: &crate::Run, want: &Value, what: &str, s: &Value) -> Result<(), String> {
     let t0 = std::time::Instant::now();
-    while saved(run) != *want && t0.elapsed() < WAIT {
+    let holds = |v: &Value| {
+        want.as_object()
+            .is_some_and(|w| w.iter().all(|(k, on)| v[k] == *on))
+    };
+    while !holds(&saved(run)) && t0.elapsed() < WAIT {
         std::thread::sleep(std::time::Duration::from_millis(30));
     }
-    check(saved(run) == *want, &format!("{what} ({})", saved(run)), s)
+    check(holds(&saved(run)), &format!("{what} ({})", saved(run)), s)
 }
 
 /// `toolbar-pins`.
@@ -92,7 +96,7 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     let b = pins(&s)["terminal"].clone();
     right_click(&mut run, &b)?;
     let s = run.wait_for("the Terminal button's menu", WAIT, |s| {
-        menu(s) == ["Unpin from the toolbar", "Toolbar settings"]
+        menu(s) == ["Unpin from the toolbar", "Manage toolbar"]
     })?;
     check(
         s["overlay"]["phase"] == "live" && s["overlay"]["still_shown"] == false,
@@ -130,12 +134,17 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("the terminal hides by its key", WAIT, |s| {
         s["term"]["open"] == false
     })?;
-    // Downloads' menu: Toolbar settings opens the Toolbar section.
+    // Downloads' menu: Manage toolbar lists every button in the menu's place; its last row opens the Toolbar section.
     let s = run.state().ok_or("no state")?;
     let b = pins(&s)["downloads"].clone();
     right_click(&mut run, &b)?;
     let s = run.wait_for("the Downloads button's menu", WAIT, |s| menu(s).len() == 2)?;
     pick(&mut run, &s, 1)?;
+    let s = run.wait_for("the list of buttons", WAIT, |s| {
+        menu(s).last().is_some_and(|w| w == "Toolbar settings")
+    })?;
+    let last = menu(&s).len() - 1;
+    pick(&mut run, &s, last)?;
     let s = run.wait_for("the Toolbar section", WAIT, |s| {
         s["internal_page"] == "Settings" && s["settings"]["section"] == 1 && menu(s).is_empty()
     })?;
@@ -208,7 +217,7 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     // section; it has no Unpin.
     let s = run.wait_for("the cog's menu", WAIT, |s| {
         let m = menu(s);
-        m.iter().any(|w| w == "Toolbar settings") && !m.iter().any(|w| w.starts_with("Unpin"))
+        m.iter().any(|w| w == "Manage toolbar") && !m.iter().any(|w| w.starts_with("Unpin"))
     })?;
     let page = &s["ui"]["page_rect"];
     let scale = f(&s["ui"]["scale"]).max(0.1);
@@ -220,6 +229,86 @@ pub fn pins_scenario(ctx: &Ctx) -> Result<(), String> {
     run.wait_for("a press outside closed the menu", WAIT, |s| {
         menu(s).is_empty() && s["overlay"]["phase"] == "live" && s["internal_page"].is_null()
     })?;
+    run.quit()
+}
+
+/// `sidebar-key` (hidden desktop): a real Ctrl+S while the page has the keys moves the sidebar, and the page never sees it.
+pub fn sidebar_key(ctx: &Ctx) -> Result<(), String> {
+    let url = format!("{}/page-a", ctx.base);
+    let mut run = crate::Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    let s = run.wait_for("the page with the keys", WAIT, |s| {
+        s["loading"] != true && s["keys_class"] != "Window Class" && s["keys_class"] != ""
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
+    let listen = "(() => { window.fbSaw = ''; addEventListener('keydown', e => { window.fbSaw += e.key; }); return 1; })()";
+    run.script_until(false, "listening", listen, WAIT, |v| *v == 1)?;
+    let mode = s["sidebar"]["mode"].clone();
+    run.cmd(json!({"do": "os-key", "key": "ctrl+s"}))?;
+    let s = run.wait_for("a real Ctrl+S moved the sidebar", WAIT, |s| {
+        s["sidebar"]["mode"] != mode
+    })?;
+    check(
+        s["keys_class"] != "Window Class",
+        "the page keeps the keys",
+        &s,
+    )?;
+    // A plain key after it does reach the page, so the listener works.
+    run.cmd(json!({"do": "os-key", "key": "x"}))?;
+    run.script_until(false, "only the plain key", "window.fbSaw", WAIT, |v| {
+        v.as_str()
+            .is_some_and(|t| t.ends_with('x') && !t.contains('s'))
+    })?;
+    run.quit()
+}
+
+/// `sidebar-menu` (Max, 2026-12-30): a right click on the sidebar's empty space opens its menu; Manage toolbar shows a list
+/// with check marks that stays open while buttons are hidden and shown; Ctrl+S opens and closes the sidebar.
+pub fn sidebar_menu(ctx: &Ctx) -> Result<(), String> {
+    let mut run = start(ctx)?;
+    let s = run.state().ok_or("no state")?;
+    let empty = json!([20.0, f(&s["layout"]["new_tab_y"]) + 90.0, 40.0]);
+    right_click(&mut run, &empty)?;
+    let s = run.wait_for("the sidebar's menu", WAIT, |s| {
+        menu(s)
+            == [
+                "New tab",
+                "New private window",
+                "Collapse sidebar",
+                "Manage toolbar",
+                "Settings",
+            ]
+    })?;
+    pick(&mut run, &s, 3)?;
+    let mark = |s: &Value, i: usize| pins(s)["marks"][i].as_str().unwrap_or("").to_string();
+    let mut s = run.wait_for("the list of buttons", WAIT, |s| {
+        menu(s).first().is_some_and(|w| w == "Collapse sidebar") && mark(s, 0) == "on"
+    })?;
+    // Two rows and one of them back, in the same open list.
+    for (row, key, on) in [
+        (0, "collapse", false),
+        (2, "forward", false),
+        (2, "forward", true),
+    ] {
+        pick(&mut run, &s, row)?;
+        s = run.wait_for("the row's mark, the list open", WAIT, |s| {
+            mark(s, row) == if on { "on" } else { "off" } && pins(s)["pins"][key] == on
+        })?;
+    }
+    check_saved(
+        &run,
+        &json!({"collapse": false, "forward": true}),
+        "saved",
+        &s,
+    )?;
+    run.key("escape")?;
+    // The key.
+    let mode = s["sidebar"]["mode"].clone();
+    run.key("ctrl+s")?;
+    run.wait_for("Ctrl+S moved the sidebar", WAIT, |s| {
+        s["sidebar"]["mode"] != mode
+    })?;
+    run.key("ctrl+s")?;
+    run.wait_for("and back", WAIT, |s| s["sidebar"]["mode"] == mode)?;
     run.quit()
 }
 

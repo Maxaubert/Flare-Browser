@@ -330,7 +330,8 @@ impl Ctl {
         let win = self.win_id;
         let open = self.chat.open_at(win);
         app.set_chat_on(self.chat.on);
-        app.set_show_chat(self.chat.on && !self.shell.private());
+        let pinned = self.win.toolbar.pins.shows(crate::toolbar::Button::Chat);
+        app.set_show_chat(self.chat.on && !self.shell.private() && pinned);
         if app.get_chat_open() != open {
             app.set_chat_open(open);
             self.layout_terminal();

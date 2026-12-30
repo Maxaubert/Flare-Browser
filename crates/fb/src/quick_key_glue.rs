@@ -209,6 +209,7 @@ impl Ctl {
         if on {
             self.win.term.recording = false;
             self.win.term.key_note = None;
+            self.side_key_stop();
         }
         self.sync();
     }

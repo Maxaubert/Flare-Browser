@@ -438,6 +438,11 @@ impl Shell {
         &self.closed
     }
 
+    /// A tab closed here can open again.
+    pub fn can_reopen(&self) -> bool {
+        !self.win.private && !self.closed.is_empty()
+    }
+
     /// Ctrl+Shift+T: the tab closed last opens again where it stood, in front, with its pinned flag. Its old
     /// title shows until the page says its own.
     pub fn reopen_closed(&mut self) -> Vec<UiAct> {

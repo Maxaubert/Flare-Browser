@@ -429,12 +429,13 @@ fn a_tab_is_pictured_when_left_and_the_walk_is_shown() {
         s.walk_view(),
         Some((order(&s).iter().rev().cloned().collect(), 1))
     );
-    // t3 was left; a second step passes through t2 and asks for nothing more.
+    // The front tab stays while Ctrl is held: nothing is left, so nothing is asked for until the release.
     s.on_key(&ctrl(vk::TAB), true);
     assert_eq!(s.walk_view().unwrap().1, 2);
+    assert_eq!(asks(&fake).len(), base);
+    s.ctrl_released();
     assert_eq!(asks(&fake).len(), base + 1);
     assert_eq!(asks(&fake)[base].0, "t3");
-    s.ctrl_released();
     assert_eq!(s.walk_view(), None);
     drain(&mut s, &seen);
     let end = Instant::now() + Duration::from_secs(5);

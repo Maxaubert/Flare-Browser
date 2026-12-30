@@ -736,7 +736,10 @@ impl Ctl {
                 let acts = self.shell.on_key(&key, repeat);
                 self.apply(acts);
             }
-            Cmd::CtrlUp => self.shell.ctrl_released(),
+            Cmd::CtrlUp => {
+                let acts = self.shell.ctrl_released();
+                self.apply(acts);
+            }
             Cmd::Address(text) => {
                 // The field takes the keys, then Enter submits the text (the same path as the field's own).
                 self.apply(vec![UiAct::FocusAddress]);

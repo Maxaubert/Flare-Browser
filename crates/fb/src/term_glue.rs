@@ -233,6 +233,7 @@ impl Ctl {
             // One wait at a time: the quick message key's stops.
             self.win.quick_keys.recording = false;
             self.win.quick_keys.key_note = None;
+            self.side_key_stop();
         }
         self.sync();
     }

@@ -50,9 +50,10 @@ use webview2_com::{
     FindActiveMatchIndexChangedEventHandler, FindMatchCountChangedEventHandler,
     FindStartCompletedHandler, FocusChangedEventHandler, GetCookiesCompletedHandler,
     GetFaviconCompletedHandler, HistoryChangedEventHandler,
-    IsDocumentPlayingAudioChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
-    NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
+    IsDefaultDownloadDialogOpenChangedEventHandler, IsDocumentPlayingAudioChangedEventHandler,
+    LaunchingExternalUriSchemeEventHandler, NavigationCompletedEventHandler,
+    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
+    PermissionRequestedEventHandler, ProcessFailedEventHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     ScreenCaptureStartingEventHandler, ServerCertificateErrorDetectedEventHandler,
     SourceChangedEventHandler, StateChangedEventHandler, TrySuspendCompletedHandler,
@@ -1929,7 +1930,10 @@ impl WebHost {
         let (held, seq) = (Rc::clone(&self.downloads), Rc::clone(&self.download_seq));
         let h = DownloadStartingEventHandler::create(Box::new(move |_w, args| {
             let Some(args) = args else { return Ok(()) };
+            // At once, not with the answer: the engine shows its own (empty) downloads window meanwhile.
             // SAFETY: `args` is the live argument of this callback.
+            let _ = unsafe { args.SetHandled(true) };
+            // SAFETY: as above.
             let deferral = unsafe { args.GetDeferral() };
             let Ok(deferral) = deferral else {
                 // No way to wait for the window: no file.
@@ -1974,6 +1978,27 @@ impl WebHost {
         // SAFETY: `w4` and the handler are live COM objects; `token` is a valid out value.
         if unsafe { w4.add_DownloadStarting(&h, &mut token) }.is_err() {
             return Err("the download question could not be registered".to_string());
+        }
+        // The engine's own downloads window ("When you download files from the web, they'll show up here."), opened by
+        // anything else: closed at once (Max, 2026-12-30).
+        if let Ok(w9) = webview.cast::<ICoreWebView2_9>() {
+            let h = IsDefaultDownloadDialogOpenChangedEventHandler::create(Box::new(|w, _| {
+                let Some(w9) = w.and_then(|w| w.cast::<ICoreWebView2_9>().ok()) else {
+                    return Ok(());
+                };
+                let mut open = BOOL(0);
+                // SAFETY: a live COM object on its thread; `open` is a valid out value.
+                unsafe {
+                    w9.IsDefaultDownloadDialogOpen(&mut open)?;
+                    if open.as_bool() {
+                        log::info!("the engine's own downloads window opened: closed");
+                        w9.CloseDefaultDownloadDialog()?;
+                    }
+                }
+                Ok(())
+            }));
+            // SAFETY: as above.
+            let _ = unsafe { w9.add_IsDefaultDownloadDialogOpenChanged(&h, &mut token) };
         }
         Ok(())
     }

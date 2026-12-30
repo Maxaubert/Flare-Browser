@@ -347,6 +347,11 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
                 with_win(win, move |c| c.quick_key_recorded(&text, ctrl, shift, alt));
                 return true;
             }
+            if weak.upgrade().is_some_and(|a| a.get_side_key_recording()) {
+                let text = text.to_string();
+                with_win(win, move |c| c.side_key_recorded(&text, ctrl, shift, alt));
+                return true;
+            }
             let Some(vk) = slint_vk(&text, ctrl) else {
                 return false;
             };
@@ -876,6 +881,7 @@ fn wire_settings(app: &AppWindow, win: WinId) {
     app.on_key_record(move |on| with_win(win, move |c| c.term_key_record(on)));
     app.on_key_reset(move || with_win(win, |c| c.term_key_reset()));
     app.on_quick_key_record(move |on| with_win(win, move |c| c.quick_key_record(on)));
+    crate::side_key_glue::wire(app, win);
     app.on_quick_key_reset(move || with_win(win, |c| c.quick_key_reset()));
     app.on_term_focus_changed(move || with_win(win, |c| c.quick_key_term_focus()));
     app.on_appearance_picked(move |i| with_win(win, move |c| c.set_appearance(i)));

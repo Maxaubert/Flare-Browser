@@ -514,6 +514,12 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-plain-tabs", settings_cog::plain_tabs, Needs::Nothing),
     ("term-dock-list", settings_cog::dock_list, Needs::Nothing),
     ("toolbar-pins", toolbar_pins::pins_scenario, Needs::Nothing),
+    ("sidebar-menu", toolbar_pins::sidebar_menu, Needs::Nothing),
+    (
+        "sidebar-key",
+        toolbar_pins::sidebar_key,
+        Needs::HiddenDesktop,
+    ),
     (
         "foot-dock-edit",
         toolbar_pins::dock_scenario,

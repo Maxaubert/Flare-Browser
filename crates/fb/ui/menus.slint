@@ -78,6 +78,13 @@ global MenuGlyph {
             : name == "close" ? Glyphs.menu-close
             : name == "trash" || name == "danger" ? Glyphs.trash
             : name == "warn" ? Glyphs.alert
+            : name == "on" ? Glyphs.check
+            : name == "new-tab" ? Glyphs.plus-sidebar
+            : name == "reopen" ? Glyphs.reopen
+            : name == "private" ? Glyphs.private
+            : name == "sidebar" ? Glyphs.sidebar
+            : name == "chat" ? Glyphs.chat
+            : name == "hide" ? Glyphs.minus-circle
             : "";
     }
 }
@@ -310,7 +317,7 @@ export component PopupMenu inherits Window {
                 background: ita.has-hover && !self.words ? Theme.hover-hi : transparent;
                 accessible-role: button;
                 accessible-enabled: !self.words;
-                accessible-label: self.front ? item + ", in front" : item;
+                accessible-label: self.front ? item + ", in front" : self.mark == "on" ? item + ", shown" : self.mark == "off" ? item + ", hidden" : item;
                 accessible-action-default => { if (!self.words) { root.picked(i); } }
                 MenuIcon {
                     icon: MenuGlyph.of(parent.mark);

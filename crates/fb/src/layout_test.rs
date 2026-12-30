@@ -4171,3 +4171,137 @@ fn the_quick_bar_s_attach_and_prompt_keys() {
     q.invoke_fill("æ b".into(), 4);
     assert_eq!(press("c".into()), ["typed æ bc"], "the caret is at the end");
 }
+
+type Hide = fn(&crate::AppWindow, bool);
+const HIDES: [(&str, Hide); 6] = [
+    ("collapse", crate::AppWindow::set_show_collapse),
+    ("back", crate::AppWindow::set_show_back),
+    ("forward", crate::AppWindow::set_show_forward),
+    ("reload", crate::AppWindow::set_show_reload),
+    ("star", crate::AppWindow::set_show_star),
+    ("new-tab", crate::AppWindow::set_show_new_tab),
+];
+
+/// A hidden button leaves no gap: the row holds at every size with each one hidden and with all, and in Classic the field
+/// starts further left for each of its own.
+#[test]
+fn hidden_buttons_leave_no_gap() {
+    for look in 0..3 {
+        for (w, h) in [(560u32, 400u32), (900, 640)] {
+            for gone in 0..=HIDES.len() {
+                let app = window(look, w, h, false, 0, true);
+                let before = app.get_layout_facts().field_x;
+                let mut name = format!("look {look} {w}x{h} without");
+                for (i, (what, hide)) in HIDES.iter().enumerate() {
+                    if gone == i || gone == HIDES.len() {
+                        hide(&app, false);
+                        name = format!("{name} {what}");
+                    }
+                }
+                settle();
+                check_top_row(&app, &name);
+                check_sidebar(&app, &name, h as f32);
+                check_page(&app, &name, w as f32, h as f32);
+                let moved = before - app.get_layout_facts().field_x;
+                if look == 0 && w == 900 {
+                    let want = match gone {
+                        0 => 30.0,
+                        1..=3 => 28.0,
+                        6 => 120.0,
+                        _ => 0.0,
+                    };
+                    assert!(
+                        (moved - want).abs() <= SLACK,
+                        "{name}: the field moved {moved}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A right click on the sidebar's empty space, and on its New tab row, asks for the sidebar's menu; one on a tab does not.
+#[test]
+fn a_right_click_on_empty_sidebar_space_asks_for_its_menu() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    for collapsed in [false, true] {
+        let app = window(1, 900, 640, collapsed, 0, true);
+        settle();
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let tabs = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (to, t) = (seen.clone(), tabs.clone());
+        app.on_side_menu(move |x, y| to.borrow_mut().push((x, y)));
+        app.on_tab_menu(move |_, _, _| t.set(t.get() + 1));
+        let click = |x: f32, y: f32| {
+            let position = slint::LogicalPosition::new(x, y);
+            let button = PointerEventButton::Right;
+            for e in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                app.window().dispatch_event(e);
+            }
+        };
+        let f = app.get_layout_facts();
+        let (x, row) = (f.side_right / 2.0, f.new_tab_y + 15.0);
+        click(x, row + 80.0);
+        click(x, row);
+        assert_eq!(
+            *seen.borrow(),
+            [(x, row + 80.0), (x, row)],
+            "collapsed {collapsed}"
+        );
+        click(x, row - 32.0);
+        assert_eq!(
+            (seen.borrow().len(), tabs.get()),
+            (2, 1),
+            "a tab has its own menu"
+        );
+        // The row hidden, its place is empty space.
+        app.set_show_new_tab(false);
+        click(x, row);
+        assert_eq!(seen.borrow().len(), 3);
+    }
+}
+
+/// Pictures: the window with the buttons hidden, the sidebar's menu and "Manage toolbar".
+#[test]
+fn sidebar_menu_pictures() {
+    use crate::toolbar::{Button, Pins, Tool, glyphs, manage_rows, menu};
+    let l = fb_theme::look::Appearance::Dark.resolve();
+    crate::look::apply_theme(&l.palette, l.dark, false);
+    let app = window(1, 1100, 640, false, 0, true);
+    crate::look::join(&app, &app);
+    app.set_can_star(true);
+    save_png("hide-none", &app);
+    for (_, hide) in [HIDES[0], HIDES[2]] {
+        hide(&app, false);
+    }
+    save_png("hide-two", &app);
+    let mut pins = Pins::default();
+    pins.set(&Tool::Button(Button::Collapse), false);
+    pins.set(&Tool::Button(Button::Forward), false);
+    let side = Tool::Sidebar {
+        collapsed: false,
+        reopen: true,
+        private: false,
+        chat: false,
+    };
+    let list = Tool::Manage(manage_rows(pins, &[], |_| false));
+    let own = Tool::Button(Button::Collapse);
+    for (name, tool) in [("side", side), ("manage", list), ("button", own)] {
+        let w = crate::PopupMenu::new().expect("menu");
+        crate::look::join(&w, &app);
+        let strings = |v: Vec<String>| {
+            let v: Vec<slint::SharedString> = v.into_iter().map(Into::into).collect();
+            slint::ModelRc::new(slint::VecModel::from(v))
+        };
+        w.set_items(strings(menu(&tool).into_iter().map(|(_, t)| t).collect()));
+        w.set_glyphs(strings(glyphs(&tool).into_iter().map(Into::into).collect()));
+        let size = slint::PhysicalSize::new(w.get_want_w() as u32, w.get_want_h() as u32);
+        w.window().set_size(size);
+        w.show().expect("shown");
+        assert!(save_win(&format!("menu-{name}"), w.window()) > 1000);
+    }
+}

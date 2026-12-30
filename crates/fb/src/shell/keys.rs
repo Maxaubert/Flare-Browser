@@ -120,6 +120,13 @@ impl Shell {
             self.toggle_browser_full();
             return Vec::new();
         }
+        if chord == Chord::Sidebar {
+            // With the bars hidden (F11, a page in full screen) nobody would see it change.
+            if !self.bars_hidden() {
+                self.toggle_sidebar();
+            }
+            return Vec::new();
+        }
         // The bars, the pages and the terminal have no room beside a page in full screen: it ends for them. (A new
         // front tab ends it too, in `front_changed`, and a video that floats out of it, in `media_said`.)
         if !matches!(
@@ -137,6 +144,10 @@ impl Shell {
                 | Chord::PrivateWindow
         ) {
             self.end_full();
+        }
+        // Another key while the switcher is up is about the tab it is at.
+        if !matches!(chord, Chord::NextTab | Chord::PrevTab) {
+            self.ctrl_released();
         }
         let before = self.active().map(str::to_string);
         // The link popup in front: the keys are about it, or end it.
@@ -198,7 +209,7 @@ impl Shell {
             Chord::ZoomIn | Chord::ZoomOut => self.zoom_step(chord == Chord::ZoomIn),
             Chord::ZoomReset => self.zoom_reset(),
             Chord::FloatVideo => self.float_key(),
-            Chord::FullScreen => {}
+            Chord::FullScreen | Chord::Sidebar => {}
             Chord::Find => return self.open_find(),
             Chord::FindNext | Chord::FindPrevious => {
                 if !self.win.find.open || self.win.find.query.is_empty() {
@@ -207,10 +218,10 @@ impl Shell {
                 self.find_step(chord == Chord::FindNext);
             }
             Chord::NextTab | Chord::PrevTab => {
-                let dir = if chord == Chord::NextTab { 1 } else { -1 };
-                if self.win.tabs.step(dir) {
-                    return self.fronted_by_key(before.as_deref());
-                }
+                // The front tab stays until Ctrl is let go ([`Shell::ctrl_released`]).
+                self.win
+                    .tabs
+                    .step(if chord == Chord::NextTab { 1 } else { -1 });
             }
             Chord::NextInOrder | Chord::PrevInOrder => {
                 let dir = if chord == Chord::NextInOrder { 1 } else { -1 };
@@ -256,8 +267,10 @@ impl Shell {
             && self.shown_tab() == Some(was)
     }
 
-    /// Ctrl was let go: a Ctrl+Tab walk ends where it landed.
-    pub fn ctrl_released(&mut self) {
+    /// Ctrl was let go: the tab a Ctrl+Tab walk is at comes to the front.
+    pub fn ctrl_released(&mut self) -> Vec<UiAct> {
+        let before = self.active().map(str::to_string);
         self.win.tabs.commit_walk();
+        self.fronted_by_key(before.as_deref())
     }
 }

@@ -6,8 +6,12 @@
 //! on one opens a small menu ([`menu`]); Unpin takes it off the toolbar. The settings page's Toolbar section lists
 //! every tool with a check box to pin it back ([`rows`]). The cog is always there: it is the way back to that section.
 //!
-//! Downloads' and Terminal's pins are kept in `settings.json` under their own key, `toolbar`
-//! (`{"downloads": true, "terminal": true}`); a missing or broken value is pinned. An extension's pin is its own,
+//! The window's own buttons (Collapse sidebar, Back, Forward, Reload, Chat, the bookmark star, the New tab row) hide the
+//! same way (Max, 2026-12-30): a right click on one, or "Manage toolbar", a list with check marks that stays open
+//! ([`Tool::Manage`]). A right click on the sidebar's empty space has its own menu ([`Tool::Sidebar`]).
+//!
+//! The pins are kept in `settings.json` under their own key, `toolbar`
+//! (`{"downloads": true, "terminal": true, "back": true, ...}`); a missing or broken value is pinned. An extension's pin is its own,
 //! in `extensions.json` as before (the extensions section's Pin does the same). Their keys (Ctrl+J, the terminal's
 //! key) work with the buttons unpinned.
 
@@ -20,6 +24,63 @@ pub const SETTINGS_KEY: &str = "toolbar";
 
 /// A room in a menu: its number, name and colour.
 pub type RoomEntry = (u32, fb_tabs::rooms::Label);
+
+/// A button of the window itself that can be hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Collapse,
+    Back,
+    Forward,
+    Reload,
+    Star,
+    Chat,
+    NewTab,
+}
+
+impl Button {
+    pub const ALL: [Button; 7] = [
+        Button::Collapse,
+        Button::Back,
+        Button::Forward,
+        Button::Reload,
+        Button::Star,
+        Button::Chat,
+        Button::NewTab,
+    ];
+
+    /// Its name, its key in `settings.json` and what still does its work while it is hidden (`side_key`: the sidebar's key).
+    fn facts(self, side_key: &str) -> (&'static str, &'static str, String) {
+        let (name, key, line) = match self {
+            Button::Collapse => ("Collapse sidebar", "collapse", side_key),
+            Button::Back => ("Back", "back", "Alt+Left"),
+            Button::Forward => ("Forward", "forward", "Alt+Right"),
+            Button::Reload => ("Reload", "reload", "Ctrl+R"),
+            Button::Star => ("Bookmark star", "star", "Ctrl+D"),
+            Button::Chat => {
+                let line = "Hidden, it is in the sidebar's right click menu.";
+                return ("Chat", "chat", line.into());
+            }
+            Button::NewTab => ("New tab row", "new_tab", "Ctrl+T"),
+        };
+        (name, key, format!("{line} works too."))
+    }
+
+    pub fn title(self) -> &'static str {
+        self.facts("").0
+    }
+
+    fn key(self) -> &'static str {
+        self.facts("").1
+    }
+}
+
+/// A row of "Manage toolbar": the tool, its name, and whether it shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManageRow {
+    pub tool: Tool,
+    pub title: String,
+    pub on: bool,
+}
 
 /// A tool of the toolbar.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +102,17 @@ pub enum Tool {
     DockAdd(Vec<Item>),
     /// A button of this toolbar for a tool the dock does not hold (History, Bookmarks, Shield, Extensions): it can go back.
     Bar(Item),
+    /// A button of the window itself.
+    Button(Button),
+    /// The sidebar's empty space. `chat`: the chat's button is hidden, so the menu has it.
+    Sidebar {
+        collapsed: bool,
+        reopen: bool,
+        private: bool,
+        chat: bool,
+    },
+    /// "Manage toolbar": every button with a check mark while it shows.
+    Manage(Vec<ManageRow>),
     /// The switcher above the tab list: the window's rooms, and the one in front.
     Rooms {
         rooms: Vec<RoomEntry>,
@@ -58,6 +130,18 @@ pub enum Tool {
 pub enum MenuAct {
     /// Takes the tool off the toolbar.
     Unpin,
+    /// Hides a button of the window.
+    Hide,
+    /// Opens the list of every button ([`Tool::Manage`]) in the menu's place.
+    ManageToolbar,
+    /// Shows or hides the button of this row; the list stays open.
+    Toggle(usize),
+    NewTab,
+    ReopenTab,
+    PrivateWindow,
+    ToggleSidebar,
+    Chat,
+    OpenSettings,
     /// Opens the settings page's Toolbar section.
     ToolbarSettings,
     /// Opens the settings page's Extensions section (an extension's button).
@@ -78,15 +162,47 @@ pub enum MenuAct {
 /// The rows of `tool`'s menu: what each does and its words.
 pub fn menu(tool: &Tool) -> Vec<(MenuAct, String)> {
     match tool {
-        Tool::Downloads | Tool::Terminal => vec![
-            (MenuAct::Unpin, "Unpin from the toolbar".into()),
-            (MenuAct::ToolbarSettings, "Toolbar settings".into()),
-        ],
-        // The cog stays: its menu only leads to the section that pins the others back.
-        Tool::Settings => vec![(MenuAct::ToolbarSettings, "Toolbar settings".into())],
+        Tool::Downloads | Tool::Terminal => {
+            vec![(MenuAct::Unpin, "Unpin from the toolbar".into()), manage()]
+        }
+        // The cog stays: its menu only leads to the list that pins the others back.
+        Tool::Settings => vec![manage()],
+        Tool::Button(_) => vec![(MenuAct::Hide, "Hide this button".into()), manage()],
+        Tool::Sidebar {
+            collapsed,
+            reopen,
+            private,
+            chat,
+        } => {
+            let mut rows = vec![(MenuAct::NewTab, "New tab".into())];
+            if *reopen {
+                rows.push((MenuAct::ReopenTab, "Reopen closed tab".into()));
+            }
+            rows.push((MenuAct::PrivateWindow, "New private window".into()));
+            if *chat && !*private {
+                rows.push((MenuAct::Chat, "Chat".into()));
+            }
+            let words = if *collapsed {
+                "Expand sidebar"
+            } else {
+                "Collapse sidebar"
+            };
+            rows.push((MenuAct::ToggleSidebar, words.into()));
+            rows.push(manage());
+            rows.push((MenuAct::OpenSettings, "Settings".into()));
+            rows
+        }
+        Tool::Manage(list) => {
+            let mut rows: Vec<_> = (list.iter().enumerate())
+                .map(|(i, r)| (MenuAct::Toggle(i), r.title.clone()))
+                .collect();
+            rows.push((MenuAct::ToolbarSettings, "Toolbar settings".into()));
+            rows
+        }
         Tool::Ext(_) => vec![
             (MenuAct::Unpin, "Unpin from the toolbar".into()),
             (MenuAct::Manage, "Manage in Settings".into()),
+            manage(),
         ],
         Tool::Dock {
             item,
@@ -103,7 +219,7 @@ pub fn menu(tool: &Tool) -> Vec<(MenuAct, String)> {
             }
             rows.push((MenuAct::RemoveFromDock, "Remove from the dock".into()));
             if *item == Item::Settings {
-                rows.push((MenuAct::ToolbarSettings, "Toolbar settings".into()));
+                rows.push(manage());
             }
             rows.extend(
                 add.iter()
@@ -117,7 +233,7 @@ pub fn menu(tool: &Tool) -> Vec<(MenuAct, String)> {
             .collect(),
         Tool::Bar(item) => vec![
             (MenuAct::AddToDock(*item), "Move to the dock".into()),
-            (MenuAct::ToolbarSettings, "Toolbar settings".into()),
+            manage(),
         ],
         Tool::Rooms { rooms, .. } => {
             let mut rows = room_rows(rooms);
@@ -126,6 +242,10 @@ pub fn menu(tool: &Tool) -> Vec<(MenuAct, String)> {
         }
         Tool::TabToRoom { rooms, .. } => room_rows(rooms),
     }
+}
+
+fn manage() -> (MenuAct, String) {
+    (MenuAct::ManageToolbar, "Manage toolbar".into())
 }
 
 fn room_rows(rooms: &[RoomEntry]) -> Vec<(MenuAct, String)> {
@@ -159,7 +279,19 @@ pub fn glyphs(tool: &Tool) -> Vec<&'static str> {
             MenuAct::Room(_) => "room",
             MenuAct::RoomSettings => "settings",
             MenuAct::Unpin => "unpin",
-            MenuAct::ToolbarSettings => "toolbar",
+            MenuAct::ToolbarSettings if matches!(tool, Tool::Manage(_)) => "settings",
+            MenuAct::ToolbarSettings | MenuAct::ManageToolbar => "toolbar",
+            MenuAct::Hide => "hide",
+            MenuAct::Toggle(i) => match tool {
+                Tool::Manage(rows) if rows.get(i).is_some_and(|r| r.on) => "on",
+                _ => "off",
+            },
+            MenuAct::NewTab => "new-tab",
+            MenuAct::ReopenTab => "reopen",
+            MenuAct::PrivateWindow => "private",
+            MenuAct::ToggleSidebar => "sidebar",
+            MenuAct::Chat => "chat",
+            MenuAct::OpenSettings => "settings",
             MenuAct::Manage => "manage",
             MenuAct::RemoveFromDock => "undock",
             MenuAct::MoveLeft => "left",
@@ -179,11 +311,13 @@ pub fn glyphs(tool: &Tool) -> Vec<&'static str> {
         .collect()
 }
 
-/// The built-in tools' pins.
+/// The pins of the built-in tools and the window's own buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pins {
     pub downloads: bool,
     pub terminal: bool,
+    /// By [`Button::ALL`]'s order.
+    buttons: [bool; Button::ALL.len()],
 }
 
 impl Default for Pins {
@@ -191,23 +325,34 @@ impl Default for Pins {
         Self {
             downloads: true,
             terminal: true,
+            buttons: [true; Button::ALL.len()],
         }
     }
 }
 
 impl Pins {
+    /// Whether a button of the window shows.
+    pub fn shows(&self, b: Button) -> bool {
+        self.buttons[b as usize]
+    }
+
     /// Pins or unpins a built-in tool. False when it cannot change (the cog, an extension).
     pub fn set(&mut self, tool: &Tool, on: bool) -> bool {
         match tool {
             Tool::Downloads => self.downloads = on,
             Tool::Terminal => self.terminal = on,
+            Tool::Button(b) => self.buttons[*b as usize] = on,
             _ => return false,
         }
         true
     }
 
     pub fn to_json(self) -> Value {
-        json!({"downloads": self.downloads, "terminal": self.terminal})
+        let mut v = json!({"downloads": self.downloads, "terminal": self.terminal});
+        for b in Button::ALL {
+            v[b.key()] = self.shows(b).into();
+        }
+        v
     }
 
     /// The pins `settings.json`'s object holds; a missing or broken value is pinned. There is no key for the cog: a
@@ -216,6 +361,7 @@ impl Pins {
         Self {
             downloads: v["downloads"].as_bool().unwrap_or(true),
             terminal: v["terminal"].as_bool().unwrap_or(true),
+            buttons: Button::ALL.map(|b| v[b.key()].as_bool().unwrap_or(true)),
         }
     }
 }
@@ -252,9 +398,26 @@ pub struct Row {
     pub icon: Option<std::path::PathBuf>,
 }
 
-/// The Toolbar section's rows, in the toolbar's order: the extensions' buttons, Downloads, Terminal, Settings.
-/// `term_key` is the terminal's key's name.
-pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
+/// "Manage toolbar"'s rows: the window's own buttons, then the tools as [`rows`] has them. The cog cannot be hidden, and a
+/// tool the dock holds (`docked`) has no button here to show.
+pub fn manage_rows(pins: Pins, exts: &[ExtTool], docked: impl Fn(&Tool) -> bool) -> Vec<ManageRow> {
+    let (own, tools): (Vec<Row>, Vec<Row>) = rows(pins, exts, "", "")
+        .into_iter()
+        .filter(|r| !r.locked && !docked(&r.tool))
+        .partition(|r| matches!(r.tool, Tool::Button(_)));
+    own.into_iter()
+        .chain(tools)
+        .map(|r| ManageRow {
+            tool: r.tool,
+            title: r.title,
+            on: r.on,
+        })
+        .collect()
+}
+
+/// The Toolbar section's rows: the extensions' buttons, Downloads, Terminal, Settings, then the window's own buttons.
+/// `term_key` and `side_key` are the names of the terminal's and the sidebar's keys.
+pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str, side_key: &str) -> Vec<Row> {
     let mut out: Vec<Row> = exts
         .iter()
         .map(|e| Row {
@@ -294,6 +457,14 @@ pub fn rows(pins: Pins, exts: &[ExtTool], term_key: &str) -> Vec<Row> {
         locked: true,
         icon: None,
     });
+    out.extend(Button::ALL.into_iter().map(|b| Row {
+        tool: Tool::Button(b),
+        title: b.title().into(),
+        line: b.facts(side_key).2,
+        on: pins.shows(b),
+        locked: false,
+        icon: None,
+    }));
     out
 }
 
@@ -309,13 +480,15 @@ mod tests {
         let off = Pins {
             downloads: false,
             terminal: true,
+            ..Pins::default()
         };
         assert_eq!(Pins::from_json(&off.to_json()), off);
         assert_eq!(
             Pins::from_json(&json!({"downloads": "no", "terminal": false, "settings": false})),
             Pins {
                 downloads: true,
-                terminal: false
+                terminal: false,
+                ..Pins::default()
             },
             "a broken value is pinned, and a key for the cog is not read"
         );
@@ -334,7 +507,7 @@ mod tests {
                 .iter()
                 .any(|(a, _)| *a == MenuAct::Unpin)
         );
-        let r = rows(p, &[], "Ctrl+`");
+        let r = rows(p, &[], "Ctrl+`", "Ctrl+S");
         let cog = r.iter().find(|r| r.tool == Tool::Settings).expect("a row");
         assert!(cog.on && cog.locked);
     }
@@ -344,13 +517,17 @@ mod tests {
         let words = |t: &Tool| menu(t).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
         assert_eq!(
             words(&Tool::Downloads),
-            ["Unpin from the toolbar", "Toolbar settings"]
+            ["Unpin from the toolbar", "Manage toolbar"]
         );
         assert_eq!(
             words(&Tool::Ext("x".into())),
-            ["Unpin from the toolbar", "Manage in Settings"]
+            [
+                "Unpin from the toolbar",
+                "Manage in Settings",
+                "Manage toolbar"
+            ]
         );
-        assert_eq!(words(&Tool::Settings), ["Toolbar settings"]);
+        assert_eq!(words(&Tool::Settings), ["Manage toolbar"]);
     }
 
     #[test]
@@ -366,13 +543,15 @@ mod tests {
             Pins {
                 downloads: false,
                 terminal: true,
+                ..Pins::default()
             },
             &exts,
             "Ctrl+Shift+K",
+            "Ctrl+S",
         );
         let tools: Vec<&Tool> = r.iter().map(|r| &r.tool).collect();
         assert_eq!(
-            tools,
+            tools[..4],
             [
                 &Tool::Ext("abc".into()),
                 &Tool::Downloads,
@@ -400,7 +579,7 @@ mod tests {
         // The first tile cannot move left, the last not right; Settings' menu leads to the Toolbar section.
         assert_eq!(
             words(&tile(Item::Settings, false, true, &[])),
-            ["Move right", "Remove from the dock", "Toolbar settings"]
+            ["Move right", "Remove from the dock", "Manage toolbar"]
         );
         assert_eq!(
             words(&tile(Item::Shield, true, false, &[Item::Extensions])),
@@ -421,7 +600,7 @@ mod tests {
         assert!(menu(&Tool::DockAdd(vec![])).is_empty());
         assert_eq!(
             words(&Tool::Bar(Item::History)),
-            ["Move to the dock", "Toolbar settings"]
+            ["Move to the dock", "Manage toolbar"]
         );
         // Only Downloads and Terminal take an Unpin, as before.
         assert!(
@@ -439,6 +618,7 @@ mod tests {
         let p = Pins {
             downloads: false,
             terminal: false,
+            ..Pins::default()
         };
         save(&f, p).unwrap();
         assert_eq!(read(&f), p);
@@ -456,6 +636,9 @@ mod tests {
             Tool::Ext("x".into()),
             Tool::DockAdd(Item::ALL.to_vec()),
             Tool::Bar(Item::History),
+            Tool::Button(Button::Collapse),
+            sidebar(true, true),
+            Tool::Manage(manage_rows(Pins::default(), &[], |_| false)),
             Tool::Rooms {
                 rooms: two_rooms(),
                 front: 2,
@@ -493,5 +676,61 @@ mod tests {
         let mut long = two_rooms();
         long[0].1.name = "x".repeat(fb_tabs::rooms::NAME_MAX);
         assert!(rooms_width(&long) > 340.0);
+    }
+
+    fn sidebar(reopen: bool, chat: bool) -> Tool {
+        Tool::Sidebar {
+            collapsed: false,
+            reopen,
+            private: false,
+            chat,
+        }
+    }
+
+    #[test]
+    fn the_sidebar_s_menu_has_what_can_be_done_now() {
+        let words = |t: &Tool| menu(t).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
+        assert_eq!(
+            words(&sidebar(true, false)),
+            [
+                "New tab",
+                "Reopen closed tab",
+                "New private window",
+                "Collapse sidebar",
+                "Manage toolbar",
+                "Settings"
+            ]
+        );
+        // Nothing to reopen; the chat's button is hidden, so the menu is the way to it.
+        let w = words(&sidebar(false, true));
+        assert!(w.contains(&"Chat".to_string()) && !w.contains(&"Reopen closed tab".to_string()));
+    }
+
+    #[test]
+    fn a_window_button_hides_and_comes_back_in_the_list() {
+        let mut p = Pins::default();
+        for b in Button::ALL {
+            assert!(p.shows(b));
+            assert!(p.set(&Tool::Button(b), false) && !p.shows(b));
+            assert_eq!(Pins::from_json(&p.to_json()), p);
+        }
+        // A file from before them shows them all.
+        let old = Pins::from_json(&json!({"downloads": false, "terminal": true}));
+        assert!(!old.downloads && Button::ALL.iter().all(|b| old.shows(*b)));
+        let docked = |t: &Tool| *t == Tool::Downloads;
+        let list = manage_rows(p, &[], docked);
+        assert_eq!(list[0].tool, Tool::Button(Button::Collapse));
+        assert!(
+            !list
+                .iter()
+                .any(|r| matches!(r.tool, Tool::Downloads | Tool::Settings))
+        );
+        let g = glyphs(&Tool::Manage(list.clone()));
+        assert_eq!(
+            (g[0], g[list.len() - 1], g[list.len()]),
+            ("off", "on", "settings")
+        );
+        // The list hands back which row was clicked.
+        assert_eq!(menu(&Tool::Manage(list))[2].0, MenuAct::Toggle(2));
     }
 }

@@ -315,8 +315,8 @@ impl TabModel {
     }
 
     /// Ctrl+Tab (`dir` 1) and Ctrl+Shift+Tab (`dir` -1): a walk of the used list, taken as a snapshot at the
-    /// first press and kept while Ctrl is held ([`TabModel::commit_walk`] ends it). True when the tab in
-    /// front changed.
+    /// first press and kept while Ctrl is held. The tab in front stays (Max, 2026-12-30: "if I hold, I should stay on
+    /// whatever page I'm on"): [`TabModel::commit_walk`] brings the one the walk is at. False: nothing to walk.
     pub fn step(&mut self, dir: i32) -> bool {
         let walk = match self.walk.take() {
             Some(w) => step_walk(&w, dir),
@@ -334,12 +334,8 @@ impl TabModel {
                 step_walk(&w, dir)
             }
         };
-        let target = walk_target(&walk).to_string();
         self.walk = Some(walk);
-        let before = self.state.active_id.clone();
-        self.state = tabs::pick_tab(&self.state, &target);
-        self.after_change();
-        self.state.active_id != before
+        true
     }
 
     /// Ctrl+PageDown and Ctrl+PageUp: the next or the previous tab in list order. True when the tab in front
@@ -351,14 +347,19 @@ impl TabModel {
         self.state.active_id != before
     }
 
-    /// Ctrl released: the tab the walk landed on moves to the front of the used list.
-    pub fn commit_walk(&mut self) {
-        if let Some(w) = self.walk.take() {
-            let target = walk_target(&w).to_string();
-            if self.state.tabs.iter().any(|t| t.id == target) {
-                self.mru = touch_mru(&self.mru, &target);
-            }
-        }
+    /// Ctrl released: the tab the walk is at comes to the front, and to the front of the used list. True when the tab in
+    /// front changed.
+    pub fn commit_walk(&mut self) -> bool {
+        let Some(w) = self.walk.take() else {
+            return false;
+        };
+        let target = walk_target(&w).to_string();
+        self.state.tabs.iter().any(|t| t.id == target) && self.pick(&target)
+    }
+
+    /// The walk ends where it began: the tab in front stays.
+    pub fn drop_walk(&mut self) {
+        self.walk = None;
     }
 
     /// Ctrl+1..8 front that tab, Ctrl+9 the last one. False (the key is not taken) for 0 or past the last
@@ -841,14 +842,16 @@ mod tests {
     fn ctrl_tab_walks_the_used_list_and_the_release_commits() {
         let (mut m, [a, b, c]) = three();
         // Used: c, b, a. One press goes to b; holding on goes to a.
+        // The tab in front stays while Ctrl is held.
         assert!(m.step(1));
-        assert_eq!(m.active(), Some(b.as_str()));
+        assert_eq!(m.active(), Some(c.as_str()));
         assert!(m.walking());
         assert!(m.step(1));
-        assert_eq!(m.active(), Some(a.as_str()));
+        assert_eq!(m.active(), Some(c.as_str()));
         // The used list is not touched while Ctrl is held.
         assert_eq!(m.mru(), [c.as_str(), b.as_str(), a.as_str()]);
-        m.commit_walk();
+        assert!(m.commit_walk());
+        assert_eq!(m.active(), Some(a.as_str()));
         assert!(!m.walking());
         assert_eq!(m.mru(), [a.as_str(), c.as_str(), b.as_str()]);
         // A fresh hold flips back to the tab used before.
@@ -857,7 +860,12 @@ mod tests {
         assert_eq!(m.active(), Some(c.as_str()));
         // Shift walks the other way, from the oldest.
         m.step(-1);
+        m.commit_walk();
         assert_eq!(m.active(), Some(b.as_str()));
+        // Walked round to where it began: nothing changed.
+        m.step(1);
+        m.step(-1);
+        assert!(!m.commit_walk());
     }
 
     #[test]

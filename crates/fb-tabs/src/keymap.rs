@@ -107,6 +107,8 @@ pub enum Chord {
     FullScreen,
     /// Alt+V: the video floats over other windows, or goes back into its page.
     FloatVideo,
+    /// Ctrl+S by default, or the key set on the settings page: the sidebar collapses, or opens.
+    Sidebar,
 }
 
 /// Win32 virtual-key codes the table uses.
@@ -148,6 +150,7 @@ pub mod vk {
     pub const L: u32 = 0x4C;
     pub const N: u32 = 0x4E;
     pub const R: u32 = 0x52;
+    pub const S: u32 = 0x53;
     pub const T: u32 = 0x54;
     pub const W: u32 = 0x57;
     pub const F1: u32 = 0x70;
@@ -189,12 +192,23 @@ pub const DEFAULT_QUICK_KEY: Key = Key {
     alt: false,
 };
 
+/// Ctrl+S, the sidebar's key unless the person set another (Max, 2026-12-30).
+pub const DEFAULT_SIDEBAR_KEY: Key = Key {
+    vk: vk::S,
+    ctrl: true,
+    shift: false,
+    alt: false,
+};
+
 /// The terminal's key now, packed ([`pack`]). One for the process: the page's key hook asks from a closure that holds
 /// no state, and every key arrives on the UI thread.
 static TERMINAL_KEY: AtomicU32 = AtomicU32::new(pack(DEFAULT_TERMINAL_KEY));
 
 /// The quick message bar's key now, packed, as [`TERMINAL_KEY`].
 static QUICK_KEY: AtomicU32 = AtomicU32::new(pack(DEFAULT_QUICK_KEY));
+
+/// The sidebar's key now, packed, as [`TERMINAL_KEY`].
+static SIDEBAR_KEY: AtomicU32 = AtomicU32::new(pack(DEFAULT_SIDEBAR_KEY));
 
 /// Some window has rooms: their two keys are the app's. Else pages and the terminal get them.
 static ROOMS_ON: AtomicBool = AtomicBool::new(false);
@@ -236,6 +250,16 @@ pub fn set_quick_key(k: Key) {
     QUICK_KEY.store(pack(k), Ordering::Relaxed);
 }
 
+/// The key that collapses and opens the sidebar now.
+pub fn sidebar_key() -> Key {
+    unpack(SIDEBAR_KEY.load(Ordering::Relaxed))
+}
+
+/// Sets the sidebar's key (checked by [`check_sidebar_key`] first; this only stores it).
+pub fn set_sidebar_key(k: Key) {
+    SIDEBAR_KEY.store(pack(k), Ordering::Relaxed);
+}
+
 /// The scan code of the key left of 1 (`KeyCode::Backquote`), the same on every layout.
 pub const BACKQUOTE_SCAN: u32 = 0x29;
 
@@ -258,6 +282,8 @@ pub fn layout_free_vk(vk: u32, scan: u32, extended: bool) -> u32 {
 /// The chord a key press is, if it is one (the terminal's and the quick message bar's keys as they are set now).
 pub fn chord_of(k: &Key) -> Option<Chord> {
     chord_with(k, terminal_key(), quick_key())
+        // After those two: one of them may be saved with this key from before the sidebar had one.
+        .or_else(|| (*k == sidebar_key()).then_some(Chord::Sidebar))
         .or_else(|| room_chord(k).filter(|_| ROOMS_ON.load(Ordering::Relaxed)))
 }
 
@@ -362,6 +388,7 @@ pub fn repeats(chord: Chord) -> bool {
             | Chord::ZoomReset
             | Chord::FullScreen
             | Chord::FloatVideo
+            | Chord::Sidebar
     )
 }
 
@@ -395,6 +422,7 @@ impl Chord {
             Chord::ZoomIn | Chord::ZoomOut | Chord::ZoomReset => "the page's zoom",
             Chord::FullScreen => "full screen",
             Chord::FloatVideo => "floating the video",
+            Chord::Sidebar => "the sidebar",
         }
     }
 }
@@ -448,13 +476,32 @@ impl KeyRefusal {
 /// Whether `k` may be the terminal's key: [`check_key`] against the quick message bar's key as it is set now.
 pub fn check_terminal_key(k: &Key) -> Result<(), KeyRefusal> {
     check_new(k, terminal_key())?;
+    check_other(k, terminal_key(), (Chord::Sidebar, sidebar_key()))?;
     check_key(k, (Chord::QuickMessage, quick_key()))
 }
 
 /// Whether `k` may be the quick message bar's key: [`check_key`] against the terminal's key as it is set now.
 pub fn check_quick_key(k: &Key) -> Result<(), KeyRefusal> {
     check_new(k, quick_key())?;
+    check_other(k, quick_key(), (Chord::Sidebar, sidebar_key()))?;
     check_key(k, (Chord::Terminal, terminal_key()))
+}
+
+/// Whether `k` may be the sidebar's key: [`check_key`] against the terminal's and the quick message bar's as they are now.
+pub fn check_sidebar_key(k: &Key) -> Result<(), KeyRefusal> {
+    check_new(k, sidebar_key())?;
+    if *k == quick_key() {
+        return Err(KeyRefusal::Browser(Chord::QuickMessage));
+    }
+    check_key(k, (Chord::Terminal, terminal_key()))
+}
+
+/// `k` is not `other`'s key, unless it is this one's already (`own`: saved before the sidebar had a key).
+fn check_other(k: &Key, own: Key, other: (Chord, Key)) -> Result<(), KeyRefusal> {
+    if *k == other.1 && *k != own {
+        return Err(KeyRefusal::Browser(other.0));
+    }
+    Ok(())
 }
 
 /// The browser's own chords that came later than the settable keys (Alt+V, Ctrl+Shift+A).
@@ -1230,5 +1277,26 @@ mod tests {
         assert_eq!(vk_of_slint(""), None);
         assert_eq!(vk_of_slint("ab"), None);
         assert_eq!(vk_of_slint("\u{e9}"), None);
+    }
+
+    /// The sidebar's key is checked against the other two and they against it; a key they have already stays theirs.
+    #[test]
+    fn the_sidebar_s_key_and_the_other_two_keep_apart() {
+        let s = Key::new(vk::S, true, false, false);
+        assert_eq!(chord_of(&s), Some(Chord::Sidebar));
+        let why = Err(KeyRefusal::Browser(Chord::Sidebar));
+        assert_eq!(check_terminal_key(&s), why);
+        assert_eq!(check_quick_key(&s), why);
+        assert_eq!(
+            check_other(&s, s, (Chord::Sidebar, s)),
+            Ok(()),
+            "saved before"
+        );
+        assert_eq!(check_sidebar_key(&s), Ok(()));
+        let taken = |k, c| assert_eq!(check_sidebar_key(&k), Err(KeyRefusal::Browser(c)));
+        taken(terminal_key(), Chord::Terminal);
+        taken(quick_key(), Chord::QuickMessage);
+        taken(Key::new(vk::T, true, false, false), Chord::NewTab);
+        assert_eq!(chord_with(&s, s, quick_key()), Some(Chord::Terminal));
     }
 }

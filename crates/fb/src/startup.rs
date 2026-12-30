@@ -851,8 +851,7 @@ impl Ctl {
             self.hide_tip();
         }
         if !e2e && self.shell.walking() && !ctrl_held() {
-            self.shell.ctrl_released();
-            self.sync();
+            self.end_walk();
         }
     }
 

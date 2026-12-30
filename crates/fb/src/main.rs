@@ -87,6 +87,7 @@ mod quit;
 mod rooms_glue;
 #[cfg(test)]
 mod rooms_test;
+mod side_key_glue;
 mod sun;
 mod tab_colour;
 mod tab_motion;
@@ -2424,6 +2425,7 @@ impl Ctl {
         self.show_setup_art(&app, v.setup_open);
         self.show_term_prefs(&app, v.settings_open);
         self.show_quick_key(&app, v.settings_open);
+        self.show_side_key(&app, v.settings_open);
         self.show_backdrop(&app, v.settings_open);
         self.show_default_browser(&app, v.settings_open);
         self.show_newtab(&app, &v);
