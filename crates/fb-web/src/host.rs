@@ -1902,6 +1902,9 @@ impl WebHost {
         for has in [true, false] {
             let sink = ViewSink::new(&self.sink, slot);
             let h = FocusChangedEventHandler::create(Box::new(move |_c, _a| {
+                if has {
+                    fb_win::keys_home::seen();
+                }
                 sink.send(|tab| WebEvent::Focus { tab, has });
                 Ok(())
             }));

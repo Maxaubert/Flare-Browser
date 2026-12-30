@@ -6,6 +6,9 @@
 //! active, and gives them to that same child when the window next gets them. With no child noted (the address field, the
 //! find bar or the terminal had the keys: the window draws these itself) nothing is moved. A small window owned by this one (the
 //! centered bar, the quick message bar) gives the keys back by rules of its own, so nothing is noted for it.
+//!
+//! A window that is minimised loses the keys before it is told anything, so the child is also kept as it gets them
+//! ([`seen`], from the engine's word that a view has the keys).
 
 /// What was noted when the window stopped being active: nothing, or the child to give the keys to.
 pub fn note(child_had_keys: Option<isize>, to_own_window: bool) -> Option<isize> {
@@ -20,8 +23,8 @@ mod os {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GW_OWNER, GetWindow, IsChild, IsWindowVisible, WA_INACTIVE, WM_ACTIVATE, WM_NCDESTROY,
-        WM_SETFOCUS,
+        GA_ROOT, GW_OWNER, GetAncestor, GetWindow, IsChild, IsWindowVisible, SIZE_MINIMIZED,
+        WA_INACTIVE, WM_ACTIVATE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE,
     };
 
     const SUBCLASS_ID: usize = 0x4642_4B48;
@@ -29,6 +32,20 @@ mod os {
     thread_local! {
         /// The child each main window gives the keys to when it next gets them.
         static NOTED: RefCell<BTreeMap<isize, isize>> = const { RefCell::new(BTreeMap::new()) };
+        /// The child each main window last saw get the keys, until the main window itself has them.
+        static HOLDER: RefCell<BTreeMap<isize, isize>> = const { RefCell::new(BTreeMap::new()) };
+    }
+
+    /// A child of one of the main windows got the keys just now.
+    pub fn seen() {
+        // SAFETY: plain queries.
+        let (has, root) = unsafe {
+            let has = GetFocus();
+            (has, GetAncestor(has, GA_ROOT))
+        };
+        if !root.is_null() && root != has {
+            HOLDER.with(|m| m.borrow_mut().insert(root as isize, has as isize));
+        }
     }
 
     unsafe extern "system" fn proc_(
@@ -44,9 +61,13 @@ mod os {
             // SAFETY: plain queries; `l` is the window that comes, or null.
             let (has, own) = unsafe {
                 let has = GetFocus();
-                let child = !has.is_null() && IsChild(h, has) != 0;
+                let child = if has.is_null() {
+                    HOLDER.with(|m| m.borrow().get(&me).copied())
+                } else {
+                    (IsChild(h, has) != 0).then_some(has as isize)
+                };
                 let own = l != 0 && GetWindow(l as HWND, GW_OWNER) == h;
-                (child.then_some(has as isize), own)
+                (child, own)
             };
             NOTED.with(|n| {
                 let mut n = n.borrow_mut();
@@ -56,20 +77,38 @@ mod os {
                 }
             });
         }
+        if msg == WM_SIZE
+            && w as u32 == SIZE_MINIMIZED
+            && let Some(child) = HOLDER.with(|m| m.borrow().get(&me).copied())
+        {
+            NOTED.with(|n| n.borrow_mut().insert(me, child));
+        }
+        if msg == WM_SETFOCUS || msg == WM_NCDESTROY {
+            HOLDER.with(|m| m.borrow_mut().remove(&me));
+        }
         if msg == WM_NCDESTROY {
             NOTED.with(|n| n.borrow_mut().remove(&me));
         }
+        // The activation's own default handling moves the keys to the window, even from a child that has them by now (a
+        // window that comes back from minimised gets the keys first and is activated after).
+        let kept = (msg == WM_ACTIVATE && (w & 0xFFFF) as u32 != WA_INACTIVE)
+            // SAFETY: a plain query.
+            .then(|| unsafe { GetFocus() } as isize);
         // SAFETY: the next procedure in the chain, with the same arguments.
         let r = unsafe { DefSubclassProc(h, msg, w, l) };
         // After the window's own handling, which counts who has the keys.
-        if msg == WM_SETFOCUS
-            && let Some(child) = NOTED.with(|n| n.borrow_mut().remove(&me))
-        {
+        let child = if msg == WM_SETFOCUS {
+            NOTED.with(|n| n.borrow_mut().remove(&me))
+        } else {
+            kept
+        };
+        if let Some(child) = child {
             // SAFETY: plain window-manager calls; a window that is gone by now is no child of ours.
             unsafe {
                 let c = child as HWND;
                 if IsChild(h, c) != 0 && IsWindowVisible(c) != 0 && GetFocus() == h {
                     SetFocus(c);
+                    seen();
                 }
             }
         }
@@ -84,20 +123,23 @@ mod os {
 }
 
 #[cfg(windows)]
-pub use os::install;
+pub use os::{install, seen};
 
 #[cfg(not(windows))]
 pub fn install(_hwnd: isize) -> bool {
     false
 }
 
+#[cfg(not(windows))]
+pub fn seen() {}
+
 #[cfg(all(test, windows))]
 mod tests {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
-        WS_VISIBLE,
+        CreateWindowExW, DestroyWindow, SW_MINIMIZE, SW_RESTORE, ShowWindow, WS_CHILD,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
     };
 
     /// A small window off the screen: `parent` is its parent (a child) or its owner (a pop-up).
@@ -140,6 +182,28 @@ mod tests {
                 assert_ne!(GetFocus(), had);
                 SetActiveWindow(main);
                 assert_eq!(GetFocus(), had, "who had the keys has them again");
+            }
+            // Minimised: Windows takes the keys first and says so later.
+            for had in [chat, page] {
+                SetFocus(had);
+                super::seen();
+                ShowWindow(main, SW_MINIMIZE);
+                assert_ne!(GetFocus(), had);
+                ShowWindow(main, SW_RESTORE);
+                SetFocus(main);
+                assert_eq!(
+                    GetFocus(),
+                    main,
+                    "asked for by the app: the window keeps them"
+                );
+                ShowWindow(main, SW_MINIMIZE);
+                ShowWindow(main, SW_RESTORE);
+                assert_eq!(GetFocus(), main, "the window had them itself");
+                SetFocus(had);
+                super::seen();
+                ShowWindow(main, SW_MINIMIZE);
+                ShowWindow(main, SW_RESTORE);
+                assert_eq!(GetFocus(), had, "the view has them again");
             }
             // The window's own bar: it gives the keys back by its own rules.
             SetFocus(page);
