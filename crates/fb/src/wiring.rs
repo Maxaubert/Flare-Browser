@@ -437,7 +437,8 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
             if !Shell::takes_key(&key) {
                 return false;
             }
-            // While the terminal holds the keys only Ctrl+`, Ctrl+, , F11 (the way out of full screen), Ctrl+Shift+A and the rooms' keys
+            // While the terminal holds the keys only Ctrl+`, Ctrl+, , Ctrl+S (the sidebar's; Max: "always"), F11 (the way
+            // out of full screen), Ctrl+Shift+A and the rooms' keys
             // are the app's:
             // Ctrl+L, Ctrl+R, Ctrl+W and the rest are the shell's (the panel's own key handler gets them).
             if weak.upgrade().is_some_and(|a| a.get_term_focused())
@@ -446,6 +447,7 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
                     Some(
                         keymap::Chord::Terminal
                             | keymap::Chord::Settings
+                            | keymap::Chord::Sidebar
                             | keymap::Chord::FullScreen
                             | keymap::Chord::AgentJump
                             | keymap::Chord::NextRoom
