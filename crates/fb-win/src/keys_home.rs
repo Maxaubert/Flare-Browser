@@ -9,6 +9,9 @@
 //! engine's windows are owned by this one too, but give nothing back (its downloads window, 2026-12-31): they count as
 //! any other window.
 //!
+//! That downloads window also takes the front from another program when Windows lets it, and once it is closed this
+//! window would keep it: the front goes back to the program that had it ([`download_starts`], [`engine_window_closed`]).
+//!
 //! A window that is minimised loses the keys before it is told anything, so the child is also kept as it gets them
 //! ([`seen`], from the engine's word that a view has the keys).
 
@@ -19,16 +22,18 @@ pub fn note(child_had_keys: Option<isize>, to_own_window: bool) -> Option<isize>
 
 #[cfg(windows)]
 mod os {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GA_ROOT, GW_OWNER, GetAncestor, GetWindow, GetWindowThreadProcessId, IsChild, IsIconic,
-        IsWindowVisible, PostMessageW, SIZE_MINIMIZED, WA_INACTIVE, WM_ACTIVATE, WM_APP,
-        WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_NCLBUTTONDOWN,
-        WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_TOUCH, WM_XBUTTONDOWN,
+        GA_ROOT, GW_OWNER, GetAncestor, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+        IsChild, IsIconic, IsWindowVisible, PostMessageW, SIZE_MINIMIZED, SetForegroundWindow,
+        WA_ACTIVE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+        WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE,
+        WM_TOUCH, WM_XBUTTONDOWN,
     };
 
     const SUBCLASS_ID: usize = 0x4642_4B48;
@@ -38,7 +43,17 @@ mod os {
     /// still comes before the next key or click.
     const GIVE: u32 = WM_APP + 0x0B48;
 
+    /// Posted to the window as it is activated because the engine's window over it closed.
+    const GIVE_FRONT: u32 = WM_APP + 0x0B49;
+
+    /// How long after the close an activation is still put down to it.
+    const CLOSING: Duration = Duration::from_millis(500);
+
     thread_local! {
+        /// Another program's window that was in front as the last download started.
+        static FRONT: Cell<isize> = const { Cell::new(0) };
+        /// When the engine's downloads window was last closed.
+        static CLOSED: Cell<Option<Instant>> = const { Cell::new(None) };
         /// The child each main window gives the keys to when it next gets them.
         static NOTED: RefCell<BTreeMap<isize, isize>> = const { RefCell::new(BTreeMap::new()) };
         /// The child each main window last saw get the keys, until the main window itself has them.
@@ -55,6 +70,20 @@ mod os {
         if !root.is_null() && root != has {
             HOLDER.with(|m| m.borrow_mut().insert(root as isize, has as isize));
         }
+    }
+
+    /// A download starts: which other program is in front, if one is.
+    pub fn download_starts() {
+        // SAFETY: plain queries.
+        let front = unsafe { GetForegroundWindow() };
+        // SAFETY: as above.
+        let other = !front.is_null() && !unsafe { ours(front) };
+        FRONT.set(if other { front as isize } else { 0 });
+    }
+
+    /// The app closed the engine's downloads window.
+    pub fn engine_window_closed() {
+        CLOSED.set(Some(Instant::now()));
     }
 
     /// Whether `w` is a window of this process.
@@ -129,6 +158,16 @@ mod os {
             give(h);
             return 0;
         }
+        if msg == GIVE_FRONT {
+            let front = FRONT.take() as HWND;
+            // SAFETY: a window that is gone by now is refused.
+            unsafe {
+                if !front.is_null() && GetForegroundWindow() == h {
+                    SetForegroundWindow(front);
+                }
+            }
+            return 0;
+        }
         // The click that brought the window to the front is handled before the posted message: the child has the keys
         // first, so what the click then picks (the address field) keeps them.
         if matches!(
@@ -144,8 +183,14 @@ mod os {
             give(h);
         }
         if msg == WM_ACTIVATE && (w & 0xFFFF) as u32 != WA_INACTIVE {
-            // SAFETY: plain queries and a message to our own window.
+            // Not by a click of the person's: the engine's window over this one closed.
+            let by_close = (w & 0xFFFF) as u32 == WA_ACTIVE
+                && CLOSED.take().is_some_and(|t| t.elapsed() < CLOSING);
+            // SAFETY: plain queries and messages to our own window.
             unsafe {
+                if by_close && FRONT.get() != 0 {
+                    PostMessageW(h, GIVE_FRONT, 0, 0);
+                }
                 let has = GetFocus();
                 if !has.is_null() && IsChild(h, has) != 0 {
                     NOTED.with(|n| n.borrow_mut().insert(me, has as isize));
@@ -177,7 +222,7 @@ mod os {
 }
 
 #[cfg(windows)]
-pub use os::{install, seen, take};
+pub use os::{download_starts, engine_window_closed, install, seen, take};
 
 #[cfg(not(windows))]
 pub fn install(_hwnd: isize) -> bool {
@@ -186,6 +231,12 @@ pub fn install(_hwnd: isize) -> bool {
 
 #[cfg(not(windows))]
 pub fn seen() {}
+
+#[cfg(not(windows))]
+pub fn download_starts() {}
+
+#[cfg(not(windows))]
+pub fn engine_window_closed() {}
 
 #[cfg(not(windows))]
 pub fn take(_hwnd: isize) {}

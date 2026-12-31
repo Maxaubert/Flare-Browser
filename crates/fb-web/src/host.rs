@@ -1930,6 +1930,7 @@ impl WebHost {
         let (held, seq) = (Rc::clone(&self.downloads), Rc::clone(&self.download_seq));
         let h = DownloadStartingEventHandler::create(Box::new(move |_w, args| {
             let Some(args) = args else { return Ok(()) };
+            fb_win::keys_home::download_starts();
             // At once, not with the answer: the engine shows its own (empty) downloads window meanwhile.
             // SAFETY: `args` is the live argument of this callback.
             let _ = unsafe { args.SetHandled(true) };
@@ -1995,6 +1996,7 @@ impl WebHost {
                     if open.as_bool() {
                         log::info!("the engine's own downloads window opened: closed");
                         w9.CloseDefaultDownloadDialog()?;
+                        fb_win::keys_home::engine_window_closed();
                     }
                 }
                 Ok(())
