@@ -284,7 +284,12 @@ impl Ctl {
         serde_json::json!({
             "pins": self.win.toolbar.pins.to_json(),
             "error": self.win.toolbar.error,
-            "menu": self.win.toolbar.menu_shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            // Only once its window is up: a run's first menu may wait a tick for it, and a click before that is one
+            // beside the menu, which closes it.
+            "menu": (self.win.toolbar.menu_shown.iter())
+                .filter(|_| self.menu_is_up())
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
             "marks": self.win.toolbar.glyphs_shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             "menu_at": [self.win.toolbar.menu_at.0, self.win.toolbar.menu_at.1],
             "downloads": [app.get_dl_btn_x(), app.get_dl_btn_y(), app.get_dl_btn_w()],
