@@ -89,6 +89,8 @@ pub(crate) struct WinUi {
     pub(crate) quick: quick_glue::QuickUi,
     /// The quick message key: its row on the settings page and the key Windows hands the window in front.
     pub(crate) quick_keys: quick_key_glue::QuickKeyUi,
+    /// The sidebar's key: its row on the settings page.
+    pub(crate) side_key: crate::side_key_glue::SideKeyUi,
     /// The corner card's window (`card_glue`): the quick message's replies, questions and notices.
     pub(crate) card: card_glue::CardUi,
     /// The quick message bar's own window over the live page (`quick_window`).
@@ -204,6 +206,7 @@ impl WinUi {
             menu_win: menu_window::MenuWin::default(),
             quick: quick_glue::QuickUi::new(),
             quick_keys,
+            side_key: crate::side_key_glue::SideKeyUi::new(profile),
             card: card_glue::CardUi::new(),
             qwin: quick_window::QuickWin::new(),
             picker: quick_picker::Picker::new(profile, e2e),

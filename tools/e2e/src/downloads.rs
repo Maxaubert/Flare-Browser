@@ -108,6 +108,12 @@ pub fn save(ctx: &Ctx) -> Result<(), String> {
     if saved_bytes(&path, FILE_LEN)? != file_bytes() {
         return Err("the saved bytes differ from the server's".into());
     }
+    // The engine's own (empty) downloads window never opened: the app logs it if it does (Max, 2026-12-30).
+    let log = std::fs::read_to_string(run.profile().join("logs").join("fb.log"))
+        .map_err(|e| format!("the app's log: {e}"))?;
+    if log.contains("own downloads window opened") {
+        return Err("the engine opened its own downloads window".into());
+    }
     // The engine's partial file is gone: only the file is in the folder.
     let names = names_in(&dir);
     if names != [FILE_NAME] {
@@ -393,6 +399,35 @@ pub fn cancel(ctx: &Ctx) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    run.quit()
+}
+
+/// `downloads-keys` (hidden desktop): after a link that opens a new tab for its file, the page of the link has the keys
+/// again. The engine's own downloads window takes them there (Max, 2026-12-31).
+pub fn keys(ctx: &Ctx) -> Result<(), String> {
+    const FROM: &str = "fb-e2e files";
+    let url = format!("{}/files", ctx.base);
+    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    let page = |s: &Value| {
+        front_title(s, FROM)
+            && s["loading"] != true
+            && s["keys_class"]
+                .as_str()
+                .is_some_and(|c| c.starts_with("Chrome_"))
+    };
+    run.wait_for("the page with the keys", WAIT, page)?;
+    let listen = "(() => { window.fbSaw = ''; addEventListener('keydown', e => { window.fbSaw += e.key; }); return 1; })()";
+    run.script_until(false, "listening", listen, WAIT, |v| *v == 1)?;
+    press(&mut run, "blank", "left", 0)?;
+    run.wait_for("the empty tab gone while its file comes", WAIT, |s| {
+        item(s, 0)["state"] == "running" && tabs(s).len() == 1 && active(s) == "t1"
+    })?;
+    // The engine's window comes and goes in this time.
+    std::thread::sleep(Duration::from_millis(1500));
+    run.cmd(json!({"do": "os-key", "key": "x"}))?;
+    run.script_until(false, "the key in the page", "window.fbSaw", WAIT, |v| {
+        *v == "x"
+    })?;
     run.quit()
 }
 

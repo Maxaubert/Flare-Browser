@@ -318,9 +318,12 @@ impl Ctl {
         w.set_glyphs(slint::ModelRc::new(slint::VecModel::from(
             want.glyphs.clone(),
         )));
-        w.set_items(slint::ModelRc::new(slint::VecModel::from(
-            want.items.clone(),
-        )));
+        // The same rows (a check mark flipped) stay, with the pointer on them.
+        if self.win.menu_win.want.as_ref().map(|w| &w.items) != Some(&want.items) {
+            w.set_items(slint::ModelRc::new(slint::VecModel::from(
+                want.items.clone(),
+            )));
+        }
         let (width, height) = (w.get_want_w(), w.get_want_h());
         let (left, top) = place(want.at, (width, height), window);
         w.window()

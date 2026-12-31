@@ -56,7 +56,7 @@ export global SettingsKeys {
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
     out property <string> tab-sleep: "tab sleeping sleep memory idle ram wake settings.json pinned unused";
     out property <string> rooms: "rooms room project projects workspace group tabs sets switch new room name colour remove ctrl+shift+page down up";
-    out property <string> toolbar: "toolbar title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
+    out property <string> toolbar: "toolbar manage hide show back forward reload star chat collapse sidebar new tab title bar tools pin unpin buttons downloads terminal extensions pinned unpinned keys extension";
     out property <string> nt-start: "new tab page custom address url default home start page open website links same tab icon home spark flame compass grid window coffee";
     out property <string> nt-bg: "new tab background wallpaper plain soft gradient picture theme aurora stars waves dots dot grid drawn";
     out property <string> nt-pic: "new tab picture wallpaper choose file image photo dark layer";
@@ -72,7 +72,7 @@ export global SettingsKeys {
     out property <string> ai-actions: "let ai act in tabs browse click type fill forms read buy pay send sign in delete open pages terminal";
     out property <string> ai-glow: "show when ai works in a page glow pointer labelled mark";
     out property <string> prompts: "saved prompts quick message bar slash name text snippets templates reuse ctrl+space";
-    out property <string> keys: "keys keyboard shortcut open and hide the terminal quick message bar ctrl change reset f key alt open a private window incognito ctrl+shift+n go to the ai tool agent that needs you ctrl+shift+a";
+    out property <string> keys: "keys keyboard shortcut open and hide the terminal open and close collapse the sidebar ctrl+s quick message bar ctrl change reset f key alt open a private window incognito ctrl+shift+n go to the ai tool agent that needs you ctrl+shift+a";
     out property <string> clear-data: "clear browsing data delete history cookies cache cached files downloads list last hour day week all time private ctrl+shift+delete";
     out property <string> default-browser: "make set use as my the default main standard browser change choose windows web links http https open settings install";
     out property <string> stay-ready: "stay ready after closing keep running background faster start quit exit close resident memory";
@@ -892,6 +892,13 @@ export component SettingsPage inherits Rectangle {
     in property <bool> quick-key-note-error;
     callback quick-key-record(bool);
     callback quick-key-reset();
+    in property <string> side-key: "Ctrl+S";
+    in property <bool> side-key-default: true;
+    in property <bool> side-recording;
+    in property <string> side-key-note;
+    in property <bool> side-key-note-error;
+    callback side-key-record(bool);
+    callback side-key-reset();
     // A failed save of the start choice, said under "Start with" in red ("" when none).
     // The Look section: the theme's place in `Appearance::ALL` (Dark, OLED, Light, Cream, Noctua); a failed save, in red under it.
     in property <int> appearance: 0;
@@ -1226,7 +1233,7 @@ export component SettingsPage inherits Rectangle {
                 visible: root.toolbar-shown;
                 height: root.toolbar-shown ? toolbar-body.preferred-height : 0px;
                 toolbar-body := VerticalLayout {
-                    GroupTitle { text: root.heading("Layout", "Tools in the title bar"); }
+                    GroupTitle { text: root.heading("Layout", "Buttons in the window"); }
                     tool-list := Rectangle {
                         height: root.toolbar-items.length * ToolbarRows.row-h;
                         background: Ink.surface;
@@ -1256,7 +1263,10 @@ export component SettingsPage inherits Rectangle {
                                 y: (parent.height - self.height) / 2;
                                 size: 15px;
                                 path: item.kind == 1 ? Glyphs.download : item.kind == 2 ? Glyphs.terminal
-                                    : item.kind == 3 ? Glyphs.cog : Glyphs.puzzle;
+                                    : item.kind == 3 ? Glyphs.cog : item.kind == 10 ? Glyphs.sidebar
+                                    : item.kind == 11 ? Glyphs.chevron-left : item.kind == 12 ? Glyphs.chevron-right
+                                    : item.kind == 13 ? Glyphs.reload : item.kind == 14 ? Glyphs.star : item.kind == 15 ? Glyphs.chat
+                                    : item.kind == 16 ? Glyphs.plus-sidebar : Glyphs.puzzle;
                                 ink: Theme.icon;
                                 stroke-units: 1.9;
                             }
@@ -1288,7 +1298,7 @@ export component SettingsPage inherits Rectangle {
                                 y: (parent.height - self.height) / 2;
                                 checked: item.on;
                                 locked: item.locked;
-                                label: item.locked ? item.title + ", always in the toolbar" : "Show " + item.title + " in the toolbar";
+                                label: item.locked ? item.title + ", always in the toolbar" : "Show " + item.title;
                                 toggled => { root.toolbar-toggled(i); }
                             }
                         }
@@ -1297,7 +1307,7 @@ export component SettingsPage inherits Rectangle {
                         padding-top: 10px;
                         padding-left: 4px;
                         Text {
-                            text: "Unpinned tools keep their keys.";
+                            text: "Hidden buttons keep their keys. Right-click a button to hide it.";
                             font-family: Theme.font-ui;
                             font-size: 11.5px;
                             color: Theme.dim;
@@ -1701,6 +1711,20 @@ export component SettingsPage inherits Rectangle {
                             whose: "The quick message key";
                             record(on) => { root.quick-key-record(on); }
                             reset => { root.quick-key-reset(); }
+                        }
+                        KeyRow {
+                            divider: true;
+                            title: "Open and close the sidebar";
+                            line: root.side-key-note != "" ? root.side-key-note
+                                : "Pages do not get this key. Change it to save with Ctrl+S in web apps.";
+                            line-error: root.side-key-note-error;
+                            key: root.side-key;
+                            key-default: root.side-key-default;
+                            recording: root.side-recording;
+                            default-key: "Ctrl+S";
+                            whose: "The sidebar's key";
+                            record(on) => { root.side-key-record(on); }
+                            reset => { root.side-key-reset(); }
                         }
                         Row {
                             divider: true;

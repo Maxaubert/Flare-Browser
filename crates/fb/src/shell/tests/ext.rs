@@ -20,9 +20,27 @@ fn the_toolbar_menu_leaves_the_page_live_and_hands_back_its_pick() {
     s.open_tool_menu(Tool::Settings);
     assert_eq!(
         s.tool_menu_pick(0),
-        Some((Tool::Settings, MenuAct::ToolbarSettings))
+        Some((Tool::Settings, MenuAct::ManageToolbar))
     );
+    // That row shows the list of every button in the same menu, and a check mark keeps it up; its last row does not.
+    assert!(s.tool_menu().is_some());
+    let list = || {
+        let rows = crate::toolbar::manage_rows(crate::toolbar::Pins::default(), &[], |_| false);
+        (rows.len(), Tool::Manage(rows))
+    };
+    s.swap_tool_menu(list().1);
+    assert!(matches!(
+        s.tool_menu_pick(1),
+        Some((Tool::Manage(_), MenuAct::Toggle(1)))
+    ));
+    assert_eq!(s.tool_menu(), Some(&list().1));
+    assert!(matches!(
+        s.tool_menu_pick(list().0),
+        Some((_, MenuAct::ToolbarSettings))
+    ));
     assert_eq!(s.tool_menu_pick(0), None, "closed");
+    s.swap_tool_menu(list().1);
+    assert_eq!(s.tool_menu(), None, "nothing to swap");
     // A row past the end closes the menu and does nothing.
     s.open_tool_menu(Tool::Terminal);
     assert_eq!(s.tool_menu_pick(7), None);

@@ -19,6 +19,7 @@ pub struct ToolbarUi {
     pub(crate) menu_at: (f32, f32),
     /// The menu's rows as last handed to the window.
     menu_shown: Vec<slint::SharedString>,
+    glyphs_shown: Vec<slint::SharedString>,
     /// The Toolbar section's rows, kept as one model so a box's hover lives through an update.
     model: Rc<slint::VecModel<ToolbarItem>>,
     /// The model is the window's.
@@ -35,6 +36,7 @@ impl ToolbarUi {
             file,
             menu_at: (0.0, 0.0),
             menu_shown: Vec::new(),
+            glyphs_shown: Vec::new(),
             model: Rc::new(slint::VecModel::default()),
             model_set: false,
             error: None,
@@ -43,7 +45,8 @@ impl ToolbarUi {
 }
 
 impl Ctl {
-    /// A right click on a tool (`which`: 0 Downloads, 1 Terminal, 2 the cog, 100 + i an extension's button) with its
+    /// A right click on a tool (`which`: 0 Downloads, 1 Terminal, 2 the cog, 10 + i the window's button i of
+    /// `Button::ALL`, 100 + i an extension's button) with its
     /// box: its menu opens under it, its right end at the button's when the window's edge is near.
     pub(crate) fn open_tool_menu(&mut self, which: i32, x: f32, y: f32, w: f32, h: f32) {
         let tool = match which {
@@ -54,6 +57,7 @@ impl Ctl {
             4 => Some(Tool::Bar(Item::Shield)),
             5 => Some(Tool::Bar(Item::Extensions)),
             6 => Some(Tool::Bar(Item::Bookmarks)),
+            i @ 10..=16 => Some(Tool::Button(toolbar::Button::ALL[i as usize - 10])),
             i if i >= 100 => usize::try_from(i - 100)
                 .ok()
                 .and_then(|i| self.shell.ext_button_tool(i)),
@@ -64,6 +68,34 @@ impl Ctl {
         self.win.toolbar.menu_at = ((x + w - MENU_W).max(4.0), y + h + 4.0);
         self.shell.open_tool_menu(tool);
         self.sync();
+    }
+
+    /// A right click on the sidebar's empty space (or its New tab row) at `at`.
+    pub(crate) fn open_side_menu(&mut self, at: (f32, f32)) {
+        let private = self.shell.private();
+        let pins = self.win.toolbar.pins;
+        let tool = Tool::Sidebar {
+            collapsed: self.shell.sidebar() == fb_tabs::sidebar::SidebarMode::Collapsed,
+            reopen: self.shell.can_reopen(),
+            private,
+            chat: self.chat.on && !pins.shows(toolbar::Button::Chat),
+        };
+        self.open_menu_at(tool, at);
+    }
+
+    /// "Manage toolbar" as it stands now.
+    fn manage_list(&self) -> Tool {
+        let dock = &self.win.dock.list;
+        Tool::Manage(toolbar::manage_rows(
+            self.win.toolbar.pins,
+            &self.shell.exts().toolbar_tools(),
+            |t| match t {
+                Tool::Downloads => dock.has(Item::Downloads),
+                Tool::Terminal => dock.has(Item::Terminal),
+                Tool::Button(toolbar::Button::Chat) => !self.chat.on || self.shell.private(),
+                _ => false,
+            },
+        ))
     }
 
     /// Opens `tool`'s menu with its top left at `at` (the foot dock's menus stand above or beside the dock).
@@ -77,7 +109,42 @@ impl Ctl {
     /// A row of the toolbar's menu.
     pub(crate) fn tool_menu_picked(&mut self, item: usize) {
         match self.shell.tool_menu_pick(item) {
-            Some((tool, MenuAct::Unpin)) => self.set_tool_pinned(&tool, false),
+            Some((tool, MenuAct::Unpin | MenuAct::Hide)) => self.set_tool_pinned(&tool, false),
+            Some((_, MenuAct::ManageToolbar)) => {
+                let list = self.manage_list();
+                self.shell.swap_tool_menu(list);
+            }
+            Some((Tool::Manage(rows), MenuAct::Toggle(i))) => {
+                if let Some(r) = rows.get(i) {
+                    self.set_tool_pinned(&r.tool, !r.on);
+                }
+                let list = self.manage_list();
+                self.shell.swap_tool_menu(list);
+            }
+            Some((_, MenuAct::NewTab)) => {
+                let acts = self.shell.new_blank_tab();
+                self.apply(acts);
+                return;
+            }
+            Some((_, MenuAct::ReopenTab)) => {
+                let acts = self.shell.reopen_closed();
+                self.apply(acts);
+                return;
+            }
+            Some((_, MenuAct::PrivateWindow)) => {
+                self.apply(vec![crate::shell::UiAct::NewPrivateWindow]);
+                return;
+            }
+            Some((_, MenuAct::ToggleSidebar)) => self.shell.toggle_sidebar(),
+            Some((_, MenuAct::Chat)) => {
+                self.chat_toggle();
+                return;
+            }
+            Some((_, MenuAct::OpenSettings)) => {
+                let acts = self.shell.toggle_settings();
+                self.apply(acts);
+                return;
+            }
             Some((_, MenuAct::ToolbarSettings)) => {
                 self.settings_section(crate::settings_nav::LAYOUT);
                 return;
@@ -143,6 +210,7 @@ impl Ctl {
             self.win.toolbar.pins,
             &self.shell.exts().toolbar_tools(),
             &self.win.term.prefs.key_label(),
+            &crate::side_key_glue::key_label(),
         )
     }
 
@@ -160,18 +228,21 @@ impl Ctl {
                     .collect()
             })
             .unwrap_or_default();
+        let glyphs: Vec<slint::SharedString> = self
+            .shell
+            .tool_menu()
+            .map(|t| toolbar::glyphs(t).into_iter().map(Into::into).collect())
+            .unwrap_or_default();
+        // A check mark that flipped changes the icons alone.
         if menu != self.win.toolbar.menu_shown
+            || glyphs != self.win.toolbar.glyphs_shown
             || (app.get_tool_menu_x(), app.get_tool_menu_y()) != self.win.toolbar.menu_at
                 && !menu.is_empty()
         {
             app.set_tool_menu_x(self.win.toolbar.menu_at.0);
             app.set_tool_menu_y(self.win.toolbar.menu_at.1);
-            let glyphs: Vec<slint::SharedString> = self
-                .shell
-                .tool_menu()
-                .map(|t| toolbar::glyphs(t).into_iter().map(Into::into).collect())
-                .unwrap_or_default();
-            app.set_tool_menu_glyphs(slint::ModelRc::new(slint::VecModel::from(glyphs)));
+            app.set_tool_menu_glyphs(slint::ModelRc::new(slint::VecModel::from(glyphs.clone())));
+            self.win.toolbar.glyphs_shown = glyphs;
             app.set_tool_menu_items(slint::ModelRc::new(slint::VecModel::from(menu.clone())));
             self.win.toolbar.menu_shown = menu;
         }
@@ -187,6 +258,7 @@ impl Ctl {
                     Tool::Ext(_) => 0,
                     Tool::Downloads => 1,
                     Tool::Terminal => 2,
+                    Tool::Button(b) => 10 + b as i32,
                     _ => 3,
                 };
                 ToolbarItem {
@@ -213,6 +285,7 @@ impl Ctl {
             "pins": self.win.toolbar.pins.to_json(),
             "error": self.win.toolbar.error,
             "menu": self.win.toolbar.menu_shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "marks": self.win.toolbar.glyphs_shown.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             "menu_at": [self.win.toolbar.menu_at.0, self.win.toolbar.menu_at.1],
             "downloads": [app.get_dl_btn_x(), app.get_dl_btn_y(), app.get_dl_btn_w()],
             "terminal": [app.get_term_btn_x(), app.get_term_btn_y(), app.get_term_btn_w()],
@@ -229,6 +302,7 @@ impl Ctl {
 
 /// The toolbar's callbacks.
 pub fn wire_toolbar(app: &AppWindow, win: WinId) {
+    app.on_side_menu(move |x, y| with_win(win, move |c| c.open_side_menu((x, y))));
     app.on_tool_menu(move |i, x, y, w, h| with_win(win, move |c| c.open_tool_menu(i, x, y, w, h)));
     app.on_tool_menu_picked(move |i| {
         with_win(win, move |c| c.tool_menu_picked(crate::row_index(i)))

@@ -1246,6 +1246,9 @@ export component Sidebar inherits Rectangle {
     callback tab-close(int);
     callback tab-menu(int, length, length);
     callback new-tab();
+    // The New tab row shows (else its place stays free), and a right click on it or on empty space.
+    in property <bool> show-new-tab: true;
+    callback side-menu(length, length);
     callback tip(string, length, length, length, length);
     // The settings row at the foot (Max, 2026-12-13: settings and collapse at the sidebar's bottom): lit while a
     // settings page is in front; a right click asks for its menu.
@@ -1486,6 +1489,14 @@ export component Sidebar inherits Rectangle {
                 interactive: !root.carrying;
                 // A held row is picked up at once: a press is not kept back to see whether it pans the list.
                 mouse-drag-pan-enabled: false;
+                // Behind every row: the empty space's own menu.
+                empty := TouchArea {
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.has-hover && !root.carrying) {
+                            root.side-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                }
                 // Split view (3A): one shared ground behind a group's rows and a thin bar at their left, accent when
                 // the group is the one shown.
                 for row[i] in root.rows: Rectangle {
@@ -1593,6 +1604,7 @@ export component Sidebar inherits Rectangle {
                     y: root.rows.length * 32px + root.tab-tail;
                     width: parent.width;
                     height: 32px;
+                    visible: root.show-new-tab;
                     Rectangle {
                         x: root.collapsed ? (parent.width - 32px) / 2 : 6px;
                         y: 0px;
@@ -1629,6 +1641,9 @@ export component Sidebar inherits Rectangle {
                             clicked => { root.new-tab(); }
                             pointer-event(e) => {
                                 if (e.kind == PointerEventKind.down) { root.tip("", 0px, 0px, 0px, 0px); }
+                                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right && self.has-hover) {
+                                    root.side-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
                             }
                             changed has-hover => {
                                 if (root.collapsed && self.has-hover) {

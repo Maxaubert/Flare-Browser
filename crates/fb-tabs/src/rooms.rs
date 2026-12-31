@@ -268,7 +268,7 @@ impl TabModel {
         let Some(front) = self.front_room() else {
             return false;
         };
-        self.commit_walk();
+        self.drop_walk();
         let Some(mut p) = self.rooms.get_mut(k).and_then(|r| r.parked.take()) else {
             return false;
         };
@@ -341,7 +341,7 @@ impl TabModel {
 
     /// Gives up every room, the one in front too, and leaves the model empty (its window closes).
     pub fn take_rooms(&mut self) -> Vec<TakenRoom> {
-        self.commit_walk();
+        self.drop_walk();
         let mut here = Parked::default();
         self.swap_set(&mut here);
         let mut here = Some(here);

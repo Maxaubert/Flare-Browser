@@ -684,6 +684,13 @@ impl Shell {
         self.follow_overlay(Instant::now());
     }
 
+    /// The open menu shows `tool`'s rows now, in the same place.
+    pub fn swap_tool_menu(&mut self, tool: crate::toolbar::Tool) {
+        if let Some(open) = self.win.tool_menu.as_mut() {
+            *open = tool;
+        }
+    }
+
     /// The toolbar's menu closes (a press outside it or a pick).
     pub fn close_tool_menu(&mut self) {
         if self.win.tool_menu.take().is_some() {
@@ -704,7 +711,11 @@ impl Shell {
     ) -> Option<(crate::toolbar::Tool, crate::toolbar::MenuAct)> {
         let tool = self.win.tool_menu.clone()?;
         let act = crate::toolbar::menu(&tool).get(item).map(|(a, _)| *a);
-        self.close_tool_menu();
+        // These two show a list in the menu's place, or keep it up.
+        use crate::toolbar::MenuAct;
+        if !matches!(act, Some(MenuAct::ManageToolbar | MenuAct::Toggle(_))) {
+            self.close_tool_menu();
+        }
         act.map(|a| (tool, a))
     }
 

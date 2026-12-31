@@ -1,10 +1,11 @@
 //! The Ctrl+Tab switcher (look pick 9.15, checklist tabs.b; `ui/switcher.slint`): once Ctrl has been held for
 //! [`SHOW_AFTER`] after a Ctrl+Tab or Ctrl+Shift+Tab (a quick tap switches with no bar), a bar of the tabs in the order of the used list (most recent first), each with the small picture of
 //! its page taken when it was left (`thumbs.rs`; a tab with none shows its icon and colour), the tab the walk is on
-//! marked. Letting go of Ctrl ends the walk (`startup.rs`' 50 ms tick), and the bar goes with it, after it has been up for at least 150 ms. The wait is counted
+//! marked. The page in front stays meanwhile. Letting go of Ctrl brings the marked tab ([`Ctl::end_walk`], looked for each
+//! [`RELEASE_EVERY`]), and the bar goes with it, after it has been up for at least 150 ms. The wait is counted
 //! from the walk's first press; later Tab presses redraw the bar at once (`sync` calls `switcher_tick`).
 //!
-//! The walk itself is `fb-tabs`' (it fronts each tab as the keys step); this is only the picture of it. The bar is
+//! The walk itself is `fb-tabs`'; this is only the picture of it. The bar is
 //! shown as the downloads card is: the Slint window's snapshot on a layered window of ours over the live page. It
 //! takes no clicks, no keys and never the focus, and it has no motion (so nothing to clamp to `Motion.d`). Under
 //! `--e2e` it never shows (the e2e's windows stay parked).
@@ -40,6 +41,8 @@ const EDGE: f32 = 24.0;
 const MAX_ITEMS: usize = 8;
 /// Ctrl is held this long after the walk's first Tab before the bar shows (Max, 2026-12-18).
 pub const SHOW_AFTER: Duration = Duration::from_millis(200);
+/// How often Ctrl's release is looked for during a walk (a page in front has the keys, so no event tells it).
+const RELEASE_EVERY: Duration = Duration::from_millis(10);
 /// The bar stays up at least this long, so it never only flashes.
 const MIN_UP: Duration = Duration::from_millis(150);
 /// The bar is drawn again this many ticks after a change (the window's first frame may come after the snapshot).
@@ -114,6 +117,7 @@ pub struct Switcher {
     walk_since: Option<Instant>,
     /// Fires when the wait is over, so the bar does not wait for the next tick.
     due_timer: slint::Timer,
+    release_timer: slint::Timer,
     model: Rc<slint::VecModel<SwitchItem>>,
     key: Option<Key>,
     /// The pictures at the size they are drawn: tab, (picture's count, side, image).
@@ -134,6 +138,7 @@ impl Switcher {
             shown_at: None,
             walk_since: None,
             due_timer: slint::Timer::default(),
+            release_timer: slint::Timer::default(),
             model: Rc::new(slint::VecModel::default()),
             key: None,
             images: HashMap::new(),
@@ -162,6 +167,7 @@ impl Ctl {
         if walk.is_none() {
             self.win.sw.walk_since = None;
             self.win.sw.due_timer.stop();
+            self.win.sw.release_timer.stop();
         } else if self.win.sw.walk_since.is_none() {
             self.win.sw.walk_since = Some(Instant::now());
             self.win
@@ -169,6 +175,16 @@ impl Ctl {
                 .due_timer
                 .start(slint::TimerMode::SingleShot, SHOW_AFTER, move || {
                     crate::with_win(win, Ctl::switcher_tick)
+                });
+            self.win
+                .sw
+                .release_timer
+                .start(slint::TimerMode::Repeated, RELEASE_EVERY, move || {
+                    crate::with_win(win, |c| {
+                        if c.shell.walking() && !crate::ctrl_held() {
+                            c.end_walk();
+                        }
+                    })
                 });
         }
         let due = self
@@ -189,6 +205,13 @@ impl Ctl {
                 }
             }
         }
+    }
+
+    /// Ctrl was let go: the marked tab comes to the front.
+    pub(crate) fn end_walk(&mut self) {
+        let acts = self.shell.ctrl_released();
+        self.apply(acts);
+        self.sync();
     }
 
     fn make_switcher(&mut self) {

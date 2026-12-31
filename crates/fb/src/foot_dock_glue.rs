@@ -162,6 +162,13 @@ impl Ctl {
         let bar = |i: Item, pinned: bool| foot_dock::in_toolbar(i, list, pinned);
         app.set_show_downloads(bar(Item::Downloads, pins.downloads));
         app.set_show_terminal(bar(Item::Terminal, pins.terminal));
+        use crate::toolbar::Button;
+        app.set_show_collapse(pins.shows(Button::Collapse));
+        app.set_show_back(pins.shows(Button::Back));
+        app.set_show_forward(pins.shows(Button::Forward));
+        app.set_show_reload(pins.shows(Button::Reload));
+        app.set_show_star(pins.shows(Button::Star));
+        app.set_show_new_tab(pins.shows(Button::NewTab));
         app.set_show_history(bar(Item::History, true));
         app.set_show_bookmarks(bar(Item::Bookmarks, true));
         app.set_show_shield(bar(Item::Shield, true));

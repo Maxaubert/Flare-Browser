@@ -198,8 +198,8 @@ fn the_page_brought_to_the_front_by_a_key_or_a_pop_up_takes_the_keys() {
     assert_eq!(s.on_key(&ctrl(vk::KEY_1), false), vec![UiAct::FocusPage]);
     assert_eq!(s.on_key(&ctrl(vk::KEY_9), false), vec![UiAct::FocusAddress]);
     assert_eq!(s.on_key(&ctrl(vk::PRIOR), false), vec![UiAct::FocusPage]);
-    assert_eq!(s.on_key(&ctrl(vk::TAB), false), vec![UiAct::FocusAddress]);
-    s.ctrl_released();
+    assert!(s.on_key(&ctrl(vk::TAB), false).is_empty());
+    assert_eq!(s.ctrl_released(), vec![UiAct::FocusAddress]);
     // A jump to the tab already in front changes nothing.
     assert!(s.on_key(&ctrl(vk::KEY_9), false).is_empty());
     // A pop-up's tab: the address field lets the keys go now, the page takes them once its view exists.

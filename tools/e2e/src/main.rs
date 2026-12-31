@@ -470,6 +470,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("downloads-save", downloads::save, Needs::Nothing),
     ("downloads-cancel", downloads::cancel, Needs::Nothing),
     ("downloads-new-tab", downloads::new_tab, Needs::Nothing),
+    ("downloads-keys", downloads::keys, Needs::HiddenDesktop),
     ("downloads-popup", downloads::popup, Needs::Nothing),
     ("find-count", downloads::find, Needs::Nothing),
     ("adblock-block", adblock::block, Needs::Nothing),
@@ -514,6 +515,12 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("term-plain-tabs", settings_cog::plain_tabs, Needs::Nothing),
     ("term-dock-list", settings_cog::dock_list, Needs::Nothing),
     ("toolbar-pins", toolbar_pins::pins_scenario, Needs::Nothing),
+    ("sidebar-menu", toolbar_pins::sidebar_menu, Needs::Nothing),
+    (
+        "sidebar-key",
+        toolbar_pins::sidebar_key,
+        Needs::HiddenDesktop,
+    ),
     (
         "foot-dock-edit",
         toolbar_pins::dock_scenario,

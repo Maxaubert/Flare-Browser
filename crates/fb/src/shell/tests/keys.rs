@@ -13,11 +13,13 @@ fn the_keys_open_close_and_walk_the_tabs() {
     assert_eq!(s.tabs().len(), 4);
     // Ctrl+Tab goes to the tab used before, and on while Ctrl is held.
     s.on_key(&ctrl(vk::TAB), false);
-    assert_eq!(s.active(), Some("t3"));
+    // The page stays while Ctrl is held (Max, 2026-12-30).
+    assert_eq!(s.active(), Some("t4"));
     assert!(s.walking());
     s.on_key(&ctrl(vk::TAB), true);
+    assert_eq!(s.active(), Some("t4"));
+    assert_eq!(s.ctrl_released(), vec![UiAct::FocusPage]);
     assert_eq!(s.active(), Some("t2"));
-    s.ctrl_released();
     assert!(!s.walking());
     // Used now: t2, t4, t3, t1. A fresh Ctrl+Tab flips back to t4.
     s.on_key(&ctrl(vk::TAB), false);
@@ -81,4 +83,37 @@ fn the_address_bar_and_the_history_keys_drive_the_front_tab() {
             ("t3".to_string(), Nav::Stop),
         ]
     );
+}
+
+/// Max, 2026-12-30: "have the sidebar open with control and s".
+#[test]
+fn ctrl_s_opens_and_closes_the_sidebar() {
+    let (mut s, _, _) = three();
+    let was = s.sidebar();
+    s.on_key(&ctrl(vk::S), false);
+    let other = s.sidebar();
+    assert_ne!(other, was);
+    // Held, it does not flap; with the bars hidden it does nothing nobody sees.
+    s.on_key(&ctrl(vk::S), true);
+    assert_eq!(s.sidebar(), other);
+    s.on_key(
+        &fb_tabs::keymap::Key::new(vk::F11, false, false, false),
+        false,
+    );
+    assert!(s.bars_hidden());
+    s.on_key(&ctrl(vk::S), false);
+    assert_eq!(s.sidebar(), other);
+    assert!(s.bars_hidden());
+}
+
+/// A key pressed while the switcher is up acts on the tab it is at.
+#[test]
+fn ctrl_w_in_the_switcher_closes_the_tab_it_is_at() {
+    let (mut s, _, _) = three();
+    assert_eq!(s.active(), Some("t3"));
+    s.on_key(&ctrl(vk::TAB), false);
+    assert_eq!(s.active(), Some("t3"));
+    s.on_key(&ctrl(vk::W), false);
+    assert_eq!(order(&s), ["t1", "t3"]);
+    assert!(!s.walking());
 }

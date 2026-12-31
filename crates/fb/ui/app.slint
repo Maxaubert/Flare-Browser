@@ -679,6 +679,15 @@ export component AppWindow inherits Window {
     in property <bool> quick-key-note-error;
     callback quick-key-record(bool);
     callback quick-key-reset();
+    // The sidebar's key: its name on the settings page, in the tooltip ("" when another key has it).
+    in property <string> side-key-label: "Ctrl+S";
+    in property <string> side-key-tip: "Ctrl+S";
+    in property <bool> side-key-default: true;
+    in property <bool> side-key-recording;
+    in property <string> side-key-note;
+    in property <bool> side-key-note-error;
+    callback side-key-record(bool);
+    callback side-key-reset();
     out property <length> quick-change-x: settings.quick-change-x;
     out property <length> quick-change-y: settings.quick-change-y;
     out property <length> quick-change-w: settings.quick-change-w;
@@ -758,6 +767,14 @@ export component AppWindow inherits Window {
     // and a row picked or the menu dismissed. The Downloads and Terminal buttons' boxes, for the e2e.
     in property <bool> show-downloads: true;
     in property <bool> show-terminal: true;
+    // The window's own buttons, hidden by a right click or "Manage toolbar".
+    in property <bool> show-collapse: true;
+    in property <bool> show-back: true;
+    in property <bool> show-forward: true;
+    in property <bool> show-reload: true;
+    in property <bool> show-star: true;
+    in property <bool> show-new-tab: true;
+    callback side-menu(length, length);
     callback tool-menu(int, length, length, length, length);
     in property <[string]> tool-menu-items;
     in property <[string]> tool-menu-glyphs;
@@ -1294,6 +1311,8 @@ export component AppWindow inherits Window {
                     tab-close(i) => { root.tab-close(i); }
                     tab-menu(i, x, y) => { root.tab-menu(i, x, y); }
                     new-tab => { root.new-tab(); }
+                    show-new-tab: root.show-new-tab;
+                    side-menu(x, y) => { root.side-menu(x, y); }
                     room-menu(x, y, w, h) => { root.room-menu(x, y, w, h); }
                     settings-open: root.settings-any;
                     settings => { root.settings-clicked(); }
@@ -1589,6 +1608,13 @@ export component AppWindow inherits Window {
                             quick-key-note-error: root.quick-key-note-error;
                             quick-key-record(on) => { root.quick-key-record(on); }
                             quick-key-reset => { root.quick-key-reset(); }
+                            side-key: root.side-key-label;
+                            side-key-default: root.side-key-default;
+                            side-recording: root.side-key-recording;
+                            side-key-note: root.side-key-note;
+                            side-key-note-error: root.side-key-note-error;
+                            side-key-record(on) => { root.side-key-record(on); }
+                            side-key-reset => { root.side-key-reset(); }
                             prompts-box <=> root.prompts-box;
                             prompts-note: root.prompts-note;
                             prompts-edited(t) => { root.prompts-edited(t); }
@@ -1815,7 +1841,7 @@ export component AppWindow inherits Window {
             property <int> side-pinned: min(root.ext-buttons.length,
                 max(0, Math.floor((side.width - Px.snap(16px) - tools.base-w) / Px.snap(28px))));
             // Classic: the room the Collapse button takes before the address row.
-            property <length> lead: root.row-across ? 0px : Px.snap(30px);
+            property <length> lead: root.row-across || !root.show-collapse ? 0px : Px.snap(30px);
             property <bool> tools-in-side: !root.row-across && side.width >= Px.snap(166px)
                 && self.width - buttons.width - tools.base-w - Px.snap(8px) - Px.snap(224px) - self.lead
                     - self.side-pinned * Px.snap(28px) < 0px;
@@ -1832,7 +1858,7 @@ export component AppWindow inherits Window {
             // the room on both sides of the middle allows, and no wider than its wish: a quiet width, and the whole room
             // while it has the keys. Short of room for a centered pill (a small window), it takes what lies between the
             // nav and the tools.
-            property <length> nav-end: nav.x + nav.width + (root.row-across ? Px.snap(32px) : 0px);
+            property <length> nav-end: root.row-across && root.show-collapse ? collapse-btn.x + Px.snap(28px) : nav.x + nav.width;
             // 7.8A: the pill that has the keys widens over the tool buttons, which step aside (a click there then
             // lands on the pill, as in Safari). Only where the pill is centered over the page (the new row).
             property <bool> tools-aside: bar.input-has-focus && root.row-across && !self.tools-in-side;
@@ -1867,6 +1893,10 @@ export component AppWindow inherits Window {
                 loading: root.loading;
                 fwd-fits: parent.fwd-fits;
                 hide-fwd: root.hide-forward;
+                show-back: root.show-back;
+                show-forward: root.show-forward;
+                show-reload: root.show-reload;
+                context(i, x, y, w, h) => { root.tool-menu(i, x, y, w, h); }
                 back => { root.back(); }
                 forward => { root.forward(); }
                 reload => { root.reload(); }
@@ -1877,7 +1907,8 @@ export component AppWindow inherits Window {
             // mockup; here it stays beside the nav).
             // Classic has it too, at the start of its row (Max, 2026-12-18: the dock no longer holds it).
             collapse-btn := WebButton {
-                x: root.row-across ? nav.x + nav.width + Px.snap(4px) : Px.snap(6px);
+                x: root.row-across && nav.width > 0px ? nav.x + nav.width + Px.snap(4px) : Px.snap(6px);
+                visible: root.show-collapse;
                 y: (parent.height - self.height) / 2;
                 path: Glyphs.sidebar;
                 size: 16px;
@@ -1885,7 +1916,8 @@ export component AppWindow inherits Window {
                 pose: 4;
                 label: root.collapsed ? "Expand sidebar" : "Collapse sidebar";
                 activated => { root.toggle-sidebar(); }
-                hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+                context => { root.tool-menu(10, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+                hovered(on) => { root.tip(on ? self.label + (root.side-key-tip != "" ? " (" + root.side-key-tip + ")" : "") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
             }
             bar := WebBar {
                 bare: root.row-across;
@@ -1899,6 +1931,11 @@ export component AppWindow inherits Window {
                 can-forward: root.can-forward;
                 security: root.security;
                 can-star: root.can-star;
+                back-pinned: root.show-back;
+                forward-pinned: root.show-forward;
+                reload-pinned: root.show-reload;
+                star-pinned: root.show-star;
+                context(i, x, y, w, h) => { root.tool-menu(i, x, y, w, h); }
                 starred: root.starred;
                 fill-typed: root.fill-typed;
                 fill-text: root.fill-text;

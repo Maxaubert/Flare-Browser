@@ -134,10 +134,10 @@ export component WebButton inherits Rectangle {
     callback hovered(bool);
     // A right click on it (PR 30): only the toolbar's tools answer it.
     callback context();
-    property <bool> over: ta.has-hover;
+    property <bool> over: root.live && ta.has-hover;
     // The pose is held for 150 ms after the pointer came on; a press is held for 110 ms at least.
     property <bool> boop;
-    property <bool> squash: ta.pressed || hold.running;
+    property <bool> squash: root.ta-pressed || hold.running;
     // The turn: the frame goes up while `boop` holds, down when it ends; each step is 150 ms / 8, at once when motion is reduced.
     property <int> frame: 0;
     property <int> frame-to: root.boop && root.spins && root.spin.length > 0 ? root.spin.length - 1 : 0;
@@ -169,7 +169,7 @@ export component WebButton inherits Rectangle {
             hold.running = true;
         }
     }
-    property <bool> ta-pressed: ta.pressed;
+    property <bool> ta-pressed: root.live && ta.pressed;
     boop-timer := Timer {
         interval: 150ms;
         running: false;
@@ -214,8 +214,8 @@ export component WebButton inherits Rectangle {
         }
     }
     ta := TouchArea {
-        enabled: root.live;
-        clicked => { root.activated(); }
+        // A dimmed button still has its menu.
+        clicked => { if (root.live) { root.activated(); } }
         // A press ends the tooltip (and its wait): no bubble stays over what the click opens. A right click asks for
         // the button's menu (PR 30: the toolbar's tools).
         pointer-event(e) => {
@@ -236,16 +236,24 @@ export component NavButtons inherits Rectangle {
     in property <bool> fwd-fits: true;
     // Settings > Look > Window "Hide Forward when it cannot go" (off by default).
     in property <bool> hide-fwd: false;
+    // The buttons a right click hid ("Manage toolbar").
+    in property <bool> show-back: true;
+    in property <bool> show-forward: true;
+    in property <bool> show-reload: true;
+    // A right click on one: its number (11 Back, 12 Forward, 13 Reload) and its box.
+    callback context(int, length, length, length, length);
     callback back();
     callback forward();
     callback reload();
     callback stop();
     callback tip(string, length, length, length, length);
-    out property <bool> fwd-shown: root.fwd-fits && (root.can-forward || !root.hide-fwd);
-    // The widest the group gets (all three), and what it takes now.
-    out property <length> full-w: Px.snap(26px) * 3 + Px.snap(2px) * 2;
-    width: Px.snap(26px) * (root.fwd-shown ? 3 : 2) + Px.snap(2px) * (root.fwd-shown ? 2 : 1);
-    WebButton {
+    out property <bool> fwd-shown: root.show-forward && root.fwd-fits && (root.can-forward || !root.hide-fwd);
+    // The widest the group gets (Forward too), and what it takes now.
+    pure function wide(n: int) -> length { return Px.snap(26px) * n + Px.snap(2px) * max(0, n - 1); }
+    property <int> others: (root.show-back ? 1 : 0) + (root.show-reload ? 1 : 0);
+    out property <length> full-w: root.wide(root.others + (root.show-forward ? 1 : 0));
+    width: root.wide(root.others + (root.fwd-shown ? 1 : 0));
+    if root.show-back: WebButton {
         x: 0px;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-left;
@@ -255,10 +263,11 @@ export component NavButtons inherits Rectangle {
         label: "Back";
         live: root.can-back;
         activated => { root.back(); }
+        context => { root.context(11, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? "Back (Alt+Left)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     if root.fwd-shown: WebButton {
-        x: Px.snap(26px) + Px.snap(2px);
+        x: root.show-back ? Px.snap(26px) + Px.snap(2px) : 0px;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-right;
         size: 16px;
@@ -267,10 +276,11 @@ export component NavButtons inherits Rectangle {
         label: "Forward";
         live: root.can-forward;
         activated => { root.forward(); }
+        context => { root.context(12, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? "Forward (Alt+Right)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
-    WebButton {
-        x: (root.fwd-shown ? 2 : 1) * (Px.snap(26px) + Px.snap(2px));
+    if root.show-reload: WebButton {
+        x: ((root.show-back ? 1 : 0) + (root.fwd-shown ? 1 : 0)) * (Px.snap(26px) + Px.snap(2px));
         y: (parent.height - self.height) / 2;
         path: root.loading ? Glyphs.stop : Glyphs.reload;
         spin: Glyphs.reload-spin;
@@ -279,6 +289,7 @@ export component NavButtons inherits Rectangle {
         weight: 1.8;
         label: root.loading ? "Stop loading" : "Reload";
         activated => { if (root.loading) { root.stop(); } else { root.reload(); } }
+        context => { root.context(13, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? (root.loading ? self.label : "Reload (Ctrl+R)") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
 }
@@ -324,6 +335,12 @@ export component WebBar inherits Rectangle {
             input.set-selection-offsets(root.fill-from, root.fill-to);
         }
     }
+    in property <bool> back-pinned: true;
+    in property <bool> forward-pinned: true;
+    in property <bool> reload-pinned: true;
+    in property <bool> star-pinned: true;
+    // As NavButtons'; 14 the star.
+    callback context(int, length, length, length, length);
     callback back();
     callback forward();
     callback reload();
@@ -398,14 +415,18 @@ export component WebBar inherits Rectangle {
     // A narrow row keeps the field usable (audit 2026-12-06, 31): Forward goes first, then Reload (Alt+Right and F5
     // still work), then the star. The field's least width before a button goes.
     property <length> field-min: 120px;
-    property <bool> show-fwd: !root.bare && root.width - Px.snap(96px) - Px.snap(8px) >= root.field-min;
-    property <bool> show-reload: !root.bare && root.width - Px.snap(68px) - Px.snap(8px) >= root.field-min;
+    property <bool> show-fwd: !root.bare && root.forward-pinned && root.width - Px.snap(96px) - Px.snap(8px) >= root.field-min;
+    property <bool> show-reload: !root.bare && root.reload-pinned && root.width - Px.snap(68px) - Px.snap(8px) >= root.field-min;
+    property <bool> show-back: !root.bare && root.back-pinned;
+    // A button and its gap, and where the field starts after the ones shown.
+    property <length> btn-step: Px.snap(26px) + Px.snap(2px);
+    property <int> btns: (root.show-back ? 1 : 0) + (root.show-fwd ? 1 : 0) + (root.show-reload ? 1 : 0);
     out property <bool> folded: !root.show-fwd;
     out property <bool> reload-shown: root.show-reload;
 
     back-btn := WebButton {
         x: Px.snap(6px);
-        visible: !root.bare;
+        visible: root.show-back;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-left;
         size: 16px;
@@ -414,10 +435,11 @@ export component WebBar inherits Rectangle {
         label: "Back";
         live: root.can-back;
         activated => { root.back(); }
+        context => { root.context(11, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? "Back (Alt+Left)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     fwd-btn := WebButton {
-        x: back-btn.x + self.width + Px.snap(2px);
+        x: back-btn.x + (root.show-back ? root.btn-step : 0px);
         visible: root.show-fwd;
         y: (parent.height - self.height) / 2;
         path: Glyphs.chevron-right;
@@ -427,10 +449,11 @@ export component WebBar inherits Rectangle {
         label: "Forward";
         live: root.can-forward;
         activated => { root.forward(); }
+        context => { root.context(12, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? "Forward (Alt+Right)" : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     reload-btn := WebButton {
-        x: (root.show-fwd ? fwd-btn.x : back-btn.x) + self.width + Px.snap(2px);
+        x: fwd-btn.x + (root.show-fwd ? root.btn-step : 0px);
         visible: root.show-reload;
         y: (parent.height - self.height) / 2;
         path: root.loading ? Glyphs.stop : Glyphs.reload;
@@ -440,10 +463,11 @@ export component WebBar inherits Rectangle {
         weight: 1.8;
         label: root.loading ? "Stop loading" : "Reload";
         activated => { if (root.loading) { root.stop(); } else { root.reload(); } }
+        context => { root.context(13, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? (root.loading ? self.label : "Reload (Ctrl+R)") : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
     }
     field := Rectangle {
-        x: root.bare ? 0px : (root.show-reload ? reload-btn.x : back-btn.x) + reload-btn.width + Px.snap(8px);
+        x: root.bare ? 0px : Px.snap(6px) + (root.btns > 0 ? root.btns * root.btn-step + Px.snap(6px) : 0px);
         y: (parent.height - self.height) / 2;
         width: root.bare ? parent.width : max(0px, parent.width - self.x - Px.snap(8px));
         height: Px.snap(26px);
@@ -665,7 +689,7 @@ export component WebBar inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: Px.snap(22px);
             height: Px.snap(22px);
-            visible: root.can-star && parent.width >= Px.snap(110px);
+            visible: root.can-star && root.star-pinned && parent.width >= Px.snap(110px);
             border-radius: Theme.radius-button;
             background: sta.has-hover ? Theme.hover : transparent;
             accessible-role: button;
@@ -704,6 +728,12 @@ export component WebBar inherits Rectangle {
                 clicked => {
                     root.tip("", 0px, 0px, 0px, 0px);
                     root.star-clicked();
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                        root.tip("", 0px, 0px, 0px, 0px);
+                        root.context(14, star.absolute-position.x, star.absolute-position.y, star.width, star.height);
+                    }
                 }
                 changed has-hover => {
                     root.tip(self.has-hover ? (root.starred ? "Remove the bookmark" : "Bookmark this page") : "", star.absolute-position.x, star.absolute-position.y, star.width, star.height);
@@ -843,7 +873,7 @@ export component ToolRow inherits Rectangle {
     // An extension's button (its place) at its box in the window.
     callback ext-action(int, length, length, length, length);
     callback tip(string, length, length, length, length);
-    // A right click on a tool (PR 30): 0 Downloads, 1 Terminal, 2 the cog, 3 History, 4 Ad blocking, 5 Extensions, 6 Bookmarks,
+    // A right click on a tool (PR 30): 0 Downloads, 1 Terminal, 2 the cog, 3 History, 4 Ad blocking, 5 Extensions, 6 Bookmarks, 15 Chat,
     // 100 + i the extension button i; its box.
     callback tool-menu(int, length, length, length, length);
     // The Downloads and Terminal buttons' boxes (window coordinates; 0 wide while unpinned), for the e2e.
@@ -982,6 +1012,7 @@ export component ToolRow inherits Rectangle {
         path: Glyphs.chat;
         label: "Chat";
         activated => { root.chat(); }
+        context => { root.tool-menu(15, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         hovered(on) => { root.tip(on ? self.label : "", self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         if root.chat-open: Rectangle {
             y: parent.height - Px.hair() * 2;

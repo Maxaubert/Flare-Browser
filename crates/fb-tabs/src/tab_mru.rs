@@ -75,11 +75,13 @@ pub fn walk_target(walk: &Walk) -> &str {
     &walk.list[walk.at]
 }
 
-/// Whether a hold still walks the strip as it is: the tab in front is the one the walk landed on
+/// Whether a hold still walks the strip as it is: the tab in front is the one the walk began on
 /// and the strip holds exactly the snapshot's tabs. A click on another tab mid-hold is a use like
 /// any other; a tab opened or closed without Ctrl ends the walk too.
 pub fn walk_holds(walk: &Walk, tab_ids: &[String], active_id: Option<&str>) -> bool {
-    if active_id != Some(walk_target(walk)) || tab_ids.len() != walk.list.len() {
+    if active_id.is_some_and(|a| Some(a) != walk.list.first().map(String::as_str))
+        || tab_ids.len() != walk.list.len()
+    {
         return false;
     }
     walk.list.iter().all(|id| tab_ids.contains(id))
@@ -196,8 +198,8 @@ mod tests {
 
     #[test]
     fn the_walk_holds_only_for_its_own_front_and_strip() {
-        let walk = step_walk(&start_walk(&v(&["d", "c", "b", "a"])).unwrap(), 1); // landed on c
-        assert!(walk_holds(&walk, &v(&["a", "b", "c", "d"]), Some("c")));
+        let walk = step_walk(&start_walk(&v(&["d", "c", "b", "a"])).unwrap(), 1); // from d, at c
+        assert!(walk_holds(&walk, &v(&["a", "b", "c", "d"]), Some("d")));
         // A click on another tab mid-hold is a use, not a step: the hold ends.
         assert!(!walk_holds(&walk, &v(&["a", "b", "c", "d"]), Some("a")));
         // A tab opened without Ctrl (a folder from Explorer) is not in the snapshot.
@@ -209,10 +211,10 @@ mod tests {
         assert!(!walk_holds(
             &walk,
             &v(&["a", "b", "c", "d", "x"]),
-            Some("c")
+            Some("d")
         ));
         // A closed tab could be its next stop.
-        assert!(!walk_holds(&walk, &v(&["b", "c", "d"]), Some("c")));
+        assert!(!walk_holds(&walk, &v(&["b", "c", "d"]), Some("d")));
     }
 
     #[test]

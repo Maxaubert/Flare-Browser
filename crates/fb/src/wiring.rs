@@ -347,6 +347,11 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
                 with_win(win, move |c| c.quick_key_recorded(&text, ctrl, shift, alt));
                 return true;
             }
+            if weak.upgrade().is_some_and(|a| a.get_side_key_recording()) {
+                let text = text.to_string();
+                with_win(win, move |c| c.side_key_recorded(&text, ctrl, shift, alt));
+                return true;
+            }
             let Some(vk) = slint_vk(&text, ctrl) else {
                 return false;
             };
@@ -432,7 +437,8 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
             if !Shell::takes_key(&key) {
                 return false;
             }
-            // While the terminal holds the keys only Ctrl+`, Ctrl+, , F11 (the way out of full screen), Ctrl+Shift+A and the rooms' keys
+            // While the terminal holds the keys only Ctrl+`, Ctrl+, , Ctrl+S (the sidebar's; Max: "always"), F11 (the way
+            // out of full screen), Ctrl+Shift+A and the rooms' keys
             // are the app's:
             // Ctrl+L, Ctrl+R, Ctrl+W and the rest are the shell's (the panel's own key handler gets them).
             if weak.upgrade().is_some_and(|a| a.get_term_focused())
@@ -441,6 +447,7 @@ fn wire_tabs(app: &AppWindow, win: WinId) {
                     Some(
                         keymap::Chord::Terminal
                             | keymap::Chord::Settings
+                            | keymap::Chord::Sidebar
                             | keymap::Chord::FullScreen
                             | keymap::Chord::AgentJump
                             | keymap::Chord::NextRoom
@@ -876,6 +883,7 @@ fn wire_settings(app: &AppWindow, win: WinId) {
     app.on_key_record(move |on| with_win(win, move |c| c.term_key_record(on)));
     app.on_key_reset(move || with_win(win, |c| c.term_key_reset()));
     app.on_quick_key_record(move |on| with_win(win, move |c| c.quick_key_record(on)));
+    crate::side_key_glue::wire(app, win);
     app.on_quick_key_reset(move || with_win(win, |c| c.quick_key_reset()));
     app.on_term_focus_changed(move || with_win(win, |c| c.quick_key_term_focus()));
     app.on_appearance_picked(move |i| with_win(win, move |c| c.set_appearance(i)));
