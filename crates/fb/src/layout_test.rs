@@ -395,6 +395,31 @@ fn the_question_before_a_private_window_closes_draws() {
     }
 }
 
+/// The e2e's click on the install dialog's buttons, sent before anything was drawn: it hits, wherever the lines the
+/// card gets at its first event move the button to.
+#[test]
+fn a_click_on_a_dialog_just_opened_hits_its_button() {
+    for yes in [true, false] {
+        let app = window(1, 1180, 780, false, 0, true);
+        let _ = app.window().take_snapshot().expect("a snapshot");
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let g = got.clone();
+        app.on_ext_dialog_answer(move |y| g.borrow_mut().push(y));
+        // As the app does: getting it ready first, then the prompt with its lines.
+        app.set_ext_dialog_mode(0);
+        app.set_ext_dialog_open(true);
+        let _ = app.window().take_snapshot().expect("a snapshot");
+        app.set_ext_dialog_mode(1);
+        app.set_ext_dialog_name("fb ext probe".into());
+        app.set_ext_dialog_version("Version 1.0.0".into());
+        app.set_ext_dialog_warnings(slint::ModelRc::new(slint::VecModel::from(vec![
+            slint::SharedString::from("Read and change all your data on all websites"),
+        ])));
+        crate::e2e_ctl::click_dialog(&app, yes);
+        assert_eq!(*got.borrow(), [yes]);
+    }
+}
+
 /// All four permission icons never take the address's text away: a narrow field shows fewer.
 #[test]
 fn a_narrow_address_field_shows_only_the_icons_that_fit() {
