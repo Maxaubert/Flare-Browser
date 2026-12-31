@@ -1979,8 +1979,10 @@ impl WebHost {
         if unsafe { w4.add_DownloadStarting(&h, &mut token) }.is_err() {
             return Err("the download question could not be registered".to_string());
         }
-        // The engine's own downloads window ("When you download files from the web, they'll show up here."), opened by
-        // anything else: closed at once (Max, 2026-12-30).
+        // The engine's own downloads window ("When you download files from the web, they'll show up here."): it opens
+        // over the page of the link when a tab opened for a file goes again, though that download is `Handled`. Its
+        // features `DownloadsHub*` turned off, the answer given later or the tab hidden first did not stop it (measured,
+        // 159.0.4402.78), so it is closed at once, before it draws (Max, 2026-12-30).
         if let Ok(w9) = webview.cast::<ICoreWebView2_9>() {
             let h = IsDefaultDownloadDialogOpenChangedEventHandler::create(Box::new(|w, _| {
                 let Some(w9) = w.and_then(|w| w.cast::<ICoreWebView2_9>().ok()) else {
