@@ -1,17 +1,18 @@
 //! The theme choice (look plan P2, picks 1.1A, 1.1D, 1.2C, 1.3B; H2 added OLED, Cream, Noctua and the pickers):
 //! Dark, OLED, Light, Cream or Noctua, and on top of it the person's accent colour, background
-//! tint and window material (`fb_theme::custom`).
+//! tint (`fb_theme::custom`).
 //!
 //! Kept in `settings.json` under `appearance` as a word (`"light"`, `"dark"`, `"oled"`, `"cream"`,
 //! `"noctua"`). The old `"system"`, and a new profile (one the setup still opens for) with none, start Light or Dark
 //! as Windows' apps are; anything else is Dark. The pickers keep `accent` (`"#rrggbb"`), `tint`
-//! (a word), `tint_strength` (0 to 1) and `material` (`"solid"`, `"mica"`). Every change goes through `look::apply_theme` (all windows and the DWM
+//! (a word) and `tint_strength` (0 to 1). Every change goes through `look::apply_theme` (all windows and the DWM
 //! frames) and `WebBackend::set_page_look` (the scheme pages are told and the engine's background colour).
-//! The removed Liquid glass theme and Glass tint material: a saved `"glass"` reads as Dark, as Solid.
+//! The removed Liquid glass theme: a saved `"glass"` reads as Dark. The removed window material: a saved `material` is
+//! ignored.
 
 use std::path::{Path, PathBuf};
 
-use fb_theme::custom::{self, Custom, Material, Tint};
+use fb_theme::custom::{self, Custom, Tint};
 use fb_theme::look::{Appearance, Look};
 use fb_web::{ColorScheme, PageLook};
 use serde_json::{Value, json};
@@ -31,7 +32,6 @@ pub const SUN_PLACE_KEY: &str = "sun_place";
 pub const ACCENT_KEY: &str = "accent";
 pub const TINT_KEY: &str = "tint";
 pub const TINT_STRENGTH_KEY: &str = "tint_strength";
-pub const MATERIAL_KEY: &str = "material";
 
 /// How long after the last move of the strength slider the choice is saved.
 const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(400);
@@ -46,19 +46,8 @@ pub fn custom_from(saved: &crate::settings_file::Settings) -> Custom {
     if let Some(v) = saved.get(TINT_STRENGTH_KEY).as_f64() {
         c.strength = (v as f32).clamp(0.0, 1.0);
     }
-    if let Some(m) = saved
-        .get(MATERIAL_KEY)
-        .as_str()
-        .and_then(Material::from_word)
-    {
-        c.material = m;
-    }
     c
 }
-
-/// What Settings says under "Window material" while Mica is chosen. Mica is the window's backdrop, which shows only
-/// where the window draws see-through pixels; the software renderer here draws every pixel opaque.
-pub const MICA_NOTE: &str = "Mica is asked of Windows, but this window draws every pixel itself, so it looks Solid for now.";
 
 /// The value `settings.json`'s key holds. The old "system", and nothing saved in a new profile (`fresh`), is Light or
 /// Dark as Windows' apps are (`windows_dark`); anything else missing or broken is the default (Dark).
@@ -115,7 +104,7 @@ pub struct ThemeUi {
     pub place_pick: usize,
     /// The sun is down now (looked at each minute, see `Ctl::sun_tick`).
     pub sun_dark: bool,
-    /// The accent, tint and material the person picked.
+    /// The accent and tint the person picked.
     pub custom: Custom,
     /// The dock's colour style of each theme (`dock_style`).
     pub dock_styles: Styles,
@@ -343,25 +332,6 @@ impl Ctl {
             });
     }
 
-    /// The window material choice. Mica is asked of Windows; see [`MICA_NOTE`].
-    pub(crate) fn set_material(&mut self, i: i32) {
-        let Some(m) = Material::from_index(i) else {
-            return;
-        };
-        let was = self.theme.custom.material;
-        if was == m {
-            return;
-        }
-        self.theme.custom.material = m;
-        if (was == Material::Mica) != (m == Material::Mica)
-            && let Some(h) = self.win.app.upgrade().and_then(|a| crate::hwnd_of(&a))
-        {
-            fb_win::dwm::set_mica(h, m == Material::Mica);
-        }
-        self.custom_changed(true, MATERIAL_KEY, json!(m.word()));
-        self.sync();
-    }
-
     /// Windows' app mode changed (`ThemeChanged`): noted only, no theme follows it.
     pub(crate) fn system_theme_changed(&mut self, dark: bool) {
         if self.theme.system_dark == dark {
@@ -527,12 +497,6 @@ pub fn show_pickers(g: &crate::Appear<'_>, t: &ThemeUi) {
                 .map(|k| slint::SharedString::from(k.label()))
                 .collect::<Vec<_>>(),
         )));
-        g.set_material_labels(ModelRc::new(VecModel::from(
-            Material::ALL
-                .iter()
-                .map(|m| slint::SharedString::from(m.label()))
-                .collect::<Vec<_>>(),
-        )));
     }
     // The previews depend on the theme alone: made again only when it changes.
     g.set_dock_style(i32::from(t.dock_styles.get(t.appearance)) - 1);
@@ -549,12 +513,6 @@ pub fn show_pickers(g: &crate::Appear<'_>, t: &ThemeUi) {
     g.set_accent_note(t.accent_note.as_str().into());
     g.set_tint(c.tint.index());
     g.set_tint_strength(c.strength);
-    g.set_material(c.material.index());
-    g.set_material_note(if c.material == Material::Mica {
-        MICA_NOTE.into()
-    } else {
-        "".into()
-    });
     g.set_theme_line(theme_line(t.appearance).into());
 }
 
@@ -704,7 +662,6 @@ mod tests {
         for windows_dark in [Some(false), Some(true), None] {
             let t = ThemeUi::new_with(dir.path(), windows_dark);
             assert_eq!(t.appearance, Appearance::Dark);
-            assert_eq!(t.custom.material, Material::Solid);
             assert_eq!(t.custom.accent, Some([0x3d, 0x8b, 0xfd]), "the rest stays");
         }
     }
@@ -719,7 +676,7 @@ mod tests {
         crate::settings_file::update(&file, ACCENT_KEY, json!("#3d8bfd")).unwrap();
         crate::settings_file::update(&file, TINT_KEY, json!("green")).unwrap();
         crate::settings_file::update(&file, TINT_STRENGTH_KEY, json!(2.0)).unwrap();
-        crate::settings_file::update(&file, MATERIAL_KEY, json!("glass")).unwrap();
+        crate::settings_file::update(&file, "material", json!("mica")).unwrap();
         let mut t = ThemeUi::new_with(dir.path(), Some(true));
         t.appearance = Appearance::Oled;
         t.system_dark = true;

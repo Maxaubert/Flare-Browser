@@ -1,5 +1,5 @@
 // The Appearance picker of the settings page (look plan H2): the theme as a grid of small previews, the accent colour
-// (ten swatches and a hex field), the background tint (six swatches and a strength slider) and the window material.
+// (ten swatches and a hex field) and the background tint (six swatches and a strength slider).
 // Its state is the `Appear` global, set by `theme_glue.rs`; every colour of a preview or swatch comes from Rust (the
 // palettes), the rest from `Theme`.
 import { Theme, Px, Motion } from "theme.slint";
@@ -34,16 +34,12 @@ export global Appear {
     in property <[string]> tint-names;
     in property <int> tint: 0;
     in property <float> tint-strength: 0.5;
-    in property <[string]> material-labels: ["Solid", "Mica (experimental)"];
-    in property <int> material: 0;
-    in property <string> material-note;
     in property <string> theme-line;
     callback accent-picked(int);
     callback accent-reset();
     callback accent-hex-edited(string);
     callback tint-picked(int);
     callback tint-strength-edited(float);
-    callback material-picked(int);
 }
 
 component SectionHead inherits VerticalLayout {
@@ -316,22 +312,6 @@ export component TintRow inherits LookRow {
             enabled: Appear.tint != 0;
             value: Appear.tint-strength;
             edited(v) => { Appear.tint-strength-edited(v); }
-        }
-    }
-}
-
-// The window material: Solid or Mica (experimental).
-export component MaterialRow inherits LookRow {
-    title: "Window material";
-    line: Appear.material-note != "" ? Appear.material-note : "Mica shows your wallpaper through (Windows 11).";
-    line-error: Appear.material-note != "";
-    HorizontalLayout {
-        alignment: start;
-        Segmented {
-            width: 400px;
-            labels: Appear.material-labels;
-            chosen: Appear.material;
-            picked(i) => { Appear.material-picked(i); }
         }
     }
 }

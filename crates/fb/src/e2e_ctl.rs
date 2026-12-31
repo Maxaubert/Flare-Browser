@@ -252,13 +252,52 @@ fn write_shot(w: &slint::Window, path: &Path) -> Result<png_image::Rgba, serde_j
 }
 
 /// A left click at a logical point of the window, through the window (e2e).
-fn click_at(app: &AppWindow, x: f32, y: f32) {
+pub(crate) fn click_at(app: &AppWindow, x: f32, y: f32) {
     click_at_with(app, x, y, slint::platform::PointerEventButton::Left);
 }
 
 /// A click of `button` through the window at (x, y), logical (PR 30: a right click for the toolbar's menu).
 fn click_at_with(app: &AppWindow, x: f32, y: f32, button: slint::platform::PointerEventButton) {
     click_in(app.window(), x, y, button);
+}
+
+/// A left click on the extension dialog's yes button or its Cancel. A dialog just opened makes its lines at the first
+/// event or draw, and the card grows: the buttons are lower then, and a click at the place before that missed (GitHub,
+/// 2026-12-31). So the pointer goes there first, as a person's does, until the button stays where it is.
+pub(crate) fn click_dialog(app: &AppWindow, yes: bool) {
+    let middle = || {
+        let (x, y, w, h) = if yes {
+            (
+                app.get_ext_dialog_yes_x(),
+                app.get_ext_dialog_yes_y(),
+                app.get_ext_dialog_yes_w(),
+                app.get_ext_dialog_yes_h(),
+            )
+        } else {
+            (
+                app.get_ext_dialog_no_x(),
+                app.get_ext_dialog_no_y(),
+                app.get_ext_dialog_no_w(),
+                app.get_ext_dialog_no_h(),
+            )
+        };
+        (app.get_ext_dialog_open() && w > 0.0).then_some((x + w / 2.0, y + h / 2.0))
+    };
+    let mut at = middle();
+    for _ in 0..4 {
+        let Some((x, y)) = at else { return };
+        let position = slint::LogicalPosition::new(x, y);
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+        let now = middle();
+        if now == at {
+            break;
+        }
+        at = now;
+    }
+    if let Some((x, y)) = at {
+        click_at(app, x, y);
+    }
 }
 
 /// The same in any of the app's windows.
@@ -1173,24 +1212,7 @@ impl Ctl {
             // it, so its TouchArea and callback run as for the person's click. A button that is hidden or has no
             // width gets no click (the runner then sees nothing happen).
             Cmd::DialogClick(yes) => {
-                let (x, y, w, h) = if yes {
-                    (
-                        app.get_ext_dialog_yes_x(),
-                        app.get_ext_dialog_yes_y(),
-                        app.get_ext_dialog_yes_w(),
-                        app.get_ext_dialog_yes_h(),
-                    )
-                } else {
-                    (
-                        app.get_ext_dialog_no_x(),
-                        app.get_ext_dialog_no_y(),
-                        app.get_ext_dialog_no_w(),
-                        app.get_ext_dialog_no_h(),
-                    )
-                };
-                if app.get_ext_dialog_open() && w > 0.0 {
-                    click_at(&app, x + w / 2.0, y + h / 2.0);
-                }
+                click_dialog(&app, yes);
             }
             Cmd::ExtGet => {
                 let (w, h) = (app.get_ext_get_w(), app.get_ext_get_h());

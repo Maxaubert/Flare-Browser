@@ -113,9 +113,6 @@ impl Ctl {
     ) {
         startup::set_window_mode(hwnd, &self.args);
         fb_win::window_icon::set(hwnd);
-        if self.theme.custom.material == fb_theme::custom::Material::Mica {
-            fb_win::dwm::set_mica(hwnd, true);
-        }
         let ui = WinUi::new(
             app,
             hwnd,
@@ -495,13 +492,8 @@ impl Ctl {
             return;
         }
         let file = self.profile.join(names::SETTINGS_FILE);
-        let mica = self.theme.custom.material == fb_theme::custom::Material::Mica;
         let from = self.win_id;
         self.each_window(|c| {
-            if mica != c.win.mica {
-                c.win.mica = mica;
-                fb_win::dwm::set_mica(c.win.hwnd, mica);
-            }
             if c.win_id == from {
                 return;
             }
@@ -511,7 +503,6 @@ impl Ctl {
             c.win.newtab.prefs = newtab_prefs::read(&file);
             c.win.newtab.prefs_gen += 1;
             c.win.window_look.look = window_look::read(&file);
-            c.win.window_look.hide_forward = window_look::read_hide_forward(&file);
             c.win.term.prefs = term_prefs::read_noting(&file).0;
         });
         self.sync_others_soon();

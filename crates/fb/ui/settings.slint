@@ -8,12 +8,12 @@
 import { Theme, Px, Motion } from "theme.slint";
 import { Glyphs } from "glyphs.slint";
 import { ViewThumb } from "scrollbar.slint";
-import { PageHead, Ink, PageColumn, Icon, TextButton, Field, Card, GroupTitle, MoreRow } from "page.slint";
+import { PageHead, Ink, PageColumn, Icon, TextButton, Field, Card, GroupTitle } from "page.slint";
 import { SwitchRow, ClearData } from "shield.slint";
 import { Segmented, FloatField, Slider } from "controls.slint";
 import { WallpaperPicker, NewThumb } from "newtab.slint";
 import { Accordion } from "accordion.slint";
-import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, MaterialRow, DotGrid } from "appearance.slint";
+import { Appear, ThemeTiles, DockStyleRow, AccentRow, TintRow, DotGrid } from "appearance.slint";
 import { RoomList, RoomItem } from "rooms.slint";
 import { TileList } from "tiles.slint";
 
@@ -47,10 +47,8 @@ export global SettingsKeys {
     out property <string> place: "place for the sun city oslo bergen tromso stockholm copenhagen helsinki london berlin new york los angeles tokyo sydney custom location";
     out property <string> accent: "accent colour hue swatch hex own colour buttons chosen tab";
     out property <string> tint: "background colour tint hue swatch strength ground sidebar sidebar ground page";
-    out property <string> material: "window material solid mica backdrop wallpaper windows 11 experimental wallpaper";
     out property <string> window-look: "window look layout classic inset quiet pro sidebar card address pill flat row";
     out property <string> zoom: "page zoom size bigger smaller larger text percent default sites ctrl plus minus";
-    out property <string> hide-fwd: "hide forward button back arrow next navigation layout when it cannot go";
     out property <string> tab-slide: "tab switch effect slide fade animation another tab page rises fades switch";
     out property <string> tab-tiles: "tiles in the sidebar essentials favourites favorites pinned icons boxes grid home address";
     out property <string> tab-colours: "coloured tabs colour colours tint wash site icon favicon rows strength intensity subtle normal strong inset quiet pro";
@@ -909,8 +907,6 @@ export component SettingsPage inherits Rectangle {
     // "Switch with the sun" (under the theme row).
     in property <bool> sun-theme;
     callback sun-theme-toggled();
-    in property <bool> hide-forward;
-    callback hide-forward-toggled();
     // "Tab switch effect" (look 9.14C).
     in property <bool> tab-slide: false;
     callback tab-slide-toggled();
@@ -1007,37 +1003,25 @@ export component SettingsPage inherits Rectangle {
     pure function shows(sec: int, keys: string) -> bool {
         return root.query == "" ? root.section == sec : SettingsFind.hit(keys, root.query);
     }
-    // "More options" at a card's foot (Look, New tab): its rows show when it is open, and in a search that finds them.
-    in-out property <bool> look-more;
-    in-out property <bool> newtab-more;
-    changed newtab-more => { root.reset-armed = false; }
-    pure function extra(sec: int, keys: string, open: bool) -> bool {
-        return root.query == "" ? root.section == sec && open : SettingsFind.hit(keys, root.query);
-    }
+    // A half-done "Reset the page" is not kept for the next visit to the section.
+    changed section => { root.reset-armed = false; }
     property <bool> l-theme: root.shows(0, SettingsKeys.theme);
     property <bool> l-accent: root.shows(0, SettingsKeys.accent);
     property <bool> l-tint: root.shows(0, SettingsKeys.tint);
-    property <bool> l-dock: root.extra(0, SettingsKeys.dock-style, root.look-more);
-    // A note about the material is never folded away.
-    property <bool> l-material: root.extra(0, SettingsKeys.material, root.look-more)
-        || (root.query == "" && root.section == 0 && Appear.material-note != "");
-    property <bool> l-setup: root.extra(0, SettingsKeys.setup, root.look-more);
-    property <int> look-hidden: Appear.material-note != "" ? 2 : 3;
-    property <bool> g-theme: root.l-theme || root.l-accent || root.l-tint || root.l-dock || root.l-material || root.l-setup
+    property <bool> l-dock: root.shows(0, SettingsKeys.dock-style);
+    property <bool> l-setup: root.shows(0, SettingsKeys.setup);
+    property <bool> g-theme: root.l-theme || root.l-accent || root.l-tint || root.l-dock || root.l-setup
         || (SettingsSections.sun-offered && (root.shows(0, SettingsKeys.sun) || root.shows(0, SettingsKeys.place)));
-    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd)
-        || root.shows(0, SettingsKeys.zoom);
+    property <bool> g-window: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.zoom);
     property <bool> g-tabs: root.shows(2, SettingsKeys.tab-slide) || root.shows(2, SettingsKeys.tab-tiles) || root.shows(2, SettingsKeys.tab-colours) || root.shows(2, SettingsKeys.tab-sleep)
         || root.shows(2, SettingsKeys.rooms);
     property <bool> n-edit: root.newtab-web && root.shows(3, SettingsKeys.nt-edit);
     property <bool> n-above-count: root.n-edit
         || (!root.newtab-web && (root.shows(3, SettingsKeys.nt-bg) || root.shows(3, SettingsKeys.nt-pic)));
     property <bool> n-above-reset: root.n-above-count || root.shows(3, SettingsKeys.nt-count) || root.shows(3, SettingsKeys.nt-hidden);
-    property <bool> n-reset: root.newtab-web && root.extra(3, SettingsKeys.nt-reset, root.newtab-more);
-    property <bool> n-prices: root.newtab-web && root.extra(3, SettingsKeys.nt-privacy, root.newtab-more);
-    // What the last clearing said is never folded away.
-    property <bool> n-shop: root.newtab-web && (root.extra(3, SettingsKeys.nt-privacy, root.newtab-more)
-        || (root.query == "" && root.section == 3 && root.newtab-note != ""));
+    property <bool> n-reset: root.newtab-web && root.shows(3, SettingsKeys.nt-reset);
+    property <bool> n-prices: root.newtab-web && root.shows(3, SettingsKeys.nt-privacy);
+    property <bool> n-shop: root.n-prices;
     property <bool> g-newtab: root.n-above-reset || root.n-reset || root.n-prices || root.n-shop;
     property <bool> g-bars: root.shows(4, SettingsKeys.bg-search) || root.shows(4, SettingsKeys.bg-quick);
     // Drawn by the Privacy and Shield page: a search shows the way there.
@@ -1184,21 +1168,13 @@ export component SettingsPage inherits Rectangle {
                 if root.l-dock: DockStyleRow {
                     divider: root.l-theme || root.l-accent || root.l-tint;
                 }
-                if root.l-material: MaterialRow {
-                    divider: root.l-theme || root.l-accent || root.l-tint || root.l-dock;
-                }
                 if root.l-setup: Row {
-                    divider: root.l-theme || root.l-accent || root.l-tint || root.l-dock || root.l-material;
+                    divider: root.l-theme || root.l-accent || root.l-tint || root.l-dock;
                     title: "First-run setup";
                     TextButton {
                         label: "Run setup again";
                         clicked => { root.run-setup(); }
                     }
-                }
-                if root.query == "": MoreRow {
-                    label: root.look-more ? "Fewer options" : "More options (" + root.look-hidden + ")";
-                    open: root.look-more;
-                    toggled => { root.look-more = !root.look-more; }
                 }
             }
             if root.g-window: GroupTitle { text: root.heading("Look", "Window"); }
@@ -1209,14 +1185,8 @@ export component SettingsPage inherits Rectangle {
                     note: root.window-look-note;
                     picked(i) => { root.window-look-picked(i); }
                 }
-                if root.shows(0, SettingsKeys.hide-fwd): SwitchRow {
-                    divider: root.shows(0, SettingsKeys.window-look);
-                    title: "Hide Forward when it cannot go";
-                    checked: root.hide-forward;
-                    toggled => { root.hide-forward-toggled(); }
-                }
                 if root.shows(0, SettingsKeys.zoom): DropdownRow {
-                    divider: root.shows(0, SettingsKeys.window-look) || root.shows(0, SettingsKeys.hide-fwd);
+                    divider: root.shows(0, SettingsKeys.window-look);
                     title: "Page zoom";
                     line: "Sites you zoomed yourself keep their own.";
                     open <=> root.zoom-open;
@@ -1530,11 +1500,6 @@ export component SettingsPage inherits Rectangle {
                         label: "Clear the list";
                         clicked => { root.reset-armed = false; root.newtab-hide-shop(); }
                     }
-                }
-                if root.newtab-web && root.query == "": MoreRow {
-                    label: root.newtab-more ? "Fewer options" : "More options (" + (root.newtab-note != "" ? 2 : 3) + ")";
-                    open: root.newtab-more;
-                    toggled => { root.newtab-more = !root.newtab-more; }
                 }
             }
 

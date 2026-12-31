@@ -226,16 +226,13 @@ export component WebButton inherits Rectangle {
 }
 
 // Back, Forward and Reload at the window's far left (pick 17E). Forward is always there (dimmed, no hover, no click
-// while the page cannot go forward) while the row has the room (`fwd-fits`); the setting `hide-fwd` hides it while it
-// cannot go. Back is dimmed when it cannot go, and Reload is Stop while a page loads.
+// while the page cannot go forward) while the row has the room (`fwd-fits`). Back is dimmed when it cannot go, and Reload is Stop while a page loads.
 export component NavButtons inherits Rectangle {
     in property <bool> can-back;
     in property <bool> can-forward;
     in property <bool> loading;
     // The row is wide enough for Forward (a narrow row drops it first, then the tools).
     in property <bool> fwd-fits: true;
-    // Settings > Look > Window "Hide Forward when it cannot go" (off by default).
-    in property <bool> hide-fwd: false;
     // The buttons a right click hid ("Manage toolbar").
     in property <bool> show-back: true;
     in property <bool> show-forward: true;
@@ -247,7 +244,7 @@ export component NavButtons inherits Rectangle {
     callback reload();
     callback stop();
     callback tip(string, length, length, length, length);
-    out property <bool> fwd-shown: root.show-forward && root.fwd-fits && (root.can-forward || !root.hide-fwd);
+    out property <bool> fwd-shown: root.show-forward && root.fwd-fits;
     // The widest the group gets (Forward too), and what it takes now.
     pure function wide(n: int) -> length { return Px.snap(26px) * n + Px.snap(2px) * max(0, n - 1); }
     property <int> others: (root.show-back ? 1 : 0) + (root.show-reload ? 1 : 0);

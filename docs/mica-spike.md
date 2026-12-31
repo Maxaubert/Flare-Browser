@@ -1,5 +1,7 @@
 # Mica: the spike (timeboxed, not verified on screen)
 
+The setting this was for is removed (Max, 2026-12-31).
+
 Date: 2026-12-15. Question: can the main window show Windows' Mica (`BackdropType::TabbedWindow`) behind a translucent
 sidebar and top row? This is the "Window material: Mica (experimental)" choice.
 

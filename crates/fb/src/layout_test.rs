@@ -395,6 +395,31 @@ fn the_question_before_a_private_window_closes_draws() {
     }
 }
 
+/// The e2e's click on the install dialog's buttons, sent before anything was drawn: it hits, wherever the lines the
+/// card gets at its first event move the button to.
+#[test]
+fn a_click_on_a_dialog_just_opened_hits_its_button() {
+    for yes in [true, false] {
+        let app = window(1, 1180, 780, false, 0, true);
+        let _ = app.window().take_snapshot().expect("a snapshot");
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let g = got.clone();
+        app.on_ext_dialog_answer(move |y| g.borrow_mut().push(y));
+        // As the app does: getting it ready first, then the prompt with its lines.
+        app.set_ext_dialog_mode(0);
+        app.set_ext_dialog_open(true);
+        let _ = app.window().take_snapshot().expect("a snapshot");
+        app.set_ext_dialog_mode(1);
+        app.set_ext_dialog_name("fb ext probe".into());
+        app.set_ext_dialog_version("Version 1.0.0".into());
+        app.set_ext_dialog_warnings(slint::ModelRc::new(slint::VecModel::from(vec![
+            slint::SharedString::from("Read and change all your data on all websites"),
+        ])));
+        crate::e2e_ctl::click_dialog(&app, yes);
+        assert_eq!(*got.borrow(), [yes]);
+    }
+}
+
 /// All four permission icons never take the address's text away: a narrow field shows fewer.
 #[test]
 fn a_narrow_address_field_shows_only_the_icons_that_fit() {
@@ -1454,7 +1479,6 @@ fn h2_theme_pictures() {
         accent: Some([0x3d, 0x8b, 0xfd]),
         tint: Tint::Green,
         strength: 0.8,
-        ..Custom::new()
     };
     show(
         "dark-blue-accent-green-tint",
@@ -1466,7 +1490,6 @@ fn h2_theme_pictures() {
         accent: Some([0xe8, 0x5c, 0xa8]),
         tint: Tint::Rose,
         strength: 0.8,
-        ..Custom::new()
     };
     show(
         "light-pink-accent-rose-tint",
@@ -1637,8 +1660,8 @@ fn fill_newtab_thumbs(app: &crate::AppWindow) {
     app.set_newtab_preview(thumb(Some(Waves), 192, 130));
 }
 
-/// The pictures of the calm cards (2026-12-21): the two pages beside the list, each "More options" row open, and a
-/// search whose one hit is a row behind such a row.
+/// The pictures of the calm cards (2026-12-21): the two pages beside the list, top and foot, and searches
+/// with one hit.
 fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     let name = |n: &str| format!("h3-{tone}-{w}x{h}-{n}");
     let down = |app: &crate::AppWindow, n: &str| {
@@ -1652,13 +1675,12 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
         app.set_newtab_web(web);
         app.set_newtab_widgets(3);
         save_png(&name(if web { "newtab-web" } else { "newtab-plain" }), &app);
-        app.set_settings_newtab_more(true);
         down(
             &app,
             if web {
-                "newtab-web-more"
+                "newtab-web-foot"
             } else {
-                "newtab-plain-more"
+                "newtab-plain-foot"
             },
         );
     }
@@ -1672,14 +1694,8 @@ fn cards_pictures(t: &crate::theme_glue::ThemeUi, tone: &str, w: u32, h: u32) {
     app.set_settings_zoom_open(true);
     save_png(&name("find-zoom-open"), &app);
     let app = h3_settings_window(t, w, h, 0);
-    app.set_settings_look_more(true);
-    save_png(&name("look-more"), &app);
-    down(&app, "look-more-foot");
-    for (q, n) in [
-        ("mica", "find-material"),
-        ("price", "find-price"),
-        ("cookies", "find-clear"),
-    ] {
+    down(&app, "look-foot");
+    for (q, n) in [("price", "find-price"), ("cookies", "find-clear")] {
         let app = h3_settings_window(t, w, h, 1);
         app.set_newtab_web(true);
         app.set_settings_query(q.into());
@@ -2811,19 +2827,11 @@ fn m1_forward_is_always_shown() {
                 );
                 let with = f.field_x;
                 save_png(&format!("{name}-no-forward-history"), &app);
-                // Hidden by the setting while it cannot go: the pill moves left by one button.
-                app.set_hide_forward(true);
-                settle();
-                let hidden = app.get_layout_facts().field_x;
-                assert!(
-                    (with - hidden).abs() < 1.0 || hidden < with,
-                    "{name}: hiding Forward gives the pill room back ({with} to {hidden})"
-                );
                 app.set_can_forward(true);
                 settle();
                 assert!(
                     (app.get_layout_facts().field_x - with).abs() <= 1.5,
-                    "{name}: with a page to go forward to the setting changes nothing"
+                    "{name}: a page to go forward to moves nothing"
                 );
             }
         }
@@ -3508,12 +3516,9 @@ fn the_dock_style_pickers_send_all_five_styles() {
                     .write_image_data(shot.as_bytes())
                     .unwrap();
             }
-            // On the settings page the chips are behind Look's "More options": open it, and scroll down to them (a
-            // click of the scan on that row, under the chips, folds them away again, so it is opened at each step).
+            // On the settings page the chips can be below the fold: scroll down to them.
             for scroll in [0.0f32, 300.0, 600.0] {
                 if !setup {
-                    app.set_settings_look_more(true);
-                    settle();
                     app.set_settings_scroll_y(-scroll);
                     settle();
                     let _ = app.window().take_snapshot().expect("a snapshot");

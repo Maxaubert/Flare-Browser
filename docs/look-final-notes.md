@@ -11,7 +11,7 @@ and top row, the lens on the held controls and floating bars, and the "Glass tin
 `appearance: "glass"` loads as Dark, a saved `material: "glass"` as Solid, and the saved `glass` keys are ignored.
 
 Kept: the other five themes (unchanged), the Backgrounds rows (Off, Dim, Blur, Both) with their still blur, which were
-there before the look work, "Window material: Mica (experimental)" (not glass code, see [mica-spike.md](mica-spike.md)),
+there before the look work,
 and the new tab page's frosted cards (the card look of every theme; the CSS class is now `frost`). The pick pages
 and pictures of the earlier rounds that showed glass are gone; older pictures may still show its tile in the picker.
 
@@ -45,7 +45,7 @@ and pictures of the earlier rounds that showed glass are gone; older pictures ma
 - **Themes** (one picker, Settings, Look, and the setup's step 2): Dark, OLED, Light, Cream, Noctua.
   No "System" theme: a new profile starts Light or Dark as Windows' apps are (see Round T9 below).
 - **Accent colour** (ten swatches or an own `#rrggbb`) and **background tint** with a strength slider, on top of any theme.
-- **Top row**: Back, Forward (always shown unless "hide Forward" is on), Reload or Stop, and the sidebar toggle, at the far
+- **Top row**: Back, Forward (always shown, dimmed when it cannot go, unless hidden with "Manage toolbar"), Reload or Stop, and the sidebar toggle, at the far
   left. The address pill widens when clicked and narrows when the page takes the keys back. Downloads and terminal
   buttons and the window buttons sit at the right.
 - **Sidebar**: tabs only, the New tab row under the last tab, and the foot dock (9.16D: by default Settings, History, Downloads, Ad blocking, Terminal, Collapse; opaque rainbow tiles, the list is editable, see "Foot dock: opaque rainbow tiles" below).
@@ -81,8 +81,7 @@ All of them are saved at once in `<profile>\settings.json`.
 | Theme | `appearance` (`dark`, `oled`, `light`, `cream`, `noctua`) | Look, Theme |
 | Switch with the sun, place | `sun_theme`, `sun_place` | hidden, see Round T9 |
 | Accent, tint, tint strength | `accent`, `tint`, `tint_strength` | Look, Colours |
-| Window material | `material` | Look / Layout |
-| Layout (Classic, Inset, Quiet Pro), hide Forward | `window_look`, `hide_forward` | Layout |
+| Layout (Classic, Inset, Quiet Pro) | `window_look` | Layout |
 | Tab colours, tab switch effect | `tab_colours`, `tab_switch_effect` | Tabs |
 | New tab page options | `new_tab` | New tab |
 | Floating bar backdrop | `overlay_backdrop` | Look |
@@ -95,8 +94,8 @@ monitor's work area and centres it.
 
 ## Known limits
 
-- Mica is not supported by the renderer (softbuffer copies the frame with opaque GDI `BitBlt`, no alpha). It is
-  "experimental" in Settings only (not in the setup any more); see [mica-spike.md](mica-spike.md).
+- Mica is not supported by the renderer (softbuffer copies the frame with opaque GDI `BitBlt`, no alpha), so
+  the window material setting is removed (Max, 2026-12-31); see [mica-spike.md](mica-spike.md).
 - A page with no background of its own (a plain hand-written HTML file) draws on the engine's dark default ground, so its
   black text is hard to read. Chrome would draw such a page on white. Not changed in this round (an engine setting).
 - The downloads card closes on a click elsewhere by polling the mouse (`GetAsyncKeyState`). Synthetic input from the
