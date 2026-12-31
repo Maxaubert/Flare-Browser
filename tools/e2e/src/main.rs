@@ -470,6 +470,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("downloads-save", downloads::save, Needs::Nothing),
     ("downloads-cancel", downloads::cancel, Needs::Nothing),
     ("downloads-new-tab", downloads::new_tab, Needs::Nothing),
+    ("downloads-keys", downloads::keys, Needs::HiddenDesktop),
     ("downloads-popup", downloads::popup, Needs::Nothing),
     ("find-count", downloads::find, Needs::Nothing),
     ("adblock-block", adblock::block, Needs::Nothing),

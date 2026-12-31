@@ -402,6 +402,35 @@ pub fn cancel(ctx: &Ctx) -> Result<(), String> {
     run.quit()
 }
 
+/// `downloads-keys` (hidden desktop): after a link that opens a new tab for its file, the page of the link has the keys
+/// again. The engine's own downloads window takes them there (Max, 2026-12-31).
+pub fn keys(ctx: &Ctx) -> Result<(), String> {
+    const FROM: &str = "fb-e2e files";
+    let url = format!("{}/files", ctx.base);
+    let mut run = Run::start_with(ctx, &url, &["--e2e-focus".into()], |_| Ok(()))?;
+    let page = |s: &Value| {
+        front_title(s, FROM)
+            && s["loading"] != true
+            && s["keys_class"]
+                .as_str()
+                .is_some_and(|c| c.starts_with("Chrome_"))
+    };
+    run.wait_for("the page with the keys", WAIT, page)?;
+    let listen = "(() => { window.fbSaw = ''; addEventListener('keydown', e => { window.fbSaw += e.key; }); return 1; })()";
+    run.script_until(false, "listening", listen, WAIT, |v| *v == 1)?;
+    press(&mut run, "blank", "left", 0)?;
+    run.wait_for("the empty tab gone while its file comes", WAIT, |s| {
+        item(s, 0)["state"] == "running" && tabs(s).len() == 1 && active(s) == "t1"
+    })?;
+    // The engine's window comes and goes in this time.
+    std::thread::sleep(Duration::from_millis(1500));
+    run.cmd(json!({"do": "os-key", "key": "x"}))?;
+    run.script_until(false, "the key in the page", "window.fbSaw", WAIT, |v| {
+        *v == "x"
+    })?;
+    run.quit()
+}
+
 /// `downloads-new-tab`.
 pub fn new_tab(ctx: &Ctx) -> Result<(), String> {
     const FROM: &str = "fb-e2e files";

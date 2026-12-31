@@ -4,8 +4,10 @@
 //!
 //! The window procedure notes which child (a page's or the chat's window) has the keys when the window stops being
 //! active, and gives them to that same child when it is active again. With no child noted (the address field, the
-//! find bar or the terminal had the keys: the window draws these itself) nothing is moved. A small window owned by this one (the
-//! centered bar, the quick message bar) gives the keys back by rules of its own, so nothing is noted for it.
+//! find bar or the terminal had the keys: the window draws these itself) nothing is moved. A small window of the app's own owned by this one
+//! (the centered bar, the quick message bar) gives the keys back by rules of its own, so nothing is noted for it. The
+//! engine's windows are owned by this one too, but give nothing back (its downloads window, 2026-12-31): they count as
+//! any other window.
 //!
 //! A window that is minimised loses the keys before it is told anything, so the child is also kept as it gets them
 //! ([`seen`], from the engine's word that a view has the keys).
@@ -23,10 +25,10 @@ mod os {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GA_ROOT, GW_OWNER, GetAncestor, GetWindow, IsChild, IsIconic, IsWindowVisible,
-        PostMessageW, SIZE_MINIMIZED, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_KILLFOCUS,
-        WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_POINTERDOWN,
-        WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_TOUCH, WM_XBUTTONDOWN,
+        GA_ROOT, GW_OWNER, GetAncestor, GetWindow, GetWindowThreadProcessId, IsChild, IsIconic,
+        IsWindowVisible, PostMessageW, SIZE_MINIMIZED, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+        WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCDESTROY, WM_NCLBUTTONDOWN,
+        WM_POINTERDOWN, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SIZE, WM_TOUCH, WM_XBUTTONDOWN,
     };
 
     const SUBCLASS_ID: usize = 0x4642_4B48;
@@ -53,6 +55,14 @@ mod os {
         if !root.is_null() && root != has {
             HOLDER.with(|m| m.borrow_mut().insert(root as isize, has as isize));
         }
+    }
+
+    /// Whether `w` is a window of this process.
+    unsafe fn ours(w: HWND) -> bool {
+        let mut pid = 0;
+        // SAFETY: a plain query; `pid` is a valid out value.
+        unsafe { GetWindowThreadProcessId(w, &raw mut pid) };
+        pid == std::process::id()
     }
 
     /// Gives the keys to the child noted for the main window `h`, if the window itself has them. A window still minimised
@@ -98,7 +108,7 @@ mod os {
                 } else {
                     (IsChild(h, has) != 0).then_some(has as isize)
                 };
-                let own = l != 0 && GetWindow(l as HWND, GW_OWNER) == h;
+                let own = l != 0 && GetWindow(l as HWND, GW_OWNER) == h && ours(l as HWND);
                 (child, own)
             };
             NOTED.with(|n| {
