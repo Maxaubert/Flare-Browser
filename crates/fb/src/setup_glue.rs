@@ -26,7 +26,8 @@ const LOOK_KEYS: [&str; 7] = [
     crate::theme_glue::ACCENT_KEY,
     crate::theme_glue::TINT_KEY,
     crate::theme_glue::TINT_STRENGTH_KEY,
-    crate::theme_glue::MATERIAL_KEY,
+    // The window material, removed 2026-12-31: a profile that has it saved is not new.
+    "material",
     crate::theme_glue::SUN_KEY,
     crate::window_look::SETTINGS_KEY,
 ];
@@ -428,11 +429,9 @@ mod tests {
         crate::theme_glue::save(&f, fb_theme::look::Appearance::Cream).unwrap();
         crate::settings_file::update(&f, crate::theme_glue::ACCENT_KEY, json!("#3d8bfd")).unwrap();
         crate::window_look::save(&f, fb_theme::look::WindowLook::Quiet).unwrap();
-        crate::settings_file::update(&f, crate::theme_glue::MATERIAL_KEY, json!("mica")).unwrap();
         let t = crate::theme_glue::ThemeUi::new_with(dir.path(), Some(true));
         assert_eq!(t.appearance, fb_theme::look::Appearance::Cream);
         assert_eq!(t.custom.accent, Some([0x3d, 0x8b, 0xfd]));
-        assert_eq!(t.custom.material, fb_theme::custom::Material::Mica);
         assert_eq!(
             crate::window_look::read(&f),
             fb_theme::look::WindowLook::Quiet

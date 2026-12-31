@@ -8,8 +8,6 @@ use super::*;
 
 pub(crate) struct WinUi {
     pub(crate) app: slint::Weak<AppWindow>,
-    /// The window has Mica behind it.
-    pub(crate) mica: bool,
     /// Where the pointer was at the last drag's release, screen pixels.
     pub(crate) dropped: Option<(i32, i32)>,
     /// Where the window stood at the last look.
@@ -175,7 +173,6 @@ impl WinUi {
         let quick_keys = quick_key_glue::QuickKeyUi::new(profile);
         Self {
             app: app.as_weak(),
-            mica: false,
             dropped: None,
             moved_to: None,
             hwnd,

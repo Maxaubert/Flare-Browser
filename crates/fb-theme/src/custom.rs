@@ -1,5 +1,4 @@
-//! The person's own colours on top of a theme (look plan H2): an accent colour, a background tint and the window
-//! material. Pure: a [`Custom`] and a palette in, a palette out. The app applies it in one place (`ThemeUi::look`), so
+//! The person's own colours on top of a theme (look plan H2): an accent colour and a background tint. Pure: a [`Custom`] and a palette in, a palette out. The app applies it in one place (`ThemeUi::look`), so
 //! the start, a theme change, the sun and Windows' mode all get the same result.
 
 use crate::look::{Palette, Rgba};
@@ -91,47 +90,6 @@ impl Tint {
     }
 }
 
-/// Whether the window can draw over the desktop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Material {
-    #[default]
-    Solid,
-    /// Windows 11's Mica behind the sidebar and top row. Experimental: it needs a see-through window.
-    Mica,
-}
-
-impl Material {
-    pub const ALL: [Material; 2] = [Material::Solid, Material::Mica];
-
-    pub fn word(self) -> &'static str {
-        match self {
-            Material::Solid => "solid",
-            Material::Mica => "mica",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Material::Solid => "Solid",
-            Material::Mica => "Mica (experimental)",
-        }
-    }
-
-    pub fn from_word(w: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|m| m.word() == w)
-    }
-
-    pub fn index(self) -> i32 {
-        Self::ALL.iter().position(|m| *m == self).unwrap_or(0) as i32
-    }
-
-    pub fn from_index(i: i32) -> Option<Self> {
-        usize::try_from(i)
-            .ok()
-            .and_then(|i| Self::ALL.get(i).copied())
-    }
-}
-
 /// Everything the person adds to a theme.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Custom {
@@ -140,7 +98,6 @@ pub struct Custom {
     pub tint: Tint,
     /// 0 to 1.
     pub strength: f32,
-    pub material: Material,
 }
 
 impl Custom {
@@ -414,10 +371,6 @@ mod tests {
         for t in Tint::ALL {
             assert_eq!(Tint::from_word(t.word()), Some(t));
             assert_eq!(Tint::from_index(t.index()), Some(t));
-        }
-        for m in Material::ALL {
-            assert_eq!(Material::from_word(m.word()), Some(m));
-            assert_eq!(Material::from_index(m.index()), Some(m));
         }
     }
 }

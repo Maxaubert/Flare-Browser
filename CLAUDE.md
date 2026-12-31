@@ -349,8 +349,8 @@ was taken from it, and why anything differs. What was read so far: [docs/t3code-
   then copy the table into `docs/ram.md`. CI runs `--quick` only. Results: [docs/ram.md](docs/ram.md).
 
 - Settings look (2026-12-21, "calm cards"): `Card`, `GroupTitle` and `MoreRow` in `ui/page.slint`; a short title, at
-  most one short line. Rarely used rows sit behind "More options" (`look-more`, `newtab-more` in `settings.slint`,
-  `credits-open` in `shield.slint`). The search matches `SettingsKeys` only, not the text on screen: a new or renamed
+  most one short line. Every setting always shows: no "More options" fold (Max, 2026-12-31); only the licence text is
+  folded (`credits-open` in `shield.slint`). The search matches `SettingsKeys` only, not the text on screen: a new or renamed
   row puts its words there. A note or error is never folded away. Pictures: `h3_settings_pictures` with
   `FB_LOOK_SHOT_DIR`.
 

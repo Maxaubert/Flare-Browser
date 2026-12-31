@@ -790,7 +790,6 @@ fn wire_settings(app: &AppWindow, win: WinId) {
     app.on_helper_actions_toggled(move || with_win(win, |c| c.toggle_helper_actions()));
     app.on_helper_glow_toggled(move || with_win(win, |c| c.toggle_helper_glow()));
     app.on_sun_theme_toggled(move || with_win(win, |c| c.toggle_sun_theme()));
-    app.on_hide_forward_toggled(move || with_win(win, |c| c.toggle_hide_forward()));
     app.on_tab_slide_toggled(move || with_win(win, |c| c.toggle_tab_effect()));
     app.on_tab_colours_toggled(move || with_win(win, |c| c.toggle_tab_colours()));
     app.on_tab_colours_strength_picked(move |i| {
@@ -901,7 +900,6 @@ fn wire_settings(app: &AppWindow, win: WinId) {
         });
         g.on_tint_picked(move |i| with_win(win, move |c| c.set_tint(i)));
         g.on_tint_strength_edited(move |v| with_win(win, move |c| c.set_tint_strength(v)));
-        g.on_material_picked(move |i| with_win(win, move |c| c.set_material(i)));
     }
     app.global::<Appear>()
         .on_dock_style_picked(move |i| with_win(win, move |c| c.set_dock_style(i)));
