@@ -387,6 +387,8 @@ pub fn run_once(
         .stderr(Stdio::piped());
     c.env_clear();
     c.envs(tool.env.iter().map(|(k, v)| (k, v)));
+    // As `fb_agents::run` does: what the tool calls by a bare name is on the PATH, not in the current folder.
+    c.env("NoDefaultCurrentDirectoryInExePath", "1");
     // CREATE_NO_WINDOW
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
     let mut child = c.spawn().map_err(|e| e.to_string())?;
@@ -556,6 +558,24 @@ mod tests {
     fn save(p: &Path, id: &str, text: &str) {
         std::fs::create_dir_all(logs(p)).unwrap();
         std::fs::write(logs(p).join(format!("{id}.jsonl")), text).unwrap();
+    }
+
+    #[test]
+    fn a_tools_own_cleaning_finds_its_helper_on_the_path_not_in_the_folder() {
+        let (tools, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let write = |dir: &Path, name: &str, text: &str| {
+            std::fs::write(dir.join(name), format!("@{text}\r\n")).unwrap();
+        };
+        write(tools.path(), "tool.cmd", "call fb-test-helper");
+        write(tools.path(), "fb-test-helper.cmd", "exit 0");
+        write(folder.path(), "fb-test-helper.cmd", "exit 7");
+        let root = std::env::var("SystemRoot").unwrap();
+        let path = format!("{};{root}\\System32", tools.path().display());
+        let tool = Tool {
+            program: tools.path().join("tool.cmd"),
+            env: vec![("SystemRoot".into(), root), ("PATH".into(), path)],
+        };
+        assert_eq!(run_once(folder.path(), &tool, &[]), Ok(Ok(())));
     }
 
     #[test]

@@ -363,6 +363,10 @@ fn command(program: &Path, args: &[String], place: &Place) -> Command {
         .stderr(Stdio::piped());
     c.env_clear();
     c.envs(place.env.iter().map(|(k, v)| (k, v)));
+    // A tool from npm is a `.cmd` that calls a bare `node`: it is looked for on the PATH alone, not in the current folder.
+    // Set here, so no caller can leave it out.
+    #[cfg(windows)]
+    c.env("NoDefaultCurrentDirectoryInExePath", "1");
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, NO_WINDOW);
     c
@@ -483,6 +487,27 @@ mod tests {
             got.push(e);
         });
         (got, end)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tool_finds_its_helper_on_the_path_not_in_the_chats_folder() {
+        let (tools, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let write = |dir: &Path, name: &str, text: &str| {
+            std::fs::write(dir.join(name), format!("@{text}\r\n")).unwrap(); // sync-ok: test code only
+        };
+        write(tools.path(), "tool.cmd", "call fb-test-helper");
+        write(tools.path(), "fb-test-helper.cmd", "echo from the path");
+        write(folder.path(), "fb-test-helper.cmd", "echo from the folder");
+        let root = std::env::var("SystemRoot").unwrap();
+        let path = format!("{};{root}\\System32", tools.path().display());
+        let place = Place {
+            program: tools.path().join("tool.cmd"),
+            folder: folder.path().to_path_buf(),
+            env: vec![("SystemRoot".into(), root), ("PATH".into(), path)],
+        };
+        let out = command(&place.program, &[], &place).output().unwrap(); // sync-ok: test code only
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "from the path");
     }
 
     #[test]
