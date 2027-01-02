@@ -75,7 +75,7 @@ use fb_tabs::tabs::Place;
 use fb_web::backend::PageBridger;
 use fb_web::url::{
     CAPTURE_LATE_MS, CAPTURE_TIMEOUT_MS, COVER_TIMEOUT_MS, Phase, PhysRect, WebShow,
-    address_or_search, normalize_url, site_of, step,
+    address_or_search, normalize_url, site_of, step, typed_address,
 };
 use fb_web::{
     DownloadControl, FindAsk, FindMatches, LoadedExtension, Nav, Slot, WebBackend, WebEvent,

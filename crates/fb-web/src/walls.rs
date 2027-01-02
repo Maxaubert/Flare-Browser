@@ -8,17 +8,27 @@
 //!   extension's options page) only when the app sent it to that very address (the host keeps a one-shot mark
 //!   per view), or from a page of the same extension; never when a web page, a redirect or a new window did
 //!   ([`extension_tab_allowed`]).
+//!   A file of this PC opens in a tab only when the app sent it there, from another such file, or on the way back
+//!   or forward to one ([`file_allowed`]): a website never opens one.
 //! - Permissions: denied by default (spec section 7). Four kinds (camera, microphone, location, clipboard read)
 //!   may be asked about, for a page view's http or https origin only ([`askable`]): the window decides
 //!   (`WebEvent::Permission`, `answer_permission`). Notifications and every other kind are denied here.
 
 use crate::backend::PermissionKind;
-use crate::url::{navigation_allowed, own_blob};
+use crate::url::{is_local_file, navigation_allowed, own_blob, same_local_file};
 
 /// May a frame of a page navigate to `url`, coming from the page at `from`? The main frame goes to a web
 /// address or a blob the page made itself; a sub-frame anywhere.
 pub fn nav_allowed(url: &str, from: &str, main: bool) -> bool {
     !main || navigation_allowed(url) || own_blob(url, from)
+}
+
+/// May a tab's main frame go to the file of this PC at `url`, coming from `from`? When the app sent the tab to it
+/// (`app_sent`, the host's one-shot mark), from a file's own link or reload, and back or forward (`history`) to one that
+/// was open before. Never from a web page.
+pub fn file_allowed(url: &str, from: &str, app_sent: Option<&str>, history: bool) -> bool {
+    is_local_file(url)
+        && (history || is_local_file(from) || app_sent.is_some_and(|a| same_local_file(a, url)))
 }
 
 /// The schemes an extension's own pages use: Chromium's, and the one Edge shows for the same pages.
@@ -221,6 +231,28 @@ mod tests {
             "https://a.example/page",
             true
         ));
+    }
+
+    #[test]
+    fn a_file_opens_for_the_person_and_never_for_a_website() {
+        let (file, web) = ("file:///C:/a%20b/x.html", "https://a.example/");
+        assert!(file_allowed(file, "about:blank", Some(file), false));
+        assert!(file_allowed(
+            file,
+            web,
+            Some("file:///c:/a b/x.html"),
+            false
+        ));
+        assert!(file_allowed(file, "file:///C:/index.html", None, false));
+        assert!(file_allowed(file, web, None, true));
+        for from in [web, "", "about:blank"] {
+            assert!(!file_allowed(file, from, None, false), "{from}");
+            assert!(!file_allowed(file, from, Some(web), false), "{from}");
+            assert!(!file_allowed(file, from, Some("file:///C:/y"), false));
+        }
+        let share = "file://server/x.html";
+        assert!(!file_allowed(share, file, Some(share), true));
+        assert!(!file_allowed(web, file, Some(web), true));
     }
 
     #[test]

@@ -553,6 +553,8 @@ fn savable_keeps_an_address_or_falls_back_to_its_origin() {
     assert_eq!(savable(&long).as_deref(), Some("https://a.example:8443/"));
     assert_eq!(savable("chrome-extension://abc/p.html"), None);
     assert_eq!(savable("data:text/html,hi"), None);
+    assert_eq!(savable("file:///C:/x").as_deref(), Some("file:///C:/x"));
+    assert_eq!(savable("file://server/x"), None);
     assert_eq!(savable("about:blank").as_deref(), Some("about:blank"));
 }
 
@@ -582,7 +584,7 @@ fn nothing_to_restore_opens_one_tab() {
         saved(
             &[
                 "javascript:alert(1)",
-                "file:///C:/x",
+                "file://server/x",
                 "chrome-extension://x/p.html",
                 "plain",
             ],
@@ -599,7 +601,11 @@ fn nothing_to_restore_opens_one_tab() {
     let (mut s, _, _) = shell();
     s.restore(
         &saved(
-            &["file:///C:/x", "http://127.0.0.1:1/a", "https://b.example/"],
+            &[
+                "file://server/x",
+                "http://127.0.0.1:1/a",
+                "https://b.example/",
+            ],
             2,
         ),
         None,

@@ -7,7 +7,8 @@
 //! (an address from a caller, a link in a page or a stored panel is vetted the same way: http,
 //! https and `about:blank` only; `file:`, `javascript:`, `data:` and custom schemes are refused). A page's own link to an
 //! app is the one exception: `external_scheme` says whether the person may be asked about it (rule 252), and `own_blob`
-//! lets a page open a `blob:` it made itself (rule 253).
+//! lets a page open a `blob:` it made itself (rule 253). A file of this PC opens only when the person asks for it
+//! ([`typed_address`]: the address field and the command line), never from a website, a tool or a registered link.
 
 /// The longest address or search text the app takes.
 pub const TARGET_MAX: usize = 2048;
@@ -196,6 +197,70 @@ pub fn address_or_search(input: &str) -> Result<String, UrlError> {
         return Err(UrlError::TooLong);
     }
     Ok(out)
+}
+
+/// A file of this PC as the person names it: a `file:` address or a whole path (`C:\\a b\\page.html`, also in the quotes
+/// that Explorer's "Copy as path" puts round it), as the address the engine opens. Only a path on a drive: a
+/// network share (`\\\\server\\x`, `file://server/x`) is None, since Windows would sign in to that server.
+pub fn local_file(input: &str) -> Option<String> {
+    let s = input.trim();
+    let s = (s.strip_prefix('"').and_then(|s| s.strip_suffix('"'))).unwrap_or(s);
+    if s.chars().count() > TARGET_MAX || s.chars().any(char::is_control) {
+        return None;
+    }
+    let b = s.as_bytes();
+    let url = if b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && is_slash(b[2]) {
+        // A `#`, `%` or `?` in a path is part of a name.
+        url::Url::from_file_path(s).ok()?
+    } else if split_scheme(s).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file")) {
+        url::Url::parse(s).ok()?
+    } else {
+        return None;
+    };
+    let out = url.as_str().to_string();
+    (on_a_drive(&url) && out.chars().count() <= TARGET_MAX).then_some(out)
+}
+
+fn is_slash(b: u8) -> bool {
+    matches!(b, b'/' | b'\\')
+}
+
+/// A `file:` address with no server in it whose path starts at a drive (`/C:/`).
+fn on_a_drive(url: &url::Url) -> bool {
+    let p = url.path().as_bytes();
+    url.scheme() == "file"
+        && url.host_str().is_none_or(str::is_empty)
+        && p.len() >= 4
+        && p[0] == b'/'
+        && p[1].is_ascii_alphabetic()
+        && p[2] == b':'
+        && p[3] == b'/'
+}
+
+/// True for the whole address of a file on a drive of this PC.
+pub fn is_local_file(url: &str) -> bool {
+    url::Url::parse(url.trim()).is_ok_and(|u| on_a_drive(&u))
+}
+
+/// True when two addresses name the same file of this PC, however each is written (`%20`, the drive's case).
+pub fn same_local_file(a: &str, b: &str) -> bool {
+    let path = |s: &str| {
+        let u = url::Url::parse(s.trim()).ok().filter(on_a_drive)?;
+        u.to_file_path().ok()
+    };
+    match (path(a), path(b)) {
+        (Some(a), Some(b)) => a.as_os_str().eq_ignore_ascii_case(b.as_os_str()),
+        _ => false,
+    }
+}
+
+/// What the person asks for in the address field or on the command line: a file of this PC ([`local_file`]), else
+/// [`address_or_search`].
+pub fn typed_address(input: &str) -> Result<String, UrlError> {
+    match local_file(input) {
+        Some(file) => Ok(file),
+        None => address_or_search(input),
+    }
 }
 
 /// True when text with no scheme and no space names a host: a dot between two parts with a last part of
@@ -1118,6 +1183,53 @@ mod tests {
 
     fn search(q: &str) -> String {
         format!("{SEARCH_URL}{q}")
+    }
+
+    #[test]
+    fn a_file_the_person_names_opens() {
+        for (typed, url) in [
+            (r"C:\a b\page#1.html", "file:///C:/a%20b/page%231.html"),
+            (r#""C:\a b\page.html""#, "file:///C:/a%20b/page.html"),
+            ("C:/x/100%.html", "file:///C:/x/100%25.html"),
+            ("file:///C:/a b/x.html#top", "file:///C:/a%20b/x.html#top"),
+            ("FILE:///C:/x.html?q=1", "file:///C:/x.html?q=1"),
+        ] {
+            assert_eq!(typed_address(typed).as_deref(), Ok(url), "{typed}");
+            assert!(is_local_file(url));
+        }
+        // No server, and nothing that is not on a drive.
+        for bad in [
+            "file://server/share/x.html",
+            "file:////server/share/x.html",
+            r"file:\\server\share\x.html",
+            r"\\server\share\x.html",
+            r"\\?\C:\x.html",
+            "file:///",
+            "file:///etc/hosts",
+            "C:",
+            "c:x",
+            "page.html",
+            "https://a.example/C:/x",
+        ] {
+            assert_eq!(local_file(bad), None, "{bad}");
+        }
+        // The other callers' rules stay shut, and text that is no file is what it was.
+        assert_eq!(normalize_url("file:///C:/x"), Err(UrlError::Scheme));
+        assert_eq!(address_or_search("file:///C:/x"), Err(UrlError::Scheme));
+        assert!(!navigation_allowed("file:///C:/x"));
+        assert_eq!(typed_address("file://server/x"), Err(UrlError::Scheme));
+        assert_eq!(typed_address("javascript:alert(1)"), Err(UrlError::Scheme));
+        assert_eq!(typed_address("two words"), address_or_search("two words"));
+    }
+
+    #[test]
+    fn the_same_file_is_known_however_it_is_written() {
+        assert!(same_local_file(
+            "file:///C:/a%20b/[1].html",
+            "file:///c:/a b/%5B1%5D.html#x"
+        ));
+        assert!(!same_local_file("file:///C:/a.html", "file:///C:/b.html"));
+        assert!(!same_local_file("https://a.example/", "https://a.example/"));
     }
 
     #[test]
