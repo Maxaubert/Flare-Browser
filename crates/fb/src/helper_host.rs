@@ -58,6 +58,8 @@ fn opens_window(c: &Call) -> Option<bool> {
     }
 }
 
+/// The person opened it: its links and folder lists would lead an agent through the whole disk.
+const FILE_TAB: &str = "refused: your tab shows a file of this PC, not a web page";
 /// The agent's own tab is gone: it does not go on in the person's.
 const TAB_CLOSED: &str = "the tab you worked in was closed: open one with open_tab, or take one of list_tabs with switch_tab";
 
@@ -229,8 +231,10 @@ enum Want {
         max: usize,
         url: String,
         title: String,
+        tab: String,
     },
-    Shot,
+    /// A picture of this tab's page.
+    Shot(String),
     /// The e2e's picture of the glow (PR 25): the still with the glow at `level` and the pointer at `pointer` (CSS
     /// px) drawn over it at `scale`, written to `path`.
     GlowShot {
@@ -731,13 +735,11 @@ impl Ctl {
         let before = self.helper.work.before(who).filter(open).is_some();
         let internal = tab.as_deref().and_then(|t| self.shell.internal_of(t));
         let p = tab.as_deref().and_then(|t| self.shell.page_of(t));
-        let of = |f: fn(&crate::shell::PageState) -> &str, max| {
-            helper::clean_text(p.map(f).unwrap_or_default(), max)
-        };
+        let (url, title) = (tab.as_deref()).map_or(("", ""), |t| self.shell.told_page(t));
         json!({
             "tab": tab,
-            "url": of(|p| &p.url, helper::HREF_MAX),
-            "title": of(|p| &p.title, helper::FIELD_MAX),
+            "url": helper::clean_text(url, helper::HREF_MAX),
+            "title": helper::clean_text(title, helper::FIELD_MAX),
             "loading": p.is_some_and(|p| p.loading),
             "internal": internal,
             // The person's message came while it works, from another tab; it worked in another one before.
@@ -932,13 +934,13 @@ impl Ctl {
                 let mut a = json!({ "tabs": self.helper_tabs(who) });
                 // Its own tab is in another room.
                 let own = self.helper.work.tab(who).map(str::to_string);
-                if let Some(p) = own
-                    .filter(|t| self.shell.tabs().get(t).is_none())
-                    .and_then(|t| self.shell.page_of(&t))
-                {
+                if let Some(t) = own.filter(|t| {
+                    self.shell.tabs().get(t).is_none() && self.shell.page_of(t).is_some()
+                }) {
+                    let (url, title) = self.shell.told_page(&t);
                     a["own"] = json!({
-                        "url": helper::clean_text(&p.url, helper::HREF_MAX),
-                        "title": helper::clean_text(&p.title, helper::FIELD_MAX),
+                        "url": helper::clean_text(url, helper::HREF_MAX),
+                        "title": helper::clean_text(title, helper::FIELD_MAX),
                     });
                 }
                 helper::answer_ok(a)
@@ -963,12 +965,16 @@ impl Ctl {
                         .page_of(&tab)
                         .map(|p| (p.url.clone(), p.title.clone()))
                         .unwrap_or_default();
-                    let host = &mut self.helper;
-                    host.waits
-                        .insert(id, (tx, Want::Text { max, url, title }, now));
+                    let want = Want::Text {
+                        max,
+                        url,
+                        title,
+                        tab: tab.clone(),
+                    };
+                    self.helper.waits.insert(id, (tx, want, now));
                     self.shell.helper_script(&tab, id, helper::PAGE_TEXT_JS);
                 } else {
-                    host.waits.insert(id, (tx, Want::Shot, now));
+                    host.waits.insert(id, (tx, Want::Shot(tab.clone()), now));
                     self.shell.helper_still(&tab, id);
                 }
                 // A backend that answers at once (no view) answers inside the call.
@@ -1024,6 +1030,10 @@ impl Ctl {
                         return;
                     }
                 };
+                if self.shell.shows_file(&tab) {
+                    let _ = tx.send(helper::answer_err(FILE_TAB));
+                    return;
+                }
                 let internal = self.shell.internal_of(&tab);
                 let can = self.shell.page_of(&tab).is_some_and(|p| match nav {
                     fb_web::Nav::Back => p.can_back,
@@ -1070,11 +1080,11 @@ impl Ctl {
                         }
                         self.sync();
                         self.helper.acted += 1;
-                        let p = self.shell.page_of(&id).cloned().unwrap_or_default();
+                        let (url, title) = self.shell.told_page(&id);
                         helper::answer_ok(json!({
                             "number": n,
-                            "url": helper::clean_text(&p.url, helper::HREF_MAX),
-                            "title": helper::clean_text(&p.title, helper::FIELD_MAX),
+                            "url": helper::clean_text(url, helper::HREF_MAX),
+                            "title": helper::clean_text(title, helper::FIELD_MAX),
                         }))
                     }
                 }
@@ -1135,7 +1145,7 @@ impl Ctl {
             .ids()
             .iter()
             .map(|id| {
-                let p = self.shell.page_of(id);
+                let (url, title) = self.shell.told_page(id);
                 // A page tab (Settings, History, Downloads) has no web page: its title, and `internal`.
                 if let Some(page) = self.shell.app_page_of(id) {
                     return json!({
@@ -1151,8 +1161,8 @@ impl Ctl {
                     "front": front == Some(id.as_str()),
                     "yours": own == Some(id.as_str()),
                     "before": before == Some(id.as_str()),
-                    "url": helper::clean_text(p.map_or("", |p| p.url.as_str()), helper::HREF_MAX),
-                    "title": helper::clean_text(p.map_or("", |p| p.title.as_str()), helper::FIELD_MAX),
+                    "url": helper::clean_text(url, helper::HREF_MAX),
+                    "title": helper::clean_text(title, helper::FIELD_MAX),
                 })
             })
             .collect()
@@ -1202,6 +1212,10 @@ impl Ctl {
     fn helper_page(&mut self, who: Who, method: &str) -> Result<String, String> {
         let tab = self.helper_tab(who, method)?;
         self.helper_news(who, method)?;
+        // The person opened it, not the agent: its links and folder lists would lead through the whole disk.
+        if self.shell.shows_file(&tab) {
+            return Err(FILE_TAB.into());
+        }
         match self.shell.internal_of(&tab) {
             Some(label) => Err(format!(
                 "your tab shows the browser's own {label} page, not a web page"
@@ -1437,6 +1451,17 @@ impl Ctl {
     /// Carries out what the job at `at` asked. Input for a page the person no longer sees ends the job instead
     /// (review of PR 24, 9): the second step of a click by text and a running sequence are checked here too.
     fn helper_out(&mut self, at: usize, out: Out) {
+        // The page became a file of this PC while the action ran: it stops, and what it read is not told.
+        if !matches!(out, Out::Idle) && self.shell.shows_file(&self.helper.jobs[at].tab) {
+            let host = &mut self.helper;
+            let mut run = host.jobs.remove(at);
+            for c in run.job.cancel(&mut Ids(&mut host.seq)) {
+                self.shell
+                    .helper_cdp(&run.tab, c.id, &c.method, &c.params.to_string());
+            }
+            let _ = run.tx.send(helper::answer_err(FILE_TAB));
+            return;
+        }
         match out {
             Out::Idle => {}
             Out::Calls(calls) => {
@@ -1688,8 +1713,19 @@ impl Ctl {
         let Some((tx, want, _)) = self.helper.waits.remove(&id) else {
             return;
         };
+        if let Want::Text { tab, .. } | Want::Shot(tab) = &want
+            && self.shell.shows_file(tab)
+        {
+            let _ = tx.send(helper::answer_err(FILE_TAB));
+            return;
+        }
         match (done, want) {
-            (HelperDone::Script(_, result), Want::Text { max, url, title }) => {
+            (
+                HelperDone::Script(_, result),
+                Want::Text {
+                    max, url, title, ..
+                },
+            ) => {
                 let answer = match result {
                     Ok(json) => match helper::script_object(&json) {
                         Some(obj) => {
@@ -1704,7 +1740,7 @@ impl Ctl {
                 };
                 let _ = tx.send(answer);
             }
-            (HelperDone::Still(_, png), Want::Shot) => {
+            (HelperDone::Still(_, png), Want::Shot(_)) => {
                 let Some(png) = png else {
                     let _ = tx.send(helper::answer_err("no picture of the page could be taken"));
                     return;
@@ -1892,14 +1928,14 @@ mod tests {
         assert!(!h.busy());
         let now = Instant::now();
         let (tx, _rx) = channel::<String>();
-        h.waits.insert(1, (tx, Want::Shot, now));
+        h.waits.insert(1, (tx, Want::Shot(String::new()), now));
         h.pointer_asks.insert(2, ("t1".into(), now));
         assert!(h.busy());
         // Past the pipe's wait it no longer counts as work, though it is still kept.
         if let Some(old) = now.checked_sub(WAIT_BUSY + Duration::from_secs(1)) {
             let (tx, _rx) = channel::<String>();
             let mut h2 = Host::new(d.path());
-            h2.waits.insert(3, (tx, Want::Shot, old));
+            h2.waits.insert(3, (tx, Want::Shot(String::new()), old));
             assert!(!h2.busy());
             assert_eq!(h2.waits.len(), 1);
         }
@@ -1950,13 +1986,15 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut h = Host::new(d.path());
         let (tx, _rx) = channel::<String>();
-        h.waits.insert(1, (tx, Want::Shot, Instant::now()));
+        h.waits
+            .insert(1, (tx, Want::Shot(String::new()), Instant::now()));
         assert!(h.busy());
         std::thread::sleep(Duration::from_millis(5));
         h.turn_begin();
         assert!(!h.busy(), "the last turn's wait is left out");
         let (tx, _rx) = channel::<String>();
-        h.waits.insert(2, (tx, Want::Shot, Instant::now()));
+        h.waits
+            .insert(2, (tx, Want::Shot(String::new()), Instant::now()));
         assert!(h.busy());
     }
 

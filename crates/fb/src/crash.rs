@@ -205,7 +205,7 @@ mod tests {
         // Addresses the engine may not open do not count.
         assert!(!should_ask(
             true,
-            &session(&["file:///c:/x", "javascript:1"])
+            &session(&["file://server/x", "javascript:1"])
         ));
         assert_eq!(restorable_tabs(&some), 2);
     }

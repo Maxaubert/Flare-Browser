@@ -365,11 +365,12 @@ pub struct RamFlags {
     pub baseline: bool,
 }
 
-/// The address to open for text given on the command line: an address, or a search for anything else.
-/// Text that may not open (a `file:` or `javascript:` address) is no address at all, so the start is a plain
+/// The address to open for text given on the command line: an address, a file of this PC (a whole path or a `file:`
+/// address; never after `--open-url`, which is for web links), or a search for anything else.
+/// Text that may not open (a `javascript:` address, a file on a server) is no address at all, so the start is a plain
 /// restore and a hand-off only brings the window forward.
 pub fn given_url(given: &str) -> Option<String> {
-    fb_web::url::address_or_search(given).ok()
+    fb_web::url::typed_address(given).ok()
 }
 
 /// `--user-data-dir` as a whole path, from the folder the app started in (audit 2026-12-07, finding 34: the same
@@ -630,7 +631,14 @@ mod tests {
                 .contains("search?q=two+words")
         );
         assert_eq!(given_url("javascript:alert(1)"), None);
-        assert_eq!(given_url("file:///C:/x"), None);
+        assert_eq!(given_url("file://server/x"), None);
+        for file in ["file:///C:/a%20b.html", r"C:\a b.html"] {
+            let a = parse(&[file]);
+            assert_eq!(
+                a.url.as_deref().and_then(given_url).as_deref(),
+                Some("file:///C:/a%20b.html")
+            );
+        }
     }
 
     #[test]

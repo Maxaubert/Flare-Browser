@@ -1803,6 +1803,7 @@ impl WebHost {
                     walls::extension_page_allowed(&uri, &ids)
                 } else {
                     walls::extension_tab_allowed(&uri, &from, sent.as_deref(), &ids)
+                        || walls::file_allowed(&uri, &from, sent.as_deref(), in_history(&args))
                 }
             };
             // A link to an app is stopped here and the window may ask the person; the browser never
@@ -2790,6 +2791,16 @@ fn take_new_windows(
         let behind = crate::glance::behind(name.as_deref(), &uri, user);
         let mut plan = popup_plan(&uri, name.as_deref(), features, user, (0, 0));
         let blob = plan == PopupPlan::Refuse(PopupRefusal::Scheme) && own_blob(&uri, &from);
+        // A file's page may open another file of this PC after the person's click, as its plain link does.
+        if plan == PopupPlan::Refuse(PopupRefusal::Scheme)
+            && walls::file_allowed(&uri, &from, None, false)
+        {
+            plan = if user {
+                PopupPlan::InPlace
+            } else {
+                PopupPlan::Refuse(PopupRefusal::Blocked)
+            };
+        }
         // A blob the page made itself opens after the person's click; another site's stays refused.
         if blob {
             plan = if user {
@@ -2983,6 +2994,16 @@ enum WindowRoute {
     /// A navigation that may not open here: said to the window.
     Refused,
     Nothing,
+}
+
+/// The navigation goes back or forward in the tab's own history. False on a Runtime that cannot say it.
+fn in_history(args: &ICoreWebView2NavigationStartingEventArgs) -> bool {
+    let mut kind = COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+    args.cast::<ICoreWebView2NavigationStartingEventArgs3>()
+        // SAFETY: `a3` is the live event argument; `kind` is a valid out value.
+        .and_then(|a3| unsafe { a3.NavigationKind(&mut kind) })
+        .is_ok()
+        && kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD
 }
 
 /// The route of a request: `own_blob` is a `blob:` of the asking page's own origin.

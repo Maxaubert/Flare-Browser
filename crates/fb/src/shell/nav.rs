@@ -28,14 +28,14 @@ pub fn from_records(url: &str) -> Option<String> {
     }
 }
 
-/// A saved address the engine may open (the address field's rule: `http`, `https`, `about:blank`), in its
-/// parsed form. Anything else (an extension page, a `file:` address) is not restored.
+/// A saved address the engine may open (the address field's rule: `http`, `https`, `about:blank`, a file of this PC), in
+/// its parsed form. Anything else (an extension page, a file on a server) is not restored.
 pub fn restorable(url: &str) -> Option<String> {
     // A saved address is a full one: text with no scheme is not guessed at.
     if !(url.eq_ignore_ascii_case(START_PAGE) || url.contains("://")) {
         return None;
     }
-    normalize_url(url).ok()
+    fb_web::url::local_file(url).or_else(|| normalize_url(url).ok())
 }
 
 /// The address a tab is saved with, so the restore opens it again: the address itself when it may be
@@ -110,8 +110,8 @@ pub fn tab_title(p: &PageState) -> String {
 impl Shell {
     // ---- the address bar and navigation ----
 
-    /// The address field's Enter: an address or a search, in the tab in front. Text that may not open
-    /// (`javascript:`, `file:`) is refused and changes nothing. True when the page goes somewhere.
+    /// The address field's Enter: an address, a file of this PC or a search, in the tab in front. Text that
+    /// may not open (`javascript:`, a file on a server) is refused and changes nothing. True when the page goes somewhere.
     pub fn submit_address(&mut self, text: &str) -> bool {
         let picked = self.lib.selected().and_then(|i| self.lib.pick(i));
         self.end_suggest();
@@ -137,7 +137,7 @@ impl Shell {
                 Some(u) => u,
                 None => return false,
             },
-            None => match address_or_search(text) {
+            None => match typed_address(text) {
                 Ok(u) => u,
                 Err(e) => {
                     log::info!("the address was refused: {e:?}");

@@ -4,6 +4,8 @@
 //!   Windows' settings only when Windows knows the browser and another one is the default.
 //! - `open-url-handoff`: a link as Windows hands it over (`--open-url`) opens in the running window, whole: what looks
 //!   like flags in it is part of the address. One that is no web address opens nothing.
+//! - `open-local-file`: a file of this PC given at the start, to the running window or in the address field opens, with
+//!   reload, its links and Back; a website's link to one, and a file on a server, open nothing.
 //! - `backup-daily`: the day's backup has the three files, and a second one the same day changes nothing.
 //! - `backup-forget`: clearing the history takes the copies of the tabs with it, and leaves the settings.
 
@@ -12,7 +14,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::settings_cog::section;
-use crate::tabs::{WAIT, check, start, tabs};
+use crate::tabs::{WAIT, check, front_title, start, tabs};
 use crate::{Ctx, Run, check_park};
 
 const ADVANCED: usize = 9;
@@ -95,6 +97,60 @@ pub fn open_url(ctx: &Ctx) -> Result<(), String> {
     let s = run.wait_for("the last link", WAIT, |s| s["url"] == last.as_str())?;
     check(tabs(&s).len() == 3, "only the web links opened", &s)?;
     check_park(&s)?;
+    run.quit()
+}
+
+/// `open-local-file`.
+pub fn local_file(ctx: &Ctx) -> Result<(), String> {
+    let dir = tempfile::Builder::new()
+        .prefix("fb e2e #")
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    let file = |name: &str, next: &str| {
+        let path = dir.path().join(name);
+        let html = format!("<title>file {name}</title><a id=a href='{next}'>next</a>");
+        std::fs::write(&path, html).map_err(|e| e.to_string())?;
+        let url = url::Url::from_file_path(&path).map_err(|()| "no address for the file")?;
+        Ok::<_, String>((path.to_string_lossy().into_owned(), url.to_string()))
+    };
+    let (_, one) = file("one.html", "two.html")?;
+    let (two_path, two) = file("two.html", "one.html")?;
+    let at = |run: &mut Run, title: &str| {
+        let s = run.wait_for(title, WAIT, |s| front_title(s, title))?;
+        Ok::<_, String>(s)
+    };
+    // At the start, as an address.
+    let mut run = Run::start(ctx, &one)?;
+    let s = at(&mut run, "file one.html")?;
+    check_park(&s)?;
+    run.script(false, "document.title = 'old'; 1")?;
+    run.key("ctrl+r")?;
+    at(&mut run, "file one.html")?;
+    // A file's link to a file, and the way back.
+    run.script(false, "document.getElementById('a').click(); 1")?;
+    at(&mut run, "file two.html")?;
+    // To a website and back to the file.
+    run.cmd(json!({"do": "address", "text": format!("{}/page-a", ctx.base)}))?;
+    at(&mut run, "fb-e2e page a")?;
+    run.key("alt+left")?;
+    at(&mut run, "file two.html")?;
+    // The website opens none itself.
+    run.cmd(json!({"do": "address", "text": format!("{}/page-b", ctx.base)}))?;
+    at(&mut run, "fb-e2e page b")?;
+    run.script(false, &format!("location.href = {}; 1", json!(one)))?;
+    // To the running window, as a path; a file on a server opens nothing.
+    for given in ["file://127.0.0.1/c$/x.html", two_path.as_str()] {
+        run.second_launch_with(ctx, &[given])?;
+    }
+    let s = run.wait_for("the file in a new tab", WAIT, |s| {
+        s["url"] == two.as_str() && front_title(s, "file two.html")
+    })?;
+    let all = tabs(&s);
+    check(
+        all.len() == 2 && s.to_string().contains("/page-b"),
+        "the website stayed where it was",
+        &s,
+    )?;
     run.quit()
 }
 

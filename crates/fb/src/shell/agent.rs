@@ -140,6 +140,23 @@ impl Shell {
         .flatten()
     }
 
+    /// The tab `id` shows a file of this PC or is on its way to or from one: closed to agents.
+    pub fn shows_file(&self, id: &str) -> bool {
+        self.page_of(id).is_some_and(|p| {
+            let file = fb_web::url::is_local_file;
+            file(&p.url) || file(&p.committed) || (p.loading && file(&p.heading))
+        })
+    }
+
+    /// The address and title of the tab `id` as agents are told them: neither for a file of this PC.
+    pub fn told_page(&self, id: &str) -> (&str, &str) {
+        match self.page_of(id) {
+            Some(_) if self.shows_file(id) => ("", "a file of this PC"),
+            Some(p) => (&p.url, &p.title),
+            None => ("", ""),
+        }
+    }
+
     /// Back, forward or reload in the tab `id`.
     pub fn agent_go(&mut self, id: &str, nav: Nav) {
         self.in_window_of(id, |s| s.quietly(|s| s.go_in(id, nav)));

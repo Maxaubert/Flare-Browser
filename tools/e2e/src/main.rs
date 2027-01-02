@@ -459,6 +459,7 @@ const SCENARIOS: &[(&str, Scenario, Needs)] = &[
     ("session-kill", session::kill, Needs::Nothing),
     ("session-handoff", session::handoff, Needs::Nothing),
     ("open-url-handoff", installer::open_url, Needs::Nothing),
+    ("open-local-file", installer::local_file, Needs::Nothing),
     ("backup-daily", installer::daily, Needs::Nothing),
     ("backup-forget", installer::forget, Needs::Nothing),
     ("session-lazy-20", session::lazy_twenty, Needs::Nothing),
