@@ -263,7 +263,8 @@ Chrome into a profile. The app's side is one narrow entry; the plan is
 - Files of this PC (Max, 2027-01-02): a whole path or a `file:` address opens from the address field and the command line
   (`FlareBrowser.exe <path or file: address>`), and such a tab comes back after a restart. Only files on a drive: a network
   share is refused. A website, the AI tools, `--open-url`, tiles and records never open one (`fb_web::url::typed_address`,
-  `walls::file_allowed`). Files are not kept in the history. e2e `open-local-file`.
+  `walls::file_allowed`). The AI tools
+  do not read or act in a tab that shows one. Files are not kept in the history. e2e `open-local-file`.
 - New tab page (Max, 2026-12-20): settings, New tab, "Default" or "Custom address" (http and https, the address
   bar's own reading; `new_tab_address` in `settings.json`; an empty or unreadable one is the default). With an
   address, every new blank tab (Ctrl+T, the sidebar row, menus, the last tab closed, a start with nothing to restore)

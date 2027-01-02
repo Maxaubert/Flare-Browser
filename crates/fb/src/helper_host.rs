@@ -1202,6 +1202,10 @@ impl Ctl {
     fn helper_page(&mut self, who: Who, method: &str) -> Result<String, String> {
         let tab = self.helper_tab(who, method)?;
         self.helper_news(who, method)?;
+        // The person opened it, not the agent: its links and folder lists would lead through the whole disk.
+        if self.shell.shows_file(&tab) {
+            return Err("refused: your tab shows a file of this PC, not a web page".into());
+        }
         match self.shell.internal_of(&tab) {
             Some(label) => Err(format!(
                 "your tab shows the browser's own {label} page, not a web page"

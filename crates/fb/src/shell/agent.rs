@@ -140,6 +140,13 @@ impl Shell {
         .flatten()
     }
 
+    /// The tab `id` shows a file of this PC or is on its way to or from one: closed to agents.
+    pub fn shows_file(&self, id: &str) -> bool {
+        self.page_of(id).is_some_and(|p| {
+            fb_web::url::is_local_file(&p.url) || fb_web::url::is_local_file(&p.committed)
+        })
+    }
+
     /// Back, forward or reload in the tab `id`.
     pub fn agent_go(&mut self, id: &str, nav: Nav) {
         self.in_window_of(id, |s| s.quietly(|s| s.go_in(id, nav)));

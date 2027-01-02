@@ -65,6 +65,8 @@ fn the_address_bar_and_the_history_keys_drive_the_front_tab() {
     assert!(!s.submit_address("file://server/x.html"));
     assert!(s.submit_address(r"C:\a b\x.html"));
     assert_eq!(s.page().url, "file:///C:/a%20b/x.html");
+    // The AI tools keep out of it.
+    assert!(s.shows_file("t3") && !s.shows_file("t2"));
     s.on_key(&Key::new(vk::LEFT, false, false, true), false);
     s.on_key(&Key::new(vk::RIGHT, false, false, true), false);
     s.on_key(&ctrl(vk::R), false);
