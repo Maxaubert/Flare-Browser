@@ -75,7 +75,7 @@ rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled
 # Ad and tracker blocking (fb-adblock, spec section 9): Brave's adblock-rust, MPL-2.0, used unmodified (its notice is in
 # THIRD-PARTY-NOTICES.md). The `single-thread` default is off, so the engine is Send and Sync: it is built on a worker
 # and checked on the UI thread.
-adblock = { version = "=0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 # The filter lists' fetch (fb-adblock): the HTTP client Flare uses, with the system's TLS (schannel) and the Windows
 # certificate store, so no CA bundle and no ring.
 ureq = { version = "=3.6.1", default-features = false, features = ["native-tls-no-default"] }
