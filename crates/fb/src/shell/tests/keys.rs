@@ -67,6 +67,13 @@ fn the_address_bar_and_the_history_keys_drive_the_front_tab() {
     assert_eq!(s.page().url, "file:///C:/a%20b/x.html");
     // The AI tools keep out of it.
     assert!(s.shows_file("t3") && !s.shows_file("t2"));
+    assert_eq!(s.told_page("t3"), ("", "a file of this PC"));
+    s.on_event(WebEvent::Loading {
+        tab: "t2".into(),
+        url: "file:///C:/x.html".into(),
+        nav: 9,
+    });
+    assert!(s.shows_file("t2"), "on its way to one");
     s.on_key(&Key::new(vk::LEFT, false, false, true), false);
     s.on_key(&Key::new(vk::RIGHT, false, false, true), false);
     s.on_key(&ctrl(vk::R), false);
