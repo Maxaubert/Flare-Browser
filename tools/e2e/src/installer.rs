@@ -142,10 +142,12 @@ pub fn local_file(ctx: &Ctx) -> Result<(), String> {
     for given in ["file://127.0.0.1/c$/x.html", two_path.as_str()] {
         run.second_launch_with(ctx, &[given])?;
     }
-    let s = run.wait_for("the file in a new tab", WAIT, |s| s["url"] == two.as_str())?;
+    let s = run.wait_for("the file in a new tab", WAIT, |s| {
+        s["url"] == two.as_str() && front_title(s, "file two.html")
+    })?;
     let all = tabs(&s);
     check(
-        all.len() == 2 && front_title(&s, "file two.html") && s.to_string().contains("/page-b"),
+        all.len() == 2 && s.to_string().contains("/page-b"),
         "the website stayed where it was",
         &s,
     )?;
